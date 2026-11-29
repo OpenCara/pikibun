@@ -1,0 +1,32 @@
+{
+  "version": "0.2.0-261128-df6d726",
+  "distro": "alpine",
+  "cpus": 1,
+  "setup": {
+    "boot": 5.33,
+    "enable community repo": 0.01,
+    "apk add git python3 nodejs npm": 14.92
+  },
+  "bench": {
+    "fork 500 subshells": 0.15,
+    "exec /bin/true x200": 0.26,
+    "shell loop 300k": 11.35,
+    "seq 300k | sort -rn": 14.27,
+    "gzip+gunzip sorted": 1.48,
+    "sha256 64 MiB": 3.31,
+    "4x sha256 64 MiB in parallel": 12.61,
+    "python3 -c pass": 0.25,
+    "python3 sum(range(10M))": 1.54,
+    "node -e 0": 0.57,
+    "node loop 100M": 10.92,
+    "npm --version": 3.46,
+    "git clone sindresorhus/is": 2.27,
+    "git clone expressjs/express": 2.12,
+    "git status (express)": 0.09,
+    "npm install cold (is, 531 pkgs)": 394.41,
+    "npm install warm cache": 331.37,
+    "npm install --offline": 231.55,
+    "npx tsc --version": 12.54,
+    "tsc --noEmit (is)": 59.02
+  }
+}
