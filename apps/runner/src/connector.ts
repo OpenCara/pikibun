@@ -9,7 +9,7 @@ import type { ConnectorCapabilities, ConnectorCredentials, LocalModelSummary } f
 import { connectorLimits } from "../../../packages/shared/src/connector.js";
 import { acquireRunnerLease } from "./lease.js";
 import type { SandboxBackendConfig } from "./sandbox-backend.js";
-import { CREATE_FILE, exactMode, OPEN_DIRECTORY, OPEN_FILE, windows } from "./platform.js";
+import { CREATE_FILE, exactMode, hostServicesSupported, OPEN_DIRECTORY, OPEN_FILE, windows } from "./platform.js";
 import type { LocalModels } from "./local-pi.js";
 import { modelSummary } from "./local-pi.js";
 import { assertId, ConnectorSetupError } from "./protocol.js";
@@ -315,9 +315,9 @@ export class LocalConnector {
         this.options.onWarning?.("identity-unavailable", `${identity.root}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    this.browser = new HostBrowserSource({ supported: process.platform === "linux" && !this.options.unsandboxed && !this.options.sandboxBackend,
+    this.browser = new HostBrowserSource({ supported: hostServicesSupported(),
       ...this.options.browser, root: browserDownloads(this.directory), signal: this.lifetime.signal });
-    this.tunnel = new HostTunnelSource({ supported: process.platform === "linux" && !this.options.unsandboxed && !this.options.sandboxBackend,
+    this.tunnel = new HostTunnelSource({ supported: hostServicesSupported(),
       ...this.options.tunnel, root: cloudflaredDownloads(this.directory), signal: this.lifetime.signal });
     const tunnel = this.tunnel;
     this.tunnels = new HostTunnels({ cloudflared: () => tunnel.current(), directory: join(this.directory, "tunnels"),

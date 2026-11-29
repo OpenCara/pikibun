@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -46,9 +48,17 @@ async function idle(session: RunnerSession): Promise<void> {
 
 const ready: HostTunnelStatus = { source: "auto", state: "ready", executable: "/usr/local/bin/cloudflared", downloadable: true };
 
-test("the tunnel is off until the workspace turns it on, and a session on its host is never offered it, saying why", { skip: process.platform === "win32" }, async t => {
+const python = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout?.trim() ?? "";
+
+test("the tunnel is off until the workspace turns it on; a session on its host then serves from the host itself, refuses a port already taken, and stops its server",
+  { skip: (process.platform === "win32" && "Windows hosts serve nothing") || (!python && "python3 is not installed"), timeout: 120_000 }, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-tunnel-host-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const taken = createServer(socket => socket.end("someone else's"));
+  await new Promise<void>(resolve => taken.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => taken.close(() => resolve())));
+  const busy = (taken.address() as AddressInfo).port;
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
   const offered: string[][] = [];
   const instructions: string[] = [];
@@ -56,48 +66,73 @@ test("the tunnel is off until the workspace turns it on, and a session on its ho
     offered.push(context.messages.flatMap(message => message.role === "system" ? (message.toolsAdded ?? []).map(tool => tool.name) : []));
     instructions.push(JSON.stringify(context));
   };
-  faux.setResponses([
-    ((context: never) => { record(context); return fauxAssistantMessage([fauxToolCall("tunnel", { action: "start", serve: { program: "node", args: ["server.js"], port: 4173 } })], { stopReason: "toolUse" }); }) as never,
-    fauxAssistantMessage("Off."),
-    ((context: never) => { record(context); return fauxAssistantMessage([fauxToolCall("tunnel", { action: "start", serve: { program: "node", args: ["server.js"], port: 4173 } })], { stopReason: "toolUse" }); }) as never,
-    fauxAssistantMessage("On the host."),
-  ]);
+  const start = (serving: number) => ((context: never) => {
+    record(context);
+    return fauxAssistantMessage([fauxToolCall("tunnel", { action: "start", serve: { program: "node", args: ["server.js", String(serving)], directory: "site", port: serving } })], { stopReason: "toolUse" });
+  }) as never;
+  faux.setResponses([start(port), fauxAssistantMessage("Off."), start(port), fauxAssistantMessage("Online."), start(busy), fauxAssistantMessage("Taken.")]);
   const models = createModels();
   models.setProvider(faux.provider);
   let answer: WorkspaceExtensionsAnswer = { extensions: [], automaticTools: false };
-  let opened = 0;
+  const lines: string[] = [];
+  const executable = await fakeCloudflared(directory);
+  const hostTunnels = new HostTunnels({ cloudflared: () => ({ executable }), directory: join(directory, "connector-tunnels"), log: line => lines.push(line), connectMs: 5000 });
+  t.after(() => hostTunnels.close());
   const service = new RunnerService({
-    dataDir: directory, sharedSecret: "runner-tunnel-host-secret-not-a-production-secret", controlPlaneUrl: "http://127.0.0.1:8787", allowFaux: true, unsandboxed: true,
+    dataDir: directory, sharedSecret: "runner-tunnel-host-secret-not-a-production-secret", controlPlaneUrl: "http://127.0.0.1:8787", allowFaux: true, unsandboxed: true, connectorId: HOST,
     authorize: async (input: AuthorizationRequest) => ({ allowed: true, ownerId: input.ownerId, policyVersion: 1 }),
     resolveModels: async model => ({ models, provider: model.provider, modelId: model.modelId }),
     extensions: { installed: () => [], workspace: async () => answer },
-    tunnels: { open: async () => { opened++; throw new Error("never opened"); }, status: () => ready },
+    tunnels: { open: (socket, signal, access) => hostTunnels.open(socket, signal, access), status: () => ready },
   });
   await service.initialize();
-  t.after(() => service.close());
+  let closed = false;
+  t.after(async () => { if (!closed) await service.close(); });
   const id = "tunnel-host-session";
-  const session = await service.provision(binding(id), await ticket(id, "create"));
-  await session.submit(await ticket(id, "submit"), { content: "Put it online.", requestId: "off", admissionId: await sha256("tunnel off") }, "write");
+  const session = await service.provision(binding(id, true), await ticket(id, "create", "test:alice", true));
+  await session.sandbox.writeFile("site/server.js", `require("node:http").createServer((request, response) => response.end("hello from the host " + request.url))
+    .listen(Number(process.argv[2]), "127.0.0.1", () => console.log("listening on " + process.argv[2]));`, async () => {});
+  const send = async (requestId: string) => session.submit(await ticket(id, "submit", "test:alice", true),
+    { content: "Put it online.", requestId, admissionId: await sha256(`tunnel host ${requestId}`) }, "write");
+  await send("off");
   await idle(session);
   let view = await session.view();
   assert.ok(!offered[0]!.includes("tunnel"));
   assert.match(view.entries.map(entry => entry.text).join("\n"), /Tool tunnel is not available/);
-  const tunnelReason = () => view.extensions?.unavailable?.filter(item => item.source === "piki:tunnel");
-  assert.deepEqual(tunnelReason(), []);
-  answer = { extensions: [{ source: "piki:tunnel", enabled: true, tools: "automatic", settings: {} }], automaticTools: false };
-  await session.submit(await ticket(id, "submit"), { content: "Now?", requestId: "on-host", admissionId: await sha256("tunnel on host") }, "write");
+  assert.deepEqual((view.extensions?.unavailable ?? []).filter(item => item.source === "piki:tunnel"), [], "off, not unavailable");
+
+  answer = { extensions: [{ source: "piki:tunnel", enabled: true, tools: "automatic", settings: {} }], automaticTools: true };
+  await send("on-host");
   await idle(session);
   view = await session.view();
-  assert.ok(!offered[1]!.includes("tunnel"));
-  assert.match(view.entries.map(entry => entry.text).join("\n"), /Tool tunnel is not available/);
-  assert.deepEqual(tunnelReason(), [{ source: "piki:tunnel", tools: ["tunnel"], reason: "on-host" }]);
-  assert.match(instructions[1]!, /This session has no tunnel tool: The tunnel serves only from a session's sandbox, and this session runs on its host itself/);
-  assert.equal(view.approvals.length, 0, "nothing asked anyone");
-  assert.equal(opened, 0);
-  assert.equal(view.tunnel, undefined);
-  assert.deepEqual(await session.tunnelAction(await ticket(id, "tunnel"), { action: "stop" }), { stopped: false });
-  await assert.rejects(session.tunnelAction(await ticket(id, "tunnel"), { action: "start" }), /Invalid tunnel request/);
-  await assert.rejects(session.tunnelAction(await ticket(id, "tunnel"), { action: "stop", reason: "whim" }), /Invalid tunnel request/);
+  assert.ok(offered[1]!.includes("tunnel"), JSON.stringify(offered));
+  assert.match(instructions[1]!, /runs the server on this host, on a port nothing else there listens on, as a service/);
+  assert.deepEqual(view.approvals, [], "the host's owner is asked nothing");
+  const link = view.tunnel?.url;
+  assert.match(link ?? "", /^https:\/\/fake-quick-tunnel\.trycloudflare\.com\/\?pikibun_tunnel=/, view.entries.map(entry => entry.text).join("\n"));
+  assert.deepEqual([view.tunnel!.command, view.tunnel!.port], [`node server.js ${port}`, port]);
+  const edge = Number(lines.map(line => /^FAKE_EDGE=(\d+)$/.exec(line)?.[1]).filter(Boolean).at(-1));
+  const secret = new URL(link!).searchParams.get("pikibun_tunnel");
+  assert.equal(await (await fetch(`http://127.0.0.1:${edge}/phone`, { headers: { Cookie: `pikibun_tunnel=${secret}` } })).text(), "hello from the host /phone");
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/direct`)).text(), "hello from the host /direct", "the server listens on the host itself");
+
+  await send("taken");
+  await idle(session);
+  view = await session.view();
+  assert.match(view.entries.map(entry => entry.text).join("\n"), new RegExp(`port ${busy} already answers on this host before node starts`));
+  assert.equal(view.tunnel, undefined, "the start replaced the one online, and put nothing in its place");
+  let gone = false;
+  for (let attempt = 0; attempt < 100 && !gone; attempt++) {
+    gone = await fetch(`http://127.0.0.1:${port}/`).then(() => false, () => true);
+    if (!gone) await delay(100);
+  }
+  assert.ok(gone, "the replaced server stopped");
+  assert.equal(await new Promise<string>(resolve => connect(busy, "127.0.0.1").on("data", chunk => resolve(String(chunk)))), "someone else's", "the other program's port is left alone");
+
+  assert.deepEqual(await session.tunnelAction(await ticket(id, "tunnel", "test:alice", true), { action: "stop" }), { stopped: false });
+  await assert.rejects(session.tunnelAction(await ticket(id, "tunnel", "test:alice", true), { action: "start" }), /Invalid tunnel request/);
+  closed = true;
+  await service.close();
 });
 
 test("a tunnel start runs at once for the host's owner and is refused in Read-only; its server stays online in the sandbox until stopped, the session's work stops or the session closes",

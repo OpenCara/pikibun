@@ -13,6 +13,7 @@ import { pythonPrograms } from "../python-command.js";
 import type { SandboxBackendConfig } from "../sandbox-backend.js";
 import { Sandbox } from "../sandbox.js";
 import type { SessionWorkspace } from "../workspace.js";
+import { hostServicesSupported } from "../platform.js";
 import type { WorkspaceMemoryPrompt } from "../../../../packages/shared/src/workspace-memory.js";
 
 function ownerGroupRefusal(tool: string, group: string): string {
@@ -29,6 +30,7 @@ export interface ToolAvailabilityOptions {
   };
   sandbox: SessionWorkspace;
   onHost: boolean;
+  platform?: NodeJS.Platform;
   definitions(): readonly ToolDefinition[];
   toolNames(): string[];
 }
@@ -39,8 +41,8 @@ export class ToolAvailability {
   browserUnavailable(): BrowserUnavailableReason | undefined {
     const { config, onHost, sandbox } = this.options;
     if (sandbox.browser) return undefined;
-    if (onHost) return "on-host";
-    if (config.sandboxBackend) return "sandbox";
+    if (onHost) { if (!this.hostServices()) return "on-host"; }
+    else if (config.sandboxBackend) return "sandbox";
     const status = config.browserStatus?.();
     if (!status) return undefined;
     return browserUnavailableReason(status.state) ?? "missing";
@@ -49,10 +51,14 @@ export class ToolAvailability {
   tunnelUnavailable(): TunnelUnavailableReason | undefined {
     const { config, onHost, sandbox } = this.options;
     if (!config.tunnels) return undefined;
-    if (onHost) return "on-host";
-    if (config.sandboxBackend || !(sandbox instanceof Sandbox)) return "sandbox";
+    if (onHost) { if (!this.hostServices()) return "on-host"; }
+    else if (config.sandboxBackend || !(sandbox instanceof Sandbox)) return "sandbox";
     const status = config.tunnels.status();
     return status ? tunnelUnavailableReason(status.state) : "missing";
+  }
+
+  private hostServices(): boolean {
+    return hostServicesSupported(this.options.platform ?? process.platform);
   }
 
   linuxSandbox(): Sandbox | undefined {

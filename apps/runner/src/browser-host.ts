@@ -61,7 +61,7 @@ export class HostBrowserSource {
     const config = this.#config;
     const { platform, home } = this.options;
     const found = { ...(platform ? { platform } : {}), ...(home ? { home } : {}) };
-    if (!this.options.supported) return this.set({ state: "unsupported", error: "Sessions on this host have no Linux sandbox, which the browser runs in" });
+    if (!this.options.supported) return this.set({ state: "unsupported", error: "The browser runs on Linux and macOS hosts, not yet on this one" });
     if (config.source === "off") return this.set({ state: "off" });
     if (config.source === "path") {
       const inspected = inspectBrowser(config.path ?? "", found);
@@ -72,7 +72,9 @@ export class HostBrowserSource {
       const browser = (this.options.detect ? this.options.detect() : hostBrowser({ env: this.options.env ?? process.env, ...found, home: home ?? homedir() }))
         ?? downloads[0]?.browser;
       return browser ? this.set({ state: "ready", ...(browser === downloads[0]?.browser ? { version: downloads[0].version } : {}) }, browser)
-        : this.set({ state: "missing", error: "No Chromium found on this host: install your distribution's chromium or Google Chrome, give the path of one, or download one here" });
+        : this.set({ state: "missing", error: (this.options.platform ?? process.platform) === "darwin"
+          ? "No Chromium found on this host: install Google Chrome or Chromium in /Applications, or give the path of one"
+          : "No Chromium found on this host: install your distribution's chromium or Google Chrome, give the path of one, or download one here" });
     }
     if (!this.downloadable) {
       return this.set({ state: "missing", error: "Chrome for Testing builds its headless shell for Linux on x86-64 only: install your distribution's chromium and find it on the host" });

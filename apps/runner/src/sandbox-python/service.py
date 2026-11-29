@@ -17,6 +17,25 @@ MARK = '\x1epikibun-service '
 DESKTOP = '/opt/pikibun/desktop/pikibun-desktop'
 MAX_CONNECTIONS = 256
 RELAY_DRAIN_SECONDS = 60
+REAPER_SOURCE = r'''
+import os, signal, sys, time
+groups = set()
+for line in sys.stdin:
+    line = line.strip()
+    if line.startswith('-') and line[1:].isdigit():
+        groups.discard(int(line[1:]))
+    elif line.isdigit():
+        groups.add(int(line))
+for sent in (signal.SIGTERM, signal.SIGKILL):
+    for group in list(groups):
+        try:
+            os.killpg(group, sent)
+        except OSError:
+            groups.discard(group)
+    if not groups:
+        break
+    time.sleep(3)
+'''
 
 
 class ServiceError(Exception):
@@ -94,6 +113,38 @@ def stop_group(process: 'subprocess.Popen[bytes]') -> None:
             return
         except subprocess.TimeoutExpired:
             continue
+
+
+class Reaper:
+    def __init__(self) -> None:
+        self.process = subprocess.Popen([sys.executable, '-I', '-c', REAPER_SOURCE], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def tell(self, line: str) -> None:
+        stream = self.process.stdin
+        if stream is None:
+            return
+        try:
+            stream.write((line + '\n').encode('ascii'))
+            stream.flush()
+        except (OSError, ValueError):
+            pass
+
+    def close(self) -> None:
+        if self.process.stdin is not None:
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass
+
+
+def watch_parent(stopping: List[bool]) -> None:
+    try:
+        while os.read(0, 4096):
+            pass
+    except OSError:
+        pass
+    stopping.append(True)
 
 
 def copy_output(process: 'subprocess.Popen[bytes]') -> None:
@@ -201,12 +252,24 @@ def main() -> int:
         notice('error', message='port %d already answers on this host before %s starts: another program listens there, '
                'perhaps another session\'s server, so serve on a free port' % (port, argv[0]))
         return 1
+    reaper = Reaper() if host else None
+    try:
+        return supervise(argv, directory, env, spec, socket_path, reaper)
+    finally:
+        if reaper is not None:
+            reaper.close()
+
+
+def supervise(argv: List[str], directory: str, env: Dict[str, str], spec: Dict[str, Any], socket_path: str, reaper: Optional[Reaper]) -> int:
+    port = spec['port']
     try:
         process = subprocess.Popen(argv, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as error:
         notice('error', message='could not start %s: %s' % (argv[0], error.strerror or error))
         return 1
+    if reaper is not None:
+        reaper.tell(str(process.pid))
     stopping: List[bool] = []
 
     def stop(_signal: int, _frame: Any) -> None:
@@ -214,6 +277,8 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    if reaper is not None:
+        threading.Thread(target=watch_parent, args=(stopping,), daemon=True).start()
     copier = threading.Thread(target=copy_output, args=(process,), daemon=True)
     copier.start()
     wait = spec.get('timeout_seconds', 60)

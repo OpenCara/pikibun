@@ -41,6 +41,25 @@ GPU_FLAGS = [
 HOST_SANDBOX_HINT = (" (Chromium couldn't start its own sandbox, which confines the pages it opens on the host: on Ubuntu 23.10 and later "
                      "AppArmor keeps a program without a profile of its own from making user namespaces, so use the distribution's chromium "
                      'or Google Chrome, which have one, or have the host\'s owner give this Chromium a profile)')
+REAPER_SOURCE = r'''
+import os, signal, sys, time
+groups = set()
+for line in sys.stdin:
+    line = line.strip()
+    if line.startswith('-') and line[1:].isdigit():
+        groups.discard(int(line[1:]))
+    elif line.isdigit():
+        groups.add(int(line))
+for sent in (signal.SIGTERM, signal.SIGKILL):
+    for group in list(groups):
+        try:
+            os.killpg(group, sent)
+        except OSError:
+            groups.discard(group)
+    if not groups:
+        break
+    time.sleep(3)
+'''
 GPU_START_SECONDS = 10
 GPU_LOG = 'pikibun-browser-chrome-gpu.log'
 SOFTWARE_RENDERERS = ('swiftshader', 'llvmpipe', 'lavapipe', 'softpipe', 'software')
@@ -251,8 +270,8 @@ class Chrome:
 
         self.log = open(log, 'wb')
         try:
-            self.process = subprocess.Popen([executable] + flags + ['about:blank'], stdin=subprocess.DEVNULL, stdout=self.log,
-                                            stderr=self.log, env=env, cwd=work, preexec_fn=child, pass_fds=(3, 4), start_new_session=True)
+            self.process = reaped(subprocess.Popen([executable] + flags + ['about:blank'], stdin=subprocess.DEVNULL, stdout=self.log,
+                                                   stderr=self.log, env=env, cwd=work, preexec_fn=child, pass_fds=(3, 4), start_new_session=True))
         except OSError as error:
             raise BrowserError('cannot start ' + executable + ': ' + (error.strerror or str(error))) from error
         finally:
@@ -332,8 +351,11 @@ class Chrome:
             pass
         try:
             self.process.wait(timeout=wait)
+            if self.host:
+                stop_group(self.process)
         except subprocess.TimeoutExpired:
             stop_group(self.process)
+        forget(self.process)
         for fd in (self.reader, self.writer):
             try:
                 os.close(fd)
@@ -347,12 +369,50 @@ def stop_group(process: 'subprocess.Popen[bytes]') -> None:
         try:
             os.killpg(process.pid, sent)
         except OSError:
-            return
+            break
         try:
             process.wait(timeout=2)
-            return
+            break
         except subprocess.TimeoutExpired:
             continue
+    forget(process)
+
+
+class Reaper:
+    def __init__(self) -> None:
+        self.process = subprocess.Popen([sys.executable, '-I', '-c', REAPER_SOURCE], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def tell(self, line: str) -> None:
+        stream = self.process.stdin
+        if stream is None:
+            return
+        try:
+            stream.write((line + '\n').encode('ascii'))
+            stream.flush()
+        except (OSError, ValueError):
+            pass
+
+    def close(self) -> None:
+        if self.process.stdin is not None:
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass
+
+
+REAPERS: List[Reaper] = []
+
+
+def reaped(process: 'subprocess.Popen[bytes]') -> 'subprocess.Popen[bytes]':
+    for reaper in REAPERS:
+        reaper.tell(str(process.pid))
+    return process
+
+
+def forget(process: 'subprocess.Popen[bytes]') -> None:
+    for reaper in REAPERS:
+        reaper.tell('-' + str(process.pid))
 
 
 class Page:
@@ -709,7 +769,8 @@ def serve(spec: Dict[str, Any], node_bin: Optional[str], log: str, deadline: flo
                            'perhaps another session\'s server, so serve on a free port' % spec['port'])
     with open(log, 'wb') as output:
         try:
-            process = subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
+            process = reaped(subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                                              start_new_session=True))
         except OSError as error:
             raise BrowserError('serve could not start %s: %s' % (args[0], error.strerror or error)) from error
     wait = spec.get('timeout_seconds', 60)
@@ -799,6 +860,8 @@ def main() -> int:
     server = None
     chrome = None
     page = None
+    if host is not None:
+        REAPERS.append(Reaper())
     try:
         if request.get('serve'):
             server = serve(request['serve'], node_bin, os.path.join(temporary, 'pikibun-browser-serve.log'), deadline, desktop, host is not None)
@@ -858,6 +921,8 @@ def main() -> int:
         output = log_tail(os.path.join(temporary, 'pikibun-browser-serve.log'), 2000)
         if output:
             report['serve_output'] = output
+    for reaper in REAPERS:
+        reaper.close()
     report['seconds'] = round(time.monotonic() - started, 1)
     with open(os.path.join(OUTPUT, stamp + '.json'), 'w') as handle:
         json.dump(report, handle, ensure_ascii=False, indent=1)

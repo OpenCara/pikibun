@@ -36,6 +36,7 @@ export interface InstructionsInput {
   nodeBin: boolean;
   codemode: boolean;
   browser: boolean;
+  onHost?: boolean;
   sudo?: boolean;
   hostDirectory?: string;
   skills?: readonly Skill[];
@@ -169,14 +170,15 @@ export function agentInstructions(input: InstructionsInput): string {
   }) : "";
   if (github) instructions += `\n\n${github}`;
   if (mode !== "ask" && input.browser && input.tools.includes("browser") && !off.has("browser")) instructions += "\n\nTo look at or test a web page, "
-    + "use the browser tool, a headless Chromium in the sandbox that answers with a screenshot, the page's text and its interactive elements: "
-    + "browser {url: \"https://example.com/\"}, or for the web app you work on, serve it in the same call, as each call is its own sandboxed command: "
+    + `use the browser tool, a headless Chromium ${input.onHost ? "on this host" : "in the sandbox"} that answers with a screenshot, the page's text and its interactive elements: `
+    + `browser {url: "https://example.com/"}, or for the web app you work on, serve it in the same call, as each call is its own ${input.onHost
+      ? "command, on a port nothing else on the host listens on" : "sandboxed command"}: `
     + "browser {serve: {program: \"pnpm\", args: [\"dev\", \"--port\", \"5173\"], directory: \"<name>\", port: 5173}, url: \"http://localhost:5173/\", "
     + "actions: [{action: \"click\", selector: \"text=Sign in\"}, {action: \"type\", selector: \"#email\", text: \"a@example.com\", submit: true}]}. "
     + "Use the selectors its answer lists.";
   else if (mode !== "ask" && browserUnavailable) instructions += `\n\nThis session has no browser tool: ${browserUnavailableText(browserUnavailable)} `
     + "If you're asked to look at or test a web page, say so, and use what you have instead (fetching it, or running its tests).";
-  if (mode !== "ask" && input.browser) instructions += "\n\nThis host's Chromium is at $CHROME_BIN, also in $PUPPETEER_EXECUTABLE_PATH, which Puppeteer reads itself. "
+  if (mode !== "ask" && input.browser && !input.onHost) instructions += "\n\nThis host's Chromium is at $CHROME_BIN, also in $PUPPETEER_EXECUTABLE_PATH, which Puppeteer reads itself. "
     + "Point scripts and test runners that start a browser themselves (Playwright, Selenium, Karma) at it, and launch it with --no-sandbox, "
     + "since Chrome's own sandbox can't start inside this one, which is the boundary: in Python Playwright, "
     + "p.chromium.launch(executable_path=os.environ[\"CHROME_BIN\"], args=[\"--no-sandbox\"]). "
@@ -184,7 +186,8 @@ export function agentInstructions(input: InstructionsInput): string {
   if (mode === "write" && input.tools.includes("tunnel") && !off.has("tunnel")) instructions += "\n\nTo put the web app you work on online "
     + "at a public https:// address, so people can open it in a browser or on a phone, use the tunnel tool: "
     + "tunnel {action: \"start\", serve: {program: \"pnpm\", args: [\"preview\", \"--port\", \"4173\"], directory: \"<name>\", port: 4173}} runs the server "
-    + "in the sandbox as a service that keeps running after the call, and answers with its address once Cloudflare gave it one. "
+    + `${input.onHost ? "on this host, on a port nothing else there listens on," : "in the sandbox"} as a service`
+    + " that keeps running after the call, and answers with its address once Cloudflare gave it one. "
     + "Have the server listen on that port on localhost and accept any Host header (Vite: --host and server.allowedHosts). "
     + "It starts only for the host's owner or a member they granted host commands, and replaces the one online. tunnel {action: \"status\"} gives the address, "
     + "whether it is connected and the server's last output; tunnel {action: \"stop\"} takes it offline. Stop it once it isn't needed.";
