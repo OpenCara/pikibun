@@ -262,6 +262,16 @@ Step 1, on hosts.
   answer took 1.5 and 2.7 seconds in two runs, the connection included, and came over a direct path, as did the later
   ones in 1 to 4 ms.
 
+- **Stopping.** Closing an endpoint gives each step of iroh's close ten seconds, and says which one stalled
+  (`MeshEndpoint.close`), so a host's stop never waits on iroh without end. `pikibun connect` and `pikibun mesh` end
+  their process five seconds after the command finished, whatever is still open (`packages/cli/src/cli.ts`); the
+  app's host already ended its own. The reason is one run of `tests/mesh.test.ts` on CI's Linux runners whose
+  process never ended and held its job for twenty minutes. It didn't happen again in 36 runs of the file there, three
+  at a time, nor in about 150 on a developer's computer, so what kept it running isn't known: iroh's close itself, or
+  a call into iroh left unanswered, which keeps a Node.js process alive. The tests now have time limits, and a
+  process still running fifteen seconds after its last test says what Node.js knows to be active and fails, so a
+  second time would say more than the first did.
+
 Nothing uses the endpoint for a session yet, and no host checks a peer's identity: an endpoint answers a ping from
 anyone who knows its address ([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
 `tests/mesh.test.ts` runs all of it between endpoints on one computer with no relay, on Linux and, in CI's

@@ -34,6 +34,8 @@ Options:
 Run "pikibun connect --help" or "pikibun serve --help" for their options.
 `;
 
+const ENDPOINT_EXIT_GRACE_MS = 5_000;
+
 withholdProgramResumeToken();
 const [command, ...args] = process.argv.slice(2);
 providePrivateHomes(host => lazyPrivateHome(import("../../../apps/server/src/local/home.js").then(home => home.createPrivateHome(host, {
@@ -50,6 +52,8 @@ if (run) {
       : command === "tui" ? "Pikibun's terminal app didn't start. Check pikibun tui --help, and that npm can install @pikibun/tui.\n"
       : "Connector failed. Check --help, private state permissions, pairing, local Pi configuration and sandbox prerequisites.\n");
     process.exitCode = 1;
+  }).finally(() => {
+    if (command === "connect" || command === "mesh") setTimeout(() => process.exit(), ENDPOINT_EXIT_GRACE_MS).unref();
   });
 } else if (command === "--version" || command === "-v") {
   process.stdout.write(`${packageJson.version}\n`);
