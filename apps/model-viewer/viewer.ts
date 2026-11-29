@@ -326,17 +326,26 @@ function count(object: Object3D): { triangles: number; points: number } {
 }
 
 const icons = {
-  reset: "<svg viewBox=\"0 0 24 24\"><path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5\"/></svg>",
-  play: "<svg viewBox=\"0 0 24 24\"><path d=\"M7 4.6v14.8a1 1 0 0 0 1.52.85l11.9-7.4a1 1 0 0 0 0-1.7L8.52 3.75A1 1 0 0 0 7 4.6z\"/></svg>",
-  pause: "<svg viewBox=\"0 0 24 24\"><path d=\"M6 4h4v16H6zM14 4h4v16h-4z\"/></svg>",
+  reset: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5",
+  play: "M7 4.6v14.8a1 1 0 0 0 1.52.85l11.9-7.4a1 1 0 0 0 0-1.7L8.52 3.75A1 1 0 0 0 7 4.6z",
+  pause: "M6 4h4v16H6zM14 4h4v16h-4z",
 };
 
-function button(label: string, icon: string, onPress: () => void): HTMLButtonElement {
+function icon(path: string): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  shape.setAttribute("d", path);
+  svg.append(shape);
+  return svg;
+}
+
+function button(label: string, path: string, onPress: () => void): HTMLButtonElement {
   const element = document.createElement("button");
   element.type = "button";
   element.title = label;
   element.setAttribute("aria-label", label);
-  element.innerHTML = icon;
+  element.append(icon(path));
   element.addEventListener("click", onPress);
   bar.append(element);
   return element;
@@ -461,7 +470,7 @@ async function start(): Promise<void> {
     action = mixer.clipAction(clips[0]!).play();
     const toggle = button("Pause the animation", icons.pause, () => {
       playing = !playing;
-      toggle.innerHTML = playing ? icons.pause : icons.play;
+      toggle.replaceChildren(icon(playing ? icons.pause : icons.play));
       toggle.title = playing ? "Pause the animation" : "Play the animation";
       toggle.setAttribute("aria-label", toggle.title);
     });
