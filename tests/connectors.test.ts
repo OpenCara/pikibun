@@ -4402,7 +4402,7 @@ test('workspace HTTP APIs: tools from a definition, called by Pikibun with vault
   const secret = 'tsk_http-api-secret-0123456789';
   const calls: RemoteMcpHttpRequest[] = [];
   let status = 200;
-  f.env.REMOTE_MCP_TRANSPORT = async request => {
+  f.env.REMOTE_MCP_TRANSPORT = async (request): Promise<RemoteMcpHttpResponse> => {
     calls.push(request);
     if (request.headers.Authorization !== 'Bearer ' + secret && request.headers['authorization'] !== 'Bearer ' + secret) return { status: 401, headers: {}, body: '{"code":1001}' };
     return { status, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: status === 200 ? 0 : 2010, method: request.method, url: request.url, body: request.body }) };

@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { notificationRoute } from "../src/lib/notifications";
 import { defaultHostConfig } from "../../../packages/shared/src/host-config";
+import { httpApiPreset } from "../../../packages/shared/src/http-api-presets";
 import { host, ORIGIN, server, signedIn, toolGroups, user, workspace } from "./fixtures";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
@@ -811,6 +812,44 @@ describe("settings", () => {
     await app.press("text:Many · many_");
     await app.waitUntil(() => app.texts().join(" ").includes("Some of its tools are left out"));
     expect(app.texts().join(" ")).toContain("Left out 6 tools past what Pikibun keeps from one server (1024 tools, 2 MB) and 2 tools whose names or input schemas Pikibun can't offer.");
+  });
+
+  test("Workspaces adds an HTTP API from the Tripo preset with a token, and edits its definition, refusing one that isn't valid", async () => {
+    const preset = httpApiPreset("tripo")!;
+    const at = "2026-01-01T00:00:00.000Z";
+    let added = false;
+    const tripo = { id: "h1", kind: "http", name: "Tripo", prefix: "tripo", url: preset.url, enabled: true, signInAs: "workspace", headerNames: ["Authorization"],
+      definition: preset.definition, readOnlyTools: ["get_task"], offTools: [], updatedAt: at,
+      tools: preset.definition.tools.map(tool => ({ name: tool.name, toolName: `tripo_${tool.name}`, description: tool.description, inputSchema: tool.inputSchema, readOnly: tool.name === "get_task", off: false })) };
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: added ? [tripo] : [], admin: true } }),
+      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => { added = true; return { status: 201, body: { server: tripo } }; },
+      [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/h1`]: { body: { server: tripo } },
+    });
+    await openWorkspace(app, "agents");
+    await app.waitFor("id:http-api-add");
+    await app.press("id:http-api-add");
+    await app.waitFor("id:http-api-sheet");
+    expect(app.texts().join(" ")).toContain(`${preset.definition.tools.length} tools from the Tripo preset.`);
+    await app.type("id:sign-in-token", "tsk_secret");
+    await app.press("id:http-api-save");
+    await app.waitFor("text:Added. Sessions offer its tools from their next message.");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/mcp-servers`)).toEqual({ kind: "http", name: "Tripo", prefix: "tripo", url: preset.url,
+      headers: { Authorization: "Bearer tsk_secret" }, definition: JSON.parse(JSON.stringify(preset.definition)) });
+    await app.waitFor("text:Tripo · tripo_ · HTTP API");
+    await app.press("text:Tripo · tripo_ · HTTP API");
+    await app.waitFor("id:http-api-define-tripo");
+    expect(app.shows("id:mcp-sign-in-tripo")).toBe(false);
+    await app.press("id:http-api-define-tripo");
+    await app.waitFor("id:http-api-definition");
+    await app.clear("id:http-api-definition");
+    await app.type("id:http-api-definition", "{\"tools\": [{\"name\": \"up\", \"method\": \"GET\", \"path\": \"/../up\"}]}");
+    await app.waitUntil(() => app.texts().join(" ").includes("Tool up: path can't have a . or .. segment"));
+    await app.clear("id:http-api-definition");
+    await app.type("id:http-api-definition", "{\"tools\": [{\"name\": \"balance\", \"method\": \"GET\", \"path\": \"/account/balance\", \"readOnly\": true}]}");
+    await app.press("id:http-api-definition-save");
+    await app.waitFor("text:Saved. Sessions offer its tools as defined from their next message.");
+    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/workspaces/w1/mcp-servers/h1`)).toEqual({ definition: { tools: [{ name: "balance", method: "GET", path: "/account/balance", readOnly: true }] } });
   });
 
   test("Workspaces lets an admin turn a remote MCP server's tools off and on, one at a time or all at once, and shows members which are off", async () => {

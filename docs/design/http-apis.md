@@ -57,8 +57,9 @@ shown to them. Saving the definition is what lists its tools: Pikibun sends noth
   body instead (an API that takes a JSON array, say). In the query string an array repeats its name, an object is sent
   as JSON, and a scalar as text.
 - **`headers`**: up to 8 fixed headers sent with every request (a version header, say). They are part of the definition,
-  shown to owners and admins, never secret: secrets go in the API's own encrypted headers, which win over these. The
-  same header names are refused as for a server's headers, `Content-Type` and `Accept` among them, which Pikibun sets.
+  shown to the workspace's members, never secret: secrets go in the API's own encrypted headers, which win over these.
+  The same header names are refused as for a server's headers, `Content-Type` and `Accept` among them, which Pikibun
+  sets, and so are names that hold credentials (`Authorization`, `X-API-Key`, `API-Key`, `apikey`).
 - **Bounds**: a definition of at most 512 KB, a path of at most 512 characters, 32 query names a tool.
 
 A definition is checked whole when it is saved and refused with the first problem found, rather than fitted the way an
@@ -82,9 +83,10 @@ remote MCP call's limits: one 60-second deadline, an answer of at most 1 MB, no 
 
 The answer's status and body, as text: `HTTP 200` and the body for a success, and for any other status the same marked
 as an error, so the model reads the API's own explanation (a missing parameter, too few credits) rather than Pikibun's
-guess. A body that isn't text (JSON, XML, `text/*`, or no type) is left out and described by its type and size. The text
-is cut at 64 KB like any remote tool's. A call that couldn't be made at all (no answer in time, an address that isn't
-public) fails as a remote MCP call does.
+guess. A body whose type isn't text (`text/*`, JSON, XML, YAML, a form, or no type at all) is left out and described by
+its type and size. The text is cut at 64 KB like any remote tool's. Arguments that can't be placed (a path argument
+that is missing, an object, `.` or `..`) give an error result that says so, and nothing is sent. A call that couldn't be
+made at all (no answer in time, an address that isn't public) fails as a remote MCP call does.
 
 ## Members' own connections
 
@@ -102,7 +104,8 @@ ordinary definition when added (Pikibun keeps no link to the preset, so a later 
 workspace). The first is **Tripo** (`https://openapi.tripo3d.ai/v3`, `Authorization: Bearer tsk_...`): text, image and
 multiview to model, text and image to image, texture, convert, rig check, rig, retarget, and the read-only task,
 task list and balance tools. Its descriptions say what each costs and that generation runs as a task the model
-polls with `get_task`. Each has `additionalProperties` open, so options Tripo adds reach its API without a new preset.
+polls with `get_task`. Its generation and processing tools leave `additionalProperties` open, so options Tripo adds
+reach its API without a new preset.
 
 ## What isn't here
 
