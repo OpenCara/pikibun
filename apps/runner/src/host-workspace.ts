@@ -5,7 +5,7 @@ import type { HostCommandOperation } from "../../../packages/shared/src/types.js
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats, type Stats } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hostGitEnvironment } from "./host-git-shim.js";
@@ -18,12 +18,20 @@ import { MAX_IMAGE_BYTES, imageType, type FileContent } from "./images.js";
 import { browseDirectory, browseFile, checkedBrowse, checkedEntries, type BrowseResult } from "./file-browser.js";
 import type { FileRange, SessionWorkspace } from "./workspace.js";
 import { findInWorker, searchInWorker, type FindRequest, type FindResult, type SearchRequest, type SearchResult } from "./search.js";
-import { bashPath, CREATE_FILE, hostBashArgs, killTree, OPEN_DIRECTORY, OPEN_FILE, privateEntry, startHostBash, windows, windowsSystemEnvironment } from "./platform.js";
+import { bashPath, CREATE_FILE, hostBashArgs, hostServicesSupported, killTree, OPEN_DIRECTORY, OPEN_FILE, privateEntry, startHostBash, windows, windowsSystemEnvironment } from "./platform.js";
 import { readCloneBranches, type CloneBranch } from "./clone-branches.js";
 import { fileOperationInWorker, type FileOperationRequest, type FileOperationResult, type ResolvedFileOperation } from "./file-operations.js";
 import { ATTACHMENT_CANDIDATES, attachmentCandidate } from "../../../packages/shared/src/file-uploads.js";
 import { validCloneDirectory } from "../../../packages/shared/src/repositories.js";
 import type { ClonePushPreparation } from "./push.js";
+import type { BrowserServe } from "../../../packages/shared/src/browser.js";
+import type { SessionBrowser } from "./browser-command.js";
+import type { BrowserToolchain } from "./browser-toolchain.js";
+import { BROWSER_DRIVER, DESKTOP_DRIVER, SERVICE_DRIVER } from "./sandbox-python.generated.js";
+import type { ServiceExit, ServiceProcess } from "./session-service.js";
+
+const SERVICE_STOP_MS = 10_000;
+const HOST_DRIVERS: readonly (readonly [string, string])[] = [["browser", BROWSER_DRIVER], ["service", SERVICE_DRIVER], ["desktop", DESKTOP_DRIVER]];
 
 const MAX_ENTRIES = 10_000;
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
@@ -47,6 +55,7 @@ export type HostWorkspaceOptions = {
   gitShim?: () => Promise<string | undefined>;
   forgeEnvironment?: () => Promise<Record<string, string> | undefined>;
   worktree?: string; refused?: readonly string[];
+  browser?: () => BrowserToolchain | undefined;
 };
 
 export function chosenWorktree(value: string, home = homedir()): string {
@@ -104,6 +113,8 @@ export class HostWorkspace implements SessionWorkspace {
   readonly #sudo: HostSudo | undefined;
   readonly #gitShim: (() => Promise<string | undefined>) | undefined;
   readonly #forgeEnvironment: (() => Promise<Record<string, string> | undefined>) | undefined;
+  readonly #browserSource: (() => BrowserToolchain | undefined) | undefined;
+  readonly #services = new Set<() => void>();
   #activeCommand: string | undefined;
 
   constructor(binding: RunnerBinding, root: string, options: HostWorkspaceOptions = {}) {
@@ -132,6 +143,7 @@ export class HostWorkspace implements SessionWorkspace {
     this.#sudo = windows ? undefined : options.sudo;
     this.#gitShim = options.gitShim;
     this.#forgeEnvironment = options.forgeEnvironment;
+    this.#browserSource = options.browser;
     this.#isolated = Object.freeze({
       ...(windows ? windowsSystemEnvironment() : {}),
       ...sessionEnvironment(this.#identity, { path: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", gitConfig: join(this.#root, "owner.gitconfig") }),
@@ -148,6 +160,55 @@ export class HostWorkspace implements SessionWorkspace {
   get commandEnvironment(): Readonly<Record<string, string>> { return this.#environment; }
   get chosenDirectory(): boolean { return this.#chosen; }
 
+  #driver(name: string): string { return join(this.#root, name, `pikibun-${name}`); }
+
+  get browser(): SessionBrowser | undefined {
+    if (!hostServicesSupported()) return undefined;
+    const found = this.#browserSource?.();
+    return found ? { driver: this.#driver("browser"), chromium: found.executable,
+      host: { state: join(this.#root, "browser-state"), desktop: this.#driver("desktop") } } : undefined;
+  }
+
+  async startService(serve: BrowserServe, options: { socket: string; onOutput: (chunk: Buffer) => void; signal?: AbortSignal }): Promise<ServiceProcess> {
+    if (!hostServicesSupported()) throw new Error("Servers run on Linux and macOS hosts only");
+    if (!isAbsolute(options.socket)) throw new Error("Invalid service socket");
+    await this.initialize();
+    return this.#exclusive(async () => {
+      if (this.#closed || !this.#ready) throw new Error("Sandbox is closed");
+      if (options.signal?.aborted) throw new SandboxProcessError("Service stopped before it started", null, null, "", "");
+      const child = spawn("python3", ["-I", this.#driver("service"), "--host", "--desktop", this.#driver("desktop"), "--socket", options.socket, JSON.stringify(serve)],
+        { cwd: this.worktree, env: this.#environment, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      child.stdin.on("error", () => {});
+      child.stdout.on("data", (chunk: Buffer) => options.onOutput(chunk));
+      child.stderr.on("data", (chunk: Buffer) => options.onOutput(chunk));
+      const untrack = this.processes.add(child.pid);
+      let timer: NodeJS.Timeout | undefined;
+      const signal = (sent: NodeJS.Signals) => {
+        if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+        try { process.kill(-child.pid, sent); } catch { child.kill(sent); }
+      };
+      const kill = () => {
+        child.stdin.end();
+        signal("SIGTERM");
+        timer ??= setTimeout(() => signal("SIGKILL"), SERVICE_STOP_MS);
+        timer.unref?.();
+      };
+      this.#services.add(kill);
+      options.signal?.addEventListener("abort", kill, { once: true });
+      const exited = new Promise<ServiceExit>(resolveExit => {
+        child.once("error", error => resolveExit({ code: null, signal: null,
+          failure: errorCode(error) === "ENOENT" ? "python3 isn't on this host's PATH, and the server's helper runs with it" : `python3 didn't start: ${describe(error)}` }));
+        child.once("close", (code, sent) => resolveExit({ code, signal: sent }));
+      }).finally(() => {
+        if (timer) clearTimeout(timer);
+        untrack();
+        this.#services.delete(kill);
+        options.signal?.removeEventListener("abort", kill);
+      });
+      return { exited, kill };
+    });
+  }
+
   identity(authorize: SandboxAuthorize): Promise<Readonly<SandboxIdentity>> {
     return this.#operation(authorize, async () => this.#reported);
   }
@@ -163,6 +224,15 @@ export class HostWorkspace implements SessionWorkspace {
         }
       }
       if (this.#chosen) await this.#checkChosen();
+      if (hostServicesSupported()) {
+        for (const [name, source] of HOST_DRIVERS) {
+          const driver = this.#driver(name);
+          await mkdir(join(this.#root, name), { recursive: true, mode: 0o700 });
+          await rm(driver, { force: true });
+          await writeFile(driver, source, { mode: 0o500 });
+          await chmod(driver, 0o500);
+        }
+      }
       const config = ownerGitConfig(this.#identity) + (this.#clone ? hostCredentialConfig(process.env.HOME || homedir()) : "");
       await (await pinOwnerConfig(join(this.#root, "owner.gitconfig"), config)).close();
       if (!this.#chosen) {
@@ -489,6 +559,7 @@ export class HostWorkspace implements SessionWorkspace {
   async close(): Promise<void> {
     this.#closed = true;
     this.#cancelActive?.();
+    for (const kill of [...this.#services]) kill();
     await this.#initialization?.catch(() => undefined);
     await this.#exclusive(async () => { this.#ready = false; });
   }

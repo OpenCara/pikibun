@@ -1268,14 +1268,26 @@ function availability(options: Partial<ToolAvailabilityOptions> = {}, answer?: P
 
 test("availability: why the browser or a tunnel isn't offered, from where the session runs and what the host has", () => {
   assert.equal(availability({ sandbox: { browser: {} } as never }).browserUnavailable(), undefined);
-  assert.equal(availability({ onHost: true }).browserUnavailable(), "on-host");
+  assert.equal(availability({ onHost: true, platform: "win32" }).browserUnavailable(), "on-host", "a Windows host runs no browser on itself");
+  for (const platform of ["linux", "darwin"] as const) {
+    assert.equal(availability({ onHost: true, platform, config: { browserStatus: () => ({ state: "missing" }) as never } }).browserUnavailable(), "missing", platform);
+    assert.equal(availability({ onHost: true, platform, config: { sandboxBackend: { kind: "seatbelt" } as never, browserStatus: () => ({ state: "downloading" }) as never } })
+      .browserUnavailable(), "downloading", `${platform}: a session on its host takes the host's browser, whatever sandbox the host's other sessions have`);
+    assert.equal(availability({ onHost: true, platform, sandbox: { browser: {} } as never }).browserUnavailable(), undefined, platform);
+  }
   assert.equal(availability({ config: { sandboxBackend: { kind: "seatbelt" } as never } }).browserUnavailable(), "sandbox");
   assert.equal(availability().browserUnavailable(), undefined, "a host that doesn't say has no reason");
   assert.equal(availability({ config: { browserStatus: () => ({ state: "missing" }) as never } }).browserUnavailable(), "missing");
   assert.equal(availability().tunnelUnavailable(), undefined, "a host without tunnels has no reason to give");
   const tunnels = { status: () => undefined };
-  assert.equal(availability({ config: { tunnels }, onHost: true }).tunnelUnavailable(), "on-host");
-  assert.equal(availability({ config: { tunnels } }).tunnelUnavailable(), "sandbox", "only the Linux sandbox runs tunnels");
+  assert.equal(availability({ config: { tunnels }, onHost: true, platform: "win32" }).tunnelUnavailable(), "on-host");
+  for (const platform of ["linux", "darwin"] as const) {
+    assert.equal(availability({ config: { tunnels }, onHost: true, platform }).tunnelUnavailable(), "missing", `${platform}: the host's own cloudflared, which it hasn't`);
+    const ready = { status: () => ({ source: "auto", state: "ready", downloadable: false }) as never };
+    assert.equal(availability({ config: { tunnels: ready, sandboxBackend: { kind: "seatbelt" } as never }, onHost: true, platform }).tunnelUnavailable(), undefined, platform);
+    assert.equal(availability({ config: { tunnels: ready }, onHost: true, platform }).tunnelOffered(), true, platform);
+  }
+  assert.equal(availability({ config: { tunnels } }).tunnelUnavailable(), "sandbox", "of the sandboxes, only Linux's runs tunnels");
   assert.equal(availability({ config: { tunnels } }).tunnelOffered(), false);
   assert.equal(availability().linuxSandbox(), undefined);
   assert.deepEqual(availability().missingPrograms(new Set()), [], "outside the Linux sandbox nothing is missing");

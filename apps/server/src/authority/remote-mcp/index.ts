@@ -184,7 +184,7 @@ async function noteError(env: Env, serverId: string, error: string): Promise<voi
 }
 
 function settingsPage(c: AppContext, workspaceId: string): Response {
-  return c.redirect(`${appOrigin(c.env)}/#/settings/workspaces/${encodeURIComponent(workspaceId)}`, 302);
+  return c.redirect(`${appOrigin(c.env)}/#/settings/workspaces/${encodeURIComponent(workspaceId)}/agents`, 302);
 }
 
 function toolList(value: unknown, field: 'readOnlyTools' | 'offTools', limit: number = remoteMcpLimits.tools): string[] {

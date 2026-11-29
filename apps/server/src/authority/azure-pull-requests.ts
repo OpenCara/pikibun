@@ -23,7 +23,8 @@ const messageCharacters = 4000;
 const changeEntries = 1000;
 const commitPages = 20;
 const buildPolicy = '0609b952-1397-4640-95ec-e00a01b2c241';
-const sha1 = /^[0-9a-f]{40}$/;
+const sha1 = /^[0-9a-f]{40}$/i;
+const objectId = (value: unknown): string | undefined => typeof value === 'string' && sha1.test(value) ? value.toLowerCase() : undefined;
 const encoder = new TextEncoder();
 
 const record = (value: unknown): Record<string, unknown> => {
@@ -215,33 +216,40 @@ function changes(entries: Record<string, unknown>[]): Change[] {
   return entries.flatMap((entry): Change[] => {
     const item = optionalRecord(entry.item);
     if (item.isFolder === true || item.gitObjectType === 'tree') return [];
-    const path = string(item.path).replace(/^\//, '');
+    const kinds = string(entry.changeType).split(',').map(kind => kind.trim().toLowerCase());
+    const previousPath = string(entry.originalPath || entry.sourceServerItem).replace(/^\//, '');
+    const path = string(item.path).replace(/^\//, '') || (kinds.includes('delete') ? previousPath : '');
     if (!path) return [];
-    const kinds = string(entry.changeType).split(',').map(kind => kind.trim());
-    const object = (value: unknown) => typeof value === 'string' && sha1.test(value) ? value : undefined;
-    const previousPath = string(entry.originalPath ?? entry.sourceServerItem).replace(/^\//, '');
-    if (kinds.includes('delete')) return [{ path, status: 'removed', before: object(item.originalObjectId) ?? object(item.objectId) }];
-    if (kinds.includes('add')) return [{ path, status: 'added', after: object(item.objectId) }];
+    if (kinds.includes('delete')) return [{ path, status: 'removed', before: objectId(item.originalObjectId) ?? objectId(item.objectId) }];
+    if (kinds.includes('add')) return [{ path, status: 'added', after: objectId(item.objectId) }];
     const renamed = kinds.includes('rename') && previousPath && previousPath !== path;
-    return [{ path, ...(renamed ? { previousPath } : {}), status: renamed ? 'renamed' : 'modified', before: object(item.originalObjectId), after: object(item.objectId) }];
+    return [{ path, ...(renamed ? { previousPath } : {}), status: renamed ? 'renamed' : 'modified', before: objectId(item.originalObjectId), after: objectId(item.objectId) }];
   });
 }
 
+interface Revisions { base?: string; head?: string }
+
 export type AzureFileDiff = (before: string, after: string) => UnifiedPatch;
 
-async function fileViews(api: AzureRepositoryApi, found: Change[], difference: AzureFileDiff): Promise<PullRequestFileView[]> {
+async function fileViews(api: AzureRepositoryApi, found: Change[], difference: AzureFileDiff, revisions: Revisions = {}): Promise<PullRequestFileView[]> {
   let fetched = 0;
-  const blob = async (id: string | undefined): Promise<string | null | undefined> => {
-    if (!id) return '';
+  const content = async (url: string): Promise<string | null | undefined> => {
     if (fetched >= fetchedBlobBytes) return undefined;
-    const bytes = await get(api, `${locate(api).repository}/blobs/${id}?$format=octetstream&api-version=7.1`, 'application/octet-stream', pullRequestReviewLimits.patchBytes);
+    const bytes = await get(api, url, 'application/octet-stream', pullRequestReviewLimits.patchBytes);
     if (!bytes) return undefined;
     fetched += bytes.byteLength;
     if (bytes.subarray(0, 8000).includes(0)) return null;
     return new TextDecoder('utf-8').decode(bytes);
   };
-  const read = async (id: string | undefined): Promise<string | null | undefined> => {
-    try { return await blob(id); } catch { return undefined; }
+  const side = (id: string | undefined, path: string, commit: string | undefined): Promise<string | null | undefined> => {
+    const repository = locate(api).repository;
+    if (id) return content(`${repository}/blobs/${id}?$format=octetstream&api-version=7.1`);
+    if (!commit) return Promise.resolve(undefined);
+    return content(`${repository}/items?path=${encodeURIComponent(`/${path}`)}&versionDescriptor.version=${commit}`
+      + '&versionDescriptor.versionType=commit&api-version=7.1');
+  };
+  const read = async (id: string | undefined, path: string, commit: string | undefined): Promise<string | null | undefined> => {
+    try { return await side(id, path, commit); } catch { return undefined; }
   };
   const contents: ({ before: string; after: string } | 'binary' | 'unread' | 'same')[] = new Array(found.length);
   let next = 0;
@@ -250,7 +258,8 @@ async function fileViews(api: AzureRepositoryApi, found: Change[], difference: A
       const index = next++;
       const change = found[index]!;
       if (change.before && change.before === change.after) { contents[index] = 'same'; continue; }
-      const [before, after] = [await read(change.before), await read(change.after)];
+      const before = change.status === 'added' ? '' : await read(change.before, change.previousPath ?? change.path, revisions.base);
+      const after = change.status === 'removed' ? '' : await read(change.after, change.path, revisions.head);
       contents[index] = before === undefined || after === undefined ? 'unread' : before === null || after === null ? 'binary' : { before, after };
     }
   }));
@@ -304,16 +313,22 @@ export async function readAzurePullRequestReview(api: AzureRepositoryApi, number
     json(api, versioned(`${where.repository}/pullRequests/${number}/threads`)),
     checks(api, pull, number),
   ]);
-  const iteration = Math.max(0, ...list(iterations.value).map(item => integer(item.id) ?? 0));
+  const iterationList = list(iterations.value);
+  const iteration = Math.max(0, ...iterationList.map(item => integer(item.id) ?? 0));
+  const latest = iterationList.find(item => integer(item.id) === iteration) ?? {};
+  const revisions: Revisions = {
+    base: objectId(optionalRecord(latest.commonRefCommit).commitId),
+    head: objectId(optionalRecord(latest.sourceRefCommit).commitId) ?? objectId(optionalRecord(pull.lastMergeSourceCommit).commitId),
+  };
   const changed = iteration
     ? await json(api, versioned(`${where.repository}/pullRequests/${number}/iterations/${iteration}/changes?$top=${changeEntries}`))
     : { changeEntries: [] };
   const allChanges = changes(list(changed.changeEntries));
   const more = integer(changed.nextTop) ?? 0;
-  const files = await fileViews(api, allChanges.slice(0, pullRequestReviewLimits.files), difference);
+  const files = await fileViews(api, allChanges.slice(0, pullRequestReviewLimits.files), difference, revisions);
   const commits = commitList.items.flatMap((item): PullRequestCommitView[] => {
-    const sha = string(item.commitId);
-    if (!sha1.test(sha)) return [];
+    const sha = objectId(item.commitId);
+    if (!sha) return [];
     const author = optionalRecord(item.author);
     return [{ sha, message: redactSecrets(string(item.comment)).slice(0, messageCharacters), author: nullableString(author.name), date: string(author.date) }];
   }).reverse();

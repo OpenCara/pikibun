@@ -499,22 +499,28 @@ download the sandbox can't make, a display, and a way to drive it. `piki:browser
     distributions' `chromium` packages' real executable, not their wrapper scripts, Chrome and Edge in `/opt`; else the
     newest Playwright or Puppeteer download; else one the connector downloaded), at a path they give, or downloaded by
     the connector (rule 34). Only an installation is taken: a real executable (ELF on Linux) beside one of Chromium's
-    own files, in a directory that is neither `/` nor the host user's home or above it, so mounting its directory never
+    own files (on macOS, for sessions on the host, a Mach-O executable, whose app keeps those files elsewhere), in a directory that is neither `/` nor the host user's home or above it, so mounting its directory never
     gives a session anything else. The Linux sandbox binds it read-only at `/opt/pikibun/chromium` for shell commands,
     unless it is under `/usr`, and the driver at `/opt/pikibun/browser/pikibun-browser`, written at every open like the
-    git shim. It is looked up for each command, and only on Linux.
-31. **Only in the session's sandbox, never on the host.** Chromium on the host, with its own sandbox, would keep the
-    renderer sandbox ours takes away (Chromium refuses to start with it, or with its seccomp layer alone, where there
-    are no user namespaces), and could outlive a call. But Chromium's sandbox confines the processes that run pages, not
-    the browser process, which would run as the host's user; and the DevTools protocol the agent drives it with is
-    privileged: it opens `file://` pages, sets an upload's files from any path, and saves downloads anywhere. So the
-    agent would reach the host owner's files unless the connector filtered every such feature, and the host's network
-    (its LAN, loopback services, cloud metadata) unless every connection were forced through the session's proxy; the
-    app under test, in the session's sandbox, would be out of its reach; and on a shared host each call would be decided
-    like a host command, by the host's owner. In the session's sandbox all of that is the session's already: a page
-    that exploits Chromium gets what the session has, its files, its branch and the workspace's network, not the host.
-    So sessions that run on the host (unsandboxed hosts, sessions on the host's environment) don't get the tool, and
-    neither do the experimental macOS and Windows sandboxes until they give Chromium a policy of their own.
+    git shim. It is looked up for each command, on Linux and macOS.
+31. **In the session's sandbox, or on the host only for a session that already runs there.** Chromium's sandbox
+    confines the processes that run pages, not the browser process, which on the host runs as the host's user; and the
+    DevTools protocol the agent drives it with is privileged: it opens `file://` pages, sets an upload's files from any
+    path, and saves downloads anywhere. For a sandboxed session that would hand the agent the host owner's files and
+    network, so it runs in the session's sandbox, where all of that is the session's already: a page that exploits
+    Chromium gets what the session has, its files, its branch and the workspace's network, not the host. A session that
+    runs on its host (an unsandboxed host's, a session on the host's environment) has all of that already: its commands
+    run there as the host's user, only for the host's owner and members they granted host commands. So its browser runs
+    there too, as one of its commands (`HostWorkspace.browser`, the driver's `--host`), under the same rule, and gives
+    the agent nothing its commands don't. On the host Chromium keeps its own sandbox around the pages it runs (no
+    `--no-sandbox`), so a page that exploits a renderer doesn't get the host user's files; where the host can't start
+    it (Ubuntu's AppArmor refuses user namespaces to a Chromium without a profile of its own) the call fails and says
+    so, rather than run pages unconfined. Its profile and temporary files are the session's own, beside its data, never
+    in the owner's home; its `localhost` is the host's, so `serve` refuses a port that already answers, which would
+    otherwise be taken for the app. Chromium and the served app run in process groups of their own, which a reaper in a
+    session of its own ends once the driver is gone, so a stopped call, killed with its group, leaves nothing. Windows
+    hosts don't get it yet (the driver needs POSIX process groups), nor do the experimental macOS and Windows sandboxes
+    until they give Chromium a policy of their own.
 32. **Offered only where it runs, and said why where it doesn't.** A session with no Chromium for its sandboxed
     commands isn't offered the tool, rather than offered a tool that only fails; one the workspace turned off is refused
     by name, as rule 16 says. Where the workspace has it on, the session's view says why it has none

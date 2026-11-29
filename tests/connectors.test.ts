@@ -4706,7 +4706,7 @@ test('a remote MCP server that asks for OAuth is signed in to by an admin; Pikib
   };
   const settings = (response: Response) => {
     assert.equal(response.status, 302);
-    assert.equal(response.headers.get('location'), `${origin}/#/settings/workspaces/${encodeURIComponent(s.team.id)}`);
+    assert.equal(response.headers.get('location'), `${origin}/#/settings/workspaces/${encodeURIComponent(s.team.id)}/agents`);
   };
   const listed = async () => (await json<{ servers: WorkspaceMcpServer[] }>(await s.admin.request('GET', path))).servers[0]!;
 

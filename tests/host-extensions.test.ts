@@ -466,8 +466,7 @@ test("an extension's tool runs only where the host's owner lets it, never in a R
   await idle();
   assert.match((await results()).at(-1)!, /shout comes from an extension, which runs on the host's own machine/, "the session's owner has no host command grant");
   assert.deepEqual(await records(), []);
-  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@1.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"],
-    unavailable: [{ source: "piki:browser", tools: ["browser"], reason: "on-host" }] });
+  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@1.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"] });
 
   answer = { ...answer, automaticTools: true };
   await new Promise(resolve => setTimeout(resolve, 10));
@@ -484,12 +483,10 @@ test("an extension's tool runs only where the host's owner lets it, never in a R
   assert.deepEqual((await session.view()).approvals, []);
 
   answer = { extensions: parseWorkspaceExtensions([{ source: "npm:shout@2.0.0" }]), automaticTools: true };
-  assert.deepEqual((await session.view()).extensions, { running: [], missing: ["npm:shout@2.0.0"], builtin: ["pi:codemode"],
-    unavailable: [{ source: "piki:browser", tools: ["browser"], reason: "on-host" }] });
+  assert.deepEqual((await session.view()).extensions, { running: [], missing: ["npm:shout@2.0.0"], builtin: ["pi:codemode"] });
   installed.push({ ...dev!, summary: { ...dev!.summary, source: "npm:shout@2.0.0", dev: false } });
   answer = { extensions: parseWorkspaceExtensions([{ source: "npm:shout@2.0.0", tools: "automatic" }]), automaticTools: true };
-  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@2.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"],
-    unavailable: [{ source: "piki:browser", tools: ["browser"], reason: "on-host" }] });
+  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@2.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"] });
   await send("upgraded", "approval");
   await idle();
   const upgraded = (await records()).at(-1)!;
