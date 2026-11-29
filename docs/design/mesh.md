@@ -1,7 +1,8 @@
 # Pikibun as a mesh, without a server (proposed)
 
-Status: proposed. Nothing here is built. The decisions were taken with the project's owner in a design discussion; the
-transport was chosen after measuring three libraries between real hosts ([What was measured](#what-was-measured)).
+Status: proposed. Nothing here is built. The direction is the project owner's, from a design discussion; which
+decisions they took and which are only proposed here is said under [Decisions](#decisions). The transport was chosen
+after measuring three libraries between real hosts ([What was measured](#what-was-measured)).
 
 Today a Pikibun server keeps workspaces, members, permissions and credentials, and relays every request to the hosts
 that run the agents ([How it works](../how-it-works.md)). This note proposes to remove it. Hosts, apps and browsers
@@ -15,7 +16,8 @@ undone.
 - **A person's things stay the person's.** Model subscriptions and tokens, MCP sign-ins, GitHub, Azure DevOps, Google
   Drive and Notion accounts, skills, extensions, plugins and a profile belong to one person. They should live on
   machines that person trusts and nowhere else, and be lent to a workspace rather than handed over.
-- **No server to run or to trust.** A team needs only its members' machines.
+- **No server to run or to trust.** A team needs its members' machines and a relay they can all reach, which holds
+  nothing.
 - **The code already leans this way.** Model credentials never leave a host. Each OS user has an Ed25519 identity key
   (`apps/runner/src/identity.ts`) and a local server that is the authority for their private sessions
   ([private sessions](local-private-sessions.md)). A personal connection is owned by a member, brought to a workspace
@@ -35,6 +37,9 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 
 ## Decisions
 
+The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline. Their details, and 3, 6, 9, 11 and 12, are proposed here and
+still to be confirmed.
+
 1. **No authority: a signed log on every host.** A change is an operation, signed by its author's key, that names the
    operations its author had already seen. A host keeps every operation and computes the state with one function,
    whatever order they arrived in, so hosts that hold the same operations agree. There is a log per user (their
@@ -49,8 +54,8 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 
 3. **Conflicts have a fixed winner.** Owners outrank admins, and seniority decides within a rank. A removal wins over
    whatever the removed member did alongside it, and those operations are dropped. Rank decides, never a timestamp: a
-   removed member still holds their key and can sign operations that claim an earlier time. Matrix resolves room
-   state the same way and was still repairing it in 2025
+   removed member still holds their key and can sign operations that claim an earlier time. Matrix, whose rooms are
+   replicated logs with a hierarchy of power, was still repairing its rules for this in 2025
    ([Project Hydra](https://matrix.org/blog/2025/08/project-hydra-improving-state-res/)), so this is the part to get
    reviewed hardest.
 
@@ -83,18 +88,20 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 
 9. **Relays have no authority.** A relay sees who talks to whom, not what, and can refuse service; it can't read or
    change anything, and it can be limited to listed endpoint keys. A host with a public address, a domain name and a
-   certificate runs iroh's relay beside the connector, with its address discovery (QUIC over UDP), which is what lets
-   peers find a direct path. The project runs a default one. A host without those can still relay, by a plain HTTP
-   address or through a tunnel, but its peers then stay on the relay. Each device signs "reach me through this relay"
-   into its user's log and an invite link carries the first address, so iroh's hosted lookup service isn't used.
+   certificate runs iroh's relay beside the connector, with its address discovery (QUIC over UDP), which is how peers
+   behind NAT learn the public address a direct path needs. The project runs a default one. A host without those can
+   still relay, by a plain HTTP address or through a tunnel; in the one such case measured, the peers stayed on the
+   relay. Each device signs "reach me through this relay" into its user's log and an invite link carries the first
+   address, so iroh's hosted lookup service isn't used.
 
 10. **A browser is a peer with a device key of its own.** A person enrols it from a device they already have, by
     scanning a code. Its key is limited in what it may do (the other hosts enforce that), expires, and can never enrol
     another device. It is kept as a key the page can use but not export (Ed25519 in WebCrypto, from Chrome 137,
     Firefox 129 and Safari 17) and signs a short-lived connection key at each page load. Browser keys are disposable:
     Safari deletes a site's stored data after seven days of use without a visit, so enrolling has to be quick. A
-    browser's connections always go through a relay, as it can't send UDP. The page comes from the project's site, or
-    from a host a team chooses; whoever serves the page can use the key while the page is open.
+    browser's connections always go through a relay, as it can't send UDP, and only through one with a certificate, as
+    a page served over HTTPS opens no plain connection. The page comes from the project's site, or from a host a team
+    chooses; whoever serves the page can use the key while the page is open.
 
 11. **Phones and desktop apps are peers** through iroh in a Rust module of the Native Shell app. Untested. An app that
     lists a Rust module builds every target from source ([the client's README](../../apps/nsh/README.md)), which is a
@@ -131,10 +138,10 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 ## What was measured
 
 Throwaway scripts, not in this repository, ran one program per machine and measured each pair of machines in both
-directions. The machines were a VPS with a public address behind a firewall that drops unsolicited traffic, a home PC
-behind NAT, the same PC's WSL, and a laptop, at home and then on a weak mobile network whose NAT gives each destination
-a different mapping. Versions: iroh's Node.js bindings 1.2.0 (and its relay 1.5.0 where the relay was ours), js-libp2p
-3.5.2 with `@libp2p/webrtc` 7.0.3, hyperdht 6.37.0, Node.js 24 and 26.
+directions. The machines were a VPS with a public address behind a firewall that dropped unsolicited UDP, a Windows PC
+and a WSL instance behind one home NAT, and a laptop, at home and then on a weak mobile network whose NAT gives each
+destination a different mapping. Versions: iroh's Node.js bindings 1.2.0 (and its relay 1.5.0 where the relay was
+ours), js-libp2p 3.5.2 with `@libp2p/webrtc` 7.0.3, hyperdht 6.37.0, Node.js 24 and 26.
 
 Speeds are MB/s, first machine to second and back, one sample each. js-libp2p ran with two settings changed (below).
 
@@ -146,11 +153,12 @@ Speeds are MB/s, first machine to second and back, one sample each. js-libp2p ra
 
 - **iroh connected every pair in every round with no settings**, starting on a relay and moving to a direct path within
   one to three seconds where one existed.
-- **js-libp2p needed two settings to hold a direct connection between networks.** With its defaults the connection
-  monitor closed a WebRTC connection while a transfer filled a slow link (`abortConnectionOnPingFailure`), and
-  connections that took longer than 6 to 10 seconds to set up were abandoned (`dialTimeout`, `addressDialTimeout`,
-  `inboundUpgradeTimeout`). Its relay path worked for every pair in the two rounds with the laptop on mobile; in an
-  earlier round one relayed connection of six timed out.
+- **js-libp2p needed two settings to hold a direct connection between networks.** With its defaults, in the failure
+  that was traced, the connection monitor closed a WebRTC connection while a transfer filled a slow link
+  (`abortConnectionOnPingFailure`): all six tries from home to the VPS failed. With that off, raising its limits for
+  setting a connection up (`dialTimeout`, `addressDialTimeout`, `inboundUpgradeTimeout`, 6 to 10 seconds by default)
+  took WebRTC from two of six pairs to five of six. Its relay path worked for every pair in the two rounds with the
+  laptop on mobile; in an earlier round one relayed connection of six timed out.
 - **Neither got a direct path through the mobile NAT.** Direct paths to the laptop ran only over a private network it
   shared with the home PC. On such networks everything goes through a relay, so relay capacity matters.
 - **A relay of our own works without iroh's services.** Two endpoints connected through one addressed as plain
@@ -192,7 +200,7 @@ Each phase leaves what came before working.
 
 | Phase | What | The server |
 |---|---|---|
-| 1 | An iroh endpoint in the connector, keyed by the identity key; today's session requests between a host and the desktop app over it, with the server still deciding (#113, with iroh as its transport) | Decides everything |
+| 1 | An iroh endpoint in the connector, keyed by the identity key; today's session requests between a host and the desktop app over it, through the host process the app already runs where it runs one, with the server still deciding (#113, with iroh as its transport) | Decides everything |
 | 2 | The logs and the rules in `packages/shared`; device enrolment; a host checks each request against its copy of the workspace's log and records where the server's answer differs | Decides; hosts compare |
 | 3 | Apps and browsers as peers; relays, address records and invite links | Decides what hasn't moved |
 | 4 | Credentials, skills, extensions and plugins on their owner's trusted hosts, offered to workspaces and lent through the lender's host | Holds no new credential |
