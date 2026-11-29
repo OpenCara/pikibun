@@ -438,7 +438,7 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
     const before = new Set(parsedTools(row.tools_json).map(tool => tool.name));
     const newlyReadOnly = http && input.definition !== undefined && sentReadOnly === undefined
       ? definition!.tools.filter(tool => tool.readOnly && !before.has(tool.name)).map(tool => tool.name) : [];
-    const readOnlyTools = [...new Set([...(sentReadOnly ?? parsedList(row.read_only_tools_json)).filter(item => listed.has(item)), ...newlyReadOnly])];
+    const readOnlyTools = [...new Set([...sentReadOnly?.filter(item => listed.has(item)) ?? parsedList(row.read_only_tools_json), ...newlyReadOnly])];
     const offTools = sentOff?.filter(item => listed.has(item)) ?? parsedList(row.off_tools_json ?? '[]');
     const at = now();
     const ciphertext = input.headers === undefined ? row.headers_ciphertext
