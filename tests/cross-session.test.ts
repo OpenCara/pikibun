@@ -174,7 +174,7 @@ test('an agent lists and reads the sessions its sender can see, and a read never
   await f.refused(f.tool('session-a', ownerId, write, { action: 'read', targetSessionId: 'missing' }), 404, 'not_found');
 });
 
-test('messages go out as their sender, named, recorded and bounded: access, busy sessions, hops, loops and the per-message limit', async t => {
+test('messages go out as their sender, named, recorded and bounded: access, busy sessions, hops and loops', async t => {
   const f = await fixture(t);
   const ownerId = f.owner.user.id;
   f.allow('session-a', 'sessions');
@@ -236,11 +236,10 @@ test('messages go out as their sender, named, recorded and bounded: access, busy
   await f.refused(f.tool('session-a', ownerId, f.admit('session-a', ownerId, { requestId: 'xs:made-up' }), { action: 'send', targetSessionId: 'session-d', message: 'x' }), 403, 'hop_limit');
 
   const busy = f.admit('session-a', ownerId);
-  const burst = await Promise.all(Array.from({ length: crossSessionLimits.perMessage + 3 }, (_, index) =>
+  const burst = await Promise.all(Array.from({ length: 13 }, (_, index) =>
     f.tool('session-a', ownerId, busy, { action: 'ask', targetSessionId: 'session-d', message: `q${index}` })));
-  assert.equal(burst.filter(result => result.status === 202).length, crossSessionLimits.perMessage);
-  assert.deepEqual([...new Set(burst.filter(result => result.status !== 202).map(result => result.body.code))], ['cross_session_limit']);
-  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM session_messages WHERE origin_admission_id = ?").get(busy)!.n, crossSessionLimits.perMessage);
+  assert.equal(burst.filter(result => result.status === 202).length, 13, 'one message sends any number of messages');
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM session_messages WHERE origin_admission_id = ?").get(busy)!.n, 13);
   const refusedOnce = f.admit('session-a', ownerId);
   f.sqlite.prepare("UPDATE sessions SET activity = 'working' WHERE id = 'session-d'").run();
   await f.refused(f.tool('session-a', ownerId, refusedOnce, { action: 'send', targetSessionId: 'session-d', message: 'busy' }), 409, 'session_busy');

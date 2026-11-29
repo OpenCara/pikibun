@@ -9,7 +9,6 @@ export const sessionsWriteActions: readonly SessionsToolAction[] = ["send", "cre
 
 export const crossSessionLimits = {
   maxHops: 3,
-  perMessage: 10,
   children: 20,
   readEntries: 50,
   defaultEntries: 20,
