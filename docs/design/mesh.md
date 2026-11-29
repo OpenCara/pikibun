@@ -81,7 +81,10 @@ still to be confirmed.
    disables or disallows it. They are data (text, or a package pinned to a digest), so they travel beside the log.
 
 8. **One network of peers, carried by iroh.** Every host, app and browser is an [iroh](https://www.iroh.computer)
-   endpoint, addressed by its device key: an Ed25519 key, as the identity key already is. Two peers use a direct path
+   endpoint, addressed by its device key: an Ed25519 key, as the identity key is. The identity key itself can't be the
+   endpoint's, since `pikibun identity import` puts one identity on several computers; it signs each host's device
+   key, and iroh is added as an optional dependency, as `koffi` is, so a host it has no build for keeps working
+   through the server until phase 5. Two peers use a direct path
    where their networks allow and a relay otherwise, and iroh chooses and switches between them itself. Over it run
    the log sync, session requests (the runner already answers them behind `RelayRuntime.fetch` in
    `apps/runner/src/connector/frames.ts`), calls that use a lent credential, and transfers of whole sessions.
@@ -200,7 +203,7 @@ Each phase leaves what came before working.
 
 | Phase | What | The server |
 |---|---|---|
-| 1 | An iroh endpoint in the connector, keyed by the identity key; today's session requests between a host and the desktop app over it, through the host process the app already runs where it runs one, with the server still deciding (#113, with iroh as its transport) | Decides everything |
+| 1 | An iroh endpoint in the connector, with a device key of its own that the identity key signs; today's session requests between a host and the desktop app over it, through the host process the app already runs where it runs one, with the server still deciding (#113, with iroh as its transport) | Decides everything |
 | 2 | The logs and the rules in `packages/shared`; device enrolment; a host checks each request against its copy of the workspace's log and records where the server's answer differs | Decides; hosts compare |
 | 3 | Apps and browsers as peers; relays, address records and invite links | Decides what hasn't moved |
 | 4 | Credentials, skills, extensions and plugins on their owner's trusted hosts, offered to workspaces and lent through the lender's host | Holds no new credential |
