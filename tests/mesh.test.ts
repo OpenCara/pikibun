@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test, { type TestContext } from "node:test";
+import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,6 +21,15 @@ import {
 
 const issuedAt = "2026-11-29T00:00:00.000Z";
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
+const bounded = { timeout: 60_000 };
+const LINGER_MS = 15_000;
+
+after(() => {
+  setTimeout(() => {
+    process.stderr.write(`tests/mesh.test.ts: its process was still running ${LINGER_MS / 1000}s after its last test. Node knows of: ${process.getActiveResourcesInfo().join(", ") || "nothing"}\n`);
+    process.exit(1);
+  }, LINGER_MS).unref();
+});
 
 async function temporary(t: TestContext, prefix: string): Promise<string> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), prefix)));
@@ -131,7 +140,7 @@ test("a host says where its endpoint is once it has a relay, and again only when
   assert.equal(alone.length, 1, "a host started with no relay says so at once");
 });
 
-test("a host's device key is made once, privately, and is the key of its endpoint", async t => {
+test("a host's device key is made once, privately, and is the key of its endpoint", bounded, async t => {
   const directory = await temporary(t, "mesh-device-");
   assert.equal(await savedDeviceKey(directory), undefined, "reading never makes one");
   const [first, again] = await Promise.all([deviceKey(directory), deviceKey(directory)]);
@@ -178,7 +187,7 @@ test("the identity signs each device key once, and again with the key that repla
   assert.equal(await verifyStatement(resigned), true);
 });
 
-test("two endpoints reach each other by device key, and an endpoint answers only what it knows", async t => {
+test("two endpoints reach each other by device key, and an endpoint answers only what it knows", bounded, async t => {
   const [left, right] = await Promise.all([endpoint(t), endpoint(t)]);
   const pong = await left.ping(right.address());
   assert.equal(pong.path.kind, "direct");
@@ -223,7 +232,7 @@ test("a peer that isn't there is given up on in time, and one that came back at 
   assert.equal(reached?.path.kind, "direct");
 });
 
-test("a host's endpoint uses its device key, records its address while it runs, and carries the identity's statement", async t => {
+test("a host's endpoint uses its device key, records its address while it runs, and carries the identity's statement", bounded, async t => {
   const directory = await temporary(t, "mesh-host-");
   const identity = new IdentityStore(join(directory, "identity"));
   const addresses: MeshAddress[] = [];
@@ -334,7 +343,7 @@ test("a connector opens its endpoint before it connects, and closes it when it s
   await assert.rejects(caller.ping(address, { timeoutMs: 400 }), MeshError);
 });
 
-test("a connector without an identity doesn't start: its endpoint's key must be signed", async t => {
+test("a connector without an identity doesn't start: its endpoint's key must be signed", bounded, async t => {
   const dataDir = await temporary(t, "mesh-connector-");
   await writeConnectorState(dataDir, { connectorId: "fixture-connector", token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
   const host = connector(dataDir, { mesh: loopback });

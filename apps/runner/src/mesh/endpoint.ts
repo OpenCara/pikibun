@@ -14,6 +14,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 const ALPN = Array.from(encoder.encode(MESH_ALPN));
 const REQUEST_TIMEOUT = 15_000;
 const SERVE_TIMEOUT = 30_000;
+const CLOSE_TIMEOUT = 10_000;
 const CLOSED = 0n;
 const REFUSED = 1n;
 
@@ -256,12 +257,17 @@ export class MeshEndpoint {
 
   close(): Promise<void> {
     this.#closing ??= (async () => {
-      await this.#watch?.stop().catch(() => {});
+      const settled = async (what: string, work: Promise<unknown> | undefined) => {
+        if (!work) return;
+        try { await within(work, CLOSE_TIMEOUT); }
+        catch (error) { if (error instanceof MeshError) this.#failures.report(`Closing the mesh endpoint: ${what} didn't finish within ${CLOSE_TIMEOUT / 1000}s`, error); }
+      };
+      await settled("stopping its address watch", this.#watch?.stop());
       for (const connection of this.#accepted) end(connection);
       for (const dialing of this.#dialed.values()) void dialing.then(end, () => {});
       this.#dialed.clear();
-      await this.endpoint.close().catch(() => {});
-      await this.#serving.catch(() => {});
+      await settled("closing iroh's endpoint", this.endpoint.close());
+      await settled("its accept loop", this.#serving);
     })();
     return this.#closing;
   }
