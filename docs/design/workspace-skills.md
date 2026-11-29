@@ -62,8 +62,15 @@ manage as they manage remote MCP servers, with no package and no host install. N
      `/api/connectors/self/skills/workspace` with `workspaceId`, within a budget of its own:
      `workspaceSkillsAnswerBytes`, the 4 MB of decision 1 plus room for each row's name, description and paths. It
      keeps the answer by revision, so an unchanged table costs nothing more than the digest.
-   - If that read fails or is refused as too large, only the workspace skills are affected: the session lists the
-     last answer it holds (none before the first), as it does for extension skills a look didn't reach in time.
+   - That read runs in the connector's background, never inside the session's `provide()`: the session takes
+     whatever the connector holds at that moment, so a slow or failed read can't make `SessionSkills.current` miss
+     its wait and drop every provided skill, the extensions' included (`skills.ts`, which lists no skill with an
+     `origin` when `provide()` is late).
+   - What the connector holds when the read doesn't bring a body:
+     - an answer without `skillsRevision`, an empty list, or `workspace_skills_off` replaces what it holds with no
+       skills, so turning the switch off or disabling the last row holds from the next acting message;
+     - a transport failure or a refusal as too large keeps the last body it holds (none before the first), and it
+       tries again at the next workspace extensions answer. Only workspace skills are affected either way.
    - Older connectors don't ask and get none. The switch is `piki:workspace-skills`, on unless a workspace turns it
      off, as `piki:remote-mcp` is; the route checks it itself too and answers `workspace_skills_off`.
 
