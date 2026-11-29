@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { RemoteMcpTransport } from '../../../../../packages/shared/src/remote-mcp.js';
+import { REMOTE_MCP_DEVICE_CLIENT_ID, type RemoteMcpTransport } from '../../../../../packages/shared/src/remote-mcp.js';
 import { MCP_CLIENT, MCP_PROTOCOL_VERSION, RemoteMcpError } from './client.js';
 
 const TIMEOUT_MS = 15_000;
@@ -29,7 +29,6 @@ export interface McpAuthorizationServer {
 }
 
 export const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
-export const DEVICE_CLIENT_ID = /^[\x21-\x7e]{1,255}$/;
 const USER_CODE = /^[\x20-\x7e]{1,64}$/;
 const DEVICE_LIFETIME_S = 15 * 60;
 
@@ -196,7 +195,7 @@ export async function deviceAuthorization(transport: RemoteMcpTransport, server:
   if (!server.deviceAuthorizationEndpoint) {
     throw new RemoteMcpOAuthError('Its authorization server offers no sign-in with a code (no device authorization endpoint): sign in with OAuth, or give it a token, a username and password or a header, with Change sign-in');
   }
-  if (!DEVICE_CLIENT_ID.test(clientId)) throw new RemoteMcpOAuthError('A client ID is one line of at most 255 printable characters, without spaces');
+  if (!REMOTE_MCP_DEVICE_CLIENT_ID.test(clientId)) throw new RemoteMcpOAuthError('A client ID is one line of at most 255 printable characters, without spaces');
   const scope = deviceScope(server);
   const client: McpOAuthClient = {
     ...(server.issuer ? { issuer: server.issuer } : {}), authorizationEndpoint: server.authorizationEndpoint, tokenEndpoint: server.tokenEndpoint,

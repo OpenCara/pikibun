@@ -28,7 +28,7 @@ import { bundledCliDefinitions, parseCliDefinitions, withoutCliHints } from '../
 import type { WorkspaceConnection } from '../packages/shared/src/workspace-connections.js';
 import { groupTools, type ToolGroupSettings } from '../packages/shared/src/tool-groups.js';
 import { parseWorkspaceExtensionsAnswer } from '../packages/shared/src/host-extensions.js';
-import type { McpConnection, RemoteMcpHttpRequest, RemoteMcpHttpResponse, WorkspaceMcpServer } from '../packages/shared/src/remote-mcp.js';
+import type { McpConnection, McpDeviceSignIn, RemoteMcpHttpRequest, RemoteMcpHttpResponse, WorkspaceMcpServer } from '../packages/shared/src/remote-mcp.js';
 import { remoteMcpLimits, remoteMcpToolKey } from '../packages/shared/src/remote-mcp.js';
 import { broughtConnection } from '../apps/server/src/authority/remote-mcp/connections.js';
 import { httpApiPreset } from '../packages/shared/src/http-api-presets.js';
@@ -5281,6 +5281,187 @@ test('a member signs in to their own remote MCP connection with OAuth from the w
   assert.equal((await json<{ servers: WorkspaceMcpServer[] }>(await s.admin.request('GET', path))).servers[0]!.connection?.using, false, 'signed in, but not brought here');
   const signedIn = f.sqlite.prepare("SELECT detail_json FROM audit WHERE action = 'user.mcp_connection.signed_in'").all().map(row => JSON.parse(String(row.detail_json)));
   assert.deepEqual(signedIn.map(item => item.via ?? 'web'), ['web', 'app']);
+});
+
+const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+
+function deviceMcpFake() {
+  const mcpUrl = 'https://studio.example.com/mcp';
+  const valid = new Set<string>();
+  const refresh = new Map<string, string>();
+  const devices = new Map<string, 'pending' | 'slow' | 'approved' | 'denied'>();
+  const forms: URLSearchParams[] = [];
+  const deviceForms: URLSearchParams[] = [];
+  let minted = 0;
+  let started = 0;
+  let device = true;
+  const json = (status: number, value: unknown) => ({ status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) });
+  const transport = async (request: RemoteMcpHttpRequest): Promise<RemoteMcpHttpResponse> => {
+    const method = request.method ?? 'POST';
+    if (request.url === mcpUrl && method === 'POST') {
+      const token = /^Bearer (.+)$/.exec(request.headers.Authorization ?? '')?.[1];
+      if (!token || !valid.has(token)) {
+        return { status: 401, headers: { 'www-authenticate': 'Bearer resource_metadata="https://studio.example.com/.well-known/oauth-protected-resource/mcp"' }, body: '{"error":"authorization_required"}' };
+      }
+      const body = JSON.parse(request.body) as { id?: number; method: string; params?: { name?: string } };
+      if (body.id === undefined) return { status: 202, headers: {}, body: '' };
+      const result = body.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'studio', version: '1' } }
+        : body.method === 'tools/list' ? { tools: [{ name: 'text_to_model', description: 'Make a model.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } } } }] }
+        : { content: [{ type: 'text', text: `${body.params?.name} as ${token}` }] };
+      return json(200, { jsonrpc: '2.0', id: body.id, result });
+    }
+    if (request.url === 'https://studio.example.com/.well-known/oauth-protected-resource/mcp' && method === 'GET') {
+      return json(200, { resource: mcpUrl, authorization_servers: ['https://login.example.com'], scopes_supported: ['asset:read', 'task:read'] });
+    }
+    if (request.url === 'https://login.example.com/.well-known/oauth-authorization-server' && method === 'GET') {
+      return json(200, { issuer: 'https://login.example.com', authorization_endpoint: 'https://login.example.com/oauth2/auth', token_endpoint: 'https://login.example.com/oauth2/token',
+        ...(device ? { device_authorization_endpoint: 'https://login.example.com/oauth2/device/auth' } : {}),
+        grant_types_supported: ['authorization_code', 'refresh_token', DEVICE_GRANT], scopes_supported: ['openid', 'offline_access', 'asset:read', 'task:read'],
+        code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['client_secret_post', 'none'] });
+    }
+    if (request.url === 'https://login.example.com/oauth2/device/auth' && method === 'POST') {
+      const form = new URLSearchParams(request.body);
+      deviceForms.push(form);
+      if (form.get('client_id') !== 'studio-pikibun') return json(400, { error: 'invalid_grant', error_description: 'The client does not have the device_code grant.' });
+      started++;
+      devices.set(`device-${started}`, 'pending');
+      return json(200, { device_code: `device-${started}`, user_code: `USER-${started}`, verification_uri: 'https://login.example.com/device',
+        verification_uri_complete: `https://login.example.com/device?user_code=USER-${started}`, expires_in: 600, interval: 5 });
+    }
+    if (request.url === 'https://login.example.com/oauth2/token' && method === 'POST') {
+      const form = new URLSearchParams(request.body);
+      forms.push(form);
+      assert.equal(form.get('client_id'), 'studio-pikibun');
+      assert.equal(form.get('resource'), mcpUrl);
+      const mint = () => { minted++; const access = `access-${minted}`; const next = `refresh-${minted}`; valid.add(access); refresh.set(next, access);
+        return json(200, { access_token: access, refresh_token: next, token_type: 'bearer', expires_in: 900 }); };
+      if (form.get('grant_type') === DEVICE_GRANT) {
+        const code = form.get('device_code') ?? '';
+        const state = devices.get(code);
+        if (!state) return json(400, { error: 'expired_token' });
+        if (state === 'pending') return json(400, { error: 'authorization_pending' });
+        if (state === 'slow') { devices.set(code, 'pending'); return json(400, { error: 'slow_down' }); }
+        devices.delete(code);
+        return state === 'denied' ? json(400, { error: 'access_denied' }) : mint();
+      }
+      if (form.get('grant_type') === 'refresh_token') {
+        const old = form.get('refresh_token') ?? '';
+        if (!refresh.has(old)) return json(400, { error: 'invalid_grant' });
+        refresh.delete(old);
+        return mint();
+      }
+    }
+    return { status: 404, headers: {}, body: '' };
+  };
+  return { mcpUrl, valid, devices, forms, deviceForms, transport, withoutDevice: () => { device = false; } };
+}
+
+test('a member signs in to their own connection with a code where its OAuth lets no client register itself; Pikibun polls no sooner than asked, keeps and renews the sign-in, and the connection serves a workspace', async t => {
+  const f = await fixture(t); const s = await sharedSession(f, ['identity']);
+  const fake = deviceMcpFake();
+  f.env.REMOTE_MCP_TRANSPORT = fake.transport;
+  const path = '/api/workspaces/' + s.team.id + '/mcp-servers';
+  await json(await s.admin.request('POST', path, { name: 'Studio', prefix: 'studio', url: fake.mcpUrl, signInAs: 'members' }), 201);
+  const connections = '/api/mcp-connections';
+  const { connection } = await json<{ connection: McpConnection }>(await s.creator.request('POST', connections, { name: 'Studio', url: fake.mcpUrl }), 201);
+  const web = await s.creator.request('GET', `${connections}/${connection.id}/oauth/start`);
+  assert.equal(web.headers.get('location'), `${origin}/#/settings/profile`);
+  const failed = (await json<{ connections: McpConnection[] }>(await s.creator.request('GET', connections))).connections[0]!;
+  assert.match(failed.error ?? '', /no dynamic client registration.*sign in with a code \(OAuth with a code, given the client ID its makers give apps\)/);
+
+  const device = `${connections}/${connection.id}/oauth/device`;
+  await denied(await s.creator.request('POST', device, {}), 400, 'invalid_mcp_connection');
+  await denied(await s.creator.request('POST', device, { clientId: 'two words' }), 400, 'invalid_client_id');
+  await denied(await s.admin.request('POST', device, { clientId: 'studio-pikibun' }), 404, 'not_found');
+  const refused = await json<{ code: string; error: string }>(await s.creator.request('POST', device, { clientId: 'studio-codex' }), 502);
+  assert.equal(refused.code, 'mcp_sign_in_failed');
+  assert.match(refused.error, /refused to start a sign-in with a code \(invalid_grant\): check the client ID/);
+  const { signIn } = await json<{ signIn: McpDeviceSignIn }>(await s.creator.request('POST', device, { clientId: ' studio-pikibun ' }), 201);
+  const { id: _id, expiresAt, ...shown } = signIn;
+  assert.deepEqual(shown, { userCode: 'USER-1', verificationUri: 'https://login.example.com/device', verificationUriComplete: 'https://login.example.com/device?user_code=USER-1', interval: 5 });
+  assert.ok(Date.parse(expiresAt) > Date.now() + 590_000 && Date.parse(expiresAt) <= Date.now() + 600_000);
+  const asked = fake.deviceForms.at(-1)!;
+  assert.deepEqual(['client_id', 'scope', 'resource'].map(name => asked.get(name)), ['studio-pikibun', 'asset:read task:read offline_access', fake.mcpUrl],
+    'its scopes, and offline_access so the sign-in can be renewed');
+
+  const poll = (id = signIn.id, client = s.creator) => client.request('POST', `${device}/${id}`);
+  const tokenCalls = () => fake.forms.filter(form => form.get('grant_type') === DEVICE_GRANT).length;
+  const due = () => f.sqlite.prepare('UPDATE mcp_device_sign_ins SET next_poll_at = 0').run();
+  assert.deepEqual(await json(await poll()), { status: 'pending', interval: 5 });
+  assert.equal(tokenCalls(), 0, 'polled no sooner than its interval');
+  await denied(await poll(signIn.id, s.admin), 404, 'not_found');
+  due();
+  assert.deepEqual(await json(await poll()), { status: 'pending', interval: 5 });
+  assert.equal(tokenCalls(), 1);
+  fake.devices.set('device-1', 'slow');
+  due();
+  assert.deepEqual(await json(await poll()), { status: 'pending', interval: 10 }, 'slow_down adds 5 seconds');
+  assert.equal(Number(f.sqlite.prepare('SELECT interval_ms FROM mcp_device_sign_ins').get()!.interval_ms), 10_000);
+  fake.devices.set('device-1', 'approved');
+  due();
+  const done = await json<{ status: string; connection: McpConnection }>(await poll());
+  assert.equal(done.status, 'signed-in');
+  assert.ok(done.connection.oauth?.signedInAt);
+  assert.equal(done.connection.error, undefined);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM mcp_device_sign_ins').get()!.n, 0);
+  await denied(await poll(), 400, 'device_sign_in_expired');
+
+  await json(await s.creator.request('PUT', `${connections}/${connection.id}/workspaces/${s.team.id}`));
+  const answer = parseWorkspaceExtensionsAnswer(await json(await self(f, s.connector, 'extensions/workspace', { workspaceId: s.team.id, remoteTools: true })));
+  const route = answer.remoteTools![0]!.route;
+  const call = () => self(f, s.connector, route, { sessionId: s.session.id, actorId: s.session.ownerId, admissionId: admit(f, s.session.id, s.session.ownerId), callId: 'call-1', arguments: { prompt: 'crate' } });
+  assert.equal((await json<{ result: string }>(await call())).result, 'text_to_model as access-1');
+  fake.valid.delete('access-1');
+  assert.equal((await json<{ result: string }>(await call())).result, 'text_to_model as access-2', 'renewed as any OAuth sign-in is');
+  assert.equal(fake.forms.find(form => form.get('grant_type') === 'refresh_token')?.get('client_id'), 'studio-pikibun', 'with the client ID it signed in with');
+
+  const replaced = (await json<{ signIn: McpDeviceSignIn }>(await s.creator.request('POST', device, { clientId: 'studio-pikibun' }), 201)).signIn;
+  const declined = (await json<{ signIn: McpDeviceSignIn }>(await s.creator.request('POST', device, { clientId: 'studio-pikibun' }), 201)).signIn;
+  await denied(await poll(replaced.id), 400, 'device_sign_in_expired');
+  fake.devices.set('device-3', 'denied');
+  due();
+  await denied(await poll(declined.id), 400, 'device_sign_in_declined');
+  const expired = (await json<{ signIn: McpDeviceSignIn }>(await s.creator.request('POST', device, { clientId: 'studio-pikibun' }), 201)).signIn;
+  f.sqlite.prepare('UPDATE mcp_device_sign_ins SET expires_at = 0').run();
+  await denied(await poll(expired.id), 400, 'device_sign_in_expired');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM mcp_device_sign_ins').get()!.n, 0);
+  assert.equal((await json<{ result: string }>(await call())).result, 'text_to_model as access-2', 'a sign-in that failed leaves the one kept');
+
+  const stored = JSON.stringify(f.sqlite.prepare('SELECT * FROM mcp_connections').all()) + JSON.stringify(f.sqlite.prepare('SELECT * FROM mcp_device_sign_ins').all())
+    + JSON.stringify(f.sqlite.prepare('SELECT * FROM audit').all());
+  assert.ok(!/access-\d|refresh-\d|device-\d/.test(stored), 'tokens and device codes are kept only encrypted and never audited');
+  const signedIn = f.sqlite.prepare("SELECT detail_json FROM audit WHERE action = 'user.mcp_connection.signed_in'").all().map(row => JSON.parse(String(row.detail_json)));
+  assert.deepEqual(signedIn.map(item => item.via), ['device']);
+});
+
+test('an owner or admin signs a workspace\'s server in with a code, members can\'t, and a server without sign-in with a code or an HTTP API says why', async t => {
+  const f = await fixture(t); const s = await sharedSession(f, ['identity']);
+  const fake = deviceMcpFake();
+  f.env.REMOTE_MCP_TRANSPORT = fake.transport;
+  const path = '/api/workspaces/' + s.team.id + '/mcp-servers';
+  const { server } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('POST', path, { name: 'Studio', prefix: 'studio', url: fake.mcpUrl }), 201);
+  assert.match(server.error ?? '', /needs a sign-in \(HTTP 401\)/);
+  const device = `${path}/${server.id}/oauth/device`;
+  await denied(await s.creator.request('POST', device, { clientId: 'studio-pikibun' }), 403, 'forbidden');
+  const { signIn } = await json<{ signIn: McpDeviceSignIn }>(await s.admin.request('POST', device, { clientId: 'studio-pikibun' }), 201);
+  await denied(await s.creator.request('POST', `${device}/${signIn.id}`), 403, 'forbidden');
+  fake.devices.set('device-1', 'approved');
+  f.sqlite.prepare('UPDATE mcp_device_sign_ins SET next_poll_at = 0').run();
+  const done = await json<{ status: string; server: WorkspaceMcpServer }>(await s.admin.request('POST', `${device}/${signIn.id}`));
+  assert.equal(done.status, 'signed-in');
+  assert.ok(done.server.oauth?.signedInAt);
+  assert.equal(done.server.error, undefined);
+  assert.deepEqual(done.server.tools.map(tool => tool.toolName), ['studio_text_to_model']);
+  const signedIn = f.sqlite.prepare("SELECT detail_json FROM audit WHERE action = 'workspace.mcp.signed_in'").all().map(row => JSON.parse(String(row.detail_json)));
+  assert.deepEqual(signedIn.map(item => [item.via, item.tools]), [['device', 1]]);
+
+  fake.withoutDevice();
+  const none = await json<{ code: string; error: string }>(await s.admin.request('POST', device, { clientId: 'studio-pikibun' }), 502);
+  assert.match(none.error, /^Signing in failed: Its authorization server offers no sign-in with a code/);
+  const tripo = httpApiPreset('tripo')!;
+  const { server: api } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('POST', path,
+    { kind: 'http', name: tripo.name, prefix: tripo.prefix, url: tripo.url, headers: { Authorization: 'Bearer key' }, definition: tripo.definition }), 201);
+  await denied(await s.admin.request('POST', `${path}/${api.id}/oauth/device`, { clientId: 'studio-pikibun' }), 409, 'http_api_oauth');
 });
 
 test('a protected resource covers only its own origin and path, and an authorization server\'s metadata must name the issuer it was asked for', async () => {

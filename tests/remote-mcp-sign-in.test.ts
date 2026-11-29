@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { remoteMcpSignInHeaders, remoteMcpSignInMethods, remoteMcpSignInOf } from '../packages/shared/src/remote-mcp.js';
 
 test('each remote MCP sign-in method becomes the headers Pikibun keeps for it', () => {
-  assert.deepEqual(remoteMcpSignInMethods.map(method => method.value), ['oauth', 'token', 'basic', 'header', 'none']);
+  assert.deepEqual(remoteMcpSignInMethods.map(method => method.value), ['oauth', 'device', 'token', 'basic', 'header', 'none']);
   assert.deepEqual(remoteMcpSignInHeaders({ method: 'oauth' }), {});
+  assert.deepEqual(remoteMcpSignInHeaders({ method: 'device' }), {}, 'a sign-in with a code keeps no headers: its tokens are kept as an OAuth sign-in\'s');
   assert.deepEqual(remoteMcpSignInHeaders({ method: 'none' }), {});
   assert.deepEqual(remoteMcpSignInHeaders({ method: 'token', token: ' ghp_abc ' }), { Authorization: 'Bearer ghp_abc' });
   assert.deepEqual(remoteMcpSignInHeaders({ method: 'token', token: 'Bearer ghp_abc' }), { Authorization: 'Bearer ghp_abc' }, 'a pasted Bearer prefix isn\'t doubled');

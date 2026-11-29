@@ -15,6 +15,7 @@ import {
   APP_EXPIRED, appPage, appRedirectUri, callbackCode, discover, discoveredDetail, exchangeCode, failure, oauthRedirectUri, setStateCookie, signInClient, STATE_TTL,
   type Credentials, type Discovered, type OAuthKeeper, type SignInOwner,
 } from './credentials.js';
+import { deviceClientId, pollDeviceSignIn, startDeviceSignIn } from './device.js';
 import { authorizationUrl, parseOAuthSecret, type McpOAuthClient, type McpOAuthSecret } from './oauth.js';
 
 export interface ConnectionRow {
@@ -37,6 +38,7 @@ const notDeleted = (workspace: string) => `NOT EXISTS (SELECT 1 FROM deleted_wor
 const addBody = fields({ name: z.unknown(), url: z.unknown(), headers: z.unknown() }, 'Only name, url and headers are accepted.', { code: 'invalid_mcp_connection' });
 const changeBody = fields({ name: z.unknown(), headers: z.unknown(), refresh: z.unknown() },
   'Change name or headers, or set refresh to true.', { code: 'invalid_mcp_connection', some: true });
+const deviceBody = fields({ clientId: z.unknown() }, 'Only clientId is accepted.', { code: 'invalid_mcp_connection', required: ['clientId'] });
 
 export function connectionKeeper(env: Env, connectionId: string, owner: SignInOwner = 'member'): OAuthKeeper {
   return {
@@ -496,6 +498,29 @@ export function registerMcpConnections(app: Hono<AppEnv>): void {
         .bind(id(), connectionId, actor, row.url, await sha256(begin), expiresAt, now()),
     ]);
     return c.json({ url: `${appOrigin(c.env)}/api/mcp-servers/oauth/app/begin?${new URLSearchParams({ token: begin }).toString()}`, expiresAt: new Date(expiresAt).toISOString() }, 201);
+  });
+
+  app.post('/api/mcp-connections/:connectionId/oauth/device', async c => {
+    const actor = c.get('auth').userId;
+    const connectionId = identifier(c.req.param('connectionId'), 'connectionId');
+    await assertVaultConfigured(c.env);
+    const input = await body(c, deviceBody, { maxBytes: 1024 });
+    const clientId = deviceClientId(input.clientId);
+    const row = await ownRow(c.env, actor, connectionId);
+    return c.json({ signIn: await startDeviceSignIn(c.env, { connection: connectionId }, actor, row.url, clientId, 'member') }, 201);
+  });
+
+  app.post('/api/mcp-connections/:connectionId/oauth/device/:signInId', async c => {
+    const actor = c.get('auth').userId;
+    const connectionId = identifier(c.req.param('connectionId'), 'connectionId');
+    const signInId = identifier(c.req.param('signInId'), 'signInId');
+    const row = await ownRow(c.env, actor, connectionId);
+    const polled = await pollDeviceSignIn(c.env, { connection: connectionId }, actor, signInId, 'member');
+    if (polled.status === 'pending') return c.json({ status: 'pending', interval: polled.interval });
+    if (polled.url !== row.url || !await keepSignIn(c.env, row.id, actor, polled.url, polled.secret, { via: 'device' })) {
+      fail(409, 'mcp_connection_changed', 'The connection changed while signing in: sign in to it again.');
+    }
+    return c.json({ status: 'signed-in', connection: await viewOf(c.env, actor, connectionId) });
   });
 
   app.delete('/api/mcp-connections/:connectionId/oauth', async c => {
