@@ -40,9 +40,10 @@ export function meshRelays(given?: readonly string[], env: string | undefined = 
   return values;
 }
 
-export function meshAnnouncer(write: (line: string) => void): (address: MeshAddress) => void {
+export function meshAnnouncer(write: (line: string) => void, relays: MeshRelays = "default"): (address: MeshAddress) => void {
   let announced: string | undefined;
   return address => {
+    if (!address.relay && relays !== "none" && announced === undefined) return;
     const line = `Mesh endpoint: device ${address.device}, ${address.relay ? `through the relay ${address.relay}` : "with no relay"}. "pikibun mesh status" shows its address.`;
     if (line === announced) return;
     announced = line;

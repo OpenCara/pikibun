@@ -11,7 +11,7 @@ export function loadIroh(): Iroh {
   try { loaded = createRequire(import.meta.url)("@number0/iroh") as Iroh; }
   catch (error) {
     throw new ConnectorSetupError(`Pikibun's network can't start on this computer: iroh, which carries it, has no build for ${process.platform} ${process.arch}, or its package isn't installed. `
-      + "It is built for Linux and Windows on x64 and arm64, and for Macs with Apple silicon. Reinstall pikibun (npm install -g pikibun@latest) if this computer is one of those.", { cause: error });
+      + "It is built for Linux (x64, arm64 and 32-bit ARM), Windows (x64 and arm64) and Macs with Apple silicon. Reinstall pikibun (npm install -g pikibun@latest) if this computer is one of those.", { cause: error });
   }
   return loaded;
 }

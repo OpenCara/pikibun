@@ -9,7 +9,7 @@ import { createConnector, writeConnectorState, type ConnectorSocket } from "../a
 import { IdentityStore } from "../apps/runner/src/identity.js";
 import { deviceKey, savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
 import { MeshEndpoint, MeshError } from "../apps/runner/src/mesh/endpoint.js";
-import { HostMesh, meshRelays, readMeshStatus } from "../apps/runner/src/mesh/host.js";
+import { HostMesh, meshAnnouncer, meshRelays, readMeshStatus } from "../apps/runner/src/mesh/host.js";
 import { loadIroh } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain, reachedLine } from "../apps/runner/src/mesh-cli.js";
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
@@ -110,6 +110,25 @@ test("the relays a host uses are iroh's own unless it names others, or none", ()
   assert.equal(meshRelays(["none"], "https://relay.one.example"), "none");
   assert.throws(() => meshRelays(["relay.example"], undefined), ConnectorSetupError);
   assert.throws(() => meshRelays(undefined, "none,https://relay.example"), /this isn't one: none/);
+});
+
+test("a host says where its endpoint is once it has a relay, and again only when that changes", async () => {
+  const device = (await keyPair()).publicKey;
+  const relay = "https://relay.pikibun.example./";
+  const lines: string[] = [];
+  const announce = meshAnnouncer(line => lines.push(line));
+  announce({ device, direct: ["192.168.1.20:4433"] });
+  assert.deepEqual(lines, [], "a relay is on its way: nothing to say yet");
+  announce({ device, relay, direct: ["192.168.1.20:4433"] });
+  announce({ device, relay, direct: ["192.168.1.20:5544"] });
+  assert.deepEqual(lines, [`Mesh endpoint: device ${device}, through the relay ${relay}. "pikibun mesh status" shows its address.`]);
+  announce({ device });
+  assert.equal(lines.length, 2, "losing the relay is said");
+  assert.match(lines[1]!, /with no relay/);
+
+  const alone: string[] = [];
+  meshAnnouncer(line => alone.push(line), "none")({ device, direct: ["192.168.1.20:4433"] });
+  assert.equal(alone.length, 1, "a host started with no relay says so at once");
 });
 
 test("a host's device key is made once, privately, and is the key of its endpoint", async t => {

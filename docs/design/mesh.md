@@ -1,8 +1,10 @@
-# Pikibun as a mesh, without a server (proposed)
+# Pikibun as a mesh, without a server
 
-Status: proposed. Nothing here is built. The direction is the project owner's, from a design discussion; which
-decisions they took and which are only proposed here is said under [Decisions](#decisions). The transport was chosen
-after measuring three libraries between real hosts ([What was measured](#what-was-measured)).
+Status: being built, its first step only ([What is built](#what-is-built)). The direction is the project owner's, from a
+design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
+They also decided how Pikibun gets there: in full and once, with nothing kept compatible with the server it has today
+([The cut-over](#the-cut-over)). The transport was chosen after measuring three libraries between real hosts
+([What was measured](#what-was-measured)).
 
 Today a Pikibun server keeps workspaces, members, permissions and credentials, and relays every request to the hosts
 that run the agents ([How it works](../how-it-works.md)). This note proposes to remove it. Hosts, apps and browsers
@@ -83,8 +85,9 @@ still to be confirmed.
 8. **One network of peers, carried by iroh.** Every host, app and browser is an [iroh](https://www.iroh.computer)
    endpoint, addressed by its device key: an Ed25519 key, as the identity key is. The identity key itself can't be the
    endpoint's, since `pikibun identity import` puts one identity on several computers; it signs each host's device
-   key, and iroh is added as an optional dependency, as `koffi` is, so a host it has no build for keeps working
-   through the server until phase 5. Two peers use a direct path
+   key. iroh is a dependency of the connector, not an optional one, and a host that can't open its endpoint doesn't
+   start: nothing falls back to a server ([The cut-over](#the-cut-over)). So a computer iroh has no build for can't
+   be a host until there is one ([What iroh costs](#what-iroh-costs)). Two peers use a direct path
    where their networks allow and a relay otherwise, and iroh chooses and switches between them itself. Over it run
    the log sync, session requests (the runner already answers them behind `RelayRuntime.fetch` in
    `apps/runner/src/connector/frames.ts`), calls that use a lent credential, and transfers of whole sessions.
@@ -192,22 +195,75 @@ iroh used its public relays, so the two libraries' setup times can't be compared
   log sync is ours to write.
 - **Bulk transfer through the Node.js bindings is slow**: about 8 to 10 MB/s on one machine, where js-libp2p moved
   300 MB/s over TCP. Enough for transcripts and logs; moving a session may need a native module of our own.
-- **The bindings trail the Rust crate** (1.2 against 1.5) and have no build for Intel Macs.
+- **The bindings trail the Rust crate** (1.2 against 1.5) and have no build for Intel Macs: they are built for Linux
+  on x64, arm64 and 32-bit ARM, Windows on x64 and arm64, Macs with Apple silicon, and Android. An Intel Mac can't
+  be a host until iroh publishes a build or we build a module of our own.
 - **A browser is relay-only**, and iroh publishes no npm package for it: a small Rust wrapper compiled to WebAssembly
   is ours to build.
 - **Direct paths need a relay with address discovery**, which needs a certificate and a reachable UDP port.
 
-## Phases
+## The cut-over
 
-Each phase leaves what came before working.
+This note first proposed five phases, each leaving the Pikibun server working beside the mesh until the last. The
+owner decided against that: nothing has to stay compatible with the server architecture, and Pikibun moves to the
+mesh in full, once. So:
 
-| Phase | What | The server |
+- No part of the mesh is optional, switched on per host, or backed by a path through the server. A host that can't
+  open its endpoint doesn't start.
+- No step has the server "still deciding" over iroh, or a host comparing its own answer with the server's. Each step
+  below is built as it will finally be, and deletes what it replaces.
+- A connector, an app and a workspace from before the cut-over don't work with ones from after it. Nothing
+  negotiates versions between the two.
+
+The order of the steps is proposed here, not the owner's. Each stands on the ones before it.
+
+| Step | What | What it replaces |
 |---|---|---|
-| 1 | An iroh endpoint in the connector, with a device key of its own that the identity key signs; today's session requests between a host and the desktop app over it, through the host process the app already runs where it runs one, with the server still deciding (#113, with iroh as its transport) | Decides everything |
-| 2 | The logs and the rules in `packages/shared`; device enrolment; a host checks each request against its copy of the workspace's log and records where the server's answer differs | Decides; hosts compare |
-| 3 | Apps and browsers as peers; relays, address records and invite links | Decides what hasn't moved |
-| 4 | Credentials, skills, extensions and plugins on their owner's trusted hosts, offered to workspaces and lent through the lender's host | Holds no new credential |
-| 5 | A workspace runs with no server. An existing one moves by its owner signing a founding operation written from the server's rows | None |
+| 1 | Every host has a device key that its identity signs, and an iroh endpoint that uses it (decision 8) | Nothing: the rest stands on it |
+| 2 | The logs and the rules in `packages/shared`: operations, the one function from a log to its state, the conflict rules and the rules' version (decisions 1, 2, 3, 5 and 12) | The tables of members, roles and grants behind `apps/server/src/authority` |
+| 3 | A host keeps its user's log and its workspaces' logs and syncs them with its peers; a device is enrolled by a code from one already enrolled; a workspace is founded by a key and joined by a link (decisions 2, 4 and 5) | Sign-in, pairing codes and invitations |
+| 4 | A host answers its peers' session requests over iroh and decides each from its own logs | The relay (`connector-hub.ts`), its tickets and the authorization callback |
+| 5 | The apps are peers: desktops and phones through iroh in a Rust module, a browser through WebAssembly and a relay. What they asked the server's API they ask hosts (decisions 10 and 11) | The server's HTTP API, and the client's use of it (`packages/client`) |
+| 6 | Credentials, skills, extensions and plugins on their owner's trusted hosts, offered to workspaces and lent through the lender's host (decisions 6 and 7) | The vault, the GitHub broker and push identities |
+| 7 | Relays of our own with address records in the logs (decision 9), and whatever the [open questions](#open-questions) settle on | What is left of the server |
+
+Between step 2 and step 5 the apps have no server to talk to and no hosts that answer them yet, so those steps
+can't be released one at a time: see [Open questions](#open-questions) for how they land.
+
+## What is built
+
+Step 1, on hosts.
+
+- **The device key.** A host makes an Ed25519 key of its own the first time it starts: `device.json` in its state
+  directory (`apps/runner/src/mesh/device-key.ts`), `0600` and linked into place, as the identity key is. It is the
+  host's and not the person's: an exported identity doesn't carry it, and two hosts on one computer have one each.
+  Its 32-byte seed is the endpoint's secret key, so the public key Pikibun writes (base64url) and the endpoint ID
+  iroh writes (hex) are the same bytes.
+- **The `device` statement.** The identity signs "device key `D` is one of mine" (`packages/shared/src/identity.ts`),
+  in the form of its other statements, and refuses its own key as a device. The host keeps the statement in the
+  identity's directory (`devices/<key>.json`) and signs it again once the identity key is rotated, reset or replaced.
+  The device doesn't sign back. iroh already proves that an endpoint holds its key, so an identity that names
+  someone else's device hands that device its own authority and takes none.
+- **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key before they pair or
+  connect (`apps/runner/src/mesh/endpoint.ts` and `host.ts`), and stop if they can't. The host that a Pikibun on
+  this computer runs for itself (`pikibun serve`) opens none: it goes with the server. An endpoint uses iroh's public
+  relays until the project runs its own, or the ones `--relay` or `PIKIBUN_MESH_RELAYS` name (`none` for no relay),
+  and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its
+  direct addresses (`MeshAddress` in `packages/shared/src/mesh.ts`).
+- **Requests.** One protocol, `pikibun/mesh/1`. A request is one JSON message on a stream of its own and its answer
+  is one JSON message back, each at most 64 KiB. An endpoint takes 64 connections, 16 open streams on each, and waits
+  30 seconds for a request to arrive whole. The only request so far is `ping`; one an endpoint doesn't know is
+  answered with an error, not dropped. The bindings take and return bytes as arrays of numbers, which is the cost
+  [What iroh costs](#what-iroh-costs) gives for bulk transfer.
+- **`pikibun mesh`.** `status` shows a host's device key, the identity that signs it and, while the host runs, its
+  address (the host records it in `mesh.json` in its state directory as it changes). `ping` reaches another host by
+  that address, from an endpoint with a key made for the one run, and says for each answer whether it came directly
+  or through a relay. Between two endpoints on one computer, one addressed by iroh's public relay alone, the first
+  answer took 1.5 and 2.7 seconds in two runs, the connection included, and came over a direct path, as did the later
+  ones in 1 to 4 ms.
+
+Nothing uses the endpoint for a session yet, and no host checks a peer's identity: an endpoint answers a ping from
+anyone who knows its address.
 
 ## Open questions
 
@@ -218,4 +274,12 @@ Each phase leaves what came before working.
 - **History while a host is offline.** A session's conversation stays on its host, as today. Whether a person's other
   trusted hosts keep a copy is undecided.
 - **How the logs stay small.** Probably snapshots that owners sign; not designed.
-- **Whether phase 1 is worth shipping alone**, before any of the rest is decided in detail.
+- **How the cut-over lands.** Steps 2 to 5 don't work one at a time ([The cut-over](#the-cut-over)). Either they
+  are built on one branch and merged together, while `main` keeps taking fixes for the server it still has, or each
+  is merged as it is built and nothing is released from `main` until step 5 is in. Undecided.
+- **What an existing workspace keeps.** The owner ruled out compatibility between the two architectures, not what
+  happens to the workspaces, sessions and credentials a Pikibun server holds today. The first version of this note
+  had an existing workspace move by its owner signing a founding operation written from the server's rows; sessions
+  are already on their hosts. Undecided.
+- **The default relay.** Hosts use iroh's public relays until the project runs one (decision 9), which needs a
+  machine with a public address, a domain name and a certificate.

@@ -1,6 +1,6 @@
 # pikibun
 
-Connect your Linux or WSL2 Pi host to a [Pikibun](https://pikibun.com) workspace. The connector uses outbound WebSocket only; no inbound port or tunnel is needed.
+Connect your Linux or WSL2 Pi host to a [Pikibun](https://pikibun.com) workspace. The connector reaches the Pikibun server over an outbound WebSocket and opens its endpoint in Pikibun's peer-to-peer network (see [The mesh](#the-mesh)); no inbound port or tunnel is needed.
 
 Or run Pikibun itself on your own computer, for yourself: `npx pikibun@latest serve` (see [Running Pikibun on your own computer](#running-pikibun-on-your-own-computer)).
 
@@ -8,6 +8,7 @@ Or run Pikibun itself on your own computer, for yourself: `npx pikibun@latest se
 
 - Linux or WSL2 (native Windows is unsupported)
 - Node.js 24 or newer
+- A computer [iroh](https://www.iroh.computer) is built for: x64, arm64 or 32-bit ARM on Linux, x64 or arm64 on Windows, Apple silicon on a Mac (not an Intel Mac)
 - Pi configured locally with the providers and models you want to offer
 - `bubblewrap`, Python 3, Git and `flock` (util-linux)
 
@@ -42,9 +43,20 @@ npx pikibun@latest identity import identity.key
 npx pikibun@latest identity rotate                    # a new key, signed over by the old one
 ```
 
+### The mesh
+
+Every host is a peer of one network, carried by iroh, which Pikibun is moving to in place of its server ([design](https://github.com/OpenCara/pikibun/blob/main/docs/design/mesh.md)). When it starts, the connector opens its endpoint there: a UDP socket, and a connection to a relay that peers reach it through where there is no direct path. The endpoint's key is the host's own (`device.json` in the state directory), signed by your identity. A host that can't open its endpoint doesn't start. Nothing reaches a session through it yet: it answers a ping.
+
+```sh
+npx pikibun@latest mesh status          # this host's device key, its signer and, while it runs, its address
+npx pikibun@latest mesh ping ADDRESS    # reach another host by the address its status shows: directly, or through a relay
+```
+
+The relays are iroh's public ones unless `--relay URL` (repeatable) or `PIKIBUN_MESH_RELAYS` (comma-separated) names others; `none` uses no relay, and then only peers that can reach one of the host's own addresses find it. See [The host's endpoint in the mesh](https://github.com/OpenCara/pikibun/blob/main/docs/hosts.md#the-hosts-endpoint-in-the-mesh).
+
 Connector 0.8.0 moved the default state directory from `~/.local/share/opencara/connector` to `~/.local/share/pikibun/connector` without moving anything: to keep a pairing made by an older connector, run `npx pikibun@latest connect --state-dir ~/.local/share/opencara/connector`, or pair the machine again.
 
-Run `npx pikibun connect --help` for all options. The connector takes only what pairing and this machine's own setup need (`--state-dir`, `--pi-agent-dir`, `--model`, `--resources`, `--unsafe-no-sandbox`, `--experimental-sandbox`).
+Run `npx pikibun connect --help` for all options. The connector takes only what pairing and this machine's own setup need (`--state-dir`, `--pi-agent-dir`, `--model`, `--relay`, `--resources`, `--unsafe-no-sandbox`, `--experimental-sandbox`).
 
 ### From the Pikibun app
 

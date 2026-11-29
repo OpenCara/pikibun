@@ -53,8 +53,8 @@ Options:
 This machine's own setup, when the defaults don't fit:
   --state-dir PATH         Private connector state (default ~/.local/share/pikibun/connector)
   --identity-dir PATH      Your identity, shared by every connection on this computer, which
-                           signs your private workspace's settings (default
-                           ~/.local/share/pikibun/identity; see "pikibun identity --help")
+                           signs this host's device key and your private workspace's settings
+                           (default ~/.local/share/pikibun/identity; see "pikibun identity --help")
   --relay URL              A relay other peers reach this host through where there is
                            no direct path (repeatable; "none" for no relay). Default:
                            PIKIBUN_MESH_RELAYS, else iroh's public relays
@@ -303,7 +303,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     allowFaux: values["allow-faux"], allowTestShell: values["allow-test-shell"], capabilities: hostCapabilities });
   const connector = createConnector({
     dataDir, identityDir, ...(privateHome ? { privateHome } : {}),
-    mesh: { relays }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }),
+    mesh: { relays }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }, relays),
     server: values.server, pairing, replacePairing: values.force, localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}),
     ...(values["build-caches"] ? { buildCacheRoot: resolve(values["build-caches"]) } : {}),
     remoteExtensionInstalls: values["no-remote-installs"] !== true,

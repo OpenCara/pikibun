@@ -317,6 +317,19 @@ By default each session downloads its clones itself. With **Repository cache** s
 - `npx pikibun@latest cache list` shows each cached repository, its size and how many sessions keep objects in it, and the Git LFS files kept. `npx pikibun@latest cache prune --older-than 30` forgets sessions idle for longer than that many days and collects what nothing reaches any more; a clone in such a session loses the objects it borrowed. It also deletes Git LFS files no session used for that long. Both take `--state-dir`.
 - The same two commands cover the host's build caches: `list` adds each one's size, workspace, and whether it is the shared copy or whose, and `prune` deletes those nothing wrote to for that long, never following a link a session left in one. Give `--build-caches PATH` where the connector was started with it. While build caches are on, the connector itself deletes files every 10 minutes once they pass 90% of their size limit (or of their filesystem, with `--build-caches` and `--resources`), down to 80%. The room is shared equally between workspaces, and within a workspace between its copies (the shared one and each owner's), with what one leaves unused going to the others: only a copy holding more than its share loses files, its least recently written first, so one workspace or person filling a cache never empties another's. A file dated in the future counts from when it was really changed. What can't be measured goes before anything else: a directory nested more than 64 levels deep, then a copy of more than a million entries, which is emptied.
 
+## The host's endpoint in the mesh
+
+Pikibun is moving from its server to a network of peers, carried by [iroh](https://www.iroh.computer): hosts, apps and browsers that reach each other by key ([design](design/mesh.md)). The first part of it is on every host started by `pikibun connect` or by the app: when the host starts, before it pairs or connects, it opens its **endpoint** in that network.
+
+- **Its key.** The endpoint is addressed by the host's **device key**, an Ed25519 key the host makes the first time it starts (`device.json` in its state directory, readable by you alone). It is this host's own: two hosts on one computer have one each, and it isn't part of your [identity](design/portable-sessions.md#the-identity)'s export. Your identity signs it, which is what will say that the host is yours.
+- **What it opens.** A UDP socket on a port the system picks, and an outbound connection to a **relay**. Two peers talk directly where their networks allow, and through the relay otherwise; the relay sees who talks to whom and never what, since everything is encrypted between the two endpoints. Nothing needs to be opened in a firewall. The relays are iroh's public ones (`*.relay.n0.iroh.link`) until the project runs its own; `--relay URL` (repeatable), or `PIKIBUN_MESH_RELAYS` for the app's hosts (comma-separated), names others, and `none` uses no relay, so that only peers that can reach one of the host's own addresses find it. A host's address is given to a peer whole (its key, its relay and its own addresses): iroh's lookup service isn't used.
+- **A host that can't open it doesn't start.** That is a computer iroh has no build for (it is built for Linux on x64, arm64 and 32-bit ARM, Windows on x64 and arm64, and Macs with Apple silicon, so not for Intel Macs), or one whose identity can't be read.
+- **What uses it.** Nothing reaches a session through it yet: it answers a ping, from anyone who has its address. Sessions still go through the Pikibun server.
+
+`pikibun mesh status` shows a host's device key, the identity that signs it and, while the host runs, its address (`--state-dir` for a host that isn't the default one). `pikibun mesh ping ADDRESS`, on another computer, reaches the host by that address and says for each answer whether it came directly or through a relay. iroh starts on the relay and moves to a direct path where the two networks allow one, usually within a few seconds, so the later answers show which it settled on.
+
+The host that a Pikibun on your own computer runs for itself (`pikibun serve`, and the one that keeps your private sessions) has no endpoint.
+
 ## Connector options
 
 | Option | Effect |
@@ -327,6 +340,7 @@ By default each session downloads its clones itself. With **Repository cache** s
 | `--state-dir PATH` | Connector state (default `~/.local/share/pikibun/connector`) |
 | `--pi-agent-dir PATH` | Pi's configuration and auth directory (default: Pi's own) |
 | `--model PROVIDER/MODEL` | Offer this model (repeatable) instead of `enabledModels` |
+| `--relay URL` | A relay peers reach this host's [endpoint](#the-hosts-endpoint-in-the-mesh) through (repeatable; `none` for no relay). Default: `PIKIBUN_MESH_RELAYS`, else iroh's public relays |
 | `--resources PATH` | Operator-provisioned resource limits that let commands run in every session |
 | `--build-caches PATH` | Where the host keeps [build caches](design/build-caches.md) (default `build-caches` in the state directory); with `--resources`, required for them and checked to be a dedicated, private filesystem mount (`rw,nosuid,nodev`) |
 | `--no-extension-models` | Never load an extension's model providers into the connector, whatever its owner ticks as [providing models](extensions.md#models-an-extension-provides) in Pikibun |

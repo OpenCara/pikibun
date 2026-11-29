@@ -658,6 +658,18 @@ New private sessions live on their computer's own Pikibun, and other servers for
 - **A digest stands only for a report the server checked.** A connector may send the digest of its last report instead of the report; the server takes it only if it is the one it made itself for that connector's last applied report, still held in memory, under an hour old and with no row changed since. Anything else is answered with a request for the report, which is checked as before.
 - **Not covered:** the other server signs its users in, so while the computer is connected to it, it can act as the owner on these sessions, as any server can for sessions attached to it.
 
+## A host's endpoint in the mesh
+
+Every host started by `pikibun connect` or by the app opens an iroh endpoint ([design](mesh.md#what-is-built)), which anyone who has its address can connect to. What keeps that safe while nothing checks who a peer is:
+
+- **It answers a ping and nothing else.** The one request an endpoint knows carries a nonce and gets it back. No request reaches a session, a file or the connector's state, so an endpoint gives a stranger nothing but the fact that a Pikibun host is there. Requests that reach sessions come with the step that decides them from the logs, never before it.
+- **A host is found only by an address it gave out.** An endpoint doesn't publish itself to iroh's lookup service, so its key alone doesn't lead to it: a peer needs its relay or one of its own addresses too, which the host writes only to `mesh.json` in its state directory (`0600`) and shows to its own user (`pikibun mesh status`).
+- **The device key is the host's alone.** `device.json` is `0600` in the connector's `0700` state directory, linked into place so that two starts make one key, and refused if it is readable by anyone else or doesn't match its public half. It never leaves the computer: an exported identity doesn't carry it, and the identity's `device` statement names only its public half.
+- **The identity never becomes an endpoint's key.** One identity is on several computers after `pikibun identity import`, and two endpoints with one key would take each other's connections; a `device` statement that names the identity's own key is refused when signed and when parsed.
+- **Bounded.** A message is at most 64 KiB and read to its end before anything is parsed; an endpoint holds 64 connections with 16 open streams each and gives a peer 30 seconds to send a request whole, so a peer that opens streams and sends nothing holds a bounded number of them. A relay never sees a message: iroh encrypts between the two endpoints.
+- **A relay learns who talks to whom.** The relays are iroh's public ones until the project runs its own; a host's owner names others, or none, with `--relay` or `PIKIBUN_MESH_RELAYS`.
+- **Not covered:** an endpoint doesn't know whose device is asking, and whoever has a host's address learns that it is online.
+
 ## Single instance
 
 The server holds a database lock while it runs ([One server per database](../self-hosting.md#one-server-per-database)): live state (connected hosts, requests in flight, live updates, the password hashing queue) is in memory, and a second server would split it. On Postgres the lock lives on a connection of its own, which the server keeps watching (`apps/server/src/db/instance-lock.ts`): if that connection drops it takes the lock again, and if another server got it first, or the database stays unreachable for a minute, it stops rather than run beside it.
