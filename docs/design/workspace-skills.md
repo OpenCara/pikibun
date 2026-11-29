@@ -25,32 +25,47 @@ manage as they manage remote MCP servers, with no package and no host install. N
 ## Decisions
 
 1. **An authority table, as remote MCP servers have.** `workspace_skills` (`apps/server/src/authority/workspace-skills/`),
-   at most 32 per workspace, managed by owners and admins at `/api/workspaces/:id/skills` and under **Settings →
+   at most 20 per workspace (`extensionSkillLimits.skills`, which `planSkills` applies to each source, so a 21st
+   would be saved and never listed), managed by owners and admins at `/api/workspaces/:id/skills` and under **Settings →
    Workspaces →** the workspace **→ Extensions → Skills**. A row holds:
    - `name`: a command name (`session-commands.ts`' rules, as an extension skill's), unique in the workspace;
    - `description`: required, at most 1,024 characters (Pi's limit, which the prompt applies anyway);
    - `enabled`, and `disableModelInvocation` (answers to `/skill:<name>` only, as the front matter key does);
    - `source`: one of
      - `{ kind: "text", files }`: `SKILL.md`'s body and up to 49 further text files, edited on the page;
-     - `{ kind: "repository", repository, path, commit }`: a folder in one of the workspace's repositories at a pinned
-       commit, which the Pikibun server reads through the forge with the workspace's access when the row is saved
-       and when someone presses **Update** (which moves the pin to the branch's head, as a person's decision).
+     - `{ kind: "repository", repository, branch, path, commit }`: a folder in one of the workspace's repositories at
+       a pinned commit, which the Pikibun server reads through the forge with the workspace's access when the row is
+       saved and when someone presses **Update** (which moves the pin to the head of `branch`, the repository's
+       default branch unless the row names another, as a person's decision). What it read is kept in the row, as a
+       `text` source's files are, so delivering it never reads the forge, and a branch deleted or rewritten later
+       changes nothing until the next **Update**.
    - optionally `mcpServer`: the id of a remote MCP server; the skill is then served only while that server is
      enabled and shared, and the server's page lists it.
 
    Bounds are an extension skill's, checked on save and again in the session (`planSkills`): file paths that stay in
-   the folder and don't start with a dot, text only, 256 KB a file, 1 MB a skill, 50 files.
+   the folder and don't start with a dot, text only, 256 KB a file, 1 MB a skill, 50 files; and 4 MB for all of a
+   workspace's skills together, so a full table doesn't take 20 MB to deliver (decision 3).
 
 2. **Why a pinned repository source, not only text.** Text kept in a database loses what a repository gives a skill:
    history, review in a pull request, and changing with the code it describes. A pinned commit keeps those, and keeps
    the trust of a row only an owner or admin moves: the text listed is the text at the commit a person chose, not
    whatever the branch says now. The repository's own `.pi/skills` stay as they are, under `piki:skills`.
 
-3. **Delivered with the workspace's extensions.** A connector that announces `workspaceSkills` in its capabilities
-   asks with `workspaceSkills: true` on `/api/connectors/self/extensions/workspace` and gets
-   `WorkspaceExtensionsAnswer.skills`: the enabled rows' names, descriptions and files, bounded as above. Older
-   connectors don't ask and get none. The switch is `piki:workspace-skills`, on unless a workspace turns it off, as
-   `piki:remote-mcp` is.
+3. **Delivered in a request of their own.** The skills' files don't go in `WorkspaceExtensionsAnswer`: the connector
+   reads that answer within `WORKSPACE_EXTENSIONS_LIMIT` (`remoteMcpAnswerBytes`), which is sized for every remote
+   tool and rejects an answer past it whole, so skills there would take the workspace's extensions and remote tools
+   down with them. Instead:
+   - A connector that announces `workspaceSkills` in its capabilities asks with `workspaceSkills: true` on
+     `/api/connectors/self/extensions/workspace`, and the answer carries only `skillsRevision`: a digest of the
+     enabled rows (their names, descriptions, files and the switch), or none when there are none.
+   - When the revision differs from the one it holds, the connector reads
+     `/api/connectors/self/skills/workspace` with `workspaceId`, within a budget of its own:
+     `workspaceSkillsAnswerBytes`, the 4 MB of decision 1 plus room for each row's name, description and paths. It
+     keeps the answer by revision, so an unchanged table costs nothing more than the digest.
+   - If that read fails or is refused as too large, only the workspace skills are affected: the session lists the
+     last answer it holds (none before the first), as it does for extension skills a look didn't reach in time.
+   - Older connectors don't ask and get none. The switch is `piki:workspace-skills`, on unless a workspace turns it
+     off, as `piki:remote-mcp` is; the route checks it itself too and answers `workspace_skills_off`.
 
 4. **Copied and listed as an extension's skills are.** The session treats the answer as one more `ProvidedSkills`
    beside the extensions', with `piki:workspace-skills` as its source: before each message that may act,
@@ -93,9 +108,11 @@ manage as they manage remote MCP servers, with no package and no host install. N
 
 - **Prompt space.** Every enabled skill's name and description is in every session's list. The existing caps hold
   (100 skills and 20,000 characters for the whole list, shared with the repositories' and extensions' skills), and a
-  workspace can disable a row or mark it `disableModelInvocation` rather than delete it.
-- **One more provider per message.** The answer comes with the workspace's extensions, which the connector already
-  asks for, and the copy check adds one read per copied file, as it does for extension skills.
+  workspace can disable a row or mark it `disableModelInvocation` rather than delete it. A workspace's 20 count
+  toward those 100 like any extension's 20, so the list's own note on how many it left out still applies.
+- **One more provider per message.** The revision rides on the workspace extensions answer the connector already
+  asks for; the skills' files are read only when it changes (decision 3). The copy check adds one read per copied
+  file, as it does for extension skills.
 
 ## Phases
 
