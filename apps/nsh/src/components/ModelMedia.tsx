@@ -35,15 +35,15 @@ export async function download(url: string, budget: number = modelViewerLimits.m
   return bytes;
 }
 
-const files = new Map<string, Promise<Uint8Array>>();
-function modelBytes(link: MediaLink, sessionId: string): Promise<Uint8Array> {
+const downloading = new Map<string, Promise<Uint8Array>>();
+export function modelBytes(link: MediaLink, sessionId: string): Promise<Uint8Array> {
   const key = `${sessionId}\n${link.path}`;
-  const known = files.get(key);
+  const known = downloading.get(key);
   if (known) return known;
   const value = download(link.url);
-  files.set(key, value);
-  value.catch(() => { if (files.get(key) === value) files.delete(key); });
-  while (files.size > 3) files.delete(files.keys().next().value!);
+  downloading.set(key, value);
+  const settled = () => { if (downloading.get(key) === value) downloading.delete(key); };
+  value.then(settled, settled);
   return value;
 }
 
@@ -97,34 +97,46 @@ function ModelView(props: { link: MediaLink; sessionId: string; label: string; t
     });
   });
   let view: WebViewRef | undefined;
-  let alive = true;
+  let epoch = 0;
   let spent = 0;
-  cleanup(() => { alive = false; });
-  const post = (message: HostMessage) => { if (alive) view?.postMessage(JSON.stringify(message)); };
-  async function send(id: number, bytes: Uint8Array) {
-    post({ t: "begin", id, size: bytes.length });
+  let queue: Promise<void> = Promise.resolve();
+  cleanup(() => { epoch++; });
+  effect(() => { generation(); epoch++; });
+  const post = (page: number, message: HostMessage) => { if (page === epoch) view?.postMessage(JSON.stringify(message)); };
+  async function send(page: number, id: number, bytes: Uint8Array) {
+    post(page, { t: "begin", id, size: bytes.length });
     for (let offset = 0; offset < bytes.length; offset += modelViewerLimits.chunkBytes) {
-      if (!alive) return;
-      post({ t: "chunk", id, data: encodeBase64(bytes.subarray(offset, offset + modelViewerLimits.chunkBytes)) });
+      if (page !== epoch) return;
+      post(page, { t: "chunk", id, data: encodeBase64(bytes.subarray(offset, offset + modelViewerLimits.chunkBytes)) });
       await new Promise(resolve => setTimeout(resolve, 0));
     }
-    post({ t: "end", id });
+    post(page, { t: "end", id });
+  }
+  function deliver(page: number, id: number, load: (budget: number) => Promise<Uint8Array>) {
+    queue = queue.then(async () => {
+      if (page !== epoch) return;
+      try {
+        const bytes = await load(modelViewerLimits.maxBytes - spent);
+        if (page !== epoch) return;
+        spent += bytes.length;
+        await send(page, id, bytes);
+      } catch (reason) {
+        post(page, { t: "fail", id, message: errorMessage(reason).slice(0, 500) });
+      }
+    });
   }
   function received(data: string) {
     const message = viewerMessage(data);
     if (!message) return;
     if (message.t === "ready") {
       phase.set({ state: "loading" });
+      const page = ++epoch;
       spent = 0;
-      modelBytes(props.link, props.sessionId).then(bytes => {
-        spent = bytes.length;
-        return send(0, bytes);
-      }, reason => post({ t: "fail", id: 0, message: errorMessage(reason).slice(0, 500) }));
+      queue = Promise.resolve();
+      deliver(page, 0, () => modelBytes(props.link, props.sessionId));
     } else if (message.t === "need") {
-      companion(props.sessionId, props.link.path, message.uri, modelViewerLimits.maxBytes - spent).then(bytes => {
-        spent += bytes.length;
-        return send(message.id, bytes);
-      }, reason => post({ t: "fail", id: message.id, message: errorMessage(reason).slice(0, 500) }));
+      deliver(epoch, message.id, budget => budget > 0 ? companion(props.sessionId, props.link.path, message.uri, budget)
+        : Promise.reject(new Error(`The model's files pass the ${modelViewerLimits.maxBytes / 1024 / 1024} MB the chat shows.`)));
     } else if (message.t === "loaded") phase.set({ state: "shown", triangles: message.triangles, points: message.points, animations: message.animations });
     else if (message.t === "error") phase.set({ state: "failed", message: message.message });
     else phase.set({ state: "lost" });
