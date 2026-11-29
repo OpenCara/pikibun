@@ -33,6 +33,7 @@ import {
   oauthRedirectUri, parsedList, parsedTools, signInClient, STATE, STATE_TTL, stateCookie, transport, withCredentials,
   type Credentials, type Discovered, type OAuthKeeper, type SignInOwner,
 } from './credentials.js';
+import { deviceClientId, pollDeviceSignIn, startDeviceSignIn } from './device.js';
 import { authorizationUrl, clientMetadataDocument, clientMetadataDocumentUrl, MCP_CLIENT_METADATA_PATH, parseOAuthSecret, type McpOAuthClient, type McpOAuthSecret } from './oauth.js';
 
 interface ServerRow {
@@ -93,6 +94,7 @@ const changeBytes = 64 * 1024 + 4 * remoteMcpLimits.tools * 132 + httpApiLimits.
 const addBytes = 64 * 1024 + httpApiLimits.definitionBytes;
 
 const finishBody = fields({ code: z.unknown() }, 'Only code is accepted.');
+const deviceBody = fields({ clientId: z.unknown() }, 'Only clientId is accepted.', { code: 'invalid_mcp_server', required: ['clientId'] });
 
 const secretContext = (serverId: string) => `remote-mcp:${serverId}`;
 const oauthContext = (serverId: string) => `remote-mcp-oauth:${serverId}`;
@@ -540,6 +542,35 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
     catch (failed) { return declined(failure(failed)); }
     if (!await keepSignIn(c.env, row, actor, saved.url, secret)) return declined('the server or your role changed while signing in');
     return settingsPage(c, row.workspace_id);
+  });
+
+  app.post('/api/workspaces/:id/mcp-servers/:serverId/oauth/device', async c => {
+    const workspaceId = identifier(c.req.param('id')); const actor = c.get('auth').userId;
+    const serverId = identifier(c.req.param('serverId'), 'serverId');
+    await requireMember(c.env, workspaceId, actor, ['owner', 'admin']);
+    await assertVaultConfigured(c.env);
+    const input = await body(c, deviceBody, { maxBytes: 1024 });
+    const clientId = deviceClientId(input.clientId);
+    const row = await serverRow(c.env, workspaceId, serverId);
+    notShared(row);
+    notHttp(row);
+    return c.json({ signIn: await startDeviceSignIn(c.env, { server: serverId }, actor, row.url, clientId, 'workspace') }, 201);
+  });
+
+  app.post('/api/workspaces/:id/mcp-servers/:serverId/oauth/device/:signInId', async c => {
+    const workspaceId = identifier(c.req.param('id')); const actor = c.get('auth').userId;
+    const serverId = identifier(c.req.param('serverId'), 'serverId');
+    const signInId = identifier(c.req.param('signInId'), 'signInId');
+    await requireMember(c.env, workspaceId, actor, ['owner', 'admin']);
+    const row = await serverRow(c.env, workspaceId, serverId);
+    notShared(row);
+    notHttp(row);
+    const polled = await pollDeviceSignIn(c.env, { server: serverId }, actor, signInId, 'workspace');
+    if (polled.status === 'pending') return c.json({ status: 'pending', interval: polled.interval });
+    if (polled.url !== row.url || !await keepSignIn(c.env, row, actor, polled.url, polled.secret, { via: 'device' })) {
+      fail(409, 'mcp_server_changed', 'The server, its address or your role changed while signing in: sign in to it again.');
+    }
+    return c.json({ status: 'signed-in', server: await serverView(c.env, workspaceId, serverId, actor) });
   });
 
   app.post('/api/workspaces/:id/mcp-servers/:serverId/oauth/app', async c => {

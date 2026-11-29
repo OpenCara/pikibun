@@ -164,16 +164,17 @@ export function remoteMcpHeaders(value: unknown): Record<string, string> {
   return headers;
 }
 
-export type RemoteMcpSignInMethod = "oauth" | "token" | "basic" | "header" | "none";
+export type RemoteMcpSignInMethod = "oauth" | "device" | "token" | "basic" | "header" | "none";
 
 export type RemoteMcpSignIn =
-  | { method: "oauth" | "none" }
+  | { method: "oauth" | "device" | "none" }
   | { method: "token"; token: string }
   | { method: "basic"; username: string; password: string }
   | { method: "header"; name: string; value: string };
 
 export const remoteMcpSignInMethods: readonly { value: RemoteMcpSignInMethod; label: string; hint: string }[] = Object.freeze([
   { value: "oauth", label: "OAuth", hint: "Sign in on the server's own page, which opens once it's added. The server must offer OAuth with dynamic client registration; where it doesn't, Pikibun asks for a token or password instead" },
+  { value: "device", label: "OAuth with a code", hint: "For a server whose OAuth lets no app register itself but takes a code (Tripo Studio, for one): give the client ID its makers give apps, then enter the code Pikibun shows on the server's own page" },
   { value: "token", label: "Token", hint: "An API key or personal access token, sent as Authorization: Bearer <token>" },
   { value: "basic", label: "Username and password", hint: "Sent as Authorization: Basic, HTTP basic authentication" },
   { value: "header", label: "Custom header", hint: "Any header the server asks for, such as X-API-Key" },
@@ -189,6 +190,7 @@ function base64(value: string): string {
 export function remoteMcpSignInHeaders(signIn: RemoteMcpSignIn): Record<string, string> {
   switch (signIn.method) {
     case "oauth":
+    case "device":
     case "none":
       return {};
     case "token": {
@@ -217,6 +219,17 @@ export function remoteMcpSignInOf(server: Pick<WorkspaceMcpServer, "oauth" | "he
   if (!server.headerNames.length) return "none";
   return server.headerNames.some(name => name.toLowerCase() === "authorization") ? "token" : "header";
 }
+
+export interface McpDeviceSignIn {
+  id: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string;
+  expiresAt: string;
+  interval: number;
+}
+
+export const REMOTE_MCP_DEVICE_CLIENT_ID = /^[\x21-\x7e]{1,255}$/;
 
 export const REMOTE_MCP_APP_LINK = "pikibun://mcp/sign-in";
 const APP_SIGN_IN_CODE = /^[A-Za-z0-9_-]{43}$/;

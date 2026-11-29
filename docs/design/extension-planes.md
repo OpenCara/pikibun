@@ -321,7 +321,10 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
   (`^[a-z][a-z0-9]{0,15}$`, unique in the workspace, starting each tool's name), an `https://` address without
   credentials, and up to 8 headers, which are encrypted with `VAULT_KEY` (context `remote-mcp:<id>`), never shown again
   (only their names) and never audited. The Pikibun server speaks Streamable HTTP (JSON or SSE answers, `Mcp-Session-Id`,
-  `MCP-Protocol-Version: 2025-06-18`), lists tools on save and on **List tools again** (15 s), and calls them (60 s),
+  `MCP-Protocol-Version`: it offers `2025-06-18` in `initialize` and then sends the version the server's answer chose,
+  where that is a date, since a server that speaks only newer versions, as Tripo Studio's does, answers `initialize` with
+  one of its own and refuses every later request that names another with HTTP 400; it uses nothing of MCP that differs
+  between them), lists tools on save and on **List tools again** (15 s), and calls them (60 s),
   each answer capped at 1 MB and a result shown to the model at 64 KB, text parts only. A `PATCH` that changes `url`
   must give `headers` too (`{}` or `null` for none): the stored headers are never sent to another address
   (`mcp_headers_required`).
@@ -419,6 +422,31 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
   sign-in, as it does the headers; the bearer token replaces any `Authorization` header the server also has. A failed
   sign-in is shown as the server's error (`Signing in failed: ...`) on the settings page it returns to (the workspace's
   Agents tab, where its servers are).
+- **Remote MCP OAuth with a code**: an authorization server that offers neither a client ID metadata document nor
+  dynamic client registration, so Pikibun can't be a client of its own there, may still sign in clients its makers
+  registered with the device authorization grant (RFC 8628): Tripo Studio's MCP (`https://msapi.tripo3d.ai/mcp`, an Ory
+  Hydra at `oauth.tripo3d.ai`) is one. `discoverOAuth` keeps its `device_authorization_endpoint` (where its
+  `grant_types_supported` lists the device code grant or says nothing) and whether it offers `offline_access`, and a
+  failed sign-in for want of registration says so and offers this instead. A member signing in gives the client ID
+  (`POST /api/workspaces/:id/mcp-servers/:serverId/oauth/device`, owners and admins, or
+  `POST /api/mcp-connections/:connectionId/oauth/device` for their own connection, `{clientId}`: one line of printable
+  characters, at most 255, a public identifier the server's makers publish, which Pikibun keeps with the sign-in and
+  renews with); Pikibun discovers the server again, asks the device authorization endpoint for a code with that client
+  ID, the server's scopes plus `offline_access` where offered (or the sign-in couldn't be renewed) and `resource`, and
+  answers with the user code, the `https://` page to enter it on (and its complete form, with the code) and when it
+  expires (at most 15 minutes). The client and the device code are kept encrypted in `mcp_device_sign_ins` (context
+  `mcp-device-sign-in:<id>`), one per member and server or connection: starting another replaces it. The member's app
+  polls `POST .../oauth/device/:signInId`, which only the member who started it can, and Pikibun asks the token endpoint
+  at most once an interval (the server's, 5 seconds by default, at most 60; `slow_down` adds 5), claimed with a
+  compare-and-set on `next_poll_at` so two polls at once ask once; until then it answers `pending` with the seconds to
+  wait. `authorization_pending` is `pending`; `access_denied` and `expired_token` end it, saying so; any other refusal
+  with an OAuth error ends it with the server's error (502 `mcp_sign_in_failed`); an answer without one (a transport
+  failure, a 5xx page) leaves it open and says so (503 `mcp_sign_in_unavailable`), and the app keeps polling, since the
+  member may still approve the code within its time. The token it gets is kept and renewed as
+  any OAuth sign-in (`keepSignIn`, audited with `via: 'device'`), for a workspace's server only while the member is still
+  an owner or admin and the server's address hasn't changed, as the callback checks. There is no redirect, so the same
+  flow serves the web and the apps. It is a public client like the others: the client ID is no secret, and only the
+  member who enters the code on the server's own page, signed in there, makes it a sign-in to their account.
 - **Signing in right after connecting**: adding a server (or a member's own connection) that asks for a sign-in goes
   straight on to it, rather than leaving a Sign in button to find. With OAuth chosen, the web opens `oauth/start` at
   once and the app its system-browser link; any other method the server refused (a 401 or 403) opens the sign-in sheet

@@ -100,6 +100,57 @@ describe("settings", () => {
     await app.waitFor("text:Its new sign-in is kept encrypted.");
   });
 
+  test("Profile signs in to a remote MCP server with a code: it shows the code, opens the server's page, and finishes by itself once the server answers", async () => {
+    const at = "2026-11-20T10:00:00.000Z";
+    const mine = { id: "mc1", name: "Studio", url: "https://studio.example.com/mcp", headerNames: [] as string[], workspaces: [], offeredIn: [], shares: [], createdAt: at, updatedAt: at,
+      error: "The server needs a sign-in (HTTP 401): sign in to it with Sign in" as string | undefined, oauth: undefined as { signedInAt: string } | undefined };
+    const page = "https://login.example.com/device?user_code=WDJB-MJHT";
+    let connections: typeof mine[] = [];
+    let polls = 0;
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections } }),
+      [`POST ${ORIGIN}/api/mcp-connections`]: () => { connections = [mine]; return { status: 201, body: { connection: mine } }; },
+      [`POST ${ORIGIN}/api/mcp-connections/mc1/oauth/device`]: { status: 201, body: { signIn: { id: "ds1", userCode: "WDJB-MJHT", verificationUri: "https://login.example.com/device",
+        verificationUriComplete: page, expiresAt: "2099-01-01T00:10:00.000Z", interval: 5 } } },
+      [`POST ${ORIGIN}/api/mcp-connections/mc1/oauth/device/ds1`]: () => {
+        polls++;
+        if (polls === 1) return { body: { status: "pending", interval: 5 } };
+        if (polls === 2) return { status: 503, body: { code: "mcp_sign_in_unavailable", error: "Still waiting: It couldn't be reached. The sign-in stays open, so ask again." } };
+        const connection = { ...mine, error: undefined, oauth: { signedInAt: at } };
+        connections = [connection];
+        return { body: { status: "signed-in", connection } };
+      },
+    }, { clock: {} });
+    await app.waitFor("id:mcp-connections");
+    await app.press("id:mcp-connection-add");
+    await app.waitFor("id:mcp-connection-name");
+    await app.type("id:mcp-connection-name", "Studio");
+    await app.type("id:mcp-connection-url", "https://studio.example.com/mcp");
+    await app.press("text:OAuth with a code");
+    await app.waitFor("id:mcp-sign-in-client-id");
+    await app.type("id:mcp-sign-in-client-id", "studio-pikibun");
+    await app.press("id:mcp-connection-connect");
+    await app.waitFor("id:mcp-device-sign-in");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Studio", url: "https://studio.example.com/mcp" });
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections/mc1/oauth/device`)).toEqual({ clientId: "studio-pikibun" });
+    expect(app.shows("text:WDJB-MJHT")).toBe(true);
+    expect(app.openedUrls()).toContain(page);
+    expect(polls).toBe(0);
+
+    await app.clock!.runFor(5_000);
+    await app.waitUntil(() => polls === 1);
+    expect(app.shows("id:mcp-device-sign-in")).toBe(true);
+    await app.clock!.runFor(5_000);
+    await app.waitUntil(() => polls === 2);
+    expect(app.shows("id:mcp-device-sign-in")).toBe(true);
+    expect(app.shows("text:WDJB-MJHT")).toBe(true);
+    await app.clock!.runFor(5_000);
+    await app.waitFor("text:Signed in to Studio.");
+    expect(polls).toBe(3);
+    expect(app.shows("id:mcp-device-sign-in")).toBe(false);
+    await app.waitUntil(() => app.texts().join(" ").includes("signed in with OAuth"));
+  });
+
   test("MCP sharing lists the workspaces a member can share each remote MCP server with, and shares it with a whole workspace once confirmed", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     let shared = false;
@@ -873,6 +924,57 @@ describe("settings", () => {
     await app.waitUntil(() => patches === 2 && !app.shows("id:mcp-sign-in-token"));
     expect(bodyOf(app, "PATCH", `${ORIGIN}/api/workspaces/w1/mcp-servers/m1`)).toEqual({ headers: { Authorization: "Bearer wrong" } });
     await app.waitFor("text:Its new sign-in is kept encrypted.");
+  });
+
+  test("Workspaces changes a remote MCP server's sign-in to OAuth with a code, which an admin finishes on the server's page, and says why when the server refuses it", async () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const mcp = { id: "m1", name: "Studio", prefix: "studio", url: "https://studio.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [] as string[], readOnlyTools: [],
+      offTools: [], tools: [] as { name: string; toolName: string; description: string; readOnly: boolean; off: boolean }[], updatedAt: at,
+      error: "Signing in failed: Its authorization server doesn't let Pikibun register itself (no dynamic client registration)" as string | undefined, oauth: undefined as { signedInAt: string } | undefined };
+    let servers = [mcp];
+    let started = 0;
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers, admin: true } }),
+      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/device`]: () => {
+        started++;
+        return started === 1
+          ? { status: 502, body: { code: "mcp_sign_in_failed", error: "Signing in failed: Its authorization server refused to start a sign-in with a code (invalid_grant): check the client ID." } }
+          : { status: 201, body: { signIn: { id: "ds1", userCode: "KQ7P-2MXD", verificationUri: "https://login.example.com/device", expiresAt: "2099-01-01T00:10:00.000Z", interval: 5 } } };
+      },
+      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/device/ds1`]: () => {
+        const server = { ...mcp, error: undefined, oauth: { signedInAt: at }, tools: [{ name: "text_to_model", toolName: "studio_text_to_model", description: "Make a model.", readOnly: false, off: false }] };
+        servers = [server];
+        return { body: { status: "signed-in", server } };
+      },
+    }, { clock: {} });
+    await openWorkspace(app, "agents");
+    await app.press("text:Studio · studio_");
+    await app.waitFor("id:mcp-change-sign-in-studio");
+    await app.press("id:mcp-change-sign-in-studio");
+    await app.press("text:OAuth with a code");
+    await app.waitFor("id:mcp-sign-in-client-id");
+    await app.type("id:mcp-sign-in-client-id", "wrong client");
+    await app.waitFor("text:Give the client ID its makers give apps: one line without spaces");
+    await app.clear("id:mcp-sign-in-client-id");
+    await app.type("id:mcp-sign-in-client-id", "studio-codex");
+    await app.press("id:mcp-sign-in-save");
+    await app.waitFor("text:Signing in failed: Its authorization server refused to start a sign-in with a code (invalid_grant): check the client ID.");
+    expect(app.shows("id:mcp-device-sign-in")).toBe(false);
+    expect(app.requests().some(item => item.method === "PATCH")).toBe(false);
+
+    await app.press("id:mcp-change-sign-in-studio");
+    await app.press("text:OAuth with a code");
+    await app.waitFor("id:mcp-sign-in-client-id");
+    await app.type("id:mcp-sign-in-client-id", "studio-pikibun");
+    await app.press("id:mcp-sign-in-save");
+    await app.waitFor("id:mcp-device-sign-in");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/device`)).toEqual({ clientId: "studio-codex" });
+    expect(app.requests().filter(item => item.url === `${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/device`).map(item => JSON.parse(item.body!).clientId)).toEqual(["studio-codex", "studio-pikibun"]);
+    expect(app.shows("text:KQ7P-2MXD")).toBe(true);
+    expect(app.openedUrls()).toContain("https://login.example.com/device");
+    await app.clock!.runFor(5_000);
+    await app.waitFor("text:Signed in to Studio. Sessions use its tools from their next message.");
+    expect(app.shows("id:mcp-device-sign-in")).toBe(false);
   });
 
   test("Workspaces, back from an OAuth sign-in to a remote MCP server that failed, asks for a token instead", async () => {
