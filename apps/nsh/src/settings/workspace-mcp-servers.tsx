@@ -530,7 +530,7 @@ function DefinitionSheet(props: { server: WorkspaceMcpServer; busy: boolean; err
           onPress={() => { const found = result(); if ("definition" in found) void props.save(found.definition); }} />
       </>}>
       <DefinitionField value={text()} onChange={value => text.set(value)} busy={props.busy} error={problem()} />
-      <Note>Saving lists its tools from the definition, sending the API nothing. Tools it no longer defines go; a new one marked readOnly comes read-only, and the rest keep whether they are on and read-only.</Note>
+      <Note>Saving lists its tools from the definition, sending the API nothing. Tools it no longer defines go; a new one, or one whose method or path changed, is read-only only if marked readOnly, and the rest keep whether they are on and read-only.</Note>
       <Feedback error={props.error} />
     </FormSheet>
   );

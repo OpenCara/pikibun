@@ -10,7 +10,7 @@ import {
   validRemoteMcpPrefix, type McpServerSharer, type RemoteMcpServerSummary, type RemoteMcpSignInAs, type RemoteMcpTool, type WorkspaceMcpServer,
 } from '../../../../../packages/shared/src/remote-mcp.js';
 import type { BrokeredToolDefinition } from '../../../../../packages/shared/src/tool-definitions.js';
-import { httpApiLimits, httpApiTools, httpApiUrl, parseHttpApiDefinition, type HttpApiDefinition } from '../../../../../packages/shared/src/http-apis.js';
+import { httpApiLimits, httpApiReadOnlyChanges, httpApiTools, httpApiUrl, parseHttpApiDefinition, type HttpApiDefinition } from '../../../../../packages/shared/src/http-apis.js';
 import type { AppContext, AppEnv, Env, SessionRow } from '../../types.js';
 import { appOrigin, fail, id, identifier, now, randomToken, requireOrigin, text, userIdentifier } from '../../http.js';
 import { body, fields } from '../../schemas.js';
@@ -435,10 +435,10 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
     }
     const found = http ? (reach || input.definition !== undefined ? defined(definition!) : undefined) : reach ? await discover(c.env, url, lister, listedBy) : undefined;
     const listed = new Set((found && !found.error ? found.tools : parsedTools(row.tools_json)).map(tool => tool.name));
-    const before = new Set(parsedTools(row.tools_json).map(tool => tool.name));
-    const newlyReadOnly = http && input.definition !== undefined && sentReadOnly === undefined
-      ? definition!.tools.filter(tool => tool.readOnly && !before.has(tool.name)).map(tool => tool.name) : [];
-    const readOnlyTools = [...new Set([...sentReadOnly?.filter(item => listed.has(item)) ?? parsedList(row.read_only_tools_json), ...newlyReadOnly])];
+    const changes = http && input.definition !== undefined && sentReadOnly === undefined
+      ? httpApiReadOnlyChanges(definitionOf(row), definition!) : { added: [], removed: [] };
+    const kept = sentReadOnly?.filter(item => listed.has(item)) ?? parsedList(row.read_only_tools_json);
+    const readOnlyTools = [...new Set([...kept.filter(item => !changes.removed.includes(item)), ...changes.added])];
     const offTools = sentOff?.filter(item => listed.has(item)) ?? parsedList(row.off_tools_json ?? '[]');
     const at = now();
     const ciphertext = input.headers === undefined ? row.headers_ciphertext

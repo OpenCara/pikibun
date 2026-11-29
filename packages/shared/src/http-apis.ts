@@ -29,7 +29,7 @@ const ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const PATH = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/{}]*$/;
 const PLACEHOLDER = /\{([^{}]*)\}/g;
 const toolKeys = new Set(["name", "description", "method", "path", "query", "body", "inputSchema", "readOnly"]);
-const secretHeaders = new Set(["authorization", "x-api-key", "api-key", "apikey"]);
+const SECRET_HEADER = /auth|token|secret|password|cookie|session|^x-api-key$|^api-?key$/i;
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const takesBody = (method: HttpApiMethod) => method === "POST" || method === "PUT" || method === "PATCH";
@@ -125,7 +125,7 @@ export function parseHttpApiDefinition(value: unknown): HttpApiDefinition {
   let headers: Record<string, string> | undefined;
   if (value.headers !== undefined) {
     headers = remoteMcpHeaders(value.headers);
-    const secret = Object.keys(headers).find(name => secretHeaders.has(name.toLowerCase()));
+    const secret = Object.keys(headers).find(name => SECRET_HEADER.test(name));
     if (secret) throw new Error(`${secret} looks like a secret, which goes in the API's sign-in, kept encrypted, not in its definition`);
   }
   if (!Array.isArray(value.tools) || !value.tools.length || value.tools.length > httpApiLimits.tools) {
@@ -134,6 +134,19 @@ export function parseHttpApiDefinition(value: unknown): HttpApiDefinition {
   const seen = new Set<string>();
   const tools = value.tools.map((tool, index) => parseTool(tool, index, seen));
   return { ...(headers && Object.keys(headers).length ? { headers } : {}), tools };
+}
+
+export function httpApiReadOnlyChanges(before: HttpApiDefinition | null, after: HttpApiDefinition): { added: string[]; removed: string[] } {
+  const old = new Map((before?.tools ?? []).map(tool => [tool.name, tool]));
+  const added: string[] = [];
+  const removed: string[] = [];
+  for (const tool of after.tools) {
+    const was = old.get(tool.name);
+    if (!was) { if (tool.readOnly) added.push(tool.name); continue; }
+    const reached = was.method !== tool.method || was.path !== tool.path || (was.readOnly === true && !tool.readOnly);
+    if (reached) (tool.readOnly ? added : removed).push(tool.name);
+  }
+  return { added, removed };
 }
 
 export function httpApiTools(definition: HttpApiDefinition): RemoteMcpTool[] {

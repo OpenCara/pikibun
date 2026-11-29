@@ -4473,6 +4473,10 @@ test('workspace HTTP APIs: tools from a definition, called by Pikibun with vault
   await denied(await s.creator.request('PATCH', path + '/' + server.id, { definition }), 403, 'forbidden');
   const { server: kept } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('PATCH', path + '/' + server.id, { readOnlyTools: ['get_task'], refresh: true }));
   assert.deepEqual([kept.readOnlyTools, calls.length], [['get_task'], before], 'listing its tools again reads its definition and sends nothing');
+  const moved = { ...definition, tools: definition.tools.map(tool => tool.name === 'get_task' ? { ...tool, method: 'DELETE', readOnly: undefined } : tool) };
+  const { server: remethod } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('PATCH', path + '/' + server.id, { definition: moved }));
+  assert.deepEqual(remethod.readOnlyTools, [], 'a tool whose method or path changes takes its read-only mark from the new definition');
+  await json(await s.admin.request('PATCH', path + '/' + server.id, { definition, readOnlyTools: ['get_task'] }));
   const fresh = parseWorkspaceExtensionsAnswer(await json(await self(f, s.connector, 'extensions/workspace', { workspaceId: s.team.id, remoteTools: true })));
   await json(await self(f, s.connector, fresh.remoteTools!.find(tool => tool.name === 'tripo_list_models')!.route,
     { sessionId: s.session.id, actorId: owner, admissionId: admit(f, s.session.id, owner), callId: 'call-2', arguments: { page: 2 } }));

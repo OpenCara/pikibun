@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HttpApiArgumentError, httpApiLimits, httpApiRequest, httpApiTools, httpApiUrl, parseHttpApiDefinition, type HttpApiTool } from '../packages/shared/src/http-apis.js';
+import { HttpApiArgumentError, httpApiLimits, httpApiReadOnlyChanges, httpApiRequest, httpApiTools, httpApiUrl, parseHttpApiDefinition, type HttpApiTool } from '../packages/shared/src/http-apis.js';
 import { httpApiPreset, httpApiPresets } from '../packages/shared/src/http-api-presets.js';
 import { remoteMcpDefinitions, remoteMcpLimits } from '../packages/shared/src/remote-mcp.js';
 import { httpApiAnswer, mergedHeaders } from '../apps/server/src/authority/remote-mcp/http-api.js';
@@ -44,12 +44,22 @@ test('a definition is checked whole and refused with the first problem', () => {
   refused(tool({ readOnly: 'yes' }), /readOnly must be/);
   refused({ tools: [{ name: 't', method: 'GET', path: '/x' }, { name: 't', method: 'GET', path: '/y' }] }, /defined twice/);
   refused({ ...tool({}), headers: { Authorization: 'Bearer x' } }, /looks like a secret/);
+  for (const name of ['X-Auth-Token', 'X-Api-Key', 'Api-Key', 'X-Client-Secret', 'X-Session', 'X-Password']) refused({ ...tool({}), headers: { [name]: 'x' } }, /looks like a secret/);
+  refused({ ...tool({}), headers: { Cookie: 'a=b' } }, /can't be set as a header/);
   refused({ ...tool({}), headers: { 'Content-Type': 'text/plain' } }, /can't be set as a header/);
   refused({ tools: [{ name: 't', method: 'GET', path: '/x', description: 'x'.repeat(remoteMcpLimits.description + 1) }] }, /description must be/);
   refused({ tools: [{ name: 't', method: 'GET', path: '/x', description: 'x'.repeat(httpApiLimits.definitionBytes) }] }, /at most 512 KB/);
   const parsed = parseHttpApiDefinition({ headers: { 'X-Api-Version': '3' }, tools: [{ name: 'get', method: 'get', path: '/x' }] });
   assert.deepEqual(parsed, { headers: { 'X-Api-Version': '3' }, tools: [{ name: 'get', description: '', method: 'GET', path: '/x', inputSchema: { type: 'object' } }] });
   assert.deepEqual(httpApiTools(parsed), [{ name: 'get', description: '', inputSchema: { type: 'object' } }]);
+});
+
+test('a tool keeps its read-only mark across definitions only while its method, path and readOnly stay', () => {
+  const of = (tools: Record<string, unknown>[]) => parseHttpApiDefinition({ tools: tools.map(item => ({ method: 'GET', path: '/x', ...item })) });
+  const before = of([{ name: 'a', readOnly: true }, { name: 'b', readOnly: true }, { name: 'c', readOnly: true }, { name: 'd' }, { name: 'e', readOnly: true }]);
+  const after = of([{ name: 'a', readOnly: true }, { name: 'b', method: 'DELETE' }, { name: 'c' }, { name: 'd', path: '/y', readOnly: true }, { name: 'e', readOnly: true, path: '/z' }, { name: 'f', readOnly: true }, { name: 'g' }]);
+  assert.deepEqual(httpApiReadOnlyChanges(before, after), { added: ['d', 'e', 'f'], removed: ['b', 'c'] });
+  assert.deepEqual(httpApiReadOnlyChanges(null, before), { added: ['a', 'b', 'c', 'e'], removed: [] });
 });
 
 test('an HTTP API\'s address takes no query string', () => {

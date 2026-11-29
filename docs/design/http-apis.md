@@ -49,7 +49,9 @@ shown to them. Saving the definition is what lists its tools: Pikibun sends noth
   `method` (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`), a `path` below the API's address and an `inputSchema` whose root
   is an object, fitted to the bounds every remote tool's schema is. Names are unique. `readOnly: true` marks the tool
   read-only when the API is added, or when a later definition first lists it; after that the workspace's checkbox
-  decides, as for any remote tool.
+  decides, as for any remote tool, until a definition changes the tool's method or path, or drops its `readOnly`: then
+  it is a different call under the same name, and takes its mark from the new definition again (review of #582), so a
+  `GET` marked read-only that becomes a `DELETE` no longer runs in Read-only messages.
 - **Arguments go where the method puts them.** A `{name}` in the path takes that argument, which must be a string,
   number or boolean, and is percent-encoded as one path segment. For `GET` and `DELETE` every other argument goes in the
   query string. For `POST`, `PUT` and `PATCH` the arguments a tool lists in `query` go in the query string, and the
@@ -59,7 +61,8 @@ shown to them. Saving the definition is what lists its tools: Pikibun sends noth
 - **`headers`**: up to 8 fixed headers sent with every request (a version header, say). They are part of the definition,
   shown to the workspace's members, never secret: secrets go in the API's own encrypted headers, which win over these.
   The same header names are refused as for a server's headers, `Content-Type` and `Accept` among them, which Pikibun
-  sets, and so are names that hold credentials (`Authorization`, `X-API-Key`, `API-Key`, `apikey`).
+  sets, and so are names that look like they hold credentials: any with `auth`, `token`, `secret`, `password`,
+  `cookie` or `session` in it, and `X-API-Key`, `API-Key` and `apikey`.
 - **Bounds**: a definition of at most 512 KB, a path of at most 512 characters, 32 query names a tool.
 
 A definition is checked whole when it is saved and refused with the first problem found, rather than fitted the way an

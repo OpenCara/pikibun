@@ -334,9 +334,12 @@ workspace's word, bounded answers, the per-server gate). What it adds:
   without giving the headers again because of this: a definition can't direct the headers anywhere the address doesn't
   already allow, and changing the address still needs them again.
 - **A definition holds no secret.** It is shown to the workspace's members with the API's tools, kept as plain JSON and
-  audited only by its tool count, so a header that looks like a credential (`Authorization`, `X-API-Key`, `API-Key`,
-  `apikey`) is refused there: secrets go in the API's own headers, which are encrypted and win over the definition's
-  fixed ones.
+  audited only by its tool count, so a header that looks like a credential (a name with `auth`, `token`, `secret`,
+  `password`, `cookie` or `session` in it, or `X-API-Key`, `API-Key`, `apikey`) is refused there: secrets go in the
+  API's own headers, which are encrypted and win over the definition's fixed ones.
+- **Read-only follows the call, not just the name.** A tool whose method or path a new definition changes, or whose
+  `readOnly` it drops, takes its read-only mark from that definition again, so an owner's earlier tick can't carry a
+  read-only `GET` over to a `DELETE` of the same name.
 - **Nothing is sent to list its tools.** A definition is checked whole when saved, and listing is reading it, so adding
   an API or changing its definition can't be made to send its key anywhere.
 - **No OAuth.** An HTTP API's sign-in is a header; the OAuth routes refuse it (`http_api_oauth`), so the MCP
