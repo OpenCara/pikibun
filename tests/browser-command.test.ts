@@ -513,6 +513,48 @@ test("on the host, the driver keeps Chromium's own sandbox and the session's own
   assert.doesNotMatch((await call(refusing, false)).report.error ?? "", /couldn't start its own sandbox/, "in the Linux sandbox there is no such advice");
 });
 
+test("a served app's process that ignores SIGTERM is killed once its group outlives the grace, even after the app's own process has gone",
+  { skip: (process.platform !== "linux" && "it reads /proc") || (!python && "python3 is not installed"), timeout: 60_000 }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-stubborn-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const driver = join(root, "pikibun-browser");
+  await writeFile(driver, BROWSER_DRIVER);
+  await chmod(driver, 0o700);
+  const standIn = join(root, "chromium");
+  await writeFile(standIn, STAND_IN_CHROMIUM);
+  await chmod(standIn, 0o700);
+  const marker = `stubborn-${process.pid}-${Date.now()}`;
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const app = "import http.server, subprocess, sys\n"
+    + "subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)', sys.argv[2]])\n"
+    + "http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()\n";
+  const request = { serve: { program: "python3", args: ["-c", app, String(port), marker], port }, url: "about:blank" };
+  const stubborn = async () => {
+    for (const pid of await readdir("/proc").catch(() => [] as string[])) {
+      if (/^\d+$/.test(pid) && (await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")).split("\0").includes(marker)) {
+        const state = (await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "")).split(") ")[1]?.[0];
+        if (state && state !== "Z") return pid;
+      }
+    }
+    return undefined;
+  };
+  t.after(async () => { const pid = await stubborn(); if (pid) process.kill(Number(pid), "SIGKILL"); });
+  const output = await new Promise<string>(resolve => {
+    const child = spawn(python, ["-I", driver, "--chrome", standIn, "--time-limit", "30", JSON.stringify(request)],
+      { cwd: root, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, STAND_IN_GPU: "hardware", STAND_IN_STARTS: join(root, "starts") } });
+    let text = "";
+    child.stdout.on("data", chunk => { text += chunk; });
+    child.on("close", () => resolve(text));
+  });
+  assert.equal(parseBrowserReport(output)?.error, undefined, output);
+  let left = await stubborn();
+  for (let attempt = 0; attempt < 50 && left; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    left = await stubborn();
+  }
+  assert.equal(left, undefined, "the process that ignored SIGTERM didn't outlive the call");
+});
+
 test("in the Linux sandbox, the driver runs the host's Chromium, given read-only, with the session's own files", { skip: linuxSandboxMissing() ?? ((!chromium && "no Chromium on this host (PIKIBUN_TEST_BROWSER names one)") || undefined) }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-sandbox-")));
   t.after(() => rm(root, { recursive: true, force: true }));

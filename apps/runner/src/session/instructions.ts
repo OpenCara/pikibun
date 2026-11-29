@@ -188,7 +188,10 @@ export function agentInstructions(input: InstructionsInput): string {
     + "tunnel {action: \"start\", serve: {program: \"pnpm\", args: [\"preview\", \"--port\", \"4173\"], directory: \"<name>\", port: 4173}} runs the server "
     + `${input.onHost ? "on this host, on a port nothing else there listens on," : "in the sandbox"} as a service`
     + " that keeps running after the call, and answers with its address once Cloudflare gave it one. "
-    + "Have the server listen on that port on localhost and accept any Host header (Vite: --host and server.allowedHosts). "
+    + (input.onHost
+      ? "Have the server listen on that port on 127.0.0.1 only, not on every interface, which would open it to the host's network, "
+        + "and accept any Host header (Vite: --host 127.0.0.1 and server.allowedHosts: true). "
+      : "Have the server listen on that port on localhost and accept any Host header (Vite: --host and server.allowedHosts). ")
     + "It starts only for the host's owner or a member they granted host commands, and replaces the one online. tunnel {action: \"status\"} gives the address, "
     + "whether it is connected and the server's last output; tunnel {action: \"stop\"} takes it offline. Stop it once it isn't needed.";
   else if (mode === "write" && tunnelUnavailable) instructions += `\n\nThis session has no tunnel tool: ${tunnelUnavailableText(tunnelUnavailable)} `

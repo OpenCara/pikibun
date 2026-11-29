@@ -364,18 +364,33 @@ class Chrome:
         self.log.close()
 
 
+def group_alive(pid: int) -> bool:
+    try:
+        os.killpg(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def stop_group(process: 'subprocess.Popen[bytes]') -> None:
     for sent in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(process.pid, sent)
         except OSError:
             break
-        try:
-            process.wait(timeout=2)
+        until = time.monotonic() + 2
+        while time.monotonic() < until:
+            try:
+                process.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                continue
+            if not group_alive(process.pid):
+                break
+            time.sleep(0.1)
+        if not group_alive(process.pid):
             break
-        except subprocess.TimeoutExpired:
-            continue
-    forget(process)
+    if not group_alive(process.pid):
+        forget(process)
 
 
 class Reaper:
@@ -758,7 +773,7 @@ def serve_desktop(spec: Dict[str, Any], argv: List[str], desktop: str = DESKTOP)
         raise BrowserError('serve.desktop is {width, height}')
     if not os.path.isfile(desktop):
         raise BrowserError('this sandbox has no desktop helper: the host\'s connector is older than desktops')
-    return [desktop, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
+    return [sys.executable or 'python3', '-I', desktop, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
 
 
 def serve(spec: Dict[str, Any], node_bin: Optional[str], log: str, deadline: float, desktop: str = DESKTOP,

@@ -79,7 +79,7 @@ def desktop(spec: Dict[str, Any], argv: List[str], driver: str = DESKTOP) -> Lis
         raise ServiceError('desktop is {width, height}')
     if not os.path.isfile(driver):
         raise ServiceError('this sandbox has no desktop helper: the host\'s connector is older than desktops')
-    return [driver, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
+    return [sys.executable or 'python3', '-I', driver, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
 
 
 def port_open(port: int) -> bool:
