@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 OUTPUT = 'browser-output'
@@ -202,6 +203,17 @@ PAGE_SCRIPT = r'''
 def bounded(text: Any, limit: int = MAX_ENTRY) -> str:
     value = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False)
     return value if len(value) <= limit else value[:limit - 1] + '\u2026'
+
+
+def proxy_parts(proxy: str) -> Tuple[str, Optional[Tuple[str, str]]]:
+    # Chromium's --proxy-server takes no user:password@ (it drops such a proxy: ERR_NO_SUPPORTED_PROXIES), so pass it the bare
+    # address and keep the credentials to answer the proxy's challenge over CDP.
+    parts = urllib.parse.urlsplit(proxy)
+    if parts.username is None or not parts.hostname:
+        return proxy, None
+    host = '[' + parts.hostname + ']' if ':' in parts.hostname else parts.hostname
+    server = (parts.scheme or 'http') + '://' + host + (':%d' % parts.port if parts.port else '')
+    return server, (urllib.parse.unquote(parts.username), urllib.parse.unquote(parts.password or ''))
 
 
 def high_fd(fd: int) -> int:
