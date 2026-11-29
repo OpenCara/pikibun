@@ -23,7 +23,6 @@ const messageCharacters = 4000;
 const changeEntries = 1000;
 const commitPages = 20;
 const buildPolicy = '0609b952-1397-4640-95ec-e00a01b2c241';
-// Azure DevOps may state object and commit ids in upper case.
 const sha1 = /^[0-9a-f]{40}$/i;
 const objectId = (value: unknown): string | undefined => typeof value === 'string' && sha1.test(value) ? value.toLowerCase() : undefined;
 const encoder = new TextEncoder();
@@ -219,7 +218,6 @@ function changes(entries: Record<string, unknown>[]): Change[] {
     if (item.isFolder === true || item.gitObjectType === 'tree') return [];
     const kinds = string(entry.changeType).split(',').map(kind => kind.trim().toLowerCase());
     const previousPath = string(entry.originalPath || entry.sourceServerItem).replace(/^\//, '');
-    // A deleted file may come without item.path; its source fields name it.
     const path = string(item.path).replace(/^\//, '') || (kinds.includes('delete') ? previousPath : '');
     if (!path) return [];
     if (kinds.includes('delete')) return [{ path, status: 'removed', before: objectId(item.originalObjectId) ?? objectId(item.objectId) }];
@@ -229,7 +227,6 @@ function changes(entries: Record<string, unknown>[]): Change[] {
   });
 }
 
-/** The commits a pull request's latest iteration compares: the common commit and the source branch's head. */
 interface Revisions { base?: string; head?: string }
 
 export type AzureFileDiff = (before: string, after: string) => UnifiedPatch;
@@ -244,8 +241,6 @@ async function fileViews(api: AzureRepositoryApi, found: Change[], difference: A
     if (bytes.subarray(0, 8000).includes(0)) return null;
     return new TextDecoder('utf-8').decode(bytes);
   };
-  // A side is read by its blob id; one the change list gives no id for is read by its path at the iteration's commit,
-  // and one neither names is left unread rather than shown as empty.
   const side = (id: string | undefined, path: string, commit: string | undefined): Promise<string | null | undefined> => {
     const repository = locate(api).repository;
     if (id) return content(`${repository}/blobs/${id}?$format=octetstream&api-version=7.1`);
