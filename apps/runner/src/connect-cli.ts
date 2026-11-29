@@ -7,13 +7,16 @@ import { createConnector, controlPlaneOrigin } from "./connector.js";
 import { assertConnectorPlatform, assertPrerequisites, checkPrerequisites, defaultStateDir, loadConnectorModels, savedPairing, unsandboxedWarning, verifySandboxIsolation, isolationMessage } from "./connect-setup.js";
 import { ConnectorSetupError } from "./protocol.js";
 import { identityDirectory } from "./identity.js";
+import { meshAnnouncer, meshRelays } from "./mesh/host.js";
 import { startPrivateHome } from "./private-home.js";
 import type { ResourceConfig } from "./resources.js";
 import { DEFAULT_WINDOWS_LIMITS, validWindowsLimits, windowsRuntimeDirectory, type SandboxBackendConfig } from "./sandbox-backend.js";
 
 const HELP = `Usage: pikibun connect [--server ORIGIN --pairing-id ID [--force]]
 
-Connect this machine to Pikibun as a host, using an outbound WebSocket only.
+Connect this machine to Pikibun as a host, using an outbound WebSocket to the Pikibun
+server. The host also opens its endpoint in Pikibun's peer-to-peer network, which
+other hosts and apps reach it at (see "pikibun mesh --help").
 
 First time: in Pikibun, open Settings > Hosts > Pair a host and run the command it shows:
   npx pikibun@latest connect --server https://pikibun.com --pairing-id PAIRING_ID
@@ -52,6 +55,9 @@ This machine's own setup, when the defaults don't fit:
   --identity-dir PATH      Your identity, shared by every connection on this computer, which
                            signs your private workspace's settings (default
                            ~/.local/share/pikibun/identity; see "pikibun identity --help")
+  --relay URL              A relay other peers reach this host through where there is
+                           no direct path (repeatable; "none" for no relay). Default:
+                           PIKIBUN_MESH_RELAYS, else iroh's public relays
   --pi-agent-dir PATH      Pi config/auth directory (default: Pi's own getAgentDir())
   --model PROVIDER/MODEL   Advertise this configured local model (repeatable); without it,
                            the models matched by enabledModels in Pi's settings.json are
@@ -226,6 +232,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: {
     help: { type: "boolean" }, server: { type: "string" }, "pairing-id": { type: "string" }, force: { type: "boolean" },
     "state-dir": { type: "string" }, "identity-dir": { type: "string" }, "pi-agent-dir": { type: "string" }, model: { type: "string", multiple: true },
+    relay: { type: "string", multiple: true },
     resources: { type: "string" }, "build-caches": { type: "string" }, "allow-insecure-loopback": { type: "boolean" },
     "allow-faux": { type: "boolean" }, "allow-test-shell": { type: "boolean" }, "unsafe-no-sandbox": { type: "boolean" }, "sessions-leave-sandbox": { type: "boolean" }, "no-remote-installs": { type: "boolean" },
     "managed-extensions": { type: "boolean" }, "auto-cache-extensions": { type: "boolean" },
@@ -266,6 +273,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     try { controlPlaneOrigin(values.server, values["allow-insecure-loopback"]); }
     catch { throw new ConnectorSetupError("--server must be an HTTPS origin such as https://pikibun.com."); }
   }
+  const relays = meshRelays(values.relay);
   const dataDir = values["state-dir"] ?? defaultStateDir();
   assertPrerequisites(await checkPrerequisites(unsandboxed, experimental ? { stateDir: dataDir } : undefined), unsandboxed,
     " Without bubblewrap you can run --unsafe-no-sandbox instead; read its warning first.");
@@ -295,6 +303,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     allowFaux: values["allow-faux"], allowTestShell: values["allow-test-shell"], capabilities: hostCapabilities });
   const connector = createConnector({
     dataDir, identityDir, ...(privateHome ? { privateHome } : {}),
+    mesh: { relays }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }),
     server: values.server, pairing, replacePairing: values.force, localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}),
     ...(values["build-caches"] ? { buildCacheRoot: resolve(values["build-caches"]) } : {}),
     remoteExtensionInstalls: values["no-remote-installs"] !== true,

@@ -18,7 +18,7 @@ const pairing = { id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", code: "Z3AQnmLC6x9
 async function launch(stateDir: string, home: string) {
   const child = spawn(process.execPath, ["--import", "tsx", cli, "host", "--stdio", "--state-dir", stateDir], {
     cwd: repository, stdio: ["pipe", "pipe", "pipe"],
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, PIKIBUN_MESH_RELAYS: "none", ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
   });
   child.stderr.resume();
   const events: HostEvent[] = [];

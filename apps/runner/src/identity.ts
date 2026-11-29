@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   base64url, fromBase64url, IDENTITY_KEY, parseSettings, parseSigned, publicKeyOf, signStatement, verifyStatement,
-  type DelegationStatement, type PortableSettings, type RotationStatement, type SessionMarkStatement, type SettingsStatement, type Signed,
+  type DelegationStatement, type DeviceStatement, type PortableSettings, type RotationStatement, type SessionMarkStatement, type SettingsStatement, type Signed,
 } from "../../../packages/shared/src/identity.js";
 import { beatLock, beatOf, LOCK_BEAT, LOCK_BEAT_MS, processAlive, readLock, takeAway, type LockTiming } from "./lock-file.js";
 import { assertId, RunnerError } from "./protocol.js";
@@ -39,7 +39,7 @@ export class IdentityBusy extends RunnerError {
 
 function now(): string { return new Date().toISOString(); }
 
-async function writePrivate(path: string, content: string, mode: "create" | "replace"): Promise<boolean> {
+export async function writePrivate(path: string, content: string, mode: "create" | "replace"): Promise<boolean> {
   const temporary = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try {
@@ -164,6 +164,20 @@ export class IdentityStore {
       if (saved.statement.key === key.publicKey && saved.statement.server === server && saved.statement.connector === connector && await verifyStatement(saved)) return saved;
     } catch { }
     const signed = await signStatement(key.privateKey, { kind: "delegation", key: key.publicKey, server, connector, issuedAt: now() });
+    await writePrivate(path, JSON.stringify(signed), "replace");
+    return signed;
+  }
+
+  async device(device: string, signer?: IdentityKey): Promise<Signed<DeviceStatement>> {
+    if (!IDENTITY_KEY.test(device)) throw new RunnerError(400, "Invalid device key");
+    const key = signer ?? await this.key();
+    const directory = await this.directory("devices");
+    const path = join(directory, `${device}.json`);
+    try {
+      const saved = parseSigned(await readJson(path), "device");
+      if (saved.statement.key === key.publicKey && saved.statement.device === device && await verifyStatement(saved)) return saved;
+    } catch { }
+    const signed = await signStatement(key.privateKey, { kind: "device", key: key.publicKey, device, issuedAt: now() });
     await writePrivate(path, JSON.stringify(signed), "replace");
     return signed;
   }
@@ -301,6 +315,7 @@ export class IdentityStore {
     await writePrivate(join(root, KEY_FILE), JSON.stringify(file), "replace");
     this.#key = undefined;
     await rm(join(root, "delegations"), { recursive: true, force: true });
+    await rm(join(root, "devices"), { recursive: true, force: true });
     const settings = await this.settings();
     if (settings) await this.signSettings(settings.statement.version + 1, settings.statement.settings);
     for (const entry of await this.entries()) {
