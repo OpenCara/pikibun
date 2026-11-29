@@ -55,7 +55,7 @@ test("the tunnel is off until the workspace turns it on; a session on its host t
   const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-tunnel-host-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const port = 20_000 + Math.floor(Math.random() * 20_000);
-  const taken = createServer(socket => socket.end("someone else's"));
+  const taken = createServer(socket => socket.on("error", () => {}).end("someone else's"));
   await new Promise<void>(resolve => taken.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>(resolve => taken.close(() => resolve())));
   const busy = (taken.address() as AddressInfo).port;
@@ -127,7 +127,7 @@ test("the tunnel is off until the workspace turns it on; a session on its host t
     if (!gone) await delay(100);
   }
   assert.ok(gone, "the replaced server stopped");
-  assert.equal(await new Promise<string>(resolve => connect(busy, "127.0.0.1").on("data", chunk => resolve(String(chunk)))), "someone else's", "the other program's port is left alone");
+  assert.equal(await new Promise<string>(resolve => connect(busy, "127.0.0.1").on("data", chunk => resolve(String(chunk))).on("error", error => resolve(String(error)))), "someone else's", "the other program's port is left alone");
 
   assert.deepEqual(await session.tunnelAction(await ticket(id, "tunnel", "test:alice", true), { action: "stop" }), { stopped: false });
   await assert.rejects(session.tunnelAction(await ticket(id, "tunnel", "test:alice", true), { action: "start" }), /Invalid tunnel request/);
