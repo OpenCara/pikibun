@@ -263,7 +263,10 @@ Step 1, on hosts.
   ones in 1 to 4 ms.
 
 Nothing uses the endpoint for a session yet, and no host checks a peer's identity: an endpoint answers a ping from
-anyone who knows its address.
+anyone who knows its address ([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
+`tests/mesh.test.ts` runs all of it between endpoints on one computer with no relay, on Linux and, in CI's
+`platforms` job, on macOS and Windows with iroh's builds for those. It was not run between two computers: the
+measurements above are what is known about that.
 
 ## Open questions
 
