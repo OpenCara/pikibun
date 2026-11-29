@@ -10,6 +10,7 @@ import {
   validRemoteMcpPrefix, type McpServerSharer, type RemoteMcpServerSummary, type RemoteMcpSignInAs, type RemoteMcpTool, type WorkspaceMcpServer,
 } from '../../../../../packages/shared/src/remote-mcp.js';
 import type { BrokeredToolDefinition } from '../../../../../packages/shared/src/tool-definitions.js';
+import { httpApiLimits, httpApiTools, httpApiUrl, parseHttpApiDefinition, type HttpApiDefinition } from '../../../../../packages/shared/src/http-apis.js';
 import type { AppContext, AppEnv, Env, SessionRow } from '../../types.js';
 import { appOrigin, fail, id, identifier, now, randomToken, requireOrigin, text, userIdentifier } from '../../http.js';
 import { body, fields } from '../../schemas.js';
@@ -21,7 +22,8 @@ import { requireCallbackScope } from '../hosts.js';
 import { requireAdmission } from '../run-admissions.js';
 import { requireToolCall } from '../tool-checks.js';
 import { assertVaultConfigured, decryptToken, encryptToken } from '../vault.js';
-import { callRemoteMcpTool } from './client.js';
+import { callRemoteMcpTool, RemoteMcpError } from './client.js';
+import { callHttpApiTool } from './http-api.js';
 import {
   broughtConnection, connectionAppBegin, connectionAppCallback, connectionAppFinish, connectionCredentials, connectionWebCallback, registerMcpConnections,
   acceptedServersSQL, sharedConnection, shareLiveSQL, viewerConnections, type ConnectionRow,
@@ -29,7 +31,7 @@ import {
 import {
   APP_BEGIN_PATH, APP_CALLBACK_PATH, APP_EXPIRED, appPage, appRedirectUri, callbackCode, callbackState, discover, discoveredDetail, exchangeCode, failure,
   oauthRedirectUri, parsedList, parsedTools, signInClient, STATE, STATE_TTL, stateCookie, transport, withCredentials,
-  type Credentials, type OAuthKeeper, type SignInOwner,
+  type Credentials, type Discovered, type OAuthKeeper, type SignInOwner,
 } from './credentials.js';
 import { authorizationUrl, clientMetadataDocument, clientMetadataDocumentUrl, MCP_CLIENT_METADATA_PATH, parseOAuthSecret, type McpOAuthClient, type McpOAuthSecret } from './oauth.js';
 
@@ -39,6 +41,22 @@ interface ServerRow {
   oauth_ciphertext: string | null; oauth_by: string | null; oauth_at: string | null;
   tools_over_limit: number | string | null; tools_unusable: number | string | null; sign_in_as: RemoteMcpSignInAs; shared_connection_id: string | null;
   share_status: 'pending' | 'accepted' | null; accepted_by: string | null; accepted_at: string | null;
+  kind: string | null; definition_json: string | null;
+}
+
+const isHttp = (row: Pick<ServerRow, 'kind'>) => row.kind === 'http';
+
+function definitionOf(row: Pick<ServerRow, 'kind' | 'definition_json'>): HttpApiDefinition | null {
+  if (!isHttp(row) || !row.definition_json) return null;
+  try { return parseHttpApiDefinition(JSON.parse(row.definition_json)); } catch { return null; }
+}
+
+const defined = (definition: HttpApiDefinition): Discovered => ({ tools: httpApiTools(definition), leftOut: { overLimit: 0, unusable: 0 }, error: null });
+
+function notHttp(row: ServerRow): void {
+  if (isHttp(row)) {
+    fail(409, 'http_api_oauth', `${row.name} is an HTTP API, which signs in with a header (a token, a username and password, or a custom header) and not with OAuth: use Change sign-in.`);
+  }
 }
 
 const activeShareSQL = (server: string) => `(${server}.shared_connection_id IS NULL OR EXISTS (SELECT 1 FROM mcp_connections sc
@@ -66,12 +84,13 @@ function notShared(row: ServerRow): void {
 
 const callBody = fields({ sessionId: z.unknown(), actorId: z.unknown(), admissionId: z.unknown(), callId: z.unknown(), arguments: z.unknown() },
   'Unexpected remote MCP call field.');
-const addBody = fields({ name: z.unknown(), prefix: z.unknown(), url: z.unknown(), headers: z.unknown(), readOnlyTools: z.unknown(), signInAs: z.unknown() },
-  'Only name, prefix, url, headers, readOnlyTools and signInAs are accepted.', { code: 'invalid_mcp_server' });
-const changeBody = fields({ name: z.unknown(), url: z.unknown(), headers: z.unknown(), readOnlyTools: z.unknown(), offTools: z.unknown(), enabled: z.unknown(), signInAs: z.unknown(), refresh: z.unknown() },
-  'Change name, url, headers, readOnlyTools, offTools, enabled or signInAs, or set refresh to true.', { code: 'invalid_mcp_server', some: true });
+const addBody = fields({ kind: z.unknown(), name: z.unknown(), prefix: z.unknown(), url: z.unknown(), headers: z.unknown(), readOnlyTools: z.unknown(), signInAs: z.unknown(), definition: z.unknown() },
+  'Only kind, name, prefix, url, headers, readOnlyTools, signInAs and definition are accepted.', { code: 'invalid_mcp_server' });
+const changeBody = fields({ name: z.unknown(), url: z.unknown(), headers: z.unknown(), readOnlyTools: z.unknown(), offTools: z.unknown(), enabled: z.unknown(), signInAs: z.unknown(), definition: z.unknown(), refresh: z.unknown() },
+  'Change name, url, headers, readOnlyTools, offTools, enabled, signInAs or definition, or set refresh to true.', { code: 'invalid_mcp_server', some: true });
 
-const changeBytes = 64 * 1024 + 4 * remoteMcpLimits.tools * 132;
+const changeBytes = 64 * 1024 + 4 * remoteMcpLimits.tools * 132 + httpApiLimits.definitionBytes;
+const addBytes = 64 * 1024 + httpApiLimits.definitionBytes;
 
 const finishBody = fields({ code: z.unknown() }, 'Only code is accepted.');
 
@@ -91,7 +110,9 @@ function view(row: ServerRow, mine?: { row: ConnectionRow; using: boolean }, sha
     return toolName ? [{ ...tool, toolName, readOnly: readOnly.has(tool.name), off: off.has(tool.name) }] : [];
   });
   const leftOut = { overLimit: Number(row.tools_over_limit) || 0, unusable: Number(row.tools_unusable) || 0 };
-  return { id: row.id, name: row.name, prefix: row.prefix, url: row.url, enabled: Number(row.enabled) === 1, signInAs: row.sign_in_as ?? 'workspace',
+  const definition = definitionOf(row);
+  return { id: row.id, kind: isHttp(row) ? 'http' : 'mcp', name: row.name, prefix: row.prefix, url: row.url, ...(definition ? { definition } : {}),
+    enabled: Number(row.enabled) === 1, signInAs: row.sign_in_as ?? 'workspace',
     headerNames: parsedList(row.header_names_json),
     ...(row.oauth_ciphertext && row.oauth_at ? { oauth: { signedInAt: row.oauth_at } } : {}),
     ...(mine ? { connection: { id: mine.row.id, name: mine.row.name, using: mine.using, signedIn: !!(mine.row.oauth_ciphertext || mine.row.headers_ciphertext),
@@ -207,7 +228,7 @@ export async function workspaceRemoteTools(env: Env, workspaceId: string, all = 
   const limit = all ? REMOTE_MCP_ALL_TOOLS : REMOTE_MCP_SESSION_TOOLS;
   const rows = await env.DB.query<ServerRow>(`SELECT * FROM workspace_mcp_servers s WHERE s.workspace_id = ? AND s.enabled = 1 AND ${activeShareSQL('s')}
     ORDER BY s.created_at, s.prefix`).bind(workspaceId).all();
-  const shared = remoteMcpSessionTools(rows.map(row => ({ name: row.name, prefix: row.prefix, readOnlyTools: parsedList(row.read_only_tools_json),
+  const shared = remoteMcpSessionTools(rows.map(row => ({ name: row.name, prefix: row.prefix, kind: isHttp(row) ? 'http' as const : 'mcp' as const, readOnlyTools: parsedList(row.read_only_tools_json),
     offTools: parsedList(row.off_tools_json ?? '[]'), tools: parsedTools(row.tools_json) })), limit);
   return {
     tools: shared.definitions,
@@ -274,7 +295,12 @@ export async function remoteMcpCall(c: AppContext, connectorId: string): Promise
   const used = chosen.connection ? { connection: chosen.connection } : {};
   let result;
   try {
-    result = await withCredentials(c.env, chosen.credentials, headers => callRemoteMcpTool(transport(c.env), server.url, headers, tool.name, args as Record<string, unknown>));
+    result = await withCredentials(c.env, chosen.credentials, headers => {
+      if (!isHttp(server)) return callRemoteMcpTool(transport(c.env), server.url, headers, tool.name, args as Record<string, unknown>);
+      const definition = definitionOf(server);
+      if (!definition) throw new RemoteMcpError('Pikibun couldn\'t read its definition: an owner or admin saves it again');
+      return callHttpApiTool(transport(c.env), server.url, definition, tool.name, headers, args as Record<string, unknown>);
+    });
   } catch (error) {
     await auditStatement(c.env, actorId, 'workspace.mcp.called', row.workspace_id, sessionId, { server: server.id, tool: tool.name, write, ...used, failed: true }).run();
     return fail(502, 'mcp_call_failed', `${server.name}: ${failure(error, !!chosen.credentials.oauth, chosen.owner)}`);
@@ -330,26 +356,31 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
   app.post('/api/workspaces/:id/mcp-servers', async c => {
     const workspaceId = identifier(c.req.param('id')); const actor = c.get('auth').userId;
     await requireMember(c.env, workspaceId, actor, ['owner', 'admin']);
-    const input = await body(c, addBody, { maxBytes: 64 * 1024 });
+    const input = await body(c, addBody, { maxBytes: addBytes });
+    const kind = input.kind === undefined ? 'mcp' : input.kind === 'mcp' || input.kind === 'http' ? input.kind : fail(400, 'invalid_mcp_server', 'kind must be mcp or http.');
     const name = nameOf(input.name);
     if (!validRemoteMcpPrefix(input.prefix)) fail(400, 'invalid_mcp_server', 'prefix must be a lowercase letter then up to 15 lowercase letters or digits: it starts each of its tools\' names.');
     const prefix = input.prefix as string;
-    const url = checked(() => remoteMcpUrl(input.url));
+    if (kind === 'mcp' && input.definition !== undefined) fail(400, 'invalid_mcp_server', 'Only an HTTP API takes a definition: an MCP server lists its own tools.');
+    const url = checked(() => kind === 'http' ? httpApiUrl(input.url) : remoteMcpUrl(input.url));
+    const definition = kind === 'http' ? checked(() => parseHttpApiDefinition(input.definition)) : null;
     const headers = input.headers === undefined ? {} : checked(() => remoteMcpHeaders(input.headers));
-    const readOnlyTools = input.readOnlyTools === undefined ? [] : readOnlyList(input.readOnlyTools);
+    const readOnlyTools = input.readOnlyTools !== undefined ? readOnlyList(input.readOnlyTools)
+      : definition ? definition.tools.filter(tool => tool.readOnly).map(tool => tool.name) : [];
     const signInAs = input.signInAs === undefined ? 'workspace' : signInAsOf(input.signInAs);
     const serverId = id(); const at = now();
-    const found = await discover(c.env, url, workspaceCredentials(c.env, serverId, headers, null));
+    const found = definition ? defined(definition) : await discover(c.env, url, workspaceCredentials(c.env, serverId, headers, null));
     const ciphertext = Object.keys(headers).length ? await encryptToken(c.env, secretContext(serverId), JSON.stringify(headers)) : null;
     const saved = await c.env.DB.query<{ id: string }>(`INSERT INTO workspace_mcp_servers (id, workspace_id, prefix, name, url, headers_ciphertext, header_names_json,
-        read_only_tools_json, tools_json, tools_over_limit, tools_unusable, enabled, sign_in_as, discovered_at, error, created_by, updated_by, created_at, updated_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ? WHERE ${workspaceAdminSQL}
+        read_only_tools_json, tools_json, tools_over_limit, tools_unusable, enabled, sign_in_as, discovered_at, error, created_by, updated_by, created_at, updated_at,
+        kind, definition_json)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${workspaceAdminSQL}
         AND ${acceptedServersSQL} < ?
         AND NOT EXISTS (SELECT 1 FROM workspace_mcp_servers WHERE workspace_id = ? AND prefix = ?)
       RETURNING id`)
       .bind(serverId, workspaceId, prefix, name, url, ciphertext, JSON.stringify(Object.keys(headers)), JSON.stringify(readOnlyTools), JSON.stringify(found.tools),
-        found.leftOut.overLimit, found.leftOut.unusable, signInAs, found.error ? null : at, found.error, actor, actor, at, at, workspaceId, actor, workspaceId,
-        remoteMcpLimits.servers, workspaceId, prefix).first();
+        found.leftOut.overLimit, found.leftOut.unusable, signInAs, found.error ? null : at, found.error, actor, actor, at, at, kind,
+        definition ? JSON.stringify(definition) : null, workspaceId, actor, workspaceId, remoteMcpLimits.servers, workspaceId, prefix).first();
     if (!saved) {
       await requireMember(c.env, workspaceId, actor, ['owner', 'admin']);
       if (await c.env.DB.query('SELECT 1 FROM workspace_mcp_servers WHERE workspace_id = ? AND prefix = ?').bind(workspaceId, prefix).first()) {
@@ -358,7 +389,8 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
       fail(409, 'mcp_server_limit', `A workspace has at most ${remoteMcpLimits.servers} remote MCP servers.`);
     }
     await auditStatement(c.env, actor, 'workspace.mcp.added', workspaceId, null,
-      { server: serverId, name, prefix, url, headers: Object.keys(headers), readOnlyTools, ...(signInAs !== 'workspace' ? { signInAs } : {}), ...discoveredDetail(found) }).run();
+      { server: serverId, ...(kind === 'http' ? { kind } : {}), name, prefix, url, headers: Object.keys(headers), readOnlyTools, ...(signInAs !== 'workspace' ? { signInAs } : {}),
+        ...discoveredDetail(found) }).run();
     return c.json({ server: await serverView(c.env, workspaceId, serverId, actor) }, 201);
   });
 
@@ -372,8 +404,12 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
     if (input.refresh !== undefined && input.refresh !== true) fail(400, 'invalid_mcp_server', 'refresh must be true.');
     const row = await serverRow(c.env, workspaceId, serverId);
     if (input.url !== undefined || input.headers !== undefined || input.signInAs !== undefined) notShared(row);
+    const http = isHttp(row);
+    if (input.definition !== undefined && !http) fail(400, 'invalid_mcp_server', 'Only an HTTP API takes a definition: an MCP server lists its own tools.');
     const name = input.name === undefined ? row.name : nameOf(input.name);
-    const url = input.url === undefined ? row.url : checked(() => remoteMcpUrl(input.url));
+    const url = input.url === undefined ? row.url : checked(() => http ? httpApiUrl(input.url) : remoteMcpUrl(input.url));
+    const definition = input.definition === undefined ? definitionOf(row) : checked(() => parseHttpApiDefinition(input.definition));
+    if (http && !definition) fail(409, 'invalid_mcp_server', 'Pikibun couldn\'t read this HTTP API\'s definition: give it again.');
     if (url !== row.url && input.headers === undefined) {
       fail(400, 'mcp_headers_required', 'Give this server\'s headers again with its new address, or an empty set to send none: Pikibun never sends the headers it keeps for one address to another.');
     }
@@ -388,31 +424,36 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
     const reach = input.refresh === true || input.url !== undefined || input.headers !== undefined || (input.signInAs !== undefined && signInAs !== row.sign_in_as);
     let lister = workspaceCredentials(c.env, serverId, headers, signOut ? null : row.oauth_ciphertext);
     let listedBy: SignInOwner = 'workspace';
-    if (reach && row.shared_connection_id) {
+    const listing = reach && !http;
+    if (listing && row.shared_connection_id) {
       const sharer = await sharedCredentials(c.env, row, pendingShare(row))
         ?? fail(409, 'mcp_share_ended', 'The share of this server\'s connection no longer serves (its member left the workspace, or, having shared it as an owner or admin, is no longer one), so its tools can\'t be listed: remove it.');
       lister = sharer.credentials; listedBy = 'sharer';
-    } else if (reach && signInAs !== 'workspace' && !hasSignIn(lister)) {
+    } else if (listing && signInAs !== 'workspace' && !hasSignIn(lister)) {
       const own = await broughtConnection(c.env, workspaceId, url, actor);
       if (own) { lister = await connectionCredentials(c.env, own); listedBy = 'member'; }
     }
-    const found = reach ? await discover(c.env, url, lister, listedBy) : undefined;
+    const found = http ? (reach || input.definition !== undefined ? defined(definition!) : undefined) : reach ? await discover(c.env, url, lister, listedBy) : undefined;
     const listed = new Set((found && !found.error ? found.tools : parsedTools(row.tools_json)).map(tool => tool.name));
-    const readOnlyTools = sentReadOnly?.filter(item => listed.has(item)) ?? parsedList(row.read_only_tools_json);
+    const before = new Set(parsedTools(row.tools_json).map(tool => tool.name));
+    const newlyReadOnly = http && input.definition !== undefined && sentReadOnly === undefined
+      ? definition!.tools.filter(tool => tool.readOnly && !before.has(tool.name)).map(tool => tool.name) : [];
+    const readOnlyTools = [...new Set([...(sentReadOnly ?? parsedList(row.read_only_tools_json)).filter(item => listed.has(item)), ...newlyReadOnly])];
     const offTools = sentOff?.filter(item => listed.has(item)) ?? parsedList(row.off_tools_json ?? '[]');
     const at = now();
     const ciphertext = input.headers === undefined ? row.headers_ciphertext
       : Object.keys(headers).length ? await encryptToken(c.env, secretContext(serverId), JSON.stringify(headers)) : null;
     const saved = await c.env.DB.query<{ id: string }>(`UPDATE workspace_mcp_servers SET name = ?, url = ?, headers_ciphertext = ?, header_names_json = ?,
         read_only_tools_json = ?, off_tools_json = ?, tools_json = ?, tools_over_limit = ?, tools_unusable = ?, enabled = ?, sign_in_as = ?, discovered_at = ?, error = ?, updated_by = ?, updated_at = ?,
-        oauth_ciphertext = CASE WHEN ? = 1 THEN NULL ELSE oauth_ciphertext END, oauth_by = CASE WHEN ? = 1 THEN NULL ELSE oauth_by END,
+        definition_json = ?, oauth_ciphertext = CASE WHEN ? = 1 THEN NULL ELSE oauth_ciphertext END, oauth_by = CASE WHEN ? = 1 THEN NULL ELSE oauth_by END,
         oauth_at = CASE WHEN ? = 1 THEN NULL ELSE oauth_at END
       WHERE id = ? AND workspace_id = ? AND ${workspaceAdminSQL} RETURNING id`)
       .bind(name, url, ciphertext, JSON.stringify(Object.keys(headers)), JSON.stringify(readOnlyTools), JSON.stringify(offTools),
         found && !found.error ? JSON.stringify(found.tools) : row.tools_json,
         found && !found.error ? found.leftOut.overLimit : Number(row.tools_over_limit) || 0, found && !found.error ? found.leftOut.unusable : Number(row.tools_unusable) || 0,
         enabled ? 1 : 0, signInAs,
-        found ? (found.error ? row.discovered_at : at) : row.discovered_at, found ? found.error : row.error, actor, at, signOut ? 1 : 0, signOut ? 1 : 0, signOut ? 1 : 0,
+        found ? (found.error ? row.discovered_at : at) : row.discovered_at, found ? found.error : row.error, actor, at,
+        definition ? JSON.stringify(definition) : row.definition_json, signOut ? 1 : 0, signOut ? 1 : 0, signOut ? 1 : 0,
         serverId, workspaceId, workspaceId, actor).first();
     if (!saved) {
       await requireMember(c.env, workspaceId, actor, ['owner', 'admin']);
@@ -450,6 +491,7 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
     await assertVaultConfigured(c.env);
     const row = await serverRow(c.env, workspaceId, serverId);
     notShared(row);
+    notHttp(row);
     let client: McpOAuthClient;
     try { client = await signInClient(c.env, row.url, oauthRedirectUri(c.env)); }
     catch (error) {
@@ -507,6 +549,7 @@ export function registerRemoteMcp(app: Hono<AppEnv>): void {
     await assertVaultConfigured(c.env);
     const row = await serverRow(c.env, workspaceId, serverId);
     notShared(row);
+    notHttp(row);
     const begin = randomToken();
     const expiresAt = Date.now() + STATE_TTL;
     await c.env.DB.batch([
@@ -580,6 +623,7 @@ export function registerRemoteMcpAppPages(app: Hono<AppEnv>): void {
     if (Number(saved.expires_at) < Date.now()) return expired();
     const row = await c.env.DB.query<ServerRow>('SELECT * FROM workspace_mcp_servers WHERE id = ?').bind(saved.server_id).first();
     if (!row || row.url !== saved.url) return appPage(c, 'Signing in failed', 'The server was removed or moved to another address meanwhile. Start again in the Pikibun app.', undefined, 400);
+    if (isHttp(row)) return appPage(c, 'Signing in failed', `${row.name} is an HTTP API, which signs in with a header and not with OAuth.`, undefined, 400);
     try { await requireMember(c.env, row.workspace_id, saved.user_id, ['owner', 'admin']); }
     catch { return appPage(c, 'Signing in failed', 'Only an owner or admin of its workspace signs in to it.', undefined, 400); }
     await assertVaultConfigured(c.env);

@@ -105,9 +105,10 @@ export function publicHttpsTransport(resolve?: AddressLookup, options: PublicHtt
   const exchange = (request: RemoteMcpHttpRequest, url: URL, timeoutMs: number) => new Promise<RemoteMcpHttpResponse>((done, reject) => {
     const method = request.method ?? 'POST';
     const body = Buffer.from(method === 'GET' ? '' : request.body);
+    const sized = method !== 'GET' && (method !== 'DELETE' || body.byteLength > 0);
     const call = send(url, {
       method, lookup, agent: false,
-      headers: { ...request.headers, ...(method === 'GET' ? {} : { 'Content-Length': String(body.byteLength) }) },
+      headers: { ...request.headers, ...(sized ? { 'Content-Length': String(body.byteLength) } : {}) },
     }, response => {
       const chunks: Buffer[] = [];
       let total = 0;

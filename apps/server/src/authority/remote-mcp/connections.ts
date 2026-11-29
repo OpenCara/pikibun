@@ -162,11 +162,16 @@ async function listTools(env: Env, row: ConnectionRow): Promise<Discovered> {
   return discover(env, row.url, await connectionCredentials(env, row), 'member');
 }
 
+async function httpApiAddress(env: Env, row: ConnectionRow): Promise<boolean> {
+  return !!await env.DB.query(`SELECT 1 FROM workspace_mcp_servers s JOIN workspace_members m ON m.workspace_id = s.workspace_id AND m.user_id = ?
+    WHERE s.url = ? AND s.kind = 'http'`).bind(row.user_id, row.url).first();
+}
+
 async function listForWorkspaces(env: Env, row: ConnectionRow, found: Discovered, workspaceId?: string): Promise<void> {
   if (found.error) return;
   const at = now();
   await env.DB.query(`UPDATE workspace_mcp_servers SET tools_json = ?, tools_over_limit = ?, tools_unusable = ?, discovered_at = ?, error = NULL
-    WHERE url = ? AND sign_in_as <> 'workspace' AND (tools_json = '[]' OR error IS NOT NULL)
+    WHERE url = ? AND kind = 'mcp' AND sign_in_as <> 'workspace' AND (tools_json = '[]' OR error IS NOT NULL)
       AND workspace_id IN (SELECT w.workspace_id FROM mcp_connection_workspaces w JOIN workspace_members m ON m.workspace_id = w.workspace_id AND m.user_id = ?
         WHERE w.connection_id = ?)${workspaceId === undefined ? '' : ' AND workspace_id = ?'}`)
     .bind(JSON.stringify(found.tools), found.leftOut.overLimit, found.leftOut.unusable, at, row.url, row.user_id, row.id, ...(workspaceId === undefined ? [] : [workspaceId])).run();
@@ -185,6 +190,10 @@ async function listForShares(env: Env, connectionId: string, found: Discovered):
 async function checkConnection(env: Env, connectionId: string): Promise<Discovered> {
   const row = await env.DB.query<ConnectionRow>('SELECT * FROM mcp_connections WHERE id = ?').bind(connectionId).first();
   if (!row) return { tools: [], leftOut: { overLimit: 0, unusable: 0 }, error: 'Connection not found' };
+  if (await httpApiAddress(env, row)) {
+    await noteError(env, row.id, null);
+    return { tools: [], leftOut: { overLimit: 0, unusable: 0 }, error: null };
+  }
   const found = await listTools(env, row);
   await noteError(env, row.id, found.error);
   await listForWorkspaces(env, row, found);
@@ -380,7 +389,7 @@ export function registerMcpConnections(app: Hono<AppEnv>): void {
       .bind(connectionId, workspaceId, now()).first();
     if (added) {
       await auditStatement(c.env, actor, 'workspace.mcp.connection_brought', workspaceId, null, { connection: connectionId, url: row.url }).run();
-      await listForWorkspaces(c.env, row, await listTools(c.env, row), workspaceId);
+      if (!await httpApiAddress(c.env, row)) await listForWorkspaces(c.env, row, await listTools(c.env, row), workspaceId);
     }
     return c.json({ connection: await viewOf(c.env, actor, connectionId) });
   });
