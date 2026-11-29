@@ -274,6 +274,7 @@ export async function buildWeb(out = path.join(repository, "dist", "client")) {
   if (!site || !existsSync(path.join(staging, site, "index.html"))) throw new Error(`nsh package wrote no site into ${staging}`);
   fixWebSite(path.join(staging, site));
   for (const name of ["sw.js", "favicon.svg"]) cpSync(path.join(app, "web", name), path.join(staging, site, name));
+  cpSync(path.join(app, "src", "assets", "model-viewer.js"), path.join(staging, site, "model-viewer.js"));
   rmSync(out, { recursive: true, force: true });
   mkdirSync(path.dirname(out), { recursive: true });
   cpSync(path.join(staging, site), out, { recursive: true });

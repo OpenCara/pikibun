@@ -3606,7 +3606,17 @@ test('media in the chat: a signed link to a worktree file, served in parts from 
   assert.deepEqual([media.path, media.kind, media.mimeType], ['out/demo.mp4', 'video', 'video/mp4']);
   assert.match(media.url, /^\/api\/media\/[\w-]+\.[\w-]+\.[\w-]+$/);
   assert.ok(media.expiresAt > Date.now() + 50 * 60 * 1000 && media.expiresAt <= Date.now() + 60 * 60 * 1000);
+  const model = (await json<{ media: { path: string; kind: string; mimeType: string } }>(await issue('out/robot.glb'))).media;
+  assert.deepEqual([model.path, model.kind, model.mimeType], ['out/robot.glb', 'model', 'model/gltf-binary']);
+  const buffer = (await json<{ media: { url: string; kind: string; mimeType: string } }>(await issue('out/helmet/helmet.bin'))).media;
+  assert.deepEqual([buffer.kind, buffer.mimeType], ['companion', 'application/octet-stream'], 'a file a model loads, linked for the viewer');
+  await denied(await issue('out/helmet/notes.js'), 400, 'invalid_media');
   assert.equal(requests.length, 0, 'issuing a link reads nothing');
+  const companion = await f.request('GET', buffer.url);
+  assert.deepEqual([companion.status, companion.headers.get('content-type')], [200, 'application/octet-stream']);
+  assert.ok(Buffer.from(await companion.arrayBuffer()).equals(file));
+  assert.ok(requests.every(envelope => JSON.parse(envelope.request.body).path === 'out/helmet/helmet.bin'));
+  requests.length = 0;
 
   const whole = await f.request('GET', media.url);
   assert.equal(whole.status, 200);

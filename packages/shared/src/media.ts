@@ -79,7 +79,7 @@ export function mediaLinkType(path: string): MediaLinkType | undefined {
 
 export function modelResourcePaths(modelPath: string, uri: string): string[] {
   const reference = uri.trim();
-  if (!reference || reference.length > mediaLimits.pathLength || /^[a-z][a-z0-9+.-]*:(?![\\/])/i.test(reference) || reference.startsWith("//")
+  if (!reference || reference.length > mediaLimits.pathLength || /^[a-z][a-z0-9+.-]+:/i.test(reference) || reference.startsWith("//")
     || /[\x00-\x1f\x7f]/.test(reference)) return [];
   let decoded = reference;
   try { decoded = decodeURIComponent(reference); } catch { }
