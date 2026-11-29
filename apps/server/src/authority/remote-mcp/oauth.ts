@@ -21,9 +21,26 @@ export interface McpAuthorizationServer {
   tokenEndpoint: string;
   registrationEndpoint?: string;
   clientIdMetadataDocument?: boolean;
+  deviceAuthorizationEndpoint?: string;
+  offlineAccess?: boolean;
   authMethods?: string[];
   resource: string;
   scope?: string;
+}
+
+export const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+export const DEVICE_CLIENT_ID = /^[\x21-\x7e]{1,255}$/;
+const USER_CODE = /^[\x20-\x7e]{1,64}$/;
+const DEVICE_LIFETIME_S = 15 * 60;
+
+export interface McpDeviceAuthorization {
+  client: McpOAuthClient;
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string;
+  expiresIn: number;
+  interval: number;
 }
 
 export const MCP_CLIENT_METADATA_PATH = '/oauth/mcp-client.json';
@@ -155,12 +172,69 @@ export async function discoverOAuth(transport: RemoteMcpTransport, mcpUrl: strin
   if (Array.isArray(challenges) && !challenges.includes('S256')) throw new RemoteMcpOAuthError('Its authorization server doesn\'t offer PKCE with S256, which Pikibun needs');
   const registrationEndpoint = httpsUrl(metadata.registration_endpoint);
   const methods = Array.isArray(metadata.token_endpoint_auth_methods_supported) ? metadata.token_endpoint_auth_methods_supported.filter(item => typeof item === 'string') : undefined;
+  const grants = Array.isArray(metadata.grant_types_supported) ? metadata.grant_types_supported : undefined;
+  const deviceAuthorizationEndpoint = !grants || grants.includes(DEVICE_CODE_GRANT) ? httpsUrl(metadata.device_authorization_endpoint) : undefined;
+  const offlineAccess = Array.isArray(metadata.scopes_supported) && metadata.scopes_supported.includes('offline_access');
   return {
     issuer: metadata.issuer as string,
     authorizationEndpoint: httpsUrl(metadata.authorization_endpoint)!, tokenEndpoint: httpsUrl(metadata.token_endpoint)!,
     ...(registrationEndpoint ? { registrationEndpoint } : {}), ...(metadata.client_id_metadata_document_supported === true ? { clientIdMetadataDocument: true } : {}),
+    ...(deviceAuthorizationEndpoint ? { deviceAuthorizationEndpoint } : {}), ...(offlineAccess ? { offlineAccess } : {}),
     ...(methods ? { authMethods: methods } : {}), resource, ...(scope ? { scope } : {}),
   };
+}
+
+function deviceScope(server: McpAuthorizationServer): string | undefined {
+  const scopes = server.scope ? server.scope.split(' ') : [];
+  if (server.offlineAccess && !scopes.includes('offline_access')) scopes.push('offline_access');
+  return scopes.length ? scopes.join(' ') : undefined;
+}
+
+const seconds = (value: unknown): number => typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+
+export async function deviceAuthorization(transport: RemoteMcpTransport, server: McpAuthorizationServer, clientId: string): Promise<McpDeviceAuthorization> {
+  if (!server.deviceAuthorizationEndpoint) {
+    throw new RemoteMcpOAuthError('Its authorization server offers no sign-in with a code (no device authorization endpoint): sign in with OAuth, or give it a token, a username and password or a header, with Change sign-in');
+  }
+  if (!DEVICE_CLIENT_ID.test(clientId)) throw new RemoteMcpOAuthError('A client ID is one line of at most 255 printable characters, without spaces');
+  const scope = deviceScope(server);
+  const client: McpOAuthClient = {
+    ...(server.issuer ? { issuer: server.issuer } : {}), authorizationEndpoint: server.authorizationEndpoint, tokenEndpoint: server.tokenEndpoint,
+    clientId, authMethod: 'none', redirectUri: '', resource: server.resource, ...(scope ? { scope } : {}),
+  };
+  const form = new URLSearchParams({ client_id: clientId, resource: server.resource, ...(scope ? { scope } : {}) });
+  const response = await transport({
+    url: server.deviceAuthorizationEndpoint, method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: form.toString(), timeoutMs: TIMEOUT_MS, maxBytes: MAX_BYTES,
+  });
+  const answer = object(response.body);
+  if (response.status !== 200 || !answer) {
+    const code = typeof answer?.error === 'string' && /^[\x20-\x7e]{1,64}$/.test(answer.error) ? answer.error : undefined;
+    const client = code === 'invalid_client' || code === 'unauthorized_client' || code === 'invalid_grant'
+      ? ': check the client ID, and that its makers let it sign in with a code' : '';
+    throw new RemoteMcpOAuthError(`Its authorization server refused to start a sign-in with a code (${code ?? `HTTP ${response.status}`})${client}`, code);
+  }
+  const deviceCode = typeof answer.device_code === 'string' && TOKEN.test(answer.device_code) ? answer.device_code : undefined;
+  const userCode = typeof answer.user_code === 'string' && USER_CODE.test(answer.user_code) ? answer.user_code : undefined;
+  const verificationUri = httpsUrl(answer.verification_uri) ?? httpsUrl(answer.verification_url);
+  if (!deviceCode || !userCode || !verificationUri) throw new RemoteMcpOAuthError('Its authorization server started a sign-in with a code but answered without a code or an https:// page to enter it');
+  const verificationUriComplete = httpsUrl(answer.verification_uri_complete);
+  const lifetime = seconds(answer.expires_in);
+  const interval = seconds(answer.interval);
+  return {
+    client, deviceCode, userCode, verificationUri, ...(verificationUriComplete ? { verificationUriComplete } : {}),
+    expiresIn: Number.isFinite(lifetime) && lifetime > 0 ? Math.min(Math.round(lifetime), DEVICE_LIFETIME_S) : DEVICE_LIFETIME_S,
+    interval: Number.isFinite(interval) && interval > 0 ? Math.min(Math.max(Math.round(interval), 1), 60) : 5,
+  };
+}
+
+export async function deviceToken(transport: RemoteMcpTransport, client: McpOAuthClient, deviceCode: string): Promise<McpOAuthSecret | 'pending' | 'slow_down'> {
+  try { return await tokenRequest(transport, client, { grant_type: DEVICE_CODE_GRANT, device_code: deviceCode }); }
+  catch (error) {
+    if (error instanceof RemoteMcpOAuthError && error.code === 'authorization_pending') return 'pending';
+    if (error instanceof RemoteMcpOAuthError && error.code === 'slow_down') return 'slow_down';
+    throw error;
+  }
 }
 
 export async function registerClient(transport: RemoteMcpTransport, server: McpAuthorizationServer, redirectUri: string,
@@ -173,9 +247,12 @@ export async function registerClient(transport: RemoteMcpTransport, server: McpA
     };
   }
   if (!server.registrationEndpoint) {
+    const instead = server.deviceAuthorizationEndpoint
+      ? 'sign in with a code (OAuth with a code, given the client ID its makers give apps), or choose a token, a username and password or a header, with Change sign-in instead'
+      : 'choose a token, a username and password or a header with Change sign-in instead';
     throw new RemoteMcpOAuthError(server.clientIdMetadataDocument && !metadataDocumentUrl
-      ? 'Its authorization server identifies clients only by a client metadata document it fetches from their address, which this Pikibun server, not served over https://, can\'t offer: choose a token, a username and password or a header with Change sign-in instead'
-      : 'Its authorization server doesn\'t let Pikibun register itself (no dynamic client registration), so Pikibun can\'t sign in to it with OAuth: choose a token, a username and password or a header with Change sign-in instead');
+      ? `Its authorization server identifies clients only by a client metadata document it fetches from their address, which this Pikibun server, not served over https://, can't offer: ${instead}`
+      : `Its authorization server doesn't let Pikibun register itself (no dynamic client registration), so Pikibun can't sign in to it with OAuth: ${instead}`);
   }
   const wanted: AuthMethod = !server.authMethods || server.authMethods.includes('none') ? 'none'
     : server.authMethods.includes('client_secret_post') ? 'client_secret_post' : 'client_secret_basic';
