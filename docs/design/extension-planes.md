@@ -440,7 +440,9 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
   at most once an interval (the server's, 5 seconds by default, at most 60; `slow_down` adds 5), claimed with a
   compare-and-set on `next_poll_at` so two polls at once ask once; until then it answers `pending` with the seconds to
   wait. `authorization_pending` is `pending`; `access_denied` and `expired_token` end it, saying so; any other refusal
-  ends it with the server's error; a transport failure leaves it to poll again. The token it gets is kept and renewed as
+  with an OAuth error ends it with the server's error (502 `mcp_sign_in_failed`); an answer without one (a transport
+  failure, a 5xx page) leaves it open and says so (503 `mcp_sign_in_unavailable`), and the app keeps polling, since the
+  member may still approve the code within its time. The token it gets is kept and renewed as
   any OAuth sign-in (`keepSignIn`, audited with `via: 'device'`), for a workspace's server only while the member is still
   an owner or admin and the server's address hasn't changed, as the callback checks. There is no redirect, so the same
   flow serves the web and the apps. It is a public client like the others: the client ID is no secret, and only the

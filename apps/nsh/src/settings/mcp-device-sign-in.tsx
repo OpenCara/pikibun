@@ -1,6 +1,6 @@
 import { cleanup, openUrl, signal, Text, View } from "nsh";
 import type { McpDeviceSignIn } from "../../../../packages/shared/src/remote-mcp";
-import { segment } from "../shared";
+import { ApiError, segment } from "../shared";
 import { session } from "../lib/auth";
 import { createAction } from "../lib/resource";
 import { monospace, palette, radius } from "../theme";
@@ -32,6 +32,10 @@ export function deviceSignIn(done: () => void, signedInNotice: (name: string) =>
     try { answer = await session().api<Polled>(`${under.path}/${segment(under.signIn.id)}`, { method: "POST" }); }
     catch (reason) {
       if (token !== generation) return;
+      if (reason instanceof ApiError && reason.status === 503) {
+        later(under.signIn.interval, () => void poll(token, under));
+        return;
+      }
       stop();
       await action.run(async () => { throw reason; });
       done();

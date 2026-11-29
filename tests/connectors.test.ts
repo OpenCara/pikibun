@@ -5295,6 +5295,7 @@ function deviceMcpFake() {
   let minted = 0;
   let started = 0;
   let device = true;
+  let outages = 0;
   const json = (status: number, value: unknown) => ({ status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) });
   const transport = async (request: RemoteMcpHttpRequest): Promise<RemoteMcpHttpResponse> => {
     const method = request.method ?? 'POST';
@@ -5336,6 +5337,7 @@ function deviceMcpFake() {
       const mint = () => { minted++; const access = `access-${minted}`; const next = `refresh-${minted}`; valid.add(access); refresh.set(next, access);
         return json(200, { access_token: access, refresh_token: next, token_type: 'bearer', expires_in: 900 }); };
       if (form.get('grant_type') === DEVICE_GRANT) {
+        if (outages > 0) { outages--; return { status: 503, headers: { 'content-type': 'text/html' }, body: '<html>Service Unavailable</html>' }; }
         const code = form.get('device_code') ?? '';
         const state = devices.get(code);
         if (!state) return json(400, { error: 'expired_token' });
@@ -5353,7 +5355,7 @@ function deviceMcpFake() {
     }
     return { status: 404, headers: {}, body: '' };
   };
-  return { mcpUrl, valid, devices, forms, deviceForms, transport, withoutDevice: () => { device = false; } };
+  return { mcpUrl, valid, devices, forms, deviceForms, transport, withoutDevice: () => { device = false; }, outage: () => { outages++; } };
 }
 
 test('a member signs in to their own connection with a code where its OAuth lets no client register itself; Pikibun polls no sooner than asked, keeps and renews the sign-in, and the connection serves a workspace', async t => {
@@ -5397,6 +5399,12 @@ test('a member signs in to their own connection with a code where its OAuth lets
   due();
   assert.deepEqual(await json(await poll()), { status: 'pending', interval: 10 }, 'slow_down adds 5 seconds');
   assert.equal(Number(f.sqlite.prepare('SELECT interval_ms FROM mcp_device_sign_ins').get()!.interval_ms), 10_000);
+  fake.outage();
+  due();
+  const unavailable = await json<{ code: string; error: string }>(await poll(), 503);
+  assert.equal(unavailable.code, 'mcp_sign_in_unavailable');
+  assert.match(unavailable.error, /^Still waiting: .*\(HTTP 503\)\. The sign-in stays open, so ask again\.$/);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM mcp_device_sign_ins').get()!.n, 1, 'a server that didn\'t answer leaves the sign-in open, to ask again');
   fake.devices.set('device-1', 'approved');
   due();
   const done = await json<{ status: string; connection: McpConnection }>(await poll());

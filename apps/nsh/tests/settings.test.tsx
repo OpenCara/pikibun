@@ -114,7 +114,8 @@ describe("settings", () => {
         verificationUriComplete: page, expiresAt: "2099-01-01T00:10:00.000Z", interval: 5 } } },
       [`POST ${ORIGIN}/api/mcp-connections/mc1/oauth/device/ds1`]: () => {
         polls++;
-        if (polls < 2) return { body: { status: "pending", interval: 5 } };
+        if (polls === 1) return { body: { status: "pending", interval: 5 } };
+        if (polls === 2) return { status: 503, body: { code: "mcp_sign_in_unavailable", error: "Still waiting: It couldn't be reached. The sign-in stays open, so ask again." } };
         const connection = { ...mine, error: undefined, oauth: { signedInAt: at } };
         connections = [connection];
         return { body: { status: "signed-in", connection } };
@@ -140,8 +141,12 @@ describe("settings", () => {
     await app.waitUntil(() => polls === 1);
     expect(app.shows("id:mcp-device-sign-in")).toBe(true);
     await app.clock!.runFor(5_000);
+    await app.waitUntil(() => polls === 2);
+    expect(app.shows("id:mcp-device-sign-in")).toBe(true);
+    expect(app.shows("text:WDJB-MJHT")).toBe(true);
+    await app.clock!.runFor(5_000);
     await app.waitFor("text:Signed in to Studio.");
-    expect(polls).toBe(2);
+    expect(polls).toBe(3);
     expect(app.shows("id:mcp-device-sign-in")).toBe(false);
     await app.waitUntil(() => app.texts().join(" ").includes("signed in with OAuth"));
   });

@@ -76,7 +76,8 @@ export async function pollDeviceSignIn(env: Env, target: DeviceTarget, userId: s
   try { answer = await deviceToken(transport(env), flow.client, flow.deviceCode); }
   catch (error) {
     const code = error instanceof RemoteMcpOAuthError ? error.code : undefined;
-    if (code) await forget(env, row.id);
+    if (!code) return fail(503, 'mcp_sign_in_unavailable', `Still waiting: ${failure(error, false, owner)}. The sign-in stays open, so ask again.`);
+    await forget(env, row.id);
     if (code === 'expired_token') return fail(400, 'device_sign_in_expired', 'The code expired before it was entered: start the sign-in again.');
     if (code === 'access_denied') return fail(400, 'device_sign_in_declined', 'The sign-in was declined on the server\'s page: start it again to sign in.');
     return fail(502, 'mcp_sign_in_failed', `Signing in failed: ${failure(error, false, owner)}.`);
