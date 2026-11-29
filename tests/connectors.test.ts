@@ -5600,6 +5600,29 @@ test('a remote MCP call has one deadline for all its requests, and an event stre
   assert.ok(!eventStreamMessages(stream.slice(0, stream.lastIndexOf('{"jsonrpc"') + 20)).some(message => answersId(message, 3)), 'half an event answers nothing');
 });
 
+test('a remote MCP session sends the protocol version the server chose in initialize, as a server that refuses any other answers', async () => {
+  const strict = (chosen: unknown) => {
+    const seen: string[] = [];
+    const transport = async (request: RemoteMcpHttpRequest): Promise<RemoteMcpHttpResponse> => {
+      const body = JSON.parse(request.body) as { id?: number; method: string };
+      seen.push(`${body.method} ${request.headers['MCP-Protocol-Version'] ?? '-'}`);
+      if (body.method !== 'initialize' && request.headers['MCP-Protocol-Version'] !== '2025-11-25') {
+        return { status: 400, headers: {}, body: 'Bad Request: Unsupported protocol version (supported versions: 2026-07-28,2025-11-25)' };
+      }
+      if (body.id === undefined) return { status: 202, headers: {}, body: '' };
+      const result = body.method === 'initialize' ? { protocolVersion: chosen, capabilities: { tools: {} }, serverInfo: { name: 'strict', version: '1' } } : { tools: [] };
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: body.id, result }) };
+    };
+    return { seen, session: new RemoteMcpSession(transport, 'https://mcp.example.com/mcp', {}, Date.now() + 5_000) };
+  };
+  const negotiated = strict('2025-11-25');
+  assert.deepEqual(await negotiated.session.call('tools/list', {}), { tools: [] });
+  assert.deepEqual(negotiated.seen, ['initialize -', 'notifications/initialized 2025-11-25', 'tools/list 2025-11-25']);
+  const garbled = strict('latest\r\nX-Injected: 1');
+  await assert.rejects(garbled.session.call('tools/list', {}), /HTTP 400/);
+  assert.deepEqual(garbled.seen, ['initialize -', 'notifications/initialized 2025-06-18'], 'a version that isn\'t a date is never sent: Pikibun keeps its own');
+});
+
 test('the remote MCP transport reaches only public addresses, checked as it connects', async () => {
   const lookup = (addresses: string[]) => publicLookup((_host, callback) => callback(null, addresses.map(address => ({ address, family: address.includes(':') ? 6 : 4 }))));
   const resolve = (fn: ReturnType<typeof publicLookup>) => new Promise<{ error: Error | null; address: string }>(done =>

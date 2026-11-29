@@ -321,7 +321,10 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
   (`^[a-z][a-z0-9]{0,15}$`, unique in the workspace, starting each tool's name), an `https://` address without
   credentials, and up to 8 headers, which are encrypted with `VAULT_KEY` (context `remote-mcp:<id>`), never shown again
   (only their names) and never audited. The Pikibun server speaks Streamable HTTP (JSON or SSE answers, `Mcp-Session-Id`,
-  `MCP-Protocol-Version: 2025-06-18`), lists tools on save and on **List tools again** (15 s), and calls them (60 s),
+  `MCP-Protocol-Version`: it offers `2025-06-18` in `initialize` and then sends the version the server's answer chose,
+  where that is a date, since a server that speaks only newer versions, as Tripo Studio's does, answers `initialize` with
+  one of its own and refuses every later request that names another with HTTP 400; it uses nothing of MCP that differs
+  between them), lists tools on save and on **List tools again** (15 s), and calls them (60 s),
   each answer capped at 1 MB and a result shown to the model at 64 KB, text parts only. A `PATCH` that changes `url`
   must give `headers` too (`{}` or `null` for none): the stored headers are never sent to another address
   (`mcp_headers_required`).

@@ -3,6 +3,7 @@ import { remoteMcpLimits, remoteMcpToolList, type RemoteMcpTool, type RemoteMcpT
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 export const MCP_CLIENT = { name: 'pikibun', version: '1' };
 const PROTOCOL_VERSION = MCP_PROTOCOL_VERSION;
+const NEGOTIATED_VERSION = /^\d{4}-\d{2}-\d{2}$/;
 const CLIENT = MCP_CLIENT;
 const MAX_PAGES = 4;
 
@@ -69,6 +70,7 @@ export class RemoteMcpSession {
   #sessionId: string | undefined;
   #next = 1;
   #initialized = false;
+  #version = PROTOCOL_VERSION;
 
   constructor(private readonly transport: RemoteMcpTransport, private readonly url: string, private readonly headers: Readonly<Record<string, string>>,
     private readonly deadline: number, private readonly maxBytes: number = remoteMcpLimits.responseBytes) {}
@@ -80,7 +82,7 @@ export class RemoteMcpSession {
       url: this.url,
       headers: {
         ...this.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
-        ...(this.#initialized ? { 'MCP-Protocol-Version': PROTOCOL_VERSION } : {}), ...(this.#sessionId ? { 'Mcp-Session-Id': this.#sessionId } : {}),
+        ...(this.#initialized ? { 'MCP-Protocol-Version': this.#version } : {}), ...(this.#sessionId ? { 'Mcp-Session-Id': this.#sessionId } : {}),
       },
       body: JSON.stringify({ jsonrpc: '2.0', ...payload }),
       timeoutMs,
@@ -108,7 +110,8 @@ export class RemoteMcpSession {
 
   async initialize(): Promise<void> {
     if (this.#initialized) return;
-    await this.call('initialize', { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT });
+    const result = await this.call('initialize', { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT }) as { protocolVersion?: unknown } | undefined;
+    if (typeof result?.protocolVersion === 'string' && NEGOTIATED_VERSION.test(result.protocolVersion)) this.#version = result.protocolVersion;
     this.#initialized = true;
     await this.post({ method: 'notifications/initialized' }, false);
   }
