@@ -10,7 +10,8 @@ import socket
 import subprocess
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+import urllib.parse
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 OUTPUT = 'browser-output'
 KEPT = 30
@@ -204,6 +205,15 @@ def bounded(text: Any, limit: int = MAX_ENTRY) -> str:
     return value if len(value) <= limit else value[:limit - 1] + '\u2026'
 
 
+def proxy_parts(proxy: str) -> Tuple[str, Optional[Tuple[str, str]]]:
+    parts = urllib.parse.urlsplit(proxy)
+    if parts.username is None or not parts.hostname:
+        return proxy, None
+    host = '[' + parts.hostname + ']' if ':' in parts.hostname else parts.hostname
+    server = (parts.scheme or 'http') + '://' + host + (':%d' % parts.port if parts.port else '')
+    return server, (urllib.parse.unquote(parts.username), urllib.parse.unquote(parts.password or ''))
+
+
 def high_fd(fd: int) -> int:
     moved = fcntl.fcntl(fd, fcntl.F_DUPFD, 10)
     os.close(fd)
@@ -242,6 +252,9 @@ class Chrome:
         self.buffer = b''
         self.events: List[Dict[str, Any]] = []
         self.handlers: List[Callable[[Dict[str, Any]], None]] = []
+        self.unawaited: Set[int] = set()
+        self.proxy_credentials: Optional[Tuple[str, str]] = None
+        self.challenged: Set[str] = set()
         commands_read, commands_write = (high_fd(fd) for fd in os.pipe())
         answers_read, answers_write = (high_fd(fd) for fd in os.pipe())
         for name in ('SingletonLock', 'SingletonSocket', 'SingletonCookie'):
@@ -262,7 +275,8 @@ class Chrome:
         proxy = os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy')
         flags = chrome_flags(gpu, self.host) + ['--user-data-dir=' + profile, '--window-size=%d,%d' % viewport]
         if proxy:
-            flags.append('--proxy-server=' + proxy)
+            server, self.proxy_credentials = proxy_parts(proxy)
+            flags.append('--proxy-server=' + server)
 
         def child() -> None:
             os.dup2(commands_read, 3)
@@ -296,22 +310,54 @@ class Chrome:
             raw, self.buffer = self.buffer.split(b'\0', 1)
             message = json.loads(raw.decode('utf-8', 'replace'))
             if 'id' in message:
-                self.events.append(message)
+                if message['id'] in self.unawaited:
+                    self.unawaited.discard(message['id'])
+                else:
+                    self.events.append(message)
             else:
                 for handler in self.handlers:
                     handler(message)
         return True
 
-    def send(self, method: str, params: Optional[Dict[str, Any]] = None, session: Optional[str] = None, timeout: float = 30) -> Dict[str, Any]:
+    def write(self, method: str, params: Optional[Dict[str, Any]], session: Optional[str]) -> int:
         self.next_id += 1
-        ident = self.next_id
-        message: Dict[str, Any] = {'id': ident, 'method': method, 'params': params or {}}
+        message: Dict[str, Any] = {'id': self.next_id, 'method': method, 'params': params or {}}
         if session:
             message['sessionId'] = session
         data = json.dumps(message).encode() + b'\0'
         while data:
             written = os.write(self.writer, data)
             data = data[written:]
+        return self.next_id
+
+    def post(self, method: str, params: Optional[Dict[str, Any]] = None, session: Optional[str] = None) -> None:
+        self.unawaited.add(self.write(method, params, session))
+
+    def authenticate_proxy(self) -> None:
+        if self.proxy_credentials is None:
+            return
+        self.handlers.append(self.proxy_event)
+        self.send('Fetch.enable', {'handleAuthRequests': True, 'patterns': [{'urlPattern': '*'}]})
+
+    def proxy_event(self, message: Dict[str, Any]) -> None:
+        if message.get('sessionId'):
+            return
+        method = message.get('method')
+        params = message.get('params', {})
+        if method == 'Fetch.requestPaused':
+            self.post('Fetch.continueRequest', {'requestId': params['requestId']})
+        elif method == 'Fetch.authRequired':
+            ident = params['requestId']
+            if params.get('authChallenge', {}).get('source') == 'Proxy' and self.proxy_credentials and ident not in self.challenged:
+                self.challenged.add(ident)
+                username, password = self.proxy_credentials
+                answer = {'response': 'ProvideCredentials', 'username': username, 'password': password}
+            else:
+                answer = {'response': 'CancelAuth' if params.get('authChallenge', {}).get('source') == 'Proxy' else 'Default'}
+            self.post('Fetch.continueWithAuth', {'requestId': ident, 'authChallengeResponse': answer})
+
+    def send(self, method: str, params: Optional[Dict[str, Any]] = None, session: Optional[str] = None, timeout: float = 30) -> Dict[str, Any]:
+        ident = self.write(method, params, session)
         if self.remaining(timeout) <= 0:
             raise BrowserError(OUT_OF_TIME)
         until = time.monotonic() + self.remaining(timeout)
@@ -444,6 +490,7 @@ class Page:
         self.frame = ''
         self.session = ''
         chrome.handlers.append(self.event)
+        chrome.authenticate_proxy()
         targets = chrome.send('Target.getTargets')['targetInfos']
         page = next((target for target in targets if target.get('type') == 'page'), None)
         target = page['targetId'] if page else chrome.send('Target.createTarget', {'url': 'about:blank'})['targetId']

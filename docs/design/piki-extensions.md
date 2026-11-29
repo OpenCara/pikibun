@@ -530,7 +530,14 @@ download the sandbox can't make, a display, and a way to drive it. `piki:browser
     (missing, downloading, failed) show as a warning above the chat box as the session starts, on the web and mobile;
     each shows in the panel's Extensions section. Its network is the session's: Chromium goes through the egress proxy
     (loopback stays direct), so the workspace's network policy holds, and verifies certificates with its own roots, as
-    the proxy only tunnels them.
+    the proxy only tunnels them. Where `HTTPS_PROXY` carries the proxy's credentials (`http://pikibun:<token>@...`, as
+    for a session on its host), Chromium can't take them: `--proxy-server` with a user and password is no proxy to it,
+    and every page fails with `ERR_NO_SUPPORTED_PROXIES`. So it gets the bare address, and the driver answers the
+    proxy's 407 itself over the DevTools pipe: `Fetch.enable` at the browser target, with `handleAuthRequests`, pauses
+    the requests of every page, frame and worker, which it lets go on at once, and answers a proxy's challenge with the
+    credentials, once a request (a second means they were refused, and it cancels rather than loop); a site's own
+    challenge is left to Chromium. The credentials never reach Chromium's command line, and no local relay without them
+    opens the proxy, and the session's forge access behind it, to every process on the host.
 33. **The host owner's choice, applied without a restart.** `HostConfig.browser` is the host owner's alone, as
     required extensions are, since it decides which of the host's files every sandboxed session gets: `auto` (found,
     as rule 30 lists), `path` (that executable or none, never another browser; one that isn't an installation says
