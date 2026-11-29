@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -498,17 +498,21 @@ test("the browser tool drives the host's Chromium in the session's sandbox as on
   assert.equal((await records(session)).length, 1);
 });
 
-test("a session on the host is never offered the browser tool, even where the host has a Chromium: it runs only in the session's sandbox", { skip: process.platform === "win32" }, async t => {
+test("a session on its host drives the host's Chromium there, with Chromium's own sandbox, as one exact command card",
+  { skip: (process.platform === "win32" && "Windows hosts run no browser") || ((!chromium && "no Chromium on this host (PIKIBUN_TEST_BROWSER names one)") || undefined) }, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-host-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
   let instructions = "";
+  let seen: unknown;
   faux.setResponses([
     ((context: unknown) => {
       instructions = JSON.stringify(context);
-      return fauxAssistantMessage([fauxToolCall("browser", { url: "https://example.com/" })], { stopReason: "toolUse" });
+      return fauxAssistantMessage([fauxToolCall("browser", { serve: { program: "python3", args: ["-m", "http.server", String(port), "--bind", "127.0.0.1"], port, directory: "site" },
+        url: `http://127.0.0.1:${port}/`, actions: [{ action: "evaluate", expression: "document.querySelector('h1').textContent" }] })], { stopReason: "toolUse" });
     }) as never,
-    fauxAssistantMessage("None."),
+    context => { seen = context.messages.at(-1); return fauxAssistantMessage("Seen."); },
   ]);
   const models = createModels();
   models.setProvider(faux.provider);
@@ -517,20 +521,33 @@ test("a session on the host is never offered the browser tool, even where the ho
     authorize: async (input: AuthorizationRequest) => ({ allowed: true, ownerId: input.ownerId, policyVersion: 1 }),
     resolveModels: async model => ({ models, provider: model.provider, modelId: model.modelId }),
     extensions: { installed: () => [], workspace: async () => ({ extensions: [], automaticTools: false }) },
-    browser: { executable: "/opt/google/chrome/chrome", directory: "/opt/google/chrome" },
+    browser: chromium,
   });
   await service.initialize();
   t.after(() => service.close());
   const id = "browser-host-session";
   const session = await service.provision(binding(id), await ticket(id, "create"));
-  assert.equal(session.sandbox.browser, undefined);
+  const root = join(directory, "sessions", id, "sandbox");
+  assert.deepEqual(session.sandbox.browser, { driver: join(root, "browser", "pikibun-browser"), chromium: chromium!.executable,
+    host: { state: join(root, "browser-state"), desktop: join(root, "desktop", "pikibun-desktop") } });
+  await session.sandbox.writeFile("site/index.html", "<!doctype html><title>Host app</title><h1>Hello from the host</h1>", async () => {});
   await session.submit(await ticket(id, "submit"), { content: "Look.", requestId: "look", admissionId: await sha256("browser host admission") }, "write");
   await idle(session);
   const view = await session.view();
-  assert.match(view.entries.map(entry => entry.text).join("\n"), /Tool browser is not available/);
-  assert.equal((await records(session)).length, 0, "nothing ran on the host");
-  assert.deepEqual(view.extensions?.unavailable, [{ source: "piki:browser", tools: ["browser"], reason: "on-host" }]);
-  assert.match(instructions, /This session has no browser tool: The browser runs only in a session's sandbox, and this session runs on its host itself/);
+  assert.equal(view.extensions?.unavailable, undefined);
+  assert.match(instructions, /use the browser tool, a headless Chromium on this host/);
+  assert.doesNotMatch(instructions, /\$CHROME_BIN|--no-sandbox/, "nothing tells scripts to start Chromium without its sandbox on the host");
+  const [record] = await records(session);
+  assert.equal(record?.status, "executed", record?.result?.slice(0, 4000));
+  const command = record!.operation.kind === "program" ? record!.operation.command : "";
+  assert.ok(command.startsWith(`python3 '-I' '${join(root, "browser", "pikibun-browser")}' '--host' '${join(root, "browser-state")}' '--desktop' `
+    + `'${join(root, "desktop", "pikibun-desktop")}' '--chrome' '${chromium!.executable}' `), command);
+  const result = seen as { content: { type: string; text?: string }[] };
+  const report = JSON.parse(result.content.find(part => part.type === "text")!.text!) as { status: string; report: { title: string; actions: { value?: string }[] } };
+  assert.equal(report.status, "executed");
+  assert.equal(report.report.title, "Host app");
+  assert.equal(report.report.actions[0]!.value, "Hello from the host");
+  assert.ok((await readdir(join(root, "browser-state", "pikibun-browser", "profile"))).length, "the session's own profile, beside its sandbox's files");
 });
 
 test("a sandboxed session whose host has no Chromium yet says why it has no browser, and offers it once the host has one", { skip: linuxSandboxMissing() }, async t => {

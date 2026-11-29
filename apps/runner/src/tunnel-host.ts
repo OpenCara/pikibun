@@ -64,7 +64,7 @@ export class HostTunnelSource {
   private async evaluate(): Promise<void> {
     const config = this.#config;
     const platform = this.options.platform;
-    if (!this.options.supported) return this.set({ state: "unsupported", error: "Sessions on this host have no Linux sandbox, which session services run in" });
+    if (!this.options.supported) return this.set({ state: "unsupported", error: "Session services run on Linux and macOS hosts, not yet on this one" });
     if (config.source === "off") return this.set({ state: "off" });
     if (config.source === "path") {
       const inspected = inspectCloudflared(config.path ?? "", platform ? { platform } : {});

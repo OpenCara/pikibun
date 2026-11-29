@@ -7,6 +7,7 @@ import { programShellCommand, shellQuote } from "./program-command.js";
 export interface SessionBrowser {
   driver: string;
   chromium: string;
+  host?: { state: string; desktop: string };
 }
 
 const fields: Record<BrowserActionName, { needs: readonly string[]; takes: readonly string[] }> = {
@@ -164,6 +165,7 @@ export function browserGpu(lent: boolean, device: GpuKind | undefined): boolean 
 
 export function browserShellCommand(request: BrowserRequest, browser: SessionBrowser, options: { seconds: number; nodeBin?: string | undefined; gpu?: boolean | undefined }): string {
   const node = request.serve && options.nodeBin && (nodePrograms as readonly string[]).includes(request.serve.program) ? ["--node-bin", options.nodeBin] : [];
-  return programShellCommand({ directory: ".", program: shellQuote(browser.driver),
-    args: ["--chrome", browser.chromium, "--time-limit", String(Math.trunc(options.seconds)), ...node, ...(options.gpu ? ["--gpu"] : []), JSON.stringify(request)] });
+  const host = browser.host ? ["-I", browser.driver, "--host", browser.host.state, "--desktop", browser.host.desktop] : [];
+  return programShellCommand({ directory: ".", program: browser.host ? "python3" : shellQuote(browser.driver),
+    args: [...host, "--chrome", browser.chromium, "--time-limit", String(Math.trunc(options.seconds)), ...node, ...(options.gpu ? ["--gpu"] : []), JSON.stringify(request)] });
 }

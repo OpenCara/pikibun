@@ -27,6 +27,10 @@ export function firstExecutable(paths: readonly (string | undefined)[]): string 
   return paths.find((path): path is string => !!path && executable(path));
 }
 
+export function hostServicesSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "linux" || platform === "darwin";
+}
+
 export function bashPath(): string | undefined {
   if (!windows) return firstExecutable(["/bin/bash", "/usr/bin/bash"]);
   const programs = [process.env.ProgramW6432, process.env.ProgramFiles, process.env["ProgramFiles(x86)"]];

@@ -40,7 +40,7 @@ import { namespaceExtensions, selectedNamespaces, toolNamespaces, WORKSPACE_TOOL
 import { CacheWarmers, cachedSettings, rememberRequests, sessionWarming } from "./session/cache-warming.js";
 import { ProviderReleases, sessionReleases } from "./session/provider-release.js";
 import { defaultCacheWarmingMode, type SessionCacheWarming } from "../../../packages/shared/src/cache-warming.js";
-import { pinServiceSocket, serviceLimits, serviceShellCommand, serviceSocketDirectory } from "./session-service.js";
+import { pinServiceSocket, SERVICE_SOCKET, serviceLimits, serviceShellCommand, serviceSocketDirectory } from "./session-service.js";
 import { confinedLaunch, ProcessChannel, refusedChannel, sandboxLaunch } from "./extensions/process.js";
 import { extensionFileBinds, type FileBind } from "./extensions/files.js";
 import type { QuickTunnel, TunnelAccess } from "./tunnel-host.js";
@@ -330,7 +330,8 @@ export class RunnerSession {
       { ownerEnvironment: hostOwnersSession(binding), privateEnvironment: config.privateEnvironment, ...(this.#sudo ? { sudo: this.#sudo } : {}),
         ...(this.#hostSession && binding.session.hostDirectory ? { worktree: binding.session.hostDirectory, refused: [config.dataDir] } : {}),
         ...(this.#hostGit ? { gitShim: () => this.hostGitBin() } : {}),
-        ...(this.#forge ? { forgeEnvironment: () => this.forgeEnvironment() } : {}) });
+        ...(this.#forge ? { forgeEnvironment: () => this.forgeEnvironment() } : {}),
+        ...(config.browser ? { browser: typeof config.browser === "function" ? config.browser : () => config.browser as BrowserToolchain } : {}) });
     else if (config.sandboxBackend) {
       const egress = this.egressProxy(egressSocketPath(binding.session.id, directory), randomBytes(24).toString("base64url"));
       this.#egress = egress;
@@ -706,7 +707,7 @@ export class RunnerSession {
       lfsRepositories: this.#lfsRepositories, cloneFailures: this.#repositories.cloneFailures, definitions: this.#defined.definitions, sources: this.#sources,
       conversationOnlyRestore: this.#conversationOnlyRestore, tools: this.tools.map(tool => tool.name), missing: mode !== "ask" ? this.#availability.missingPrograms(off) : [],
       linuxSandbox: !!this.#availability.linuxSandbox(), nodeBin: !!this.sandbox.nodeBin, codemode: !!this.#builtins, browser: !!this.sandbox.browser,
-      sudo: mode !== "ask" && this.#sudoOffered, skills, ...(memory ? { memory } : {}),
+      ...(this.#onHost ? { onHost: true } : {}), sudo: mode !== "ask" && this.#sudoOffered, skills, ...(memory ? { memory } : {}),
       ...(this.sandbox instanceof HostWorkspace && this.sandbox.chosenDirectory ? { hostDirectory: this.sandbox.worktree } : {}) });
   }
 
@@ -1175,12 +1176,14 @@ export class RunnerSession {
 
   private sessionTunnel(): SessionTunnel {
     if (this.#tunnel) return this.#tunnel;
-    const sandbox = this.sandbox as Sandbox;
+    const sandbox = this.sandbox;
     const tunnels = this.config.tunnels!;
     const sockets = serviceSocketDirectory(this.binding.session.id, this.directory);
     const report = this.config.reportTunnel;
     this.#tunnel = new SessionTunnel({
       startService: async (serve, onOutput, signal) => {
+        if (sandbox instanceof HostWorkspace) return sandbox.startService(serve, { socket: join(sockets, SERVICE_SOCKET), onOutput, signal });
+        if (!(sandbox instanceof Sandbox)) throw new RunnerError(409, "This session's sandbox can't run servers");
         const config = await this.hostConfig();
         return sandbox.startService(serviceShellCommand(serve, { nodeBin: sandbox.nodeBin }), async () => {}, {
           limits: serviceLimits(config.serviceLifetimeSeconds, availableParallelism()),

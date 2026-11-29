@@ -229,8 +229,8 @@ export const browserUnavailableReasons = Object.freeze(["on-host", "sandbox", "o
 export type BrowserUnavailableReason = (typeof browserUnavailableReasons)[number];
 
 const browserUnavailableTexts: Readonly<Record<BrowserUnavailableReason, string>> = Object.freeze({
-  "on-host": "The browser runs only in a session's sandbox, and this session runs on its host itself.",
-  sandbox: "This host's sandbox can't run the browser yet: it runs in the Linux sandbox only.",
+  "on-host": "This session runs on its host itself, a Windows machine, where the browser doesn't run yet: it runs on Linux and macOS hosts.",
+  sandbox: "This host's sandbox can't run the browser yet: it runs in the Linux sandbox, and in sessions that run on a Linux or macOS host itself.",
   off: "This host's owner turned the browser off for its sessions.",
   missing: "This host has no Chromium for the browser. Its owner can find one installed there, give its path or download one, under Settings → Hosts → the host → Extensions.",
   downloading: "This host is downloading Chromium for the browser: the tool is offered once it is ready, within a few minutes.",
