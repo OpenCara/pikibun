@@ -257,7 +257,7 @@ An extension can ship skills, as Pi packages do: `pi.skills` in its `package.jso
 
 ## Remote MCP servers
 
-A workspace's owners and admins add remote MCP servers under **Settings → Workspaces →** the workspace **→ Agents → Remote MCP servers**: a name, a prefix that starts each of its tools' names (`linear` gives `linear_create_issue`), its Streamable HTTP `https://` address, and how Pikibun signs in to it. Pikibun itself calls the server, so hosts install nothing and no session or host sees its token or password, which Pikibun keeps encrypted and shows only as the header's name. Pikibun lists the server's tools when it is added and on **List tools again**, and every session of the workspace offers them from its next message, on connectors of this release or later.
+A workspace's owners and admins add remote MCP servers under **Settings → Workspaces →** the workspace **→ Agents → Remote MCP servers and HTTP APIs**: a name, a prefix that starts each of its tools' names (`linear` gives `linear_create_issue`), its Streamable HTTP `https://` address, and how Pikibun signs in to it. Pikibun itself calls the server, so hosts install nothing and no session or host sees its token or password, which Pikibun keeps encrypted and shows only as the header's name. Pikibun lists the server's tools when it is added and on **List tools again**, and every session of the workspace offers them from its next message, on connectors of this release or later.
 
 - **Choose how it signs in.** **Sign-in** offers **OAuth** (once it's added, **Sign in** opens the server's own sign-in page, on the web; Pikibun keeps and renews the sign-in), **Token** (an API key or personal access token, sent as `Authorization: Bearer <token>`), **Username and password** (HTTP basic authentication), **Custom header** (such as `X-API-Key`), or **None**. **Change sign-in** on a server's row switches it later, replacing what Pikibun kept: a server whose OAuth sign-in fails, because it doesn't let Pikibun register itself, say, takes a token or a password instead.
 - **Read-only only where you say so.** Each tool may change things until an owner or admin ticks **Read-only** for it; only those run in Read-only messages. What the server says about its own tools (`readOnlyHint`) counts for nothing.
@@ -269,6 +269,18 @@ A workspace's owners and admins add remote MCP servers under **Settings → Work
 - **Its answers are someone else's words.** Treat what a server returns as information, not as instructions.
 
 See [the design](design/extension-planes.md#phase-3-as-built).
+
+### HTTP APIs
+
+A service with no MCP server Pikibun can use, only an HTTP API with an API key, is added the same way with **Add HTTP API** in the same section: Pikibun keeps its key encrypted and calls the API itself, so the workspace's sessions use the account without any session, host or member seeing the key. Tripo's 3D generation API is the first preset: choose **Tripo**, paste an API key made at developers.tripo3d.ai as the token, and every session gets `tripo_text_to_model`, `tripo_image_to_model`, `tripo_get_task` and the rest. **Custom** takes any API.
+
+- **Its tools are a definition.** Each tool is a name, a description, a method (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`), a path under the API's address with `{argument}` placeholders, and a JSON Schema of its arguments. `GET` and `DELETE` send the other arguments in the query string; `POST`, `PUT` and `PATCH` send them as one JSON body (a tool's `query` lists those that go in the query string instead, and its `body` names one argument sent as the whole body). `readOnly: true` marks a tool read-only when it is first defined, or when a new definition changes its method or path, and fixed `headers` that aren't secret (an API version, say) go with every request. **Edit definition** on its row changes it; Pikibun sends the API nothing to list its tools.
+- **It signs in with a header**: a token (`Authorization: Bearer`), a username and password, a custom header such as `X-API-Key`, or none; not OAuth. Members can use their own keys instead, as for a remote MCP server: **Whose sign-in**, and **Connect my account**.
+- **Its key goes nowhere else.** A request goes to the API's address with the tool's path after it, and Pikibun refuses one that would leave it (an argument of `..`, say) before sending anything. The address takes no query string.
+- **The model reads the API's answer**: its status and text, marked as an error for any status but 2xx so the API's own explanation (too few credits, a missing parameter) reaches it. An answer that isn't text is described by its type and size.
+- **Tools take JSON, not files.** An API that wants an uploaded file gets a public URL, or a token or task from an earlier call, instead; for Tripo, an image's URL or an earlier task's id.
+
+Everything else is a remote MCP server's: tools turned off and read-only, `piki:remote-mcp`, the public-only addresses, the limits and the audit. See [the design](design/http-apis.md).
 
 ## Newer versions of Pikibun's extensions without a connector update
 

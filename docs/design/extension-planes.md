@@ -449,6 +449,10 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
   Many servers offer no OAuth Pikibun can use (no dynamic client registration, say), and their errors now point there.
   A `PATCH` whose new headers hold an `Authorization` drops the OAuth sign-in, which would otherwise replace it, and
   audits `signedOut`; choosing another method without one signs out with `DELETE .../oauth`.
+- **HTTP tool integrations**: an HTTP API is a workspace server of `kind = 'http'`, whose tools are a definition its
+  owners and admins write (or take from a preset, such as Tripo) rather than a list the server gives; Pikibun calls
+  them as plain HTTP requests under the API's address with the same vault-held headers, delivery and checks. See
+  [http-apis.md](http-apis.md).
 - **Members' own sign-ins**: a server's `signInAs` chooses whose sign-in it calls with: the workspace's (the default),
   each member's own, or each member's own else the workspace's. Members keep their own connections in their profile,
   by any of the methods above, and bring each to the workspaces they choose; a call uses the requester's. See

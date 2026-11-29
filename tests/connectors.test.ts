@@ -31,6 +31,7 @@ import { parseWorkspaceExtensionsAnswer } from '../packages/shared/src/host-exte
 import type { McpConnection, RemoteMcpHttpRequest, RemoteMcpHttpResponse, WorkspaceMcpServer } from '../packages/shared/src/remote-mcp.js';
 import { remoteMcpLimits, remoteMcpToolKey } from '../packages/shared/src/remote-mcp.js';
 import { broughtConnection } from '../apps/server/src/authority/remote-mcp/connections.js';
+import { httpApiPreset } from '../packages/shared/src/http-api-presets.js';
 import { publicLookup, RemoteMcpRefused } from '../apps/server/src/authority/remote-mcp/transport.js';
 import { authorizationUrl, coversResource, discoverOAuth, registerClient } from '../apps/server/src/authority/remote-mcp/oauth.js';
 import { answersId, eventStreamMessages, RemoteMcpSession } from '../apps/server/src/authority/remote-mcp/client.js';
@@ -4394,6 +4395,116 @@ test('workspace remote MCP servers: admins register them with vault-held headers
   assert.deepEqual(wrong.tools.map(tool => tool.name), ['search_issues', 'create-issue'], 'a failed listing keeps the tools it had');
   await json(await s.admin.request('DELETE', path + '/' + server.id));
   assert.deepEqual((await json<{ servers: unknown[] }>(await s.creator.request('GET', path))).servers, []);
+});
+
+test('workspace HTTP APIs: tools from a definition, called by Pikibun with vault-held headers that only ever go under the API\'s address', async t => {
+  const f = await fixture(t); const s = await sharedSession(f, ['identity']);
+  const secret = 'tsk_http-api-secret-0123456789';
+  const calls: RemoteMcpHttpRequest[] = [];
+  let status = 200;
+  f.env.REMOTE_MCP_TRANSPORT = async (request): Promise<RemoteMcpHttpResponse> => {
+    calls.push(request);
+    if (request.headers.Authorization !== 'Bearer ' + secret && request.headers['authorization'] !== 'Bearer ' + secret) return { status: 401, headers: {}, body: '{"code":1001}' };
+    return { status, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: status === 200 ? 0 : 2010, method: request.method, url: request.url, body: request.body }) };
+  };
+  const path = '/api/workspaces/' + s.team.id + '/mcp-servers';
+  const tripo = httpApiPreset('tripo')!;
+  const body = { kind: 'http', name: tripo.name, prefix: tripo.prefix, url: tripo.url, headers: { Authorization: 'Bearer ' + secret }, definition: tripo.definition };
+  await denied(await s.creator.request('POST', path, body), 403, 'forbidden');
+  await denied(await s.admin.request('POST', path, { ...body, kind: 'rest' }), 400, 'invalid_mcp_server');
+  await denied(await s.admin.request('POST', path, { ...body, kind: 'mcp' }), 400, 'invalid_mcp_server');
+  await denied(await s.admin.request('POST', path, { ...body, url: tripo.url + '?key=x' }), 400, 'invalid_mcp_server');
+  await denied(await s.admin.request('POST', path, { ...body, definition: { tools: [{ name: 'up', method: 'GET', path: '/../up' }] } }), 400, 'invalid_mcp_server');
+  const { server } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('POST', path, body), 201);
+  assert.equal(calls.length, 0, 'adding an HTTP API sends it nothing: its tools are its definition');
+  assert.equal(server.kind, 'http');
+  assert.deepEqual(server.tools.map(tool => tool.toolName), tripo.definition.tools.map(tool => 'tripo_' + tool.name));
+  assert.deepEqual(server.readOnlyTools, ['get_task', 'list_tasks', 'get_balance'], 'the definition\'s read-only tools are marked when it is added');
+  assert.equal(server.definition?.tools.length, tripo.definition.tools.length);
+  const stored = JSON.stringify(f.sqlite.prepare('SELECT * FROM workspace_mcp_servers').all()) + JSON.stringify(f.sqlite.prepare('SELECT * FROM audit').all())
+    + await (await s.creator.request('GET', path)).text();
+  assert.ok(!stored.includes(secret), 'its key is stored only encrypted, and never shown or audited');
+
+  const answer = parseWorkspaceExtensionsAnswer(await json(await self(f, s.connector, 'extensions/workspace', { workspaceId: s.team.id, remoteTools: true })));
+  const route = (name: string) => answer.remoteTools!.find(tool => tool.name === name)!.route;
+  assert.match(answer.remoteTools!.find(tool => tool.name === 'tripo_get_task')!.description, /From the workspace's HTTP API Tripo \(get_task\).*read-only/);
+  assert.deepEqual(answer.remoteTools!.filter(tool => !tool.write).map(tool => tool.name), ['tripo_get_task', 'tripo_list_tasks', 'tripo_get_balance']);
+  const owner = s.session.ownerId;
+  const call = (name: string, args: unknown, admissionId = admit(f, s.session.id, owner)) =>
+    self(f, s.connector, route(name), { sessionId: s.session.id, actorId: owner, admissionId, callId: 'call-1', arguments: args });
+
+  const made = await json<{ result: string; isError?: boolean }>(await call('tripo_text_to_model', { prompt: 'a red fox', texture: true }));
+  assert.equal(made.isError, undefined);
+  assert.match(made.result, /^HTTP 200\n/);
+  const sent = calls.at(-1)!;
+  assert.deepEqual([sent.method, sent.url, sent.body], ['POST', 'https://openapi.tripo3d.ai/v3/generation/text-to-model', '{"prompt":"a red fox","texture":true}']);
+  assert.equal(sent.headers['Content-Type'], 'application/json');
+  await denied(await call('tripo_text_to_model', { texture: true }), 400, 'invalid_arguments');
+
+  const readOnly = token();
+  f.sqlite.prepare('INSERT INTO run_admissions (id,session_id,actor_id,mode,request_id,content_hash,expires_at,created_at,access) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(readOnly, s.session.id, owner, 'write', 'request-' + readOnly, 'h'.repeat(43), Math.floor(Date.now() / 1000) + 3600, new Date().toISOString(), 'read');
+  const read = await json<{ result: string }>(await call('tripo_get_task', { task_id: 'a/b' }, readOnly));
+  assert.match(read.result, /"method":"GET"/);
+  assert.equal(calls.at(-1)!.url, 'https://openapi.tripo3d.ai/v3/tasks/a%2Fb', 'a path argument stays one segment');
+  assert.equal(calls.at(-1)!.body, '');
+  await denied(await call('tripo_text_to_model', { prompt: 'x' }, readOnly), 403, 'mcp_tool_writes');
+
+  const reached = calls.length;
+  const outside = await json<{ result: string; isError?: boolean }>(await call('tripo_get_task', { task_id: '..' }));
+  assert.deepEqual([outside.isError, calls.length], [true, reached], 'an argument that would leave the API\'s address sends nothing');
+  assert.match(outside.result, /^Nothing was sent/);
+  status = 402;
+  const poor = await json<{ result: string; isError?: boolean }>(await call('tripo_get_balance', {}));
+  assert.equal(poor.isError, true);
+  assert.match(poor.result, /^HTTP 402\n.*2010/, 'the API\'s own answer reaches the model');
+  status = 200;
+  const audits = f.sqlite.prepare("SELECT detail_json FROM audit WHERE action = 'workspace.mcp.called'").all().map(row => JSON.parse(String(row.detail_json)));
+  assert.deepEqual(audits.map(item => [item.tool, item.write, item.isError ?? false]),
+    [['text_to_model', true, false], ['get_task', false, false], ['get_task', false, true], ['get_balance', false, true]]);
+
+  const definition = { headers: { 'X-Api-Version': '3' }, tools: [...tripo.definition.tools.filter(tool => tool.name !== 'rig'),
+    { name: 'list_models', method: 'GET', path: '/models', readOnly: true, inputSchema: { type: 'object', properties: {} } }] };
+  const before = calls.length;
+  const { server: changed } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('PATCH', path + '/' + server.id, { definition }));
+  assert.equal(calls.length, before, 'saving a definition sends nothing');
+  assert.ok(!changed.tools.some(tool => tool.name === 'rig') && changed.tools.some(tool => tool.name === 'list_models'));
+  assert.deepEqual(changed.readOnlyTools, ['get_task', 'list_tasks', 'get_balance', 'list_models'], 'a tool a definition first lists comes marked as it says');
+  await denied(await s.creator.request('PATCH', path + '/' + server.id, { definition }), 403, 'forbidden');
+  const { server: kept } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('PATCH', path + '/' + server.id, { readOnlyTools: ['get_task'], refresh: true }));
+  assert.deepEqual([kept.readOnlyTools, calls.length], [['get_task'], before], 'listing its tools again reads its definition and sends nothing');
+  const moved = { ...definition, tools: definition.tools.map(tool => tool.name === 'get_task' ? { ...tool, method: 'DELETE', readOnly: undefined } : tool) };
+  const { server: remethod } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('PATCH', path + '/' + server.id, { definition: moved }));
+  assert.deepEqual(remethod.readOnlyTools, [], 'a tool whose method or path changes takes its read-only mark from the new definition');
+  await json(await s.admin.request('PATCH', path + '/' + server.id, { definition, readOnlyTools: ['get_task'] }));
+  await json(await s.admin.request('PATCH', path + '/' + server.id, { definition: { ...definition, tools: definition.tools.filter(tool => tool.name !== 'get_task') } }));
+  const { server: returned } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('PATCH', path + '/' + server.id, { definition: moved }));
+  assert.deepEqual(returned.readOnlyTools, [], 'a tool that comes back without readOnly keeps no mark its name had');
+  await json(await s.admin.request('PATCH', path + '/' + server.id, { definition, readOnlyTools: ['get_task'] }));
+  const fresh = parseWorkspaceExtensionsAnswer(await json(await self(f, s.connector, 'extensions/workspace', { workspaceId: s.team.id, remoteTools: true })));
+  await json(await self(f, s.connector, fresh.remoteTools!.find(tool => tool.name === 'tripo_list_models')!.route,
+    { sessionId: s.session.id, actorId: owner, admissionId: admit(f, s.session.id, owner), callId: 'call-2', arguments: { page: 2 } }));
+  assert.deepEqual([calls.at(-1)!.url, calls.at(-1)!.headers['X-Api-Version']], ['https://openapi.tripo3d.ai/v3/models?page=2', '3'], 'a definition\'s fixed headers go with every request');
+
+  await denied(await s.admin.request('PATCH', path + '/' + server.id, { url: 'https://elsewhere.example.net/v3' }), 400, 'mcp_headers_required');
+  await denied(await s.admin.request('PATCH', path + '/' + server.id, { url: 'https://elsewhere.example.net/v3?x=1', headers: {} }), 400, 'invalid_mcp_server');
+  await denied(await s.admin.request('GET', path + '/' + server.id + '/oauth/start'), 409, 'http_api_oauth');
+  await denied(await s.admin.request('POST', path + '/' + server.id + '/oauth/app'), 409, 'http_api_oauth');
+  const { server: mcp } = await json<{ server: WorkspaceMcpServer }>(await s.admin.request('POST', path, { name: 'Tracker', prefix: 'tracker', url: 'https://mcp.example.com/mcp' }), 201);
+  assert.equal(mcp.kind, 'mcp');
+  await denied(await s.admin.request('PATCH', path + '/' + mcp.id, { definition }), 400, 'invalid_mcp_server');
+
+  const connections = '/api/mcp-connections';
+  await json(await s.admin.request('PATCH', path + '/' + server.id, { signInAs: 'members' }));
+  const before2 = calls.length;
+  const { connection } = await json<{ connection: McpConnection }>(await s.creator.request('POST', connections,
+    { name: 'My Tripo', url: tripo.url, headers: { Authorization: 'Bearer ' + secret } }), 201);
+  assert.deepEqual([connection.error, calls.length], [undefined, before2], 'a connection to an HTTP API isn\'t listed like an MCP server\'s');
+  await json(await s.creator.request('PUT', `${connections}/${connection.id}/workspaces/${s.team.id}`));
+  assert.equal((await json<{ servers: WorkspaceMcpServer[] }>(await s.admin.request('GET', path))).servers[0]!.tools.length, changed.tools.length, 'and never writes over its tools');
+  const creatorCall = await json<{ result: string }>(await self(f, s.connector, route('tripo_get_balance'),
+    { sessionId: s.session.id, actorId: s.creator.user.id, admissionId: admit(f, s.session.id, s.creator.user.id), callId: 'call-3', arguments: {} }));
+  assert.match(creatorCall.result, /^HTTP 200/);
 });
 
 test('a remote MCP server listing over 1 MiB of tools unpaged is listed, and the tools Pikibun leaves out are counted and shown (#530)', async t => {

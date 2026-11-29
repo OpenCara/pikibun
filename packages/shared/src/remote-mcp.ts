@@ -1,3 +1,4 @@
+import type { HttpApiDefinition } from "./http-apis.js";
 import { fitInputSchema, type InputSchema } from "./input-schema.js";
 import { reservedToolNames, toolDefinitionLimits, type BrokeredToolDefinition } from "./tool-definitions.js";
 
@@ -16,7 +17,7 @@ export const remoteMcpAnswerBytes = 1024 * 1024 + remoteMcpLimits.servers * (rem
 
 export interface RemoteMcpToolsLeftOut { overLimit: number; unusable: number }
 
-export interface RemoteMcpHttpRequest { url: string; method?: "GET" | "POST"; headers: Record<string, string>; body: string; timeoutMs: number; maxBytes: number; expectId?: number }
+export interface RemoteMcpHttpRequest { url: string; method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body: string; timeoutMs: number; maxBytes: number; expectId?: number }
 export interface RemoteMcpHttpResponse { status: number; headers: Record<string, string>; body: string }
 export type RemoteMcpTransport = (request: RemoteMcpHttpRequest) => Promise<RemoteMcpHttpResponse>;
 
@@ -42,11 +43,15 @@ export const remoteMcpSignInAsOptions: readonly { value: RemoteMcpSignInAs; labe
 
 export interface McpConnectionUse { id: string; name: string; using: boolean; signedIn: boolean; error?: string }
 
+export type RemoteServerKind = "mcp" | "http";
+
 export interface WorkspaceMcpServer {
   id: string;
+  kind?: RemoteServerKind;
   name: string;
   prefix: string;
   url: string;
+  definition?: HttpApiDefinition;
   enabled: boolean;
   signInAs: RemoteMcpSignInAs;
   headerNames: string[];
@@ -282,7 +287,7 @@ export function remoteMcpToolName(prefix: string, tool: string): string | undefi
   return /^[a-z][a-z0-9_]{0,63}$/.test(name) && tail && !reservedToolNames.includes(name) ? name : undefined;
 }
 
-export function remoteMcpDefinitions(server: { name: string; prefix: string; readOnlyTools: readonly string[]; offTools?: readonly string[]; tools: readonly RemoteMcpTool[] }): BrokeredToolDefinition[] {
+export function remoteMcpDefinitions(server: RemoteMcpSessionServer): BrokeredToolDefinition[] {
   const definitions: BrokeredToolDefinition[] = [];
   const off = new Set(server.offTools ?? []);
   for (const tool of server.tools) {
@@ -290,7 +295,7 @@ export function remoteMcpDefinitions(server: { name: string; prefix: string; rea
     const name = remoteMcpToolName(server.prefix, tool.name);
     if (!name || definitions.some(other => other.name === name)) continue;
     const readOnly = server.readOnlyTools.includes(tool.name);
-    const label = `From the workspace's remote MCP server ${server.name} (${tool.name}), called through Pikibun with credentials no session sees`
+    const label = `From the workspace's ${server.kind === "http" ? "HTTP API" : "remote MCP server"} ${server.name} (${tool.name}), called through Pikibun with credentials no session sees`
       + `${readOnly ? "; its owners marked it read-only" : "; it may change things, so Read-only messages don't run it"}.`;
     definitions.push({
       kind: "brokered", name, extensions: [REMOTE_MCP_EXTENSION],
@@ -301,7 +306,9 @@ export function remoteMcpDefinitions(server: { name: string; prefix: string; rea
   return definitions;
 }
 
-export interface RemoteMcpSessionServer { name: string; prefix: string; readOnlyTools: readonly string[]; offTools?: readonly string[]; tools: readonly RemoteMcpTool[] }
+export interface RemoteMcpSessionServer {
+  name: string; prefix: string; kind?: RemoteServerKind; readOnlyTools: readonly string[]; offTools?: readonly string[]; tools: readonly RemoteMcpTool[];
+}
 
 export function remoteMcpSessionTools(servers: readonly RemoteMcpSessionServer[], limit: number = REMOTE_MCP_SESSION_TOOLS):
   { definitions: BrokeredToolDefinition[]; offered: number[]; notOffered: number[] } {

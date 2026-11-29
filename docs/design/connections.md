@@ -124,6 +124,10 @@ no sign-in of its own, so it couldn't list its tools. So:
 Accounts on one service can differ in what they offer; a tool a member's account can't use fails for that member with
 the server's own answer.
 
+An HTTP API's tools are its workspace's definition, not a list its server gives ([http-apis.md](http-apis.md)), so a
+connection whose address is an HTTP API's in a workspace its member belongs to isn't listed when it is added, brought
+or checked, has no error from that, and never writes a tool list over a workspace's.
+
 ## OAuth for a connection
 
 The flows are those of a workspace's server, with the same callbacks (`/api/mcp-servers/oauth/callback` and

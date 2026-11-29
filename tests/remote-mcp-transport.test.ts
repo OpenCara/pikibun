@@ -6,13 +6,14 @@ import { answersId, eventStreamMessages, EventStreamReader } from '../apps/serve
 import { publicHttpsTransport, remoteMcpConcurrency, RemoteMcpGate, RemoteMcpRefused } from '../apps/server/src/authority/remote-mcp/transport.js';
 
 interface FakeResponse extends EventEmitter { statusCode: number; headers: Record<string, string> }
-interface FakeCall extends EventEmitter { url: string; destroyed: boolean; destroy(error?: Error): FakeCall; end(body: Buffer): void; respond(headers: Record<string, string>, status?: number): FakeResponse }
+interface FakeCall extends EventEmitter { url: string; options: { method?: string; headers?: Record<string, string> }; sent?: Buffer; destroyed: boolean; destroy(error?: Error): FakeCall; end(body: Buffer): void; respond(headers: Record<string, string>, status?: number): FakeResponse }
 
 function fakeHttps() {
   const calls: FakeCall[] = [];
-  const request = ((url: URL, _options: unknown, onResponse: (response: FakeResponse) => void) => {
+  const request = ((url: URL, options: FakeCall['options'], onResponse: (response: FakeResponse) => void) => {
     const call = new EventEmitter() as FakeCall;
     call.url = url.href;
+    call.options = options;
     call.destroyed = false;
     call.destroy = error => {
       if (call.destroyed) return call;
@@ -20,7 +21,7 @@ function fakeHttps() {
       queueMicrotask(() => { if (error) call.emit('error', error); call.emit('close'); });
       return call;
     };
-    call.end = () => { calls.push(call); };
+    call.end = body => { call.sent = body; calls.push(call); };
     call.respond = (headers, status = 200) => {
       const response = Object.assign(new EventEmitter(), { statusCode: status, headers }) as FakeResponse;
       onResponse(response);
@@ -145,4 +146,17 @@ test('the transport holds a request back while its server has as many running as
   assert.deepEqual(https.calls.map(call => call.url), ['https://mcp.example.com/mcp', 'https://other.example.com/mcp', 'https://mcp.example.com/other']);
   answer(1); answer(2);
   await Promise.all([second, elsewhere]);
+});
+
+test('the transport sends an HTTP API\'s methods: a body with its length for POST, PUT and PATCH, none for GET, and a DELETE without one unsized', async () => {
+  const https = fakeHttps();
+  const transport = publicHttpsTransport(undefined, { request: https.request });
+  const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'DELETE'] as const;
+  const pending = methods.map((method, index) => transport({ ...post('https://api.example.com/v3/items'), method, body: index === 5 ? '{"a":1}' : index === 4 || index === 0 ? '' : '{"n":1}' }));
+  await tick();
+  assert.deepEqual(https.calls.map(call => [call.options.method, call.options.headers?.['Content-Length'] ?? null, call.sent?.toString() ?? '']), [
+    ['GET', null, ''], ['POST', '7', '{"n":1}'], ['PUT', '7', '{"n":1}'], ['PATCH', '7', '{"n":1}'], ['DELETE', null, ''], ['DELETE', '7', '{"a":1}'],
+  ]);
+  for (const call of https.calls) { const response = call.respond({ 'content-type': 'application/json' }, 204); response.emit('end'); }
+  assert.deepEqual((await Promise.all(pending)).map(answer => answer.status), [204, 204, 204, 204, 204, 204]);
 });

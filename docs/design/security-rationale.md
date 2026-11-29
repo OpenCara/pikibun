@@ -319,6 +319,36 @@ tools. What bounds that:
 What it doesn't protect against: a server the workspace chose can return misleading text (the model is told to treat it
 as information), and it sees the arguments the model sends it.
 
+### HTTP APIs
+
+`remote-mcp/http-api.ts`, `packages/shared/src/http-apis.ts`; the design is [HTTP APIs as workspace tools](http-apis.md).
+An HTTP API is a workspace server row of `kind = 'http'`, so every bound above holds for it unchanged (vault-held
+headers, headers tied to the address, public addresses only with no redirect, the call route's checks, read-only by the
+workspace's word, bounded answers, the per-server gate). What it adds:
+
+- **The key never leaves the API's address, whatever the definition or the model says.** A definition's paths are
+  relative, may not hold `.` or `..` segments (encoded or not) or a query, and a path argument is percent-encoded as one
+  segment and may not be `.` or `..`. Pikibun then parses the address it built and refuses the call, before sending
+  anything, unless it has the API's origin and exactly the path it built. The API's address takes no query string, so
+  the address a request goes to is always the API's own followed by a path. Owners and admins can change a definition
+  without giving the headers again because of this: a definition can't direct the headers anywhere the address doesn't
+  already allow, and changing the address still needs them again.
+- **A definition holds no secret.** It is shown to the workspace's members with the API's tools, kept as plain JSON and
+  audited only by its tool count, so a header that looks like a credential (a name with `auth`, `token`, `secret`,
+  `password`, `cookie` or `session` in it, or `X-API-Key`, `API-Key`, `apikey`) is refused there: secrets go in the
+  API's own headers, which are encrypted and win over the definition's fixed ones.
+- **Read-only follows the call, not just the name.** A tool whose method or path a new definition changes, or whose
+  `readOnly` it drops, takes its read-only mark from that definition again, so an owner's earlier tick can't carry a
+  read-only `GET` over to a `DELETE` of the same name.
+- **Nothing is sent to list its tools.** A definition is checked whole when saved, and listing is reading it, so adding
+  an API or changing its definition can't be made to send its key anywhere.
+- **No OAuth.** An HTTP API's sign-in is a header; the OAuth routes refuse it (`http_api_oauth`), so the MCP
+  authorization client is never pointed at an address that isn't an MCP server.
+
+What it doesn't protect against: the account's owner shares what the key can do. A tool that spends credits spends
+the account's, for any member whose messages may call it, which is why tools may change things until an owner or admin
+marks them read-only, and why each call is audited with who made it.
+
 ## Sandboxed auto-cached workspace extensions
 
 `apps/runner/src/extensions/cache.ts` (`ExtensionCache`, `sandboxExtensionInstaller`, `helperExtensionInstaller`,

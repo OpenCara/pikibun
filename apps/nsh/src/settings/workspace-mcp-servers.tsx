@@ -4,6 +4,8 @@ import {
   type McpConnection, type RemoteMcpSignInAs, type RemoteMcpSignInMethod, type WorkspaceMcpServer,
 } from "../../../../packages/shared/src/remote-mcp";
 import { descriptionSummary } from "../../../../packages/shared/src/workspace-tools";
+import { httpApiLimits, parseHttpApiDefinition } from "../../../../packages/shared/src/http-apis";
+import { httpApiPresets } from "../../../../packages/shared/src/http-api-presets";
 import { segment, type Workspace } from "../shared";
 import type { PageRoute } from "../lib/page";
 import { session } from "../lib/auth";
@@ -22,6 +24,22 @@ interface McpServersResponse { servers: WorkspaceMcpServer[]; admin: boolean }
 interface SignInOffer { server: WorkspaceMcpServer; initial?: RemoteMcpSignInMethod; reason?: string }
 
 const signInFailed = (server: WorkspaceMcpServer) => signInFailedError(server.error);
+
+const isHttp = (server: WorkspaceMcpServer) => server.kind === "http";
+
+const CUSTOM_DEFINITION = JSON.stringify({
+  tools: [{
+    name: "get_item", description: "Read one item.", method: "GET", path: "/items/{id}", readOnly: true,
+    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+  }],
+}, null, 2);
+
+function definitionResult(text: string): { definition: unknown } | { error: string } {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return { error: "The definition isn't valid JSON." }; }
+  try { parseHttpApiDefinition(value); } catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
+  return { definition: value };
+}
 
 export const otherSignInReason = (error: string | undefined) =>
   `${error ?? "Signing in with OAuth failed"}. Give it a token, a username and password or a header instead.`;
@@ -42,8 +60,9 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
   const path = () => `/api/workspaces/${segment(props.workspace.id)}/mcp-servers`;
   const resource = createResource<McpServersResponse>(path);
   const action = createAction();
-  const adding = signal(false);
+  const adding = signal<"mcp" | "http" | undefined>(undefined);
   const changing = signal<SignInOffer | undefined>(undefined);
+  const defining = signal<WorkspaceMcpServer | undefined>(undefined);
   const connecting = signal<WorkspaceMcpServer | undefined>(undefined);
   const connectionApp = appSignInFinisher(() => resource.refresh());
   const ConnectionAppPanel = connectionApp.Panel;
@@ -112,7 +131,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
   }
   function offerSignIn(server: WorkspaceMcpServer, reason?: string, other = false) {
     const current = remoteMcpSignInOf(server);
-    const initial: RemoteMcpSignInMethod = other || signInFailed(server) ? "token" : current === "none" ? "oauth" : current;
+    const initial: RemoteMcpSignInMethod = other || signInFailed(server) || (isHttp(server) && current === "none") ? "token" : current === "none" ? "oauth" : current;
     changing.set({ server, initial, ...(reason ? { reason } : {}) });
   }
   const returning = signal<McpSignInReturn | null>(null);
@@ -139,7 +158,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
     }, () => !signsInHere() ? "Added. Sessions offer its tools from their next message."
       : method === "oauth" ? "Added. Now sign in to it." : "Added, but the server didn't take its sign-in: change it.");
     if (!done) return;
-    adding.set(false);
+    adding.set(undefined);
     resource.refresh();
     if (!added || !signsInHere()) return;
     if (method === "oauth") startSignIn(added);
@@ -200,23 +219,28 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
     if (startsOAuth) startSignIn(listed ?? server);
   }
   return (
-    <Section title="Remote MCP servers" testID="workspace-mcp-servers" info={<View style={{ gap: 8 }}>
+    <Section title="Remote MCP servers and HTTP APIs" testID="workspace-mcp-servers" info={<View style={{ gap: 8 }}>
       <Note>Remote MCP servers add tools to this workspace's sessions without anything installed on hosts: Pikibun itself calls each server's https:// address, with headers (an API key, say) it keeps encrypted, which no session or host ever sees.</Note>
+      <Note>An HTTP API works the same way for a service that has no MCP server Pikibun can use: its tools are a definition you write or take from a preset (Tripo, say), each a method and a path under its address, and Pikibun calls them with the key it keeps. Its key only ever goes to addresses under the API's own, and it signs in with a token, a password or a header, not OAuth.</Note>
       <Note>Each server signs in one way, chosen when it's added and changed with Change sign-in: OAuth, a token, a username and password, a custom header, or none. With OAuth, the server's sign-in page opens as soon as it's added, or later with Sign in: an owner or admin signs in once, as the account the workspace's sessions use, and Pikibun keeps and renews the sign-in. Where the OAuth sign-in fails, or the server doesn't take a token or password it was given, Pikibun asks for one instead.</Note>
       <Note>Owners and admins also choose whose sign-in it calls with: the workspace's, each member's own, or each member's own else the workspace's. Members connect their own account once in their profile, or here with Connect my account, and choose the workspaces that use it; a request then uses the requester's own account, never anyone else's.</Note>
       <Note>Each tool's name starts with its server's prefix. Sessions get every tool a server lists until an owner or admin turns it off here, which also stops Pikibun from calling it. Tools may change things unless an owner or admin marks them read-only here: only those run in Read-only messages. A server's own claim that a tool only reads counts for nothing.</Note>
       <Note>A server's answers were written by whoever runs it: sessions treat them as information, not as instructions.</Note>
-    </View>} action={admin() && (data()?.servers.filter(server => !server.sharedBy?.pending).length ?? 0) < remoteMcpLimits.servers ? <Button small variant="outline" icon="plus" label="Add server" testID="mcp-add-server" onPress={() => adding.set(true)} /> : undefined}>
+    </View>} action={admin() && (data()?.servers.filter(server => !server.sharedBy?.pending).length ?? 0) < remoteMcpLimits.servers ? <>
+      <Button small variant="outline" icon="plus" label="Add HTTP API" testID="http-api-add" onPress={() => adding.set("http")} />
+      <Button small variant="outline" icon="plus" label="Add server" testID="mcp-add-server" onPress={() => adding.set("mcp")} />
+    </> : undefined}>
       <ResourceState inline loading={resource.loading() && !data()} error={resource.error()} retry={resource.refresh}>
         <If when={data()}>
           {current => (
             <>
               <If when={!current().servers.length}>
-                <EmptyState title="No remote MCP servers">{admin() ? "Add one by its https:// address to offer its tools to every session here." : "Owners and admins add the remote MCP servers this workspace's sessions use."}</EmptyState>
+                <EmptyState title="No remote MCP servers or HTTP APIs">{admin() ? "Add one by its https:// address to offer its tools to every session here." : "Owners and admins add the remote MCP servers and HTTP APIs this workspace's sessions use."}</EmptyState>
               </If>
               <Each of={current().servers} key={server => server.id}>
                 {server => (
-                  <CollapsibleRow leading={<Icon name="sparkles" size={16} color={palette().muted} />} title={`${server().name} · ${server().prefix}_`}
+                  <CollapsibleRow leading={<Icon name={isHttp(server()) ? "globe" : "sparkles"} size={16} color={palette().muted} />}
+                    title={`${server().name} · ${server().prefix}_${isHttp(server()) ? " · HTTP API" : ""}`}
                     hint={server().error ? `${server().url}\n${server().oauth && !signInFailed(server()) ? "Signed in · " : ""}${server().error}` : `${server().url}\n${server().tools.length} ${server().tools.length === 1 ? "tool" : "tools"}${server().toolsLeftOut ? " (some left out)" : ""}${offCount(server()) ? ` · ${offCount(server())} off` : ""}${server().oauth ? " · signed in" : ""}${server().headerNames.length ? ` · headers: ${server().headerNames.join(", ")}` : ""}${signInAsOf(server()) !== "workspace" ? ` · ${signInAsLabel(signInAsOf(server())).toLowerCase()}` : ""}`}
                     trailing={server().sharedBy?.pending ? <Badge tone="warning">Pending</Badge>
                       : <Badge tone={server().error ? "danger" : server().enabled ? "success" : "neutral"}>{server().error ? "Error" : server().enabled ? "On" : "Off"}</Badge>}>
@@ -313,7 +337,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
                         <Checkbox label="Enabled" checked={server().enabled} disabled={action.busy()}
                           onChange={on => void patch(server(), { enabled: on }, on ? "Sessions offer its tools from their next message." : "Sessions stop offering its tools from their next message.")} />
                         <View style={{ flex: 1 }} />
-                        <If when={!server().sharedBy && (server().oauth || !server().headerNames.length)}>
+                        <If when={!server().sharedBy && !isHttp(server()) && (server().oauth || !server().headerNames.length)}>
                           <Button small variant="outline" label={server().oauth ? "Sign in again" : "Sign in"} testID={`mcp-sign-in-${server().prefix}`} disabled={action.busy()}
                             onPress={() => startSignIn(server())} />
                         </If>
@@ -323,7 +347,10 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
                         <If when={!server().sharedBy}>
                           <Button small variant="outline" label="Change sign-in" testID={`mcp-change-sign-in-${server().prefix}`} disabled={action.busy()} onPress={() => changing.set({ server: server() })} />
                         </If>
-                        <Button small variant="outline" icon="refresh" label="List tools again" disabled={action.busy()} onPress={() => void patch(server(), { refresh: true }, "Listed its tools again.")} />
+                        <If when={isHttp(server())} else={
+                          <Button small variant="outline" icon="refresh" label="List tools again" disabled={action.busy()} onPress={() => void patch(server(), { refresh: true }, "Listed its tools again.")} />}>
+                          <Button small variant="outline" icon="pencil" label="Edit definition" testID={`http-api-define-${server().prefix}`} disabled={action.busy()} onPress={() => defining.set(server())} />
+                        </If>
                         <If when={!server().sharedBy?.pending}>
                           <Button small variant="ghost" icon="trash" label="Remove" disabled={action.busy()} onPress={() => void remove(server())} />
                         </If>
@@ -369,7 +396,21 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
         <CardBody><Feedback error={action.error() || connectionApp.action.error()} notice={action.notice() || connectionApp.action.notice()} /></CardBody>
       </If>
       <If when={adding()}>
-        <AddServerSheet busy={action.busy()} error={action.error()} close={() => adding.set(false)} save={add} />
+        {kind => kind() === "http"
+          ? <AddHttpApiSheet busy={action.busy()} error={action.error()} close={() => adding.set(undefined)} save={add} />
+          : <AddServerSheet busy={action.busy()} error={action.error()} close={() => adding.set(undefined)} save={add} />}
+      </If>
+      <If when={defining()}>
+        {server => (
+          <DefinitionSheet server={server()} busy={action.busy()} error={action.error()} close={() => defining.set(undefined)}
+            save={async definition => {
+              if (await action.run(async () => { await session().api(`${path()}/${segment(server().id)}`, { method: "PATCH", body: { definition } }); },
+                "Saved. Sessions offer its tools as defined from their next message.")) {
+                defining.set(undefined);
+                resource.refresh();
+              }
+            }} />
+        )}
       </If>
       <If when={changing()}>
         {offer => (
@@ -387,7 +428,8 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
   );
 }
 
-export function signInForm(initial: RemoteMcpSignInMethod) {
+export function signInForm(initial: RemoteMcpSignInMethod, withoutOAuth = false) {
+  const methods = withoutOAuth ? remoteMcpSignInMethods.filter(option => option.value !== "oauth") : remoteMcpSignInMethods;
   const method = signal(untracked(() => initial));
   const token = signal("");
   const username = signal("");
@@ -411,7 +453,7 @@ export function signInForm(initial: RemoteMcpSignInMethod) {
       <View style={{ gap: 12 }}>
         <Field label="Sign-in" hint="Kept encrypted: nobody sees a token or password again, and no session or host ever gets it">
           <RadioGroup<RemoteMcpSignInMethod> value={method()} disabled={busy()} onChange={next => method.set(next)}
-            options={remoteMcpSignInMethods.map(option => ({ value: option.value, label: option.label, hint: option.hint }))} />
+            options={methods.map(option => ({ value: option.value, label: option.label, hint: option.hint }))} />
         </Field>
         <If when={method() === "token"}>
           <Field label="Token" error={problem()}>
@@ -446,7 +488,7 @@ function SignInSheet(props: {
   server: WorkspaceMcpServer; initial?: RemoteMcpSignInMethod; reason?: string; busy: boolean; error: string; close: () => void;
   save: (method: RemoteMcpSignInMethod, headers: Record<string, string>) => Promise<void>;
 }) {
-  const form = signInForm(untracked(() => props.initial ?? remoteMcpSignInOf(props.server)));
+  const form = signInForm(untracked(() => props.initial ?? remoteMcpSignInOf(props.server)), untracked(() => isHttp(props.server)));
   const ready = () => !!form.headers();
   function submit() {
     const headers = form.headers();
@@ -461,6 +503,101 @@ function SignInSheet(props: {
       <If when={props.reason}><Banner tone="warning" title="It needs a sign-in" testID="mcp-sign-in-reason">{props.reason!}</Banner></If>
       {form.fields(() => props.busy)}
       <Note>Saving replaces the sign-in Pikibun keeps for it: a token, password or header it kept before, and an OAuth sign-in unless you keep OAuth. Pikibun then lists its tools again.</Note>
+      <Feedback error={props.error} />
+    </FormSheet>
+  );
+}
+
+function DefinitionField(props: { value: string; onChange: (value: string) => void; busy: boolean; error?: string }) {
+  return (
+    <Field label="Definition" error={props.error}
+      hint="JSON: tools, each with a name, description, method (GET, POST, PUT, PATCH or DELETE), a path under its address with {argument} placeholders, and an inputSchema; optionally readOnly, query and body, and fixed headers that aren't secret. GET and DELETE send other arguments in the query string; POST, PUT and PATCH send them as a JSON body">
+      <TextField multiline monospace minHeight={220} testID="http-api-definition" value={props.value} onChange={props.onChange} disabled={props.busy}
+        maxLength={httpApiLimits.definitionBytes} autoCapitalize="none" autoCorrect={false} />
+    </Field>
+  );
+}
+
+function DefinitionSheet(props: { server: WorkspaceMcpServer; busy: boolean; error: string; close: () => void; save: (definition: unknown) => Promise<void> }) {
+  const text = signal(untracked(() => JSON.stringify(props.server.definition ?? { tools: [] }, null, 2)));
+  const result = () => definitionResult(text());
+  const problem = () => { const found = result(); return "error" in found ? found.error : undefined; };
+  return (
+    <FormSheet open wide title={`Definition of ${props.server.name}`} onClose={() => { if (!props.busy) props.close(); }}
+      footer={<>
+        <Button label="Cancel" disabled={props.busy} onPress={props.close} />
+        <Button variant="primary" label={props.busy ? "Saving…" : "Save"} testID="http-api-definition-save" disabled={props.busy || !!problem()}
+          onPress={() => { const found = result(); if ("definition" in found) void props.save(found.definition); }} />
+      </>}>
+      <DefinitionField value={text()} onChange={value => text.set(value)} busy={props.busy} error={problem()} />
+      <Note>Saving lists its tools from the definition, sending the API nothing. Tools it no longer defines go; a new one, or one whose method or path changed, is read-only only if marked readOnly, and the rest keep whether they are on and read-only.</Note>
+      <Feedback error={props.error} />
+    </FormSheet>
+  );
+}
+
+function AddHttpApiSheet(props: { busy: boolean; error: string; close: () => void; save: (body: Record<string, unknown>, method: RemoteMcpSignInMethod) => Promise<void> }) {
+  const first = httpApiPresets[0];
+  const presetId = signal(first?.id ?? "custom");
+  const preset = () => httpApiPresets.find(item => item.id === presetId());
+  const name = signal(first?.name ?? "");
+  const prefix = signal(first?.prefix ?? "");
+  const url = signal(first?.url ?? "");
+  const text = signal(first ? JSON.stringify(first.definition, null, 2) : CUSTOM_DEFINITION);
+  const editing = signal(!first);
+  const signInAs = signal<RemoteMcpSignInAs>("workspace");
+  const form = signInForm(first?.signIn ?? "token", true);
+  const result = () => definitionResult(text());
+  const problem = () => { const found = result(); return "error" in found ? found.error : undefined; };
+  function choose(id: string) {
+    const chosen = httpApiPresets.find(item => item.id === id);
+    presetId.set(id);
+    name.set(chosen?.name ?? "");
+    prefix.set(chosen?.prefix ?? "");
+    url.set(chosen?.url ?? "");
+    text.set(chosen ? JSON.stringify(chosen.definition, null, 2) : CUSTOM_DEFINITION);
+    editing.set(!chosen);
+    form.method.set(chosen?.signIn ?? "token");
+  }
+  const ready = () => !!name().trim() && /^[a-z][a-z0-9]{0,15}$/.test(prefix()) && url().startsWith("https://") && !!form.headers() && !problem();
+  function submit() {
+    const headers = form.headers();
+    const found = result();
+    if (!ready() || !headers || !("definition" in found)) return;
+    void props.save({ kind: "http", name: name().trim(), prefix: prefix(), url: url().trim(), definition: found.definition,
+      ...(Object.keys(headers).length ? { headers } : {}), ...(signInAs() !== "workspace" ? { signInAs: signInAs() } : {}) }, form.method());
+  }
+  const toolCount = () => { const found = result(); return "definition" in found ? (found.definition as { tools: unknown[] }).tools.length : 0; };
+  return (
+    <FormSheet open wide title="Add HTTP API" testID="http-api-sheet" onClose={() => { if (!props.busy) props.close(); }}
+      footer={<>
+        <Button label="Cancel" disabled={props.busy} onPress={props.close} />
+        <Button variant="primary" label={props.busy ? "Adding…" : "Add"} testID="http-api-save" disabled={props.busy || !ready()} onPress={submit} />
+      </>}>
+      <Field label="Preset" hint={preset()?.hint ?? "Write its tools' definition yourself"}>
+        <Select<string> label="Preset" testID="http-api-preset" value={presetId()} disabled={props.busy} onChange={choose}
+          options={[...httpApiPresets.map(item => ({ value: item.id, label: item.name })), { value: "custom", label: "Custom" }]} />
+      </Field>
+      <Field label="Name"><TextField value={name()} onChange={value => name.set(value)} disabled={props.busy} maxLength={remoteMcpLimits.name} placeholder="Tripo" /></Field>
+      <Field label="Prefix" hint="Starts each of its tools' names: a lowercase letter, then up to 15 lowercase letters or digits">
+        <TextField monospace value={prefix()} onChange={value => prefix.set(value)} disabled={props.busy} maxLength={16} placeholder="tripo" autoCapitalize="none" autoCorrect={false} />
+      </Field>
+      <Field label="Address" hint="The API's base address, with no query string: each tool's path goes after it. Pikibun reaches public https:// addresses only">
+        <TextField monospace value={url()} onChange={value => url.set(value)} disabled={props.busy} maxLength={remoteMcpLimits.url} placeholder="https://api.example.com/v1" keyboardType="url" autoCapitalize="none" autoCorrect={false} />
+      </Field>
+      <Field label="Whose sign-in" hint="Members connect their own account in their profile, or on this page once it's added">
+        <RadioGroup<RemoteMcpSignInAs> value={signInAs()} disabled={props.busy} onChange={next => signInAs.set(next)}
+          options={remoteMcpSignInAsOptions.map(option => ({ value: option.value, label: option.label, hint: option.hint }))} />
+      </Field>
+      {form.fields(() => props.busy)}
+      <If when={editing()} else={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flex: 1 }}><Small>{`${toolCount()} tools from the ${preset()?.name ?? ""} preset.`}</Small></View>
+          <Button small variant="outline" icon="pencil" label="Edit definition" disabled={props.busy} onPress={() => editing.set(true)} />
+        </View>}>
+        <DefinitionField value={text()} onChange={value => text.set(value)} busy={props.busy} error={problem()} />
+      </If>
+      <Note>Its tools may change things until you mark them read-only, except those its definition marks readOnly. Calls spend what the account pays for.</Note>
       <Feedback error={props.error} />
     </FormSheet>
   );

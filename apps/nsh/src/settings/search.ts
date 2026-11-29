@@ -44,6 +44,7 @@ export const workspaceSettings: readonly { title: string; tab: WorkspaceTab }[] 
   { title: "Extensions", tab: "agents" },
   { title: "Your Auto models", tab: "agents" },
   { title: "Remote MCP servers", tab: "agents" },
+  { title: "HTTP APIs", tab: "agents" },
   { title: "Tool groups", tab: "agents" },
   { title: "Schedules", tab: "sessions" },
   { title: "Transcripts", tab: "sessions" },
