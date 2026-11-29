@@ -513,6 +513,100 @@ test("on the host, the driver keeps Chromium's own sandbox and the session's own
   assert.doesNotMatch((await call(refusing, false)).report.error ?? "", /couldn't start its own sandbox/, "in the Linux sandbox there is no such advice");
 });
 
+const STAND_IN_PROXIED_CHROMIUM = `#!/usr/bin/env python3
+import json
+import os
+import sys
+
+with open(os.environ['STAND_IN_STARTS'], 'a') as starts:
+    starts.write(json.dumps(sys.argv[1:]) + '\\n')
+log = open(os.environ['STAND_IN_LOG'], 'a')
+
+def emit(message):
+    os.write(4, json.dumps(message).encode() + b'\\0')
+
+buffer = b''
+while True:
+    chunk = os.read(3, 65536)
+    if not chunk:
+        break
+    buffer += chunk
+    while b'\\0' in buffer:
+        raw, buffer = buffer.split(b'\\0', 1)
+        message = json.loads(raw)
+        log.write(json.dumps(message) + '\\n')
+        log.flush()
+        method = message['method']
+        result = {}
+        if method == 'Target.getTargets':
+            result = {'targetInfos': [{'type': 'page', 'targetId': 'page'}]}
+        elif method == 'Target.attachToTarget':
+            result = {'sessionId': 'session'}
+        elif method == 'Page.getFrameTree':
+            result = {'frameTree': {'frame': {'id': 'frame'}}}
+        elif method == 'Runtime.evaluate':
+            described = {'text': '', 'textTruncated': False, 'elements': [], 'size': {'width': 1, 'height': 1}}
+            result = {'result': {'value': described if 'describe(' in message['params']['expression'] else 'about:blank'}}
+        elif method == 'Page.captureScreenshot':
+            result = {'data': ''}
+        emit({'id': message['id'], 'result': result})
+        if method == 'Fetch.enable':
+            emit({'method': 'Fetch.requestPaused', 'params': {'requestId': 'paused'}})
+            emit({'method': 'Fetch.authRequired', 'params': {'requestId': 'proxied', 'authChallenge': {'source': 'Proxy'}}})
+            emit({'method': 'Fetch.authRequired', 'params': {'requestId': 'proxied', 'authChallenge': {'source': 'Proxy'}}})
+            emit({'method': 'Fetch.authRequired', 'params': {'requestId': 'site', 'authChallenge': {'source': 'Server'}}})
+        if method == 'Browser.close':
+            sys.exit(0)
+`;
+
+test("Chromium gets the proxy without its credentials, which answer the proxy's challenge over CDP, once a request; a site's own challenge is left to Chromium",
+  { skip: !python && "python3 is not installed" }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-proxy-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const driver = join(root, "pikibun-browser");
+  await writeFile(driver, BROWSER_DRIVER);
+  await chmod(driver, 0o700);
+  const standIn = join(root, "chromium");
+  await writeFile(standIn, STAND_IN_PROXIED_CHROMIUM);
+  await chmod(standIn, 0o700);
+  let runs = 0;
+  const call = async (proxy: string) => {
+    const starts = join(root, `starts-${runs}`);
+    const log = join(root, `log-${runs++}`);
+    const output = await new Promise<string>(resolve => {
+      const child = spawn(python, ["-I", driver, "--chrome", standIn, "--time-limit", "30", JSON.stringify({ url: "about:blank" })],
+        { cwd: root, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, HTTPS_PROXY: proxy, STAND_IN_STARTS: starts, STAND_IN_LOG: log } });
+      let text = "";
+      child.stdout.on("data", chunk => { text += chunk; });
+      child.stderr.on("data", chunk => { text += chunk; });
+      child.on("close", () => resolve(text));
+    });
+    const report = parseBrowserReport(output);
+    assert.ok(report, output);
+    assert.equal(report.error, undefined, output);
+    const flags = JSON.parse((await readFile(starts, "utf8")).trim()) as string[];
+    const sent = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { method: string; params: Record<string, unknown>; sessionId?: string });
+    return { flags, sent };
+  };
+
+  const credentialed = await call("http://pikibun:p%40ss%3Aword@127.0.0.1:41234");
+  assert.deepEqual(credentialed.flags.filter(flag => flag.startsWith("--proxy-server")), ["--proxy-server=http://127.0.0.1:41234"]);
+  assert.ok(!credentialed.flags.some(flag => flag.includes("pikibun:") || flag.includes("p%40ss") || flag.includes("p@ss")), "no credentials on Chromium's command line");
+  const fetchCalls = credentialed.sent.filter(message => message.method.startsWith("Fetch."));
+  assert.ok(fetchCalls.every(message => message.sessionId === undefined), "at the browser target, for every page, frame and worker");
+  assert.deepEqual(fetchCalls.map(message => [message.method, message.params]), [
+    ["Fetch.enable", { handleAuthRequests: true, patterns: [{ urlPattern: "*" }] }],
+    ["Fetch.continueRequest", { requestId: "paused" }],
+    ["Fetch.continueWithAuth", { requestId: "proxied", authChallengeResponse: { response: "ProvideCredentials", username: "pikibun", password: "p@ss:word" } }],
+    ["Fetch.continueWithAuth", { requestId: "proxied", authChallengeResponse: { response: "CancelAuth" } }],
+    ["Fetch.continueWithAuth", { requestId: "site", authChallengeResponse: { response: "Default" } }],
+  ]);
+
+  const bare = await call("http://127.0.0.1:41234");
+  assert.deepEqual(bare.flags.filter(flag => flag.startsWith("--proxy-server")), ["--proxy-server=http://127.0.0.1:41234"]);
+  assert.deepEqual(bare.sent.filter(message => message.method.startsWith("Fetch.")), [], "a proxy without credentials needs no interception");
+});
+
 test("a served app's process that ignores SIGTERM is killed once its group outlives the grace, even after the app's own process has gone",
   { skip: (process.platform !== "linux" && "it reads /proc") || (!python && "python3 is not installed"), timeout: 60_000 }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-stubborn-")));
