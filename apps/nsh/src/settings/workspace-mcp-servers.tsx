@@ -8,7 +8,7 @@ import { segment, type Workspace } from "../shared";
 import type { PageRoute } from "../lib/page";
 import { session } from "../lib/auth";
 import { openServerLink, opensServerPages } from "../lib/links";
-import { rememberMcpSignIn, signInFailedError, signInRefused, takeMcpSignIn } from "../lib/mcp-sign-in";
+import { rememberMcpSignIn, signInFailedError, signInRefused, takeMcpSignIn, type McpSignInReturn } from "../lib/mcp-sign-in";
 import { currentOrigin, displayOrigin } from "../lib/server";
 import { createAction, createResource } from "../lib/resource";
 import { Icon } from "../icons";
@@ -55,25 +55,28 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
     if (await action.run(async () => { await session().api(connectionPath(connectionId), { method: use ? "PUT" : "DELETE" }); },
       use ? "Your requests use your own connection from your next message." : "Your requests no longer use your own connection here.")) resource.refresh();
   }
-  async function connect(body: Record<string, unknown>) {
+  async function connect(body: Record<string, unknown>, method: RemoteMcpSignInMethod) {
     let added: McpConnection | undefined;
     const refused = () => !!added && signInRefused(added.error);
     const done = await action.run(async () => {
       added = (await session().api<{ connection: McpConnection }>("/api/mcp-connections", { method: "POST", body })).connection;
       await session().api(connectionPath(added.id), { method: "PUT" });
     }, () => !refused() ? "Connected. Your requests use it from your next message."
-      : added!.headerNames.length ? "Connected, but the server didn't take its sign-in: change it under Settings → Profile → Connected accounts."
+      : method !== "oauth" ? "Connected, but the server didn't take its sign-in: change it under Settings → Profile → Connected accounts."
       : "Connected. Now sign in to it.");
     resource.refresh();
     if (!done) return;
     connecting.set(undefined);
-    if (!added || !refused() || added.headerNames.length) return;
+    if (!added || !refused() || method !== "oauth") return;
     const start = `/api/mcp-connections/${segment(added.id)}`;
     if (opensServerPages) {
       await rememberMcpSignIn("connection", added.id);
       openServerLink(`${start}/oauth/start`);
     } else {
-      await connectionApp.start(added.name, `${start}/oauth/app`);
+      const connectionId = added.id;
+      await connectionApp.start(added.name, `${start}/oauth/app`, () => {
+        void rememberMcpSignIn("connection", connectionId, true).then(() => props.go?.({ name: "settings", section: "profile" }));
+      });
     }
   }
   const admin = () => data()?.admin === true;
@@ -107,22 +110,22 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
     if (!opensServerPages) return void signInFromApp(server);
     void rememberMcpSignIn("server", server.id).then(() => openServerLink(`${path()}/${segment(server.id)}/oauth/start`));
   }
-  function offerSignIn(server: WorkspaceMcpServer, reason?: string) {
+  function offerSignIn(server: WorkspaceMcpServer, reason?: string, other = false) {
     const current = remoteMcpSignInOf(server);
-    const initial: RemoteMcpSignInMethod = signInFailed(server) ? "token" : current === "none" ? "oauth" : current;
+    const initial: RemoteMcpSignInMethod = other || signInFailed(server) ? "token" : current === "none" ? "oauth" : current;
     changing.set({ server, initial, ...(reason ? { reason } : {}) });
   }
-  const returning = signal<string | null>(null);
-  void takeMcpSignIn("server").then(id => returning.set(id));
+  const returning = signal<McpSignInReturn | null>(null);
+  void takeMcpSignIn("server").then(found => returning.set(found));
   effect(() => {
-    const id = returning();
+    const found = returning();
     const servers = data()?.servers;
-    if (!id || !servers) return;
+    if (!found || !servers) return;
     untracked(() => {
       returning.set(null);
-      const server = servers.find(item => item.id === id);
+      const server = servers.find(item => item.id === found.id);
       if (!server) return;
-      if (signInFailed(server)) offerSignIn(server, otherSignInReason(server.error));
+      if (found.offer || signInFailed(server)) offerSignIn(server, otherSignInReason(signInFailed(server) ? server.error : undefined), true);
       else if (server.oauth) {
         void action.run(async () => undefined, server.error ? `Signed in, but its tools couldn't be listed: ${server.error}` : `Signed in to ${server.name}. Sessions use its tools from their next message.`);
       }
@@ -181,8 +184,15 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
       if (method !== "oauth" || server.headerNames.length) {
         listed = (await session().api<{ server: WorkspaceMcpServer }>(`${path()}/${segment(server.id)}`, { method: "PATCH", body: { headers: Object.keys(headers).length ? headers : null } })).server;
       }
-      if (method !== "oauth" && server.oauth) await session().api(`${path()}/${segment(server.id)}/oauth`, { method: "DELETE" });
-      if (method !== "oauth" && listed && signInRefused(listed.error)) throw new Error(`Saved, but the server didn't take this sign-in: ${listed.error}.`);
+      if (method !== "oauth" && server.oauth) {
+        const signedOut = (await session().api<{ server?: WorkspaceMcpServer }>(`${path()}/${segment(server.id)}/oauth`, { method: "DELETE" })).server;
+        listed = signedOut ?? (listed ? { ...listed, oauth: undefined } : { ...server, oauth: undefined });
+      }
+      if (method !== "oauth" && listed && signInRefused(listed.error)) {
+        const kept = listed;
+        changing.set(untracked(changing) ? { ...untracked(changing)!, server: kept } : undefined);
+        throw new Error(`Saved, but the server didn't take this sign-in: ${kept.error}.`);
+      }
     }, notice);
     resource.refresh();
     if (!done) return;
@@ -311,7 +321,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
                           <Button small variant="ghost" label="Sign out" disabled={action.busy()} onPress={() => void signOut(server())} />
                         </If>
                         <If when={!server().sharedBy}>
-                          <Button small variant="outline" label="Change sign-in" disabled={action.busy()} onPress={() => changing.set({ server: server() })} />
+                          <Button small variant="outline" label="Change sign-in" testID={`mcp-change-sign-in-${server().prefix}`} disabled={action.busy()} onPress={() => changing.set({ server: server() })} />
                         </If>
                         <Button small variant="outline" icon="refresh" label="List tools again" disabled={action.busy()} onPress={() => void patch(server(), { refresh: true }, "Listed its tools again.")} />
                         <If when={!server().sharedBy?.pending}>
@@ -370,7 +380,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
       <If when={connecting()}>
         {server => (
           <ConnectionSheet initial={{ name: server().name, url: server().url }} busy={action.busy()} error={action.error()} close={() => connecting.set(undefined)}
-            save={body => connect(body)} />
+            save={connect} />
         )}
       </If>
     </Section>

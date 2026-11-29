@@ -5,7 +5,7 @@ import {
 import { segment } from "../shared";
 import { session } from "../lib/auth";
 import { openServerLink, opensServerPages } from "../lib/links";
-import { rememberMcpSignIn, signInFailedError, signInRefused, takeMcpSignIn } from "../lib/mcp-sign-in";
+import { rememberMcpSignIn, signInFailedError, signInRefused, takeMcpSignIn, type McpSignInReturn } from "../lib/mcp-sign-in";
 import { currentOrigin, displayOrigin } from "../lib/server";
 import { createAction, createResource } from "../lib/resource";
 import { Icon } from "../icons";
@@ -113,9 +113,9 @@ export function McpConnectionsGroup() {
   async function run(work: () => Promise<unknown>, notice: string) {
     if (await action.run(async () => { await work(); }, notice)) resource.refresh();
   }
-  function offerSignIn(connection: McpConnection, reason?: string) {
+  function offerSignIn(connection: McpConnection, reason?: string, other = false) {
     const current = remoteMcpSignInOf(connection);
-    const initial: RemoteMcpSignInMethod = signInFailedError(connection.error) ? "token" : current === "none" ? "oauth" : current;
+    const initial: RemoteMcpSignInMethod = other || signInFailedError(connection.error) ? "token" : current === "none" ? "oauth" : current;
     changing.set({ connection, initial, ...(reason ? { reason } : {}) });
   }
   function signIn(connection: McpConnection) {
@@ -128,17 +128,18 @@ export function McpConnectionsGroup() {
     }
     void rememberMcpSignIn("connection", connection.id).then(() => openServerLink(`${base}/${segment(connection.id)}/oauth/start`));
   }
-  const returning = signal<string | null>(null);
-  void takeMcpSignIn("connection").then(id => returning.set(id));
+  const returning = signal<McpSignInReturn | null>(null);
+  void takeMcpSignIn("connection").then(found => returning.set(found));
   effect(() => {
-    const id = returning();
+    const found = returning();
     const listed = resource.data()?.connections;
-    if (!id || !listed) return;
+    if (!found || !listed) return;
     untracked(() => {
       returning.set(null);
-      const connection = listed.find(item => item.id === id);
+      const connection = listed.find(item => item.id === found.id);
       if (!connection) return;
-      if (signInFailedError(connection.error)) offerSignIn(connection, otherSignInReason(connection.error));
+      const failed = signInFailedError(connection.error);
+      if (found.offer || failed) offerSignIn(connection, otherSignInReason(failed ? connection.error : undefined), true);
       else if (connection.oauth) void action.run(async () => undefined, connection.error ? `Signed in, but the server answered: ${connection.error}` : `Signed in to ${connection.name}.`);
     });
   });
@@ -172,8 +173,15 @@ export function McpConnectionsGroup() {
       if (method !== "oauth" || connection.headerNames.length) {
         listed = (await session().api<{ connection: McpConnection }>(`${base}/${segment(connection.id)}`, { method: "PATCH", body: { headers: Object.keys(headers).length ? headers : null } })).connection;
       }
-      if (method !== "oauth" && connection.oauth) await session().api(`${base}/${segment(connection.id)}/oauth`, { method: "DELETE" });
-      if (method !== "oauth" && listed && signInRefused(listed.error)) throw new Error(`Saved, but the server didn't take this sign-in: ${listed.error}.`);
+      if (method !== "oauth" && connection.oauth) {
+        const signedOut = (await session().api<{ connection?: McpConnection }>(`${base}/${segment(connection.id)}/oauth`, { method: "DELETE" })).connection;
+        listed = signedOut ?? (listed ? { ...listed, oauth: undefined } : { ...connection, oauth: undefined });
+      }
+      if (method !== "oauth" && listed && signInRefused(listed.error)) {
+        const kept = listed;
+        changing.set(untracked(changing) ? { ...untracked(changing)!, connection: kept } : undefined);
+        throw new Error(`Saved, but the server didn't take this sign-in: ${kept.error}.`);
+      }
     }, startsOAuth ? "Now sign in to it." : "Its new sign-in is kept encrypted.");
     resource.refresh();
     if (!done) return;

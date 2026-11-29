@@ -425,7 +425,8 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
   again, saying why. The web page remembers the sign-in it started (`pikibun.mcpSignIn` in the browser's storage, 10
   minutes) across the redirect, so that a sign-in that failed (no OAuth Pikibun can use, say) opens the sheet on the
   page it returns to, set to a token, for a token, a username and password or a header instead; the app's panel, whose
-  browser page Pikibun can't see, offers the same with **Use a token or password**, as does the server's error. Saving
+  browser page Pikibun can't see, offers the same with **Use a token or password**, as does the server's error (from a
+  workspace's **Connect my account**, it opens Profile with the connection's sheet, remembered the same way). Saving
   a sign-in the server still refuses keeps the sheet open with its answer, and choosing OAuth there starts it at once.
 - **Remote MCP OAuth from the app**: a native app signs in with a bearer token the system browser doesn't have, so the
   browser can't prove who it is, and sending it to `oauth/start` would answer 401 (or sign in as whoever that browser

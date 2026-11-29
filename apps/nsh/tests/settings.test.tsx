@@ -891,6 +891,38 @@ describe("settings", () => {
     expect(app.storage()["pikibun.mcpSignIn"]).toBeUndefined();
   });
 
+  test("Workspaces' Change sign-in, kept open by a refused token, goes back to OAuth with the server as that save left it", async () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const signedIn = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [] as string[], readOnlyTools: [],
+      offTools: [], tools: [], oauth: { signedInAt: at } as { signedInAt: string } | undefined, error: undefined as string | undefined, updatedAt: at };
+    const refused = { ...signedIn, headerNames: ["Authorization"], error: "The server refused the credentials (HTTP 401)" };
+    const begin = `${ORIGIN}/api/mcp-servers/oauth/app/begin?token=${"b".repeat(43)}`;
+    let server = signedIn;
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [server], admin: true } }),
+      [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/m1`]: (request: { body?: string | null }) => {
+        const sent = JSON.parse(request.body ?? "{}") as { headers?: Record<string, string> | null };
+        server = sent.headers ? { ...refused, oauth: undefined } : { ...signedIn, oauth: undefined, error: "The server needs a sign-in (HTTP 401)" };
+        return { body: { server } };
+      },
+      [`DELETE ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth`]: () => { server = { ...server, oauth: undefined }; return { body: { server } }; },
+      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/app`]: { status: 201, body: { url: begin, expiresAt: "2099-01-01T00:00:00.000Z" } },
+    });
+    await openWorkspace(app, "agents");
+    await app.press("text:Gen · gen_");
+    await app.press("id:mcp-change-sign-in-gen");
+    await app.press("label:Token");
+    await app.type("id:mcp-sign-in-token", "wrong");
+    await app.press("id:mcp-sign-in-save");
+    await app.waitUntil(() => app.texts().join(" ").includes("Saved, but the server didn't take this sign-in"));
+    await app.press("label:OAuth");
+    await app.press("id:mcp-sign-in-save");
+    await app.waitFor("id:mcp-app-sign-in");
+    const patches = app.requests().filter(item => item.method === "PATCH").map(item => JSON.parse(item.body!));
+    expect(patches).toEqual([{ headers: { Authorization: "Bearer wrong" } }, { headers: null }]);
+    expect(app.openedUrls()).toContain(begin);
+  });
+
   test("Workspaces asks again for the token of a remote MCP server it was added with, when the server doesn't take it", async () => {
     const at = "2026-01-01T00:00:00.000Z";
     const mcp = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: ["Authorization"], readOnlyTools: [],
