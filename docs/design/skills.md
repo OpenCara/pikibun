@@ -57,6 +57,8 @@ for the same reason ([security rationale](security-rationale.md#slash-commands-t
 by default is the workspace owners' call, not this change's.
 
 Not changed: the host owner's own `~/.pi/agent/skills` aren't read. Skills a Pi package ships came in phase 2.
+Skills that belong to the workspace itself, managed by its owners and admins as remote MCP servers are, are proposed
+in [workspace skills](workspace-skills.md).
 
 ## Phase 2: skills that extensions ship (as built)
 
