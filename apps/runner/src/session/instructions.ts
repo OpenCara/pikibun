@@ -135,9 +135,11 @@ export function agentInstructions(input: InstructionsInput): string {
     + "with path, glob and context) and read with offset and limit (just the lines around a match) rather than reading whole files: "
     + "their output is already bounded.";
   if (input.tools.includes("find")) instructions += "\n\nTo find files by name, use find with a glob (*.ts, src/**/*.spec.ts) rather than listing directories one by one.";
-  if (input.tools.includes("show_image")) instructions += "\n\nTo show the person an image, a video or a sound file in the worktree, put it in your reply "
-    + "as Markdown with its worktree path, on a line of its own: ![What it shows](out/demo.mp4). The chat shows images (PNG, JPEG, GIF, WebP), and plays videos "
-    + "(MP4, MOV, WebM, Ogg) and audio (MP3, M4A, AAC, WAV, Ogg, Opus, FLAC) in a player. To look at an image yourself as well, call show_image with its file: "
+  if (input.tools.includes("show_image")) instructions += "\n\nTo show the person an image, a video, a sound file or a 3D model in the worktree, put it in your reply "
+    + "as Markdown with its worktree path, on a line of its own: ![What it shows](out/demo.mp4). The chat shows images (PNG, JPEG, GIF, WebP), plays videos "
+    + "(MP4, MOV, WebM, Ogg) and audio (MP3, M4A, AAC, WAV, Ogg, Opus, FLAC) in a player, and shows 3D models (GLB and glTF, OBJ, FBX, STL, PLY, DAE, 3MF, "
+    + "USDZ, 3DS, WRL) in a viewer the person can turn and zoom, with the files a model names (a glTF's .bin and textures, an OBJ's .mtl) beside it. "
+    + "To look at an image yourself as well, call show_image with its file: "
     + "it appears in the chat and reaches you as an image. An image from an https link may not load in the chat: download it into the worktree first.";
   if (mode !== "ask" && input.tools.includes("move_file")) instructions += "\n\nTo move, copy or delete files and directories, "
     + "use move_file, copy_file and delete_file (write makes the directories it needs).";

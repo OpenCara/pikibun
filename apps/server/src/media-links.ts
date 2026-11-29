@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { signToken, verifyToken } from '../../../packages/shared/src/crypto.js';
-import { checkMediaRange, mediaLimits, mediaType, parseByteRange, type MediaRange } from '../../../packages/shared/src/media.js';
+import { checkMediaRange, mediaFormatsText, mediaLimits, mediaLinkType, parseByteRange, type MediaRange } from '../../../packages/shared/src/media.js';
 import { hostCapabilities, requireSession } from './authority/index.js';
 import { z } from 'zod';
 import { fail, identifier } from './http.js';
@@ -36,7 +36,7 @@ async function mediaClaims(env: Env, token: string): Promise<MediaClaims | null>
   if (!TOKEN.test(token)) return null;
   const claims = await verifyToken<Partial<MediaClaims>>(token, mediaSecret(env));
   if (!claims || claims.aud !== 'media' || typeof claims.sessionId !== 'string' || typeof claims.userId !== 'string'
-    || typeof claims.path !== 'string' || !mediaType(claims.path)) return null;
+    || typeof claims.path !== 'string' || !mediaLinkType(claims.path)) return null;
   return claims as MediaClaims;
 }
 
@@ -70,7 +70,7 @@ export function registerMediaLinks(app: Hono<AppEnv>): void {
     c.set('auth', { userId: claims.userId, tokenHash: 'media', csrfToken: '', client: 'native' });
     const { row } = await requireSession(c, identifier(claims.sessionId), 'write');
     await requireMediaHost(c.env, row);
-    const { mimeType } = mediaType(claims.path)!;
+    const { mimeType } = mediaLinkType(claims.path)!;
     const header = c.req.header('range');
     const unsatisfiable = (size: number) => new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store' } });
     const partial = (start: number, part: Uint8Array<ArrayBuffer>, size: number) => new Response(part, { status: 206,
@@ -119,8 +119,8 @@ export function registerMediaLinkIssuing(app: Hono<AppEnv>): void {
     const { row } = await requireSession(c, identifier(c.req.param('id')), 'write');
     const input = await body(c, mediaLinkBody, { maxBytes: 4096, message: 'Expected the path of a file in the session worktree.' });
     const path = worktreePath(input.path);
-    const type = mediaType(path);
-    if (path === '.' || !type) fail(400, 'invalid_media', 'Only images (PNG, JPEG, GIF, WebP), videos (MP4, MOV, WebM, Ogg) and audio (MP3, M4A, AAC, WAV, Ogg, Opus, FLAC) can be shown.');
+    const type = mediaLinkType(path);
+    if (path === '.' || !type) fail(400, 'invalid_media', `Only ${mediaFormatsText}, and the files a model loads (its buffers, materials and textures), can be shown.`);
     await requireMediaHost(c.env, row);
     const { token, expiresAt } = await mediaToken(c.env, { sessionId: row.id, userId: c.get('auth').userId, path });
     c.header('Cache-Control', 'no-store');

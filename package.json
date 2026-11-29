@@ -29,6 +29,7 @@
     "check:comments": "node --import tsx --test tests/no-comments.test.ts",
     "check:fast": "pnpm lint && pnpm check:comments && node --import tsx --test tests/pinned-dependencies.test.ts",
     "python:embed": "node scripts/embed-python.mjs",
+    "model-viewer:build": "node scripts/build-model-viewer.mjs",
     "python:check": "node scripts/check-python.mjs",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:coverage": "node --import tsx --test --experimental-test-coverage --test-coverage-include='apps/**' --test-coverage-include='packages/**' --test-coverage-include='extensions/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info tests/*.test.ts",
@@ -61,10 +62,12 @@
     "@astral-sh/ruff-wasm-nodejs": "0.17.3",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
+    "@types/three": "0.187.0",
     "@types/ws": "^8.18.2",
     "esbuild": "0.28.2",
     "oxlint": "^1.93.0",
     "pyright": "1.1.414",
+    "three": "0.187.0",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   }

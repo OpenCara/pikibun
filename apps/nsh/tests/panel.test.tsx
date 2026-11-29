@@ -276,6 +276,22 @@ describe("a session's panel", () => {
     expect(app.audio().some(call => call.command === "pause")).toBe(true);
   });
 
+  test("a reply's 3D model of the worktree shows in a web view of its own, through a signed link, and larger on a press", async () => {
+    const reply = { id: "0:m3", kind: "message", role: "assistant", conversationId: "0", text: "Here is the robot:\n\n![Robot](out/robot.glb)" };
+    const app = await open("../App.tsx", { network: server({
+      [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "/api/media/token-model", path: "out/robot.glb", kind: "model", mimeType: "model/gltf-binary", expiresAt: Date.now() + 3600000 } } },
+    }), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:media-model");
+    expect(app.shows("text:Robot")).toBe(true);
+    expect(app.shows("text:GLB")).toBe(true);
+    const asked = app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/media`).map(item => JSON.parse(item.body ?? "{}").path);
+    expect(asked).toEqual(["out/robot.glb"]);
+    await app.press("label:Robot: show it larger");
+    await app.waitFor("id:media-model-large");
+  });
+
   test("a viewer sees a reply's worktree media as its path, without asking for a link", async () => {
     const reply = { id: "0:m2", kind: "message", role: "assistant", conversationId: "0", text: "![Demo run](out/demo.mp4)" };
     const app = await open("../App.tsx", { network: server({

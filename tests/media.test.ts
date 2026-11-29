@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkMediaRange, mediaLimits, mediaRangeRequest, mediaType, parseByteRange, worktreeMediaPath } from "../packages/shared/src/media.js";
+import { checkMediaRange, mediaLimits, mediaLinkType, mediaRangeRequest, mediaType, modelFormats, modelResourcePaths, parseByteRange, worktreeMediaPath } from "../packages/shared/src/media.js";
 import { attachedFilePaths, attachedFilesNote } from "../packages/shared/src/file-uploads.js";
 
 test("media types come from the file's extension, in any case", () => {
@@ -9,6 +9,33 @@ test("media types come from the file's extension, in any case", () => {
   assert.deepEqual(mediaType("chart.jpeg"), { kind: "image", mimeType: "image/jpeg" });
   assert.deepEqual(mediaType("clip.mov"), { kind: "video", mimeType: "video/quicktime" });
   for (const path of ["notes.txt", "Makefile", ".mp4", "dir.mp4/readme", "drawing.svg", "page.html"]) assert.equal(mediaType(path), undefined, path);
+});
+
+test("3D models are media the chat shows, and the files they load can be linked to but don't show by themselves", () => {
+  assert.deepEqual(mediaType("out/robot.GLB"), { kind: "model", mimeType: "model/gltf-binary" });
+  assert.deepEqual(mediaType("scene.gltf"), { kind: "model", mimeType: "model/gltf+json" });
+  assert.deepEqual(modelFormats, ["glb", "gltf", "obj", "fbx", "stl", "ply", "dae", "3mf", "usdz", "3ds", "wrl"]);
+  for (const format of modelFormats) assert.equal(mediaType(`a/model.${format}`)?.kind, "model", format);
+  assert.equal(worktreeMediaPath("out/robot.glb"), "out/robot.glb");
+  for (const path of ["scene.bin", "cube.mtl", "skin.tga"]) {
+    assert.equal(mediaType(path), undefined, path);
+    assert.equal(worktreeMediaPath(path), undefined, path);
+    assert.equal(mediaLinkType(path)?.kind, "companion", path);
+  }
+  assert.deepEqual(mediaLinkType("a.png"), { kind: "image", mimeType: "image/png" });
+  assert.equal(mediaLinkType("notes.txt"), undefined);
+});
+
+test("a file a model names resolves beside it in the worktree, never outside it", () => {
+  assert.deepEqual(modelResourcePaths("out/helmet/helmet.gltf", "helmet.bin"), ["out/helmet/helmet.bin", "out/helmet/textures/helmet.bin"]);
+  assert.deepEqual(modelResourcePaths("out/helmet/helmet.gltf", "textures/albedo.jpg"), ["out/helmet/textures/albedo.jpg", "out/helmet/albedo.jpg"]);
+  assert.deepEqual(modelResourcePaths("out/helmet/helmet.gltf", "../shared/my%20skin.png"), ["out/shared/my skin.png", "out/helmet/my skin.png", "out/helmet/textures/my skin.png"]);
+  assert.deepEqual(modelResourcePaths("model.fbx", "C:\\Users\\ada\\Desktop\\wood.tga"), ["wood.tga", "textures/wood.tga"], "an absolute path from the exporting machine: its file name beside the model");
+  assert.deepEqual(modelResourcePaths("a/model.obj", "/etc/skin.png"), ["a/skin.png", "a/textures/skin.png"]);
+  assert.deepEqual(modelResourcePaths("model.obj", "../../etc/skin.png"), ["skin.png", "textures/skin.png"], "above the worktree: only its name beside the model");
+  for (const uri of ["https://example.com/skin.png", "data:image/png;base64,AAAA", "//host/skin.png", "notes.txt", "", "skin\u0000.png", "script.js"]) {
+    assert.deepEqual(modelResourcePaths("a/model.gltf", uri), [], JSON.stringify(uri));
+  }
 });
 
 test("a Markdown image's source names a worktree file only as a plain relative path to a media file", () => {
