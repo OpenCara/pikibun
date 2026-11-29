@@ -58,8 +58,8 @@ test('a tool keeps its read-only mark across definitions only while its method, 
   const of = (tools: Record<string, unknown>[]) => parseHttpApiDefinition({ tools: tools.map(item => ({ method: 'GET', path: '/x', ...item })) });
   const before = of([{ name: 'a', readOnly: true }, { name: 'b', readOnly: true }, { name: 'c', readOnly: true }, { name: 'd' }, { name: 'e', readOnly: true }]);
   const after = of([{ name: 'a', readOnly: true }, { name: 'b', method: 'DELETE' }, { name: 'c' }, { name: 'd', path: '/y', readOnly: true }, { name: 'e', readOnly: true, path: '/z' }, { name: 'f', readOnly: true }, { name: 'g' }]);
-  assert.deepEqual(httpApiReadOnlyChanges(before, after), { added: ['d', 'e', 'f'], removed: ['b', 'c'] });
-  assert.deepEqual(httpApiReadOnlyChanges(null, before), { added: ['a', 'b', 'c', 'e'], removed: [] });
+  assert.deepEqual(httpApiReadOnlyChanges(before, after), { added: ['d', 'e', 'f'], removed: ['b', 'c', 'g'] }, 'a tool the definition first lists without readOnly clears a mark its name kept');
+  assert.deepEqual(httpApiReadOnlyChanges(null, before), { added: ['a', 'b', 'c', 'e'], removed: ['d'] });
 });
 
 test('an HTTP API\'s address takes no query string', () => {

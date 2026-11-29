@@ -142,7 +142,7 @@ export function httpApiReadOnlyChanges(before: HttpApiDefinition | null, after: 
   const removed: string[] = [];
   for (const tool of after.tools) {
     const was = old.get(tool.name);
-    if (!was) { if (tool.readOnly) added.push(tool.name); continue; }
+    if (!was) { (tool.readOnly ? added : removed).push(tool.name); continue; }
     const reached = was.method !== tool.method || was.path !== tool.path || (was.readOnly === true && !tool.readOnly);
     if (reached) (tool.readOnly ? added : removed).push(tool.name);
   }

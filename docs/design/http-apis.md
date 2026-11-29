@@ -51,7 +51,8 @@ shown to them. Saving the definition is what lists its tools: Pikibun sends noth
   read-only when the API is added, or when a later definition first lists it; after that the workspace's checkbox
   decides, as for any remote tool, until a definition changes the tool's method or path, or drops its `readOnly`: then
   it is a different call under the same name, and takes its mark from the new definition again (review of #582), so a
-  `GET` marked read-only that becomes a `DELETE` no longer runs in Read-only messages.
+  `GET` marked read-only that becomes a `DELETE` no longer runs in Read-only messages. A tool a definition no longer
+  lists loses its mark, so one that comes back later is a new tool, read-only only if marked so.
 - **Arguments go where the method puts them.** A `{name}` in the path takes that argument, which must be a string,
   number or boolean, and is percent-encoded as one path segment. For `GET` and `DELETE` every other argument goes in the
   query string. For `POST`, `PUT` and `PATCH` the arguments a tool lists in `query` go in the query string, and the
