@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test, { after, afterEach, beforeEach, type TestContext } from "node:test";
+import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,19 +22,28 @@ import {
 const issuedAt = "2026-11-29T00:00:00.000Z";
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
 const bounded = { timeout: 60_000 };
+const FILE_LIMIT_MS = 240_000;
 const LINGER_MS = 15_000;
 
-const unfinished = new Set<string>();
-beforeEach(t => { unfinished.add(t.name); });
-afterEach(t => { unfinished.delete(t.name); });
+const closing = new Set<string>();
 
-after(() => {
-  setTimeout(() => {
-    process.stderr.write(`tests/mesh.test.ts: its process was still running ${LINGER_MS / 1000}s after its last test. Node knows of: ${process.getActiveResourcesInfo().join(", ") || "nothing"}. `
-      + `Tests whose hooks didn't finish: ${[...unfinished].join("; ") || "none"}\n`);
-    process.exit(1);
-  }, LINGER_MS).unref();
-});
+function afterwards(t: TestContext, what: string, close: () => Promise<unknown>): void {
+  t.after(async () => {
+    const name = `${what} of "${t.name.slice(0, 50)}"`;
+    closing.add(name);
+    await close();
+    closing.delete(name);
+  });
+}
+
+function giveUp(when: string): void {
+  process.stderr.write(`tests/mesh.test.ts: its process was still running ${when}. Closing that began and didn't finish: ${[...closing].join("; ") || "none"}. `
+    + `Node knows of: ${process.getActiveResourcesInfo().join(", ") || "nothing"}\n`);
+  process.exit(1);
+}
+
+setTimeout(() => giveUp(`${FILE_LIMIT_MS / 1000}s after it started`), FILE_LIMIT_MS).unref();
+after(() => { setTimeout(() => giveUp(`${LINGER_MS / 1000}s after its last test`), LINGER_MS).unref(); });
 
 async function temporary(t: TestContext, prefix: string): Promise<string> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), prefix)));
@@ -50,7 +59,7 @@ async function keyPair() {
 
 async function endpoint(t: TestContext, secret: Uint8Array = randomBytes(32)): Promise<MeshEndpoint> {
   const mesh = await MeshEndpoint.open({ iroh: loadIroh(), secret, ...loopback });
-  t.after(() => mesh.close());
+  afterwards(t, "an endpoint", () => mesh.close());
   return mesh;
 }
 
@@ -243,7 +252,7 @@ test("a host's endpoint uses its device key, records its address while it runs, 
   const addresses: MeshAddress[] = [];
   const mesh = await HostMesh.start(directory, identity, loopback, { onAddress: address => addresses.push(address) });
   let closed = false;
-  t.after(async () => { if (!closed) await mesh.close(); });
+  afterwards(t, "the host's endpoint", async () => { if (!closed) await mesh.close(); });
   assert.equal(mesh.device, (await savedDeviceKey(directory))!.publicKey);
   const status = await readMeshStatus(directory);
   assert.equal(status?.pid, process.pid);
@@ -263,7 +272,7 @@ test("a host's endpoint uses its device key, records its address while it runs, 
   await mesh.close();
   assert.equal(await readMeshStatus(directory), undefined, "a stopped host records no address");
   const again = await HostMesh.start(directory, identity, loopback);
-  t.after(() => again.close());
+  afterwards(t, "the host's second endpoint", () => again.close());
   assert.equal(again.device, mesh.device, "the device key outlives the process");
 });
 
@@ -282,7 +291,7 @@ test("pikibun mesh shows a host's key, signer and address, and reaches another h
   const identity = new IdentityStore(identityDir);
   const mesh = await HostMesh.start(directory, identity, loopback);
   let closed = false;
-  t.after(async () => { if (!closed) await mesh.close(); });
+  afterwards(t, "the host's endpoint", async () => { if (!closed) await mesh.close(); });
   const running = await run("status");
   assert.ok(running.startsWith(`Device ${mesh.device}\n`), running);
   assert.ok(running.includes(`Signed by your identity ${await identity.publicKey()} on `), running);
@@ -335,7 +344,7 @@ test("a connector opens its endpoint before it connects, and closes it when it s
   const host = connector(dataDir, { identityDir: join(dataDir, "identity"), mesh: loopback, onMeshAddress: address => seen.resolve(address) });
   void host.start().catch(() => {});
   let stopped = false;
-  t.after(async () => { if (!stopped) await host.stop(); });
+  afterwards(t, "the connector", async () => { if (!stopped) await host.stop(); });
   const address = await seen.promise;
   while (!host.mesh) await delay(10);
   assert.deepEqual(host.mesh.address(), address);
@@ -352,14 +361,14 @@ test("a connector without an identity doesn't start: its endpoint's key must be 
   const dataDir = await temporary(t, "mesh-connector-");
   await writeConnectorState(dataDir, { connectorId: "fixture-connector", token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
   const host = connector(dataDir, { mesh: loopback });
-  t.after(() => host.stop());
+  afterwards(t, "the connector", () => host.stop());
   await assert.rejects(host.start(), (error: unknown) => error instanceof ConnectorSetupError && /signed by your identity/.test(error.message));
   assert.equal(host.mesh, undefined);
 
   await writeFile(join(dataDir, "not-a-directory"), "");
   const warnings: string[] = [];
   const unreadable = connector(dataDir, { mesh: loopback, identityDir: join(dataDir, "not-a-directory"), onWarning: warning => warnings.push(warning) });
-  t.after(() => unreadable.stop());
+  afterwards(t, "the connector with an unreadable identity", () => unreadable.stop());
   await assert.rejects(unreadable.start(), (error: unknown) => error instanceof ConnectorSetupError && /signed by your identity.*not-a-directory/.test(error.message));
   assert.deepEqual(warnings, [], "the host stops with that, so it isn't also warned that it carries on without an identity");
   assert.equal(await savedDeviceKey(dataDir), undefined, "and makes no device key");

@@ -268,9 +268,10 @@ Step 1, on hosts.
   app's host already ended its own. The reason is one run of `tests/mesh.test.ts` on CI's Linux runners whose
   process never ended and held its job for twenty minutes. It didn't happen again in 36 runs of the file there, three
   at a time, nor in about 150 on a developer's computer, so what kept it running isn't known: iroh's close itself, or
-  a call into iroh left unanswered, which keeps a Node.js process alive. The tests now have time limits, and a
-  process still running fifteen seconds after its last test says what Node.js knows to be active and fails, so a
-  second time would say more than the first did.
+  a call into iroh left unanswered, which keeps a Node.js process alive. The tests now have time limits, and their
+  process fails if it is still running fifteen seconds after its last test, or four minutes after it started where a
+  test's clean-up never returns: it then says which endpoint or connector was being closed and what Node.js knows to
+  be active, so a second time would say more than the first did.
 
 Nothing uses the endpoint for a session yet, and no host checks a peer's identity: an endpoint answers a ping from
 anyone who knows its address ([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
