@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test, { after, type TestContext } from "node:test";
+import test, { after, afterEach, beforeEach, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,9 +24,14 @@ const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
 const bounded = { timeout: 60_000 };
 const LINGER_MS = 15_000;
 
+const unfinished = new Set<string>();
+beforeEach(t => { unfinished.add(t.name); });
+afterEach(t => { unfinished.delete(t.name); });
+
 after(() => {
   setTimeout(() => {
-    process.stderr.write(`tests/mesh.test.ts: its process was still running ${LINGER_MS / 1000}s after its last test. Node knows of: ${process.getActiveResourcesInfo().join(", ") || "nothing"}\n`);
+    process.stderr.write(`tests/mesh.test.ts: its process was still running ${LINGER_MS / 1000}s after its last test. Node knows of: ${process.getActiveResourcesInfo().join(", ") || "nothing"}. `
+      + `Tests whose hooks didn't finish: ${[...unfinished].join("; ") || "none"}\n`);
     process.exit(1);
   }, LINGER_MS).unref();
 });

@@ -68,6 +68,24 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # TEMPORARY, to be removed before this merges: tests/mesh.test.ts didn't end once on these runners.
+      - name: The mesh tests, many times
+        run: |
+          for round in $(seq 1 12); do
+            pids=""
+            for copy in 1 2 3; do
+              node --import tsx --test --experimental-test-coverage tests/mesh.test.ts > "$RUNNER_TEMP/mesh-$round-$copy.log" 2>&1 &
+              pids="$pids $!"
+            done
+            failed=0
+            for pid in $pids; do wait "$pid" || failed=1; done
+            if [ "$failed" = 1 ]; then
+              echo "round $round failed"
+              for log in "$RUNNER_TEMP"/mesh-$round-*.log; do echo "== $log"; grep -vE '^(ℹ|#) |^-+$|\| +[0-9.]+ \|' "$log" | head -n 80; done
+              exit 1
+            fi
+            echo "round $round passed: $(grep -h 'duration_ms' "$RUNNER_TEMP"/mesh-$round-*.log | tr '\n' ' ')"
+          done
       # The Native Shell CLI the client (apps/nsh) is checked and built with, at the version scripts/nsh.mjs pins.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
