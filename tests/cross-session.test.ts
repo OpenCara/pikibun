@@ -174,7 +174,7 @@ test('an agent lists and reads the sessions its sender can see, and a read never
   await f.refused(f.tool('session-a', ownerId, write, { action: 'read', targetSessionId: 'missing' }), 404, 'not_found');
 });
 
-test('messages go out as their sender, named, recorded and bounded: access, busy sessions, hops, loops and the per-message limit', async t => {
+test('messages go out as their sender, named, recorded and bounded: access, busy sessions, hops and loops', async t => {
   const f = await fixture(t);
   const ownerId = f.owner.user.id;
   f.allow('session-a', 'sessions');
