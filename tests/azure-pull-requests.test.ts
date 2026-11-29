@@ -269,6 +269,64 @@ test("the Review tab still loads an Azure DevOps pull request when one file's di
   assert.deepEqual([review.additions, review.deletions, review.changedFiles], [100_001, 100_001, 3]);
 });
 
+test("the Review tab shows the diff of an Azure DevOps file whose ids are in upper case, or missing, reading it by path at the iteration's commits", async t => {
+  const blob = (id: string) => `${base}/blobs/${id}?$format=octetstream&api-version=7.1`;
+  const [baseCommit, headCommit] = ["a".repeat(40), "b".repeat(40)];
+  const item = (path: string, commit: string) =>
+    `${base}/items?path=${encodeURIComponent(path)}&versionDescriptor.version=${commit}&versionDescriptor.versionType=commit&api-version=7.1`;
+  const calls = mock(t, {
+    [`${base}/pullrequests/7?api-version=7.1`]: () => Response.json(pullRequest()),
+    [`${base}/pullRequests/7/statuses?api-version=7.1`]: () => Response.json({ value: [] }),
+    [`https://dev.azure.com/contoso/My%20Project/_apis/policy/evaluations?artifactId=${encodeURIComponent(`vstfs:///CodeReview/CodeReviewId/${projectId}/7`)}&api-version=7.1-preview.1`]:
+      () => Response.json({ value: [] }),
+    [`${base}/pullRequests/7/commits?$top=100&api-version=7.1`]: () => Response.json({ value: [{ commitId: "E".repeat(40), comment: "Upper", author: { name: "Ann" } }] }),
+    [`${base}/pullRequests/7/iterations?api-version=7.1`]: () => Response.json({ value: [
+      { id: 1, sourceRefCommit: { commitId: "9".repeat(40) }, commonRefCommit: { commitId: "8".repeat(40) } },
+      { id: 2, sourceRefCommit: { commitId: headCommit.toUpperCase() }, commonRefCommit: { commitId: baseCommit } },
+    ] }),
+    [`${base}/pullRequests/7/threads?api-version=7.1`]: () => Response.json({ value: [] }),
+    [`${base}/pullRequests/7/iterations/2/changes?$top=1000&api-version=7.1`]: () => Response.json({ changeEntries: [
+      { changeType: "edit", item: { path: "/src/a.ts", objectId: newBlob.toUpperCase(), originalObjectId: oldBlob.toUpperCase() } },
+      { changeType: "edit", item: { path: "/notes.txt" } },
+      { changeType: "Edit, Rename", originalPath: "/old name.txt", item: { path: "/new name.txt", objectId: addedBlob } },
+      { changeType: "delete", originalPath: "/gone.txt", item: { originalObjectId: lockedBlob.toUpperCase() } },
+    ] }),
+    [blob(oldBlob)]: () => new Response("const a = 1;\nconst b = 2;\n"),
+    [blob(newBlob)]: () => new Response("const a = 1;\nconst b = 3;\n"),
+    [blob(addedBlob)]: () => new Response("one\nthree\n"),
+    [blob(lockedBlob)]: () => new Response("bye\n"),
+    [item("/notes.txt", baseCommit)]: () => new Response("before\n"),
+    [item("/notes.txt", headCommit)]: () => new Response("after\n"),
+    [item("/old name.txt", baseCommit)]: () => new Response("one\ntwo\n"),
+  });
+  const review = await readAzurePullRequestReview(api, 7);
+  assert.ok(!calls.some(url => url.includes("9".repeat(40))), "the latest iteration's commits");
+  assert.deepEqual(review.files.map(file => [file.path, file.status, file.previousPath, file.patch, file.truncated]), [
+    ["src/a.ts", "modified", undefined, "@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;", undefined],
+    ["notes.txt", "modified", undefined, "@@ -1 +1 @@\n-before\n+after", undefined],
+    ["new name.txt", "renamed", "old name.txt", "@@ -1,2 +1,2 @@\n one\n-two\n+three", undefined],
+    ["gone.txt", "removed", undefined, "@@ -1 +0,0 @@\n-bye", undefined],
+  ]);
+  assert.deepEqual(review.commits.map(commit => commit.sha), ["e".repeat(40)]);
+});
+
+test("an Azure DevOps file with no blob id and no iteration commit to read it at is left to Azure DevOps, not shown as unchanged", async t => {
+  mock(t, {
+    [`${base}/pullrequests/7?api-version=7.1`]: () => Response.json(pullRequest({ lastMergeSourceCommit: undefined })),
+    [`${base}/pullRequests/7/statuses?api-version=7.1`]: () => Response.json({ value: [] }),
+    [`https://dev.azure.com/contoso/My%20Project/_apis/policy/evaluations?artifactId=${encodeURIComponent(`vstfs:///CodeReview/CodeReviewId/${projectId}/7`)}&api-version=7.1-preview.1`]:
+      () => Response.json({ value: [] }),
+    [`${base}/pullRequests/7/commits?$top=100&api-version=7.1`]: () => Response.json({ value: [] }),
+    [`${base}/pullRequests/7/iterations?api-version=7.1`]: () => Response.json({ value: [{ id: 1 }] }),
+    [`${base}/pullRequests/7/threads?api-version=7.1`]: () => Response.json({ value: [] }),
+    [`${base}/pullRequests/7/iterations/1/changes?$top=1000&api-version=7.1`]: () => Response.json({ changeEntries: [
+      { changeType: "edit", item: { path: "/notes.txt" } },
+    ] }),
+  });
+  const review = await readAzurePullRequestReview(api, 7);
+  assert.deepEqual(review.files, [{ path: "notes.txt", status: "modified", additions: 0, deletions: 0, truncated: true }]);
+});
+
 test("the Review tab counts every commit of a long Azure DevOps pull request, page by page, and shows the newest", async t => {
   const commits = (from: number, count: number) => Array.from({ length: count }, (_, index) => {
     const at = from + index;
