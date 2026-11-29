@@ -31,8 +31,7 @@ and that fits Pikibun badly:
 
 1. **One queue.** A session runs one shared message at a time, refuses a `send` while it works, and takes `notify` only
    while idle ([cross-session.md](cross-session.md)). Every member's request would wait behind everyone else's.
-2. **Its limits.** A session starts at most 20 sessions in its life, and a message sends at most 10 messages. A
-   coordinator that never ends reaches them.
+2. **Its limits.** A session starts at most 20 sessions in its life. A coordinator that never ends reaches it.
 3. **Memory as a transcript.** A conversation that never ends is compacted again and again; what each summary drops is
    gone, and nobody can read or correct it. A document can be read, corrected and its changes recorded.
 4. **Whose session.** Tools run as the session's owner, within the owner's and the sender's tool groups. One session for

@@ -323,16 +323,6 @@ async function requireSendable(call: Call, targetId: string | null): Promise<voi
   if (targetId !== null && (targetId === call.origin.id || call.chain.sessions.includes(targetId))) {
     fail(409, 'session_loop', 'This message came from that session, directly or through others: answer it with a notification or a read instead.');
   }
-  if (await sentByMessage(call) >= crossSessionLimits.perMessage) perMessageLimit();
-}
-
-async function sentByMessage(call: Call): Promise<number> {
-  const sent = await call.c.env.DB.query<{ n: number }>('SELECT COUNT(*) AS n FROM session_messages WHERE origin_admission_id = ?').bind(call.admission.id).first();
-  return Number(sent?.n ?? 0);
-}
-
-function perMessageLimit(): never {
-  fail(429, 'cross_session_limit', `One message sends at most ${crossSessionLimits.perMessage} messages to other sessions.`);
 }
 
 async function deliver(call: Call, target: SessionRow, kind: 'ask' | 'send' | 'create', message: string, chosen: AccessMode | undefined, notify: boolean,
@@ -347,12 +337,10 @@ async function deliver(call: Call, target: SessionRow, kind: 'ask' | 'send' | 'c
   const created = now();
   const chainJson = JSON.stringify([...chain.sessions, origin.id]);
   const recordedAccess = kind === 'ask' ? null : access ?? 'auto';
-  const reserved = await c.env.DB.query(`INSERT INTO session_messages (id, workspace_id, origin_session_id, target_session_id, actor_id, kind, origin_admission_id,
+  await c.env.DB.query(`INSERT INTO session_messages (id, workspace_id, origin_session_id, target_session_id, actor_id, kind, origin_admission_id,
       origin_call_id, submission_id, conversation_id, hops, chain_json, access, created_at, updated_at)
-    SELECT ?,?,?,?,?,?,?,?,'','',?,?,?,?,? WHERE (SELECT COUNT(*) FROM session_messages WHERE origin_admission_id = ?) < ?`)
-    .bind(messageId, origin.workspace_id, origin.id, target.id, actorId, kind, admission.id, callId, hops, chainJson, recordedAccess, created, created,
-      admission.id, crossSessionLimits.perMessage).run();
-  if (!reserved.changes) perMessageLimit();
+    VALUES (?,?,?,?,?,?,?,?,'','',?,?,?,?,?)`)
+    .bind(messageId, origin.workspace_id, origin.id, target.id, actorId, kind, admission.id, callId, hops, chainJson, recordedAccess, created, created).run();
   let result: SubmitResult;
   try {
     result = await asActor(c.env, actorId, async inner => {
