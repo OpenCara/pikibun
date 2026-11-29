@@ -168,7 +168,7 @@ export type RemoteMcpSignIn =
   | { method: "header"; name: string; value: string };
 
 export const remoteMcpSignInMethods: readonly { value: RemoteMcpSignInMethod; label: string; hint: string }[] = Object.freeze([
-  { value: "oauth", label: "OAuth", hint: "Sign in on the server's own page with Sign in once it's added. The server must offer OAuth with dynamic client registration" },
+  { value: "oauth", label: "OAuth", hint: "Sign in on the server's own page, which opens once it's added. The server must offer OAuth with dynamic client registration; where it doesn't, Pikibun asks for a token or password instead" },
   { value: "token", label: "Token", hint: "An API key or personal access token, sent as Authorization: Bearer <token>" },
   { value: "basic", label: "Username and password", hint: "Sent as Authorization: Basic, HTTP basic authentication" },
   { value: "header", label: "Custom header", hint: "Any header the server asks for, such as X-API-Key" },

@@ -417,7 +417,16 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
   401, Pikibun refreshes it, keeping a rotated refresh token with a compare-and-set on the ciphertext (a renewal that
   loses the race uses the winner's). A refused refresh says to sign in again. A `PATCH` that moves the address drops the
   sign-in, as it does the headers; the bearer token replaces any `Authorization` header the server also has. A failed
-  sign-in is shown as the server's error (`Signing in failed: ...`) on the settings page it returns to.
+  sign-in is shown as the server's error (`Signing in failed: ...`) on the settings page it returns to (the workspace's
+  Agents tab, where its servers are).
+- **Signing in right after connecting**: adding a server (or a member's own connection) that asks for a sign-in goes
+  straight on to it, rather than leaving a Sign in button to find. With OAuth chosen, the web opens `oauth/start` at
+  once and the app its system-browser link; any other method the server refused (a 401 or 403) opens the sign-in sheet
+  again, saying why. The web page remembers the sign-in it started (`pikibun.mcpSignIn` in the browser's storage, 10
+  minutes) across the redirect, so that a sign-in that failed (no OAuth Pikibun can use, say) opens the sheet on the
+  page it returns to, set to a token, for a token, a username and password or a header instead; the app's panel, whose
+  browser page Pikibun can't see, offers the same with **Use a token or password**, as does the server's error. Saving
+  a sign-in the server still refuses keeps the sheet open with its answer, and choosing OAuth there starts it at once.
 - **Remote MCP OAuth from the app**: a native app signs in with a bearer token the system browser doesn't have, so the
   browser can't prove who it is, and sending it to `oauth/start` would answer 401 (or sign in as whoever that browser
   is). The app asks for a link instead (`POST .../mcp-servers/:serverId/oauth/app`, owners and admins): a one-time
