@@ -28,7 +28,7 @@ def notice(kind: str, **fields: Any) -> None:
     sys.stdout.flush()
 
 
-def launch(spec: Dict[str, Any], node_bin: Optional[str]) -> Tuple[List[str], str, Dict[str, str]]:
+def launch(spec: Dict[str, Any], node_bin: Optional[str], desktop_driver: str = DESKTOP) -> Tuple[List[str], str, Dict[str, str]]:
     program = spec.get('program')
     directory = os.path.abspath(spec.get('directory') or '.')
     env = dict(os.environ)
@@ -49,18 +49,18 @@ def launch(spec: Dict[str, Any], node_bin: Optional[str]) -> Tuple[List[str], st
         name, value = item.split('=', 1)
         env[name] = value
     env['PATH'] = ':'.join(first + [os.environ.get('PATH') or '/usr/bin:/bin', '/usr/local/bin'])
-    return desktop(spec, [str(program)] + [str(arg) for arg in spec.get('args') or []]), directory, env
+    return desktop(spec, [str(program)] + [str(arg) for arg in spec.get('args') or []], desktop_driver), directory, env
 
 
-def desktop(spec: Dict[str, Any], argv: List[str]) -> List[str]:
+def desktop(spec: Dict[str, Any], argv: List[str], driver: str = DESKTOP) -> List[str]:
     screen = spec.get('desktop')
     if screen is None:
         return argv
     if not isinstance(screen, dict) or type(screen.get('width')) is not int or type(screen.get('height')) is not int:
         raise ServiceError('desktop is {width, height}')
-    if not os.path.isfile(DESKTOP):
+    if not os.path.isfile(driver):
         raise ServiceError('this sandbox has no desktop helper: the host\'s connector is older than desktops')
-    return [DESKTOP, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
+    return [driver, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
 
 
 def port_open(port: int) -> bool:
@@ -171,24 +171,36 @@ def main() -> int:
     args = sys.argv[1:]
     socket_path = None
     node_bin = None
-    while len(args) > 1 and args[0] in ('--socket', '--node-bin'):
+    desktop_driver = DESKTOP
+    host = False
+    while args and args[0] == '--host' or len(args) > 1 and args[0] in ('--socket', '--node-bin', '--desktop'):
+        if args[0] == '--host':
+            host = True
+            args = args[1:]
+            continue
         if args[0] == '--socket':
             socket_path = args[1]
+        elif args[0] == '--desktop':
+            desktop_driver = args[1]
         else:
             node_bin = args[1]
         args = args[2:]
     if len(args) != 1 or not socket_path:
-        notice('error', message="usage: pikibun-service --socket <path> [--node-bin <directory>] '<serve as JSON>'")
+        notice('error', message="usage: pikibun-service --socket <path> [--node-bin <directory>] [--host] [--desktop <desktop driver>] '<serve as JSON>'")
         return 2
     try:
         spec = json.loads(args[0])
         if not isinstance(spec, dict) or type(spec.get('port')) is not int or not 0 < spec['port'] < 65536:
             raise ValueError('serve names its port')
-        argv, directory, env = launch(spec, node_bin)
+        argv, directory, env = launch(spec, node_bin, desktop_driver)
     except (ValueError, ServiceError) as error:
         notice('error', message=str(error))
         return 2
     port = spec['port']
+    if host and port_open(port):
+        notice('error', message='port %d already answers on this host before %s starts: another program listens there, '
+               'perhaps another session\'s server, so serve on a free port' % (port, argv[0]))
+        return 1
     try:
         process = subprocess.Popen(argv, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True)
