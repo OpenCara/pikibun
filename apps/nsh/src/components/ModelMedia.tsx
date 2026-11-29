@@ -182,13 +182,11 @@ export function ModelMedia(props: { link: MediaLink; sessionId: string; alt?: st
         backgroundColor: palette().surfaceRaised }}>
         <ModelView testID="media-model" link={props.link} sessionId={props.sessionId} label={label()} onPhase={value => phase.set(value)} onUnavailable={props.onError} />
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={{ fontSize: text.caption, color: palette().muted, numberOfLines: 1 }}>{label()}</Text>
-          <Text testID="media-model-summary" style={{ fontSize: text.caption, color: palette().faint, numberOfLines: 1 }}>
-            {phase().state === "failed" ? (phase() as { message: string }).message : summary()}
-          </Text>
-        </View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Text style={{ flexShrink: 1, fontSize: text.caption, color: palette().muted, numberOfLines: 1 }}>{label()}</Text>
+        <Text testID="media-model-summary" style={{ flex: 1, fontSize: text.caption, color: palette().faint, numberOfLines: 1 }}>
+          {phase().state === "failed" ? (phase() as { message: string }).message : summary()}
+        </Text>
         <BaseButton testID="media-model-expand" accessibilityLabel={`${label()}: show it larger`} onPress={() => open.set(true)} hitSlop={8}
           style={{ padding: 6, borderRadius: radius.small }} hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.6 }}>
           <Icon name="maximize" size={14} color={palette().muted} />
@@ -196,7 +194,7 @@ export function ModelMedia(props: { link: MediaLink; sessionId: string; alt?: st
       </View>
       <FormSheet open={open()} wide title={label()} onClose={() => open.set(false)}>
         <If when={open()}>
-          <View style={{ width: "100%", height: 560, maxHeight: "75%", borderRadius: radius.medium, overflow: "hidden", backgroundColor: palette().surfaceRaised }}>
+          <View style={{ width: "100%", aspectRatio: 4 / 3, maxHeight: 640, borderRadius: radius.medium, overflow: "hidden", backgroundColor: palette().surfaceRaised }}>
             <ModelView testID="media-model-large" link={props.link} sessionId={props.sessionId} label={label()} onUnavailable={props.onError} />
           </View>
         </If>
