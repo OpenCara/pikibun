@@ -16,7 +16,8 @@ A **connection** is a sign-in owned by one member, for one exact target, by one 
   secret is only ever sent there. A member has one connection per address (`UNIQUE (user_id, url)`), at most 32.
 - **Method**: any sign-in a workspace's server takes: OAuth (the same MCP authorization client as a workspace's sign-in:
   protected resource metadata, authorization server metadata, the client ID metadata document or dynamic client
-  registration, PKCE), a token (`Authorization: Bearer`), a username and password (`Authorization: Basic`), a custom
+  registration, PKCE, or a code entered on the server's page for a client ID its makers registered, the device
+  authorization grant, as [extension-planes.md](extension-planes.md), "Remote MCP OAuth with a code", says), a token (`Authorization: Bearer`), a username and password (`Authorization: Basic`), a custom
   header, or none. All but OAuth are headers built on the client (`remoteMcpSignInHeaders`), so the server stores and
   sends headers without knowing the method, as it does for a workspace's server.
 

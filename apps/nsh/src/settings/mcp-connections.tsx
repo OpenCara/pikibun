@@ -14,6 +14,7 @@ import { Field, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyButton, Feedback, FormSheet, Note, ResourceState, Row, Small } from "../ui";
 import { Card, GroupTitle } from "./accounts";
 import { otherSignInReason, signInForm } from "./workspace-mcp-servers";
+import { deviceSignIn } from "./mcp-device-sign-in";
 
 interface ChangeOffer { connection: McpConnection; initial?: RemoteMcpSignInMethod; reason?: string }
 
@@ -110,6 +111,9 @@ export function McpConnectionsGroup() {
   const connections = () => resource.data()?.connections ?? [];
   const app = appSignInFinisher(() => resource.refresh());
   const AppPanel = app.Panel;
+  const device = deviceSignIn(() => { action.clear(); resource.refresh(); });
+  const DevicePanel = device.Panel;
+  const signInWithCode = (connection: McpConnection, clientId: string) => device.start(connection.name, `${base}/${segment(connection.id)}/oauth/device`, clientId);
   async function run(work: () => Promise<unknown>, notice: string) {
     if (await action.run(async () => { await work(); }, notice)) resource.refresh();
   }
@@ -143,16 +147,18 @@ export function McpConnectionsGroup() {
       else if (connection.oauth) void action.run(async () => undefined, connection.error ? `Signed in, but the server answered: ${connection.error}` : `Signed in to ${connection.name}.`);
     });
   });
-  async function add(body: Record<string, unknown>, method: RemoteMcpSignInMethod) {
+  async function add(body: Record<string, unknown>, method: RemoteMcpSignInMethod, clientId = "") {
     let added: McpConnection | undefined;
     const refused = () => !!added && signInRefused(added.error);
     const done = await action.run(async () => { added = (await session().api<{ connection: McpConnection }>(base, { method: "POST", body })).connection; },
-      () => !refused() ? "Added." : method === "oauth" ? "Added. Now sign in to it." : "Added, but the server didn't take its sign-in: change it.");
+      () => !refused() ? "Added." : method === "oauth" ? "Added. Now sign in to it." : method === "device" ? "Added. Now sign in with the code."
+        : "Added, but the server didn't take its sign-in: change it.");
     if (!done) return;
     adding.set(false);
     resource.refresh();
     if (!added || !refused()) return;
     if (method === "oauth") signIn(added);
+    else if (method === "device") void signInWithCode(added, clientId);
     else offerSignIn(added, `The server didn't take ${method === "none" ? "a request without a sign-in" : "this sign-in"}: ${added.error}.`);
   }
   async function remove(connection: McpConnection) {
@@ -166,27 +172,29 @@ export function McpConnectionsGroup() {
       message: "Pikibun deletes the OAuth sign-in it kept for it, in every workspace that uses it." })) return;
     await run(() => session().api(`${base}/${segment(connection.id)}/oauth`, { method: "DELETE" }), "Signed out.");
   }
-  async function changeSignIn(connection: McpConnection, method: RemoteMcpSignInMethod, headers: Record<string, string>) {
+  async function changeSignIn(connection: McpConnection, method: RemoteMcpSignInMethod, headers: Record<string, string>, clientId = "") {
     const startsOAuth = method === "oauth" && !connection.oauth;
+    const signsInWithOAuth = method === "oauth" || method === "device";
     let listed: McpConnection | undefined;
     const done = await action.run(async () => {
-      if (method !== "oauth" || connection.headerNames.length) {
+      if (!signsInWithOAuth || connection.headerNames.length) {
         listed = (await session().api<{ connection: McpConnection }>(`${base}/${segment(connection.id)}`, { method: "PATCH", body: { headers: Object.keys(headers).length ? headers : null } })).connection;
       }
-      if (method !== "oauth" && connection.oauth) {
+      if (!signsInWithOAuth && connection.oauth) {
         const signedOut = (await session().api<{ connection?: McpConnection }>(`${base}/${segment(connection.id)}/oauth`, { method: "DELETE" })).connection;
         listed = signedOut ?? (listed ? { ...listed, oauth: undefined } : { ...connection, oauth: undefined });
       }
-      if (method !== "oauth" && listed && signInRefused(listed.error)) {
+      if (!signsInWithOAuth && listed && signInRefused(listed.error)) {
         const kept = listed;
         changing.set(untracked(changing) ? { ...untracked(changing)!, connection: kept } : undefined);
         throw new Error(`Saved, but the server didn't take this sign-in: ${kept.error}.`);
       }
-    }, startsOAuth ? "Now sign in to it." : "Its new sign-in is kept encrypted.");
+    }, startsOAuth ? "Now sign in to it." : method === "device" ? "Now sign in with the code." : "Its new sign-in is kept encrypted.");
     resource.refresh();
     if (!done) return;
     changing.set(undefined);
     if (startsOAuth) signIn(listed ?? connection);
+    else if (method === "device") void signInWithCode(listed ?? connection, clientId);
   }
   return (
     <View testID="mcp-connections" style={{ gap: 8 }}>
@@ -239,8 +247,9 @@ export function McpConnectionsGroup() {
           </If>
         </ResourceState>
         <AppPanel />
-        <If when={action.error() || action.notice() || app.action.error() || app.action.notice()}>
-          <CardBody><Feedback error={action.error() || app.action.error()} notice={action.notice() || app.action.notice()} /></CardBody>
+        <DevicePanel />
+        <If when={action.error() || action.notice() || app.action.error() || app.action.notice() || device.action.error() || device.action.notice()}>
+          <CardBody><Feedback error={action.error() || app.action.error() || device.action.error()} notice={action.notice() || app.action.notice() || device.action.notice()} /></CardBody>
         </If>
       </Card>
       <If when={adding()}>
@@ -249,7 +258,7 @@ export function McpConnectionsGroup() {
       <If when={changing()}>
         {offer => (
           <ChangeSignInSheet connection={offer().connection} initial={offer().initial} reason={offer().reason} busy={action.busy()} error={action.error()}
-            close={() => changing.set(undefined)} save={(method, headers) => changeSignIn(offer().connection, method, headers)} />
+            close={() => changing.set(undefined)} save={(method, headers, clientId) => changeSignIn(offer().connection, method, headers, clientId)} />
         )}
       </If>
     </View>
@@ -258,12 +267,12 @@ export function McpConnectionsGroup() {
 
 function ChangeSignInSheet(props: {
   connection: McpConnection; initial?: RemoteMcpSignInMethod; reason?: string; busy: boolean; error: string; close: () => void;
-  save: (method: RemoteMcpSignInMethod, headers: Record<string, string>) => Promise<void>;
+  save: (method: RemoteMcpSignInMethod, headers: Record<string, string>, clientId: string) => Promise<void>;
 }) {
   const form = signInForm(untracked(() => props.initial ?? remoteMcpSignInOf(props.connection)));
   function submit() {
     const headers = form.headers();
-    if (headers) void props.save(form.method(), headers);
+    if (headers) void props.save(form.method(), headers, form.clientId());
   }
   return (
     <FormSheet open title={`Sign-in for ${props.connection.name}`} onClose={() => { if (!props.busy) props.close(); }}
@@ -280,7 +289,7 @@ function ChangeSignInSheet(props: {
 }
 
 export function ConnectionSheet(props: {
-  busy: boolean; error: string; close: () => void; save: (body: Record<string, unknown>, method: RemoteMcpSignInMethod) => Promise<void>; initial?: { name: string; url: string };
+  busy: boolean; error: string; close: () => void; save: (body: Record<string, unknown>, method: RemoteMcpSignInMethod, clientId: string) => Promise<void>; initial?: { name: string; url: string };
 }) {
   const name = signal(untracked(() => props.initial?.name ?? ""));
   const url = signal(untracked(() => props.initial?.url ?? ""));
@@ -289,7 +298,7 @@ export function ConnectionSheet(props: {
   function submit() {
     const headers = form.headers();
     if (!ready() || !headers) return;
-    void props.save({ name: name().trim(), url: url().trim(), ...(Object.keys(headers).length ? { headers } : {}) }, form.method());
+    void props.save({ name: name().trim(), url: url().trim(), ...(Object.keys(headers).length ? { headers } : {}) }, form.method(), form.clientId());
   }
   return (
     <FormSheet open title="Connect a remote MCP server" onClose={() => { if (!props.busy) props.close(); }}
