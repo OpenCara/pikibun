@@ -50,6 +50,7 @@ import { HostMesh, type HostMeshOptions } from "./mesh/host.js";
 import type { MeshAddress } from "../../../packages/shared/src/mesh.js";
 
 const STATE_FILE = "connector.json";
+const MESH_NEEDS_IDENTITY = "This host's place in Pikibun's network is signed by your identity, which couldn't be read or made. Check the identity directory (--identity-dir).";
 const EXTENSION_SYNC_MS = 30_000;
 const HOST_CONFIG_LIMIT = 128 * 1024;
 const RECONNECT_WAIT = 15_000;
@@ -321,7 +322,9 @@ export class LocalConnector {
         await identity.key();
         this.identity = identity;
       } catch (error) {
-        this.options.onWarning?.("identity-unavailable", `${identity.root}: ${error instanceof Error ? error.message : String(error)}`);
+        const detail = `${identity.root}: ${error instanceof Error ? error.message : String(error)}`;
+        if (this.options.mesh) throw new ConnectorSetupError(`${MESH_NEEDS_IDENTITY} (${detail.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 400)})`);
+        this.options.onWarning?.("identity-unavailable", detail);
       }
     }
     this.browser = new HostBrowserSource({ supported: hostServicesSupported(),
@@ -395,7 +398,7 @@ export class LocalConnector {
   }
 
   private async startMesh(options: HostMeshOptions): Promise<HostMesh> {
-    if (!this.identity) throw new ConnectorSetupError("This host's place in Pikibun's network is signed by your identity, which couldn't be read or made. Check the identity directory (--identity-dir).");
+    if (!this.identity) throw new ConnectorSetupError(MESH_NEEDS_IDENTITY);
     try {
       return await HostMesh.start(this.directory, this.identity, options, { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });
     } catch (error) {

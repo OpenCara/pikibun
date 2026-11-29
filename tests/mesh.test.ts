@@ -341,4 +341,12 @@ test("a connector without an identity doesn't start: its endpoint's key must be 
   t.after(() => host.stop());
   await assert.rejects(host.start(), (error: unknown) => error instanceof ConnectorSetupError && /signed by your identity/.test(error.message));
   assert.equal(host.mesh, undefined);
+
+  await writeFile(join(dataDir, "not-a-directory"), "");
+  const warnings: string[] = [];
+  const unreadable = connector(dataDir, { mesh: loopback, identityDir: join(dataDir, "not-a-directory"), onWarning: warning => warnings.push(warning) });
+  t.after(() => unreadable.stop());
+  await assert.rejects(unreadable.start(), (error: unknown) => error instanceof ConnectorSetupError && /signed by your identity.*not-a-directory/.test(error.message));
+  assert.deepEqual(warnings, [], "the host stops with that, so it isn't also warned that it carries on without an identity");
+  assert.equal(await savedDeviceKey(dataDir), undefined, "and makes no device key");
 });

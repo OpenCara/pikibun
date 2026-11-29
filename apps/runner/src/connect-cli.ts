@@ -56,8 +56,9 @@ This machine's own setup, when the defaults don't fit:
                            signs this host's device key and your private workspace's settings
                            (default ~/.local/share/pikibun/identity; see "pikibun identity --help")
   --relay URL              A relay other peers reach this host through where there is
-                           no direct path (repeatable; "none" for no relay). Default:
-                           PIKIBUN_MESH_RELAYS, else iroh's public relays
+                           no direct path: an https:// address, or http:// for a relay
+                           without a certificate (repeatable; "none" for no relay).
+                           Default: PIKIBUN_MESH_RELAYS, else iroh's public relays
   --pi-agent-dir PATH      Pi config/auth directory (default: Pi's own getAgentDir())
   --model PROVIDER/MODEL   Advertise this configured local model (repeatable); without it,
                            the models matched by enabledModels in Pi's settings.json are

@@ -36,7 +36,7 @@ export function meshRelays(given?: readonly string[], env: string | undefined = 
   if (!values.length) return "default";
   if (values.length === 1 && values[0] === "none") return "none";
   const invalid = values.find((value): boolean => !validRelayUrl(value));
-  if (invalid !== undefined) throw new ConnectorSetupError(`A relay is an https:// address, or "none" for no relay at all; this isn't one: ${invalid.replace(/[^\x21-\x7e]/g, "").slice(0, 100)}`);
+  if (invalid !== undefined) throw new ConnectorSetupError(`A relay is an https:// address (http:// for one without a certificate), or "none" for no relay at all; this isn't one: ${invalid.replace(/[^\x21-\x7e]/g, "").slice(0, 100)}`);
   return values;
 }
 

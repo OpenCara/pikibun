@@ -34,7 +34,8 @@ Options:
   --help                Show this help
 
 A host uses iroh's public relays unless PIKIBUN_MESH_RELAYS, or "pikibun connect --relay",
-names others ("none" for no relay: peers on the same network still find each other).
+names others: https:// addresses, or http:// for a relay without a certificate ("none"
+for no relay: peers that can reach one of the host's own addresses still find it).
 `;
 
 export function reachedLine(index: number, milliseconds: number, path: MeshPath): string {
