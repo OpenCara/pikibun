@@ -14,6 +14,9 @@ import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
 import { managesOffers, offeredHost } from "../../shared/src/mesh-offers";
+import { repositoryFromAddress, type MeshRepository } from "../../shared/src/mesh-workspace";
+import { packageRegistryDomains } from "../../shared/src/network";
+import { gitProviders, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
 
 export * from "./mesh-names";
 
@@ -52,6 +55,13 @@ function refused(error: unknown): unknown {
   if (!(error instanceof MeshError)) return error;
   const code = error.status === 502 || error.status === 504 ? "host_unreachable" : "refused";
   return new ApiError(error.status, code, error.message);
+}
+
+function repositoryRow(workspace: string, repository: MeshRepository): WorkspaceRepository {
+  return {
+    id: repository.id, workspaceId: workspace, provider: repository.provider, host: repository.host, repositoryId: "", fullName: repository.fullName, ref: repository.ref ?? "HEAD",
+    private: false, createdAt: "", forbidDefaultBranchPush: false, lfs: repository.lfs === true, readAs: "members",
+  };
 }
 
 function invalid(message: string): ApiError {
@@ -451,6 +461,41 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       await client.shareHost(held.id, key(params.host, "A host"), false);
       forget(held.id);
       return { shared: { offered: false, accepted: false } };
+    },
+    "GET /api/workspaces/:workspace/repositories": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const repositories = (await client.repositories(held.id)).map(repository => repositoryRow(held.id, repository));
+      return { repositories, required: false, sources: repositories.length };
+    },
+    "POST /api/workspaces/:workspace/repositories": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const provider = body.provider === undefined ? undefined : body.provider;
+      if (provider !== undefined && !(gitProviders as readonly unknown[]).includes(provider)) throw invalid(`A provider is one of ${gitProviders.join(", ")}.`);
+      const named = typeof body.address === "string" ? repositoryFromAddress(body.address, provider as GitProvider | undefined)
+        : typeof body.host === "string" && typeof body.fullName === "string" && provider !== undefined ? { provider: provider as GitProvider, host: body.host, fullName: body.fullName } : undefined;
+      if (!named) throw invalid("A repository is added by its HTTPS address, such as https://github.com/owner/name.");
+      if (body.ref !== undefined && typeof body.ref !== "string") throw invalid("A repository is read at a branch or a tag.");
+      const added = await client.addRepository(held.id, { ...named, ...(typeof body.ref === "string" && body.ref ? { ref: body.ref } : {}), ...(body.lfs === true ? { lfs: true as const } : {}) });
+      return { repository: repositoryRow(held.id, added.repository), told: { peers: added.peers, reached: added.reached } };
+    },
+    "DELETE /api/workspaces/:workspace/repositories/:repository": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { told: await client.removeRepository(held.id, params.repository!) };
+    },
+    "PUT /api/workspaces/:workspace/repositories/:repository/lfs": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (typeof body.enabled !== "boolean") throw invalid("Git LFS is on or off.");
+      const changed = await client.changeRepository(held.id, params.repository!, { lfs: body.enabled });
+      return { repository: repositoryRow(held.id, changed.repository) };
+    },
+    "GET /api/workspaces/:workspace/network-policy": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { policy: await client.network(held.id), packageRegistryDomains };
+    },
+    "PUT /api/workspaces/:workspace/network-policy": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const set = await client.setNetwork(held.id, body);
+      return { policy: set.policy, packageRegistryDomains };
     },
     "GET /api/workspaces/:workspace/offers": async ({ params }) => {
       const held = await state(params.workspace!);

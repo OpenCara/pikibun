@@ -242,6 +242,42 @@ test("a person offers their host to a workspace from an app, and an owner or adm
   assert.deepEqual((await offersOf(phone)).offers.map(item => [item.host?.name, item.state]), [["Their host", "disallowed"]]);
 });
 
+test("a workspace's repositories and its network policy are settings of its log, which its owners and admins write from the app", bounded, async t => {
+  const [owner, member] = await Promise.all([app(t, "Owner's phone"), app(t, "Member's phone")]);
+  await owner.client.found();
+  await member.client.found();
+  const ws = await owner.client.foundWorkspace("Team");
+  await member.client.join(await owner.client.invite(ws, "member"));
+  const repositories = (door: App) => door.api<{ repositories: { id: string; provider: string; host: string; fullName: string; ref: string; lfs: boolean }[]; required: boolean; sources: number }>(`/api/workspaces/${ws}/repositories`);
+  assert.deepEqual(await repositories(owner), { repositories: [], required: false, sources: 0 });
+  assert.deepEqual(await owner.api(`/api/workspaces/${ws}/network-policy`), { policy: { mode: "open", domains: [], packageRegistries: true }, packageRegistryDomains: (await import("../packages/shared/src/network.js")).packageRegistryDomains });
+
+  const added = await post<{ repository: { id: string; fullName: string; provider: string; ref: string } }>(owner.api, `/api/workspaces/${ws}/repositories`, { address: "https://github.com/OpenCara/pikibun.git", ref: "main" });
+  assert.deepEqual([added.repository.provider, added.repository.fullName, added.repository.ref], ["github", "OpenCara/pikibun", "main"]);
+  assert.match(added.repository.id, /^[0-9a-f]{16}$/);
+  await post(owner.api, `/api/workspaces/${ws}/repositories`, { provider: "gitlab", host: "gitlab.example.org", fullName: "team/tools/cli", lfs: true });
+  await assert.rejects(post(owner.api, `/api/workspaces/${ws}/repositories`, { address: "git@github.com:opencara/Pikibun.git" }), refused(409, "refused", /already/), "a repository is the workspace's once, however it is written");
+  await assert.rejects(post(owner.api, `/api/workspaces/${ws}/repositories`, { address: "not a repository" }), refused(400, "invalid_input"));
+  await assert.rejects(post(owner.api, `/api/workspaces/${ws}/repositories`, { address: "https://github.com/a/b", ref: "a..b" }), refused(400, "refused"));
+  await assert.rejects(post(member.api, `/api/workspaces/${ws}/repositories`, { address: "https://github.com/a/b" }), refused(403, "refused"), "a member adds none");
+  const listed = await until(() => repositories(member), found => found.repositories.length === 2, "the member's app hearing of the repositories");
+  assert.deepEqual(listed.repositories.map(item => [item.host, item.fullName, item.ref, item.lfs]), [["github.com", "OpenCara/pikibun", "main", false], ["gitlab.example.org", "team/tools/cli", "HEAD", true]]);
+  assert.equal(listed.sources, 2);
+
+  const lfs = await owner.api<{ repository: { lfs: boolean } }>(`/api/workspaces/${ws}/repositories/${added.repository.id}/lfs`, { method: "PUT", body: { enabled: true } });
+  assert.equal(lfs.repository.lfs, true);
+  await assert.rejects(owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}/push-policy`, { method: "PUT", body: { forbidDefaultBranch: true } }), refused(501, "waits", /step 6/));
+  await owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}`, { method: "DELETE" });
+  await assert.rejects(owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}`, { method: "DELETE" }), refused(404, "refused"));
+  assert.deepEqual((await repositories(owner)).repositories.map(item => item.fullName), ["team/tools/cli"]);
+
+  const policy = { mode: "allowlist", domains: ["docs.example.org", "*.example.net"], packageRegistries: false };
+  assert.deepEqual((await owner.api<{ policy: unknown }>(`/api/workspaces/${ws}/network-policy`, { method: "PUT", body: policy })).policy, policy);
+  await assert.rejects(owner.api(`/api/workspaces/${ws}/network-policy`, { method: "PUT", body: { mode: "allowlist", domains: ["not a domain"], packageRegistries: true } }), refused(400, "refused", /Invalid domain/));
+  await assert.rejects(member.api(`/api/workspaces/${ws}/network-policy`, { method: "PUT", body: policy }), refused(403, "refused"));
+  await until(() => member.api<{ policy: unknown }>(`/api/workspaces/${ws}/network-policy`), found => JSON.stringify(found.policy) === JSON.stringify(policy), "the member's app hearing of the policy");
+});
+
 function texts(view: SessionView): string {
   return view.entries.map(entry => entry.text).join("\n");
 }
@@ -400,7 +436,7 @@ test("what waits and what is gone are refused in words, nothing is asked of a Pi
   const tablet = await app(t, "Tablet");
   await tablet.client.found();
   const ws = (await post<{ workspace: MeshWorkspace }>(tablet.api, "/api/workspaces", { name: "Studio" })).workspace.id;
-  await assert.rejects(tablet.api(`/api/workspaces/${ws}/repositories`), refused(501, "waits", /^A workspace's repositories: not on the mesh yet \(step 6/));
+  await assert.rejects(tablet.api(`/api/workspaces/${ws}/extensions`), refused(501, "waits", /^A workspace's extensions: not on the mesh yet \(step 6/));
   await assert.rejects(post(tablet.api, "/api/auth/password/login", { username: "ana", password: "secret" }), refused(410, "gone", /went with the Pikibun server: a device is enrolled by a code/));
   await assert.rejects(tablet.api(`/api/workspaces/${ws}`, { method: "DELETE" }), refused(410, "gone", /a member leaves it/));
   await assert.rejects(tablet.api("/api/notifications/feed?after=n1"), refused(501, "waits", /step 7/));

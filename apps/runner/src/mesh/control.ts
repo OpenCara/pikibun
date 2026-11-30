@@ -6,6 +6,8 @@ import { decodeMeshAddress, decodeMeshCode, invitedRoles } from "../../../../pac
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
+import { repositoryFromAddress, sameRepository, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
+import { gitProviders, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { offerAnswers, type MemberRole, type OfferAnswer } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { createFilled } from "../identity.js";
@@ -37,6 +39,8 @@ export type MeshCommand =
   | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string } }
   | { type: "setting"; workspace: string; key: string; value: Json }
   | { type: "share"; workspace: string; shared: boolean }
+  | { type: "repository"; workspace: string; add?: { address: string; provider?: string; ref?: string; lfs?: boolean }; remove?: string }
+  | { type: "network"; workspace: string; policy: Json }
   | { type: "offers"; workspace: string }
   | { type: "answer"; workspace: string; offer: string; answer: string | null }
   | { type: "hosted"; workspace: string; host?: string }
@@ -67,6 +71,24 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     if (command.type === "hosted") return hosted(logs, sessions, command.workspace, command.host);
     return command.forget ? { forgotten: await sessions.forgetAllowed() } : { allowed: await sessions.allowed() };
   }
+  if (command.type === "repository") {
+    if (command.add) {
+      const provider = command.add.provider;
+      if (provider !== undefined && !(gitProviders as readonly string[]).includes(provider)) throw new MeshError(400, `A provider is one of ${gitProviders.join(", ")}`);
+      const found = repositoryFromAddress(command.add.address, provider as GitProvider | undefined);
+      if (!found) throw new MeshError(400, "That isn't a repository's address: give its HTTPS address, such as https://github.com/owner/name, and --provider where the host isn't a forge Pikibun knows");
+      return logs.addRepository(command.workspace, { ...found, ...(command.add.ref !== undefined ? { ref: command.add.ref } : {}), ...(command.add.lfs ? { lfs: true as const } : {}) });
+    }
+    const listed = workspaceRepositories((await logs.store.workspace(command.workspace))?.settings ?? {});
+    if (command.remove === undefined) return { repositories: listed };
+    const named = command.remove;
+    const address = repositoryFromAddress(named);
+    const matching = listed.filter(item => item.id === named || (named.length >= 4 && item.id.startsWith(named)) || item.fullName.toLowerCase() === named.toLowerCase()
+      || (address !== undefined && sameRepository(item, address)));
+    if (matching.length !== 1) throw new MeshError(404, matching.length ? "More than one repository matches: give its ID" : "That workspace has no such repository");
+    return { repository: matching[0], ...await logs.removeRepository(command.workspace, matching[0]!.id) };
+  }
+  if (command.type === "network") return logs.setNetwork(command.workspace, command.policy);
   if (command.type === "offers") {
     const state = await logs.store.workspace(command.workspace);
     if (!state) throw new MeshError(404, "This host doesn't keep that workspace");

@@ -10,7 +10,12 @@ import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
 import { USER_RULES, userLogLimits, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
+import { fromBase64url } from "./identity.js";
 import { hostOffer, hostOfferName, managesOffers } from "./mesh-offers.js";
+import {
+  meshRepositoryValue, meshWorkspaceLimits, NETWORK_SETTING, networkSettingValue, parseMeshRepository, repositorySettingKey, sameRepository, workspaceRepositories, type MeshRepository,
+} from "./mesh-workspace.js";
+import { parseNetworkPolicy, type NetworkPolicy } from "./network.js";
 import { successorFounding, WORKSPACE_RULES, type MemberRole, type OfferAnswer, type WorkspaceLogState } from "./workspace-log.js";
 import type { WorkspaceRole } from "./types.js";
 
@@ -851,6 +856,42 @@ export class MeshLogs {
     if (!managesOffers(state, person)) return { workspace, offered: true, accepted: false };
     await this.answerOffer(workspace, offer, "accepted");
     return { workspace, offered: true, accepted: true };
+  }
+
+  async addRepository(workspace: string, repository: Omit<MeshRepository, "id">): Promise<Announced & { repository: MeshRepository }> {
+    const state = await this.#workspace(workspace);
+    const id = [...fromBase64url(randomToken(8))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const added = parseMeshRepository(id, meshRepositoryValue(repository));
+    if (!added) throw new MeshError(400, "That isn't a repository: it has a provider, the host it is on and its name there");
+    const listed = workspaceRepositories(state.settings);
+    if (listed.some(other => sameRepository(other, added))) throw new MeshError(409, "That repository is one of this workspace's already");
+    if (listed.length >= meshWorkspaceLimits.repositories) throw new MeshError(409, `A workspace has at most ${meshWorkspaceLimits.repositories} repositories`);
+    return { ...await this.setWorkspace(workspace, repositorySettingKey(id), meshRepositoryValue(added)), repository: added };
+  }
+
+  async changeRepository(workspace: string, id: string, change: { lfs?: boolean; ref?: string | null }): Promise<Announced & { repository: MeshRepository }> {
+    const found = workspaceRepositories((await this.#workspace(workspace)).settings).find(item => item.id === id);
+    if (!found) throw new MeshError(404, "That workspace has no such repository");
+    const { id: _id, lfs, ref, ...kept } = found;
+    const next = {
+      ...kept, ...((change.lfs ?? lfs === true) ? { lfs: true as const } : {}),
+      ...(change.ref === null ? {} : change.ref !== undefined ? { ref: change.ref } : ref !== undefined ? { ref } : {}),
+    };
+    const changed = parseMeshRepository(id, meshRepositoryValue(next));
+    if (!changed) throw new MeshError(400, "That isn't a branch or tag a repository is read at");
+    return { ...await this.setWorkspace(workspace, repositorySettingKey(id), meshRepositoryValue(changed)), repository: changed };
+  }
+
+  async removeRepository(workspace: string, id: string): Promise<Announced> {
+    if (!workspaceRepositories((await this.#workspace(workspace)).settings).some(item => item.id === id)) throw new MeshError(404, "That workspace has no such repository");
+    return this.setWorkspace(workspace, repositorySettingKey(id), null);
+  }
+
+  async setNetwork(workspace: string, policy: unknown): Promise<Announced & { policy: NetworkPolicy }> {
+    let parsed: NetworkPolicy;
+    try { parsed = parseNetworkPolicy(policy); }
+    catch (error) { throw new MeshError(400, error instanceof Error ? error.message : "Invalid network policy"); }
+    return { ...await this.setWorkspace(workspace, NETWORK_SETTING, networkSettingValue(parsed)), policy: parsed };
   }
 
   async rename(workspace: string, name: string): Promise<void> {

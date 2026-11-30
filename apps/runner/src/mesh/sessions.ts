@@ -28,6 +28,8 @@ import {
   adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
 import { hostShared } from "../../../../packages/shared/src/mesh-offers.js";
+import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
+import { GIT_DIRECT_CACHE_SECONDS, type EgressGrant, type GitDirectGrant, type GitDirectRequest } from "../../../../packages/shared/src/network.js";
 import { MeshViews } from "./views.js";
 
 const ALLOWED_FILE = "allowed.json";
@@ -166,7 +168,7 @@ export class MeshSessions {
   }
 
   authority(): SessionAuthority {
-    return { authorize: request => this.authorize(request), workspace: log => this.workspace(log) };
+    return { authorize: request => this.authorize(request), workspace: log => this.workspace(log), egress: log => this.egress(log), gitDirect: (log, request) => this.gitDirect(log, request) };
   }
 
   #serving(): SessionRuntime {
@@ -263,6 +265,23 @@ export class MeshSessions {
   async workspace(log: string): Promise<WorkspaceExtensionsAnswer> {
     const followed = await this.#workspace(log);
     return { extensions: [], automaticTools: false, toolGroups: followed ? memberToolGroups(followed.state) : {} };
+  }
+
+  async egress(log: string): Promise<EgressGrant> {
+    const followed = await this.#workspace(log);
+    if (!followed) return { policy: { mode: "off", domains: [], packageRegistries: false }, repositories: [] };
+    return { policy: workspaceNetwork(followed.state.settings), repositories: egressRepositories(workspaceRepositories(followed.state.settings)) };
+  }
+
+  async gitDirect(log: string, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant> {
+    const followed = await this.#workspace(log);
+    const repository = followed ? workspaceRepositories(followed.state.settings).find(item => item.id === request.bindingId) : undefined;
+    if (!repository) return { direct: false, reason: "That repository is not one of this workspace's", cacheSeconds: 0 };
+    if (request.access === "push") return { direct: false, reason: "This host holds no credential that pushes to that repository", cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
+    return {
+      direct: true, remote: meshRepositoryRemote(repository), authorization: null, kind: "public",
+      expiresAt: new Date(this.#now() + 60 * 60_000).toISOString(), cacheSeconds: GIT_DIRECT_CACHE_SECONDS,
+    };
   }
 
   async authorize(request: AuthorizationRequest): Promise<AuthorizationResult> {

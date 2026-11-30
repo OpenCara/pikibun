@@ -11,6 +11,8 @@ import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
 import { offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
+import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/network.js";
 import type { WorkspaceOffer } from "../../../packages/shared/src/workspace-log.js";
 import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
@@ -92,6 +94,19 @@ Workspaces:
                           Show one of its settings, or set it ("null" takes it away).
                           Owners and admins set them; a key starting with "reserved."
                           is an owner's
+  repositories WORKSPACE  The repositories its sessions clone
+  repository WORKSPACE ADDRESS
+                          As an owner or admin, add one by its HTTPS address. --ref
+                          names the branch or tag sessions start from, --lfs has them
+                          download its Git LFS files, and --provider says what the host
+                          is where it isn't github.com, gitlab.com, bitbucket.org or
+                          dev.azure.com: github-enterprise, gitlab, gitea or git. With
+                          --remove, take it away, named by its address, its name or its ID
+  network WORKSPACE [open|off|allowlist DOMAIN...]
+                          What its sandboxed sessions reach beside its repositories:
+                          any public host, nothing, or the domains listed (*.example.com
+                          for subdomains) with the package registries unless
+                          --no-registries. Without one, show it
   offers WORKSPACE        What its members offer it (a host, so far), and what its
                           owners and admins answered
   accept WORKSPACE OFFER  As an owner or admin, accept an offer, named by its ID, the
@@ -401,6 +416,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
+    ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -609,6 +625,40 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(!shared.offered ? "This host takes sessions in that workspace from you alone again. The sessions others started here stay.\n"
       : shared.accepted ? "Members of that workspace whose role starts sessions may now start them on this host. They run as their owner, on this computer.\n"
         : `This host is offered to that workspace. It takes its members' sessions once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} host").\n`);
+    return;
+  }
+  if (command === "repositories" && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const { repositories } = await act<{ repositories: MeshRepository[] }>(context, { type: "repository", workspace }, "none");
+    if (!repositories.length) write("It has no repositories: its sessions start with an empty worktree and clone nothing.\n");
+    for (const repository of repositories) write(`${meshRepositoryRemote(repository)}\n  ${repository.provider}${repository.ref ? `, at ${repository.ref}` : ""}${repository.lfs ? ", with Git LFS" : ""}\n  ${repository.id}\n`);
+    return;
+  }
+  if (command === "repository" && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    if (values.remove) {
+      const removed = await act<Announced & { repository: MeshRepository }>(context, { type: "repository", workspace, remove: rest[1]! }, "dial");
+      write(`Removed ${meshRepositoryRemote(removed.repository)}. Sessions that cloned it keep what they have, and read and push it no more.\n${reached(removed)}\n`);
+      return;
+    }
+    const added = await act<Announced & { repository: MeshRepository }>(context, { type: "repository", workspace,
+      add: { address: rest[1]!, ...(values.provider === undefined ? {} : { provider: values.provider }), ...(values.ref === undefined ? {} : { ref: values.ref }), ...(values.lfs ? { lfs: true } : {}) } }, "dial");
+    write(`Added ${meshRepositoryRemote(added.repository)}. This workspace's sessions clone it through their host, which reads it without a credential until it holds one.\n${reached(added)}\n`);
+    return;
+  }
+  if (command === "network" && rest.length >= 1) {
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    const said = (policy: NetworkPolicy) => (policy.mode === "open" ? "any public host" : policy.mode === "off" ? "nothing"
+      : `${policy.domains.join(", ") || "no domain"}${policy.packageRegistries ? ", and the package registries" : ""}`);
+    if (rest.length === 1) {
+      write(`Beside its repositories, its sandboxed sessions reach ${said(workspaceNetwork((await logs.store.workspace(workspace))?.settings ?? {}))}.\n`);
+      return;
+    }
+    const mode = rest[1]!;
+    if (!(networkModes as readonly string[]).includes(mode) || (mode !== "allowlist" && rest.length > 2)) throw new ConnectorSetupError("A workspace's network is open, off, or allowlist followed by its domains.");
+    const set = await act<Announced & { policy: NetworkPolicy }>(context, { type: "network", workspace,
+      policy: { mode, domains: mode === "allowlist" ? rest.slice(2).map(domain => domain.toLowerCase()) : [], packageRegistries: mode === "off" ? false : values["no-registries"] !== true } }, "dial");
+    write(`Beside its repositories, its sandboxed sessions now reach ${said(set.policy)}. Running sessions pick that up within a minute.\n${reached(set)}\n`);
     return;
   }
   if (command === "offers" && takes(1)) {

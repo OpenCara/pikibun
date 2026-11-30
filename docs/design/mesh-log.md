@@ -234,7 +234,8 @@ profile.
 - **What is kept there so far.** In a workspace's log, where it was imported from (`import.source`), who each
   member of that Pikibun server became (`reserved.import.member.`, an owner's:
   [the records](mesh-host-alone.md#the-record)) and its tool groups (`tools.group.`, `tools.member.` and the same
-  after `reserved.`, [step 4](mesh-sessions.md#tool-groups)). In a person's, their `name`.
+  after `reserved.`, [step 4](mesh-sessions.md#tool-groups)), its network policy (`network`) and its repositories
+  (`repository.`, [step 6](mesh-repositories.md#the-settings)). In a person's, their `name`.
 
 ## Offers
 

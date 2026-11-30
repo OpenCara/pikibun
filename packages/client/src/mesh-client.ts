@@ -1,4 +1,6 @@
 import { hostOffer } from "../../shared/src/mesh-offers";
+import { workspaceNetwork, workspaceRepositories, type MeshRepository } from "../../shared/src/mesh-workspace";
+import type { NetworkPolicy } from "../../shared/src/network";
 import type { OfferAnswer, WorkspaceOffer } from "../../shared/src/workspace-log";
 import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
 import type { Json } from "../../shared/src/log-rules";
@@ -365,6 +367,34 @@ export class MeshClient {
 
   async answerOffer(workspace: string, offer: string, answer: OfferAnswer | null): Promise<Announced> {
     return this.#done(this.logs.answerOffer(await this.logs.current(workspace), offer, answer));
+  }
+
+  async repositories(workspace: string): Promise<MeshRepository[]> {
+    const state = await this.logs.store.workspace(await this.logs.current(workspace));
+    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    return workspaceRepositories(state.settings);
+  }
+
+  async addRepository(workspace: string, repository: Omit<MeshRepository, "id">): Promise<Announced & { repository: MeshRepository }> {
+    return this.#done(this.logs.addRepository(await this.logs.current(workspace), repository));
+  }
+
+  async changeRepository(workspace: string, id: string, change: { lfs?: boolean; ref?: string | null }): Promise<Announced & { repository: MeshRepository }> {
+    return this.#done(this.logs.changeRepository(await this.logs.current(workspace), id, change));
+  }
+
+  async removeRepository(workspace: string, id: string): Promise<Announced> {
+    return this.#done(this.logs.removeRepository(await this.logs.current(workspace), id));
+  }
+
+  async network(workspace: string): Promise<NetworkPolicy> {
+    const state = await this.logs.store.workspace(await this.logs.current(workspace));
+    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    return workspaceNetwork(state.settings);
+  }
+
+  async setNetwork(workspace: string, policy: unknown): Promise<Announced & { policy: NetworkPolicy }> {
+    return this.#done(this.logs.setNetwork(await this.logs.current(workspace), policy));
   }
 
   async shareHost(workspace: string, device: string, shared: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {

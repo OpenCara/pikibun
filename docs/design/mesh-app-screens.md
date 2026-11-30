@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 229 names. 218 are ones the app asked a Pikibun server: 19 are now read from or signed into the logs, 23 are asked of a host, 2 are kept on the device, 40 are gone, and 134 wait (29 for the rest of step 5, 83 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
+The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now read from or signed into the logs, 23 are asked of a host, 2 are kept on the device, 40 are gone, and 129 wait (29 for the rest of step 5, 78 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
 
-### Asked of the logs this device keeps (30)
+### Asked of the logs this device keeps (36)
 
 | The app asks | What it is |
 |---|---|
@@ -67,6 +67,9 @@ The table has 229 names. 218 are ones the app asked a Pikibun server: 19 are now
 | `PUT /api/workspaces/:workspace/members/:person/tool-group` | The tool group a member is in, a setting in the workspace's log |
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
+| `GET, POST /api/workspaces/:workspace/repositories`<br>`DELETE /api/workspaces/:workspace/repositories/:repository` | A workspace's repositories, each a setting in its log |
+| `PUT /api/workspaces/:workspace/repositories/:repository/lfs` | Git LFS for one of a workspace's repositories, in its setting |
+| `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
 ### Asked of a host (23)
 
@@ -135,7 +138,7 @@ The table has 229 names. 218 are ones the app asked a Pikibun server: 19 are now
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 
-### Waiting (134)
+### Waiting (129)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -143,13 +146,12 @@ The table has 229 names. 218 are ones the app asked a Pikibun server: 19 are now
 | `GET /api/source-accounts`<br>`PUT, DELETE /api/source-accounts/:provider`<br>`GET /api/source-accounts/:provider/oauth/start` | A person's document accounts | Step 6 |
 | `GET, POST /api/mcp-connections`<br>`POST /api/mcp-servers/oauth/app/finish`<br>`GET, POST, PUT, PATCH, DELETE /api/mcp-connections/*` | A person's remote MCP servers and their sign-ins | Step 6 |
 | `GET /api/trusted-hosts`<br>`PUT, DELETE /api/trusted-hosts/:host` | The hosts a person trusts with their accounts | Step 6 |
-| `GET, POST /api/workspaces/:workspace/repositories`<br>`DELETE /api/workspaces/:workspace/repositories/:repository`<br>`PUT /api/workspaces/:workspace/repositories/:repository/:setting` | A workspace's repositories | Step 6 |
+| `PUT /api/workspaces/:workspace/repositories/:repository/:setting` | Who pushes to a repository's default branch, and whose account reads it | Step 6 |
 | `GET, POST /api/workspaces/:workspace/sources`<br>`DELETE /api/workspaces/:workspace/sources/:source`<br>`PUT /api/workspaces/:workspace/sources/:source/read-as` | A workspace's sources | Step 6 |
 | `GET, POST /api/workspaces/:workspace/connections`<br>`DELETE /api/workspaces/:workspace/connections/:connection`<br>`GET /api/workspaces/:workspace/connections/:connection/repositories` | The accounts members bring to a workspace | Step 6 |
 | `GET, POST /api/workspaces/:workspace/push-identities`<br>`DELETE /api/workspaces/:workspace/push-identities/:identity`<br>`POST /api/workspaces/:workspace/push-identities/:identity/authorize` | A workspace's push identities | Step 6 |
 | `GET, POST /api/workspaces/:workspace/mcp-servers`<br>`GET, POST, PATCH, DELETE /api/workspaces/:workspace/mcp-servers/*` | A workspace's MCP servers | Step 6 |
 | `GET, PUT, DELETE /api/workspaces/:workspace/extensions` | A workspace's extensions | Step 6 |
-| `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy | Step 6 |
 | `GET, PUT /api/workspaces/:workspace/github-reach` | Which GitHub repositories a workspace's sessions reach | Step 6 |
 | `GET, PUT, DELETE /api/workspaces/:workspace/database`<br>`POST /api/workspaces/:workspace/database/import`<br>`PUT, DELETE /api/workspaces/:workspace/database/consent` | A workspace's database | Step 6 |
 | `PUT /api/workspaces/:workspace/database/automatic-backups` | A workspace's database | Step 7 |

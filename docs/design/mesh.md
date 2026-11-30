@@ -310,7 +310,9 @@ Step 6 is several things that share one way of being offered. Its parts, propose
 | 6e | Skills, extensions and plugins offered the same way, as text or as a package pinned to a digest, travelling beside the log |
 | 6f | The vault, the GitHub broker and push identities deleted from the Pikibun server, with what the hosts asked it for them |
 
-6a is built ([What members offer a workspace](mesh-offers.md)). The rest isn't.
+6a is built ([What members offer a workspace](mesh-offers.md)), and of 6b the settings, what a host gives a session
+of them, and the names the app asks by
+([A workspace's repositories and its network](mesh-repositories.md)). The rest isn't.
 
 ### Moving an existing workspace
 
@@ -389,8 +391,11 @@ host's half of 5e and part 6a are on the cut-over's branch and have notes of the
 - **Step 6, part 6a**: a member offers something to a workspace and an owner or admin accepts, disables or
   disallows it, as operations of the workspace's log; and a host is shared with a workspace by such an offer, which
   the host and the apps read from the log ([What members offer a workspace](mesh-offers.md)).
+- **Step 6, part 6b, a host's side**: a workspace's repositories and its network policy are settings of its log,
+  and a host gives a session what they say: the network it may reach, and its repositories, read without a
+  credential ([A workspace's repositories and its network](mesh-repositories.md)).
 
-The web build is a peer; the terminal and native builds aren't yet. A session of the mesh has the file tools alone
+The web build is a peer; the terminal and native builds aren't yet. A session of the mesh holds no credential
 until the rest of step 6, so the sessions people use for work are still the Pikibun server's, which does all it
 did, until its host gives them to the mesh.
 

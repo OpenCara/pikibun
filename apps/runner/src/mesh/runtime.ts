@@ -5,6 +5,7 @@ import type { LocalModelSummary } from "../../../../packages/shared/src/connecto
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import { meshLimits, type MeshModel } from "../../../../packages/shared/src/mesh.js";
+import type { EgressGrant, GitDirectGrant, GitDirectRequest } from "../../../../packages/shared/src/network.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import {
   canonicalToolName, retiredToolNames, toolNames, type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView,
@@ -46,6 +47,8 @@ export interface HostedSession {
 export interface SessionAuthority {
   authorize(request: AuthorizationRequest): Promise<AuthorizationResult>;
   workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
+  egress(log: string): Promise<EgressGrant>;
+  gitDirect(log: string, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant>;
 }
 
 export interface SessionStart {
@@ -79,6 +82,7 @@ export interface RunnerRuntimeOptions {
   log?: LogLine;
 }
 
+const NO_CREDENTIAL = "This host holds no credential for that: a session of the mesh reads public repositories, and reaches the network its workspace allows";
 const NOT_IN_THE_MESH = "A session of the mesh has no Pikibun server to ask for that, and nothing else gives it yet";
 
 const refuse = async (): Promise<never> => { throw new RunnerError(503, NOT_IN_THE_MESH); };
@@ -98,7 +102,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
   return {
     session: {
       id: start.id, workspaceId: start.workspace, ownerId: start.owner.person, ownerName: start.owner.name, agentVersionId: AGENT, title: start.title, policyVersion: 1,
-      status: "ready", createdAt, connectorId: start.host.device, connectorOwnerId: start.host.person,
+      status: "ready", createdAt, connectorId: start.host.device, connectorOwnerId: start.host.person, repositoryMode: "clone",
     },
     owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
     agent: {
@@ -143,10 +147,11 @@ export function adoptedBinding(server: RunnerBinding, to: Pick<SessionStart, "wo
   const binding = meshBinding({ id: server.session.id, title, model: { provider: server.model.provider, modelId: server.model.modelId }, ...to },
     new Date(Number.isFinite(made) ? made : 0).toISOString());
   const { repositories, repositoryMode, branch, hostEnvironment, hostDirectory } = server.session;
+  const { repositoryMode: _mesh, ...session } = binding.session;
   return {
     ...binding,
     session: {
-      ...binding.session, ...(repositories?.length ? { repositories } : {}), ...(repositoryMode ? { repositoryMode } : {}), ...(branch ? { branch } : {}),
+      ...session, ...(repositories?.length ? { repositories } : {}), ...(repositoryMode ? { repositoryMode } : {}), ...(branch ? { branch } : {}),
       ...(hostEnvironment ? { hostEnvironment } : {}), ...(hostDirectory ? { hostDirectory } : {}),
     },
     agent: {
@@ -178,8 +183,10 @@ export class RunnerRuntime implements SessionRuntime {
       authorize: request => authority.authorize(request),
       extensions: { installed: () => [], workspace: log => authority.workspace(log) },
       requiredExtensions: () => Promise.resolve([]),
-      egressGrant: () => Promise.resolve({ policy: { mode: "off", domains: [], packageRegistries: false }, repositories: [] }),
-      gitRelay: refuse, apiCredential: refuse, readBackup: refuse, pushCredential: refuse, pushComplete: refuse,
+      egressGrant: async session => authority.egress(await this.#workspaceOf(session)),
+      gitDirect: async (session, request) => authority.gitDirect(await this.#workspaceOf(session), request),
+      gitRelay: async () => { throw new RunnerError(403, NO_CREDENTIAL); },
+      apiCredential: () => Promise.resolve({ available: false, reason: NO_CREDENTIAL, cacheSeconds: 60 }), readBackup: refuse, pushCredential: refuse, pushComplete: refuse,
       githubComment: refuse, githubRead: refuse, githubMerge: refuse, githubIssue: refuse, schedules: refuse, crossSessions: refuse, brokered: refuse,
     };
     this.#service = new RunnerService(config, options.log);
@@ -188,6 +195,12 @@ export class RunnerRuntime implements SessionRuntime {
   #started(): Promise<void> {
     this.#ready ??= this.#service.initialize().then(() => this.#service.resume());
     return this.#ready;
+  }
+
+  async #workspaceOf(id: string): Promise<string> {
+    const session = await this.#read(id);
+    if (!session) throw new RunnerError(404, "Session not found");
+    return session.workspace;
   }
 
   async #read(id: string): Promise<HostedSession | undefined> {

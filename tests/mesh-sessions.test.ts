@@ -1,3 +1,4 @@
+import { meshRepositoryValue, NETWORK_SETTING, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
@@ -8,6 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
 import { AllowedLedger } from "../apps/runner/src/mesh/allowed.js";
 import { savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
+import { parseEgressGrant } from "../apps/runner/src/egress.js";
+import { parseGitDirectGrant } from "../apps/runner/src/git-direct.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { hostedSession, meshBinding, RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
@@ -551,6 +554,42 @@ test("a device is answered once the host knows it as its person's, and no longer
     "what the removed device was allowed is listed; what its person did isn't");
 });
 
+test("a host gives a session the network and the repositories its workspace's log sets, and reads a repository without a credential", bounded, async t => {
+  const a = await host(t, "Host");
+  const ws = await a.logs.foundWorkspace("Team");
+  const authority = a.sessions.authority();
+  assert.deepEqual(await authority.egress(ws), { policy: { mode: "open", domains: [], packageRegistries: true }, repositories: [] }, "a workspace that set nothing has the default policy and no repository");
+  await a.logs.setWorkspace(ws, NETWORK_SETTING, { mode: "allowlist", domains: ["example.org", "*.example.net"], packageRegistries: false });
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "OpenCara/pikibun", ref: "main" }));
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000bb"), meshRepositoryValue({ provider: "gitlab", host: "gitlab.example.org", fullName: "team/tools/cli", lfs: true }));
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000cc"), { provider: "github", host: "evil.example.org", fullName: "a/b" });
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000dd"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "opencara/Pikibun" }));
+  await a.logs.setWorkspace(ws, "repository.notanid", meshRepositoryValue({ provider: "github", host: "github.com", fullName: "a/b" }));
+  assert.deepEqual(await authority.egress(ws), {
+    policy: { mode: "allowlist", domains: ["example.org", "*.example.net"], packageRegistries: false },
+    repositories: [
+      { bindingId: "00000000000000aa", provider: "github", host: "github.com", fullName: "OpenCara/pikibun" },
+      { bindingId: "00000000000000bb", provider: "gitlab", host: "gitlab.example.org", fullName: "team/tools/cli", lfs: true },
+    ],
+  }, "a repository whose setting isn't one, or names one a second time, isn't the workspace's");
+  parseEgressGrant(await authority.egress(ws));
+
+  const read = await authority.gitDirect(ws, { bindingId: "00000000000000aa", access: "read" });
+  assert.ok(read.direct && read.authorization === null && read.kind === "public" && read.remote === "https://github.com/OpenCara/pikibun.git" && Date.parse(read.expiresAt) > Date.now());
+  parseGitDirectGrant(read);
+  assert.equal((await authority.gitDirect(ws, { bindingId: "00000000000000bb", access: "lfs" })).direct, true);
+  const push = await authority.gitDirect(ws, { bindingId: "00000000000000aa", access: "push", command: { old: "0".repeat(40), new: "1".repeat(40), ref: "refs/heads/pikibun/x" } });
+  assert.deepEqual([push.direct, !push.direct && push.reason], [false, "This host holds no credential that pushes to that repository"]);
+  assert.equal((await authority.gitDirect(ws, { bindingId: "00000000000000cc", access: "read" })).direct, false, "a repository that isn't the workspace's is read by nobody");
+  assert.equal((await authority.gitDirect(identity("n"), { bindingId: "00000000000000aa", access: "read" })).direct, false);
+
+  await a.logs.setWorkspace(ws, NETWORK_SETTING, { mode: "everything" });
+  assert.deepEqual((await authority.egress(ws)).policy, { mode: "off", domains: [], packageRegistries: false }, "a policy that can't be read reaches nothing");
+  await a.logs.setWorkspace(ws, NETWORK_SETTING, null);
+  assert.equal((await authority.egress(ws)).policy.mode, "open");
+  assert.deepEqual(await authority.egress(identity("n")), { policy: { mode: "off", domains: [], packageRegistries: false }, repositories: [] });
+});
+
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {
   const [a, b] = await Promise.all([host(t, "Host", { serves: true }), host(t, "Cy")]);
   const run = async (mesh: Host, ...args: string[]) => {
@@ -576,6 +615,23 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   assert.ok((await run(a, "accept", "Team", theirs!.name)).startsWith(`Accepted host ${b.device}.\n`));
   assert.match(await run(a, "disallow", "Team", theirs!.id), /^Disallowed host /);
   await assert.rejects(run(a, "accept", "Team", "nothing"), /no such offer/);
+
+  assert.equal(await run(a, "repositories", "Team"), "It has no repositories: its sessions start with an empty worktree and clone nothing.\n");
+  assert.ok((await run(a, "repository", "Team", "https://github.com/OpenCara/pikibun", "--ref", "main", "--lfs")).startsWith("Added https://github.com/OpenCara/pikibun.git."));
+  await assert.rejects(run(a, "repository", "Team", "https://git.example.org/team/app.git", "--provider", "svn"), /A provider is one of/);
+  await assert.rejects(run(a, "repository", "Team", "nothing at all"), /isn't a repository's address/);
+  assert.ok((await run(a, "repository", "Team", "https://git.example.org/team/app.git")).startsWith("Added https://git.example.org/team/app.git."));
+  const listing = await run(a, "repositories", "Team");
+  assert.match(listing, /^https:\/\/git\.example\.org\/team\/app\.git\n {2}git\n {2}[0-9a-f]{16}\nhttps:\/\/github\.com\/OpenCara\/pikibun\.git\n {2}github, at main, with Git LFS\n {2}[0-9a-f]{16}\n/, listing);
+  await assert.rejects(run(b, "repository", "Team", "https://github.com/a/b"), /may not make that change/, "a member adds no repository");
+  assert.ok((await run(a, "repository", "Team", "opencara/pikibun", "--remove")).startsWith("Removed https://github.com/OpenCara/pikibun.git."));
+  await assert.rejects(run(a, "repository", "Team", "opencara/pikibun", "--remove"), /no such repository/);
+  assert.match(await run(a, "network", "Team"), /its sandboxed sessions reach any public host\.\n$/);
+  assert.match(await run(a, "network", "Team", "allowlist", "Docs.Example.org", "--no-registries"), /now reach docs\.example\.org\. Running sessions/);
+  assert.match(await run(a, "network", "Team"), /reach docs\.example\.org\.\n$/);
+  assert.match(await run(a, "network", "Team", "off"), /now reach nothing\./);
+  await assert.rejects(run(a, "network", "Team", "everything"), /open, off, or allowlist/);
+  await assert.rejects(run(b, "network", "Team", "open"), /may not make that change/);
   const id = sessionId();
   await b.sessions.startAt(a.address(), { workspace: ws, session: id, title: "From the command line", model: faux });
   const listed = await run(b, "sessions", ws.slice(0, 8), "--host", a.device);
