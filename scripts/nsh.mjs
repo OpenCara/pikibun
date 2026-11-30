@@ -5,8 +5,6 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { arch, platform } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
-import { buildMeshWasm, pkgDirectory } from "../packages/mesh-wasm/build.mjs";
 import { fixWebSite } from "./nsh-web-fixes.mjs";
 
 export const NSH_VERSION = "v0.7.2";
@@ -288,6 +286,7 @@ export async function buildWeb(out = path.join(repository, "dist", "client")) {
 export const MESH_WASM_FILES = Object.freeze(["mesh_wasm.js", "mesh_wasm_bg.wasm"]);
 
 export async function meshPage(site) {
+  const [{ build }, { buildMeshWasm, pkgDirectory }] = await Promise.all([import("esbuild"), import("../packages/mesh-wasm/build.mjs")]);
   await build({
     absWorkingDir: repository, entryPoints: [path.join("scripts", "mesh-page.ts")], outfile: path.join(site, "mesh-page.js"),
     bundle: true, platform: "browser", format: "esm", target: "es2022", minify: true, legalComments: "none", logLevel: "warning",

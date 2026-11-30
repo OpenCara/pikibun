@@ -293,7 +293,8 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
 - **Building it needs Rust**, for `packages/mesh-wasm` ([building it](mesh-browser.md#building-it)), unless its
   `pkg/` is already built. `pnpm build` therefore no longer runs on a computer with Node.js alone. The entry that
   joins the page's part to iroh's WebAssembly is `scripts/mesh-page.ts`: `packages/client` imports nothing but
-  `packages/shared`, and stays so.
+  `packages/shared`, and stays so. `scripts/nsh.mjs` loads esbuild and the WebAssembly's build only when it
+  builds the web site, so that its other commands still run with Node.js alone, as the release's packaging does.
 
 ### The terminal and native builds
 
