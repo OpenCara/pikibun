@@ -50,7 +50,7 @@ jobs:
           if [ ! -s "$RUNNER_TEMP/changed" ] || grep -qvE '(\.md$|^docs/images/|^LICENSE$)' "$RUNNER_TEMP/changed"; then code=true; fi
           # What the image is built from, as the Dockerfile copies it, and this workflow.
           image=false
-          if grep -qE '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|packages/cli/package\.json|apps/server/|apps/nsh/|packages/shared/|packages/client/|scripts/nsh\.mjs|scripts/nsh-web-fixes\.mjs|scripts/build-server\.mjs|\.github/workflows/ci\.yml)' "$RUNNER_TEMP/changed"; then image=true; fi
+          if grep -qE '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|packages/cli/package\.json|apps/server/|apps/nsh/|packages/shared/|packages/client/|packages/mesh-wasm/|scripts/nsh\.mjs|scripts/nsh-web-fixes\.mjs|scripts/mesh-page\.ts|scripts/build-server\.mjs|\.github/workflows/ci\.yml)' "$RUNNER_TEMP/changed"; then image=true; fi
           { echo "code=$code"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
           echo "Code: $code. Container image: $image."
 
@@ -199,7 +199,8 @@ jobs:
           path: timings.json
           retention-days: 14
 
-  # The client on Native Shell and in a browser, the web build and the published CLI.
+  # The client on Native Shell's own engine and in a terminal. The web build, which needs iroh compiled to WebAssembly,
+  # is the mesh-wasm job's.
   client:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -217,7 +218,8 @@ jobs:
         with:
           path: .cache/nsh
           key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-      # The client's tests, headless on Native Shell's own engine against a stubbed server.
+      # The client's tests, headless on Native Shell's own engine, with a stand-in for the mesh that answers what a
+      # test lists (apps/nsh/tests/harness/mesh.ts).
       - run: pnpm test:client
       # The client in a terminal: Native Shell's terminal backend on an in-memory terminal, as @pikibun/tui runs it.
       - run: pnpm test:client-tui
@@ -243,14 +245,6 @@ jobs:
           sleep 20 | timeout 10 script -qefc "node packages/tui/dist/tui/bin/pikibun-tui.js --log-file $RUNNER_TEMP/tui.log --data-dir $RUNNER_TEMP/tui-data" /dev/null > "$RUNNER_TEMP/tui.out" || status=$?
           cat "$RUNNER_TEMP/tui.log" || true
           [ "$status" = 124 ] || { echo "::error::pikibun-tui ended ($status) within 10 seconds: the packaged app didn't keep running in a terminal."; exit 1; }
-      # The web build in the runner's Chrome against a test-mode server: the web runtime differs from that engine (it
-      # lacks `lifecycle`, and the page's Content-Security-Policy applies), and only a browser shows it.
-      - run: pnpm test:client-web
-      # The NSH web client into dist/client.
-      - run: pnpm build
-      # The published CLI, with the web app and migrations `pikibun serve` ships, and its server chunk loading.
-      - run: pnpm --filter pikibun run build
-      - run: node packages/cli/dist/pikibun.js serve --help
 
   # The sandboxes' shared rules on macOS and Windows: every file tool case through each workspace the platform has (on
   # macOS, Seatbelt itself, with sandbox-exec), and the native sandboxes' own tests. And a host's mesh endpoint, with
@@ -277,8 +271,9 @@ jobs:
   # A browser as a peer of the mesh (docs/design/mesh-browser.md): iroh compiled to WebAssembly with the toolchain
   # packages/mesh-wasm pins, then its proof in the runner's Chrome: the mesh's client (packages/client) in a page,
   # against a host that runs iroh's Node.js binding, through iroh's relay started on the runner (no test here depends
-  # on the internet's relays). A pull request runs it only when it changes what the proof stands on; everything else
-  # does.
+  # on the internet's relays). Then the web build, which is that client with the app on it: in the runner's Chrome
+  # against a host behind the same relay, under the page's Content-Security-Policy; and the published CLI, which
+  # ships the web build.
   mesh-wasm:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -290,32 +285,14 @@ jobs:
       IROH_RELAY_VERSION: 1.5.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 2
-      - name: Whether the changes touch what the proof stands on
-        id: paths
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          run=true
-          if [ "$EVENT" = pull_request ]; then
-            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-            if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qE '^(packages/mesh-wasm/|packages/shared/src/|packages/client/src/mesh-client\.ts$|apps/runner/src/mesh/|tests/(user-log|workspace-log)\.test\.ts$|tests/helpers/(logs|mesh-transport-contract|mesh-storage-contract)\.ts$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed"; then run=false; fi
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "The browser's proof runs: $run."
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-        if: steps.paths.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        if: steps.paths.outputs.run == 'true'
         with:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-        if: steps.paths.outputs.run == 'true'
       # What cargo downloaded and built: the crates, the two tools below, and the crate's own target directory.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: steps.paths.outputs.run == 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -329,7 +306,6 @@ jobs:
       # rust-toolchain.toml names the Rust release and the wasm32 target, which rustup (the runner has it) installs;
       # cargo then uses that release in this directory, for the two tools as well.
       - name: The pinned Rust toolchain, wasm-bindgen and iroh's relay
-        if: steps.paths.outputs.run == 'true'
         working-directory: packages/mesh-wasm
         run: |
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update
@@ -337,13 +313,23 @@ jobs:
           cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
           cargo install iroh-relay --version "$IROH_RELAY_VERSION" --features server --locked
       - name: iroh for a browser
-        if: steps.paths.outputs.run == 'true'
         run: node packages/mesh-wasm/build.mjs
       - name: A page in Chrome is a peer of a host that runs iroh's Node.js binding
-        if: steps.paths.outputs.run == 'true'
         run: node --import tsx packages/mesh-wasm/proof/run.ts --relay local --json "$RUNNER_TEMP/mesh-browser-proof.json"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache/nsh
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+      # The web build in the runner's Chrome: the web runtime differs from Native Shell's engine (it lacks
+      # `lifecycle`, and the page's Content-Security-Policy applies), and only a browser shows it.
+      - run: pnpm test:client-web
+      # The NSH web client into dist/client.
+      - run: pnpm build
+      # The published CLI, with the web app and migrations `pikibun serve` ships, and its server chunk loading.
+      - run: pnpm --filter pikibun run build
+      - run: node packages/cli/dist/pikibun.js serve --help
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: ${{ !cancelled() && steps.paths.outputs.run == 'true' }}
+        if: ${{ !cancelled() }}
         with:
           name: mesh-browser-proof
           path: ${{ runner.temp }}/mesh-browser-proof.json

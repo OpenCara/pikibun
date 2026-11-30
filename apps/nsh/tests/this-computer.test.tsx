@@ -977,20 +977,22 @@ describe("Local hosts on Windows", () => {
 });
 
 describe("Settings", () => {
-  test("puts the Pikibun server's settings and this device's in two sets, with Local hosts in the desktop builds only", async () => {
-    const mac = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+  test("puts the person's settings and this device's in two sets, with Local hosts in the desktop builds only", async () => {
+    const mac = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await mac.waitFor("id:session-row-s1");
     await mac.press("id:open-settings");
     await mac.waitFor("id:settings-section-desktop");
     expect(mac.shows("id:settings-group-title-server")).toBe(true);
-    expect(mac.shows("text:pikibun.test")).toBe(true);
+    expect(mac.shows("text:Ada Lovelace")).toBe(true);
+    expect(mac.shows("text:pikibun.test")).toBe(false);
     expect(mac.shows("text:This Mac")).toBe(true);
     expect(mac.shows("text:Local hosts")).toBe(true);
-    for (const id of ["profile", "notifications", "hosts", "workspaces", "self-host", "appearance"]) expect(mac.shows(`id:settings-section-${id}`)).toBe(true);
+    for (const id of ["profile", "notifications", "hosts", "workspaces", "appearance"]) expect(mac.shows(`id:settings-section-${id}`)).toBe(true);
     expect(mac.shows("id:settings-group-device")).toBe(true);
     await mac.press("id:settings-section-desktop");
-    await mac.waitFor("id:settings-this-computer");
-    const phone = await open("../App.tsx", { network: server(), storage: signedIn, platform: "ios" });
+    await mac.waitFor("id:settings-desktop");
+    await mac.waitFor("id:local-hosts-wait");
+    const phone = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios" });
     await phone.waitFor("id:session-row-s1");
     await phone.press("id:open-settings");
     await phone.waitFor("id:settings-section-profile");

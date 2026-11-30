@@ -1,9 +1,9 @@
-import { host as embedder, mount, signal, Text, View } from "nsh";
+import { host as embedder, signal, Text, View } from "nsh";
 import { Root } from "../../src/Root";
 import { configurePush, type PushModule, type PushPress } from "../../src/lib/push";
 import { Button } from "../../src/ui";
 
-const params = embedder.params as { token?: unknown; refuses?: unknown; press?: unknown };
+const params = (embedder.params ?? {}) as { harness?: unknown; token?: unknown; refuses?: unknown; press?: unknown };
 const said = signal<string[]>([]);
 const say = (line: string) => said.update(list => [...list, line]);
 const tokens = new Set<(token: { token: string }) => void>();
@@ -31,7 +31,7 @@ const push: PushModule = {
     return () => { presses.delete(heard); };
   },
 };
-configurePush(push);
+if (params.harness === "push") configurePush(push);
 
 function changeToken() {
   token = "ffee00";
@@ -42,7 +42,7 @@ function press() {
   for (const heard of presses) heard({ id: "p1", threadId: "s1", payload: params.press });
 }
 
-mount(() => (
+export const PushHarness = () => (
   <View style={{ flex: 1 }}>
     <View style={{ flex: 1 }}><Root /></View>
     <View testID="fake-push" style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
@@ -51,4 +51,4 @@ mount(() => (
       <Each of={said()} key="index">{line => <Text>{`push ${line()}`}</Text>}</Each>
     </View>
   </View>
-));
+);

@@ -354,22 +354,22 @@ the cut-over's branch and have notes of their own:
   asked of a host, gone with the Pikibun server, or waiting for a later step), a door over `MeshClient` that
   answers them, and the app on that door: a first screen in place of signing in, devices, workspaces and people
   from the logs, sessions from their hosts, and a web build that is a peer through iroh in WebAssembly
-  ([The app on the mesh](mesh-app-screens.md)). Its note says what of that was checked, and what wasn't: the
-  app's own tests aren't converted.
+  ([The app on the mesh](mesh-app-screens.md)). Its note says what of that was checked, and what wasn't. The app's
+  own tests open it on a stand-in for its mesh, and the web build is driven in a browser against a host in CI.
 - **Step 5, the host's half of part 5e**: a host with no pairing starts, and serves the mesh with no Pikibun server;
   a workspace's log records who each member of the Pikibun server it was imported from became; and a host gives the
   sessions that server made to those people, as sessions of the mesh
   ([A host with no Pikibun server, and the sessions a Pikibun server made](mesh-host-alone.md)). A paired host
   still serves its Pikibun server as well: deleting that is the other half, which waits for the apps.
-- **Step 5, part 5d, the browser as a proper peer** (its first half, **not settled**): the mesh's own client in a
+- **Step 5, part 5d, the browser as a proper peer** (**not settled**): the mesh's own client in a
   page, over iroh in WebAssembly held to the contract the Node.js binding is, with its logs in IndexedDB; the
   host's half of a browser's key, proven for each connection; a browser's key counting as an admin's at most in a
   workspace's log, and removed by a host once its time is up; and only hosts signing where they are reached, with
   a host telling the devices connected to it of changes
   ([A browser as a peer of the mesh](mesh-browser.md), [who signs where they are reached](mesh-apps.md#where-it-is-reached)).
-  Each of those is a proposal for the owner to confirm, and the last, with requests going both ways on a
-  connection, breaks part 5c's proof and one test of the app's door
-  ([what it breaks](mesh-browser.md#what-it-breaks)).
+  Each of those is a proposal for the owner to confirm. The last, with requests going both ways on a connection,
+  broke part 5c's proof, one test of the app's door and the app's page, which were mended to it
+  ([what it changed for the other parts](mesh-browser.md#what-it-changed-for-the-other-parts)).
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did, until
 its host gives it to the mesh.

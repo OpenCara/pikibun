@@ -8,7 +8,7 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
 };
 
 async function openPanel(routes: Parameters<typeof server>[0] = {}) {
-  const app = await open("../App.tsx", { network: server(routes), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+  const app = await open("../TestApp.tsx", { network: server(routes), storage: signedIn, platform: "macos", width: 1280, height: 820 });
   await app.press("id:session-row-s1");
   await app.waitFor("id:session-details");
   await app.press("id:session-details");
@@ -205,7 +205,7 @@ describe("a session's panel", () => {
       { id: "0:2", kind: "message", role: "toolResult", text: "Published artifact chart version 1 (svg).\nTitle: Sales chart\nPeople see it in the transcript and in the session panel's Artifacts tab.",
         toolResult: { tool: "publish_artifact", callId: "c1" }, conversationId: "0" },
     ];
-    const app = await open("../App.tsx", { network: server({
+    const app = await open("../TestApp.tsx", { network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries, approvals: [], busy: false, queue: [] }, revision: "r1" } },
       [`GET ${ORIGIN}/api/sessions/s1/artifacts?name=chart&version=1`]: { body: { artifact: { name: "chart", version: 1, kind: "svg", title: "Sales chart", size: 6,
         createdAt: "2026-11-06T09:00:00.000Z", content: "<svg/>" } } },
@@ -226,7 +226,7 @@ describe("a session's panel", () => {
         images: [{ mimeType: "image/png" }], toolResult: { tool, callId: id }, conversationId: "0" },
     ];
     const thumbnail = (entry: string) => ({ [`GET ${ORIGIN}/api/sessions/s1/images?entry=${encodeURIComponent(entry)}&index=0&size=thumbnail`]: { body: { image: { mimeType: "image/png", data: pixel } } } });
-    const shown = await open("../App.tsx", { network: server({
+    const shown = await open("../TestApp.tsx", { network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: call("show_image", "c1"), approvals: [], busy: false, queue: [] }, revision: "r1" } },
       ...thumbnail("0:c1b"),
     }), storage: signedIn, platform: "macos", width: 1280, height: 820 });
@@ -234,7 +234,7 @@ describe("a session's panel", () => {
     await shown.waitFor("label:Image 1 (image/png): show it whole");
     expect(shown.requests().some(item => item.url === `${ORIGIN}/api/sessions/s1/images?entry=0%3Ac1b&index=0&size=thumbnail`)).toBe(true);
     shown.dispose();
-    const read = await open("../App.tsx", { network: server({
+    const read = await open("../TestApp.tsx", { network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: call("read", "c2"), approvals: [], busy: false, queue: [] }, revision: "r1" } },
       ...thumbnail("0:c2b"),
     }), storage: signedIn, platform: "macos", width: 1280, height: 820 });
@@ -250,35 +250,9 @@ describe("a session's panel", () => {
     await read.waitFor("label:Image 1 (image/png): show it whole");
   });
 
-  test("a reply's Markdown images of worktree files show in the chat: a video in its player, audio in one the app plays, through signed links", async () => {
-    const reply = { id: "0:m1", kind: "message", role: "assistant", conversationId: "0",
-      text: "Here is the demo:\n\n![Demo run](out/demo.mp4)\n\n![Theme](out/theme.mp3)\n\n![Elsewhere](../outside.mp4)" };
-    const link = (path: string, kind: string, mimeType: string) => ({ body: { media: { url: `/api/media/token-${kind}`, path, kind, mimeType, expiresAt: Date.now() + 3600000 } } });
-    const app = await open("../App.tsx", { network: server({
-      [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
-      [`POST ${ORIGIN}/api/sessions/s1/media`]: (request: { body?: string | null }) =>
-        JSON.parse(request.body ?? "{}").path === "out/demo.mp4" ? link("out/demo.mp4", "video", "video/mp4") : link("out/theme.mp3", "audio", "audio/mpeg"),
-    }), storage: signedIn, platform: "macos", width: 1280, height: 820 });
-    await app.press("id:session-row-s1");
-    await app.waitFor("id:media-video");
-    await app.waitFor("id:media-audio");
-    const asked = app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/media`).map(item => JSON.parse(item.body ?? "{}").path).sort();
-    expect(asked).toEqual(["out/demo.mp4", "out/theme.mp3"]);
-    expect(app.shows("text:Demo run")).toBe(true);
-    expect(app.shows("text:[image: Elsewhere]")).toBe(true);
-    await app.press("label:Play Theme");
-    await app.waitFor("label:Pause Theme");
-    const audio = app.audio();
-    expect(audio.some(call => call.command === "open" && call.src === `${ORIGIN}/api/media/token-audio`)).toBe(true);
-    expect(audio.some(call => call.command === "resume")).toBe(true);
-    await app.press("label:Pause Theme");
-    await app.waitFor("label:Play Theme");
-    expect(app.audio().some(call => call.command === "pause")).toBe(true);
-  });
-
   test("a reply's 3D model of the worktree shows in a web view of its own, through a signed link, and larger on a press", async () => {
     const reply = { id: "0:m3", kind: "message", role: "assistant", conversationId: "0", text: "Here is the robot:\n\n![Robot](out/robot.glb)" };
-    const app = await open("../App.tsx", { network: server({
+    const app = await open("../TestApp.tsx", { network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
       [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "/api/media/token-model", path: "out/robot.glb", kind: "model", mimeType: "model/gltf-binary", expiresAt: Date.now() + 3600000 } } },
     }), storage: signedIn, platform: "macos", width: 1280, height: 820 });
@@ -294,7 +268,7 @@ describe("a session's panel", () => {
 
   test("a viewer sees a reply's worktree media as its path, without asking for a link", async () => {
     const reply = { id: "0:m2", kind: "message", role: "assistant", conversationId: "0", text: "![Demo run](out/demo.mp4)" };
-    const app = await open("../App.tsx", { network: server({
+    const app = await open("../TestApp.tsx", { network: server({
       [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [{ ...sessionRecord, permissions: ["read"] }] } },
       [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: { ...sessionRecord, permissions: ["read"], viewable: true } } },
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
@@ -435,7 +409,7 @@ describe("a session's panel", () => {
 describe("sudo's password box", () => {
   const prompt = { id: "prompt1", prompt: "[sudo] password for ada:", command: "python3 -c 'sudo -A apt-get install -y make'",
     requestedAt: "2026-11-06T09:10:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z" };
-  const open_ = (routes: Parameters<typeof server>[0]) => open("../App.tsx", { network: server({
+  const open_ = (routes: Parameters<typeof server>[0]) => open("../TestApp.tsx", { network: server({
     [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, sudo: prompt }, revision: "r1" } },
     [`POST ${ORIGIN}/api/sessions/s1/sudo`]: { body: { answered: true } },
     ...routes,
@@ -459,7 +433,7 @@ describe("sudo's password box", () => {
 
   test("where the host gave a key, the password is sealed to it, so the server never reads it", async () => {
     const host = await sudoSealKeys();
-    const app = await open("../App.tsx", { network: server({
+    const app = await open("../TestApp.tsx", { network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, sudo: { ...prompt, key: host.publicKey } }, revision: "r1" } },
       [`POST ${ORIGIN}/api/sessions/s1/sudo`]: { body: { answered: true } },
       [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, personal: true }] } },
@@ -495,7 +469,7 @@ describe("sudo's password box", () => {
 
 describe("a session's header menu", () => {
   test("renames the session", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:session-actions");
     await app.press("id:session-actions");

@@ -214,7 +214,10 @@ goes on allowing what the removal ends. That can't be prevented. It is recorded:
 - **The review.** Once its logs have changed, the host decides every entry of the ledger again, against the logs
   as they are now: after a sync, after a peer said a log changed, and before it next answers anything. An entry they refuse leaves the
   ledger, and goes on the list if it was allowed after the change that refuses it was made. Only the logs are asked
-  again: a session role is taken as it was, so taking one away lists nothing.
+  again: a session role is taken as it was, so taking one away lists nothing. A review that the logs changed under
+  is done again before it counts as done: one that had decided an entry before a removal arrived and the next
+  after it used to count for the logs as they ended, and left the first entry off the list, which a test showed
+  once in CI.
 - **The list.** `pikibun mesh allowed` shows it: who, from which device, in which session, what, how often and
   until when, with why the logs refuse it now (no longer a member, the role no longer allows it, the device was
   removed, or the session's owner left), the operation that says so, who signed that, and when it says it was made

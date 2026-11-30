@@ -43,7 +43,7 @@ function routes(extra: Parameters<typeof server>[0] = {}) {
 }
 
 async function openReview(extra: Parameters<typeof server>[0] = {}, size: { width: number; height: number } = { width: 1280, height: 820 }) {
-  const app = await open("../App.tsx", { network: routes(extra), storage: signedIn, platform: "macos", ...size });
+  const app = await open("../TestApp.tsx", { network: routes(extra), storage: signedIn, platform: "macos", ...size });
   await app.press("id:session-row-s1");
   await app.waitFor("id:session-details");
   await app.press("id:session-details");

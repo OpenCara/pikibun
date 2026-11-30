@@ -275,7 +275,9 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
 
 - **`MeshClient` runs in the page's own JavaScript**, not in Native Shell's engine: `mesh-page.js`
   (`packages/client/src/mesh-page.ts`, bundled by `scripts/nsh.mjs`), with iroh in WebAssembly beside it
-  (`mesh_wasm.js` and `mesh_wasm_bg.wasm`, from `packages/mesh-wasm`). The page has the browser's WebCrypto and
+  (`mesh_wasm.js` and `mesh_wasm_bg.wasm`, from `packages/mesh-wasm`). The peer it opens is
+  [the browser's](mesh-browser.md#the-browsers-half) as it is (`openBrowserPeer`), so the page's device key is one
+  it can use and can't export, and it proves each connection to a host with it. The page has the browser's WebCrypto and
   IndexedDB, which is where [part 5b](mesh-browser.md) proved all of this; Native Shell's engine exports no
   private key ([what it supplies](mesh-apps.md#the-device-keys-signing)), and has no IndexedDB.
 - **The bridge is the page's host** (`apps/nsh/web/host.js`, Native Shell's `web.host`): the app calls
@@ -285,8 +287,10 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
 - **It is a `browser` device**: enrolled by a code for the seven days the enrolling device writes, founding no
   person and enrolling no other device ([an app's side](mesh-apps.md#whose-device-it-is)). So the first screen in
   a browser offers enrolling alone.
-- **Its logs and its own few things are in IndexedDB** (`pikibun-mesh-app`): an operation a record, a counter for
-  each log that changes with every write as its stamp, and the keep's four operations each in one transaction.
+- **Its key, its logs and its own few things are in IndexedDB** (`pikibun-mesh`), as
+  [a browser keeps them](mesh-browser.md#what-a-browser-keeps). The app's part had a storage of its own with a key
+  the page could read; a host refuses such a browser since the browser became a proper peer, and that storage is
+  deleted.
 - **Its relays are the page's to name.** A file `mesh.json` beside the page, `{ "relays": ["https://…"] }`, names
   them; without it the page uses iroh's public relays. **Proposed**: whoever serves the page chooses its relays,
   as they choose the page.
@@ -376,30 +380,44 @@ written for.
   next time the session is opened, follows nothing while the app is in the background and catches up when it is in
   front again, tries a host that is away again and says why, and shows nothing more of a session once its host
   ends the watch of someone it removed.
-- **The web build, by hand**, in headless Chromium 157 against `tests/helpers/mesh-web-stand.ts`: a host as
+- **The app's own tests** (`apps/nsh/tests`: `pnpm test:client`, 391 tests headless on Native Shell's engine, and
+  `pnpm test:client-tui`, 4 in a terminal), in CI's `client` job. They open the app through `TestApp.tsx` on a
+  stand-in for its mesh (`tests/harness/mesh.ts`): a device that is somebody's, whose door answers each name with
+  what the test lists, and whose watch of a session is the view that list gives, read again after each thing the
+  app does to the session. So they check the screens against the door's names and shapes, and not the door, which
+  is `tests/mesh-app.test.ts`'s. The first screen is among them: a device that is nobody's asks for a code and is
+  enrolled by one; other text and an invitation to a workspace are refused as codes; a link with a code asks first;
+  a person is founded only when asked twice, and the recovery code shows until the device forgets it; a browser is
+  told its seven days and founds nobody; a removed device says so; and a mesh that can't be reached says why and
+  tries again. An invitation's link joins a workspace by its code. The tests of screens that are gone went with
+  them: signing in and out, a new GitHub account, the password, signing an app in, connecting GitHub, the server
+  switch, a deleted workspace's page, a shared session's link, and the three of push that asked a Pikibun server.
+- **The web build, in CI** (`scripts/web-smoke.ts`, `pnpm test:client-web`, in the `mesh-wasm` job, where iroh for a
+  browser is compiled), in the runner's Chrome against `tests/helpers/mesh-web-stand.ts`: a host as
   `pikibun connect` starts it, behind iroh's relay on the same computer, and the built site served as plain files
-  with a `mesh.json`. The page was enrolled by a link (`#/enrol/…`) as a `browser` device, which the host's
-  person's log then listed; showed the workspace from the logs, its host and that host's model; started a session
-  and sent it a message, whose answer arrived by the watch; listed the workspace's members; and showed an
-  invitation with its code, link and QR code; and under Settings › Profile listed its person's two devices, the
-  host as one it can't remove and itself as a browser enrolled for seven days. The last run was served with a
-  Content-Security-Policy that names the relay (`script-src 'self' 'wasm-unsafe-eval'`, `connect-src` with the
-  relay's `http://` and `ws://` addresses, `img-src 'self' blob: data:`), and the browser reported no violation.
-  A page whose stored logs named a host and a relay that were gone said that no host takes sessions, and went on.
+  with a `mesh.json` and a Content-Security-Policy that names the relay (`script-src 'self' 'wasm-unsafe-eval'`,
+  `connect-src` with the relay's `http://` and `ws://` addresses, `img-src 'self' blob: data:`). The page asks whose
+  device it is; a link (`#/enrol/…`) enrols it as a `browser` device, which the host's person's log then lists,
+  and the person's workspace shows; settings follow the address and Back leaves them; Settings › Profile lists the
+  host among the person's devices; the page opened again is the same device; a session started from the page runs
+  on the host and its model's answer arrives by the watch; files picked and dropped are attached; the service
+  worker is served; and the browser reports no error and no violation of the policy. Run on a developer's computer
+  in headless Chromium 158 as well.
+- **By hand, once**, before that script: the page listed the workspace's members, showed an invitation with its
+  code, link and QR code, and a page whose stored logs named a host and a relay that were gone said that no host
+  takes sessions, and went on.
 - `nsh check` and the repository's `tsc` pass.
 
 ### Not checked, not built
 
-- **The app's own tests fail.** `apps/nsh/tests` (`pnpm test:client`, `pnpm test:client-tui`) open the app
-  against a stubbed Pikibun server and sign in to it. They are not converted: they need the app opened on a
-  stand-in `AppMesh`, and the ones for screens that are gone deleted. `scripts/web-smoke.ts`
-  (`pnpm test:client-web`), `scripts/nsh-live.ts` and `scripts/dev-native.ts` drive a Pikibun server too. So CI's
-  `client` job fails on this work, and it isn't merged into the cut-over's branch.
-- **The web build in CI.** The check above was run by hand; nothing in CI builds the site with its WebAssembly or
-  drives it. The container image's build runs `pnpm build`, which now needs Rust.
-- **The browser's key that can't be exported** ([decision 10](mesh.md#decisions)). The page keeps its key in
-  IndexedDB as `MeshClient` writes it, where the page's script reads it. The key of
-  [part 5b](mesh-browser.md#the-key-that-cant-be-exported), and a host's half of it, aren't in `MeshClient` yet.
+- **The door under the app's screens.** The app's tests stand in for the mesh above the door, so no test runs a
+  screen against a real host but the web build's, which goes through enrolling, the home, Settings › Profile and one
+  session.
+- **`scripts/nsh-live.ts` and `scripts/dev-native.ts`** (`pnpm test:client-live`, `pnpm dev:native`) still start a
+  Pikibun server for the app, and so don't work.
+- **Tests that went with no replacement**: desktop notifications fed by a Pikibun server's events, the panel's
+  video from a session's media, an MCP server's sign-in opened from the app, and two of a host that is off. What
+  they covered waits with the names the door says wait.
 - **The page's policy against iroh's public relays**, whose names end in a dot
   ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use)): the policy was tried with a relay on
   the same computer only.

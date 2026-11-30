@@ -4,8 +4,9 @@ Status: part 5b of [step 5](mesh.md#step-5-in-parts) is built, on the branch of 
 iroh for a browser, the browser's half of its keys, and a proof of both in a real browser (`packages/mesh-wasm`).
 The first half of part 5d is built on it and **not settled**: the mesh's own client in a page, with its logs in
 IndexedDB; the host's half of a browser's key; and what else limits that key. Several of its choices are the owner's
-to make and are marked **proposed** where they are described, and two things it changes break what other parts of
-the branch were built on ([What it breaks](#what-it-breaks)). [What was checked](#what-was-checked) says how each
+to make and are marked **proposed** where they are described, and two things it changes are ones other parts of
+the branch were built on, which were mended to them
+([What it changed for the other parts](#what-it-changed-for-the-other-parts)). [What was checked](#what-was-checked) says how each
 claim here was tested, and [Not checked, not built](#not-checked-not-built) what wasn't, which includes one failure
 whose cause isn't known.
 
@@ -38,7 +39,7 @@ Each of these is built, and is the owner's to confirm or change. None was confir
     changed ([Where it is reached](mesh-apps.md#where-it-is-reached)).
 11. The rules stay at version 1, though they changed ([The logs and their rules](mesh-log.md)).
 
-Numbers 7 and 8 are the two that [break other parts](#what-it-breaks).
+Numbers 7 and 8 are the two that [other parts had to be mended to](#what-it-changed-for-the-other-parts).
 
 ## What works
 
@@ -446,37 +447,33 @@ keeps things through ([what a platform supplies of storage](mesh-apps.md#what-a-
 - **Nothing here limits how much a browser keeps**, beyond what [a log may hold](mesh-log.md#what-it-doesnt-protect-against),
   and a browser may drop all of it ([What it doesn't protect against](#what-it-doesnt-protect-against)).
 
-## What it breaks
+## What it changed for the other parts
 
-The first half of part 5d changes two things that every peer shares, and other parts of the branch were built on
-what they replace. Neither is settled.
+This part changes two things that every peer shares, and other parts of the branch were built on what they
+replace. Both are still proposals; what stood on the old ones was mended to the new.
 
 - **An app signs no address, and a person's log lists one for hosts only**
   ([who signs where they are reached](mesh-apps.md#where-it-is-reached), proposed).
-  - Native Shell's proof (part 5c) fails where the mesh's own client is to have signed where its device is reached
-    (`apps/nsh-mesh/src/shared-proof.ts`), and its driver expects the host's log to list an address for each app
-    (`scripts/mesh-native.ts`). Seen in that part's CI, on macOS and on Linux, and by running its proofs unchanged
-    over iroh's Node.js binding.
-  - The app's door over the client (the other half of part 5d) fails one of its four tests, where it waits for an
-    enrolled app to sign where it is reached (`tests/mesh-app.test.ts`): in CI on Linux and on Windows, and on a
-    developer's computer. With that one wait taken out, in a copy run once, the test passes. Its `reached` field, which a device's row gets from its address
-    (`packages/client/src/mesh-api.ts`), is then always false for an app and a browser: read, not run. What that
-    field should mean is that part's to say.
-  - That door asks for an enrolment code without saying what it enrols, which now means a host or an app: it can't
-    show a code for a browser ([a code says what it enrols](#what-a-host-accepts)). Read, not run.
+  - Native Shell's proof (part 5c) had the mesh's own client sign where its device is reached, and its driver
+    expected the host's log to list an address for each app. It now signs a setting of its person, and checks that
+    the log lists no address for an app (`apps/nsh-mesh/src/proof.ts`, `shared-proof.ts`, `scripts/mesh-native.ts`).
+  - The app's door waited, in one test, for an enrolled app to sign where it is reached. The wait is gone, and a
+    device's `reached` (`packages/client/src/mesh-api.ts`) is true for an app and a browser, which are reached on
+    the connections they open, and for a host whose address its person's log lists.
+  - The door asked for an enrolment code without saying what it enrols. It now says a browser where the app asks
+    for one ([a code says what it enrols](#what-a-host-accepts)).
+  - The app's page kept a key its script could read, which a host no longer takes from a browser. The page is now
+    [the browser's peer as it is](mesh-app-screens.md#the-web-build).
 - **A peer is asked on a connection it opened, in preference to a new dial**
   ([which connection carries a request](mesh-apps.md#which-connection-carries-a-request), proposed). It is how a
   host reaches a browser at all, and how it tells a device that signed no address. It is applied to every peer, so
   every implementation has to answer streams on a connection whichever side opened it. Part 5c's hand-written client
-  (`apps/nsh-mesh/src/client.ts`) answers only on connections it accepted: a host that it told of a change asks it
-  on the connection it dialled, is never answered, and that proof fails with "The host never took the operation this
-  device signed". Seen in that part's CI, on macOS and on Linux, and over iroh's Node.js binding. Nothing falls
-  back: the stream opens, and isn't read.
+  (`apps/nsh-mesh/src/client.ts`) answered only on connections it accepted, and now answers on the ones it dialled
+  too, as the mesh's own client does.
 
-Two ways out of the second, neither built: that proof's client answers on the connections it dialled, as the mesh's
-own client does; or the endpoint dials a peer wherever a request carried an address, and uses the connection the
-peer opened only where there is nowhere to dial, which is a browser and a device being told of a change. The second
-would keep a peer written by hand working, and would dial an app as part 5a did.
+Seen after the mending: Native Shell's proof passes in its workflow on Linux and on Windows, in an iPhone simulator
+and through a relay; the door's tests pass on Linux; and the app's page is the web build's check in CI's
+`mesh-wasm` job ([how it was checked](mesh-app-screens.md#how-it-was-checked)).
 
 ## What it doesn't protect against
 
@@ -617,7 +614,6 @@ hadn't started on that computer in part 5b, so nothing is known of it.
   does or not: the mesh's endpoint answers at most sixteen of a connection's streams at once, which is its own
   count and passed every time. What a peer could do with more streams than it was let, open and unanswered, wasn't
   looked at.
-- **The proofs this part breaks** ([What it breaks](#what-it-breaks)): nothing here mends them.
 - **Any browser but Chromium 157 and Chrome 158.** Firefox, Safari and any other WebKit, a phone's browser;
   Safari's seven days in particular. Nothing in CI runs any browser but the runner's Chrome.
 - **Two pages at once.** Two tabs of one origin share the device key and the database, and each is a peer with a

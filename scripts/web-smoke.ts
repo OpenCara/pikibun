@@ -1,12 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { loadConfig } from "../apps/server/src/config.ts";
-import { startServer } from "../apps/server/src/serve.ts";
+import { startStand } from "../tests/helpers/mesh-web-stand.ts";
 import { buildWeb } from "./nsh.mjs";
 
 const TIMEOUT_MS = 20_000;
@@ -20,14 +17,6 @@ function findChrome(): string {
   const mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   if (existsSync(mac)) return mac;
   throw new Error("No Chrome or Chromium found: install one, or set CHROME_BIN.");
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as { port: number };
-  await new Promise(done => server.close(done));
-  return port;
 }
 
 class Page {
@@ -54,9 +43,7 @@ class Page {
         this.problems.push(`console error: ${params.args.map((arg: any) => arg.value ?? arg.description).join(" ")}`);
       } else if (method === "Log.entryAdded" && params.entry.level === "error") {
         const { text, url } = params.entry;
-        const signedOut = /status of 401/.test(text) && /\/api\/me$/.test(url ?? "");
-        const madeUp = /status of 404/.test(text) && /\/api\/sessions\/smoke-(first|second)(\/|$)/.test(url ?? "");
-        if (!signedOut && !madeUp) this.problems.push(`${params.entry.source}: ${text} ${url ?? ""}`.trim());
+        this.problems.push(`${params.entry.source}: ${text} ${url ?? ""}`.trim());
       }
     });
   }
@@ -184,26 +171,16 @@ async function launchChrome(profile: string): Promise<{ chrome: ChildProcess; pa
 }
 
 const work = resolve(await mkdtemp(join(tmpdir(), "pikibun-web-smoke-")));
-const port = await freePort();
-const origin = `http://127.0.0.1:${port}`;
-const secret = randomBytes(32).toString("base64url");
 const cleanups: (() => unknown)[] = [];
 let failed = false;
 try {
   console.log("Building the client for the web…");
   await buildWeb(join(work, "web"));
-  const serve = async (serverPort: number, name: string, extra: Record<string, string> = {}) => {
-    const started = await startServer(await loadConfig({
-      APP_ORIGIN: `http://127.0.0.1:${serverPort}`, HOST: "127.0.0.1", PORT: String(serverPort), DATABASE_URL: `sqlite://${join(work, `${name}.sqlite`)}`,
-      SESSION_SECRET: randomBytes(32).toString("base64url"), VAULT_KEY: randomBytes(32).toString("base64url"),
-      TEST_AUTH_ENABLED: "true", TEST_AUTH_SECRET: secret, TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3_600_000).toISOString(),
-      STATIC_DIR: join(work, "web"),
-      GITHUB_CLIENT_ID: "web-smoke-client", GITHUB_CLIENT_SECRET: "web-smoke-secret",
-      ...extra,
-    }));
-    cleanups.push(() => started.close());
-  };
-  await serve(port, "pikibun");
+  const stand = await startStand({ site: join(work, "web"), policy: true });
+  cleanups.push(() => stand.close());
+  const { origin } = stand;
+  const asked = async <T>(path: string): Promise<T> => await (await fetch(`${origin}${path}`)).json() as T;
+  interface StandState { devices: { kind: string; name: string }[]; hosted: { title: string }[] }
 
   const { chrome, page } = await launchChrome(join(work, "chrome"));
   cleanups.unshift(async () => {
@@ -216,21 +193,19 @@ try {
   });
 
   await page.goto(`${origin}/`);
-  await page.waitForText("Continue with GitHub");
-  console.log("✓ signed out, the page offers sign-in");
+  await page.waitForText("Whose device is this?");
+  await page.waitForText("A browser is enrolled for seven days.");
+  console.log("✓ a page that is nobody's device asks for a code, and asks no Pikibun server anything");
 
-  const login = await fetch(`${origin}/api/auth/test`, {
-    method: "POST", headers: { Authorization: `Bearer ${secret}`, Origin: origin, "Content-Type": "application/json" },
-    body: JSON.stringify({ id: "web-smoke", displayName: "Ada Lovelace" }),
-  });
-  const cookie = login.headers.get("set-cookie")?.split(";")[0];
-  if (!login.ok || !cookie) throw new Error(`test sign-in failed: ${login.status} ${await login.text()}`);
-  const [name, ...value] = cookie.split("=");
-  await page.send("Network.setCookie", { name, value: value.join("="), url: origin });
-
-  await page.goto(`${origin}/`);
-  await page.waitForText("What should we work on?");
-  console.log("✓ signed in with the browser's session, the session list shows");
+  const { code } = await asked<{ code: string }>("/stand/enrol");
+  await page.goto(`${origin}/#/enrol/${encodeURIComponent(code)}`);
+  await page.waitForText("Enrol this device?");
+  await page.click("Enrol this device");
+  await page.waitForText("What should we work on?", 60_000);
+  const enrolled = await asked<StandState>("/stand/state");
+  if (!enrolled.devices.some(device => device.kind === "browser")) throw new Error(`The host's log lists no browser after the page was enrolled: ${JSON.stringify(enrolled.devices)}`);
+  await page.waitForText("Analytical Engine");
+  console.log("✓ a link with a code enrols the page as a browser of its person, through iroh in WebAssembly and a relay, and their workspace shows");
 
   const waitForAddress = async (wanted: string) => {
     const deadline = Date.now() + TIMEOUT_MS;
@@ -271,29 +246,28 @@ try {
   console.log("✓ the home's address, from a session's, shows the home");
 
   await page.goto(`${origin}/#/settings/profile`);
-  await page.waitForText("Ada Lovelace");
-  console.log("✓ a settings address opens that section");
-  await page.waitForText("Sign out");
-  await page.evaluate(`[...document.querySelectorAll('#app [aria-label="Sign out"]')].at(-1)?.scrollIntoView({ block: 'center' })`);
-
-  await page.clickUntil("Sign out", "Sign out?", { scroll: true });
-  await page.click("Sign out");
-  await page.waitForText("Continue with GitHub");
-  const after = await page.evaluate<number>("fetch('/api/me').then(response => response.status)");
-  if (after !== 401) throw new Error(`the browser is still signed in after signing out (${after})`);
-  console.log("✓ signing out ended the browser's session on the server");
-
-  const passwordPort = await freePort();
-  await serve(passwordPort, "passwords", { PASSWORD_AUTH: "true", SIGNUP: "open" });
-  await page.goto(`http://127.0.0.1:${passwordPort}/#/`);
-  await page.click("New here? Create an account");
-  await page.type("Username", "smoke-tester");
-  await page.type("Password", "correct horse battery staple");
-  await page.type("Confirm password", "correct horse battery staple");
-  await page.click("Create account");
+  await page.waitForText("Devices");
+  await page.waitForText("Stand host");
+  console.log("✓ a settings address opens that section, which lists the person's devices from their log");
+  await page.evaluate("location.hash = '#/'");
   await page.waitForText("What should we work on?");
-  console.log("✓ a new account made with a password, signed in, starts a session in its private workspace");
 
+  await page.goto(`${origin}/#/`);
+  await page.evaluate("location.reload()");
+  await page.waitForText("What should we work on?", 60_000);
+  console.log("✓ the page opened again is still the same device: it kept its key and its logs");
+  const said = "TEST_IDENTITY from the smoke test";
+  await page.type("Describe a task, or start without one", said);
+  await new Promise(done => setTimeout(done, 500));
+  await page.clickUntil("Start session", "Live");
+  await page.waitForText(said, 60_000);
+  await page.waitForText("This is not an LLM.", 60_000);
+  const hosted = await asked<StandState>("/stand/state");
+  if (hosted.hosted.length !== 1) throw new Error(`The host keeps ${hosted.hosted.length} sessions after the page started one`);
+  console.log("✓ a session started from the page runs on the host, and its model's answer arrives by the host's watch");
+
+  await page.evaluate("location.hash = '#/'");
+  await page.waitForText("What should we work on?");
   const file = join(work, "notes.txt");
   const image = join(work, "pixel.png");
   await writeFile(file, "hello from the smoke test\n");
@@ -318,14 +292,12 @@ try {
   await page.waitForText("dropped-notes.md");
   console.log("✓ a file dragged in from the system and dropped on the chat box is attached too");
 
-  await page.evaluate("location.hash = '#/settings/notifications'");
-  await page.waitForText("This browser shows notifications even when no Pikibun tab is open.");
   const worker = await page.evaluate<{ status: number; type: string; text: string }>(
     "fetch('/sw.js').then(async response => ({ status: response.status, type: response.headers.get('content-type') ?? '', text: await response.text() }))");
   if (worker.status !== 200 || !worker.type.includes("javascript") || !worker.text.includes("pikibun-open")) {
     throw new Error(`The service worker isn't served: ${worker.status} ${worker.type}`);
   }
-  console.log("✓ notifications on this device can be turned on, and the service worker that shows pushes is served");
+  console.log("✓ the service worker is served beside the page");
 
   if (page.problems.length) throw new Error(`The page reported problems:\n${page.problems.join("\n")}`);
   console.log("✓ no page errors, policy violations or console errors");

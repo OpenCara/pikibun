@@ -513,9 +513,7 @@ test("whoever reads a log while it is being added sees it as it was at some earl
   assert.ok(seen.has("Team, no role yet, waiting 0, refused 0"), "a reader does see the log part-way: a workspace it keeps, in which someone has no role yet");
 });
 
-const racesFiles = { ...bounded, skip: process.platform === "win32" ? "in CI on Windows, of eight removals of one kept file at once more than one was told it took it (two, and four with another way of removing), cause unknown: a host's files are held there only to being taken once in turn" : false };
-
-test("of several makers of a kept file at once one is told yes, and of several takers one, which is why a code works once", racesFiles, async t => {
+test("of several makers of a kept file at once one is told yes, and of several takers one, which is why a code works once", bounded, async t => {
   await keepRaces(new FileKeep(await temporary(t)));
 });
 

@@ -13,30 +13,13 @@ function network(overrides: Record<string, unknown> = {}) {
 }
 
 async function openSession(platform: "macos" | "ios" | "web", overrides: Record<string, unknown> = {}, storage: Record<string, string> = {}) {
-  const app = await open("../App.tsx", { network: network(overrides), storage: { ...signedIn, ...storage }, platform, width: 1280, height: 900 });
+  const app = await open("../TestApp.tsx", { network: network(overrides), storage: { ...signedIn, ...storage }, platform, width: 1280, height: 900 });
   await app.waitFor("id:session-row-s1");
   await app.press("id:session-row-s1");
   return app;
 }
 
 describe("a private session whose host is offline", () => {
-  test("on a desktop, asks to connect this Mac to the server signed in to, which opens This Mac's settings", async () => {
-    const app = await openSession("macos");
-    await app.waitFor("id:session-host-offline");
-    expect(app.shows("text:ada-mac is offline")).toBe(true);
-    expect(app.texts().some(text => text.includes("If that's this Mac, connect This Mac to pikibun.test too, to continue it"))).toBe(true);
-    await app.press("id:session-host-connect");
-    await app.waitFor("id:settings-this-computer");
-  });
-
-  test("says so plainly when the host was this Mac, from the host IDs it has run as", async () => {
-    const app = await openSession("macos", {}, { "pikibun.thisComputer.connectors": JSON.stringify({ [ORIGIN]: ["c1"] }) });
-    await app.waitFor("id:session-host-offline");
-    await app.waitUntil(() => app.shows("text:This Mac isn't hosting this session"));
-    expect(app.texts().some(text => text.includes("This private session ran on this Mac, which is no longer connected to pikibun.test."))).toBe(true);
-    expect(app.shows("id:session-host-connect")).toBe(true);
-  });
-
   test("elsewhere, says to start the host on that computer, with nothing to press", async () => {
     const app = await openSession("ios");
     await app.waitFor("id:session-host-offline");

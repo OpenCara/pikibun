@@ -8,12 +8,29 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
 # The web stage's (below).
 ARG WEB_BUILD_IMAGE=node:24-trixie-slim
+# The Rust release packages/mesh-wasm/rust-toolchain.toml pins, for the stage that compiles iroh for a browser.
+ARG RUST_IMAGE=rust:1.100.0-slim-trixie
 FROM ${NODE_IMAGE} AS base
 WORKDIR /app
 # pnpm from npm, not corepack (gone from Node 25+ images), at the version packageManager in package.json names (without
 # any +sha suffix, which npm doesn't take), so the two can't drift apart.
 COPY package.json ./
 RUN npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')" && npm cache clean --force
+
+# iroh for a browser (packages/mesh-wasm, docs/design/mesh-browser.md): the web app is a peer of the mesh, and the
+# WebAssembly it loads is compiled here, with the versions the crate pins, as packages/mesh-wasm/build.mjs does where
+# Rust is installed. The same for every platform the image is built for, so it runs once on the builder's own. clang
+# compiles the C in ring, which iroh's TLS uses, to WebAssembly: the image's own gcc can't.
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS mesh-wasm
+RUN apt-get update && apt-get install -y --no-install-recommends clang && rm -rf /var/lib/apt/lists/*
+WORKDIR /app/packages/mesh-wasm
+COPY packages/mesh-wasm/Cargo.toml packages/mesh-wasm/Cargo.lock packages/mesh-wasm/rust-toolchain.toml ./
+RUN rustup target add wasm32-unknown-unknown \
+  && cargo install wasm-bindgen-cli --version "$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)" --locked
+COPY packages/mesh-wasm/src src
+RUN cargo build --release --locked --target wasm32-unknown-unknown \
+  && wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir pkg --out-name mesh_wasm \
+    target/wasm32-unknown-unknown/release/pikibun_mesh_wasm.wasm
 
 # The client as a web app: static files, the same for every platform the image is built for, so this stage runs once on
 # the builder's own platform. Native Shell publishes its Linux CLI for x86_64 only, built against glibc 2.39, hence
@@ -30,6 +47,10 @@ RUN node --input-type=module -e "import { nshBinary, nshComponent } from './scri
 COPY apps/nsh apps/nsh
 COPY packages/shared packages/shared
 COPY packages/client packages/client
+COPY scripts/mesh-page.ts scripts/
+COPY packages/mesh-wasm/build.mjs packages/mesh-wasm/
+COPY packages/mesh-wasm/src packages/mesh-wasm/src
+COPY --from=mesh-wasm /app/packages/mesh-wasm/pkg packages/mesh-wasm/pkg
 RUN pnpm build:client
 
 FROM base AS build

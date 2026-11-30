@@ -21,7 +21,7 @@ describe("a session's view", () => {
   test("links to its pull request and says when it's read-only", async () => {
     const pull = { url: "https://github.com/OpenCara/pikibun/pull/12", number: 12, state: "open" };
     const frozen = { ...sessionRecord, frozen: true, pullRequest: pull };
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [frozen] } },
       [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: frozen } },
     }) });
@@ -34,7 +34,7 @@ describe("a session's view", () => {
   });
 
   test("shows how full its context is, what it cost and its prompt-cache hit rate by the chat box", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server() });
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server() });
     await app.press("id:session-row-s1");
     await app.waitFor("id:usage-line");
     expect(app.shows("text:42% of 200K · $1.84 · cache 97%")).toBe(true);
@@ -42,7 +42,7 @@ describe("a session's view", () => {
     expect(app.shows("id:queue-line")).toBe(true);
     app.dispose();
     const idle = { ...view, busy: false, activity: "idle", queue: [], context: undefined, usage: { ...view.usage, last: undefined } };
-    const quiet = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const quiet = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: idle, revision: "r1" } },
     }) });
     await quiet.press("id:session-row-s1");
@@ -50,7 +50,7 @@ describe("a session's view", () => {
     expect(quiet.shows("id:queue-line")).toBe(false);
     quiet.dispose();
     const empty = { ...idle, usage: { ...view.usage, last: { input: 0, cacheRead: 0, cacheWrite: 0 } } };
-    const unasked = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const unasked = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: empty, revision: "r1" } },
     }) });
     await unasked.press("id:session-row-s1");
@@ -59,7 +59,7 @@ describe("a session's view", () => {
 
   test("takes a queued message of yours back into the chat box to edit", async () => {
     const queued = { ...view, withdrawable: true, queue: [...view.queue, { submissionId: "q5", actorId: "u1", mode: "write", status: "queued" }] };
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: queued, revision: "r1" } },
       [`POST ${ORIGIN}/api/sessions/s1/withdraw`]: { body: { content: "Also cover the logout test", mode: "write" } },
     }) });
@@ -74,7 +74,7 @@ describe("a session's view", () => {
 
   test("with auto mode on, Auto in the model menu leaves each message's model and reasoning to the host's evaluator", async () => {
     const opus = { provider: "anthropic", modelId: "claude-opus", name: "Claude Opus", thinkingLevels: ["off", "low", "medium", "high"] };
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/auto-mode`]: { body: { enabled: true } },
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [{ ...host, models: [...host.models, opus] }] } },
     }) });
@@ -93,7 +93,7 @@ describe("a session's view", () => {
   });
 
   test("sends a picked image with a message", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     app.onPick(() => [{ name: "screenshot.png", type: "image/png", data: PNG }]);
@@ -118,7 +118,7 @@ describe("a new session", () => {
   const environment = (app: { texts(): string[] }) => (app.texts().includes("On host") ? "host" : app.texts().includes("Sandbox") ? "sandbox" : "none");
 
   test("runs on its host by default where the host takes sessions on it, in any workspace, with no warning", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     await app.press("id:new-session");
@@ -134,7 +134,7 @@ describe("a new session", () => {
   });
 
   test("on its host works in the directory of the host its owner names, where the host lets them choose one", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [{ ...capableHost, capabilities: { ...capableHost.capabilities, hostDirectories: true } }] } },
     }) });
     await app.press("id:new-session");
@@ -150,7 +150,7 @@ describe("a new session", () => {
     await app.waitUntil(() => bodyOf(app, "POST", "/api/sessions") !== undefined);
     expect(bodyOf(app, "POST", "/api/sessions")).toMatchObject({ workspaceId: "w1", hostEnvironment: true, hostDirectory: "~/projects/app" });
     app.dispose();
-    const older = await open("../App.tsx", { storage: signedIn, network: server({
+    const older = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     await older.press("id:new-session");
@@ -164,7 +164,7 @@ describe("a new session", () => {
       entries: [{ name: "projects", path: "/home/ada/projects" }] };
     const projects = { path: "/home/ada/projects", parent: "/home/ada", home: "/home/ada", truncated: false, usable: true,
       entries: [{ name: "app", path: "/home/ada/projects/app" }] };
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [{ ...capableHost, capabilities: { ...capableHost.capabilities, hostDirectories: true, hostDirectoryBrowser: true } }] } },
       [at("~")]: { body: { directories: home } },
       [at("/home/ada/projects")]: { body: { directories: projects } },
@@ -186,7 +186,7 @@ describe("a new session", () => {
     await app.waitUntil(() => bodyOf(app, "POST", "/api/sessions") !== undefined);
     expect(bodyOf(app, "POST", "/api/sessions")).toMatchObject({ hostEnvironment: true, hostDirectory: "/home/ada/projects" });
     app.dispose();
-    const older = await open("../App.tsx", { storage: signedIn, network: server({
+    const older = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [{ ...capableHost, capabilities: { ...capableHost.capabilities, hostDirectories: true } }] } },
     }) });
     await older.press("id:new-session");
@@ -195,7 +195,7 @@ describe("a new session", () => {
   });
 
   test("in a private workspace runs on its host by default too", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, name: "Private", personal: true }] } },
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
@@ -210,7 +210,7 @@ describe("a new session", () => {
   });
 
   test("runs in the sandbox once that is chosen, and where the host takes no sessions on it", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     await app.press("id:new-session");
@@ -224,7 +224,7 @@ describe("a new session", () => {
     await app.waitUntil(() => bodyOf(app, "POST", "/api/sessions") !== undefined);
     expect(bodyOf(app, "POST", "/api/sessions").hostEnvironment).toBeUndefined();
     app.dispose();
-    const sandboxed = await open("../App.tsx", { storage: signedIn, network: server() });
+    const sandboxed = await open("../TestApp.tsx", { storage: signedIn, network: server() });
     await sandboxed.press("id:new-session");
     await sandboxed.waitFor("id:new-message");
     await sandboxed.type("id:new-message", "Profile the GPU build");
@@ -238,7 +238,7 @@ describe("a new session", () => {
   test("a session on someone else's unsandboxed host says so, on a phone in one line until its details are opened; on your own host it says nothing", async () => {
     const details = (app: { texts(): string[] }) => app.texts().some(item => item.includes("directly on the host owner's machine"));
     const theirs = { ...sessionRecord, connectorOwnerId: "u2", hostUnsandboxed: true, viewable: true };
-    const phone = await open("../App.tsx", { storage: signedIn, network: server({ [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: theirs } } }) });
+    const phone = await open("../TestApp.tsx", { storage: signedIn, network: server({ [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: theirs } } }) });
     await phone.press("id:session-row-s1");
     await phone.waitFor("id:session-unsandboxed-host");
     expect(phone.texts()).toContain("Unsandboxed host");
@@ -248,7 +248,7 @@ describe("a new session", () => {
     await phone.press("id:session-unsandboxed-host-toggle");
     await phone.waitUntil(() => !details(phone));
     phone.dispose();
-    const desktop = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800,
+    const desktop = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800,
       network: server({ [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: theirs } } }) });
     await desktop.press("id:session-row-s1");
     await desktop.waitFor("id:session-unsandboxed-host");
@@ -257,7 +257,7 @@ describe("a new session", () => {
     desktop.dispose();
     for (const own of [{ ...sessionRecord, hostUnsandboxed: true, viewable: true }, { ...sessionRecord, hostUnsandboxed: true, hostEnvironment: true, viewable: true },
       { ...theirs, hostEnvironment: true }]) {
-      const quiet = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800,
+      const quiet = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800,
         network: server({ [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: own } } }) });
       await quiet.press("id:session-row-s1");
       await quiet.waitFor("id:composer-input");
@@ -272,7 +272,7 @@ describe("a new session", () => {
   test("on someone else's host runs in the sandbox by default, until its host is chosen for it", async () => {
     const theirs = { ...capableHost, ownerId: "u2", ownerName: "grace", name: "grace-box" };
     const hosts = { [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [theirs] } } };
-    const app = await open("../App.tsx", { storage: signedIn, network: server(hosts) });
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server(hosts) });
     await app.press("id:new-session");
     await app.waitFor("id:new-environment");
     expect(environment(app)).toBe("sandbox");
@@ -283,7 +283,7 @@ describe("a new session", () => {
     await app.waitUntil(() => bodyOf(app, "POST", "/api/sessions") !== undefined);
     expect(bodyOf(app, "POST", "/api/sessions").hostEnvironment).toBeUndefined();
     app.dispose();
-    const chosen = await open("../App.tsx", { storage: signedIn, network: server(hosts) });
+    const chosen = await open("../TestApp.tsx", { storage: signedIn, network: server(hosts) });
     await chosen.press("id:new-session");
     await chosen.waitFor("id:new-environment");
     await chosen.press("id:new-environment");
@@ -291,7 +291,7 @@ describe("a new session", () => {
     await chosen.waitUntil(() => environment(chosen) === "host");
     await chosen.waitUntil(() => chosen.storage()["pikibun.onHostHosts"] === JSON.stringify(["c1"]));
     chosen.dispose();
-    const remembered = await open("../App.tsx", { storage: { ...signedIn, "pikibun.onHostHosts": JSON.stringify(["c1"]) }, network: server(hosts) });
+    const remembered = await open("../TestApp.tsx", { storage: { ...signedIn, "pikibun.onHostHosts": JSON.stringify(["c1"]) }, network: server(hosts) });
     await remembered.press("id:new-session");
     await remembered.waitFor("id:new-environment");
     await remembered.waitUntil(() => environment(remembered) === "host");
@@ -299,14 +299,14 @@ describe("a new session", () => {
 
   test("remembers the sandbox for a host it was chosen on, until the host is chosen again", async () => {
     const hosts = { [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } } };
-    const first = await open("../App.tsx", { storage: signedIn, network: server(hosts) });
+    const first = await open("../TestApp.tsx", { storage: signedIn, network: server(hosts) });
     await first.press("id:new-session");
     await first.waitFor("id:new-environment");
     await first.press("id:new-environment");
     await first.press("text:Sandbox");
     await first.waitUntil(() => first.storage()["pikibun.sandboxedHosts"] === JSON.stringify(["c1"]));
     first.dispose();
-    const next = await open("../App.tsx", { storage: { ...signedIn, "pikibun.sandboxedHosts": JSON.stringify(["c1", "another-host"]) }, network: server(hosts) });
+    const next = await open("../TestApp.tsx", { storage: { ...signedIn, "pikibun.sandboxedHosts": JSON.stringify(["c1", "another-host"]) }, network: server(hosts) });
     await next.press("id:new-session");
     await next.waitFor("id:new-environment");
     await next.waitUntil(() => environment(next) === "sandbox");
@@ -318,7 +318,7 @@ describe("a new session", () => {
   });
 
   test("keeps the sandbox chosen while the host listing refreshes", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, clock: {}, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, clock: {}, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     await app.press("id:new-session");
@@ -335,7 +335,7 @@ describe("a new session", () => {
 
   test("keeps trusting another member's host while the host listing refreshes", async () => {
     const shared = { ...host, ownerId: "u2", ownerName: "grace", name: "grace-mac" };
-    const app = await open("../App.tsx", { storage: signedIn, clock: {}, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, clock: {}, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [shared] } },
     }) });
     await app.press("id:new-session");
@@ -348,7 +348,7 @@ describe("a new session", () => {
   });
 
   test("keeps its unsent first message when another page opens in between", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server() });
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server() });
     await app.press("id:new-session");
     await app.waitFor("id:new-message");
     await app.type("id:new-message", "Half a thought");
@@ -359,7 +359,7 @@ describe("a new session", () => {
   });
 
   test("offers no Auto where the workspace hasn't turned auto mode on", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server() });
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server() });
     await app.press("id:new-session");
     await app.waitFor("id:chat-model");
     await app.press("id:chat-model");
@@ -372,7 +372,7 @@ describe("a new session", () => {
     const opus = { provider: "anthropic", modelId: "claude-opus", name: "Claude Opus", thinkingLevels: ["off", "low", "medium", "high"] };
     const own = { ...host, models: [...host.models, opus] };
     const shared = { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box" };
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/auto-mode`]: { body: { enabled: true } },
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [own, shared] } },
       [`GET ${ORIGIN}/api/workspaces/w1/models`]: { body: { models: [
@@ -403,7 +403,7 @@ describe("a new session", () => {
   });
 
   test("opens its host's details from the link under the chat box, and closes them again", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server() });
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server() });
     await app.press("id:new-session");
     await app.waitFor("id:new-host-details");
     expect(app.shows("id:new-host-details-panel")).toBe(false);
@@ -417,7 +417,7 @@ describe("a new session", () => {
 describe("the sidebar", () => {
   test("lists every workspace, starts a session in one without any and opens a workspace's settings", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, second] } },
       [`GET ${ORIGIN}/api/workspaces/w2/models`]: { body: { models: [] } },
       [`GET ${ORIGIN}/api/workspaces/w2/connectors`]: { body: { connectors: [] } },
@@ -437,7 +437,7 @@ describe("the sidebar", () => {
   });
 
   test("with no workspace yet, the home offers to create one", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [] } },
       [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [] } },
     }) });
@@ -447,31 +447,10 @@ describe("the sidebar", () => {
   });
 });
 
-const signInPage = (options: { invite?: string; query?: string } = {}) => open("./harness/sign-in.tsx", {
-  platform: "web",
-  host: {
-    params: options.invite ? { invite: options.invite } : {},
-    handlers: { "page.route": "#/", "page.setRoute": null, "page.open": null, "page.authorize": null, "page.query": options.query ?? "" },
-  },
-});
-
-describe("signing in on the web", () => {
-  test("an invite link opened signed out says so, and is remembered across GitHub's sign-in", async () => {
-    const app = await signInPage({ invite: "invite-token" });
-    await app.waitFor("id:sign-in-invited");
-    await app.waitUntil(() => (app.storage()["pikibun.pendingInvite"] ?? "").includes("invite-token"));
-  });
-
-  test("says why GitHub's sign-in didn't complete", async () => {
-    const app = await signInPage({ query: "?error=That+invite+link+was+turned+off" });
-    await app.waitFor("id:sign-in-problem");
-    expect(app.texts().join(" ")).toContain("GitHub sign-in did not complete: That invite link was turned off");
-  });
-});
 
 describe("a file attached to a message", () => {
   test("is uploaded into the worktree, and the message says where", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
       [`POST ${ORIGIN}/api/sessions/s1/uploads`]: { body: { received: 6, path: "attachments/notes.txt" } },
     }) });
@@ -487,7 +466,7 @@ describe("a file attached to a message", () => {
   });
 
   test("picked in the system's picker on a desktop: an image goes with the message, any other file into the worktree", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     app.onPick(() => [
@@ -506,7 +485,7 @@ describe("a file attached to a message", () => {
   });
 
   test("dropped on a desktop from outside the home folder, the app reads it, though it may read no folder on its own", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     await app.press("id:session-row-s1");
@@ -518,7 +497,7 @@ describe("a file attached to a message", () => {
   });
 
   test("on a phone, Files opens the document picker", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     app.onPick(() => [{ name: "notes.txt", type: "text/plain", data: new TextEncoder().encode("hello\n") }]);

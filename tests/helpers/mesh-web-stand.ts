@@ -59,69 +59,90 @@ export function standPolicy(relays: readonly string[]): string {
   ].join("; ");
 }
 
+export interface Stand {
+  origin: string;
+  relay: string;
+  host: HostMesh;
+  workspace: string;
+  close(): Promise<void>;
+}
+
+export async function startStand(options: { site: string; port?: number; relayBinary?: string; policy?: boolean }): Promise<Stand> {
+  const stop: (() => void | Promise<void>)[] = [];
+  const close = async () => { for (const end of stop.reverse()) await Promise.resolve(end()).catch(() => undefined); };
+  try {
+    const work = await mkdtemp(join(tmpdir(), "pikibun-web-stand-"));
+    stop.push(() => rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+    const relay = await localRelay(work, options.relayBinary || process.env.IROH_RELAY || "iroh-relay", stop);
+    const directory = join(work, "host");
+    await mkdir(directory, { mode: 0o700 });
+    const host = await HostMesh.start(directory, {
+      relays: [relay], name: "Stand host", bind: "127.0.0.1:0", syncMs: 3_600_000,
+      sessions: (authority, device) => new RunnerRuntime({
+        directory: join(directory, "mesh", "runner"), device,
+        models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+        runner: { allowFaux: true, unsandboxed: true },
+      }, authority),
+    });
+    stop.push(() => host.close());
+    await host.logs.set("name", "Ada");
+    const workspace = await host.logs.foundWorkspace("Analytical Engine");
+    await host.sessions.share(workspace, true);
+    for (let attempt = 0; attempt < 200 && !host.address().relay; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+    if (!host.address().relay) throw new Error("The host never reached its relay");
+    const site = normalize(options.site);
+    const policy = standPolicy([relay]);
+
+    const server = createServer((request, response) => {
+      void (async () => {
+        const url = new URL(request.url ?? "/", "http://stand");
+        const json = (body: unknown) => { response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(body)); };
+        if (url.pathname === "/mesh.json") return json({ relays: [relay] });
+        if (url.pathname === "/stand/enrol") return json({ code: await host.logs.enrolCode(url.searchParams.get("enrols") === "device" ? "device" : "browser") });
+        if (url.pathname === "/stand/invite") {
+          const role = invitedRoles.find(item => item === url.searchParams.get("role")) ?? "member";
+          return json({ code: await host.logs.inviteCode(workspace, role) });
+        }
+        if (url.pathname === "/stand/state") {
+          const me = await host.logs.me();
+          return json({ person: me.person, workspace, devices: me.state.devices.map(device => ({ kind: device.kind, name: device.name })), members: await host.logs.members(workspace), hosted: await host.sessions.hosted(workspace) });
+        }
+        const file = normalize(join(site, url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname)));
+        if (file !== site && !file.startsWith(`${site}${sep}`)) { response.writeHead(403).end(); return; }
+        try {
+          const body = await readFile(file);
+          response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", ...(options.policy ? { "content-security-policy": policy } : {}) });
+          response.end(body);
+        } catch {
+          response.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+        }
+      })().catch(error => { response.writeHead(500, { "content-type": "text/plain" }).end(String(error)); });
+    });
+    stop.push(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }));
+    const port = options.port ?? await freePort();
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
+    return { origin: `http://127.0.0.1:${port}`, relay, host, workspace, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { port: { type: "string", default: "4610" }, site: { type: "string", default: join(root, "dist", "client") }, "iroh-relay": { type: "string" }, policy: { type: "boolean", default: false } } });
-  const stop: (() => void | Promise<void>)[] = [];
-  const work = await mkdtemp(join(tmpdir(), "pikibun-web-stand-"));
-  stop.push(() => rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-  const relay = await localRelay(work, values["iroh-relay"] || process.env.IROH_RELAY || "iroh-relay", stop);
-  const directory = join(work, "host");
-  await mkdir(directory, { mode: 0o700 });
-  const host = await HostMesh.start(directory, {
-    relays: [relay], name: "Stand host", bind: "127.0.0.1:0", syncMs: 3_600_000,
-    sessions: (authority, device) => new RunnerRuntime({
-      directory: join(directory, "mesh", "runner"), device,
-      models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
-      runner: { allowFaux: true, unsandboxed: true },
-    }, authority),
-  });
-  stop.push(() => host.close());
-  await host.logs.set("name", "Ada");
-  const workspace = await host.logs.foundWorkspace("Analytical Engine");
-  await host.sessions.share(workspace, true);
-  for (let attempt = 0; attempt < 200 && !host.address().relay; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
-  if (!host.address().relay) throw new Error("The host never reached its relay");
-  const site = normalize(values.site!);
-  const policy = standPolicy([relay]);
-
-  const server = createServer((request, response) => {
-    void (async () => {
-      const url = new URL(request.url ?? "/", "http://stand");
-      const json = (body: unknown) => { response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(body)); };
-      if (url.pathname === "/mesh.json") return json({ relays: [relay] });
-      if (url.pathname === "/stand/enrol") return json({ code: await host.logs.enrolCode() });
-      if (url.pathname === "/stand/invite") {
-        const role = invitedRoles.find(item => item === url.searchParams.get("role")) ?? "member";
-        return json({ code: await host.logs.inviteCode(workspace, role) });
-      }
-      if (url.pathname === "/stand/state") {
-        const me = await host.logs.me();
-        return json({ person: me.person, workspace, devices: me.state.devices.map(device => ({ kind: device.kind, name: device.name })), members: await host.logs.members(workspace), hosted: await host.sessions.hosted(workspace) });
-      }
-      const file = normalize(join(site, url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname)));
-      if (file !== site && !file.startsWith(`${site}${sep}`)) { response.writeHead(403).end(); return; }
-      try {
-        const body = await readFile(file);
-        response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", ...(values.policy ? { "content-security-policy": policy } : {}) });
-        response.end(body);
-      } catch {
-        response.writeHead(404, { "content-type": "text/plain" }).end("Not found");
-      }
-    })().catch(error => { response.writeHead(500, { "content-type": "text/plain" }).end(String(error)); });
-  });
-  stop.push(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const stand = await startStand({ site: values.site!, port: Number(values.port), ...(values["iroh-relay"] ? { relayBinary: values["iroh-relay"] } : {}), policy: values.policy === true });
   const ending = async () => {
-    for (const end of stop.reverse()) await Promise.resolve(end()).catch(() => undefined);
+    await stand.close();
     process.exit(0);
   };
   process.once("SIGINT", () => void ending());
   process.once("SIGTERM", () => void ending());
-  server.listen(Number(values.port), "127.0.0.1", () => {
-    console.log(`The web build is served at http://127.0.0.1:${values.port}/ with a host (${host.device.slice(0, 8)}) behind iroh's relay at ${relay}.`);
-  });
+  console.log(`The web build is served at ${stand.origin}/ with a host (${stand.host.device.slice(0, 8)}) behind iroh's relay at ${stand.relay}.`);
 }
 
-main().catch(error => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-});
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch(error => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}

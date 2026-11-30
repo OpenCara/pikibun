@@ -23,7 +23,7 @@ const listed = {
   ],
 };
 
-const desktop = (overrides: Record<string, unknown> = {}) => open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+const desktop = (overrides: Record<string, unknown> = {}) => open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
   [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [listed] } },
   [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: asked, revision: "r1" } },
   ...overrides,

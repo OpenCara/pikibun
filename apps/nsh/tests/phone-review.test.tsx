@@ -35,7 +35,7 @@ const routes = () => server({
 });
 
 async function openTab(tab: string, platform: "android" | "ios" | "macos" = "android", size: { width?: number; height?: number } = {}) {
-  const app = await open("../App.tsx", { network: routes(), storage: signedIn, platform, ...size });
+  const app = await open("../TestApp.tsx", { network: routes(), storage: signedIn, platform, ...size });
   await app.press("id:session-row-s1");
   await app.waitFor("id:session-details");
   await app.press("id:session-details");

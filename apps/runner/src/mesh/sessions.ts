@@ -540,9 +540,11 @@ export class MeshSessions {
     if (this.#reviewed === this.logs.store.version || !this.#runtime) return Promise.resolve();
     this.#reviewing ??= (async () => {
       try {
-        const listed = await this.#ledger.review(item => this.#verdict(item));
-        if (listed) this.#failures.report("Mesh sessions", `this host's logs now refuse ${listed} thing${listed === 1 ? "" : "s"} it had allowed: "pikibun mesh allowed" lists them`);
-        this.#reviewed = this.logs.store.version;
+        for (let version = this.logs.store.version; this.#reviewed !== version; version = this.logs.store.version) {
+          const listed = await this.#ledger.review(item => this.#verdict(item));
+          if (listed) this.#failures.report("Mesh sessions", `this host's logs now refuse ${listed} thing${listed === 1 ? "" : "s"} it had allowed: "pikibun mesh allowed" lists them`);
+          this.#reviewed = version;
+        }
       } catch (error) {
         this.#failures.report("Reviewing what this host allowed failed", error);
       } finally {

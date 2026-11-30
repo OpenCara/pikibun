@@ -4,7 +4,7 @@ import { ORIGIN, server, sessionRecord, signedIn, workspace } from "./fixtures";
 
 const asked = (app: { requests(): { method: string; url: string }[] }, method: string, url: string) => app.requests().some(item => item.method === method && item.url === url);
 
-const phone = (overrides: Record<string, unknown> = {}) => open("../App.tsx", { network: server(overrides), storage: signedIn });
+const phone = (overrides: Record<string, unknown> = {}) => open("../TestApp.tsx", { network: server(overrides), storage: signedIn });
 
 const second = { ...sessionRecord, id: "s3", title: "Tidy the README", createdAt: "2026-11-06T08:00:00.000Z" };
 const twoSessions = { [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, second] } } };
@@ -45,7 +45,7 @@ describe("swiping a session's row on a phone", () => {
     await app.waitFor("id:swipe-copy-link-s1");
     expect(app.shows("id:swipe-archive-s1")).toBe(false);
     await app.press("id:swipe-copy-link-s1");
-    expect(app.clipboard()).toBe(`${ORIGIN}/#/s/s1`);
+    expect(app.clipboard()).toBe("s1");
     await app.waitFor("text:Link copied");
     await app.waitUntil(() => !app.shows("id:swipe-copy-link-s1"));
 
@@ -177,7 +177,7 @@ test("a let-go swipe rests open past half its tiles or flicked toward them, else
 });
 
 test("a session's row doesn't slide on a desktop, which has its right-click menu", async () => {
-  const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+  const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
   await app.waitFor("id:session-row-s1");
   await app.drag("id:session-row-s1", { x: -160 });
   await app.wait(300);

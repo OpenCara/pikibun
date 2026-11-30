@@ -11,8 +11,9 @@ No app uses it yet: [What is left](#what-is-left) says what parts 5b to 5d add, 
 The first half of part 5d changed three things here, all **proposed** and none settled: only a host signs where it
 is reached ([Where it is reached](#where-it-is-reached)), a peer is asked on a connection it opened
 ([Which connection carries a request](#which-connection-carries-a-request)), and a browser's key is proven for each
-connection ([A browser as a peer of the mesh](mesh-browser.md#what-a-host-accepts)). The first two break what
-parts 5c and the app's door were built on ([what it breaks](mesh-browser.md#what-it-breaks)).
+connection ([A browser as a peer of the mesh](mesh-browser.md#what-a-host-accepts)). Parts 5c and the app's door
+were built on what the first two replace, and were mended to them
+([what it changed for the other parts](mesh-browser.md#what-it-changed-for-the-other-parts)).
 
 Until this part, everything of the mesh but its rules was in `apps/runner/src/mesh`, written for Node.js. An app
 needs most of it too, in three places: Node.js, a browser, and Native Shell's JavaScript engine.
@@ -152,8 +153,8 @@ dial, to the address it was given. Until then it always dialled, and a connectio
   where no connection is open.
 - **What it asks of every implementation.** A peer answers the streams of a connection whichever side opened it.
   The shared endpoint does. A peer written by hand that answers only on connections it accepted is asked on the one
-  it dialled and never answers: the stream opens and isn't read. That is how part 5c's own client fails
-  ([what it breaks](mesh-browser.md#what-it-breaks)).
+  it dialled and never answers: the stream opens and isn't read. That is how part 5c's own client failed, until it
+  answered on those too ([what it changed for the other parts](mesh-browser.md#what-it-changed-for-the-other-parts)).
 - **A way to ask less**, not built: dial wherever a request carried somewhere to dial, and use the connection a
   peer opened only where there is nowhere, which is a browser and a device being told of a change.
 - **A key is proven one way.** On a connection it dialled, an endpoint takes no proof of a browser's key and
@@ -224,12 +225,14 @@ runs it over memory and over a host's files, and a page of
 [the browser's proof](mesh-browser.md#what-was-checked) over IndexedDB. It includes eight makers and eight takers
 of one name at once, twelve times over.
 
-**On Windows a host's files failed that**, in CI: of eight takers at once, two were told yes. So the case is
-skipped there for files, saying why, and a host's files are held on Windows only to being taken once in turn.
-What follows is derived and wasn't seen: two requests that arrive together with one code may both be told they
-took it away, and a code would then enrol or admit twice. The cause isn't known. Taking a file away by renaming
-it first was tried and was worse, four of eight, and was taken back. Linux passes the case as it is, and macOS
-did in the one run CI gave it.
+**A host's files told more than one taker yes**, in CI: on Windows two of eight, and later on macOS in one round of
+twelve, where one file was taken away by eight callers at once. Why the file system does that isn't known. Taking
+a file away by renaming it first was tried on Windows and was worse, four of eight, and was taken back. A host now
+takes its turns itself: making and taking away one name wait for each other within its process (`FileKeep` in
+`apps/runner/src/mesh/storage.ts`), and the case runs on every platform, where it was skipped on Windows. That it
+holds on Windows and macOS is CI's to show; it passes on Linux, as it did before. Two processes over one directory
+(two `pikibun mesh` commands at once while no host runs: with one running, a command acts through it) still rely
+on the file system, and weren't tried.
 
 ## The device key's signing
 
@@ -464,12 +467,12 @@ the sync that repeats, a host at its sixty-four connections, and a person with t
 
 ## What is left
 
-- **What the first half of part 5d breaks**, and the choices it leaves the owner
-  ([what it breaks](mesh-browser.md#what-it-breaks)): part 5c's proof and one test of the app's door fail on it,
-  and nothing here mends them.
+- **The choices the first half of part 5d leaves the owner**
+  ([what the owner is asked](mesh-browser.md#what-the-owner-is-asked)).
 - **Native Shell's backings** are part 5c's ([its note](mesh-native.md)).
-- **A host's files on Windows** under requests that arrive together
-  ([above](#what-a-platform-supplies-of-storage)).
+- **Two processes taking one kept file** at once, which two `pikibun mesh` commands over one state directory are
+  while no host runs: a process takes its own turns ([above](#what-a-platform-supplies-of-storage)), and across
+  processes the file system is relied on, which is what failed within one on Windows and macOS.
 - **The app itself** (5d). No screen calls `MeshClient`, and `packages/client/src/index.ts` doesn't export it, so
   that the app's bundle is what it was. The app still signs in to a Pikibun server and asks its HTTP API.
 - **Staying connected**: connecting a watch again after a failure, and reading while a host is away. `view()`

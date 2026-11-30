@@ -68,6 +68,16 @@ export class FileLogStorage implements LogStorage {
   }
 }
 
+const turns = new Map<string, Promise<unknown>>();
+
+function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const mine = (turns.get(path) ?? Promise.resolve()).then(work, work);
+  const settled = mine.then(() => undefined, () => undefined);
+  turns.set(path, settled);
+  void settled.then(() => { if (turns.get(path) === settled) turns.delete(path); });
+  return mine;
+}
+
 export class FileKeep implements MeshKeep {
   constructor(readonly directory: string) {
     if (!isAbsolute(directory)) throw new Error("The mesh's directory must be an absolute path");
@@ -93,16 +103,20 @@ export class FileKeep implements MeshKeep {
   }
 
   async create(name: string, text: string): Promise<boolean> {
-    return createFilled(await this.#made(name), text);
+    const path = await this.#made(name);
+    return inTurn(path, () => createFilled(path, text));
   }
 
-  async remove(name: string): Promise<boolean> {
-    try {
-      await unlink(this.path(name));
-      return true;
-    } catch {
-      return false;
-    }
+  remove(name: string): Promise<boolean> {
+    const path = this.path(name);
+    return inTurn(path, async () => {
+      try {
+        await unlink(path);
+        return true;
+      } catch {
+        return false;
+      }
+    });
   }
 }
 

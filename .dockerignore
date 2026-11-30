@@ -10,6 +10,10 @@ coverage
 tests
 apps/runner
 apps/nsh/.nsh
+apps/nsh-mesh
+packages/mesh-wasm/target
+packages/mesh-wasm/pkg
+packages/mesh-wasm/proof
 .cache
 .tunnel
 packages/cli/dist

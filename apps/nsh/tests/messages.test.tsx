@@ -18,7 +18,7 @@ const withdrawn = (app: { requests(): { method: string; url: string }[] }) =>
 
 describe("a message's links", () => {
   test("open web and mail addresses in the browser, and nothing else", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: linked, revision: "r1" } },
     }) });
     await app.press("id:session-row-s1");
@@ -35,7 +35,7 @@ describe("a message's links", () => {
 
 describe("selecting a message's text", () => {
   test("on a desktop, takes the focus from the chat box, so Copy copies the selection", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: queued, revision: "r1" } },
       [`POST ${ORIGIN}/api/sessions/s1/withdraw`]: { body: { content: "Also cover the logout test", mode: "write" } },
     }) });
@@ -54,7 +54,7 @@ describe("selecting a message's text", () => {
   });
 
   test("on a phone, leaves the chat box its focus", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "ios", network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "ios", network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: queued, revision: "r1" } },
       [`POST ${ORIGIN}/api/sessions/s1/withdraw`]: { body: { content: "Also cover the logout test", mode: "write" } },
     }) });
