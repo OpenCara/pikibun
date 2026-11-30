@@ -134,7 +134,10 @@ export class BrowserDevice {
       if (found) return new BrowserDevice(found.publicKey, found.privateKey, found.createdAt, false, name);
       let pair: CryptoKeyPair;
       try { pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]) as CryptoKeyPair; }
-      catch (error) { throw new Ed25519Unsupported({ cause: error }); }
+      catch (error) {
+        if (await ed25519Supported()) throw error;
+        throw new Ed25519Unsupported({ cause: error });
+      }
       const made: Kept = { version: 1, publicKey: base64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))), privateKey: pair.privateKey, createdAt: new Date().toISOString() };
       const transaction = db.transaction(STORE, "readwrite");
       const store = transaction.objectStore(STORE);

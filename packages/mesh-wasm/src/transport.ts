@@ -173,6 +173,7 @@ export function browserTransport(wasm: MeshWasm | Promise<MeshWasm>, page: { pro
       if (page?.protocol === "https:" && relays.some(insecure)) throw new Error("A page served over HTTPS reaches only a relay with a certificate: its address starts with https://");
       const endpoint = await (await wasm).WasmEndpoint.open(options.secret, new TextEncoder().encode(options.alpn), relays, options.relays === "default");
       const key = endpoint.key();
+      const watches = new Set<{ stop(): void }>();
       return {
         key,
         address: () => {
@@ -181,14 +182,19 @@ export function browserTransport(wasm: MeshWasm | Promise<MeshWasm>, page: { pro
         },
         watchAddress: changed => {
           const watch = endpoint.watchAddress(() => { changed(); });
-          return { stop: async () => { watch.stop(); } };
+          watches.add(watch);
+          return { stop: async () => { watches.delete(watch); watch.stop(); } };
         },
         connect: async to => connection(await endpoint.connect(to.key, to.relay, [...to.direct])),
         accept: async () => {
           const incoming = await endpoint.accept();
           return incoming && { accept: async () => connection(await incoming.accept()), refuse: () => incoming.refuse() };
         },
-        close: () => endpoint.close(),
+        close: async () => {
+          for (const watch of watches) watch.stop();
+          watches.clear();
+          await endpoint.close();
+        },
       };
     },
   };
