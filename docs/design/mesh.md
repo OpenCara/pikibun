@@ -291,9 +291,11 @@ measurements above are what is known about that.
 - **How the cut-over lands.** Steps 2 to 5 don't work one at a time ([The cut-over](#the-cut-over)). Either they
   are built on one branch and merged together, while `main` keeps taking fixes for the server it still has, or each
   is merged as it is built and nothing is released from `main` until step 5 is in. Undecided.
-- **What an existing workspace keeps.** The owner ruled out compatibility between the two architectures, not what
-  happens to the workspaces, sessions and credentials a Pikibun server holds today. The first version of this note
-  had an existing workspace move by its owner signing a founding operation written from the server's rows; sessions
-  are already on their hosts. Undecided.
+- **How an existing workspace's credentials move.** The owner decided that what a Pikibun server holds today moves
+  over, and that no code of the Pikibun server stays to do it: its last release, from `main`, writes one file for
+  each workspace, with its members, their roles and its settings, and the mesh reads that file and nothing else.
+  The export is built, `--mesh-export` ([what a file holds, and what it leaves out](workspace-export.md)); what
+  reads the file isn't on `main`. Sessions are already on their hosts. No credential is in a file, and how each one
+  reaches a host its owner trusts isn't designed.
 - **The default relay.** Hosts use iroh's public relays until the project runs one (decision 9), which needs a
   machine with a public address, a domain name and a certificate.
