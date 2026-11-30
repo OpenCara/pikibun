@@ -331,14 +331,18 @@ asked 40 things at once on one connection answers 16 at a time, and all of them.
 removed in turn to see a test fail for it; so was the count in a host's stamp, for which the test fails one run in
 a few.
 
-Not checked: a browser, Native Shell's engine, two computers, a relay. The measurements in
+Not checked here: a browser, Native Shell's engine, two computers, a relay. Part 5b ran `MeshClient` in a page over
+its transport once, by hand, with its logs in memory: it was enrolled by a code, listed a workspace's sessions,
+started one and followed its view ([its note](mesh-browser.md#not-checked-not-built)). The measurements in
 [the mesh](mesh.md#what-was-measured) are what is known about the network.
 
 ## What is left
 
-- **The backings**: a browser's (5b) and Native Shell's (5c) `MeshTransport`, and each one's `LogStorage` and
-  `MeshKeep` (IndexedDB; whatever Native Shell gives). How a browser's key that can't be exported stands for the
-  key its page connects with (5b), which may change what `peer` means to a host.
+- **The backings.** A browser's `MeshTransport` is built ([A browser as a peer of the mesh](mesh-browser.md)); it
+  carries a copy of the interface from before `streams`, and its proof a client of its own, and both are to become
+  the shared ones. Native Shell's is part 5c. Nobody has written `LogStorage` and `MeshKeep` for either (IndexedDB;
+  whatever Native Shell gives). A browser's key that can't be exported is designed there, and the host's half of
+  it isn't built: it changes what `peer` means to a host.
 - **The app itself** (5d). No screen calls `MeshClient`, and `packages/client/src/index.ts` doesn't export it, so
   that the app's bundle is what it was. The app still signs in to a Pikibun server and asks its HTTP API.
 - **Staying connected**: connecting a watch again after a failure, and reading while a host is away. `view()`

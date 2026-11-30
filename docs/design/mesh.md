@@ -331,8 +331,8 @@ Step 1, on hosts, is below. Steps 2 to 4 and parts 5a and 5b are on the cut-over
   as the first of three. On them stands an app's side, `MeshClient`: a device that makes its key, is enrolled by a
   code or founds a person, keeps and syncs its person's and its workspaces' logs, signs what a person changes, and
   lists, starts, messages and watches sessions on a workspace's hosts
-  ([The mesh's shared code, and an app's side of it](mesh-apps.md)). Nothing uses it but its tests: the browser's
-  and Native Shell's backings are parts 5b and 5c, and the app's screens part 5d.
+  ([The mesh's shared code, and an app's side of it](mesh-apps.md)). Nothing uses it but its tests: Native Shell's
+  backing is part 5c, and the app's screens part 5d.
 - **Step 5, part 5b**: iroh compiled to WebAssembly behind the interface the mesh's endpoint is written to; a page
   in Chromium that is a peer of a host through a relay, enrolled by a code, judging the logs with the same rules;
   and a browser's key that can't be exported, with what a host has to accept for it designed and not built
