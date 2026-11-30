@@ -1,11 +1,12 @@
 import nshProcess from "process";
 import { expect, open, test } from "nsh/test";
 
-interface Asked { code?: string; session?: string; seeds?: number; expected?: { people?: string; workspaces?: string } }
+interface Asked { code?: string; session?: string; seeds?: number; sockets?: boolean; expected?: { people?: string; workspaces?: string } }
 
 const asked = JSON.parse(nshProcess.env.PIKIBUN_MESH_PROOF || "{}") as Asked;
 const seeds = asked.seeds ?? 300;
 const withHost = asked.code ? test : test.skip;
+const withSockets = asked.sockets ? test : test.skip;
 const line = (texts: string[], step: string) => texts.find(text => text.startsWith(`${step}: `)) ?? "";
 const steps = (texts: string[]) => texts.filter(text => /^[a-z]+: /.test(text)).join("\n");
 
@@ -25,6 +26,16 @@ test("the engine signs, verifies and hashes as the logs' rules need, and settles
     expect(line(texts, "workspaces")).toContain("as in Node.js");
   }
 }, 300_000);
+
+withSockets("two endpoints in the app keep the contract the mesh's endpoint is written to", async () => {
+  const app = await open("../App.tsx", { network: "live", storage: { proof: JSON.stringify({ code: "", seeds: 0, transport: true }) } });
+  await app.waitUntil(() => app.texts().some(text => text.startsWith("proof: ")), { timeout: 120_000 });
+  const texts = app.texts();
+  console.log(steps(texts));
+  expect(line(texts, "proof")).toBe("proof: done");
+  expect(texts.filter(text => text.startsWith("transport: ")).length).toBe(8);
+  expect(texts.some(text => text.startsWith("transport: a stop ends a read in flight at once"))).toBe(true);
+}, 150_000);
 
 withHost("the app reaches a Pikibun host, is enrolled by its code, reads its person's log and a workspace's sessions, and is asked in turn", async () => {
   const app = await open("../App.tsx", { network: "live", storage: { proof: JSON.stringify({ seeds: 0 }) } });

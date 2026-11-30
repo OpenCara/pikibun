@@ -25,23 +25,21 @@ concurrency:
   group: mesh-native-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 jobs:
-  # Each runner builds Native Shell's headless runner and its hosts with the module, starts a host on loopback with no
-  # relay, and runs the proof: headless on Native Shell's engine, in a terminal (an in-memory one), and on macOS in an
-  # AppKit window. The rules' random logs are settled in Node.js first, and the engine has to settle them the same.
+  # Each runner builds Native Shell's headless runner and its hosts with the module, and runs the proof: headless on
+  # Native Shell's engine, in a terminal (an in-memory one), and on macOS in an AppKit window. Each run settles the
+  # rules' random logs in Node.js and in the engine, which must agree, then starts a host on loopback with no relay for
+  # the app to reach. A cold build compiles Native Shell's crates and iroh's, about 700.
   proof:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, targets: tui }
-          - { os: macos-latest, targets: tui macos }
-          - { os: windows-latest, targets: tui }
+          - { os: ubuntu-latest, desktop: "" }
+          - { os: macos-latest, desktop: macos }
+          - { os: windows-latest, desktop: "" }
     name: proof (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -51,35 +49,31 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: The Rust toolchain the module pins
+        shell: bash
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
-          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/nsh
           key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-      # Cargo's downloads and what it built: a cold build compiles Native Shell's crates and iroh's, about 700.
+      # Cargo's downloads only: what it builds from them is some 7 GB a runner, more than the repository's caches hold.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            apps/nsh-mesh/target
-          key: mesh-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/rust-toolchain.toml', 'apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'scripts/nsh.mjs') }}
+          key: mesh-native-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'scripts/nsh.mjs') }}
       - name: The proof, headless
         run: pnpm test:mesh-native
-      - name: The proof, on each target this runner draws
-        env:
-          TARGETS: ${{ matrix.targets }}
-        run: |
-          for target in $TARGETS; do
-            echo "::group::--target $target"
-            pnpm test:mesh-native --target "$target"
-            echo "::endgroup::"
-          done
+      - name: The proof, in a terminal
+        run: pnpm test:mesh-native --target tui
+      - name: The proof, in a window of this desktop
+        if: matrix.desktop != ''
+        run: pnpm test:mesh-native --target ${{ matrix.desktop }}
       - name: What was built
         if: ${{ !cancelled() }}
+        shell: bash
         run: |
           du -sh apps/nsh-mesh/target 2>/dev/null || true
-          find apps/nsh-mesh/target -maxdepth 2 -type f \( -name 'pikibun-mesh-*' -o -name 'pikibun_mesh*' \) ! -name '*.d' -exec ls -l {} + 2>/dev/null || true
+          find apps/nsh-mesh/target -maxdepth 2 -type f -name 'nsh-app-pikibun-mesh-*' ! -name '*.d' -exec ls -l {} + 2>/dev/null || true

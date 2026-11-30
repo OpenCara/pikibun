@@ -2,6 +2,8 @@ import nshProcess from "process";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { meshLimits } from "../../packages/shared/src/mesh";
+import { conformance } from "./src/conformance";
 import { checkCrypto } from "./src/crypto-check";
 import type { MeshRelays } from "./src/mesh-transport";
 import { meshProof } from "./src/proof";
@@ -15,6 +17,7 @@ interface Given {
   session?: string;
   seeds?: number;
   expected?: { people?: string; workspaces?: string };
+  transport?: boolean;
 }
 
 function parsed(text: string | null | undefined): Given {
@@ -55,9 +58,14 @@ async function engine(asked: Given): Promise<void> {
   rules("workspaces", await randomWorkspaces(seeds, 60, frame), asked.expected?.workspaces);
 }
 
+async function transport(): Promise<void> {
+  const streams = 4;
+  for (const kept of await conformance(nativeTransport(streams), streams)) say("transport", kept);
+}
+
 async function mesh(asked: Given, code: string): Promise<void> {
   await meshProof({ code, ...(asked.relays === undefined ? {} : { relays: asked.relays }), ...(asked.bind ? { bind: asked.bind } : {}), ...(asked.session ? { session: asked.session } : {}) },
-    { transport: nativeTransport, publicKeyOf }, say);
+    { transport: nativeTransport(meshLimits.streams), publicKeyOf }, say);
 }
 
 async function run(work: () => Promise<void>): Promise<void> {
@@ -78,6 +86,7 @@ async function run(work: () => Promise<void>): Promise<void> {
 void run(async () => {
   asked = await given();
   await engine(asked);
+  if (asked.transport) await transport();
   if (asked.code) await mesh(asked, asked.code);
   else say("mesh", "no enrolment code given: paste one from \"pikibun mesh enrol\"");
 });

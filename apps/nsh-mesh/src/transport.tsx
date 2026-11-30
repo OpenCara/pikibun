@@ -63,11 +63,13 @@ function endpoint(native: NativeEndpoint): MeshTransportEndpoint {
   };
 }
 
-export const nativeTransport: MeshTransport = {
-  async open({ secret, alpn, relays, bind }) {
-    return endpoint(await Mesh.open({ secret, alpn, relays: relays === "default" ? null : relays === "none" ? [] : [...relays], bind: bind ?? null }));
-  },
-};
+export function nativeTransport(streams?: number): MeshTransport {
+  return {
+    async open({ secret, alpn, relays, bind }) {
+      return endpoint(await Mesh.open({ secret, alpn, relays: relays === "default" ? null : relays === "none" ? [] : [...relays], bind: bind ?? null, streams: streams ?? null }));
+    },
+  };
+}
 
 export const publicKeyOf = (secret: Uint8Array): Uint8Array => Mesh.publicKey(secret);
 

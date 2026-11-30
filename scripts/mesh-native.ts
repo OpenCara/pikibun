@@ -59,7 +59,7 @@ async function keepLocks(): Promise<void> {
 async function toolchain(): Promise<string> {
   const channel = /^channel = "([0-9.]+)"$/m.exec(await readFile(join(crate, "rust-toolchain.toml"), "utf8"))?.[1];
   if (!channel) throw new Error("apps/nsh/ext/pikibun-mesh/rust-toolchain.toml names no version of Rust");
-  const found = spawnSync("cargo", ["--version"], { encoding: "utf8", shell: process.platform === "win32", env: { ...process.env, RUSTUP_TOOLCHAIN: channel } });
+  const found = spawnSync("cargo", ["--version"], { encoding: "utf8", env: { ...process.env, RUSTUP_TOOLCHAIN: channel } });
   if (found.status !== 0 || !found.stdout.includes(` ${channel} `)) {
     throw new Error(`The mesh's Rust module is built with Rust ${channel} (rustup toolchain install ${channel} --profile minimal, from https://rustup.rs): ${(found.stderr || found.stdout || "no cargo on the PATH").trim().split("\n")[0]}`);
   }
@@ -89,24 +89,34 @@ try {
   const people = await randomPeople(seeds);
   const workspaces = await randomWorkspaces(seeds);
   console.log(`Node.js settled ${seeds} random logs of people as ${people.digest} and of workspaces as ${workspaces.digest}, in ${Date.now() - started} ms.`);
-  const proof: Record<string, unknown> = { seeds, expected: { people: people.digest, workspaces: workspaces.digest } };
-  let workspace: string | undefined;
+  const proof: Record<string, unknown> = { seeds, sockets: withHost, expected: { people: people.digest, workspaces: workspaces.digest } };
   const serves = process.platform !== "win32";
-  if (withHost) {
+  const test = (more: string[], given: Record<string, unknown>) => nsh(["test", ...more, ...(target ? ["--target", target] : []), ...args], { PIKIBUN_MESH_PROOF: JSON.stringify(given), RUSTUP_TOOLCHAIN: rust });
+  if (target && components[target]) await nshComponent(components[target]);
+  if (!updateLocks) await seedLocks();
+  status = target ? 0 : await nsh(["check"], { RUSTUP_TOOLCHAIN: rust });
+  if (status === 0) status = await test(target ? ["tests/proof.test.tsx"] : [], proof);
+  if (updateLocks) await keepLocks();
+  const drifted = updateLocks ? [] : await driftedLocks();
+  if (drifted.length) {
+    console.error(`Cargo resolved other crates than the ones pinned: ${drifted.join("; ")}. Run "pnpm test:mesh-native --update-locks${target ? ` --target ${target}` : ""}" and review the change.`);
+    status ||= 1;
+  }
+  if (withHost && status === 0) {
     directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-native-")));
     await chmod(directory, 0o700);
-    const state = directory;
-    host = await HostMesh.start(state, {
+    const home = directory;
+    host = await HostMesh.start(home, {
       relays: "none", bind: reach ? `0.0.0.0:0` : "127.0.0.1:0", name: "The proof's host", syncMs: 3_600_000,
       ...(serves ? {
         sessions: (authority, device) => new RunnerRuntime({
-          directory: join(state, "mesh", "runner"), device,
+          directory: join(home, "mesh", "runner"), device,
           models: { manifest: () => Promise.resolve([model]), resolve: chosen => Promise.resolve({ models: runnerModels(chosen, true), provider: chosen.provider, modelId: chosen.modelId }) },
           runner: { allowFaux: true, unsandboxed: true },
         }, authority),
       } : {}),
     });
-    workspace = await host.logs.foundWorkspace("Proof team");
+    const workspace = await host.logs.foundWorkspace("Proof team");
     let code = await host.logs.enrolCode();
     if (reach) {
       const decoded = decodeMeshCode(code);
@@ -115,24 +125,13 @@ try {
       code = encodeMeshCode({ ...decoded, address: { device: decoded.address.device, direct: [`${reach}:${port}`] } });
     }
     console.log(`A Pikibun host with iroh's Node.js binding listens at ${JSON.stringify(host.address())}, as person ${host.person}, with the workspace ${workspace}.`);
-    Object.assign(proof, { code, relays: "none", ...(reach ? {} : { bind: "127.0.0.1:0" }), ...(serves ? { session: SESSION } : {}) });
-  }
-  if (target && components[target]) await nshComponent(components[target]);
-  if (!updateLocks) await seedLocks();
-  const files = args.some(argument => !argument.startsWith("-")) || !target ? [] : ["tests/proof.test.tsx"];
-  status = await nsh(["test", ...files, ...(target ? ["--target", target] : []), ...args], { PIKIBUN_MESH_PROOF: JSON.stringify(proof), RUSTUP_TOOLCHAIN: rust });
-  if (updateLocks) await keepLocks();
-  const drifted = updateLocks ? [] : await driftedLocks();
-  if (drifted.length) {
-    console.error(`Cargo resolved other crates than the ones pinned: ${drifted.join("; ")}. Run "pnpm test:mesh-native --update-locks${target ? ` --target ${target}` : ""}" and review the change.`);
-    status ||= 1;
-  }
-  if (host && status === 0) {
+    status = await test(["tests/proof.test.tsx", "--filter", "reaches a Pikibun host"], { ...proof, code, relays: "none", ...(reach ? {} : { bind: "127.0.0.1:0" }), ...(serves ? { session: SESSION } : {}) });
+    if (status !== 0) throw new Error("The app's proof against the host failed");
     const { state } = await host.logs.me();
     const device = state.devices.find(item => item.kind === "app");
     if (!device) throw new Error("The host's own log lists no app device after the proof");
     if (!device.address) throw new Error("The host's log doesn't say where the app is reached: it never took the operation the app signed");
-    const hosted = workspace ? await host.sessions.hosted(workspace) : [];
+    const hosted = await host.sessions.hosted(workspace);
     if (serves && !hosted.some(session => session.title === SESSION)) throw new Error("The host keeps no session the app started");
     console.log(`The host's log lists the app ${device.key} ("${device.name}"), reached at ${JSON.stringify(device.address)}${serves ? `, and the host keeps ${hosted.length} session of that workspace` : ""}.`);
   }

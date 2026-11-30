@@ -9,7 +9,7 @@ use std::{
 
 use iroh::{
     Endpoint, EndpointAddr, PublicKey, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
-    endpoint::{Incoming, presets},
+    endpoint::{Incoming, QuicTransportConfig, VarInt, presets},
 };
 use nsh_core::{element::Local, prelude::*};
 use tokio::sync::watch;
@@ -32,6 +32,8 @@ pub struct MeshOpen {
     pub relays: Option<Vec<String>>,
     /// Where it listens, as `address:port`, when given.
     pub bind: Option<String>,
+    /// The most two-way streams a peer may have open towards this endpoint at once, and then no one-way stream, from a connection's handshake on. Left out, a peer may open 100 of each before a connection's own limit holds it.
+    pub streams: Option<u32>,
 }
 
 /// Where an endpoint is reached.
@@ -125,12 +127,18 @@ pub(crate) fn open(options: MeshOpen, sys: System) -> Result<Later<MeshEndpoint>
         Some(list) => RelayMode::custom(list.iter().map(|text| relay(text)).collect::<Result<Vec<_>, _>>()?),
     };
     let bind = options.bind.as_deref().map(address).transpose()?;
+    let streams = options.streams;
     let opened = sys.locals.get::<Opened>();
     Ok(Later::new(async move {
         let shared = run(async move {
             let mut builder = Endpoint::builder(presets::Minimal).relay_mode(relays).alpns(vec![alpn.clone()]).secret_key(secret);
             if let Some(bind) = bind {
                 builder = builder.bind_addr(bind).map_err(Failure::new)?;
+            }
+            if let Some(streams) = streams {
+                builder = builder.transport_config(
+                    QuicTransportConfig::builder().max_concurrent_bidi_streams(VarInt::from_u32(streams)).max_concurrent_uni_streams(VarInt::from_u32(0)).build(),
+                );
             }
             let endpoint = builder.bind().await.map_err(Failure::new)?;
             let (changed, changes) = watch::channel(0u32);
