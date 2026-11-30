@@ -83,6 +83,7 @@ export class MeshSessions {
   readonly #raw = new Map<string, { at: number; view: Promise<SessionView> }>();
   readonly #followed = new Map<string, { at: number; version: number; log: string }>();
   readonly #starting = new Map<string, HostedSession>();
+  readonly #changing = new Map<string, Promise<void>>();
   readonly #stopping = new AbortController();
   readonly #now: () => number;
   #runtime?: SessionRuntime;
@@ -176,6 +177,14 @@ export class MeshSessions {
     if (Object.keys(grants).length) await writePrivate(path, JSON.stringify({ version: 1, grants }), "replace");
     else await unlink(path).catch(() => {});
     this.#grants.set(session, grants);
+  }
+
+  #oneAtATime<T>(session: string, work: () => Promise<T>): Promise<T> {
+    const done = (this.#changing.get(session) ?? Promise.resolve()).then(work, work);
+    const settled = done.then(() => {}, () => {});
+    this.#changing.set(session, settled);
+    void settled.then(() => { if (this.#changing.get(session) === settled) this.#changing.delete(session); });
+    return done;
   }
 
   async #judge(asker: Asker, hosted: HostedSession, permission: Permission, ownerOnly = false): Promise<Judged> {
@@ -356,18 +365,23 @@ export class MeshSessions {
       return page;
     }
     if (action === "grants" || action === "grant") {
-      const grants = { ...judged.standing.grants };
-      if (action === "grant") {
-        if (!input || !only("member", "role") || typeof input.member !== "string" || !OPERATION_ID.test(input.member) || (input.role !== null && !isSessionRole(input.role))) throw new RunnerError(400, "Invalid session role");
-        if (input.role === null) delete grants[input.member];
-        else {
-          const refusal = grantRefusal(judged.workspace!.state, judged.standing, asker.person, input.member, input.role);
-          if (refusal) throw new RunnerError(403, refusal);
-          grants[input.member] = input.role;
-        }
-        await this.#saveGrants(hosted.id, grants);
+      if (action === "grant" && (!input || !only("member", "role") || typeof input.member !== "string" || !OPERATION_ID.test(input.member) || (input.role !== null && !isSessionRole(input.role)))) {
+        throw new RunnerError(400, "Invalid session role");
       }
-      return { owner: hosted.owner, grants: Object.entries(grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) };
+      return this.#oneAtATime(hosted.id, async () => {
+        const grants = { ...await this.#sessionGrants(hosted.id) };
+        if (action === "grant") {
+          const { member, role } = input as { member: string; role: SessionRole | null };
+          if (role === null) delete grants[member];
+          else {
+            const refusal = grantRefusal(judged.workspace!.state, { owner: hosted.owner, grants }, asker.person, member, role);
+            if (refusal) throw new RunnerError(403, refusal);
+            grants[member] = role;
+          }
+          await this.#saveGrants(hosted.id, grants);
+        }
+        return { owner: hosted.owner, grants: Object.entries(grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) };
+      });
     }
     return shapedAnswer(action, await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body));
   }

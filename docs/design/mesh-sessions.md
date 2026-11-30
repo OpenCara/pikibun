@@ -106,7 +106,7 @@ same answer.
   session went through its owner's membership: it runs as its owner, and its owner has left.
 - **Session roles are kept with the session, on its host** (`mesh/sessions/<session>.json`), not in a log: a
   session isn't in a log, and its owner, who gives them, may hold no role that writes to the workspace's. `grant`
-  sets or takes away one and `grants` lists them. As on the Pikibun server, nobody gives a role with a permission
+  sets or takes away one, one change at a time for a session, and `grants` lists them. As on the Pikibun server, nobody gives a role with a permission
   they lack, a viewer is given only read, the owner's own access can't be changed, and a role only adds to what the
   workspace's role gives.
 - **Which hosts take whose sessions is the host's person's choice.** A host takes sessions from its own person in
@@ -258,13 +258,18 @@ host's own decision. On the branch:
 - **The rules** for sessions and tool groups (`packages/shared/src/mesh-sessions.ts`), and the host's decision from
   them (`MeshSessions`).
 - **The mesh's sessions on a host** (`RunnerRuntime`): the same runner that serves the Pikibun server's, with the
-  host's decision in place of the authorization callback and nothing in place of the rest. Every host that
-  `pikibun connect` or the app starts serves them. A session has the file tools.
+  host's decision in place of the authorization callback and nothing in place of the rest. A session's actions are
+  one function for both (`actOnSession` in `apps/runner/src/server.ts`), reached by a ticket from the relay and by
+  the host's decision from the mesh. Every host that `pikibun connect` or the app starts serves them. A session has
+  the file tools.
 - **Session roles, sharing a host, and the ledger with its list.**
 - **`pikibun mesh`**: `share` and `unshare`, `sessions` (this host's, or with `--host` a member's, asked over iroh),
   `allowed`, and `setting` for a workspace's settings.
 
-Checked by `tests/mesh-sessions.test.ts`, between hosts on one computer with no relay: a member starts a session on
+Checked by `tests/mesh-sessions.test.ts`, between hosts on one computer with no relay, on Linux and macOS. On
+Windows only the requests, the rules, the ledger and the endpoint's part run: the others start sessions on a host
+without the sandbox, which CI's Windows job runs nowhere else, and the one run that tried them there hung without
+saying where. What was checked: a member starts a session on
 another member's host, sends it messages and watches the answers arrive; each role is refused what it may not do; a
 secret is hidden before a view, a file or earlier entries leave the host; a tool group set in the log stops a
 sender's tool; a session role adds and is taken away; a removal that a host hasn't heard of changes nothing there,

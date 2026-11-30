@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,10 +25,11 @@ import type { SessionView, WorkspaceRole } from "../packages/shared/src/types.js
 import type { UserLogState } from "../packages/shared/src/user-log.js";
 import { applyViewPatch, type SessionViewPatch } from "../packages/shared/src/view-patch.js";
 import type { WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
+import { bash, git } from "./helpers/workspaces.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
 const bounded = { timeout: 120_000 };
-const sessions = { timeout: 180_000, skip: !["linux", "darwin", "win32"].includes(process.platform) || spawnSync("git", ["--version"]).status !== 0 };
+const sessions = { timeout: 180_000, skip: process.platform !== "win32" && git && bash ? false : "a session on a host without the sandbox needs a POSIX host with git and bash" };
 const faux = { provider: "faux", modelId: "faux-1" };
 const fauxModel: MeshModel = { ...faux, name: "Deterministic test provider" };
 
