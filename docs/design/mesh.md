@@ -1,6 +1,6 @@
 # Pikibun as a mesh, without a server
 
-Status: being built, its first step only ([What is built](#what-is-built)). The direction is the project owner's, from a
+Status: being built: its first step on hosts, and the rules of its second ([What is built](#what-is-built)). The direction is the project owner's, from a
 design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
 They also decided how Pikibun gets there: in full and once, with nothing kept compatible with the server it has today
 ([The cut-over](#the-cut-over)). The transport was chosen after measuring three libraries between real hosts
@@ -263,7 +263,9 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Step 1, on hosts.
+Step 1, on hosts, is below. Of step 2, on the cut-over's branch: signed operations, and the rules that turn a
+workspace's log into its members, their roles, its owners' order and its name
+([A workspace's log and its rules](mesh-log.md), which also says what step 2 still lacks). No host keeps a log yet.
 
 - **The device key.** A host makes an Ed25519 key of its own the first time it starts: `device.json` in its state
   directory (`apps/runner/src/mesh/device-key.ts`), `0600` and linked into place, as the identity key is. It is the
@@ -318,6 +320,8 @@ measurements above are what is known about that.
 - **Share links.** A page for someone with no account needs a host that anyone can reach.
 - **History while a host is offline.** A session's conversation stays on its host, as today. Whether a person's other
   trusted hosts keep a copy is undecided.
-- **How the logs stay small.** Probably snapshots that owners sign; not designed.
+- **How the logs stay small.** A founder hands the workspace to a successor log that starts from its members and
+  their roles ([Handing a workspace over](mesh-log.md#handing-a-workspace-over)). When hosts do that, and how they
+  follow it, isn't designed.
 - **What the branch merges without.** The services above have no answer yet, so each either gets one on the branch
   or is gone from Pikibun when the branch merges ([The cut-over](#the-cut-over)).

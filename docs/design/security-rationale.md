@@ -670,6 +670,27 @@ Every host started by `pikibun connect` or by the app opens an iroh endpoint ([d
 - **A relay learns who talks to whom.** The relays are iroh's public ones until the project runs its own; a host's owner names others, or none, with `--relay` or `PIKIBUN_MESH_RELAYS`. A relay may be addressed by plain `http://`, for one on a machine without a certificate ([decision 9](mesh.md#decisions)): the network between then sees what the relay sees, and still nothing of what the peers say.
 - **Not covered:** an endpoint doesn't know whose device is asking, and whoever has a host's address learns that it is online.
 
+## A workspace's log
+
+In the mesh no server says who may do what: each host computes it from the workspace's signed operations
+([the rules, and why each is as it is](mesh-log.md)). They are on the cut-over's branch, and no host decides anything
+from them yet. What they rest on:
+
+- **An operation's past is fixed by its hash.** Each operation names the ones its author had seen by the SHA-256 of
+  their content, so "before" and "after" are read from the operations themselves and never from a time someone
+  claims.
+- **Nobody changes an equal or a senior**, the founder is fixed, and an appointed owner is always below their
+  appointer, so two people can never validly remove each other and no tie has to be broken between them.
+- **A senior's change beats what its target did unseen.** A removed member's key can still sign, and can name only
+  old operations to look earlier; whatever the removal didn't name is dropped, with everything that stood on it.
+- **The state is one function of the operations held**, whatever order they arrived in. The tests judge hundreds of
+  random logs on every run, shuffled, and also check that judging every operation again against the result changes
+  nothing.
+- **The first owner's place is never handed over inside a log**, where its former holder's key could take it back:
+  the workspace is handed to a successor log.
+- **Not covered:** the founder's key is the workspace; someone who stepped down can act at their old role by signing
+  as if before, until someone above confirms it; and a host learns of a removal only when the operation reaches it.
+
 ## Single instance
 
 The server holds a database lock while it runs ([One server per database](../self-hosting.md#one-server-per-database)): live state (connected hosts, requests in flight, live updates, the password hashing queue) is in memory, and a second server would split it. On Postgres the lock lives on a connection of its own, which the server keeps watching (`apps/server/src/db/instance-lock.ts`): if that connection drops it takes the lock again, and if another server got it first, or the database stays unreachable for a minute, it stops rather than run beside it.
