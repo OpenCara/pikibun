@@ -53,7 +53,7 @@ function hostError(error: unknown, fallback: string): HostError {
   if (error instanceof HostFailure) return { code: error.code, message: error.message };
   if (error instanceof LocalViewUnavailable) return { code: "not-running", message: error.message };
   if (error instanceof RunnerError && error.status === 404) return { code: "not-found", message: "This host has no such session." };
-  if (error instanceof RunnerLeaseBusyError) return { code: "lease-busy", message: "Another Pikibun connector is already running with this computer's pairing, for example `pikibun connect` in a terminal. Stop it there, then start the host here." };
+  if (error instanceof RunnerLeaseBusyError) return { code: "lease-busy", message: "Another Pikibun host is already running from this computer's state directory, for example `pikibun connect` in a terminal. Stop it there, then start the host here." };
   if (error instanceof ConnectorSetupError) return { code: "setup", message: error.message };
   return { code: "failed", message: fallback };
 }
@@ -144,7 +144,7 @@ async function start(request: Start): Promise<void> {
       const expected = running.stopRequested;
       running = undefined;
       status("stopped");
-      if (!expected) emit({ type: "failed", error: { code: "failed", message: "The host stopped unexpectedly: it lost its lock on this computer's pairing. Start it again." } });
+      if (!expected) emit({ type: "failed", error: { code: "failed", message: "The host stopped unexpectedly: it lost its lock on its state directory. Start it again." } });
     },
     onWarning: (warning, detail) => log("warning", warning === "identity-unavailable" ? `Your identity couldn't be read or made (${detail}), so this host's private sessions aren't portable until it can.` : "Some resource domains are unavailable; commands stay limited to the sessions that may run them without limits."),
   });
