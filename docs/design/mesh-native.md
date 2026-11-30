@@ -18,17 +18,18 @@ what trying it found.
   `Uint8Array`. A cut-down app with it reached a host that runs iroh's Node.js binding 1.2.0, pinged it, was enrolled
   by its code as an `app`, fetched and verified its person's log, signed an operation the host then came and took,
   and listed, started and watched a session: on Native Shell's engine alone, in a terminal, in desktop windows and
-  in an iPhone simulator, on Linux, macOS and Windows, each time with the host on the same computer. It did so
-  twice, with a little client written for the proof and with [part 5a's](mesh-apps.md) own endpoint and
-  `MeshClient`, which run in Native Shell's engine as they are. It was packaged for all five native targets, Android
-  among them, and ran on no phone
+  in an iPhone simulator, on Linux, macOS and Windows, each time with the host on the same computer. On Windows it
+  listed sessions and started none, since a host there starts none without its sandbox. It did so twice, with a
+  little client written for the proof and with [part 5a's](mesh-apps.md) own endpoint and `MeshClient`, which run in
+  Native Shell's engine as they are. It was packaged for all five native targets, Android among them, and ran on no
+  phone
   ([What was run, and where](#what-was-run-and-where)).
 - **Native Shell's engine has the cryptography the rules need.** Ed25519 and SHA-256 are in its WebCrypto, and random
   logs settle there to the states Node.js computes. The module signs, verifies and hashes nothing; it derives a public
   key from a secret, which the engine can't ([The rules in Native Shell's engine](#the-rules-in-native-shells-engine)).
 - **Building from source is less of a change than decision 11 feared.** A release's macOS, Windows and iPhone apps
-  are built from source on CI's runners already. The module adds about 8 MB to each, and nothing on the web as long
-  as the web build doesn't list it. What does change: Linux, Android and the terminal app's six hosts, which are
+  are built from source on CI's runners already. The module adds about 8 MB to a stripped binary, measured on macOS
+  alone, and nothing on the web as long as the web build doesn't list it. What does change: Linux, Android and the terminal app's six hosts, which are
   prebuilt today, and every job that tests the app ([What it costs](#what-it-costs)).
 - **An app has nowhere good to keep its key yet.** Native Shell's storage is one plain file. The module could keep the
   key in the system's keychain, which nothing here builds
@@ -191,7 +192,7 @@ it is. `--update-locks` takes the lock files a build wrote as the pinned ones.
 `.github/workflows/mesh-native.yml` runs these as eight jobs, for the pull requests that change the module, the
 proof, or the mesh's code in `packages/shared` and `apps/runner` that the proof speaks to, and by hand. It is a
 workflow of its own and not a job of `ci.yml`, so a pull request's `verify` doesn't wait for it: every job compiles
-Native Shell and iroh from nothing, and the slowest takes fifty minutes.
+Native Shell and iroh from nothing, and the slowest took forty to fifty minutes.
 
 ### What was run, and where
 
@@ -203,28 +204,33 @@ an app on one computer over loopback, with no relay.
 | Where | On Native Shell's engine alone (headless) | In a terminal (`--target tui`) | In a window |
 |---|---|---|---|
 | Linux x64 (`ubuntu-latest`) | All of it | All of it | All of it, in a GTK window on a virtual display (`--target linux` under Xvfb) |
-| macOS arm64 (`macos-latest`) | All of it | All of it | The rules in an AppKit window (`--target macos`). The transport's nine checks passed there too, but the test never saw the app's last line, which was below the window's edge: the app now shows its lines as one text |
+| macOS arm64 (`macos-latest`) | All of it | All of it | All of it, in an AppKit window (`--target macos`) |
 | Windows x64 (`windows-latest`) | All of it but starting a session | All of it but starting a session | All of it but starting a session (`--target windows`) |
 | An iPhone simulator, on `macos-latest` | | | All of it (`--target ios`) |
 
 "All of it" is the seven steps above: the rules' random logs, the transport's contract, and against a host a ping, the
 streams, the enrolment, the person's log, the signed operation the host came for, the workspace's log, and a session
-listed, started and watched, by the proof's client and again by the mesh's own. On Windows the app lists the workspace's sessions and starts none: a host starts a
-session without its sandbox only on a POSIX computer (`tests/mesh-sessions.test.ts` skips there for the same reason).
+listed, started and watched, by the mesh's own client and again by the proof's. On Windows the app lists the
+workspace's sessions and starts none: a host starts a session without its sandbox only on a POSIX computer
+(`tests/mesh-sessions.test.ts` skips there for the same reason).
 
 What the runs measured of a host:
 
-- **A ping** was answered in 4 to 10 ms on Linux and Windows and in 33 to 79 ms on the macOS runners, on a direct path.
+- **A ping**, its dial included, was answered in 2 to 23 ms on Linux and Windows, in 2 to 62 ms on the macOS
+  runners, and in 65 to 571 ms in the simulator, always on a direct path. The longest was the app's first use of
+  the network.
 - **The host's iroh let the app hold 48 streams open at once**, each time, though the host asks it for at most 16
   once it has accepted a connection ([A peer's streams](#a-peers-streams)).
 - **Stopping a watch** ended the read in flight at once: 0 or 1 ms later, and once 11 ms.
 
-**Through relays** (`--relays default`, on Linux, headless): the host's code named it by its relay alone
-(`use1-1.relay.n0.iroh.link`, one of iroh's public relays), the app reached it, and the proof ran to its end. In that
-run the app signed its address before it had a relay of its own, so the host dialled it at its own addresses; the
-proof now waits for the relay. The path iroh reported at the ping was already direct, 54 ms after the app first dialled:
-on one computer iroh finds the direct path at once, so no run here says how a relayed path carries a session. That job
-may fail without failing the workflow, since the project doesn't run those relays.
+**Through relays** (`--relays default`, on Linux, headless): the host's codes named it by its relay alone
+(`use1-1.relay.n0.iroh.link`, one of iroh's public relays), and both clients reached it and ran to the end. The
+proof's client had a relay of its own before it signed, and named itself by that alone; the host dialled it there and
+took its operation, and the host's log ends with both of the app's devices reached at that relay and nowhere else.
+The first ping took 212 ms for the mesh's own client and 117 ms for the proof's, and iroh called the path direct by
+then: on one computer it finds the direct path at once, so no run here says how a relayed path carries a session.
+That job may fail without failing the workflow, since the project doesn't run those relays; it passed both times it
+ran.
 
 **Packaged and not started**: the app for macOS, Windows (with its installer), Linux, Android (two ABIs, signed with
 the debug key) and iPhones (unsigned), each on a runner of that kind and Android on Linux
@@ -239,15 +245,16 @@ run unchanged in Native Shell's engine (QuickJS, with a standard library that ha
   and `digest`. RFC 8032's first three test vectors sign to the same bytes.
 - **300 random logs of people and 300 of workspaces settle to the same states as in Node.js**: 15,150 operations each,
   every log in three orders, compared by the SHA-256 of the states' canonical JSON, on every platform below.
-- **It is fast enough**, and five to ten times slower than Node.js at settling logs:
+- **It is fast enough**, and four to ten times slower than Node.js at settling logs. GitHub's runners differ from
+  run to run, so theirs are ranges:
 
   | Where | Signatures a second | Verifications a second | The 600 logs in the engine | In Node.js |
   |---|---|---|---|---|
   | The Mac (M3 Max), headless | 35,000 | 26,000 | 19 s | 3 s |
-  | Linux x64, GitHub's runner | 23,000 | 23,000 | 37 s | 7 s |
-  | Windows x64, GitHub's runner | 21,000 | 22,000 | 46 s | 8 s |
-  | macOS arm64, GitHub's runner | 16,000 to 26,000 | 10,000 to 18,000 | 29 to 50 s | 8 to 10 s |
-  | An iPhone simulator on that runner | 20,000 | 17,000 | 46 s | 5 s |
+  | Linux x64, GitHub's runner | 20,000 to 24,000 | 20,000 to 23,000 | 37 to 50 s | 7 to 10 s |
+  | Windows x64, GitHub's runner | 20,000 to 29,000 | 21,000 to 28,000 | 33 to 46 s | 5 to 8 s |
+  | macOS arm64, GitHub's runner | 16,000 to 26,000 | 10,000 to 18,000 | 22 to 50 s | 4 to 12 s |
+  | An iPhone simulator on that runner | 16,000 to 21,000 | 8,000 to 18,000 | 46 to 72 s | 5 to 7 s |
 - **It agrees with Node.js on signatures that implementations disagree on.** Of the twelve cases of
   [ed25519-speccheck](https://github.com/novifinancial/ed25519-speccheck) (small-order keys and points, non-canonical
   encodings), both accept the fourth and refuse the rest. Hosts and apps that verified differently would settle one
@@ -344,26 +351,28 @@ command needs: a small program that describes the module (for the TypeScript dec
 ### Time
 
 Each with nothing built yet. The module's describing program comes first in every build and compiles iroh and Native
-Shell's core; what follows it reuses that.
+Shell's core; what follows it reuses that. GitHub's runners gave different times from run to run, the macOS ones up to
+threefold, so theirs are the ranges of the runs here.
 
 | What | The Mac | Linux runner | macOS runner | Windows runner |
 |---|---|---|---|---|
-| The describing program | 56 s to 1 min 11 s | 4 min to 5 min 39 s | 6 min 28 s to 7 min 47 s | 7 min 44 s to 10 min 39 s |
-| Then the headless runner, for `nsh test` | 1 min 57 s to 2 min 21 s | 7 min 44 s to 10 min 37 s | 13 min 21 s | 13 min 51 s |
-| Then the terminal's development host | 1 min 19 s | 5 min 23 s | 10 min 57 s | 10 min 4 s |
-| Then the desktop's development host | | 5 min 53 s | 9 min 21 s | 10 min 49 s |
-| The describing program and an iPhone simulator's development host | | | 2 min 25 s and 5 min 41 s | |
-| The proof app's release runner, after the describing program | | 7 min 18 s | 10 min 8 s | 12 min 39 s |
-| Its Android library, one ABI | | 5 min 55 s and 5 min 27 s | | |
-| Its iPhone runner, release | 1 min 3 s | | 3 min 22 s, after the simulator's host | |
+| The describing program | 56 s to 1 min 11 s | 4 min to 5 min 39 s | 2 min 27 s to 7 min 47 s | 6 min 16 s to 10 min 39 s |
+| Then the headless runner, for `nsh test` | 1 min 57 s to 2 min 21 s | 7 min 44 s to 10 min 37 s | 4 min 50 s to 13 min 21 s | 12 min 30 s to 14 min 25 s |
+| Then the terminal's development host | 1 min 19 s | 5 min 23 s to 7 min 10 s | 3 min 24 s to 11 min 33 s | 8 min 27 s to 10 min 4 s |
+| Then the desktop's development host | | 5 min 53 s to 6 min 13 s | 2 min 52 s to 12 min 26 s | 8 min 58 s to 10 min 49 s |
+| The describing program and an iPhone simulator's development host | | | 2 min 25 s and 5 min 41 s; 5 min 14 s and 12 min 31 s | |
+| The proof app's release runner, after the describing program | | 7 min 18 s | 10 min 8 s to 10 min 54 s | 9 min 30 s to 12 min 39 s |
+| Its Android library, one ABI | | 5 min 23 s to 5 min 55 s | | |
+| Its iPhone runner, release | 1 min 3 s | | 3 min 22 s to 7 min 2 s, after the simulator's host | |
 | Pikibun's macOS runner, release | 1 min 17 s; 1 min 5 s without the module | | 8 min 36 s without the module, in the last release | |
 | The terminal host, release | 1 min 34 s, with iroh or without | | | |
 | Pikibun's web runtime | 2 min 23 s; 11 s to package the prebuilt one | | | |
 
-So a job that tests or packages with the module spends 12 to 23 minutes building on a GitHub runner: 12 on Linux,
-18 to 20 on macOS, 22 to 23 on Windows. Today a job that tests the app builds nothing, and a release builds for 8 to
-9 minutes for macOS and for Windows and 15 for iPhones; on the Mac the module doubled the macOS build. Caching Cargo's
-output would bring a build down to the few seconds a second step takes here, at 3 to 9 GB for each job.
+So a job that tests or packages with the module spends 7 to 23 minutes building on a GitHub runner: 12 to 16 on
+Linux, 7 to 20 on macOS, 17 to 23 on Windows. Today a job that tests the app builds nothing, and a release builds
+for 8 to 9 minutes for macOS and for Windows and 15 for iPhones; on the Mac the module doubled the macOS build.
+Caching Cargo's output would bring a build down to the few seconds a second step takes here, at 3 to 9 GB for each
+job.
 
 ### Size
 
@@ -387,9 +396,9 @@ them, where Linux's and Android's runners are the prebuilt ones with every featu
 | Target | The proof's app | Pikibun 0.45.0 as released |
 |---|---|---|
 | macOS arm64 | 55.9 MB, the runner in the `.app` | 24.7 MB, the `.dmg` |
-| Windows x64 | 52.6 MB, the `.exe`; 14.7 MB, its installer | 16.3 MB, the installer |
+| Windows x64 | 52.6 MB, the `.exe`; 14.8 MB, its installer | 16.3 MB, the installer |
 | Linux x64 | 70.7 MB, the runner; 22.6 MB, the `.tar.gz` | 26.5 MB, the `.tar.gz` |
-| Android, arm64-v8a and armeabi-v7a | 70.2 MB, the `.apk` | 90.5 MB, the `.apk` |
+| Android, arm64-v8a and armeabi-v7a | 70.3 MB, the `.apk` | 90.5 MB, the `.apk` |
 | iPhone | 54.8 MB, the runner in the unsigned `.app` | Not among a release's files |
 
 ### What releases and CI would have to change

@@ -339,11 +339,12 @@ Step 1, on hosts, is below. Steps 2 to 4 and parts 5a and 5b are on the cut-over
   in Chromium that is a peer of a host through a relay, enrolled by a code, judging the logs with the same rules;
   and a browser's key that can't be exported, with what a host has to accept for it designed and not built
   ([A browser as a peer of the mesh](mesh-browser.md)). Nothing uses it yet.
-- **Step 5, part 5c**: iroh as a Rust module of the Native Shell app, and a cut-down app that proves it against a
-  host: it is enrolled by a code, reads and verifies its person's log, signs an operation the host takes, and lists,
-  starts and watches a session, on Linux, macOS and Windows and in an iPhone simulator, with the host on the same
-  computer. With it, the logs' rules checked in Native Shell's engine against Node.js, and what building the module
-  costs ([Native Shell's backing](mesh-native.md)). The app itself doesn't link the module: that is part 5d.
+- **Step 5, part 5c**: iroh as a Rust module of the Native Shell app, behind the same interface, and a cut-down app
+  that proves it against a host with part 5a's endpoint and `MeshClient` as they are: it is enrolled by a code, keeps
+  and judges its person's log, signs an operation the host takes, and lists, starts and follows a session, on Linux,
+  macOS and Windows and in an iPhone simulator, with the host on the same computer. With it, the logs' rules checked
+  in Native Shell's engine against Node.js, and what building the module costs
+  ([Native Shell's backing](mesh-native.md)). The app itself doesn't link the module: that is part 5d.
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 
