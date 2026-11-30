@@ -39,8 +39,9 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 
 ## Decisions
 
-The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline. Their details, and 3, 6, 9, 11 and 12, are proposed here and
-still to be confirmed.
+The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline, and then 3, the hand-over of ownership in 2 and the relays
+of 9 as they are written here. The details of the rest, and 6, 11 and 12, are proposed here and still to be
+confirmed.
 
 1. **No authority: a signed log on every host.** A change is an operation, signed by its author's key, that names the
    operations its author had already seen. A host keeps every operation and computes the state with one function,
@@ -51,15 +52,28 @@ still to be confirmed.
 
 2. **A workspace starts from a key.** Its first operation names its founder, and every permission traces back to it:
    with no authority at all, nothing would say whose operations count. A workspace may have several owners, ranked by
-   seniority with the founder first, so that one lost key or one person leaving doesn't freeze it. With every owner
-   lost, the members start a new workspace.
+   seniority with the founder first, so that one lost key or one person leaving doesn't freeze it. Ownership can be
+   handed to another member: an owner appoints one and steps down, and the first owner hands the whole workspace
+   over ([how, and why the two differ](mesh-log.md#handing-a-workspace-over)). With every owner lost, the members
+   start a new workspace.
 
-3. **Conflicts have a fixed winner.** Owners outrank admins, and seniority decides within a rank. A removal wins over
-   whatever the removed member did alongside it, and those operations are dropped. Rank decides, never a timestamp: a
-   removed member still holds their key and can sign operations that claim an earlier time. Matrix, whose rooms are
-   replicated logs with a hierarchy of power, was still repairing its rules for this in 2025
-   ([Project Hydra](https://matrix.org/blog/2025/08/project-hydra-improving-state-res/)), so this is the part to get
-   reviewed hardest.
+3. **Nobody changes an equal or a senior, and conflicts have a fixed winner.** It is the server's rule today,
+   extended to several owners. Only an owner adds, changes or removes admins, and admins manage the roles below
+   theirs. Owners are in a fixed order, the founder first; nobody can be appointed above whoever appointed them, and
+   an owner acts only on owners below. So two people can never validly remove each other, and the one case that
+   can't be settled fairly inside a replicated log never arises. Matrix's maintainers argue that it needs an arbiter
+   from outside ([ERA](https://arxiv.org/abs/2601.22963)), and room version 12 put creators above everyone for it
+   ([Project Hydra](https://matrix.org/blog/2025/08/project-hydra-improving-state-res/)); p2panda removes both
+   parties, which would let one stolen admin key take any other admin down with it. Two rules cover what is left. A
+   change to someone by a senior beats whatever that person did that the senior hadn't seen: those operations are
+   dropped, with anything that depends on them. And of two changes made without knowledge of each other, the more
+   senior author's stands. Which came first is read from which operations name which, never from a clock: a removed
+   member still holds their key and can sign operations that claim an earlier time. The costs: the founder can't be
+   removed by anyone, so a stolen founder key takes the workspace unless the founder handed it over first; a rogue
+   admin is removed only by an owner; and settings changed alongside a removal their author hadn't heard of are lost
+   (sessions aren't in a log, so no work is). There are no votes: a majority of owners can't remove the founder, and
+   the rules' version (decision 12) is how that could come later. [The rules as they are built](mesh-log.md) are the
+   part to get reviewed hardest.
 
 4. **Work continues when no owner or admin host is online.** Each host acts on its own copy. A removal therefore takes
    effect on a host when that host next syncs with any peer that has it, and until then the removed member keeps what
@@ -95,7 +109,10 @@ still to be confirmed.
 9. **Relays have no authority.** A relay sees who talks to whom, not what, and can refuse service; it can't read or
    change anything, and it can be limited to listed endpoint keys. A host with a public address, a domain name and a
    certificate runs iroh's relay beside the connector, with its address discovery (QUIC over UDP), which is how peers
-   behind NAT learn the public address a direct path needs. The project runs a default one. A host without those can
+   behind NAT learn the public address a direct path needs. Peers use iroh's public relays unless they set up their
+   own, and the project runs none (the owner's decision). iroh documents its public relays as rate-limited and for
+   development and hobby use, and a browser, or a phone on a mobile network, connects only through a relay: a team
+   that depends on those sets up its own. A host without a public address, a domain name and a certificate can
    still relay, by a plain HTTP address or through a tunnel; in the one such case measured, the peers stayed on the
    relay. Each device signs "reach me through this relay" into its user's log and an invite link carries the first
    address, so iroh's hosted lookup service isn't used.
@@ -215,6 +232,11 @@ mesh in full, once. So:
 - A connector, an app and a workspace from before the cut-over don't work with ones from after it. Nothing
   negotiates versions between the two.
 
+The owner also decided how it lands: steps 2 to 6 are built on one branch and merged together, while `main` keeps
+taking fixes for the server it still has. The branch has to reach step 6 and not 5, since pushes and the GitHub tools
+go through the server until step 6 replaces them. Its tests pass at every commit, so what a step replaces is deleted
+on the branch once nothing there uses it, and the branch merges only when all of it is gone.
+
 The order of the steps is proposed here, not the owner's. Each stands on the ones before it.
 
 | Step | What | What it replaces |
@@ -227,8 +249,17 @@ The order of the steps is proposed here, not the owner's. Each stands on the one
 | 6 | Credentials, skills, extensions and plugins on their owner's trusted hosts, offered to workspaces and lent through the lender's host (decisions 6 and 7) | The vault, the GitHub broker and push identities |
 | 7 | Relays of our own with address records in the logs (decision 9), and whatever the [open questions](#open-questions) settle on | What is left of the server |
 
-Between step 2 and step 5 the apps have no server to talk to and no hosts that answer them yet, so those steps
-can't be released one at a time: see [Open questions](#open-questions) for how they land.
+### Moving an existing workspace
+
+The owner decided that what a Pikibun server holds today moves over, and that no code of the server stays to do it.
+Workspaces, members, roles, settings and credentials move; sessions are already on their hosts.
+
+- The last release of the Pikibun server, from `main`, gets an export command: one file for each workspace, with
+  its members, their roles and its settings.
+- The mesh reads that file and nothing else of the server. A workspace's owner signs a founding operation that
+  carries the members and their roles ([a founding operation can](mesh-log.md#founding)), so the new log starts where
+  the server's rows ended.
+- How each credential reaches a host its owner trusts belongs to step 6 and isn't designed.
 
 ## What is built
 
@@ -247,7 +278,7 @@ Step 1, on hosts.
 - **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key before they pair or
   connect (`apps/runner/src/mesh/endpoint.ts` and `host.ts`), and stop if they can't. The host that a Pikibun on
   this computer runs for itself (`pikibun serve`) opens none: it goes with the server. An endpoint uses iroh's public
-  relays until the project runs its own, or the ones `--relay` or `PIKIBUN_MESH_RELAYS` name (`none` for no relay),
+  relays, or the ones `--relay` or `PIKIBUN_MESH_RELAYS` name (`none` for no relay),
   and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its
   direct addresses (`MeshAddress` in `packages/shared/src/mesh.ts`).
 - **Requests.** One protocol, `pikibun/mesh/1`. A request is one JSON message on a stream of its own and its answer
@@ -288,12 +319,5 @@ measurements above are what is known about that.
 - **History while a host is offline.** A session's conversation stays on its host, as today. Whether a person's other
   trusted hosts keep a copy is undecided.
 - **How the logs stay small.** Probably snapshots that owners sign; not designed.
-- **How the cut-over lands.** Steps 2 to 5 don't work one at a time ([The cut-over](#the-cut-over)). Either they
-  are built on one branch and merged together, while `main` keeps taking fixes for the server it still has, or each
-  is merged as it is built and nothing is released from `main` until step 5 is in. Undecided.
-- **What an existing workspace keeps.** The owner ruled out compatibility between the two architectures, not what
-  happens to the workspaces, sessions and credentials a Pikibun server holds today. The first version of this note
-  had an existing workspace move by its owner signing a founding operation written from the server's rows; sessions
-  are already on their hosts. Undecided.
-- **The default relay.** Hosts use iroh's public relays until the project runs one (decision 9), which needs a
-  machine with a public address, a domain name and a certificate.
+- **What the branch merges without.** The services above have no answer yet, so each either gets one on the branch
+  or is gone from Pikibun when the branch merges ([The cut-over](#the-cut-over)).
