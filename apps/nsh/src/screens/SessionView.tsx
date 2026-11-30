@@ -278,7 +278,7 @@ export function SessionView(props: {
           || actionsFeedback().error || actionsFeedback().notice}>
           <View style={{ gap: 8, paddingHorizontal: 16, paddingTop: 10, width: "100%", maxWidth: 800, alignSelf: "center" }}>
             <If when={offlineHost()}>
-              {offline => <OfflineHostBanner host={offline()} server={untracked(session).origin} openSettings={() => props.go({ name: "settings", section: "desktop" })} />}
+              {offline => <OfflineHostBanner host={offline()} server="" openSettings={() => props.go({ name: "settings", section: "desktop" })} />}
             </If>
             <If when={live.session()?.frozen && !archived()}>
               <Banner testID="session-frozen" title="Read-only">

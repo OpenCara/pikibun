@@ -2,14 +2,14 @@ import { effect, signal, untracked, View } from "nsh";
 import type { ConnectorPairing } from "../../../../packages/shared/src/connector";
 import { listedPrerequisites } from "../../../../packages/shared/src/host-prerequisites";
 import type { HostInspection, HostState, LoginMethodType, PrerequisiteFix } from "../../../../packages/shared/src/app-host-protocol";
-import { ApiError, createApi } from "../shared";
-import { servers, session } from "../lib/auth";
+import { ApiError } from "../shared";
+import { session } from "../lib/auth";
 import { openExternal } from "../lib/links";
 import { createAction } from "../lib/resource";
 import { displayOrigin } from "../lib/server";
 import {
   checkCommandUpdates, commandAutoCheck, commandAutoChecking, commandAutoUpdate, commandAutoUpdateLoaded, setCommandAutoUpdate,
-  computerName, computerTitle, defaultHostName, INSTALL_COMMAND, localHosts, nativeEnvironment, NVM_INSTALL, originOf, sandboxChoices, sandboxNames, setUnsandboxedConsent,
+  computerName, computerTitle, defaultHostName, INSTALL_COMMAND, localHosts, nativeEnvironment, NVM_INSTALL, sandboxChoices, sandboxNames, setUnsandboxedConsent,
   relistWsl, wslDistributions, wslName, type LaunchProblem, type LocalEnvironment, type LocalHost, type LocalSandbox, type LogLine,
 } from "../lib/this-computer";
 import { Checkbox, Field, Select, TextField } from "../form";
@@ -35,26 +35,24 @@ setUnsandboxedConsent((warning, server, missing) => confirm({
 export type CreatePairing = (server: string, name: string) => Promise<{ id: string; code: string }>;
 export type RenameHost = (server: string, connectorId: string, name: string) => Promise<void>;
 
-function serverApi(server: string) {
-  const current = untracked(session);
-  if (originOf(server) === originOf(current.origin)) return current.api;
-  const saved = untracked(servers).find(item => originOf(item.origin) === originOf(server));
-  if (!saved) throw new Error(`This app isn't signed in to ${displayOrigin(server)} any more. Add it again under Settings › Profile › Servers.`);
-  return createApi({ baseUrl: saved.origin, auth: () => saved.token });
+async function createPairing(): Promise<ConnectorPairing> {
+  return (await untracked(session).api<{ pairing: ConnectorPairing }>("/api/connectors/pairings", { method: "POST" })).pairing;
 }
 
-async function createPairing(server: string, name: string): Promise<ConnectorPairing> {
-  return (await serverApi(server)<{ pairing: ConnectorPairing }>("/api/connectors/pairings", { method: "POST", body: { name } })).pairing;
-}
-
-async function renameHost(server: string, connectorId: string, name: string): Promise<void> {
-  await serverApi(server)(`/api/connectors/${encodeURIComponent(connectorId)}`, { method: "PATCH", body: { name } });
+async function renameHost(_server: string, connectorId: string, name: string): Promise<void> {
+  await untracked(session).api(`/api/connectors/${encodeURIComponent(connectorId)}`, { method: "PATCH", body: { name } });
 }
 
 export function ThisComputer(props: SectionProps) {
-  const { origin } = untracked(session);
-  const choices = () => [...new Set([origin, ...servers().map(item => item.origin)])];
-  return <LocalHostsPanel server={origin} servers={choices} id={props.id} go={props.go} createPairing={createPairing} renameHost={renameHost} />;
+  return (
+    <SectionPage testID="settings-desktop">
+      <Banner testID="local-hosts-wait" tone="info" title="Not on the mesh yet">
+        A host this app started was paired with a Pikibun server, by a code the app made there. That went with the Pikibun server. Starting a host here that needs none waits for the rest of step 5,
+        which builds that host. Until then a host is started in a terminal, and enrolled as one of your devices with pikibun mesh join and a code from Settings → Profile → Devices.
+      </Banner>
+      <If when={false}><LocalHostsPanel server="" servers={() => []} id={props.id} go={props.go} createPairing={createPairing} renameHost={renameHost} /></If>
+    </SectionPage>
+  );
 }
 
 export function LocalHostsPanel(props: {

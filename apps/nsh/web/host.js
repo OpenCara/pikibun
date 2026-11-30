@@ -3,6 +3,27 @@ const page = typeof location !== "undefined" && typeof history !== "undefined";
 const route = () => (page ? location.hash : "");
 
 let shown = null;
+let events = null;
+let meshPage = null;
+
+function mesh() {
+  if (!page) return Promise.reject(new Error("The mesh is reached from a page."));
+  meshPage ??= import(new URL("mesh-page.js", document.baseURI).href).then(module => module.openMeshPage({
+    changed: () => events?.hostEvent("mesh.change", null),
+    shown: frame => events?.hostEvent("mesh.view", frame),
+  }));
+  meshPage.catch(() => { meshPage = null; });
+  return meshPage;
+}
+
+async function meshCall(name, args) {
+  try {
+    return await (await mesh())[name](args ?? {});
+  } catch (error) {
+    return { ok: false, status: 500, code: "page", message: `The part of Pikibun that reaches the mesh didn't load: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
 const depthOf = state => (typeof state?.nsh === "number" ? state.nsh : 0);
 let depth = 0;
 let traversedAt = 0;
@@ -15,19 +36,8 @@ const functions = new Map([
     if (page && (location.hash !== hash || !history.state?.pikibun)) history.replaceState({ ...(history.state ?? {}), pikibun: true }, "", hash);
     return null;
   }],
-  ["page.open", args => {
-    const path = args?.path;
-    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || path.includes("\\")) throw new Error("Only this server's own paths open.");
-    if (page) location.assign(path);
-    return null;
-  }],
-  ["page.query", () => (page ? location.search : "")],
-  ["page.authorize", args => {
-    const url = args?.url;
-    if (typeof url !== "string" || !url.startsWith("https://github.com/login/oauth/authorize?")) throw new Error("Only GitHub's authorization page opens.");
-    if (page) location.assign(url);
-    return null;
-  }],
+  ["page.base", () => (page ? new URL(".", location.href.split("#")[0]).href.replace(/\/$/, "") : "")],
+  ...["open", "identity", "enrol", "found", "recover", "api", "follow", "unfollow"].map(name => [`mesh.${name}`, args => meshCall(name, args)]),
   ["page.pickFiles", args => pickFiles(args)],
   ["page.encodeImage", args => encodeImage(args)],
   ["page.notifications.support", args => notificationSupport(args?.webPushKey)],
@@ -175,6 +185,7 @@ async function encodeImage(args) {
 }
 
 export async function createHost(player) {
+  events = player;
   if (page && typeof addEventListener === "function") {
     depth = depthOf(history.state);
     for (const name of ["pushState", "replaceState"]) {

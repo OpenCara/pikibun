@@ -1,10 +1,9 @@
-import { computed, context, effect, signal, Storage, untracked, type Accessor } from "nsh";
+import { computed, context, signal, Storage, untracked, type Accessor } from "nsh";
 import {
   chatPreference, parseChatPreference, segment, type ChatPreference, type ChatSelection, type ConnectorInfo, type SessionActivity,
   type SessionRecord, type Workspace,
 } from "../shared";
 import { session } from "./auth";
-import { rememberLocalSessions } from "./local-sessions";
 import { createResource } from "./resource";
 import { orderWorkspaces } from "./workspace-order";
 
@@ -97,7 +96,6 @@ export function createAppData(): AppData {
   });
   let writes = 0;
   let writing: Promise<unknown> = Promise.resolve();
-  effect(() => rememberLocalSessions(sessions.data()?.sessions ?? []));
   const sorted = computed(() => [...(sessions.data()?.sessions ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
   working = computed(() => liveActivity()?.activity === "working"
     || sorted().some(session => session.status !== "archived" && session.activity === "working"));

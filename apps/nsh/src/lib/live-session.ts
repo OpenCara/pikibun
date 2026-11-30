@@ -1,8 +1,7 @@
 import { cleanup, effect, lifecycle, signal, untracked, type Accessor } from "nsh";
-import { createViewCache, openFetchEventStream, startLiveSession, type SessionRecord, type SessionView, type StreamStatus } from "../shared";
+import { createViewCache, startLiveSession, type SessionRecord, type SessionView, type StreamStatus } from "../shared";
 import { session as signedIn } from "./auth";
 import { onClearDrafts } from "./drafts";
-import { localSessions } from "./local-sessions";
 import { inBackground } from "./resource";
 
 const viewCache = createViewCache(8);
@@ -33,18 +32,13 @@ export function createLiveSession(id: string): LiveSessionState {
   });
   effect(() => {
     revision();
-    const { api, origin, token } = untracked(signedIn);
+    const { api, mesh } = untracked(signedIn);
     status.set("connecting");
     const live = startLiveSession(id, { session: value => session.set(value), view: value => view.set(value), error: value => error.set(value), status: value => status.set(value) }, {
       api,
-      openEvents: path => openFetchEventStream({
-        fetch: (url, init) => fetch(url, token ? init : { ...init, credentials: "same-origin" }),
-        url: `${origin && token ? origin : ""}${path}`,
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      }),
+      follow: (name, shown, options) => mesh.follow(name, shown, options),
       hidden: inBackground,
       cache: viewCache,
-      ...(localSessions ? { local: localSessions } : {}),
       onVisibilityChange(listener) {
         visibility.add(listener);
         return () => visibility.delete(listener);

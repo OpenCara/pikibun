@@ -1,5 +1,10 @@
 # Pikibun's Native Shell Preview
 
+**Being moved to the mesh.** The app no longer signs in to a Pikibun server: it is a device of its person, enrolled
+by a code, and asks its logs and hosts ([what each screen and call became](../../docs/design/mesh-app-screens.md)).
+What this file says below of signing in, servers, self hosting, notifications and the tests that run against a
+stubbed server describes the app before that, and is to be rewritten with the rest of step 5.
+
 An experimental client written in TSX on [Native Shell](https://nsh.dev) (NSH, pinned in `scripts/nsh.mjs`) for the
 web, iOS, Android, macOS, Windows and Linux. Its web build is every server's client: the one pikibun.com serves and the
 only one the Docker image and `pikibun serve` ship. It replaced the React web client and the Electron desktop app, which

@@ -1,0 +1,119 @@
+import { host, platform } from "nsh";
+import type { FollowedView, MeshIdentity } from "../../../../packages/client/src/mesh-client";
+import { decodeMeshCode } from "../../../../packages/shared/src/mesh";
+import { ApiError, type Api } from "../shared";
+import { inTerminal } from "./terminal";
+
+export type { FollowedView, MeshIdentity };
+
+export interface AppMesh {
+  kind: "app" | "browser";
+  device: string;
+  api: Api;
+  identity(): Promise<MeshIdentity | undefined>;
+  enrol(code: string): Promise<string>;
+  found(): Promise<{ person: string; recoveryCode: string }>;
+  recover(code: string, person: string, from: string): Promise<string>;
+  follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
+  onChange(listener: () => void): () => void;
+}
+
+export type MeshOpener = (name: string) => Promise<AppMesh>;
+
+type Answer<T> = { ok: true; value: T } | { ok: false; status: number; code: string; message: string };
+
+export const deviceName = () => (platform.os === "web" ? "Pikibun in a browser" : `Pikibun${inTerminal ? " in a terminal" : ""} (${platform.os})`);
+
+async function pageMesh(name: string): Promise<AppMesh> {
+  if (!host.available()) throw new Error("This page came without the part of Pikibun that reaches the mesh. Load it again from where it is served.");
+  const call = async <T>(what: string, args: Record<string, unknown> = {}): Promise<T> => {
+    const answer = await host.call<Answer<T>>(what, args, { timeout: 0 });
+    if (!answer || typeof answer !== "object") throw new Error("The page's part of Pikibun didn't answer.");
+    if (!answer.ok) throw new ApiError(answer.status, answer.code, answer.message);
+    return answer.value;
+  };
+  const opened = await call<{ device: string; kind: "app" | "browser" }>("mesh.open", { name });
+  const listeners = new Set<() => void>();
+  const views = new Map<number, (followed: FollowedView) => void>();
+  host.on("mesh.change", () => { for (const listener of [...listeners]) listener(); });
+  host.on<{ id: number; view: FollowedView["view"]; revision: string }>("mesh.view", frame => { views.get(frame.id)?.({ view: frame.view, revision: frame.revision }); });
+  let follows = 0;
+  return {
+    kind: opened.kind,
+    device: opened.device,
+    api: (path, options = {}) => call("mesh.api", { path, method: options.method ?? "GET", ...(options.body !== undefined ? { body: options.body } : {}) }),
+    identity: async () => (await call<MeshIdentity | null>("mesh.identity")) ?? undefined,
+    enrol: code => call("mesh.enrol", { code }),
+    found: () => call("mesh.found"),
+    recover: (code, person, from) => call("mesh.recover", { code, person, from }),
+    async follow(session, shown, options) {
+      const id = ++follows;
+      views.set(id, shown);
+      const stop = () => { void host.call("mesh.unfollow", { id }).catch(() => undefined); };
+      options.signal.addEventListener("abort", stop, { once: true });
+      try {
+        if (options.signal.aborted) return { status: 499, reason: "The watch was stopped" };
+        return await call<{ status: number; reason: string }>("mesh.follow", { id, session, ...(options.from ? { from: options.from } : {}) });
+      } finally {
+        views.delete(id);
+        options.signal.removeEventListener("abort", stop);
+      }
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+async function engineMesh(): Promise<AppMesh> {
+  throw new Error("This build of Pikibun can't reach the mesh yet. Its way onto the network is iroh in Native Shell's Rust module, which is part 5c of the move to the mesh; "
+    + "the web build reaches it today.");
+}
+
+let provided: MeshOpener | undefined;
+let opening: Promise<AppMesh> | undefined;
+
+export function provideMesh(open: MeshOpener | undefined): void {
+  provided = open;
+  opening = undefined;
+}
+
+export function openMesh(): Promise<AppMesh> {
+  if (!opening) {
+    const started = (provided ?? (platform.os === "web" ? pageMesh : engineMesh))(deviceName());
+    opening = started;
+    started.catch(() => { if (opening === started) opening = undefined; });
+  }
+  return opening;
+}
+
+export const MESH_SCHEME = "pikibun";
+
+export interface MeshLink { kind: "enrol" | "join"; code: string; device: string; relay?: string }
+
+function linked(code: string): MeshLink | null {
+  const decoded = decodeMeshCode(code);
+  return decoded ? { kind: decoded.kind, code, device: decoded.address.device, ...(decoded.address.relay ? { relay: decoded.address.relay } : {}) } : null;
+}
+
+export function parseMeshLink(input: string): MeshLink | null {
+  const text = input.trim();
+  const plain = linked(text);
+  if (plain) return plain;
+  let code = /#\/(?:enrol|join)\/([^/?#\s]+)$/.exec(text)?.[1];
+  if (!code) {
+    try {
+      const url = new URL(text);
+      if (url.protocol === `${MESH_SCHEME}:` && url.host === "mesh" && (url.pathname === "/enrol" || url.pathname === "/join")) code = url.searchParams.get("code") ?? undefined;
+    } catch {
+      return null;
+    }
+  }
+  if (!code) return null;
+  try { return linked(decodeURIComponent(code)); } catch { return null; }
+}
+
+export function meshLink(link: Pick<MeshLink, "kind" | "code">, pageOrigin?: string): string {
+  return pageOrigin ? `${pageOrigin}/#/${link.kind}/${encodeURIComponent(link.code)}` : `${MESH_SCHEME}://mesh/${link.kind}?code=${encodeURIComponent(link.code)}`;
+}

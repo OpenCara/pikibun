@@ -9,7 +9,6 @@ import {
   appCliFolder, CommandChannel, commandDirectory, commandProblem, commandVersion, installCommand, NVM_INSTALL, parseWslList, pikibunCommand, plainOutput, spawnPikibun, WSL, WSL_DISTRO,
   wslInstallCommand, type CommandLink, type CommandTarget, type LaunchProblem, type LogLine,
 } from "./pikibun-command";
-import { auth } from "./auth";
 import { compareVersions, isVersion } from "./version";
 import { lastLines } from "./windows-cmd";
 
@@ -1199,10 +1198,7 @@ export async function hostRenamed(server: string, connectorId: string, name: str
 
 export function thisComputerHostIds(server?: string): string[] {
   if (!hostsHere) return [];
-  const signedIn = server === undefined ? auth() : undefined;
-  const origin = server ?? (signedIn?.status === "signedIn" ? signedIn.origin : undefined);
-  if (!origin) return [];
-  return localHosts().servingIds(origin);
+  return server ? localHosts().servingIds(server) : [];
 }
 
 export async function checkCommandUpdates(options: { retry?: boolean } = {}): Promise<void> {
