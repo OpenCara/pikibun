@@ -187,6 +187,19 @@ export class LogStore {
     return ids ? ids.flatMap(id => held.entries.get(id) ?? []) : [...held.entries.values()];
   }
 
+  async ancestry(log: string, ids: readonly string[]): Promise<Set<string>> {
+    const held = await this.#load(log);
+    const found = new Set<string>();
+    const stack = ids.filter(id => held?.entries.has(id));
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (found.has(id)) continue;
+      found.add(id);
+      for (const parent of held!.entries.get(id)?.operation.seen ?? []) if (!found.has(parent)) stack.push(parent);
+    }
+    return found;
+  }
+
   async actors(log: string): Promise<string[]> {
     const held = await this.#load(log);
     return held ? [...new Set([...held.entries.values()].flatMap(entry => entry.operation.actor ?? []))].sort() : [];

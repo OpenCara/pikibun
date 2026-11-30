@@ -74,6 +74,8 @@ member.
 - **Where a device is reached.** Each device signs its own address (a relay, and direct addresses where they are
   stable), and the last one it signed stands. Nobody sets another device's.
 - **Settings.** Any enrolled device sets its person's [settings](#settings); a reserved key needs a full device.
+  Everyone the person shares a workspace with reads them, so they hold a name and nothing private: a person's own
+  preferences are to go between their devices and into no log, which isn't built.
 
 ### Devices in a workspace
 
@@ -187,8 +189,7 @@ profile.
 - **Never a secret** ([decision 6](mesh.md#decisions)): every host that holds the log reads them.
 - **What is kept there so far.** In a workspace's log, where it was imported from (`import.source`) and its tool
   groups (`tools.group.`, `tools.member.` and the same after `reserved.`,
-  [step 4](mesh-sessions.md#tool-groups)). In a person's, their `name`, and the `git.email` their sessions commit
-  with.
+  [step 4](mesh-sessions.md#tool-groups)). In a person's, their `name`.
 
 ## Handing a workspace over
 
@@ -248,9 +249,8 @@ What follows from it:
 ## Left to later steps
 
 - **What members offer to a workspace**, and whether an owner or admin accepted it (decisions 6 and 7): step 6, where
-  the kinds of things offered are built. Decision 1 puts a person's offers in their own log. That log is read by the
-  hosts of every workspace the person is in, so an offer to one workspace would be known in the others; whether
-  offers go in the workspace's log instead is to decide then.
+  the kinds of things offered are built. They go in the workspace's log (the owner's decision): a person's log is
+  read by the hosts of every workspace the person is in, so an offer kept there would be known in the others.
 - **A person's claims**, such as a GitHub login attached to the identity (decision 5).
 - **A successor for a person's log.** A workspace is handed to a new log; a person can't be yet, so their log can't
   start again shorter or move to newer rules.

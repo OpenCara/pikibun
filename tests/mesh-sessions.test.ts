@@ -562,6 +562,9 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   assert.match(await run(a, "sessions", "Team"), /keeps 1 session of that workspace:\n {2}From the command line\n/);
   await assert.rejects(run(b, "sessions", "Team"), /lists its sessions while it runs/, "a host that serves none says so");
   await assert.rejects(run(b, "sessions", "Team", "--host", "zzzz"), /No host of that workspace's members matches/);
+  await assert.rejects(run(b, "sessions", "Team", "--host", "-zzzz"), /No host of that workspace's members matches/, "a key that starts with a dash is a key, not an option");
+  await assert.rejects(run(b, "members", "-zzzz"), /No workspace matches "-zzzz"/);
+  await assert.rejects(run(b, "sessions", "Team", "--hots", "zzzz"), /Unknown option '--hots'/);
   await assert.rejects(run(b, "share", "Nowhere"), /No workspace matches/);
 
   assert.match(await run(a, "unshare", "Team"), /from you alone again/);

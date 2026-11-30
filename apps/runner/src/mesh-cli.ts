@@ -305,13 +305,18 @@ async function recovery(context: Context, forget: boolean): Promise<void> {
     + "It outranks every device: with it you remove a lost or stolen one and enrol a new one. It can't be changed.\n");
 }
 
-export async function meshMain(args: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS): Promise<void> {
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {
+const DASHED = "\u0000";
+const named = (value: string): string => (value.startsWith(DASHED) ? value.slice(DASHED.length) : value);
+
+export async function meshMain(given: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS): Promise<void> {
+  const args = given.map(arg => (/^-[^-]/.test(arg) ? `${DASHED}${arg}` : arg));
+  const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
     host: { type: "string" },
   } });
-  const [command, ...rest] = positionals;
+  const values = { ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }) };
+  const [command, ...rest] = parsed.positionals.map(named);
   if (values.help || command === undefined) { write(HELP); return; }
   const context: Context = { directory: stateDirectory(values["state-dir"]), relays: values.relay, bind: values.bind, write, waitMs };
   const takes = (count: number) => rest.length === count;

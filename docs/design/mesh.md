@@ -19,7 +19,7 @@ undone.
   Drive and Notion accounts, skills, extensions, plugins and a profile belong to one person. They should live on
   machines that person trusts and nowhere else, and be lent to a workspace rather than handed over.
 - **No server to run or to trust.** A team needs its members' machines and a relay they can all reach, which holds
-  nothing.
+  nothing. The one service the project still runs is optional and holds only what it can't read (decision 13).
 - **The code already leans this way.** Model credentials never leave a host. Each OS user has an Ed25519 identity key
   (`apps/runner/src/identity.ts`) and a local server that is the authority for their private sessions
   ([private sessions](local-private-sessions.md)). A personal connection is owned by a member, brought to a workspace
@@ -39,14 +39,18 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 
 ## Decisions
 
-The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline, and then 3, the hand-over of ownership in 2 and the relays
-of 9 as they are written here. The details of the rest, and 6, 11 and 12, are proposed here and still to be
-confirmed. So is what building 5 settled, which is marked there.
+The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline, and then, as they are written here: 3, the hand-over of
+ownership in 2, the relays of 9, and what building 1, 4 and 5 settled (where offers go, what a removed member's
+hosts are given, and how devices and the recovery code rank), and 13. The details of the rest, and 6, 11 and 12, are
+proposed here and still to be confirmed.
 
 1. **No authority: a signed log on every host.** A change is an operation, signed by its author's key, that names the
    operations its author had already seen. A host keeps every operation and computes the state with one function,
    whatever order they arrived in, so hosts that hold the same operations agree. There is a log per user (their
-   devices, profile and offers) and a log per workspace (members, roles, acceptances, settings). The statements of
+   devices, where each is reached, and their name) and a log per workspace (members, roles, settings, and what
+   members offer to it with whether it was accepted). A person's log is read by everyone they share a workspace
+   with, so it holds only what those people need: an offer to one workspace goes in that workspace's log, where the
+   others don't see it, and a person's private preferences go between their own devices and into no log. The statements of
    `packages/shared/src/identity.ts` are the model: canonical JSON after a version line, Ed25519 through WebCrypto,
    strict parsing before any signature is checked.
 
@@ -80,19 +84,21 @@ confirmed. So is what building 5 settled, which is marked there.
    that host offers: its sessions, its models and any credential lent through it. This can't be prevented, so it is
    made visible. A removal is pushed to every reachable peer at once and its author sees how many hosts it reached;
    after syncing, a host lists what it allowed that the merged log would have refused. No freshness rule stops work.
+   A removed member's hosts are given the workspace's log up to their removal and nothing signed after it: enough to
+   learn that they were removed.
 
 5. **A person is their devices.** Each host and device has a key, and any of them can enrol another. An older device
    outranks a newer one in a conflict, so a stolen new phone can't evict a host. An optional recovery phrase outranks
    them all. With every device and the phrase lost, the identity is gone and the person is invited again as a new
-   one. A GitHub login is a claim attached to an identity, not the identity. As built, and to confirm
+   one. A GitHub login is a claim attached to an identity, not the identity. As the owner then confirmed
    ([A person's log](mesh-log.md#a-persons-log)): a person's identity is their log, with no key of its own; a device
    removes only the ones enrolled after it, which is what "outranks in a conflict" comes to; the recovery phrase is
-   chosen when the identity is made and can't be added or changed after; and without one, nobody removes the oldest
-   device.
+   a code made with the identity, which can't be added or changed after, so every host makes one and reminds its
+   owner to write it down; and without one, nobody removes the oldest device.
 
 6. **Secrets never enter a log.** A user's credentials live on the hosts that user trusts and are synced among those
-   hosts only. Lending one to a workspace is an operation ("this credential serves this workspace") that an owner or
-   admin accepts; the secret stays on the lender's hosts, and a call that uses it goes through one of them. It works
+   hosts only. Lending one to a workspace is an operation in that workspace's log ("this credential serves this
+   workspace") that an owner or admin accepts; the secret stays on the lender's hosts, and a call that uses it goes through one of them. It works
    while one of them is online and stops when the lender withdraws it, since a copy handed out could never be
    recalled. A workspace owns no secret: an action uses the acting member's own credential, or one lent to the
    workspace. Where a sign-in's refresh token rotates, exactly one of its owner's hosts refreshes it.
@@ -139,11 +145,22 @@ confirmed. So is what building 5 settled, which is marked there.
     newer rules by [founding its successor](mesh-log.md#handing-a-workspace-over) with them. The rules are written
     once, in `packages/shared`, and run on hosts, in the apps and in browsers alike.
 
+13. **An account is optional, and only keeps a backup.** A person may sign in to Pikibun, with GitHub or with a
+    username and password as today, to keep a backup of their identity there: their person's ID, their recovery
+    code, a copy of their log and their private preferences, as one file. The file is encrypted on the device, with
+    a passphrase the service never sees, so the service holds nothing it can use and decides nothing: no host asks
+    it who may do what, and Pikibun works the same for someone who never signs in. Such a person is told to keep
+    the same file themselves. The project runs that service, from what the Pikibun server's sign-in is today. Not
+    built: it is part of step 7 ([The cut-over](#the-cut-over)). To settle then: the passphrase can't be the
+    account's password, which a password sign-in shows the service, unless the device derives the two from one
+    secret and sends only the one for signing in; and what the service learns anyway (who has an account, when a
+    backup was saved, how large it is).
+
 ## Where the server's work goes
 
 | The server today | In the mesh |
 |---|---|
-| Sign-in (GitHub, passwords, app codes) | Device keys, enrolled by a code from a device already enrolled |
+| Sign-in (GitHub, passwords, app codes) | Device keys, enrolled by a code from a device already enrolled. Signing in with GitHub or a password stays, optional, for the account that keeps a person's encrypted backup (decision 13) |
 | Memberships, roles, grants and tool groups (`apps/server/src/authority`) | The workspace's log and the rules, checked by each host |
 | Relaying requests and views (`connector-hub.ts`) | iroh streams between peers, through a relay where there is no direct path |
 | The vault: Git, document and MCP credentials | Their owner's trusted hosts; lent through those hosts |
@@ -161,7 +178,8 @@ confirmed. So is what building 5 settled, which is marked there.
   the lender's own host, which checks the log itself. A host's own record of what it ran is its own word.
 - **Whoever serves the web page can act as the browser's key** while the page is open (decision 10).
 - **Relays learn who talks to whom**, and a relay's owner can refuse service to a peer.
-- **A lost key is lost.** Recovery is only what decisions 2 and 5 provide.
+- **A lost key is lost.** Recovery is only what decisions 2 and 5 provide, and the backup of decision 13 once it is
+  built: a forgotten passphrase leaves that backup unreadable to everyone.
 
 ## What was measured
 
@@ -256,7 +274,7 @@ The order of the steps is proposed here, not the owner's. Each stands on the one
 | 4 | A host answers its peers' session requests over iroh and decides each from its own logs | The relay (`connector-hub.ts`), its tickets and the authorization callback |
 | 5 | The apps are peers: desktops and phones through iroh in a Rust module, a browser through WebAssembly and a relay. What they asked the server's API they ask hosts (decisions 10 and 11) | The server's HTTP API, and the client's use of it (`packages/client`) |
 | 6 | Credentials, skills, extensions and plugins on their owner's trusted hosts, offered to workspaces and lent through the lender's host (decisions 6 and 7) | The vault, the GitHub broker and push identities |
-| 7 | Relays of our own with address records in the logs (decision 9), and whatever the [open questions](#open-questions) settle on | What is left of the server |
+| 7 | Relays of our own with address records in the logs (decision 9); a person's encrypted backup, kept by themselves or in an optional account (decision 13); and whatever the [open questions](#open-questions) settle on | What is left of the server, but for the sign-in the account uses |
 
 ### Moving an existing workspace
 

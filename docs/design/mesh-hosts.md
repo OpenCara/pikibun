@@ -13,8 +13,11 @@ The logs themselves, and the rules, are in [The logs and their rules](mesh-log.m
 - **It makes a recovery code with it**, since [one can't be added later](mesh-log.md#a-persons-log): 32 letters and
   digits, whose hash is the seed of the recovery key the founding operation names. The code is saved beside the
   device key (`mesh/recovery-<person>.txt`, `0600`). `pikibun mesh recovery` shows it and `--forget` deletes it.
-  Until its owner has done both, it protects nothing the device key doesn't: whoever reads the disk has both. That
-  default is proposed here, not the owner's decision.
+  Until its owner has done both, it protects nothing the device key doesn't: whoever reads the disk has both. So a
+  host says that it still keeps the code each time it starts (never the code), until its owner forgot it there. The
+  owner chose this over making no code unless asked, which would leave an identity made by a plain first start with
+  no recovery, ever. Step 7 is to replace copying the code by hand with one encrypted backup file, kept by its owner
+  or in an optional account ([decision 13](mesh.md#decisions)).
 - **A host joins a person it didn't make by a code** ([Codes](#codes)), and then drops the one it made.
 - **The identity key of [portable sessions](portable-sessions.md#the-identity) signs nothing here.** Step 1's `device`
   statement is gone: a device is a person's because their log says so. The identity key still marks portable
@@ -80,8 +83,11 @@ iroh proves which device key is asking. A host gives:
   have, and an inviter needs it before the person is a member of anything. It holds device keys and names, relay
   addresses and settings: so a person's settings are read by everyone they share a workspace with, and nothing
   private goes in them.
-- **A workspace's log to the devices of people it gave a role**, those it later removed included, so that a removed
-  member's hosts learn of it. The cost: a removed member can keep reading who is in the workspace.
+- **A workspace's log to its members' devices**, and to the devices of someone it removed, **up to their removal**:
+  the operation that decides they are out and everything that one had seen, with nothing signed after. So a removed
+  member's hosts learn of it, which is what decision 4 needs, and read nothing of the workspace from then on. Someone
+  added again is given all of it. Giving a person's log to fewer people was considered and gains nothing: a removed
+  member's host needs the remover's log to check the removal.
 - **The list of workspaces it keeps** to its own person's devices only.
 
 ## Codes
@@ -148,6 +154,9 @@ where none runs, the command does it itself, and opens the endpoint only for wha
 the host's own (`0700`), like the device key beside it. A request older than two minutes is dropped unread, so a
 host that was stopped doesn't act on what was asked before.
 
+An ID may start with a dash, as one in sixty-four does. The commands have no one-letter options, so a word that
+starts with a single dash is taken as an ID or a name, never as an option.
+
 ## What it doesn't protect against
 
 - **Whoever reads the state directory is the device**, and holds the recovery code until its owner forgets it there.
@@ -157,8 +166,12 @@ host that was stopped doesn't act on what was asked before.
 
 ## Not built
 
+- **A person's private preferences**, which go between their own devices and into no log.
+- **A person's backup** (decision 13, step 7): one encrypted file with their ID, recovery code, log and preferences,
+  and restoring from it. Until then, recovering needs the code, the person's ID and a host that keeps their log.
 - **Apps and browsers** as devices (step 5): a browser's enrolment gets seven days, and nothing removes it then.
 - **A link in place of a code.** A code is text to paste into `pikibun mesh join`; a link that opens the app comes
   with the apps, in step 5.
-- **Deleting what sign-in, pairing codes and invitations were on the server**: the apps still use them until step 5,
-  so step 3 replaces them for hosts only.
+- **Deleting what pairing codes and invitations were on the server**: the apps still use them until step 5, so
+  step 3 replaces them for hosts only. Signing in with GitHub or a password isn't deleted then: the optional account
+  of decision 13 uses it.

@@ -43,9 +43,9 @@ when the session starts and never changed (`meshBinding` in `apps/runner/src/mes
 log's ID, `ownerId` and `owner.id` the person's, `connectorId` the host's device key and `connectorOwnerId` the
 person whose device the host was. The host resolves the recorded log to the one it follows each time it decides, so
 a session goes with its workspace to a successor, and stays with the old log while its first owner named two and
-nobody on the host has chosen. The name and address its commits carry are its owner's `name` and `git.email` in
-their own log, as the host held them when the session started, and an address that leads nowhere
-(`<person>@person.pikibun.invalid`) where they set none.
+nobody on the host has chosen. Its commits carry its owner's `name` from their own log, as the host held it when the session started, and an
+address that leads nowhere (`<person>@person.pikibun.invalid`): a person's log holds a name and nothing private
+([decision 1](mesh.md#decisions)), and the address a person commits with comes with their Git accounts, in step 6.
 
 Sessions made through a Pikibun server are another matter. They are on their hosts, in the same form, but their
 bindings name that server's workspace row and user. A workspace's log records which server and workspace it was
@@ -112,9 +112,10 @@ same answer.
 - **Which hosts take whose sessions is the host's person's choice.** A host takes sessions from its own person in
   every workspace they have a role in, and from other members only in the workspaces it was shared with
   (`pikibun mesh share`), which it keeps beside its logs (`mesh/shared.json`). **Proposed**: the Pikibun server kept
-  this as a row anyone in the workspace could read; here a member learns it by asking the host. Whether a share
-  becomes an offer in a log, so that members' apps can list the hosts a workspace has without asking each, is for
-  the step that builds offers (6).
+  this as a row anyone in the workspace could read; here a member learns it by asking the host. The owner decided
+  that what members offer a workspace goes in that workspace's log ([decision 1](mesh.md#decisions)); a shared host
+  is such an offer, and becomes one in the log with the step that builds offers (6), so that members' apps can list
+  a workspace's hosts without asking each.
 - **Commands on the host's own machine are for the host's person alone.** A session on a host without the sandbox
   runs commands only in messages its host's person sent, in their own sessions. Granting that to other members, and
   sessions that leave the sandbox by choice, wait for the step that moves a host's settings

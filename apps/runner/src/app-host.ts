@@ -128,7 +128,7 @@ async function start(request: StartRequest): Promise<void> {
   const connector = createConnector({
     dataDir: stateDir, identityDir, server, pairing, replacePairing: replace, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),
     allowInsecureLoopback: request.allowInsecureLoopback, allowFaux: request.allowFaux, ...(privateHome ? { privateHome } : {}),
-    capabilities, mesh: { relays }, onMeshAddress: meshAnnouncer(line => log("info", line), relays),
+    capabilities, mesh: { relays }, onMeshAddress: meshAnnouncer(line => log("info", line), relays, stateDir),
     onStatus: state => {
       if (running?.connector !== connector) return;
       if (state !== "stopped") {

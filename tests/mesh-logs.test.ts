@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { signingKey, savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
 import { MeshError } from "../apps/runner/src/mesh/endpoint.js";
-import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { HostMesh, meshAnnouncer, RECOVERY_REMINDER } from "../apps/runner/src/mesh/host.js";
 import { LogStore } from "../apps/runner/src/mesh/log-store.js";
 import { normalRecoveryCode, recoverySigner } from "../apps/runner/src/mesh/logs.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
@@ -57,10 +57,19 @@ test("a host makes its person the first time it starts, with a recovery code bes
   if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.equal((await recoverySigner(code.toLowerCase().replaceAll("-", " "))).device, state.recovery);
   assert.equal(normalRecoveryCode("short"), undefined);
+  const lines: string[] = [];
+  meshAnnouncer(line => lines.push(line), "none", a.directory)(a.address());
+  await until(() => Promise.resolve(lines), said => said.includes(RECOVERY_REMINDER), "the reminder that the recovery code is still saved");
+  assert.equal(lines.filter(line => line === RECOVERY_REMINDER).length, 1);
   await a.close();
   const again = await host(t, "Laptop", a.directory);
   assert.equal(again.person, person, "the person outlives the process");
   assert.equal((await again.logs.me()).state.devices.length, 1);
+  await rm(path);
+  const quiet: string[] = [];
+  meshAnnouncer(line => quiet.push(line), "none", a.directory)(again.address());
+  await delay(200);
+  assert.ok(!quiet.includes(RECOVERY_REMINDER), "and nothing once its owner forgot it here");
 });
 
 test("a second host becomes a device of the first's person by a code that works once", bounded, async t => {
@@ -127,6 +136,18 @@ test("a workspace is joined by a code, its log reaches every member's host, and 
   await a.logs.setRole(ws, c.person, "none");
   await until(() => c.logs.workspaces(), found => found[0]?.role === undefined, "the removed member's host hearing of it");
   await assert.rejects(c.logs.rename(ws, "Mine"), refused(403));
+
+  await a.logs.rename(ws, "After");
+  const all = await a.logs.store.ids(ws);
+  const given = await c.endpoint.ask(a.address(), { type: "log-ids", log: ws }, "log-ids");
+  const later = all.filter(id => !given.ids.includes(id));
+  assert.equal(later.length, 1, "a removed member's devices are given the log up to their removal, and nothing signed after");
+  assert.equal((await c.endpoint.ask(a.address(), { type: "logs", logs: [ws] }, "logs")).summaries[ws]?.count, given.ids.length);
+  assert.deepEqual((await c.endpoint.ask(a.address(), { type: "log-ops", log: ws, ids: later }, "log-ops")).entries, []);
+  await c.logs.sync();
+  assert.equal((await c.logs.workspaces())[0]?.name, "Team");
+  await a.logs.setRole(ws, c.person, "viewer");
+  await until(() => c.logs.workspaces(), found => found[0]?.role === "viewer" && found[0].name === "After", "someone added again being given all of it");
 });
 
 test("a first owner hands a workspace over to a successor log, which its members' hosts follow", bounded, async t => {

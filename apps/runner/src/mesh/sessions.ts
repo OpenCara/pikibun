@@ -40,7 +40,6 @@ const WATCHED = "watch";
 const LISTED = "sessions";
 const STARTED = "create";
 const ACTED = "act:";
-const EMAIL = /^[^\s<>@\x00-\x1f\x7f]{1,64}@[^\s<>@\x00-\x1f\x7f]{1,180}$/;
 
 export interface MeshSessionsOptions {
   log?: LogLine;
@@ -295,14 +294,13 @@ export class MeshSessions {
     }
     if (!(await runtime.models()).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
     const user = await this.logs.store.user(asker.person);
-    const email = user?.settings["git.email"];
     const host = await this.logs.me();
     const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
     this.#starting.set(request.session, planned);
     try {
       const hosted = await runtime.start({
         id: request.session, workspace: workspace.id, title: request.title, model: request.model,
-        owner: { person: asker.person, name: plain(user?.settings.name, 100, "Pikibun member"), email: typeof email === "string" && EMAIL.test(email) ? email : `${asker.person}@person.pikibun.invalid` },
+        owner: { person: asker.person, name: plain(user?.settings.name, 100, "Pikibun member"), email: `${asker.person}@person.pikibun.invalid` },
         host: { device: this.logs.device, person: host.person },
       });
       this.#allow(asker, workspace.id, STARTED, hosted);
