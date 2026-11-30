@@ -317,8 +317,8 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Step 1, on hosts, is below. Steps 2 to 4, parts 5a, 5b and 5c and the host's half of 5e are on the cut-over's branch
-and have notes of their own:
+Step 1, on hosts, is below. Steps 2 to 4, parts 5a, 5b and 5c, the first part of 5d and the host's half of 5e are on
+the cut-over's branch and have notes of their own:
 
 - **Step 2**: signed operations, the rules that turn a person's log into their devices, and the rules that turn a
   workspace's log into its members, their roles, its owners' order, its name and its settings
@@ -350,6 +350,9 @@ and have notes of their own:
   macOS and Windows and in an iPhone simulator, with the host on the same computer. With it, the logs' rules checked
   in Native Shell's engine against Node.js, and what building the module costs
   ([Native Shell's backing](mesh-native.md)). The app itself doesn't link the module: that is part 5d.
+- **Step 5, part 5d, the app**: the map of what each of the app's calls and screens becomes: read from the logs,
+  asked of a host, gone with the Pikibun server, or waiting for a later step
+  ([The app on the mesh](mesh-app-screens.md)). Its note says how much of the map is built.
 - **Step 5, the host's half of part 5e**: a host with no pairing starts, and serves the mesh with no Pikibun server;
   a workspace's log records who each member of the Pikibun server it was imported from became; and a host gives the
   sessions that server made to those people, as sessions of the mesh

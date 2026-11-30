@@ -1,0 +1,599 @@
+import type { ConnectorInfo } from "../../shared/src/connector";
+import { entryImageRequest } from "../../shared/src/entry-images";
+import { decodeMeshCode, type MeshAddress, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
+import { listSessions } from "../../shared/src/mesh-asks";
+import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
+import { memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
+import type { MeshKeep } from "../../shared/src/mesh-storage";
+import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
+import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
+import { permissions, workspaceRoles, type ModelDefinition, type Permission, type SessionRecord, type SessionRole, type UserProfile, type Workspace, type WorkspaceRole } from "../../shared/src/types";
+import type { WorkspaceLogState } from "../../shared/src/workspace-log";
+import { ApiError, type Api, type RequestOptions } from "./api";
+import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
+import { findMeshRow, meshRefusal } from "./mesh-map";
+
+const PREFERENCES = "preferences.json";
+const CODE_MINUTES = 15;
+const LISTED_MS = 2_000;
+const ASK_MS = 8_000;
+const AWAY_MS = 30_000;
+const SESSION_NAME = /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.([A-Za-z0-9_-]{43})$/;
+const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
+
+export interface MeshDoorOptions {
+  client: MeshClient;
+  keep: Pick<MeshKeep, "read" | "write">;
+  askMs?: number;
+  now?: () => number;
+}
+
+export interface MeshDoor {
+  api: Api;
+  follow(session: string, shown: (followed: FollowedView) => void, options?: { from?: FollowedView; brief?: boolean; signal?: AbortSignal }): Promise<MeshEnd>;
+}
+
+export interface MeshDeviceRow {
+  id: string;
+  name: string;
+  kind: "host" | "app" | "browser";
+  you: boolean;
+  reached: boolean;
+  removable: boolean;
+  expiresAt?: string;
+}
+
+export interface MeshHostState {
+  state: HostSessions["state"] | "unasked";
+  creates: boolean;
+  said?: string;
+}
+
+export type MeshHost = ConnectorInfo & { mesh: MeshHostState };
+
+export interface MeshMember {
+  userId: string;
+  role: WorkspaceRole;
+  displayName: string;
+  name?: string;
+  username: null;
+  githubLogin: null;
+  devices: number;
+  you: boolean;
+  unconfirmed?: WorkspaceRole;
+}
+
+export type MeshWorkspace = Workspace & { members: number; first: boolean; continues?: string; successors?: string[] };
+
+interface Asked {
+  params: Record<string, string>;
+  query: URLSearchParams;
+  body: Record<string, unknown>;
+}
+
+interface Located {
+  session: string;
+  host: WorkspaceHost;
+  address: MeshAddress;
+}
+
+export function meshSessionName(session: string, host: string): string {
+  return `${session}.${host}`;
+}
+
+export function parseMeshSessionName(name: string): { session: string; host: string } | undefined {
+  const found = SESSION_NAME.exec(name);
+  return found ? { session: found[1]!, host: found[2]! } : undefined;
+}
+
+export function shortId(id: string): string {
+  return id.slice(0, 8);
+}
+
+function refused(error: unknown): unknown {
+  if (!(error instanceof MeshError)) return error;
+  const code = error.status === 502 || error.status === 504 ? "host_unreachable" : "refused";
+  return new ApiError(error.status, code, error.message);
+}
+
+function invalid(message: string): ApiError {
+  return new ApiError(400, "invalid_input", message);
+}
+
+function text(value: unknown, what: string, most = 1000): string {
+  if (typeof value !== "string" || !value.trim() || value.length > most) throw invalid(`${what} is missing`);
+  return value;
+}
+
+function key(value: unknown, what: string): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value)) throw invalid(`${what} is named by an ID of 43 letters and digits.`);
+  return value;
+}
+
+function worktreePath(value: string | null): string {
+  const path = (value ?? "").replace(/^\.\/+/, "").replace(/\/+$/, "") || ".";
+  if (path.length > 1024 || path.startsWith("/") || path.includes("\\") || /[\x00-\x1f\x7f]/.test(path)
+    || (path !== "." && path.split("/").some(part => part === "" || part === "." || part === ".."))) throw invalid("Expected a path relative to the session worktree.");
+  return path;
+}
+
+function parameters(pattern: string, path: string): Record<string, string> {
+  const wanted = pattern.split("/");
+  const given = path.split("/");
+  const found: Record<string, string> = {};
+  wanted.forEach((part, index) => {
+    if (!part.startsWith(":")) return;
+    try { found[part.slice(1)] = decodeURIComponent(given[index] ?? ""); } catch { found[part.slice(1)] = given[index] ?? ""; }
+  });
+  return found;
+}
+
+export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
+  const { client, keep } = options;
+  const now = options.now ?? Date.now;
+  const askMs = options.askMs ?? ASK_MS;
+  const answers = new Map<string, { at: number; pending: boolean; away: boolean; found: Promise<HostSessions> }>();
+  const records = new Map<string, SessionRecord>();
+  const reached = new Map<string, MeshHostState>();
+
+  async function identity(): Promise<MeshIdentity> {
+    const found = await client.identity();
+    if (!found) throw new ApiError(401, "nobody", "This device is nobody's yet: enrol it by a code from one of your devices, or start as a new person.");
+    return found;
+  }
+
+  function profile(found: MeshIdentity): UserProfile {
+    const name = found.name ?? "";
+    return { id: found.person, username: null, githubId: null, githubLogin: null, displayName: name, gitName: name, gitEmail: `${found.person}@person.pikibun.invalid`, env: {}, githubConnected: false };
+  }
+
+  async function preferences(): Promise<{ order: string[]; hidden: string[] }> {
+    try {
+      const saved = JSON.parse(await keep.read(PREFERENCES) ?? "{}") as { order?: unknown; hidden?: unknown } | null;
+      const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 1024) : []);
+      return { order: strings(saved?.order), hidden: strings(saved?.hidden) };
+    } catch {
+      return { order: [], hidden: [] };
+    }
+  }
+
+  async function state(workspace: string): Promise<{ id: string; state: WorkspaceLogState }> {
+    const id = await client.logs.current(workspace);
+    const found = await client.logs.store.workspace(id);
+    if (!found) throw new ApiError(404, "not_found", "This device doesn't keep that workspace.");
+    return { id, state: found };
+  }
+
+  async function workspaces(): Promise<MeshWorkspace[]> {
+    const { person } = await identity();
+    const kept = await client.workspaces();
+    const chosen = await preferences();
+    const shown: MeshWorkspace[] = [];
+    for (const item of kept) {
+      if (!item.role || item.continued) continue;
+      const found = await client.logs.store.workspace(item.id);
+      if (!found) continue;
+      shown.push({
+        id: item.id, name: item.name, ownerId: found.founder, role: item.role, members: item.members, first: found.founder === person,
+        ...(chosen.hidden.includes(item.id) ? { hidden: true } : {}), ...(item.continues ? { continues: item.continues } : {}), ...(item.choose ? { successors: item.choose } : {}),
+      });
+    }
+    const place = (id: string) => { const at = chosen.order.indexOf(id); return at < 0 ? chosen.order.length : at; };
+    return shown.sort((left, right) => place(left.id) - place(right.id) || left.name.localeCompare(right.name) || (left.id < right.id ? -1 : 1));
+  }
+
+  async function members(workspace: string): Promise<MeshMember[]> {
+    return (await client.members((await state(workspace)).id)).map(member => ({
+      userId: member.person, role: member.role, displayName: member.name ?? shortId(member.person), ...(member.name ? { name: member.name } : {}), username: null, githubLogin: null,
+      devices: member.devices, you: member.you, ...(member.unconfirmed ? { unconfirmed: member.unconfirmed } : {}),
+    }));
+  }
+
+  function askedOf(person: string, host: WorkspaceHost, workspace: string): Promise<HostSessions> {
+    const name = `${workspace} ${host.device}`;
+    const held = answers.get(name);
+    if (held && (held.pending || now() - held.at < (held.away ? AWAY_MS : LISTED_MS))) return held.found;
+    const none = { host, sessions: [], creates: false, models: [] };
+    const found = (async (): Promise<HostSessions> => {
+      if (!host.address) return { ...none, state: "unaddressed" };
+      try {
+        const answer = await listSessions(client.endpoint, person, host.address, workspace, { timeoutMs: askMs });
+        return { host, state: "listed", workspace: answer.workspace, sessions: answer.sessions, creates: answer.creates, models: answer.models };
+      } catch (error) {
+        if (!(error instanceof MeshError)) throw error;
+        return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
+      }
+    })();
+    const entry = { at: now(), pending: true, away: false, found };
+    answers.set(name, entry);
+    void found.then(answer => { entry.at = now(); entry.pending = false; entry.away = answer.state === "unreachable"; }, () => { if (answers.get(name) === entry) answers.delete(name); });
+    return found;
+  }
+
+  async function asked(workspace: string): Promise<HostSessions[]> {
+    const { person } = await identity();
+    return Promise.all((await client.hosts(workspace)).map(host => askedOf(person, host, workspace)));
+  }
+
+  function forget(workspace?: string): void {
+    for (const name of [...answers.keys()]) if (workspace === undefined || name.startsWith(`${workspace} `)) answers.delete(name);
+  }
+
+  function hostRow(found: HostSessions, workspace: string): MeshHost {
+    const mesh: MeshHostState = { state: found.state, creates: found.creates, ...(found.error ? { said: found.error.message } : {}) };
+    reached.set(found.host.device, mesh);
+    return {
+      id: found.host.device, ownerId: found.host.person, ownerName: found.host.owner ?? shortId(found.host.person), name: found.host.name, createdAt: "", revokedAt: null,
+      online: found.state === "listed", models: found.models.map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name })),
+      workspaceIds: found.creates ? [workspace] : [], connectedWorkspaceIds: [workspace],
+      capabilities: { platform: "", sandbox: false, productionShell: false, chatOptions: true, chatImages: true, fileUploads: true, fileBrowser: true, artifacts: true, sessionResources: true },
+      ...(found.host.yours ? { role: "owner" as const } : {}), mesh,
+    };
+  }
+
+  function record(summary: MeshSessionSummary, found: HostSessions, held: WorkspaceLogState, person: string, names: Map<string, string>): SessionRecord {
+    const name = meshSessionName(summary.id, found.host.device);
+    const made: SessionRecord = {
+      id: name, workspaceId: summary.workspace, ownerId: summary.owner, ...(names.get(summary.owner) ? { ownerName: names.get(summary.owner)! } : {}), agentVersionId: "mesh", title: summary.title,
+      policyVersion: 1, status: "ready", createdAt: summary.createdAt, permissions: memberSessionPermissions(held, person, { owner: summary.owner, grants: {} }),
+      connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
+    };
+    records.set(name, made);
+    return made;
+  }
+
+  async function sessionsOf(workspace: string): Promise<SessionRecord[]> {
+    const { person } = await identity();
+    const held = await state(workspace);
+    const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
+    const made: SessionRecord[] = [];
+    for (const found of await asked(held.id)) {
+      hostRow(found, held.id);
+      if (found.state !== "listed") continue;
+      for (const [name, known] of records) if (known.connectorId === found.host.device && known.workspaceId === held.id && !found.sessions.some(item => meshSessionName(item.id, found.host.device) === name)) records.delete(name);
+      for (const summary of found.sessions) made.push(record(summary, found, held.state, person, names));
+    }
+    return made;
+  }
+
+  async function locate(name: string): Promise<Located> {
+    const parsed = parseMeshSessionName(name);
+    if (!parsed) throw new ApiError(404, "not_found", "That isn't a session of the mesh: its name is its ID and its host's key.");
+    for (const workspace of await workspaces()) {
+      const host = (await client.hosts(workspace.id)).find(item => item.device === parsed.host);
+      if (!host) continue;
+      if (!host.address) throw new ApiError(502, "host_unreachable", `${host.name} hasn't said where it is reached.`);
+      return { session: parsed.session, host, address: host.address };
+    }
+    throw new ApiError(404, "not_found", "No host of your workspaces has that key, so this device can't reach the session.");
+  }
+
+  async function act(name: string, action: MeshSessionAction, body?: unknown): Promise<Record<string, unknown>> {
+    const at = await locate(name);
+    const answer = await client.act(at.address, at.session, action, body);
+    const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
+    if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : "The session's host refused that.");
+    return said;
+  }
+
+  async function found(name: string): Promise<SessionRecord> {
+    const at = await locate(name);
+    const { person } = await identity();
+    for (const workspace of await workspaces()) {
+      if (!(await client.hosts(workspace.id)).some(item => item.device === at.host.device)) continue;
+      let answer;
+      try { answer = await listSessions(client.endpoint, person, at.address, workspace.id, { timeoutMs: askMs }); }
+      catch (error) {
+        if (error instanceof MeshError && error.status === 404) continue;
+        const known = records.get(name);
+        if (known && error instanceof MeshError && (error.status === 502 || error.status === 504)) return { ...known, viewable: false };
+        throw error;
+      }
+      const summary = answer.sessions.find(item => item.id === at.session);
+      if (!summary) continue;
+      const held = await state(answer.workspace);
+      const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
+      return record(summary, { host: at.host, state: "listed", sessions: answer.sessions, creates: answer.creates, models: answer.models }, held.state, person, names);
+    }
+    records.delete(name);
+    throw new ApiError(404, "not_found", "This host has no such session for you.");
+  }
+
+  async function grants(name: string): Promise<{ grants: { userId: string; permissions: Permission[]; sessionRole: SessionRole | null; workspaceRole?: WorkspaceRole }[] }> {
+    const said = await act(name, "grants") as { owner?: string; grants?: { member: string; role: SessionRole }[] };
+    const known = records.get(name) ?? await found(name);
+    const held = (await state(known.workspaceId)).state;
+    const role = (person: string) => (held.roles[person] ? { workspaceRole: held.roles[person] } : {});
+    return { grants: [
+      { userId: said.owner ?? known.ownerId, permissions: [...permissions], sessionRole: sessionRoleOf(permissions), ...role(said.owner ?? known.ownerId) },
+      ...(said.grants ?? []).map(grant => ({ userId: grant.member, permissions: [...sessionRolePermissions[grant.role]], sessionRole: grant.role, ...role(grant.member) })),
+    ] };
+  }
+
+  const SENIOR = "reserved.";
+  const seniorKey = (key: string) => key.startsWith(SENIOR);
+  const slugOf = (key: string) => key.slice((seniorKey(key) ? SENIOR.length : 0) + TOOL_GROUP_SETTING.length);
+
+  async function toolGroups(workspace: string): Promise<ToolGroupSettings & { owner: boolean; seniorGroups: string[] }> {
+    const { person } = await identity();
+    const held = await state(workspace);
+    const groups = Object.entries(held.state.settings).flatMap(([key, value]) => {
+      if (!key.startsWith(TOOL_GROUP_SETTING) && !key.startsWith(SENIOR + TOOL_GROUP_SETTING)) return [];
+      const group = parseToolGroupSetting(value);
+      return group ? [{ id: key, name: group.name, tools: [...group.tools] as string[], createdAt: "", updatedAt: "" }] : [];
+    });
+    const listed = (await members(held.id)).map(member => {
+      const senior = member.role === "owner" || member.role === "admin";
+      const chosen = held.state.settings[toolMemberKey(member.userId, senior)];
+      const id = typeof chosen === "string" ? groups.find(group => seniorKey(group.id) === senior && slugOf(group.id) === chosen)?.id ?? null : null;
+      return { userId: member.userId, displayName: member.displayName, username: null, githubLogin: null, role: member.role, groupId: id };
+    });
+    const mine = held.state.roles[person];
+    return {
+      groups, members: listed, roles: Object.fromEntries(workspaceRoles.map(role => [role, [...roleTools[role]]])) as Record<WorkspaceRole, string[]>, tools: [...groupTools],
+      admin: mine === "owner" || mine === "admin", owner: mine === "owner", seniorGroups: groups.filter(group => seniorKey(group.id)).map(group => group.id),
+    };
+  }
+
+  function groupSetting(body: Record<string, unknown>): { name: string; tools: string[] } {
+    const name = text(body.name, "A tool group's name", 80).trim();
+    if (!Array.isArray(body.tools)) throw invalid("A tool group lists its tools.");
+    let tools: string[];
+    try { tools = canonicalGroupTools(body.tools); } catch { throw invalid("A tool group lists tools a group may hold."); }
+    return { name, tools };
+  }
+
+  function groupSlug(name: string): string {
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+    if (!slug) throw invalid("A tool group's name needs a letter or a digit.");
+    return slug;
+  }
+
+  const handlers: Record<string, (request: Asked) => Promise<unknown>> = {
+    "GET /api/me": async () => ({ user: profile(await identity()) }),
+    "PATCH /api/me": async ({ body }) => {
+      const before = profile(await identity());
+      for (const field of Object.keys(body)) {
+        if (field === "displayName") continue;
+        const key = field;
+        const named = (value: unknown) => (typeof value === "string" ? value.trim() : value);
+        const same = key === "gitName" ? body.gitName === before.gitName || named(body.gitName) === named(body.displayName) : key === "gitEmail" ? body.gitEmail === before.gitEmail
+          : key === "env" && JSON.stringify(body.env) === "{}";
+        if (!same) throw new ApiError(501, "waits", meshRefusal({ method: "PATCH", path: "/api/me", fate: "waits", step: "6", what: "The name and address a person commits with, and their environment" }));
+      }
+      if (typeof body.displayName === "string") await client.setName(text(body.displayName, "A name", 100).trim());
+      return { user: profile(await identity()) };
+    },
+    "GET /api/me/devices": async () => {
+      const mine = await identity();
+      const own = mine.devices.findIndex(device => device.you);
+      const full = own >= 0 && mine.devices[own]!.kind !== "browser";
+      const devices: MeshDeviceRow[] = mine.devices.map((device, place) => ({
+        id: device.key, name: device.name, kind: device.kind, you: device.you, reached: device.address !== undefined,
+        removable: device.you || (full && (place > own || device.kind === "browser")), ...(device.until ? { expiresAt: device.until } : {}),
+      }));
+      return { devices, enrolled: mine.enrolled, enrols: full && mine.enrolled, recovery: mine.recovery, leaving: mine.leaving };
+    },
+    "DELETE /api/me/devices/:device": async ({ params, body }) => ({ told: await client.removeDevice(key(params.device, "A device"), typeof body.recoveryCode === "string" ? body.recoveryCode : undefined) }),
+    "POST /api/me/devices/codes": async () => ({ code: await client.enrolCode(), expiresAt: new Date(now() + CODE_MINUTES * 60_000).toISOString() }),
+    "POST /api/codes/open": async ({ body }) => ({ open: await client.codeOpen(text(body.code, "A code", 8192)) }),
+    "GET /api/me/recovery": async ({ query }) => {
+      const mine = await identity();
+      const code = query.get("show") === "1" ? await client.recoveryCode() : undefined;
+      return { made: mine.recovery, kept: mine.recoverySaved, ...(code ? { code } : {}) };
+    },
+    "DELETE /api/me/recovery": async () => ({ forgotten: await client.forgetRecoveryCode() }),
+    "POST /api/sync": async () => {
+      forget();
+      return client.sync();
+    },
+    "GET /api/workspaces": async () => ({ workspaces: await workspaces() }),
+    "POST /api/workspaces": async ({ body }) => {
+      const id = await client.foundWorkspace(text(body.name, "A workspace's name", 100).trim());
+      return { workspace: (await workspaces()).find(item => item.id === id) };
+    },
+    "POST /api/workspaces/join": async ({ body }) => {
+      const code = text(body.code, "An invitation's code", 8192).trim();
+      if (decodeMeshCode(code)?.kind === "enrol") throw invalid("That code enrols a device. An invitation to a workspace is another code, which an owner or admin of it shows.");
+      const joined = await client.join(code);
+      return { ...joined, workspaceId: joined.workspace };
+    },
+    "PATCH /api/workspaces/:workspace": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      await client.rename(held.id, text(body.name, "A workspace's name", 100).trim());
+      return { workspace: (await workspaces()).find(item => item.id === held.id) };
+    },
+    "GET /api/workspaces/:workspace/members": async ({ params }) => ({ members: await members(params.workspace!) }),
+    "PATCH /api/workspaces/:workspace/members/:person": async ({ params, body }) => {
+      if (!(workspaceRoles as readonly unknown[]).includes(body.role)) throw invalid("A role is one of owner, admin, collaborator, member and viewer.");
+      return { told: await client.setRole((await state(params.workspace!)).id, key(params.person, "A member"), body.role as WorkspaceRole) };
+    },
+    "DELETE /api/workspaces/:workspace/members/:person": async ({ params }) => ({ told: await client.setRole((await state(params.workspace!)).id, key(params.person, "A member"), "none") }),
+    "POST /api/workspaces/:workspace/invitations": async ({ params, body }) => {
+      const role = typeof body.role === "string" ? body.role as WorkspaceRole : "member";
+      return { code: await client.invite((await state(params.workspace!)).id, role), role, expiresAt: new Date(now() + CODE_MINUTES * 60_000).toISOString() };
+    },
+    "POST /api/workspaces/:workspace/hand-over": async ({ params, body }) => client.handOver((await state(params.workspace!)).id, key(body.member, "The member to hand it to"),
+      (workspaceRoles as readonly unknown[]).includes(body.former) || body.former === "none" ? body.former as WorkspaceRole | "none" : "admin"),
+    "PUT /api/workspaces/:workspace/follow": async ({ params, body }) => {
+      await client.follow(key(params.workspace, "A workspace"), key(body.successor, "The successor to follow"));
+      return { workspaces: await workspaces() };
+    },
+    "GET /api/workspaces/:workspace/tool-groups": async ({ params }) => toolGroups(params.workspace!),
+    "POST /api/workspaces/:workspace/tool-groups": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const group = groupSetting(body);
+      const key = toolGroupKey(groupSlug(group.name), body.senior === true);
+      if (held.state.settings[key] !== undefined) throw new ApiError(409, "refused", "This workspace has a tool group with that name already.");
+      await client.setSetting(held.id, key, group);
+      return toolGroups(held.id);
+    },
+    "PATCH /api/workspaces/:workspace/tool-groups/:group": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const before = parseToolGroupSetting(held.state.settings[params.group!]);
+      if (!before) throw new ApiError(404, "not_found", "This workspace has no such tool group.");
+      await client.setSetting(held.id, params.group!, groupSetting({ name: before.name, tools: before.tools, ...body }));
+      return toolGroups(held.id);
+    },
+    "DELETE /api/workspaces/:workspace/tool-groups/:group": async ({ params }) => {
+      const held = await state(params.workspace!);
+      if (!parseToolGroupSetting(held.state.settings[params.group!])) throw new ApiError(404, "not_found", "This workspace has no such tool group.");
+      await client.setSetting(held.id, params.group!, null);
+      return toolGroups(held.id);
+    },
+    "PUT /api/workspaces/:workspace/members/:person/tool-group": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const role = held.state.roles[params.person!];
+      if (!role) throw new ApiError(404, "not_found", "That person isn't a member of this workspace.");
+      const senior = role === "owner" || role === "admin";
+      const id = typeof body.groupId === "string" && body.groupId ? body.groupId : undefined;
+      if (id !== undefined && !parseToolGroupSetting(held.state.settings[id])) throw new ApiError(404, "not_found", "This workspace has no such tool group.");
+      if (id !== undefined && seniorKey(id) !== senior) {
+        throw invalid(senior ? "An owner or an admin is put only in a group an owner made for owners and admins." : "A group for owners and admins holds no other member.");
+      }
+      await client.setSetting(held.id, toolMemberKey(params.person!, senior), id === undefined ? null : slugOf(id));
+      return toolGroups(held.id);
+    },
+    "GET /api/connectors": async () => {
+      const mine = await identity();
+      const hosts = new Map<string, MeshHost>();
+      for (const workspace of await workspaces()) {
+        for (const found of await asked(workspace.id)) {
+          const row = hostRow(found, workspace.id);
+          const known = hosts.get(row.id);
+          if (known) hosts.set(row.id, { ...known, online: known.online || row.online, models: known.models.length ? known.models : row.models,
+            workspaceIds: [...known.workspaceIds, ...row.workspaceIds], connectedWorkspaceIds: [...(known.connectedWorkspaceIds ?? []), workspace.id],
+            mesh: known.mesh.state === "listed" ? known.mesh : row.mesh });
+          else hosts.set(row.id, row);
+        }
+      }
+      for (const device of mine.devices) {
+        if (device.kind !== "host" || hosts.has(device.key)) continue;
+        hosts.set(device.key, {
+          id: device.key, ownerId: mine.person, ownerName: mine.name ?? shortId(mine.person), name: device.name, createdAt: "", revokedAt: null, online: false, models: [], workspaceIds: [], connectedWorkspaceIds: [],
+          capabilities: { platform: "", sandbox: false, productionShell: false }, role: "owner", mesh: { state: device.address ? "unasked" : "unaddressed", creates: false },
+        });
+      }
+      return { connectors: [...hosts.values()] };
+    },
+    "DELETE /api/connectors/:host": async ({ params }) => {
+      const mine = await identity();
+      if (!mine.devices.some(device => device.key === params.host && device.kind === "host")) throw new ApiError(403, "refused", "A host is removed by its own person: it is one of their devices.");
+      return { told: await client.removeDevice(key(params.host, "A host")) };
+    },
+    "GET /api/workspaces/:workspace/connectors": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { connectors: (await asked(held.id)).map(found => hostRow(found, held.id)) };
+    },
+    "GET /api/workspaces/:workspace/models": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const models: ModelDefinition[] = [];
+      for (const found of await asked(held.id)) {
+        if (!found.creates) continue;
+        for (const model of found.models) {
+          models.push({ id: `${found.host.device}/${model.provider}/${model.modelId}`, workspaceId: held.id, name: model.name, provider: model.provider, modelId: model.modelId,
+            connectorId: found.host.device, connectorOwnerId: found.host.person });
+        }
+      }
+      return { models };
+    },
+    "GET /api/sessions": async () => {
+      const all = await Promise.all((await workspaces()).map(workspace => sessionsOf(workspace.id).catch(() => [] as SessionRecord[])));
+      return { sessions: all.flat() };
+    },
+    "POST /api/sessions": async ({ body }) => {
+      const held = await state(text(body.workspaceId, "The workspace", 64));
+      const model = MODEL_NAME.exec(text(body.modelId, "The model", 400));
+      if (!model) throw invalid("A model is named by its host, its provider and its ID.");
+      for (const key of ["hostEnvironment", "hostDirectory", "repositories", "parentSessionId"]) {
+        if (body[key] !== undefined && body[key] !== false) throw new ApiError(501, "waits", meshRefusal(findMeshRow("PATCH", "/api/connectors/h/config")!));
+      }
+      const host = (await client.hosts(held.id)).find(item => item.device === model[1]);
+      if (!host?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
+      const title = (typeof body.title === "string" ? body.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "") || "New session";
+      const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! } });
+      forget(held.id);
+      const { person } = await identity();
+      const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
+      return { session: record(summary, { host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names) };
+    },
+    "GET /api/sessions/:session": async ({ params }) => ({ session: await found(params.session!) }),
+    "GET /api/sessions/:session/view": async ({ params, query }) => act(params.session!, "view", { ...(query.get("since") ? { since: query.get("since") } : {}), ...(query.get("brief") === "1" ? { brief: true } : {}) }),
+    "GET /api/sessions/:session/entries": async ({ params, query }) => act(params.session!, "entries", {
+      conversation: query.get("conversation") ?? "", before: query.get("before") ?? "", limit: Number(query.get("limit") ?? 50), ...(query.get("brief") === "1" ? { brief: true } : {}),
+    }),
+    "POST /api/sessions/:session/submit": async ({ params, body }) => act(params.session!, "submit", body),
+    "POST /api/sessions/:session/ask": async ({ params, body }) => act(params.session!, "ask", body),
+    "POST /api/sessions/:session/stop": async ({ params }) => ({ stopped: await act(params.session!, "stop", {}) }),
+    "POST /api/sessions/:session/withdraw": async ({ params, body }) => act(params.session!, "withdraw", { submissionId: body.submissionId }),
+    "POST /api/sessions/:session/revert": async ({ params, body }) => act(params.session!, "revert", { entryId: body.entryId }),
+    "POST /api/sessions/:session/restart": async ({ params }) => act(params.session!, "restart", {}),
+    "GET /api/sessions/:session/files": async ({ params, query }) => act(params.session!, "files", { path: worktreePath(query.get("path")) }),
+    "GET /api/sessions/:session/changes": async ({ params, query }) => act(params.session!, "changes", {
+      ...(query.get("directory") !== null ? { directory: query.get("directory") } : {}), ...(query.get("commit") !== null ? { commit: query.get("commit") } : {}),
+    }),
+    "GET /api/sessions/:session/images": async ({ params, query }) => {
+      const index = query.get("index") ?? "";
+      const request = entryImageRequest({ entryId: query.get("entry") ?? undefined, index: /^\d{1,3}$/.test(index) ? Number(index) : -1, size: query.get("size") ?? "thumbnail" });
+      if (!request) throw invalid("Expected a transcript entry, the index of one of its images, and a size (thumbnail or full).");
+      return act(params.session!, "image", request);
+    },
+    "GET /api/sessions/:session/artifacts": async ({ params, query }) => {
+      const version = query.get("version");
+      if ((query.get("name") === null) !== (version === null) || (version !== null && !/^\d{1,4}$/.test(version))) throw invalid("Expected an artifact's name and version, or neither to list them.");
+      return act(params.session!, "artifacts", version === null ? {} : { name: query.get("name"), version: Number(version) });
+    },
+    "GET /api/sessions/:session/resources": async ({ params }) => act(params.session!, "resources", {}),
+    "POST /api/sessions/:session/uploads": async ({ params, body }) => act(params.session!, "upload", body),
+    "GET /api/sessions/:session/grants": async ({ params }) => grants(params.session!),
+    "POST /api/sessions/:session/grants": async ({ params, body }) => {
+      const member = key(body.userId, "A member");
+      await act(params.session!, "grant", { member, role: body.role });
+      return { grant: (await grants(params.session!)).grants.find(grant => grant.userId === member) };
+    },
+    "DELETE /api/sessions/:session/grants/:person": async ({ params }) => {
+      await act(params.session!, "grant", { member: key(params.person, "A member"), role: null });
+      return { ok: true };
+    },
+    "PUT /api/workspaces/order": async ({ body }) => {
+      const ids = Array.isArray(body.workspaceIds) ? body.workspaceIds.filter((id): id is string => typeof id === "string").slice(0, 1024) : [];
+      await keep.write(PREFERENCES, JSON.stringify({ ...await preferences(), order: ids }));
+      return { workspaces: await workspaces() };
+    },
+    "PUT /api/workspaces/:workspace/hidden": async ({ params, body }) => {
+      const saved = await preferences();
+      const hidden = saved.hidden.filter(id => id !== params.workspace);
+      if (body.hidden === true) hidden.push(params.workspace!);
+      await keep.write(PREFERENCES, JSON.stringify({ ...saved, hidden }));
+      return { workspaces: await workspaces() };
+    },
+  };
+
+  const api: Api = async function api<T>(path: string, request: RequestOptions = {}): Promise<T> {
+    const method = request.method ?? "GET";
+    const at = path.indexOf("?");
+    const plain = at < 0 ? path : path.slice(0, at);
+    const row = findMeshRow(method, plain);
+    if (!row) throw new ApiError(404, "unmapped", `The app asked for something its map of the mesh doesn't have (${method} ${plain}).`);
+    if (row.fate === "gone") throw new ApiError(410, "gone", meshRefusal(row));
+    if (row.fate === "waits") throw new ApiError(501, "waits", meshRefusal(row));
+    const handler = handlers[`${method} ${row.path}`];
+    if (!handler) throw new ApiError(501, "unbuilt", `${row.what}: the app doesn't ask the mesh for this yet.`);
+    if (request.signal?.aborted) throw new DOMException("The request was given up", "AbortError");
+    const body = request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {};
+    try {
+      return await handler({ params: parameters(row.path, plain), query: new URLSearchParams(at < 0 ? "" : path.slice(at + 1)), body }) as T;
+    } catch (error) {
+      throw refused(error);
+    }
+  };
+
+  return {
+    api,
+    async follow(session, shown, followOptions = {}) {
+      let at: Located;
+      try { at = await locate(session); } catch (error) { throw refused(error); }
+      return client.view(at.address, at.session, shown, followOptions);
+    },
+  };
+}
