@@ -70,7 +70,7 @@ function binding(): RunnerBinding {
 async function rpc(action: RunnerAction = 'view', body = '', id = 'request'): Promise<ConnectorRpcRequest> {
   const now = Math.floor(Date.now() / 1000);
   return {
-    type: 'request', id, method: action === 'view' || action === 'events' ? 'GET' : 'POST',
+    type: 'request', id, method: action === 'view' ? 'GET' : 'POST',
     path: action === 'create' ? '/v1/sessions' : `/v1/sessions/session/${action}`,
     body,
     ticket: {
@@ -200,7 +200,7 @@ test('connector manifests reject duplicates, excessive catalogs and implicit fau
 });
 
 test('relay accepts exactly the supported action/method/path combinations and locally signs bound tickets', async t => {
-  const bodies: Record<Exclude<RunnerAction, 'events' | 'private' | 'directories'>, string> = {
+  const bodies: Record<Exclude<RunnerAction, 'private' | 'directories'>, string> = {
     create: JSON.stringify(binding()), view: '', submit: '{}', ask: '{}',
     backup: '{}', restart: '{}', restore: JSON.stringify({ binding: binding() }), stop: '{}',
     files: JSON.stringify({ path: 'src' }), changes: '{}', revert: JSON.stringify({ entryId: '1:2' }),
@@ -308,7 +308,7 @@ test('relay rejects events, wrong methods, path tricks, unknown envelope fields 
   const view = await rpc();
   const submit = await rpc('submit', '{}');
   const cases: [string, unknown][] = [
-    ['events', await rpc('events')], ['GET submit', { ...submit, method: 'GET' }],
+    ['events', await rpc('events' as RunnerAction)], ['GET submit', { ...submit, method: 'GET' }],
     ['POST view', { ...view, method: 'POST' }], ['DELETE view', { ...view, method: 'DELETE' }],
     ['GET create', { ...await rpc('create', JSON.stringify(binding())), method: 'GET' }],
     ['query', { ...view, path: `${view.path}?token=hidden` }], ['fragment', { ...view, path: `${view.path}#fragment` }],
@@ -653,9 +653,9 @@ test('fake WebSocket readiness requires welcome and acknowledged manifest; stop 
   assert.equal(config.allowFaux, false);
   assert.equal(config.allowTestShell, false);
   assert.equal(config.compaction, undefined, 'without Pi settings, sessions compact by pi-durable\'s defaults');
-  assert.ok(config.sharedSecret.length >= 32);
+  assert.ok(config.sharedSecret!.length >= 32);
   assert.notEqual(config.sharedSecret, credentials.token);
-  assertWorkerBoundary(fixture.allCalls, fixture.allSockets, [config.sharedSecret]);
+  assertWorkerBoundary(fixture.allCalls, fixture.allSockets, [config.sharedSecret!]);
   await fixture.connector.stop();
   await fixture.connector.stop();
   assert.equal(socket.readyState, 3);
@@ -1231,7 +1231,7 @@ test('reconnect keeps the runner: an ambiguous in-flight effect drains without r
   assert.ok(localAuthorization?.startsWith('Bearer '));
   assert.ok(localAuthorization);
   const localTicket = localAuthorization.slice('Bearer '.length);
-  assert.deepEqual(await verifyRunnerTicket(localTicket, config.sharedSecret, 'submit', 'session', request.body), request.ticket);
+  assert.deepEqual(await verifyRunnerTicket(localTicket, config.sharedSecret!, 'submit', 'session', request.body), request.ticket);
   assert.equal(localRequest.headers.get('x-connection-token'), null);
 
   const queued = await rpc('submit', '{"requestId":"queued-effect","text":"never execute"}', 'queued-effect');
@@ -1300,7 +1300,7 @@ test('reconnect keeps the runner: an ambiguous in-flight effect drains without r
   }
   assert.equal(fixture.runtimes.length, 1);
   assert.equal(runtime.resumes, 1);
-  assertWorkerBoundary(fixture.allCalls, fixture.allSockets, [config.sharedSecret, localTicket]);
+  assertWorkerBoundary(fixture.allCalls, fixture.allSockets, [config.sharedSecret!, localTicket]);
   await fixture.connector.stop();
   assert.equal(runtime.closed, true, 'the runner closes when the connector stops');
   assert.deepEqual(fixture.leases, { acquired: 1, released: 1 });

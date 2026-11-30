@@ -1,0 +1,200 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { LocalModelSummary } from "../../../../packages/shared/src/connector.js";
+import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
+import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
+import { meshLimits, type MeshModel } from "../../../../packages/shared/src/mesh.js";
+import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
+import { retiredToolNames, toolNames, type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView } from "../../../../packages/shared/src/types.js";
+import type { LogLine } from "../failure-log.js";
+import { RunnerError } from "../protocol.js";
+import { actOnSession, RunnerService, type SessionAction } from "../server.js";
+import type { RunnerConfig } from "../session.js";
+
+const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["github_read", "github_comment", "github_merge", "github_issue", "git_push", "schedule", "sessions", "source_read"];
+const AGENT = "mesh";
+
+export interface HostedSession {
+  id: string;
+  workspace: string;
+  owner: string;
+  title: string;
+  createdAt: string;
+  model: { provider: string; modelId: string };
+}
+
+export interface SessionAuthority {
+  authorize(request: AuthorizationRequest): Promise<AuthorizationResult>;
+  workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
+}
+
+export interface SessionStart {
+  id: string;
+  workspace: string;
+  title: string;
+  model: { provider: string; modelId: string };
+  owner: { person: string; name: string; email: string };
+  host: { device: string; person: string };
+}
+
+export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart">;
+
+export interface SessionRuntime {
+  sessions(): Promise<HostedSession[]>;
+  session(id: string): Promise<HostedSession | undefined>;
+  models(): Promise<MeshModel[]>;
+  start(start: SessionStart): Promise<HostedSession>;
+  act(session: string, action: RuntimeAction, person: string, body: unknown): Promise<unknown>;
+  view(session: string): Promise<SessionView>;
+  resume?(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface RunnerRuntimeOptions {
+  directory: string;
+  device: string;
+  models: { manifest(): Promise<LocalModelSummary[]>; resolve: NonNullable<RunnerConfig["resolveModels"]>; compaction?: RunnerConfig["compaction"] };
+  runner?: Pick<RunnerConfig, "allowFaux" | "allowTestShell" | "resources" | "unsandboxed" | "sessionsLeaveSandbox" | "privateEnvironment" | "sandboxBackend" | "browser" | "browserStatus">;
+  log?: LogLine;
+}
+
+const NOT_IN_THE_MESH = "A session of the mesh has no Pikibun server to ask for that, and nothing else gives it yet";
+
+const refuse = async (): Promise<never> => { throw new RunnerError(503, NOT_IN_THE_MESH); };
+
+export function hostedSession(value: unknown, id: string): HostedSession | undefined {
+  const binding = value as Partial<RunnerBinding> | null;
+  const session = binding?.session;
+  const model = binding?.model;
+  if (!session || session.id !== id || typeof session.workspaceId !== "string" || !OPERATION_ID.test(session.workspaceId)
+    || typeof session.ownerId !== "string" || !OPERATION_ID.test(session.ownerId) || typeof session.title !== "string" || typeof session.createdAt !== "string"
+    || !model || typeof model.provider !== "string" || typeof model.modelId !== "string") return undefined;
+  return { id, workspace: session.workspaceId, owner: session.ownerId, title: session.title, createdAt: session.createdAt, model: { provider: model.provider, modelId: model.modelId } };
+}
+
+export function meshBinding(start: SessionStart, createdAt: string): RunnerBinding {
+  const model = `${start.model.provider}/${start.model.modelId}`;
+  return {
+    session: {
+      id: start.id, workspaceId: start.workspace, ownerId: start.owner.person, ownerName: start.owner.name, agentVersionId: AGENT, title: start.title, policyVersion: 1,
+      status: "ready", createdAt, connectorId: start.host.device, connectorOwnerId: start.host.person,
+    },
+    owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
+    agent: {
+      id: AGENT, agentId: AGENT, authorId: start.owner.person, workspaceId: start.workspace, version: 1, name: start.title, description: "", instructions: "",
+      tools: toolNames.filter(tool => !(retiredToolNames as readonly string[]).includes(tool) && !SERVED_BY_A_PIKIBUN_SERVER.includes(tool)), modelId: model, createdAt,
+    },
+    model: { id: model, workspaceId: start.workspace, name: model.slice(0, 200), provider: start.model.provider, modelId: start.model.modelId, connectorId: start.host.device, connectorOwnerId: start.host.person },
+  };
+}
+
+export class RunnerRuntime implements SessionRuntime {
+  readonly #service: RunnerService;
+  readonly #hosted = new Map<string, HostedSession>();
+  #ready?: Promise<void>;
+
+  constructor(private readonly options: RunnerRuntimeOptions, authority: SessionAuthority) {
+    if (!IDENTITY_KEY.test(options.device)) throw new Error("A mesh runtime is its host's device");
+    const config: RunnerConfig = {
+      dataDir: options.directory, connectorId: options.device, allowFaux: options.runner?.allowFaux === true,
+      ...(options.runner?.allowTestShell ? { allowTestShell: true } : {}),
+      ...(options.runner?.resources ? { resources: options.runner.resources } : {}),
+      ...(options.runner?.unsandboxed ? { unsandboxed: true } : {}),
+      ...(options.runner?.unsandboxed && options.runner.sessionsLeaveSandbox ? { sessionsLeaveSandbox: true } : {}),
+      ...(options.runner?.privateEnvironment?.length ? { privateEnvironment: options.runner.privateEnvironment } : {}),
+      ...(options.runner?.sandboxBackend && !options.runner.unsandboxed ? { sandboxBackend: options.runner.sandboxBackend } : {}),
+      ...(options.runner?.browser !== undefined ? { browser: options.runner.browser } : {}),
+      ...(options.runner?.browserStatus ? { browserStatus: options.runner.browserStatus } : {}),
+      resolveModels: model => options.models.resolve(model),
+      ...(options.models.compaction ? { compaction: options.models.compaction } : {}),
+      authorize: request => authority.authorize(request),
+      extensions: { installed: () => [], workspace: log => authority.workspace(log) },
+      requiredExtensions: () => Promise.resolve([]),
+      egressGrant: () => Promise.resolve({ policy: { mode: "off", domains: [], packageRegistries: false }, repositories: [] }),
+      gitRelay: refuse, apiCredential: refuse, readBackup: refuse, pushCredential: refuse, pushComplete: refuse,
+      githubComment: refuse, githubRead: refuse, githubMerge: refuse, githubIssue: refuse, schedules: refuse, crossSessions: refuse, brokered: refuse,
+    };
+    this.#service = new RunnerService(config, options.log);
+  }
+
+  #started(): Promise<void> {
+    this.#ready ??= this.#service.initialize().then(() => this.#service.resume());
+    return this.#ready;
+  }
+
+  async #read(id: string): Promise<HostedSession | undefined> {
+    const known = this.#hosted.get(id);
+    if (known) return known;
+    try {
+      const found = hostedSession(JSON.parse(await readFile(join(this.options.directory, "sessions", id, "binding.json"), "utf8")), id);
+      if (found) this.#hosted.set(id, found);
+      return found;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async sessions(): Promise<HostedSession[]> {
+    await this.#started();
+    let names: string[];
+    try { names = await readdir(join(this.options.directory, "sessions")); } catch { return []; }
+    const found: HostedSession[] = [];
+    for (const name of names) {
+      const session = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(name) ? await this.#read(name) : undefined;
+      if (session) found.push(session);
+    }
+    return found.sort((left, right) => (left.createdAt < right.createdAt ? 1 : left.createdAt > right.createdAt ? -1 : left.id < right.id ? -1 : 1));
+  }
+
+  async session(id: string): Promise<HostedSession | undefined> {
+    await this.#started();
+    return this.#read(id);
+  }
+
+  async models(): Promise<MeshModel[]> {
+    const models = await this.options.models.manifest();
+    return models.filter(model => model.provider !== "faux" || this.options.runner?.allowFaux === true).slice(0, meshLimits.models)
+      .map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name }));
+  }
+
+  #ticket(session: HostedSession, action: RunnerAction, person: string): RunnerTicket {
+    const now = Math.floor(Date.now() / 1000);
+    return { aud: "runner", sessionId: session.id, actorId: person, ownerId: session.owner, action, policyVersion: 1, iat: now, exp: now + 60, jti: randomUUID(), bodyHash: "", connectorId: this.options.device };
+  }
+
+  async start(start: SessionStart): Promise<HostedSession> {
+    await this.#started();
+    const binding = meshBinding(start, new Date().toISOString());
+    const hosted = hostedSession(binding, start.id);
+    if (!hosted) throw new RunnerError(400, "Invalid session");
+    const session = await this.#service.provision(binding, this.#ticket(hosted, "create", start.owner.person));
+    const made = hostedSession(session.binding, start.id);
+    if (!made) throw new RunnerError(500, "The session's record couldn't be read back");
+    this.#hosted.set(start.id, made);
+    return made;
+  }
+
+  async act(id: string, action: RuntimeAction, person: string, body: unknown): Promise<unknown> {
+    await this.#started();
+    const hosted = await this.#read(id);
+    if (!hosted) throw new RunnerError(404, "Session not found");
+    const session = await this.#service.get(id);
+    const input = action === "submit" && body && typeof body === "object" && !Array.isArray(body) ? { ...body, admissionId: randomBytes(32).toString("base64url") } : body;
+    return actOnSession(this.#service, session, action, this.#ticket(hosted, action, person), () => input);
+  }
+
+  async view(id: string): Promise<SessionView> {
+    await this.#started();
+    if (!await this.#read(id)) throw new RunnerError(404, "Session not found");
+    return (await this.#service.get(id)).view();
+  }
+
+  resume(): Promise<void> {
+    return this.#started();
+  }
+
+  close(): Promise<void> {
+    return this.#service.close();
+  }
+}

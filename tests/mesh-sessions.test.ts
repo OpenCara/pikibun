@@ -1,0 +1,628 @@
+import assert from "node:assert/strict";
+import test, { after, type TestContext } from "node:test";
+import { randomBytes } from "node:crypto";
+import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
+import { AllowedLedger } from "../apps/runner/src/mesh/allowed.js";
+import { savedDeviceKey, signingKey } from "../apps/runner/src/mesh/device-key.js";
+import { MeshEndpoint, MeshError, type MeshAsked } from "../apps/runner/src/mesh/endpoint.js";
+import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { loadIroh } from "../apps/runner/src/mesh/iroh.js";
+import { hostedSession, meshBinding, RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
+import { meshMain } from "../apps/runner/src/mesh-cli.js";
+import { validateBinding } from "../apps/runner/src/protocol.js";
+import { runnerModels } from "../apps/runner/src/provider.js";
+import {
+  decodeMeshCode, meshLimits, parseMeshFrame, parseMeshRequest, parseMeshResponse, type MeshAddress, type MeshFrame, type MeshModel, type MeshRequest, type MeshResponse,
+} from "../packages/shared/src/mesh.js";
+import {
+  decideSession, deviceStanding, grantRefusal, memberSessionPermissions, memberToolGroups, memberTools, personSettingName, sessionActionPermissions, startsSessions, toolGroupKey, toolMemberKey,
+} from "../packages/shared/src/mesh-sessions.js";
+import type { SessionView, WorkspaceRole } from "../packages/shared/src/types.js";
+import type { UserLogState } from "../packages/shared/src/user-log.js";
+import { applyViewPatch, type SessionViewPatch } from "../packages/shared/src/view-patch.js";
+import type { WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
+import { bash, git } from "./helpers/workspaces.js";
+
+const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
+const bounded = { timeout: 120_000 };
+const sessions = { timeout: 180_000, skip: process.platform !== "win32" && git && bash ? false : "a session on a host without the sandbox needs a POSIX host with git and bash" };
+const faux = { provider: "faux", modelId: "faux-1" };
+const fauxModel: MeshModel = { ...faux, name: "Deterministic test provider" };
+
+setTimeout(() => { process.stderr.write("tests/mesh-sessions.test.ts: still running after 420s\n"); process.exit(1); }, 420_000).unref();
+after(() => { setTimeout(() => { process.stderr.write("tests/mesh-sessions.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
+
+async function temporary(t: TestContext): Promise<string> {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-sessions-")));
+  await chmod(directory, 0o700);
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  return directory;
+}
+
+type Host = HostMesh & { directory: string };
+
+async function host(t: TestContext, name: string, options: { serves?: boolean; now?: () => number } = {}): Promise<Host> {
+  const directory = await temporary(t);
+  const mesh = await HostMesh.start(directory, {
+    ...loopback, name, ...(options.now ? { now: options.now } : {}),
+    ...(options.serves ? {
+      sessions: (authority, device) => new RunnerRuntime({
+        directory: join(directory, "mesh", "runner"), device,
+        models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+        runner: { allowFaux: true, unsandboxed: true },
+      }, authority),
+    } : {}),
+  });
+  t.after(() => mesh.close());
+  return Object.assign(mesh, { directory });
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 400): Promise<T> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+async function joins(owner: Host, workspace: string, member: Host, role: "admin" | "collaborator" | "member" | "viewer"): Promise<void> {
+  const code = decodeMeshCode(await owner.logs.inviteCode(workspace, role));
+  assert.ok(code?.kind === "join");
+  await member.logs.join(code);
+  await until(() => owner.logs.members(workspace), members => members.some(item => item.person === member.person && item.devices > 0), `${role} joining`);
+}
+
+async function knows(mesh: Host, workspace: string, person: string, role: WorkspaceRole | undefined): Promise<void> {
+  await until(async () => (await mesh.logs.store.workspace(workspace))?.roles[person], found => found === role, `a host learning that ${person.slice(0, 6)} is ${role ?? "no member"}`);
+}
+
+const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
+const sessionId = () => `s${randomBytes(16).toString("hex")}`;
+const identity = (seed: string) => Buffer.alloc(32, seed).toString("base64url");
+
+function workspaceState(roles: Record<string, WorkspaceRole>, settings: WorkspaceLogState["settings"] = {}): WorkspaceLogState {
+  const founder = Object.keys(roles)[0]!;
+  return { log: identity("w"), rules: 1, name: "Team", founder, owners: [founder], roles, unconfirmed: {}, grants: {}, settings, successors: [], heads: [], waiting: [], refused: [] };
+}
+
+function texts(view: SessionView): string {
+  return view.entries.map(entry => entry.text).join("\n");
+}
+
+test("session requests, their answers and a watch's frames are parsed strictly", () => {
+  const [person, workspace] = [identity("p"), identity("w")];
+  const session = sessionId();
+  const requests: MeshRequest[] = [
+    { type: "sessions", person, workspace },
+    { type: "session-create", person, workspace, session, title: "Fix the parser", model: faux },
+    { type: "session", person, session, action: "submit", body: true },
+    { type: "session", person, session, action: "stop" },
+    { type: "session-watch", person, session },
+    { type: "session-watch", person, session, since: "0123456789abcdef0123456789abcdef", brief: true },
+  ];
+  for (const request of requests) assert.deepEqual(parseMeshRequest(request), request);
+  for (const invalid of [
+    { type: "sessions", person }, { type: "sessions", person: "short", workspace }, { type: "sessions", person, workspace, extra: 1 },
+    { type: "session-create", person, workspace, session: "tooshort", title: "x", model: faux }, { type: "session-create", person, workspace, session, title: " ", model: faux },
+    { type: "session-create", person, workspace, session, title: "x", model: { provider: "../x", modelId: "m" } }, { type: "session-create", person, workspace, session, title: "a\nb", model: faux },
+    { type: "session", person, session, action: "create" }, { type: "session", person, session, action: "backup" }, { type: "session", person, session, action: "view", body: false },
+    { type: "session", person, session: "../escape", action: "view" }, { type: "session", session, action: "view" },
+    { type: "session-watch", person, session, since: "not-a-revision" }, { type: "session-watch", person, session, brief: false },
+  ]) assert.equal(parseMeshRequest(invalid), null, JSON.stringify(invalid));
+
+  const summary = { id: session, workspace, owner: person, title: "Fix the parser", createdAt: "2026-11-30T10:00:00.000Z", model: faux };
+  const answers: MeshResponse[] = [
+    { type: "sessions", workspace, sessions: [summary], creates: true, models: [fauxModel] },
+    { type: "session", status: 200, body: { submissionId: "x" } },
+    { type: "session", status: 403, body: null },
+  ];
+  for (const answer of answers) assert.deepEqual(parseMeshResponse(answer), answer);
+  for (const invalid of [
+    { type: "sessions", workspace, sessions: [{ ...summary, owner: "short" }], creates: true, models: [] }, { type: "sessions", workspace, sessions: [], creates: "yes", models: [] },
+    { type: "sessions", workspace, sessions: [], creates: true, models: [{ provider: "faux", modelId: "m" }] }, { type: "session", status: 99, body: {} }, { type: "session", status: 200 },
+  ]) assert.equal(parseMeshResponse(invalid), null, JSON.stringify(invalid));
+
+  const frames: MeshFrame[] = [
+    { type: "view", revision: "0123456789abcdef0123456789abcdef", view: { entries: [] } }, { type: "patch", patch: { base: "a", revision: "b" } }, { type: "ping" },
+    { type: "end", status: 403, reason: "Your role doesn't let you watch it" },
+  ];
+  for (const frame of frames) assert.deepEqual(parseMeshFrame(frame), frame);
+  for (const invalid of [{ type: "view", revision: "short", view: {} }, { type: "view", revision: "0123456789abcdef0123456789abcdef", view: [] }, { type: "ping", extra: 1 },
+    { type: "end", status: 403 }, { type: "end", status: 403, reason: "two\nlines" }, { type: "pong" }]) assert.equal(parseMeshFrame(invalid), null, JSON.stringify(invalid));
+});
+
+test("a role, a session's owner and a session role decide what a person may do in a session", () => {
+  const [owner, admin, collaborator, member, viewer, stranger] = ["o", "a", "c", "m", "v", "s"].map(identity);
+  const state = workspaceState({ [owner!]: "owner", [admin!]: "admin", [collaborator!]: "collaborator", [member!]: "member", [viewer!]: "viewer" });
+  const session = { owner: member!, grants: {} };
+  assert.deepEqual(memberSessionPermissions(state, member!, session), ["read", "ask", "write", "approve", "manage"], "its owner does everything");
+  assert.deepEqual(memberSessionPermissions(state, owner!, session), ["read", "ask", "write", "manage"]);
+  assert.deepEqual(memberSessionPermissions(state, admin!, session), ["read", "ask", "write", "manage"]);
+  assert.deepEqual(memberSessionPermissions(state, collaborator!, session), ["read", "ask", "write"]);
+  assert.deepEqual(memberSessionPermissions(state, viewer!, session), ["read"]);
+  assert.deepEqual(memberSessionPermissions(state, stranger!, session), []);
+  assert.deepEqual(memberSessionPermissions(state, viewer!, { owner: member!, grants: { [viewer!]: "admin" } }), ["read"], "a viewer is never given more than read");
+  assert.deepEqual(memberSessionPermissions(state, viewer!, { owner: collaborator!, grants: { [member!]: "collaborator" } }), ["read"]);
+  assert.deepEqual(memberSessionPermissions(state, member!, { owner: collaborator!, grants: { [member!]: "collaborator" } }), ["read", "ask", "write"], "a session role adds to the workspace's");
+  assert.deepEqual(memberSessionPermissions(state, admin!, { owner: stranger!, grants: {} }), [], "a session whose owner left answers nobody");
+
+  const decide = (person: string, permission: "read" | "write" | "manage", extra: Partial<Parameters<typeof decideSession>[0]> = {}) => decideSession({ workspace: state, person, session, permission, ...extra });
+  assert.equal(decide(collaborator!, "write").allowed, true);
+  assert.deepEqual([decide(viewer!, "write").allowed, decide(viewer!, "write").refusal], [false, "permission"]);
+  assert.equal(decide(stranger!, "read").refusal, "member");
+  assert.equal(decide(owner!, "manage", { ownerOnly: true }).refusal, "owner", "restarting is the owner's alone");
+  assert.equal(decide(member!, "manage", { ownerOnly: true }).allowed, true);
+  assert.equal(decide(admin!, "read", { device: "unknown" }).refusal, "device");
+  assert.equal(decide(admin!, "read", { device: "expired" }).refusal, "expired");
+  assert.equal(decideSession({ workspace: state, person: admin!, session: { owner: stranger!, grants: {} }, permission: "read" }).refusal, "owner-left");
+  assert.equal(sessionActionPermissions.submit, "write");
+  assert.deepEqual([startsSessions(state, member!), startsSessions(state, viewer!), startsSessions(state, stranger!)], [true, false, false]);
+
+  assert.equal(grantRefusal(state, session, member!, viewer!, "viewer"), undefined);
+  assert.match(grantRefusal(state, session, member!, viewer!, "member")!, /viewer of the workspace/);
+  assert.match(grantRefusal(state, session, member!, member!, "admin")!, /owner always has full access/);
+  assert.match(grantRefusal(state, session, member!, stranger!, "viewer")!, /member of the session's workspace/);
+  assert.match(grantRefusal(state, session, admin!, collaborator!, "admin")!, /a permission they lack/, "an admin holds no approve to give");
+  assert.equal(grantRefusal(state, session, admin!, collaborator!, "collaborator"), undefined);
+
+  const device = (kind: "host" | "browser", until?: string) => ({ devices: [{ key: "k", kind, name: "D", enrolled: "e", ...(until ? { until } : {}) }] }) as unknown as UserLogState;
+  const now = Date.parse("2026-11-30T10:00:00Z");
+  assert.equal(deviceStanding(device("host"), "k", now), "enrolled");
+  assert.equal(deviceStanding(device("host"), "other", now), "unknown");
+  assert.equal(deviceStanding(undefined, "k", now), "unknown");
+  assert.equal(deviceStanding(device("browser", "2026-12-01T00:00:00Z"), "k", now), "enrolled");
+  assert.equal(deviceStanding(device("browser", "2026-11-30T09:59:59Z"), "k", now), "expired", "a browser's key ends when its enrolment says, by the host's clock");
+});
+
+test("tool groups come from the log: by role, or by a group an owner or admin made, and only an owner limits an admin", () => {
+  const [owner, admin, member, viewer] = ["o", "a", "m", "v"].map(identity);
+  const roles: Record<string, WorkspaceRole> = { [owner!]: "owner", [admin!]: "admin", [member!]: "member", [viewer!]: "viewer" };
+  const byRole = workspaceState(roles);
+  assert.equal(memberTools(byRole, member!)?.name, "Members");
+  assert.ok(memberTools(byRole, member!)!.tools.includes("write") && !memberTools(byRole, member!)!.tools.includes("git_push"));
+  assert.deepEqual(memberTools(byRole, viewer!)?.tools, ["identity", "ls", "read", "grep"]);
+  assert.equal(memberTools(byRole, identity("s")), undefined);
+  assert.deepEqual(Object.keys(memberToolGroups(byRole)).sort(), [member!, viewer!].sort(), "owners and admins have every tool, so nothing is off for them");
+  assert.ok(memberToolGroups(byRole)[viewer!]!.off.includes("write"));
+
+  assert.match(personSettingName(member!), /^[0-9a-f]{64}$/);
+  assert.equal(toolGroupKey("readers"), "tools.group.readers");
+  assert.equal(toolMemberKey(admin!, true), `reserved.tools.member.${personSettingName(admin!)}`);
+  assert.throws(() => toolGroupKey("Readers"), /lowercase/);
+  const readers = { name: "Readers", tools: ["identity", "ls", "read_file", "grep"] };
+  const grouped = workspaceState(roles, {
+    [toolGroupKey("readers")]: readers, [toolMemberKey(member!)]: "readers", [toolMemberKey(admin!)]: "readers",
+    [toolGroupKey("pushers")]: { name: "Pushers", tools: ["read", "git_push"] }, [toolMemberKey(viewer!)]: "pushers",
+  });
+  assert.deepEqual(memberTools(grouped, member!), { name: "Readers", tools: ["identity", "ls", "read", "grep"] }, "an older tool name is read as the one it became");
+  assert.equal(memberTools(grouped, admin!)?.name, "Owners and admins", "what an admin could set doesn't limit an admin");
+  assert.deepEqual(memberTools(grouped, viewer!), { name: "Pushers", tools: ["read", "git_push"] }, "a group may give more than the role's");
+  const limited = workspaceState(roles, { [toolGroupKey("readers", true)]: readers, [toolMemberKey(admin!, true)]: "readers", [toolMemberKey(member!, true)]: "readers" });
+  assert.equal(memberTools(limited, admin!)?.name, "Readers", "an owner's setting does");
+  assert.equal(memberTools(limited, member!)?.name, "Members", "and the reserved keys are for admins and owners alone");
+  for (const broken of [{ name: "", tools: [] }, { name: "X", tools: ["no_such_tool"] }, { name: "X" }, { name: "X", tools: [], more: 1 }, "readers", null]) {
+    const state = workspaceState(roles, { [toolGroupKey("readers")]: broken as never, [toolMemberKey(member!)]: "readers" });
+    assert.equal(memberTools(state, member!)?.name, "Members", `a group that isn't one leaves the role's tools: ${JSON.stringify(broken)}`);
+  }
+});
+
+test("a session of the mesh is bound to its workspace's log, its owner's person and its host's device", () => {
+  const [workspace, person, hostPerson] = ["w", "p", "h"].map(identity);
+  const device = `-${identity("d").slice(1)}`;
+  const id = sessionId();
+  const binding = meshBinding({ id, workspace: workspace!, title: "Fix it", model: faux, owner: { person: person!, name: "Cy", email: "cy@example.test" }, host: { device, person: hostPerson! } }, "2026-11-30T10:00:00.000Z");
+  assert.deepEqual(validateBinding(JSON.parse(JSON.stringify(binding)), id, true), JSON.parse(JSON.stringify(binding)), "a device key names the host, whatever character it starts with");
+  assert.deepEqual([binding.session.workspaceId, binding.session.ownerId, binding.session.connectorId, binding.session.connectorOwnerId], [workspace, person, device, hostPerson]);
+  assert.ok(binding.agent.tools.includes("write") && !binding.agent.tools.includes("git_push") && !binding.agent.tools.includes("sessions"), "no tool that needs a Pikibun server");
+  assert.deepEqual(hostedSession(binding, id), { id, workspace, owner: person, title: "Fix it", createdAt: "2026-11-30T10:00:00.000Z", model: faux });
+  assert.equal(hostedSession(binding, "other"), undefined);
+  assert.equal(hostedSession({ ...binding, session: { ...binding.session, workspaceId: "a-server-row" } }, id), undefined, "a session a Pikibun server made isn't one of the mesh's");
+});
+
+test("a host's ledger of what it allowed keeps hours, and lists what a change refuses from when the change says it was made", async t => {
+  const directory = await temporary(t);
+  let now = Date.parse("2026-11-30T10:10:00Z");
+  const ledger = new AllowedLedger(join(directory, "allowed.json"), () => now);
+  const item = { workspace: "w", person: "p", device: "d", session: "s", action: "view" };
+  ledger.record(item);
+  ledger.record(item);
+  ledger.record(item, false);
+  now = Date.parse("2026-11-30T11:30:00Z");
+  ledger.record(item);
+  ledger.record({ ...item, person: "q" });
+  assert.deepEqual(ledger.entries().map(entry => [entry.person, entry.hour, entry.count]), [["p", "2026-11-30T10", 2], ["p", "2026-11-30T11", 1], ["q", "2026-11-30T11", 1]]);
+  assert.equal(await ledger.review(() => Promise.resolve("allowed")), 0);
+  await ledger.flush();
+  assert.equal((JSON.parse(await readFile(join(directory, "allowed.json"), "utf8")) as { allowed: unknown[] }).allowed.length, 3);
+
+  now = Date.parse("2026-11-30T11:40:00Z");
+  const change = { log: "w", id: "x", actor: "o", device: "od", at: "2026-11-30T11:00:00.000Z" };
+  assert.equal(await ledger.review(entry => Promise.resolve(entry.person === "p" ? { reason: "member" as const, change } : "allowed")), 1);
+  const listed = await ledger.listed();
+  assert.deepEqual(listed.map(entry => [entry.person, entry.count, entry.first, entry.last, entry.reason, entry.change?.id, entry.noticed]),
+    [["p", 1, "2026-11-30T11:30:00.000Z", "2026-11-30T11:30:00.000Z", "member", "x", "2026-11-30T11:40:00.000Z"]], "the hour before the change was made isn't listed");
+  assert.deepEqual(ledger.entries().map(entry => entry.person), ["q"], "what the logs refuse leaves the ledger either way");
+
+  ledger.record({ ...item, person: "r" });
+  const late = { ...change, id: "y", at: "2026-11-30T12:00:00.000Z" };
+  await ledger.review(entry => Promise.resolve(entry.person === "r" ? { reason: "role" as const, change: late } : "allowed"));
+  assert.deepEqual((await ledger.listed()).map(entry => entry.person).sort(), ["p", "r"], "a change that says it was made after it arrived says nothing about when");
+  ledger.record({ ...item, person: "t" });
+  await ledger.review(entry => Promise.resolve(entry.person === "t" ? "gone" : "allowed"));
+  assert.equal((await ledger.listed()).length, 2);
+
+  await ledger.flush();
+  const again = new AllowedLedger(join(directory, "allowed.json"), () => now);
+  assert.deepEqual((await again.listed()).map(entry => entry.person).sort(), ["p", "r"], "the list outlives the process");
+  now += 8 * 24 * 3_600_000;
+  again.record({ ...item, person: "u" });
+  await again.review(() => Promise.resolve("allowed"));
+  assert.deepEqual(again.entries().map(entry => entry.person), ["u"], "the ledger keeps seven days");
+  assert.equal(await again.clear(), 2);
+  assert.deepEqual(await again.listed(), []);
+});
+
+async function endpoint(t: TestContext, handle?: (request: MeshRequest, peer: string, asked: MeshAsked) => Promise<MeshResponse | void>): Promise<MeshEndpoint> {
+  const mesh = await MeshEndpoint.open({ iroh: loadIroh(), secret: randomBytes(32), relays: "none", bind: "127.0.0.1:0", ...(handle ? { handle } : {}) });
+  t.after(() => mesh.close());
+  return mesh;
+}
+
+test("an endpoint carries a request's body, a large answer in pieces and a stream, each bounded", bounded, async t => {
+  const person = identity("p");
+  const session = sessionId();
+  const watching = { open: 0, stopped: 0 };
+  const hold = Promise.withResolvers<void>();
+  const server = await endpoint(t, async (request, _peer, asked) => {
+    if (request.type === "session" && request.action === "submit") return { type: "session", status: 200, body: { echo: await asked.body() } };
+    if (request.type === "session" && request.action === "stop") throw new MeshError(403, "Refused before the body was read");
+    if (request.type === "session" && request.action === "view") return { type: "session", status: 200, body: { big: "x".repeat(3 * 1024 * 1024) } };
+    if (request.type === "session" && request.action === "image") return { type: "session", status: 200, body: { big: "x".repeat(meshLimits.sessionAnswerBytes) } };
+    if (request.type === "session-watch" && request.brief && request.since) {
+      await new Promise(resolve => asked.signal.addEventListener("abort", resolve, { once: true }));
+      return;
+    }
+    if (request.type === "session-watch" && request.brief) {
+      watching.open++;
+      let held = true;
+      void hold.promise.then(() => { held = false; });
+      while (held && !asked.signal.aborted) {
+        await asked.send({ type: "ping" }).catch(() => {});
+        await delay(100);
+      }
+      if (asked.signal.aborted) watching.stopped++;
+      return;
+    }
+    if (request.type === "session-watch") {
+      await asked.send({ type: "view", revision: "0".repeat(32), view: { entries: [], text: "y".repeat(200_000) } });
+      await asked.send({ type: "patch", patch: { base: "0".repeat(32), revision: "1".repeat(32) } });
+      if (request.since) throw new MeshError(403, "You may no longer read it");
+      await asked.send({ type: "end", status: 410, reason: "The session closed" });
+      await asked.send({ type: "ping" });
+      return;
+    }
+    throw new MeshError(404, "Not here");
+  });
+  const client = await endpoint(t);
+  const to = server.address();
+  const ask = (action: "submit" | "stop" | "view" | "image", body?: unknown) =>
+    client.ask(to, { type: "session", person, session, action, ...(body === undefined ? {} : { body: true as const }) }, "session", body === undefined ? {} : { body });
+
+  const body = { content: "héllo\n\"quoted\"", images: ["z".repeat(700_000)] };
+  assert.deepEqual((await ask("submit", body)).body, { echo: body }, "a body of several pieces arrives whole");
+  await assert.rejects(ask("submit", { content: "x".repeat(meshLimits.bodyBytes) }), refused(413));
+  await assert.rejects(ask("stop", { content: "x".repeat(900_000) }), refused(403, /before the body/), "a refusal reaches an asker who is still sending the body");
+  await assert.rejects(client.ask(to, { type: "session", person, session, action: "submit", body: true }, "session"), refused(400, /body is missing/));
+  await assert.rejects(client.ask(to, { type: "session", person, session, action: "submit" }, "session", { body: {} }), refused(400, /takes no body/));
+  await assert.rejects(client.ask(to, { type: "ping", nonce: "0123456789abcdef" }, "pong", { body: {} }), refused(400, /takes no body/));
+  assert.equal(((await ask("view")).body as { big: string }).big.length, 3 * 1024 * 1024);
+  await assert.rejects(ask("image"), refused(500, /too large to send/));
+
+  const frames: MeshFrame[] = [];
+  assert.deepEqual(await client.watch(to, { type: "session-watch", person, session }, frame => { frames.push(frame); }), { type: "end", status: 410, reason: "The session closed" });
+  assert.deepEqual(frames.map(frame => frame.type), ["view", "patch"], "nothing follows the frame that ends a stream");
+  assert.equal((frames[0] as unknown as { view: { text: string } }).view.text.length, 200_000);
+  assert.deepEqual(await client.watch(to, { type: "session-watch", person, session, since: "0".repeat(32) }, () => {}), { type: "end", status: 403, reason: "You may no longer read it" });
+  assert.deepEqual(await client.watch(to, { type: "session-watch", person, session: "../x" } as never, () => {}), { type: "end", status: 400, reason: "Invalid mesh request" });
+
+  const stops = Array.from({ length: meshLimits.watches }, () => new AbortController());
+  const held = stops.map(stop => client.watch(to, { type: "session-watch", person, session, brief: true }, () => {}, { signal: stop.signal }));
+  await until(() => Promise.resolve(watching.open), open => open === meshLimits.watches, "the watches opening");
+  assert.deepEqual(await client.watch(to, { type: "session-watch", person, session, brief: true }, () => {}), { type: "end", status: 429, reason: "This host holds no more watches for one connection" });
+  assert.equal((await client.ping(to)).path.kind, "direct", "watches leave streams for other requests");
+  stops[0]!.abort();
+  assert.deepEqual(await held[0], { type: "end", status: 499, reason: "The asker stopped watching" });
+  await until(() => Promise.resolve(watching.stopped), stopped => stopped === 1, "the host learning, at its next frame, that the asker stopped");
+  hold.resolve();
+  assert.deepEqual((await Promise.all(held.slice(1))).map(end => end.status), Array.from({ length: meshLimits.watches - 1 }, () => 200));
+  await assert.rejects(client.watch(to, { type: "session-watch", person, session, brief: true, since: "0".repeat(32) }, () => {}, { idleMs: 300 }), refused(504), "a host that goes quiet is given up on");
+});
+
+async function watched(asker: Host, at: Host, session: string, done: (view: SessionView) => boolean, base?: { view: SessionView; revision: string }): Promise<{ view: SessionView; frames: string[] }> {
+  let view = base?.view;
+  const since = base?.revision;
+  const frames: string[] = [];
+  const stop = new AbortController();
+  const giveUp = setTimeout(() => stop.abort(), 60_000);
+  try {
+    const end = await asker.sessions.watchAt(at.address(), { session, ...(since ? { since } : {}) }, frame => {
+      frames.push(frame.type);
+      if (frame.type === "view") view = frame.view as unknown as SessionView;
+      if (frame.type === "patch" && view) view = applyViewPatch(view, frame.patch as unknown as SessionViewPatch);
+      if (view && done(view)) stop.abort();
+    }, { signal: stop.signal });
+    assert.equal(end.status, 499, `the watch ended by itself: ${end.reason}`);
+  } finally {
+    clearTimeout(giveUp);
+  }
+  assert.ok(view && done(view), `the watch never showed what was waited for: ${frames.join(",")} ${view ? texts(view).slice(0, 2000) : "no view"}`);
+  return { view, frames };
+}
+
+async function settled(asker: Host, at: Host, session: string, shows: RegExp): Promise<SessionView> {
+  return until(async () => ((await asker.sessions.actAt(at.address(), session, "view", {})).body as { view: SessionView }).view, view => !view.busy && shows.test(texts(view)), `the session showing ${shows}`);
+}
+
+test("a member starts a session on another member's host, sends it a message and watches the answer arrive, each decided from the host's log", sessions, async t => {
+  const [a, b, c, d, e] = await Promise.all([host(t, "Fay's host", { serves: true }), host(t, "Cy"), host(t, "Mo"), host(t, "Vi"), host(t, "Elsewhere")]);
+  await b.logs.set("name", "Cy");
+  const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, b, "collaborator");
+  await joins(a, ws, c, "member");
+  await joins(a, ws, d, "viewer");
+  await joins(a, await a.logs.foundWorkspace("Another"), e, "admin");
+  const to = a.address();
+
+  const before = await b.sessions.listAt(to, ws);
+  assert.deepEqual(before, { type: "sessions", workspace: ws, sessions: [], creates: false, models: [] }, "a host takes sessions from its own person until it is shared");
+  const id = sessionId();
+  const start = { workspace: ws, session: id, title: "Write the notes", model: faux };
+  await assert.rejects(b.sessions.startAt(to, start), refused(403, /pikibun mesh share/));
+  assert.deepEqual(await a.sessions.share(ws, true), [ws]);
+  assert.deepEqual(await b.sessions.listAt(to, ws), { ...before, creates: true, models: [fauxModel] });
+  assert.equal((await d.sessions.listAt(to, ws)).creates, false, "a viewer starts none");
+  await assert.rejects(d.sessions.startAt(to, { ...start, session: sessionId() }), refused(403, /viewer/));
+  await assert.rejects(b.sessions.startAt(to, { ...start, model: { provider: "faux", modelId: "other" } }), refused(400, /no such model/));
+
+  const made = await b.sessions.startAt(to, start);
+  assert.deepEqual({ ...made, createdAt: "" }, { id, workspace: ws, owner: b.person, title: "Write the notes", createdAt: "", model: faux });
+  assert.deepEqual(await b.sessions.startAt(to, start), made, "asking twice starts one session");
+  await assert.rejects(c.sessions.startAt(to, start), refused(409), "an ID names one session on a host");
+  await assert.rejects(a.sessions.hosted(identity("x")), refused(404));
+  assert.deepEqual(await a.sessions.hosted(ws), [made]);
+  assert.deepEqual((await c.sessions.listAt(to, ws)).sessions, [made], "every member sees every session of the workspace");
+  const binding = JSON.parse(await readFile(join(a.directory, "mesh", "runner", "sessions", id, "binding.json"), "utf8")) as { session: Record<string, unknown>; owner: Record<string, unknown> };
+  assert.deepEqual([binding.session.workspaceId, binding.session.ownerId, binding.session.connectorId, binding.session.connectorOwnerId, binding.owner.gitName],
+    [ws, b.person, a.device, a.person, "Cy"], "the session's record names the log, the person and the host's device");
+
+  const first = await b.sessions.actAt(to, id, "view", {});
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const { view: empty, revision } = first.body as { view: SessionView; revision: string };
+  assert.deepEqual([empty.sessionId, empty.busy, empty.approvals], [id, false, []]);
+  assert.deepEqual((await b.sessions.actAt(to, id, "view", { since: revision })).body, { patch: { base: revision, revision } });
+  assert.equal((await b.sessions.actAt(to, id, "view", { since: 7 })).status, 400);
+  await assert.rejects(a.sessions.listAt(to, ws), refused(400), "an endpoint doesn't ask itself");
+
+  const sent = await b.sessions.actAt(to, id, "submit", { content: "TEST_WRITE notes.txt\nwritten over the mesh", requestId: "first" });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const done = await watched(b, a, id, view => !view.busy && /Deterministic test provider result/.test(texts(view)), { view: empty, revision });
+  assert.ok(done.frames.includes("patch") && !done.frames.includes("view"), `an asker that names the revision it has is sent what changed: ${done.frames.join(",")}`);
+  assert.match(texts(done.view), /TEST_WRITE notes\.txt/);
+  assert.equal(await readFile(join(a.directory, "mesh", "runner", "sessions", id, "sandbox", "worktree", "notes.txt"), "utf8"), "written over the mesh");
+  assert.equal(((await b.sessions.actAt(to, id, "files", { path: "notes.txt" })).body as { files: { text?: string } }).files.text, "written over the mesh");
+  assert.equal((await watched(c, a, id, view => view.entries.length > 0)).frames[0], "view", "a member reads every session of the workspace");
+
+  const token = `ghp_${"0123456789abcdefghijklmnopqrstuvwxyz".slice(0, 36)}`;
+  assert.equal((await b.sessions.actAt(to, id, "submit", { content: `TEST_WRITE env.txt\nGITHUB_TOKEN=${token}`, requestId: "secret" })).status, 200);
+  const shown = await settled(b, a, id, /env\.txt/);
+  assert.ok(!JSON.stringify(shown).includes(token) && texts(shown).includes("[redacted]"), "a secret is hidden before the view leaves the host, for its owner too");
+  assert.equal((await readFile(join(a.directory, "mesh", "runner", "sessions", id, "sandbox", "worktree", "env.txt"), "utf8")).includes(token), true);
+  assert.deepEqual(((await b.sessions.actAt(to, id, "files", { path: "env.txt" })).body as { files: { text?: string; redacted?: boolean } }).files.text, "GITHUB_TOKEN=[redacted]");
+  const page = await b.sessions.actAt(to, id, "entries", { conversation: shown.entries[0]!.conversationId, before: shown.entries.at(-1)!.id, limit: 50 });
+  assert.ok(page.status === 200 && !JSON.stringify(page.body).includes(token) && (page.body as { entries: unknown[] }).entries.length === shown.entries.length - 1, JSON.stringify(page).slice(0, 300));
+  assert.equal((await d.sessions.actAt(to, id, "view", {})).status, 200);
+
+  await assert.rejects(c.sessions.actAt(to, id, "submit", { content: "TEST_IDENTITY", requestId: "c" }), refused(403, /\(member\) doesn't let you submit it/));
+  await assert.rejects(d.sessions.actAt(to, id, "ask", { content: "TEST_IDENTITY", requestId: "d" }), refused(403, /\(viewer\)/));
+  await assert.rejects(c.sessions.actAt(to, id, "grants"), refused(403));
+  await assert.rejects(a.sessions.actAt(b.address(), id, "view", {}), refused(404, /doesn't answer that request/), "a host that serves no sessions says so");
+  assert.deepEqual(await b.sessions.actAt(to, id, "grant", { member: d.person, role: "member" }), { status: 403, body: { error: "A viewer of the workspace can only be a session's viewer" } });
+  assert.deepEqual((await b.sessions.actAt(to, id, "grant", { member: c.person, role: "collaborator" })).body, { owner: b.person, grants: [{ member: c.person, role: "collaborator" }] });
+  assert.equal((await c.sessions.actAt(to, id, "submit", { content: "TEST_READ notes.txt", requestId: "c" })).status, 200, "a session role adds to the workspace's");
+  await settled(c, a, id, /Deterministic test provider result:\s+written over the mesh/);
+
+  await a.logs.setWorkspace(ws, toolGroupKey("readers"), { name: "Readers", tools: ["identity", "ls", "read", "grep"] });
+  await a.logs.setWorkspace(ws, toolMemberKey(c.person), "readers");
+  assert.equal((await c.sessions.actAt(to, id, "submit", { content: "TEST_WRITE theirs.txt\nnot written", requestId: "c-writes" })).status, 200);
+  await settled(c, a, id, /Denied: write is not available|isn't among the tools of the person who sent this message \(Readers\)/);
+  await assert.rejects(readFile(join(a.directory, "mesh", "runner", "sessions", id, "sandbox", "worktree", "theirs.txt"), "utf8"), /ENOENT/, "a message runs only the tools its sender's group has");
+
+  assert.deepEqual((await b.sessions.actAt(to, id, "grant", { member: c.person, role: null })).body, { owner: b.person, grants: [] });
+  await assert.rejects(c.sessions.actAt(to, id, "stop"), refused(403));
+  assert.deepEqual((await b.sessions.actAt(to, id, "grants")).body, { owner: b.person, grants: [] });
+  await assert.rejects(c.sessions.actAt(to, id, "restart"), refused(403));
+  assert.deepEqual(await b.sessions.actAt(to, id, "restart"), { status: 200, body: { ok: true, sessionId: id } }, "its owner restarts it");
+
+  await assert.rejects(e.sessions.actAt(to, id, "view", {}), refused(404, /no such session for you/), "someone with no role is told what a wrong ID is told");
+  await assert.rejects(b.sessions.actAt(to, sessionId(), "view", {}), refused(404, /no such session for you/));
+  await assert.rejects(e.sessions.listAt(to, ws), refused(404, /no such workspace for you/));
+  await assert.rejects(e.sessions.watchAt(to, { session: id }, () => {}).then(end => { throw new MeshError(end.status, end.reason); }), refused(404, /no such session for you/));
+  await assert.rejects(e.endpoint.ask(to, { type: "session", person: b.person, session: id, action: "view", body: true }, "session", { body: {} }), refused(403, /doesn't list this device/),
+    "naming another person gets a device nothing");
+  const stranger = await host(t, "Nobody");
+  await assert.rejects(stranger.sessions.listAt(to, ws), refused(403, /doesn't list this device/), "a host vouches for no device of a person whose log it doesn't keep");
+  assert.deepEqual(await a.sessions.allowed(), [], "nothing a change of the logs refused");
+});
+
+test("work goes on until a removal reaches the host, which then ends the watches of whom it removed and lists what it allowed since", sessions, async t => {
+  let clock = Date.now() - 90 * 60_000;
+  const [o, a, b, c] = await Promise.all([host(t, "Owner"), host(t, "Shared host", { serves: true, now: () => clock }), host(t, "Bo"), host(t, "Cy")]);
+  const ws = await o.logs.foundWorkspace("Team");
+  for (const member of [a, b, c]) await joins(o, ws, member, "collaborator");
+  for (const member of [b, c]) await knows(a, ws, member.person, "collaborator");
+  await a.sync();
+  await a.sessions.share(ws, true);
+  const to = a.address();
+  const id = sessionId();
+  await b.sessions.startAt(to, { workspace: ws, session: id, title: "Before", model: faux });
+  assert.equal((await b.sessions.actAt(to, id, "view", {})).status, 200);
+  assert.equal((await b.sessions.actAt(to, id, "stop")).status, 200);
+
+  clock = Date.now();
+  const key = await signingKey((await savedDeviceKey(o.directory))!.secret);
+  const removal = await o.logs.store.sign({ device: o.device, key }, "workspace", { log: ws, actor: o.person }, { type: "role", member: b.person, role: "none" });
+  assert.equal((await o.logs.store.workspace(ws))?.roles[b.person], undefined, "the owner's host has removed them");
+  clock = Date.now() + 2_000;
+
+  assert.equal((await b.sessions.actAt(to, id, "view", {})).status, 200, "a host that hasn't heard goes on answering");
+  assert.equal((await b.sessions.actAt(to, id, "stop")).status, 200);
+  const frames: string[] = [];
+  const watching = b.sessions.watchAt(to, { session: id }, frame => { frames.push(frame.type); });
+  await until(() => Promise.resolve(frames.length), count => count > 0, "the watch's first frame");
+  assert.deepEqual(await a.sessions.allowed(), [], "and nothing is listed while its logs still allow it");
+
+  await a.sync();
+  assert.equal((await a.logs.store.workspace(ws))?.roles[b.person], undefined, "the removal arrived with the next sync");
+  assert.deepEqual(await watching, { type: "end", status: 404, reason: "This host has no such session for you" }, "the watch of someone removed ends");
+  await assert.rejects(b.sessions.actAt(to, id, "view", {}), refused(404));
+  await assert.rejects(b.sessions.listAt(to, ws), refused(404));
+
+  const listed = await a.sessions.allowed();
+  assert.deepEqual(listed.map(item => item.action).sort(), ["act:write", "stop", "view", "watch"], "what it allowed after the removal was made, and nothing from the hour before");
+  for (const item of listed) {
+    assert.deepEqual([item.workspace, item.person, item.session, item.reason, item.change?.id, item.change?.actor, item.change?.at], [ws, b.person, id, "member", removal.id, o.person, removal.operation.at]);
+    assert.equal(item.device, item.action.startsWith("act:") ? undefined : b.device, "a request is listed with its device, what a run did for its sender without one");
+    assert.ok(item.count >= 1 && Date.parse(item.last) >= Date.parse(removal.operation.at) && Date.parse(item.noticed) >= Date.parse(item.last));
+  }
+  let output = "";
+  await meshMain(["allowed", "--state-dir", a.directory], text => { output += text; });
+  assert.ok(output.includes(`${b.person}, from device ${b.device}\n    view in session ${id}: 1 time`) && output.includes("now they are no longer a member of the workspace")
+    && output.includes(`refused by ${removal.id}, which ${o.person} signed, saying ${removal.operation.at}`), output);
+
+  await o.close();
+  assert.equal((await c.sessions.listAt(to, ws)).sessions.length, 1, "no freshness rule stops work: the host answers from the logs it has, with nobody to sync with");
+  await assert.rejects(c.sessions.actAt(to, id, "view", {}), refused(403, /owner is no longer a member/), "a session whose owner was removed answers nobody");
+  await assert.rejects(c.sessions.actAt(to, id, "stop"), refused(403, /owner is no longer a member/));
+
+  output = "";
+  await meshMain(["allowed", "--forget", "--state-dir", a.directory], text => { output += text; });
+  assert.equal(output, "Forgot 4 of them.\n");
+  assert.deepEqual(await a.sessions.allowed(), []);
+});
+
+test("a device is answered once the host knows it as its person's, and no longer once it was removed", sessions, async t => {
+  const [a, b, phone] = await Promise.all([host(t, "Host", { serves: true }), host(t, "Laptop"), host(t, "Phone")]);
+  const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, b, "collaborator");
+  await a.sessions.share(ws, true);
+  const to = a.address();
+  const id = sessionId();
+  await b.sessions.startAt(to, { workspace: ws, session: id, title: "Mine", model: faux });
+
+  const code = decodeMeshCode(await b.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  assert.equal(await phone.logs.enrolWith(code), b.person);
+  await assert.rejects(phone.sessions.actAt(to, id, "view", {}), refused(403, /enrolled a moment ago/), "a host that hasn't heard of an enrolment doesn't take the device's word");
+  await a.sync();
+  assert.equal((await phone.sessions.actAt(to, id, "view", {})).status, 200, "a person's devices act as one member");
+  assert.equal((await phone.sessions.actAt(to, id, "stop")).status, 200);
+
+  const told = await b.logs.removeDevice(phone.device);
+  assert.ok(told.reached >= 1);
+  await until(async () => (await a.logs.store.user(b.person))?.devices.length, count => count === 1, "the host hearing of the removal");
+  await assert.rejects(phone.sessions.actAt(to, id, "view", {}), refused(403, /doesn't list this device/));
+  assert.equal((await b.sessions.actAt(to, id, "view", {})).status, 200, "the person's other device carries on");
+  const listed = await a.sessions.allowed();
+  assert.deepEqual(listed.map(item => [item.action, item.device, item.reason, item.change?.log]).sort(), [["stop", phone.device, "device", b.person], ["view", phone.device, "device", b.person]],
+    "what the removed device was allowed is listed; what its person did isn't");
+});
+
+test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {
+  const [a, b] = await Promise.all([host(t, "Host", { serves: true }), host(t, "Cy")]);
+  const run = async (mesh: Host, ...args: string[]) => {
+    let output = "";
+    await meshMain([...args, "--state-dir", mesh.directory], text => { output += text; });
+    return output;
+  };
+  const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, b, "member");
+  assert.match(await run(a, "sessions", "Team"), new RegExp(`^Host ${a.device} keeps 0 sessions of that workspace\\.\\n$`));
+  assert.match(await run(b, "sessions", "Team", "--host", a.device.slice(0, 8)), /keeps 0 sessions of that workspace\.\nIt takes no session from you/);
+  assert.match(await run(a, "share", "Team"), /may now start them on this host/);
+  assert.deepEqual(await a.sessions.shared(), [ws]);
+  const id = sessionId();
+  await b.sessions.startAt(a.address(), { workspace: ws, session: id, title: "From the command line", model: faux });
+  const listed = await run(b, "sessions", ws.slice(0, 8), "--host", a.device);
+  assert.ok(listed.includes(`keeps 1 session of that workspace:\n  From the command line\n    ${id}, started `) && listed.includes(`by ${b.person}, on faux/faux-1\nIt takes sessions from you, on faux/faux-1.\n`), listed);
+  assert.match(await run(a, "sessions", "Team"), /keeps 1 session of that workspace:\n {2}From the command line\n/);
+  await assert.rejects(run(b, "sessions", "Team"), /lists its sessions while it runs/, "a host that serves none says so");
+  await assert.rejects(run(b, "sessions", "Team", "--host", "zzzz"), /No host of that workspace's members matches/);
+  await assert.rejects(run(b, "sessions", "Team", "--host", "-zzzz"), /No host of that workspace's members matches/, "a key that starts with a dash is a key, not an option");
+  await assert.rejects(run(b, "members", "-zzzz"), /No workspace matches "-zzzz"/);
+  await assert.rejects(run(b, "sessions", "Team", "--hots", "zzzz"), /Unknown option '--hots'/);
+  await assert.rejects(run(b, "share", "Nowhere"), /No workspace matches/);
+
+  assert.match(await run(a, "unshare", "Team"), /from you alone again/);
+  assert.deepEqual(await a.sessions.shared(), []);
+  await assert.rejects(b.sessions.startAt(a.address(), { workspace: ws, session: sessionId(), title: "Refused", model: faux }), refused(403));
+  assert.equal((await b.sessions.actAt(a.address(), id, "view", {})).status, 200, "a session started while the host was shared stays");
+
+  assert.equal(await run(a, "setting", "Team", "tools.group.readers"), "tools.group.readers isn't set.\n");
+  assert.match(await run(a, "setting", "Team", "tools.group.readers", JSON.stringify({ name: "Readers", tools: ["read"] })), /^Set tools\.group\.readers\.\n/);
+  assert.equal(await run(a, "setting", "Team", "tools.group.readers"), `${JSON.stringify({ name: "Readers", tools: ["read"] })}\n`);
+  await assert.rejects(run(a, "setting", "Team", "tools.group.readers", "not json"), /value is JSON/);
+  await assert.rejects(run(a, "setting", "Team", "Not.A.Key", "1"), /lowercase words joined by dots/);
+  await knows(b, ws, b.person, "member");
+  await until(async () => (await b.logs.store.workspace(ws))?.settings["tools.group.readers"], value => value !== undefined, "the setting reaching the member's host");
+  await assert.rejects(run(b, "setting", "Team", "tools.group.readers", "null"), /may not make that change/, "a member sets nothing");
+  assert.match(await run(a, "setting", "Team", "tools.group.readers", "null"), /^Took tools\.group\.readers away\.\n/);
+  assert.match(await run(a, "allowed"), /^Nothing: this host's logs refuse nothing/);
+});
+
+class IdleSocket extends EventTarget implements ConnectorSocket {
+  readonly readyState = 0;
+  readonly bufferedAmount = 0;
+  readonly protocol = "opencara-pi-v1";
+  send(): void {}
+  close(): void {}
+}
+
+test("a connector serves the mesh's sessions from a directory of their own, with no Pikibun server reached", sessions, async t => {
+  const dataDir = await temporary(t);
+  await writeConnectorState(dataDir, { connectorId: "fixture-connector", token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
+  const seen = Promise.withResolvers<MeshAddress>();
+  const calls: string[] = [];
+  const connector = createConnector({
+    dataDir, server: "https://control.fixture.invalid", capabilities: { platform: "linux", sandbox: false, productionShell: false }, gpu: null, hardware: null, allowFaux: true, unsandboxed: true,
+    localModels: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+    acquireLease: () => Promise.resolve(() => Promise.resolve()), createSocket: () => new IdleSocket(),
+    runtimeFactory: () => Promise.reject(new Error("This fixture never connects")),
+    fetch: input => { calls.push(String(input)); return Promise.reject(new Error("This fixture calls no server")); },
+    mesh: loopback, onMeshAddress: address => seen.resolve(address),
+  });
+  void connector.start().catch(() => {});
+  t.after(() => connector.stop());
+  const address = await seen.promise;
+  const mesh = await until(() => Promise.resolve(connector.mesh), found => found !== undefined, "the connector's endpoint");
+  assert.equal(mesh!.sessions.serving, true);
+  const ws = await mesh!.logs.foundWorkspace("Team");
+  const peer = await host(t, "Peer");
+  const code = decodeMeshCode(await mesh!.logs.inviteCode(ws, "collaborator"));
+  assert.ok(code?.kind === "join");
+  await peer.logs.join(code);
+  assert.deepEqual(await peer.sessions.listAt(address, ws), { type: "sessions", workspace: ws, sessions: [], creates: false, models: [] });
+  await mesh!.sessions.share(ws, true);
+  const id = sessionId();
+  await peer.sessions.startAt(address, { workspace: ws, session: id, title: "On a connector", model: faux });
+  assert.equal((await peer.sessions.actAt(address, id, "submit", { content: "TEST_IDENTITY", requestId: "one" })).status, 200);
+  const view = await settled(peer, Object.assign(mesh!, { directory: dataDir }), id, /Deterministic test provider result/);
+  assert.equal(view.owner.id, peer.person);
+  assert.equal((await stat(join(dataDir, "mesh", "runner", "sessions", id, "binding.json"))).isFile(), true);
+  await assert.rejects(stat(join(dataDir, "runner")), /ENOENT/, "the Pikibun server's sessions are elsewhere, and none was made");
+  assert.deepEqual(calls, [], "nothing of it asked a Pikibun server");
+});

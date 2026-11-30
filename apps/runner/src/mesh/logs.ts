@@ -2,10 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { Json } from "../../../../packages/shared/src/log-rules.js";
+import { settingKey, settingValue, type Json } from "../../../../packages/shared/src/log-rules.js";
 import {
   encodeMeshCode, invitedRoles, logDigest, meshLimits,
-  type LogSummary, type MeshAddress, type MeshCode, type MeshRequest, type MeshResponse,
+  type LogSummary, type MeshAddress, type MeshCode, type MeshLogRequest, type MeshRequest, type MeshResponse,
 } from "../../../../packages/shared/src/mesh.js";
 import { logLimits, OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import { USER_RULES, userLogLimits, type UserDevice, type UserLogState } from "../../../../packages/shared/src/user-log.js";
@@ -103,7 +103,8 @@ export class MeshLogs {
   #pulling: Promise<unknown> = Promise.resolve();
   #closed = false;
 
-  constructor(private readonly directory: string, readonly store: LogStore, private readonly signer: Signer, private readonly endpoint: MeshEndpoint | undefined, private readonly options: { name?: string; log?: LogLine } = {}) {
+  constructor(readonly directory: string, readonly store: LogStore, private readonly signer: Signer, private readonly endpoint: MeshEndpoint | undefined,
+    private readonly options: { name?: string; log?: LogLine; pulled?: () => void } = {}) {
     if (!isAbsolute(directory)) throw new Error("The mesh's directory must be an absolute path");
     this.#failures = new FailureLog(options.log);
   }
@@ -219,7 +220,7 @@ export class MeshLogs {
     return view;
   }
 
-  async answer(request: Exclude<MeshRequest, { type: "ping" }>, peer: string): Promise<MeshResponse> {
+  async answer(request: MeshLogRequest, peer: string): Promise<MeshResponse> {
     if (request.type === "logs") {
       const summaries: Record<string, LogSummary> = {};
       for (const log of request.logs) {
@@ -253,7 +254,7 @@ export class MeshLogs {
       for (const log of request.logs) if (await this.store.kind(log)) kept.push(log);
       if (kept.length) {
         void this.pull(request.address, kept).then(() => this.#fetchSuccessors([request.address])).then(() => this.confirm())
-          .catch(error => this.#failures.report("Pulling a changed log failed", error));
+          .catch(error => this.#failures.report("Pulling a changed log failed", error)).then(() => this.options.pulled?.());
       }
       return { type: "ok" };
     }
@@ -665,6 +666,14 @@ export class MeshLogs {
     await this.#workspace(workspace);
     await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "role", member, role }));
     return this.announce([workspace], [member]);
+  }
+
+  async setWorkspace(workspace: string, key: string, value: Json): Promise<Announced> {
+    if (!settingKey(key) || !settingValue(value)) throw new MeshError(400, "A setting is a key of lowercase words joined by dots, with JSON of at most 16 KiB");
+    const { person } = await this.me();
+    await this.#workspace(workspace);
+    await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "setting", key, value }));
+    return this.announce([workspace]);
   }
 
   async rename(workspace: string, name: string): Promise<void> {

@@ -1,0 +1,491 @@
+import { mkdir, readFile, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
+import {
+  meshLimits, parseMeshSessionSummary, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary,
+} from "../../../../packages/shared/src/mesh.js";
+import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
+import {
+  decideSession, deviceStanding, grantRefusal, isSessionRole, memberSessionPermissions, memberToolGroups, ownerSessionActions, sessionActionPermissions, startsSessions,
+  type SessionDecision, type SessionStanding,
+} from "../../../../packages/shared/src/mesh-sessions.js";
+import { hasPermission } from "../../../../packages/shared/src/policy.js";
+import { permissions, type AuthorizationRequest, type AuthorizationResult, type Permission, type SessionRole, type SessionView } from "../../../../packages/shared/src/types.js";
+import { isRevision } from "../../../../packages/shared/src/view-patch.js";
+import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
+import { FailureLog, type LogLine } from "../failure-log.js";
+import { writePrivate } from "../identity.js";
+import { RunnerError } from "../protocol.js";
+import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
+import { shapedAnswer } from "./answers.js";
+import { MeshError, type MeshAsked, type MeshEnd, type MeshEndpoint } from "./endpoint.js";
+import type { MeshLogs } from "./logs.js";
+import type { HostedSession, RuntimeAction, SessionAuthority, SessionRuntime } from "./runtime.js";
+import { MeshViews } from "./views.js";
+
+const SHARED_FILE = "shared.json";
+const ALLOWED_FILE = "allowed.json";
+const SESSIONS_DIRECTORY = "sessions";
+const WORKING_MS = 500;
+const IDLE_MS = 1_500;
+const PING_MS = 15_000;
+const RAW_VIEW_MS = 400;
+const FOLLOWED_MS = 2_000;
+const ENTRIES_MOST = 200;
+const SESSION_TIMEOUT = 60_000;
+const NO_SESSION = "This host has no such session for you";
+const NO_WORKSPACE = "This host keeps no such workspace for you";
+const WATCHED = "watch";
+const LISTED = "sessions";
+const STARTED = "create";
+const ACTED = "act:";
+
+export interface MeshSessionsOptions {
+  log?: LogLine;
+  now?: () => number;
+}
+
+interface Asker {
+  person: string;
+  device?: string;
+}
+
+interface Followed {
+  id: string;
+  state: WorkspaceLogState;
+}
+
+interface Judged {
+  decision: SessionDecision;
+  workspace: Followed | undefined;
+  standing: SessionStanding;
+}
+
+function plain(value: unknown, most: number, fallback: string): string {
+  const text = typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, most).trim() : "";
+  return text || fallback;
+}
+
+function refusalText(decision: SessionDecision, action: string): string {
+  if (decision.refusal === "device") return "This host's copy of that person's log no longer lists this device";
+  if (decision.refusal === "expired") return "This browser's key has expired: enrol it again from one of your devices";
+  if (decision.refusal === "owner-left") return "This session's owner is no longer a member of its workspace, so it answers nobody";
+  if (decision.refusal === "owner") return `Only a session's owner may ${action} it`;
+  return `Your role in this session's workspace (${decision.role ?? "none"}) doesn't let you ${action} it`;
+}
+
+export class MeshSessions {
+  readonly #failures: FailureLog;
+  readonly #ledger: AllowedLedger;
+  readonly #views = new MeshViews();
+  readonly #grants = new Map<string, Record<string, SessionRole>>();
+  readonly #raw = new Map<string, { at: number; view: Promise<SessionView> }>();
+  readonly #followed = new Map<string, { at: number; version: number; log: string }>();
+  readonly #starting = new Map<string, HostedSession>();
+  readonly #changing = new Map<string, Promise<void>>();
+  readonly #stopping = new AbortController();
+  readonly #now: () => number;
+  #runtime?: SessionRuntime;
+  #shared?: Set<string>;
+  #reviewed = -1;
+  #reviewing?: Promise<void>;
+
+  constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, options: MeshSessionsOptions = {}) {
+    this.#failures = new FailureLog(options.log);
+    this.#now = options.now ?? Date.now;
+    this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
+  }
+
+  async serve(runtime: SessionRuntime): Promise<void> {
+    await this.#ledger.load();
+    this.#runtime = runtime;
+  }
+
+  get serving(): boolean { return this.#runtime !== undefined; }
+
+  #reach(): MeshEndpoint {
+    if (!this.endpoint) throw new MeshError(503, "This needs the host's endpoint, which isn't open");
+    return this.endpoint;
+  }
+
+  async listAt(host: MeshAddress, workspace: string, options: { timeoutMs?: number } = {}): Promise<Extract<MeshResponse, { type: "sessions" }>> {
+    return this.#reach().ask(host, { type: "sessions", person: (await this.logs.me()).person, workspace }, "sessions", options);
+  }
+
+  async startAt(host: MeshAddress, start: { workspace: string; session: string; title: string; model: { provider: string; modelId: string } }, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
+    const answer = await this.#reach().ask(host, { type: "session-create", person: (await this.logs.me()).person, ...start }, "session", { timeoutMs: SESSION_TIMEOUT, ...options });
+    const session = parseMeshSessionSummary((answer.body as { session?: unknown } | null)?.session);
+    if (!session) throw new MeshError(502, "The peer's answer wasn't understood");
+    return session;
+  }
+
+  async actAt(host: MeshAddress, session: string, action: MeshSessionAction, body?: unknown, options: { timeoutMs?: number } = {}): Promise<{ status: number; body: unknown }> {
+    const answer = await this.#reach().ask(host, { type: "session", person: (await this.logs.me()).person, session, action, ...(body === undefined ? {} : { body: true as const }) }, "session",
+      { timeoutMs: SESSION_TIMEOUT, ...options, ...(body === undefined ? {} : { body }) });
+    return { status: answer.status, body: answer.body };
+  }
+
+  async watchAt(host: MeshAddress, watch: { session: string; since?: string; brief?: true }, frame: (frame: Exclude<MeshFrame, MeshEnd>) => void | Promise<void>,
+    options: { timeoutMs?: number; idleMs?: number; signal?: AbortSignal } = {}): Promise<MeshEnd> {
+    return this.#reach().watch(host, { type: "session-watch", person: (await this.logs.me()).person, ...watch }, frame, options);
+  }
+
+  authority(): SessionAuthority {
+    return { authorize: request => this.authorize(request), workspace: log => this.workspace(log) };
+  }
+
+  #serving(): SessionRuntime {
+    if (!this.#runtime) throw new MeshError(404, "This host doesn't answer that request");
+    return this.#runtime;
+  }
+
+  async #current(log: string): Promise<string> {
+    const version = this.logs.store.version;
+    const held = this.#followed.get(log);
+    const now = this.#now();
+    if (held && held.version === version && now - held.at < FOLLOWED_MS) return held.log;
+    const followed = await this.logs.current(log);
+    this.#followed.set(log, { at: now, version: this.logs.store.version, log: followed });
+    if (this.#followed.size > 4096) this.#followed.clear();
+    return followed;
+  }
+
+  async #workspace(log: string): Promise<Followed | undefined> {
+    const id = await this.#current(log);
+    const state = await this.logs.store.workspace(id).catch(() => undefined);
+    return state ? { id, state } : undefined;
+  }
+
+  async #sessionGrants(session: string): Promise<Record<string, SessionRole>> {
+    const held = this.#grants.get(session);
+    if (held) return held;
+    const grants: Record<string, SessionRole> = {};
+    try {
+      const value = JSON.parse(await readFile(join(this.directory, SESSIONS_DIRECTORY, `${session}.json`), "utf8")) as { version?: unknown; grants?: unknown };
+      const given = value?.version === 1 && value.grants && typeof value.grants === "object" && !Array.isArray(value.grants) ? value.grants as Record<string, unknown> : {};
+      for (const [person, role] of Object.entries(given)) if (OPERATION_ID.test(person) && isSessionRole(role)) grants[person] = role;
+    } catch { }
+    this.#grants.set(session, grants);
+    return grants;
+  }
+
+  async #saveGrants(session: string, grants: Record<string, SessionRole>): Promise<void> {
+    const folder = join(this.directory, SESSIONS_DIRECTORY);
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    const path = join(folder, `${session}.json`);
+    if (Object.keys(grants).length) await writePrivate(path, JSON.stringify({ version: 1, grants }), "replace");
+    else await unlink(path).catch(() => {});
+    this.#grants.set(session, grants);
+  }
+
+  #oneAtATime<T>(session: string, work: () => Promise<T>): Promise<T> {
+    const done = (this.#changing.get(session) ?? Promise.resolve()).then(work, work);
+    const settled = done.then(() => {}, () => {});
+    this.#changing.set(session, settled);
+    void settled.then(() => { if (this.#changing.get(session) === settled) this.#changing.delete(session); });
+    return done;
+  }
+
+  async #judge(asker: Asker, hosted: HostedSession, permission: Permission, ownerOnly = false): Promise<Judged> {
+    const standing: SessionStanding = { owner: hosted.owner, grants: await this.#sessionGrants(hosted.id) };
+    const workspace = await this.#workspace(hosted.workspace);
+    if (!workspace) return { decision: { allowed: false, refusal: "member", permissions: [] }, workspace, standing };
+    const device = asker.device === undefined ? undefined : deviceStanding(await this.logs.store.user(asker.person), asker.device, this.#now());
+    return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, ...(device ? { device } : {}) }), workspace, standing };
+  }
+
+  #allow(asker: Asker, workspace: string, action: string, session?: HostedSession, standing?: SessionStanding, counted = true): void {
+    const grant = standing?.grants[asker.person];
+    const item: Allowed = {
+      workspace, person: asker.person, ...(asker.device ? { device: asker.device } : {}), ...(session ? { session: session.id } : {}), action, ...(grant ? { grant } : {}),
+    };
+    this.#ledger.record(item, counted);
+  }
+
+  async #takes(person: string, workspace: Followed): Promise<boolean> {
+    if (!startsSessions(workspace.state, person)) return false;
+    if (person === (await this.logs.me()).person) return true;
+    for (const log of await this.shared()) if (await this.#current(log) === workspace.id) return true;
+    return false;
+  }
+
+  async shared(): Promise<string[]> {
+    if (!this.#shared) {
+      const found = new Set<string>();
+      try {
+        const value = JSON.parse(await readFile(join(this.directory, SHARED_FILE), "utf8")) as { version?: unknown; workspaces?: unknown };
+        for (const log of value?.version === 1 && Array.isArray(value.workspaces) ? value.workspaces : []) if (typeof log === "string" && OPERATION_ID.test(log)) found.add(log);
+      } catch { }
+      this.#shared = found;
+    }
+    return [...this.#shared].sort();
+  }
+
+  async share(workspace: string, shared: boolean): Promise<string[]> {
+    const followed = await this.#workspace(workspace);
+    const { person } = await this.logs.me();
+    if (!followed?.state.roles[person]) throw new MeshError(404, "This host keeps no such workspace, or you have no role in it");
+    const current = new Set(await this.shared());
+    for (const log of [...current]) if (await this.#current(log) === followed.id) current.delete(log);
+    if (shared) current.add(followed.id);
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    await writePrivate(join(this.directory, SHARED_FILE), JSON.stringify({ version: 1, workspaces: [...current].sort() }), "replace");
+    this.#shared = current;
+    return [...current].sort();
+  }
+
+  async workspace(log: string): Promise<WorkspaceExtensionsAnswer> {
+    const followed = await this.#workspace(log);
+    return { extensions: [], automaticTools: false, toolGroups: followed ? memberToolGroups(followed.state) : {} };
+  }
+
+  async authorize(request: AuthorizationRequest): Promise<AuthorizationResult> {
+    await this.review();
+    const hosted = this.#starting.get(request.sessionId) ?? await this.#serving().session(request.sessionId);
+    const refused: AuthorizationResult = { allowed: false, policyVersion: 1, ownerId: hosted?.owner ?? "" };
+    if (!hosted || hosted.owner !== request.ownerId || request.archived || !(permissions as readonly string[]).includes(request.permission)) return refused;
+    const judged = await this.#judge({ person: request.actorId }, hosted, request.permission);
+    if (!judged.decision.allowed || !judged.workspace) return refused;
+    this.#allow({ person: request.actorId }, judged.workspace.id, `${ACTED}${request.permission}`, hosted, judged.standing);
+    const own = request.host === true && request.actorId === (await this.logs.me()).person;
+    return { allowed: true, policyVersion: 1, ownerId: hosted.owner, ...(own ? { hostCommands: "auto" as const } : {}), ...(own && request.hostSessions ? { hostSessions: true as const } : {}) };
+  }
+
+  async answer(request: MeshSessionRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
+    this.#serving();
+    await this.review();
+    const standing = deviceStanding(await this.logs.store.user(request.person), peer, this.#now());
+    if (standing === "unknown") throw new MeshError(403, "This host's copy of that person's log doesn't list this device. If it was enrolled a moment ago, try again shortly");
+    if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
+    const asker: Asker = { person: request.person, device: peer };
+    if (request.type === "sessions") return this.#list(asker, request.workspace);
+    if (request.type === "session-create") return this.#start(asker, request);
+    if (request.type === "session") return this.#act(asker, request, asked);
+    return this.#watch(asker, request, asked);
+  }
+
+  #summary(hosted: HostedSession, workspace: string): MeshSessionSummary {
+    return { id: hosted.id, workspace, owner: hosted.owner, title: plain(hosted.title, 200, "Untitled session"), createdAt: hosted.createdAt, model: hosted.model };
+  }
+
+  async hosted(workspace: string): Promise<MeshSessionSummary[]> {
+    const followed = await this.#workspace(workspace);
+    if (!followed) throw new MeshError(404, NO_WORKSPACE);
+    const sessions: MeshSessionSummary[] = [];
+    for (const hosted of await this.#serving().sessions()) {
+      if (sessions.length < meshLimits.sessions && await this.#current(hosted.workspace) === followed.id) sessions.push(this.#summary(hosted, followed.id));
+    }
+    return sessions;
+  }
+
+  async #list(asker: Asker, named: string): Promise<MeshResponse> {
+    const workspace = await this.#workspace(named);
+    if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
+    const sessions = await this.hosted(workspace.id);
+    const creates = await this.#takes(asker.person, workspace);
+    this.#allow(asker, workspace.id, LISTED);
+    return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#serving().models() : [] };
+  }
+
+  async #start(asker: Asker, request: Extract<MeshSessionRequest, { type: "session-create" }>): Promise<MeshResponse> {
+    const runtime = this.#serving();
+    const workspace = await this.#workspace(request.workspace);
+    if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
+    if (!startsSessions(workspace.state, asker.person)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it");
+    if (!await this.#takes(asker.person, workspace)) {
+      throw new MeshError(403, "This host takes sessions in this workspace from its own person only. Its person shares it with the workspace's members with \"pikibun mesh share\"");
+    }
+    const existing = this.#starting.get(request.session) ?? await runtime.session(request.session);
+    if (existing) {
+      if (existing.owner !== asker.person || await this.#current(existing.workspace) !== workspace.id) throw new MeshError(409, "This host has a session with that ID already");
+      return { type: "session", status: 200, body: { session: this.#summary(existing, workspace.id) } };
+    }
+    if (!(await runtime.models()).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
+    const user = await this.logs.store.user(asker.person);
+    const host = await this.logs.me();
+    const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
+    this.#starting.set(request.session, planned);
+    try {
+      const hosted = await runtime.start({
+        id: request.session, workspace: workspace.id, title: request.title, model: request.model,
+        owner: { person: asker.person, name: plain(user?.settings.name, 100, "Pikibun member"), email: `${asker.person}@person.pikibun.invalid` },
+        host: { device: this.logs.device, person: host.person },
+      });
+      this.#allow(asker, workspace.id, STARTED, hosted);
+      return { type: "session", status: 201, body: { session: this.#summary(hosted, workspace.id) } };
+    } catch (error) {
+      if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));
+      throw error;
+    } finally {
+      this.#starting.delete(request.session);
+    }
+  }
+
+  async #act(asker: Asker, request: Extract<MeshSessionRequest, { type: "session" }>, asked: MeshAsked): Promise<MeshResponse> {
+    const hosted = await this.#serving().session(request.session);
+    const judged = hosted && await this.#judge(asker, hosted, sessionActionPermissions[request.action], ownerSessionActions.includes(request.action));
+    if (!hosted || !judged?.workspace || judged.decision.refusal === "member") throw new MeshError(404, NO_SESSION);
+    if (!judged.decision.allowed) throw new MeshError(403, refusalText(judged.decision, request.action));
+    this.#allow(asker, judged.workspace.id, request.action, hosted, judged.standing);
+    const body = request.body ? await asked.body() : {};
+    try {
+      return { type: "session", status: 200, body: await this.#perform(asker, hosted, judged, request.action, body) };
+    } catch (error) {
+      if (!(error instanceof RunnerError)) throw error;
+      if (error.status >= 500) this.#failures.report(`Session ${hosted.id}: ${request.action} failed`, error);
+      return { type: "session", status: error.status, body: { error: plain(error.message, 1000, "The session couldn't do that") } };
+    }
+  }
+
+  #rawView(session: string): Promise<SessionView> {
+    const now = this.#now();
+    const held = this.#raw.get(session);
+    if (held && now - held.at < RAW_VIEW_MS) return held.view;
+    const view = this.#serving().view(session);
+    this.#raw.set(session, { at: now, view });
+    void view.catch(() => { if (this.#raw.get(session)?.view === view) this.#raw.delete(session); });
+    if (this.#raw.size > 1024) for (const [id, item] of this.#raw) if (now - item.at > RAW_VIEW_MS) this.#raw.delete(id);
+    return view;
+  }
+
+  async #perform(asker: Asker, hosted: HostedSession, judged: Judged, action: MeshSessionAction, body: unknown): Promise<unknown> {
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
+    const only = (...keys: string[]) => input !== undefined && Object.keys(input).every(key => keys.includes(key));
+    const writes = hasPermission(judged.decision.permissions, "write");
+    if (action === "view") {
+      if (!input || !only("since", "brief") || (input.since !== undefined && !isRevision(input.since)) || (input.brief !== undefined && typeof input.brief !== "boolean")) throw new RunnerError(400, "Invalid view request");
+      return this.#views.view(hosted.id, await this.#rawView(hosted.id), input.since as string | undefined, { brief: input.brief === true, writes }, this.#now());
+    }
+    if (action === "entries") {
+      if (!input || !only("conversation", "before", "limit", "brief") || typeof input.conversation !== "string" || input.conversation.length > 128 || typeof input.before !== "string" || input.before.length > 128
+        || !Number.isSafeInteger(input.limit) || (input.limit as number) < 1 || (input.limit as number) > ENTRIES_MOST || (input.brief !== undefined && typeof input.brief !== "boolean")) throw new RunnerError(400, "Invalid entries request");
+      const page = this.#views.entries(await this.#rawView(hosted.id), { conversation: input.conversation, before: input.before, limit: input.limit as number }, { brief: input.brief === true, writes });
+      if (!page) throw new RunnerError(404, "This session has no such entry to read before");
+      return page;
+    }
+    if (action === "grants" || action === "grant") {
+      if (action === "grant" && (!input || !only("member", "role") || typeof input.member !== "string" || !OPERATION_ID.test(input.member) || (input.role !== null && !isSessionRole(input.role)))) {
+        throw new RunnerError(400, "Invalid session role");
+      }
+      return this.#oneAtATime(hosted.id, async () => {
+        const grants = { ...await this.#sessionGrants(hosted.id) };
+        if (action === "grant") {
+          const { member, role } = input as { member: string; role: SessionRole | null };
+          if (role === null) delete grants[member];
+          else {
+            const refusal = grantRefusal(judged.workspace!.state, { owner: hosted.owner, grants }, asker.person, member, role);
+            if (refusal) throw new RunnerError(403, refusal);
+            grants[member] = role;
+          }
+          await this.#saveGrants(hosted.id, grants);
+        }
+        return { owner: hosted.owner, grants: Object.entries(grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) };
+      });
+    }
+    return shapedAnswer(action, await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body));
+  }
+
+  async #watch(asker: Asker, request: Extract<MeshSessionRequest, { type: "session-watch" }>, asked: MeshAsked): Promise<void> {
+    const gone = AbortSignal.any([asked.signal, this.#stopping.signal]);
+    const end = (status: number, reason: string): Promise<void> => asked.send({ type: "end", status, reason }).catch(() => {});
+    let revision = request.since;
+    let sent = 0;
+    for (let round = 0; !gone.aborted; round++) {
+      const hosted = await this.#serving().session(request.session);
+      const judged = hosted && await this.#judge(asker, hosted, "read");
+      if (!hosted || !judged?.workspace || judged.decision.refusal === "member") return end(404, NO_SESSION);
+      if (!judged.decision.allowed) return end(403, refusalText(judged.decision, "watch"));
+      this.#allow(asker, judged.workspace.id, WATCHED, hosted, judged.standing, round === 0);
+      let raw: SessionView;
+      try { raw = await this.#rawView(hosted.id); }
+      catch (error) {
+        if (!(error instanceof RunnerError)) this.#failures.report(`Session ${hosted.id}: reading it for a watch failed`, error);
+        return end(error instanceof RunnerError ? error.status : 500, error instanceof RunnerError ? plain(error.message, 300, "The session couldn't be read") : "The session couldn't be read");
+      }
+      const shaped = this.#views.view(hosted.id, raw, revision, { brief: request.brief === true, writes: hasPermission(judged.decision.permissions, "write") }, this.#now());
+      let frame: MeshFrame | undefined;
+      if ("view" in shaped) frame = { type: "view", revision: shaped.revision, view: shaped.view as unknown as Record<string, unknown> };
+      else if (shaped.patch.revision !== revision) frame = { type: "patch", patch: shaped.patch as unknown as Record<string, unknown> };
+      else if (this.#now() - sent >= PING_MS) frame = { type: "ping" };
+      if (frame) {
+        try { await asked.send(frame); } catch { return; }
+        sent = this.#now();
+        revision = "view" in shaped ? shaped.revision : shaped.patch.revision;
+      }
+      await delay(raw.busy ? WORKING_MS : IDLE_MS, undefined, { signal: gone }).catch(() => {});
+    }
+    if (this.#stopping.signal.aborted) await end(503, "This host is stopping");
+  }
+
+  review(): Promise<void> {
+    if (this.#reviewed === this.logs.store.version || !this.#runtime) return Promise.resolve();
+    this.#reviewing ??= (async () => {
+      try {
+        const listed = await this.#ledger.review(item => this.#verdict(item));
+        if (listed) this.#failures.report("Mesh sessions", `this host's logs now refuse ${listed} thing${listed === 1 ? "" : "s"} it had allowed: "pikibun mesh allowed" lists them`);
+        this.#reviewed = this.logs.store.version;
+      } catch (error) {
+        this.#failures.report("Reviewing what this host allowed failed", error);
+      } finally {
+        this.#reviewing = undefined;
+      }
+    })();
+    return this.#reviewing;
+  }
+
+  async #changeOf(log: string, id: string | undefined): Promise<RefusingChange | undefined> {
+    const entry = id === undefined ? undefined : (await this.logs.store.entries(log, [id]))[0];
+    return entry ? { log, id: entry.id, ...(entry.operation.actor ? { actor: entry.operation.actor } : {}), device: entry.operation.device, at: entry.operation.at } : undefined;
+  }
+
+  async #removalOf(person: string, device: string): Promise<RefusingChange | undefined> {
+    const counted = await this.logs.store.counted(person);
+    const removals = (await this.logs.store.entries(person)).filter(entry => counted.has(entry.id) && entry.operation.action.type === "remove" && entry.operation.action.device === device)
+      .sort((left, right) => (left.operation.at < right.operation.at ? -1 : left.operation.at > right.operation.at ? 1 : left.id < right.id ? -1 : 1));
+    return removals[0] ? { log: person, id: removals[0].id, device: removals[0].operation.device, at: removals[0].operation.at } : undefined;
+  }
+
+  async #verdict(item: Allowance): Promise<Verdict> {
+    const hosted = item.session === undefined ? undefined : await this.#serving().session(item.session);
+    if (item.session !== undefined && !hosted) return "gone";
+    const workspace = await this.#workspace(hosted?.workspace ?? item.workspace);
+    if (!workspace) return "gone";
+    if (item.device !== undefined) {
+      const standing = deviceStanding(await this.logs.store.user(item.person), item.device, this.#now());
+      if (standing === "expired") return "gone";
+      if (standing === "unknown") return { reason: "device", ...this.#with(await this.#removalOf(item.person, item.device)) };
+    }
+    const handed = workspace.id === item.workspace ? undefined : await this.#changeOf(workspace.id, workspace.id);
+    const decided = async (person: string) => this.#with(handed ?? await this.#changeOf(workspace.id, workspace.state.grants[person]));
+    if (!workspace.state.roles[item.person]) return { reason: "member", ...await decided(item.person) };
+    if (item.action === LISTED) return "allowed";
+    if (item.action === STARTED) return startsSessions(workspace.state, item.person) ? "allowed" : { reason: "role", ...await decided(item.person) };
+    if (!hosted) return "gone";
+    if (!workspace.state.roles[hosted.owner]) return { reason: "owner-left", ...await decided(hosted.owner) };
+    const permission = item.action === WATCHED ? "read" : item.action.startsWith(ACTED) ? item.action.slice(ACTED.length) : sessionActionPermissions[item.action as MeshSessionAction];
+    if (!(permissions as readonly unknown[]).includes(permission)) return "gone";
+    const held = memberSessionPermissions(workspace.state, item.person, { owner: hosted.owner, grants: item.grant ? { [item.person]: item.grant } : {} });
+    return hasPermission(held, permission as Permission) ? "allowed" : { reason: "role", ...await decided(item.person) };
+  }
+
+  #with(change: RefusingChange | undefined): { change?: RefusingChange } {
+    return change ? { change } : {};
+  }
+
+  async allowed(): Promise<Refused[]> {
+    await this.review();
+    return this.#ledger.listed();
+  }
+
+  async forgetAllowed(): Promise<number> {
+    const count = await this.#ledger.clear();
+    await this.#ledger.flush();
+    return count;
+  }
+
+  async close(): Promise<void> {
+    this.#stopping.abort();
+    await this.#ledger.flush();
+  }
+}

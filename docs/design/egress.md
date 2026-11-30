@@ -443,7 +443,7 @@ audited as `repository.lfs.updated`; the setting is in `WorkspaceRepository.lfs`
   or ended later shows). A member holding a grant there runs commands without the limits the host lacks, as its owner
   does in their own sessions, decided like host commands (`unboundedShellGrants`).
 - **Pinned sessions are read-only** (`frozenSession`: not a clone session, with pins). Every runner request but `view`,
-  `events`, `create`, `restart` and `stop` (which open it to show its history, and end work) is refused
+  `create`, `restart` and `stop` (which open it to show its history, and end work) is refused
   (`session_frozen`), and so are push credentials, GitHub comments and merges, restores of their backups and moves.
   Opening one ends whatever it had queued or at work, and the cards waiting on decisions, as `interrupted`. Their transcript, approvals, backups (to download) and exports stay available; the session
   record says `frozen`, and the web and mobile apps offer nothing that would be refused.

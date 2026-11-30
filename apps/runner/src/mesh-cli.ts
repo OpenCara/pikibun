@@ -4,12 +4,14 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { decodeMeshAddress, decodeMeshCode, encodeMeshAddress, type MeshAddress } from "../../../packages/shared/src/mesh.js";
+import type { Json } from "../../../packages/shared/src/log-rules.js";
+import { decodeMeshAddress, decodeMeshCode, encodeMeshAddress, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../../packages/shared/src/mesh.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import { parseWorkspaceExport, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
 import { writePrivate } from "./identity.js";
 import { processAlive } from "./lock-file.js";
+import type { Refused } from "./mesh/allowed.js";
 import { askHost, runMeshCommand, type MeshCommand } from "./mesh/control.js";
 import { deviceKey, savedDeviceKey, signingKey } from "./mesh/device-key.js";
 import { MeshEndpoint, MeshError, type MeshPath } from "./mesh/endpoint.js";
@@ -68,6 +70,20 @@ Workspaces:
                           say which one this host follows
   import FILE             Found a workspace from the file a Pikibun server exported,
                           with you as its first owner, and list whom to invite
+  setting WORKSPACE KEY [JSON]
+                          Show one of its settings, or set it ("null" takes it away).
+                          Owners and admins set them; a key starting with "reserved."
+                          is an owner's
+
+Sessions:
+  share WORKSPACE         Let its members start sessions on this host. Until then the
+                          host takes sessions from you alone
+  unshare WORKSPACE       Stop that. The sessions they started stay
+  sessions WORKSPACE      The sessions this host keeps for it, while the host runs. With
+                          --host, the ones a member's host keeps, asked over the network
+  allowed                 What this host allowed that its logs, as merged since, refuse:
+                          a removal takes effect here only once it arrives. With --forget,
+                          empty the list
 
 A workspace, member or device is named by its ID, the start of it, or its name.
 
@@ -78,7 +94,8 @@ Options:
   --role ROLE             With invite: admin, collaborator, member or viewer. With
                           hand-over: what you are in the workspace after
   --recovery-code CODE    With remove and recover: your recovery code
-  --forget                With recovery: delete the saved copy
+  --forget                With recovery: delete the saved copy. With allowed: empty the list
+  --host DEVICE           With sessions: the device key, or its start, of a member's host
   --count N               With ping: how many times to ask, a second apart (default 4)
   --timeout SECONDS       With ping: how long to wait for each answer (default 10)
   --help                  Show this help
@@ -93,6 +110,15 @@ for no relay: peers that can reach one of the host's own addresses still find it
 
 const WAIT_FOR_CODE_MS = 15 * 60_000;
 type Write = (text: string) => void;
+
+export function allowedLine(item: Refused): string {
+  const why = item.reason === "device" ? "that device was removed from its person's devices" : item.reason === "member" ? "they are no longer a member of the workspace"
+    : item.reason === "owner-left" ? "the session's owner is no longer a member of the workspace" : "their role no longer allows it";
+  const what = item.action.startsWith("act:") ? `acting in it (${item.action.slice(4)})` : item.action;
+  const change = item.change ? `\n    refused by ${item.change.id}, which ${item.change.actor ?? `device ${item.change.device}`} signed, saying ${item.change.at}; this host learned of it ${item.noticed}`
+    : `\n    this host learned of it ${item.noticed}`;
+  return `${item.person}${item.device ? `, from device ${item.device}` : ""}\n    ${what}${item.session ? ` in session ${item.session}` : ""}: ${item.count} time${item.count === 1 ? "" : "s"}, from ${item.first} until ${item.last}\n    now ${why}${change}\n`;
+}
 
 export function reachedLine(index: number, milliseconds: number, path: MeshPath): string {
   const how = path.kind === "direct" ? "directly" : path.kind === "relay" ? "through a relay" : "by a path iroh didn't name";
@@ -197,7 +223,7 @@ async function act<T>(context: Context, command: MeshCommand, network: "none" | 
     }
     const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), ...(context.bind ? { bind: context.bind } : {}), background: false });
     try {
-      const value = await runMeshCommand(mesh.logs, command) as T;
+      const value = await runMeshCommand(mesh.logs, command, mesh.sessions) as T;
       const code = (value as { code?: unknown } | null)?.code;
       if (network === "listen" && typeof code === "string") {
         context.write(`${code}\n\nNo host is running here, so this command answers for it: leave it open until the code is used (15 minutes at most).\n`);
@@ -279,12 +305,18 @@ async function recovery(context: Context, forget: boolean): Promise<void> {
     + "It outranks every device: with it you remove a lost or stolen one and enrol a new one. It can't be changed.\n");
 }
 
-export async function meshMain(args: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS): Promise<void> {
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {
+const DASHED = "\u0000";
+const named = (value: string): string => (value.startsWith(DASHED) ? value.slice(DASHED.length) : value);
+
+export async function meshMain(given: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS): Promise<void> {
+  const args = given.map(arg => (/^-[^-]/.test(arg) ? `${DASHED}${arg}` : arg));
+  const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
+    host: { type: "string" },
   } });
-  const [command, ...rest] = positionals;
+  const values = { ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }) };
+  const [command, ...rest] = parsed.positionals.map(named);
   if (values.help || command === undefined) { write(HELP); return; }
   const context: Context = { directory: stateDirectory(values["state-dir"]), relays: values.relay, bind: values.bind, write, waitMs };
   const takes = (count: number) => rest.length === count;
@@ -401,6 +433,51 @@ export async function meshMain(args: string[], write: Write = text => { process.
     write(others.length ? `Its ${others.length} other member${others.length === 1 ? " joins" : "s join"} by a code each, with the role they had ("pikibun mesh invite ${made.workspace.slice(0, 8)} --role ROLE"):\n` : "It had no other member.\n");
     for (const member of others) write(`  ${member.role.padEnd(12)} ${member.name}${member.login ? ` (${member.login})` : ""}\n`);
     write("Its settings are kept beside this host's logs for the steps that will read them; none does yet.\n");
+    return;
+  }
+  if (command === "setting" && (takes(2) || takes(3))) {
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    if (rest[2] === undefined) {
+      const value = (await logs.store.workspace(workspace))?.settings[rest[1]!];
+      write(value === undefined ? `${rest[1]} isn't set.\n` : `${JSON.stringify(value)}\n`);
+      return;
+    }
+    let value: Json;
+    try { value = JSON.parse(rest[2]) as Json; }
+    catch { throw new ConnectorSetupError("A setting's value is JSON: quote text (\"\\\"readers\\\"\"), and write null to take the setting away."); }
+    const announced = await act<Announced>(context, { type: "setting", workspace, key: rest[1]!, value }, "dial");
+    write(`${value === null ? `Took ${rest[1]} away` : `Set ${rest[1]}`}.\n${reached(announced)}\n`);
+    return;
+  }
+  if ((command === "share" || command === "unshare") && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    await act(context, { type: "share", workspace, shared: command === "share" }, "none");
+    write(command === "share" ? "Members of that workspace whose role starts sessions may now start them on this host. They run as their owner, on this computer.\n"
+      : "This host takes sessions in that workspace from you alone again. The sessions others started here stay.\n");
+    return;
+  }
+  if (command === "sessions" && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const found = await act<{ sessions: MeshSessionSummary[]; creates?: boolean; models?: MeshModel[]; device: string }>(context,
+      { type: "hosted", workspace, ...(values.host === undefined ? {} : { host: values.host }) }, values.host === undefined ? "none" : "dial");
+    write(`Host ${found.device} keeps ${found.sessions.length} session${found.sessions.length === 1 ? "" : "s"} of that workspace${found.sessions.length ? ":" : "."}\n`);
+    for (const session of found.sessions) write(`  ${session.title}\n    ${session.id}, started ${session.createdAt} by ${session.owner}, on ${session.model.provider}/${session.model.modelId}\n`);
+    if (found.creates !== undefined) {
+      write(found.creates ? `It takes sessions from you, on ${found.models?.map(model => `${model.provider}/${model.modelId}`).join(", ") || "no model"}.\n`
+        : "It takes no session from you: its person hasn't shared it with this workspace, or your role starts none.\n");
+    }
+    return;
+  }
+  if (command === "allowed" && takes(0)) {
+    await mine(context);
+    if (values.forget) {
+      const { forgotten } = await act<{ forgotten: number }>(context, { type: "allowed", forget: true }, "none");
+      write(`Forgot ${forgotten} of them.\n`);
+      return;
+    }
+    const { allowed } = await act<{ allowed: Refused[] }>(context, { type: "allowed" }, "none");
+    if (!allowed.length) write("Nothing: this host's logs refuse nothing it allowed in the last seven days.\n");
+    for (const item of allowed) write(allowedLine(item));
     return;
   }
   if (command === "rename" && takes(2)) {

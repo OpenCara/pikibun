@@ -13,6 +13,12 @@ export const meshLimits = {
   directAddresses: 16,
   connections: 64,
   streams: 16,
+  bodyBytes: 1024 * 1024,
+  sessionAnswerBytes: 24 * 1024 * 1024,
+  chunkBytes: 64 * 1024,
+  watches: 8,
+  sessions: 500,
+  models: 200,
 } as const;
 
 export interface MeshAddress {
@@ -28,6 +34,22 @@ export const invitedRoles = ["admin", "collaborator", "member", "viewer"] as con
 
 export interface LogSummary { kind: LogKindName; count: number; digest: string }
 
+export const meshSessionActions = [
+  "view", "entries", "artifacts", "resources", "ask", "withdraw", "submit", "stop", "files", "changes", "revert", "upload", "image", "restart", "grants", "grant",
+] as const;
+export type MeshSessionAction = (typeof meshSessionActions)[number];
+
+export interface MeshModel { provider: string; modelId: string; name: string }
+
+export interface MeshSessionSummary {
+  id: string;
+  workspace: string;
+  owner: string;
+  title: string;
+  createdAt: string;
+  model: { provider: string; modelId: string };
+}
+
 export type MeshRequest =
   | { type: "ping"; nonce: string }
   | { type: "logs"; logs: string[] }
@@ -36,9 +58,23 @@ export type MeshRequest =
   | { type: "log-changed"; logs: string[]; address: MeshAddress }
   | { type: "kept" }
   | { type: "enrol"; secret: string; kind: (typeof enrolledKinds)[number]; name: string }
-  | { type: "join"; secret: string; person: string; address: MeshAddress };
+  | { type: "join"; secret: string; person: string; address: MeshAddress }
+  | { type: "sessions"; person: string; workspace: string }
+  | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string } }
+  | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
+  | { type: "session-watch"; person: string; session: string; since?: string; brief?: true };
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = ["ping", "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join"];
+export const meshSessionRequestTypes = ["sessions", "session-create", "session", "session-watch"] as const;
+export type MeshSessionRequest = Extract<MeshRequest, { type: (typeof meshSessionRequestTypes)[number] }>;
+export type MeshLogRequest = Exclude<MeshRequest, MeshSessionRequest | { type: "ping" }>;
+
+export const meshRequestTypes: readonly MeshRequest["type"][] = ["ping", "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", ...meshSessionRequestTypes];
+
+export const meshStreamRequestTypes: readonly MeshRequest["type"][] = ["session-watch"];
+
+export function isMeshSessionRequest(request: MeshRequest): request is MeshSessionRequest {
+  return (meshSessionRequestTypes as readonly string[]).includes(request.type);
+}
 
 export type MeshResponse =
   | { type: "pong"; nonce: string }
@@ -49,7 +85,15 @@ export type MeshResponse =
   | { type: "kept"; logs: string[] }
   | { type: "enrolled"; person: string }
   | { type: "joined"; workspace: string; role: (typeof invitedRoles)[number] }
+  | { type: "sessions"; workspace: string; sessions: MeshSessionSummary[]; creates: boolean; models: MeshModel[] }
+  | { type: "session"; status: number; body: unknown }
   | { type: "error"; status: number; error: string };
+
+export type MeshFrame =
+  | { type: "view"; revision: string; view: Record<string, unknown> }
+  | { type: "patch"; patch: Record<string, unknown> }
+  | { type: "ping" }
+  | { type: "end"; status: number; reason: string };
 
 const ADDRESS_PREFIX = "mesh1.";
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -57,6 +101,13 @@ const LOG_ID = /^[A-Za-z0-9_-]{43}$/;
 const DIGEST = /^[A-Za-z0-9_-]{43}$/;
 const DEVICE_NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 const ERROR_TEXT = /^[\x20-\x7e\u00a0-\uffff]{1,300}$/;
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{21,127}$/;
+const HOSTED_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const SESSION_TITLE = /^[^\x00-\x1f\x7f]{1,200}$/;
+const MODEL_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const MODEL_ID = /^[^\x00-\x1f\x7f]{1,200}$/;
+const REVISION = /^[0-9a-f]{32}$/;
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/;
 const IPV6 = /^\[([0-9A-Fa-f:]{2,39}|[0-9A-Fa-f:]{2,30}:(?:\d{1,3}\.){3}\d{1,3})\]:(\d{1,5})$/;
 const encoder = new TextEncoder();
@@ -192,6 +243,55 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
     const address = parseMeshAddress(input.address);
     if (address) return { type: "join", secret: input.secret, person: input.person, address };
   }
+  if (input.type === "sessions" && only(input, ["type", "person", "workspace"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)) {
+    return { type: "sessions", person: input.person, workspace: input.workspace };
+  }
+  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+    && text(input.session, SESSION_ID) && text(input.title, SESSION_TITLE) && input.title.trim().length > 0) {
+    const model = parseModelChoice(input.model);
+    if (model) return { type: "session-create", person: input.person, workspace: input.workspace, session: input.session, title: input.title, model };
+  }
+  if (input.type === "session" && only(input, ["type", "person", "session", "action"], ["body"]) && text(input.person, LOG_ID) && text(input.session, HOSTED_SESSION_ID)
+    && (meshSessionActions as readonly unknown[]).includes(input.action) && (input.body === undefined || input.body === true)) {
+    return { type: "session", person: input.person, session: input.session, action: input.action as MeshSessionAction, ...(input.body === true ? { body: true as const } : {}) };
+  }
+  if (input.type === "session-watch" && only(input, ["type", "person", "session"], ["since", "brief"]) && text(input.person, LOG_ID) && text(input.session, HOSTED_SESSION_ID)
+    && (input.since === undefined || text(input.since, REVISION)) && (input.brief === undefined || input.brief === true)) {
+    return { type: "session-watch", person: input.person, session: input.session, ...(input.since === undefined ? {} : { since: input.since }), ...(input.brief === true ? { brief: true as const } : {}) };
+  }
+  return null;
+}
+
+function parseModelChoice(value: unknown): { provider: string; modelId: string } | null {
+  const model = record(value);
+  if (!model || !only(model, ["provider", "modelId"]) || typeof model.provider !== "string" || !MODEL_PROVIDER.test(model.provider)
+    || typeof model.modelId !== "string" || !MODEL_ID.test(model.modelId)) return null;
+  return { provider: model.provider, modelId: model.modelId };
+}
+
+export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | null {
+  const input = record(value);
+  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"]) || typeof input.id !== "string" || !HOSTED_SESSION_ID.test(input.id)
+    || typeof input.workspace !== "string" || !LOG_ID.test(input.workspace) || typeof input.owner !== "string" || !LOG_ID.test(input.owner)
+    || typeof input.title !== "string" || !SESSION_TITLE.test(input.title) || typeof input.createdAt !== "string" || !TIMESTAMP.test(input.createdAt)) return null;
+  const model = parseModelChoice(input.model);
+  return model ? { id: input.id, workspace: input.workspace, owner: input.owner, title: input.title, createdAt: input.createdAt, model } : null;
+}
+
+export function parseMeshFrame(value: unknown): MeshFrame | null {
+  const input = record(value);
+  if (!input) return null;
+  if (input.type === "ping" && only(input, ["type"])) return { type: "ping" };
+  if (input.type === "view" && only(input, ["type", "revision", "view"]) && typeof input.revision === "string" && REVISION.test(input.revision)) {
+    const view = record(input.view);
+    if (view) return { type: "view", revision: input.revision, view };
+  }
+  if (input.type === "patch" && only(input, ["type", "patch"])) {
+    const patch = record(input.patch);
+    if (patch) return { type: "patch", patch };
+  }
+  if (input.type === "end" && only(input, ["type", "status", "reason"]) && Number.isInteger(input.status) && (input.status as number) >= 200 && (input.status as number) <= 599
+    && typeof input.reason === "string" && ERROR_TEXT.test(input.reason)) return { type: "end", status: input.status as number, reason: input.reason };
   return null;
 }
 
@@ -223,6 +323,22 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
   }
   if (input.type === "error" && only(input, ["type", "status", "error"]) && Number.isInteger(input.status) && (input.status as number) >= 400 && (input.status as number) <= 599
     && typeof input.error === "string" && ERROR_TEXT.test(input.error)) return { type: "error", status: input.status as number, error: input.error };
+  if (input.type === "session" && only(input, ["type", "status", "body"]) && Number.isInteger(input.status) && (input.status as number) >= 200 && (input.status as number) <= 599) {
+    return { type: "session", status: input.status as number, body: input.body };
+  }
+  if (input.type === "sessions" && only(input, ["type", "workspace", "sessions", "creates", "models"]) && typeof input.workspace === "string" && LOG_ID.test(input.workspace)
+    && Array.isArray(input.sessions) && input.sessions.length <= meshLimits.sessions && typeof input.creates === "boolean"
+    && Array.isArray(input.models) && input.models.length <= meshLimits.models) {
+    const sessions = input.sessions.map(parseMeshSessionSummary);
+    const models = input.models.map((item): MeshModel | null => {
+      const model = record(item);
+      const choice = model && only(model, ["provider", "modelId", "name"]) ? parseModelChoice({ provider: model.provider, modelId: model.modelId }) : null;
+      return choice && typeof model!.name === "string" && MODEL_ID.test(model!.name) ? { ...choice, name: model!.name } : null;
+    });
+    if (sessions.every(item => item !== null) && models.every(item => item !== null)) {
+      return { type: "sessions", workspace: input.workspace, sessions: sessions as MeshSessionSummary[], creates: input.creates, models: models as MeshModel[] };
+    }
+  }
   return null;
 }
 

@@ -1,5 +1,6 @@
 import { validExtensionToolOperation, validHostOperation } from "../../../packages/shared/src/host-operations.js";
 import { sha256, verifyToken } from "../../../packages/shared/src/crypto.js";
+import { IDENTITY_KEY } from "../../../packages/shared/src/identity.js";
 import { validateUserEnv } from "../../../packages/shared/src/policy.js";
 import type { RunnerAction, RunnerBinding, RunnerTicket, Operation, Permission } from "../../../packages/shared/src/types.js";
 import { GITHUB_ISSUE_BODY_LIMIT, GITHUB_ISSUE_TITLE_LIMIT, definedToolNamePattern, githubMergeMethods, permissionNeeds, toolNames, programToolNames } from "../../../packages/shared/src/types.js";
@@ -13,6 +14,10 @@ export class RunnerError extends Error {
 }
 export class ConnectorSetupError extends Error {
   override name = "ConnectorSetupError";
+}
+export function controlPlane(config: { controlPlaneUrl?: string; sharedSecret?: string }): { url: string; secret: string } {
+  if (config.controlPlaneUrl === undefined || config.sharedSecret === undefined) throw new RunnerError(503, "This host asks no Pikibun server for that, and nothing else gives it to this session yet");
+  return { url: config.controlPlaneUrl, secret: config.sharedSecret };
 }
 export function assertId(id: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) throw new RunnerError(400, "Invalid identifier");
@@ -93,7 +98,7 @@ export function validateBinding(value: unknown, id: string, allowNativeModels = 
   if (b.session.workspaceId !== b.model.workspaceId || (b.agent.workspaceId !== null && b.agent.workspaceId !== b.session.workspaceId)
     || b.session.connectorId !== b.model.connectorId || b.session.connectorOwnerId !== b.model.connectorOwnerId)
     throw new RunnerError(400, "Invalid runner workspace or connector binding");
-  if (b.session.connectorId !== undefined) assertId(b.session.connectorId);
+  if (b.session.connectorId !== undefined && !IDENTITY_KEY.test(b.session.connectorId)) assertId(b.session.connectorId);
   if (b.session.portable !== undefined && (b.session.portable !== true || !b.session.connectorId)) throw new RunnerError(400, "Invalid portable session binding");
   validateRepositories(b.session.repositories);
   if (b.session.repositoryMode !== undefined && (b.session.repositoryMode !== "clone" || b.session.repositories?.length))

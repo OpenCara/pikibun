@@ -143,7 +143,7 @@ async function fixture(t: TestContext) {
     const issuedAt = Math.floor(Date.now() / 1000);
     const requestId = crypto.randomUUID();
     return { connectorId: 'connector', credentialHash, connectionHash: connectionHash!,
-      request: { type: 'request', id: requestId, method: action === 'view' || action === 'events' ? 'GET' : 'POST',
+      request: { type: 'request', id: requestId, method: action === 'view' ? 'GET' : 'POST',
         path: connectorPath(action, 'session', ''), body,
         ticket: { aud: 'runner', connectorId: 'connector', sessionId: 'session', actorId, ownerId: 'owner', action,
           policyVersion: 1, iat: issuedAt, exp: issuedAt + 60, jti: requestId, bodyHash: await sha256(body) } } };
@@ -256,7 +256,7 @@ test('RPC validation rejects path confusion, body tampering, ticket mismatch, SS
     (e: ConnectorRelayEnvelope) => { e.request.id = 'wrong'; },
     (e: ConnectorRelayEnvelope) => { e.request.body = 'tampered'; },
     (e: ConnectorRelayEnvelope) => { e.request.ticket.exp += 60; },
-    (e: ConnectorRelayEnvelope) => { e.request.ticket.action = 'events'; e.request.path = '/v1/sessions/session/events'; },
+    (e: ConnectorRelayEnvelope) => { e.request.ticket.action = 'events' as RunnerAction; e.request.path = '/v1/sessions/session/events'; },
   ]) {
     const value = await f.envelope(); mutate(value);
     assert.equal((await f.rpc(value)).status, 400);

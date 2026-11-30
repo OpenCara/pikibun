@@ -1,6 +1,6 @@
 # Pikibun as a mesh, without a server
 
-Status: being built: steps 1 to 3 of seven, on hosts ([What is built](#what-is-built)). The direction is the project owner's, from a
+Status: being built: steps 1 to 4 of seven, on hosts ([What is built](#what-is-built)). The direction is the project owner's, from a
 design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
 They also decided how Pikibun gets there: in full and once, with nothing kept compatible with the server it has today
 ([The cut-over](#the-cut-over)). The transport was chosen after measuring three libraries between real hosts
@@ -235,6 +235,10 @@ iroh used its public relays, so the two libraries' setup times can't be compared
   log sync is ours to write.
 - **Bulk transfer through the Node.js bindings is slow**: about 8 to 10 MB/s on one machine, where js-libp2p moved
   300 MB/s over TCP. Enough for transcripts and logs; moving a session may need a native module of our own.
+- **A stream's stop waits behind the read in flight.** Stopping a stream one is reading from takes effect only
+  when that read ends, which is when something arrives. So a host learns that an asker stopped watching at the
+  next frame it sends, and sends one every 15 seconds for that
+  ([watches](mesh-sessions.md#requests-with-a-body-large-answers-and-streams)).
 - **The bindings trail the Rust crate** (1.2 against 1.5) and have no build for Intel Macs: they are built for Linux
   on x64, arm64 and 32-bit ARM, Windows on x64 and arm64, Macs with Apple silicon, and Android. An Intel Mac can't
   be a host until iroh publishes a build or we build a module of our own.
@@ -288,7 +292,7 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Step 1, on hosts, is below. Steps 2 and 3 are on the cut-over's branch and have notes of their own:
+Step 1, on hosts, is below. Steps 2 to 4 are on the cut-over's branch and have notes of their own:
 
 - **Step 2**: signed operations, the rules that turn a person's log into their devices, and the rules that turn a
   workspace's log into its members, their roles, its owners' order, its name and its settings
@@ -297,8 +301,14 @@ Step 1, on hosts, is below. Steps 2 and 3 are on the cut-over's branch and have 
   enrols a device and admits a member by a code, follows a workspace that was handed over, founds one from a Pikibun
   server's export, and is driven by `pikibun mesh` ([How a host keeps and syncs the logs](mesh-hosts.md)). What it
   replaces on the server (sign-in, pairing codes, invitations) stays until step 5, since the apps use it.
+- **Step 4**: a host answers its peers' requests for sessions over iroh and decides each from its own logs: which
+  device asks, whose it is, that person's role in the session's workspace, and the tool groups the workspace's log
+  sets. It keeps sessions of its own for the mesh, which ask no Pikibun server anything, streams a session's view to
+  whoever may read it, and lists what it allowed that its logs refuse once they are merged
+  ([How a host answers its peers' session requests](mesh-sessions.md)). What it replaces on the server (the relay,
+  its tickets, the authorization callback) stays until step 5, since the apps reach hosts through it.
 
-Nothing decides a session's request from a log yet, and the Pikibun server still does all it did.
+The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 
 - **The device key.** A host makes an Ed25519 key of its own the first time it starts: `device.json` in its state
   directory (`apps/runner/src/mesh/device-key.ts`), `0600` and linked into place, as the identity key is. It is the
@@ -314,7 +324,9 @@ Nothing decides a session's request from a log yet, and the Pikibun server still
   and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its
   direct addresses (`MeshAddress` in `packages/shared/src/mesh.ts`).
 - **Requests.** One protocol, `pikibun/mesh/1`. A request is one JSON message on a stream of its own and its answer
-  is one JSON message back, each at most 64 KiB. An endpoint takes 64 connections, 16 open streams on each, and waits
+  is one JSON message back, each at most 64 KiB. Step 4 added a body to a session's request, answers of up to
+  24 MiB moved in pieces, and an answer that is a stream
+  ([how, and their bounds](mesh-sessions.md#requests-with-a-body-large-answers-and-streams)). An endpoint takes 64 connections, 16 open streams on each, and waits
   30 seconds for a request to arrive whole. Step 1 had `ping` alone, and step 3 added the logs' requests, whose
   answers may be 1 MiB; one an endpoint doesn't know is answered with an error, not dropped. The bindings take and return bytes as arrays of numbers, which is the cost
   [What iroh costs](#what-iroh-costs) gives for bulk transfer.
@@ -336,9 +348,10 @@ Nothing decides a session's request from a log yet, and the Pikibun server still
   test's clean-up never returns: it then says which endpoint or connector was being closed and what Node.js knows to
   be active, so a second time would say more than the first did.
 
-Nothing uses the endpoint for a session yet. An endpoint answers a ping from anyone who knows its address, and gives
-a workspace's log only to its members' devices ([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
-`tests/mesh.test.ts` runs all of it between endpoints on one computer with no relay, on Linux and, in CI's
+An endpoint answers a ping from anyone who knows its address, gives a workspace's log only to its members' devices,
+and answers for a session only what the workspace's log lets the asking person do
+([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
+`tests/mesh.test.ts` runs the endpoint's part between endpoints on one computer with no relay, on Linux and, in CI's
 `platforms` job, on macOS and Windows with iroh's builds for those. It was not run between two computers: the
 measurements above are what is known about that.
 

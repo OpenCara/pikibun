@@ -662,20 +662,21 @@ New private sessions live on their computer's own Pikibun, and other servers for
 
 Every host started by `pikibun connect` or by the app opens an iroh endpoint ([design](mesh.md#what-is-built)), which anyone who has its address can connect to. What keeps that safe:
 
-- **It gives a stranger a ping's answer and people's logs by ID.** No request reaches a session, a file or the connector's state. iroh proves which device key asks, and a workspace's log goes only to its members' devices, and to a removed member's up to their removal ([who is given a log](mesh-hosts.md#who-is-given-a-log)). Requests that reach sessions come with the step that decides them from the logs, never before it.
+- **It gives a stranger a ping's answer and people's logs by ID**, and nothing else. iroh proves which device key asks. A workspace's log goes only to its members' devices, and to a removed member's up to their removal ([who is given a log](mesh-hosts.md#who-is-given-a-log)), and a request for a session is answered only for a device its person's log lists, as far as that person's role in the session's workspace allows ([Sessions over the mesh](#sessions-over-the-mesh)). No request reaches the connector's state, or a session a Pikibun server made.
 - **A host keeps only operations that count**, so a stranger can't fill its disk or a log ([what a host keeps](mesh-hosts.md#what-a-host-keeps)), and a code to enrol a device or join a workspace works once, for 15 minutes, against the key of the host that showed it.
 - **A host is found only by an address it gave out.** An endpoint doesn't publish itself to iroh's lookup service, so its key alone doesn't lead to it: a peer needs its relay or one of its own addresses too, which the host writes to `mesh.json` in its state directory (`0600`), shows to its own user (`pikibun mesh status`) and signs into its person's log, which the members of its workspaces read.
 - **The device key is the host's alone.** `device.json` is `0600` in the connector's `0700` state directory, linked into place so that two starts make one key, and refused if it is readable by anyone else or doesn't match its public half. It never leaves the computer: an exported identity doesn't carry it. The recovery code a host makes with its person is saved beside it, as private, until its owner forgets it there, and the host says at each start that it still keeps it.
 - **One key, one endpoint.** `pikibun mesh` acts through the running host (files in the host's own `0700` directory) and never opens a second endpoint with its key.
-- **Bounded.** A message is at most 64 KiB and read to its end before anything is parsed; an endpoint holds 64 connections with 16 open streams each and gives a peer 30 seconds to send a request whole, so a peer that opens streams and sends nothing holds a bounded number of them. iroh's bindings take a connection's stream limit only once the connection is accepted, not when the endpoint is made, so iroh's own default holds for the moment before; the limit is set in the turn the connection arrives, before its first stream is taken. A relay never sees a message: iroh encrypts between the two endpoints.
+- **Bounded.** A request's first line is at most 64 KiB, and is all a host reads before it decides; a session's request may then carry a body of 1 MiB, which is read only once the request was allowed. An answer for a session may be 24 MiB, sent in pieces and only to someone the log allows, and a connection holds at most 8 watches. An endpoint holds 64 connections with 16 open streams each and gives a peer 30 seconds to send a request whole, so a peer that opens streams and sends nothing holds a bounded number of them. iroh's bindings take a connection's stream limit only once the connection is accepted, not when the endpoint is made, so iroh's own default holds for the moment before; the limit is set in the turn the connection arrives, before its first stream is taken. A relay never sees a message: iroh encrypts between the two endpoints.
 - **A relay learns who talks to whom.** The relays are iroh's public ones until the project runs its own; a host's owner names others, or none, with `--relay` or `PIKIBUN_MESH_RELAYS`. A relay may be addressed by plain `http://`, for one on a machine without a certificate ([decision 9](mesh.md#decisions)): the network between then sees what the relay sees, and still nothing of what the peers say.
 - **Not covered:** whoever has a host's address learns that it is online; whoever names a person's log reads their devices' names and addresses, which is why nothing private goes in it.
 
 ## The logs of the mesh
 
 In the mesh no server says who may do what: each host computes it from signed operations, a log for each person and
-one for each workspace ([the rules, and why each is as it is](mesh-log.md)). They are on the cut-over's branch, and no
-host decides anything from them yet. What they rest on:
+one for each workspace ([the rules, and why each is as it is](mesh-log.md)). They are on the cut-over's branch, where
+hosts decide the mesh's session requests from them ([Sessions over the mesh](#sessions-over-the-mesh)). What they rest
+on:
 
 - **An operation's past is fixed by its hash.** Each operation names the ones its author had seen by the SHA-256 of
   their content, so "before" and "after" are read from the operations themselves and never from a time someone
@@ -697,6 +698,41 @@ host decides anything from them yet. What they rest on:
   recovery key; someone who stepped down can act at their old role by signing as if before, until someone above
   confirms it; a removed key that is enrolled again is trusted in all it ever signed; and a host learns of a removal
   only when the operation reaches it.
+
+## Sessions over the mesh
+
+A host answers its peers' requests for the sessions it keeps for the mesh, with no Pikibun server between
+([design](mesh-sessions.md)). What keeps that safe:
+
+- **The device, then the person, then the role.** iroh proves the asking key. A request names the person it acts
+  for, and the host answers only if its copy of that person's log lists the key now; a browser's key ends at the time
+  its enrolment says, by the host's clock. The person's role comes from the workspace's log that the session's own
+  record names, never from the request. Naming the person matters: anyone can enrol any key in a log of their own, so
+  a host that searched its members' logs for a key could be told a device is someone else's.
+- **The Pikibun server's rules, on the host.** What each role, a session's owner and a session role may do is the
+  table the server used (`packages/shared/src/policy.ts`), applied to the log's state by one shared function
+  (`packages/shared/src/mesh-sessions.ts`). Every tool call of a run is decided again, for the message's sender, from
+  the logs as they are then, with the owner's and the sender's tool groups read from the same log
+  ([Whose tools a message runs](#whose-tools-a-message-runs)).
+- **Someone with no role learns nothing.** A session that doesn't exist and one the asker has no role for are
+  answered alike.
+- **Nothing is read before the decision.** A request's body follows its first line and is read only after the
+  request was allowed.
+- **What leaves the host is shaped on the host.** Secrets are redacted in views, files, changes and artifacts before
+  they are sent, for the owner too, and a tunnel's link goes only to people who may write. The Pikibun server did
+  this for every app; without one, a reader's device would otherwise hold what a reader may not see.
+- **Two sets of sessions that don't meet.** The mesh's sessions are in a directory of their own, served by a runner
+  that has no control plane: a call that would ask a Pikibun server fails, with nothing to fall back to. The Pikibun
+  server's sessions aren't reached over the mesh, and the mesh's aren't reached by a ticket.
+- **A host shares itself.** It takes sessions from other members only in the workspaces its own person shared it
+  with, a list kept on the host. On a host without the sandbox, commands run only for the host's person.
+- **What it allowed is kept.** A removal reaches a host when it next syncs
+  ([decision 4](mesh.md#decisions)). The host keeps what it allowed for seven days and, when its logs change, lists
+  what they now refuse ([the list, and whose clock it reads](mesh-sessions.md#what-a-host-allowed-that-the-merged-log-refuses)).
+- **Not covered:** a removed member or device keeps what a host offers until that host hears; a message a removed
+  device already sent runs on while its person may write; a browser's key is limited only in time; nothing limits how
+  often a member asks; the host's own person reads every session on it; and a modified host skips all of this for
+  what it runs.
 
 ## Single instance
 

@@ -46,7 +46,8 @@ import type { LocalPage, LocalView } from "../../../packages/shared/src/app-host
 import { PRIVATE_REPORT_LIMIT, PRIVATE_SESSIONS_VERSION } from "../../../packages/shared/src/private-sessions.js";
 import { ReportDigest } from "./connector/report-digest.js";
 import type { PrivateHome } from "./private-home.js";
-import { HostMesh, type HostMeshOptions } from "./mesh/host.js";
+import { HostMesh, meshDirectory, type HostMeshOptions } from "./mesh/host.js";
+import { RunnerRuntime, type SessionAuthority } from "./mesh/runtime.js";
 import type { MeshAddress } from "../../../packages/shared/src/mesh.js";
 
 const STATE_FILE = "connector.json";
@@ -396,8 +397,17 @@ export class LocalConnector {
   }
 
   private async startMesh(options: HostMeshOptions): Promise<HostMesh> {
+    const { allowFaux, allowTestShell, resources, unsandboxed, sessionsLeaveSandbox, privateEnvironment, sandboxBackend, localModels } = this.options;
+    const sessions = options.sessions ?? ((authority: SessionAuthority, device: string) => new RunnerRuntime({
+      directory: join(meshDirectory(this.directory), "runner"), device, models: localModels,
+      runner: {
+        allowFaux: allowFaux === true, ...(allowTestShell ? { allowTestShell } : {}), ...(resources ? { resources } : {}), ...(unsandboxed ? { unsandboxed } : {}),
+        ...(sessionsLeaveSandbox ? { sessionsLeaveSandbox } : {}), ...(privateEnvironment ? { privateEnvironment } : {}), ...(sandboxBackend ? { sandboxBackend } : {}),
+        browser: () => this.browser?.current(), browserStatus: () => this.browser?.status(),
+      },
+    }, authority));
     try {
-      return await HostMesh.start(this.directory, options, { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });
+      return await HostMesh.start(this.directory, { ...options, sessions }, { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });
     } catch (error) {
       if (error instanceof ConnectorSetupError) throw error;
       const reason = (error instanceof Error ? error.message : String(error)).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 300);
