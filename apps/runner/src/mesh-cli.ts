@@ -6,18 +6,20 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Json } from "../../../packages/shared/src/log-rules.js";
 import { decodeMeshAddress, decodeMeshCode, encodeMeshAddress, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../../packages/shared/src/mesh.js";
+import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared/src/mesh-endpoint.js";
+import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
+import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
 import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
 import { writePrivate } from "./identity.js";
 import { processAlive } from "./lock-file.js";
 import type { Refused } from "./mesh/allowed.js";
 import { askHost, runMeshCommand, type MeshCommand } from "./mesh/control.js";
-import { deviceKey, savedDeviceKey, signingKey } from "./mesh/device-key.js";
-import { MeshEndpoint, MeshError, type MeshPath } from "./mesh/endpoint.js";
+import { deviceKey, savedDeviceKey } from "./mesh/device-key.js";
 import { HostMesh, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
-import { loadIroh } from "./mesh/iroh.js";
-import { MeshLogs, type Announced } from "./mesh/logs.js";
+import { irohTransport, meshReporter } from "./mesh/iroh.js";
+import { HostLogs } from "./mesh/logs.js";
 import { ConnectorSetupError } from "./protocol.js";
 
 const HELP = `Usage: pikibun mesh <command> [options]
@@ -135,10 +137,10 @@ async function runningHost(directory: string) {
   return running && key && running.address.device === key.publicKey && processAlive(running.pid) ? running : undefined;
 }
 
-async function reader(directory: string): Promise<{ logs: MeshLogs; person: string } | undefined> {
+async function reader(directory: string): Promise<{ logs: HostLogs; person: string } | undefined> {
   const key = await savedDeviceKey(directory);
   if (!key) return undefined;
-  const logs = new MeshLogs(meshDirectory(directory), meshLogStore(directory), { device: key.publicKey, key: await signingKey(key.secret) }, undefined);
+  const logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), undefined);
   const person = await logs.savedPerson();
   return person ? { logs, person } : undefined;
 }
@@ -181,7 +183,7 @@ function whole(value: string | undefined, fallback: number, name: string, maximu
 
 async function ping(target: MeshAddress, count: number, timeoutMs: number, write: Write): Promise<void> {
   if (!target.relay && !target.direct?.length) throw new ConnectorSetupError("That address names a device but neither a relay nor an address of its own, so there is nowhere to reach it.");
-  const mesh = await MeshEndpoint.open({ iroh: loadIroh(), secret: randomBytes(32), relays: target.relay ? [target.relay] : "none" });
+  const mesh = await MeshEndpoint.open({ transport: irohTransport(), secret: randomBytes(32), relays: target.relay ? [target.relay] : "none", report: meshReporter() });
   try {
     write(`Reaching device ${target.device}${target.relay ? ` through ${target.relay}` : ""}\n`);
     let reached = 0;
@@ -217,7 +219,7 @@ async function act<T>(context: Context, command: MeshCommand, network: "none" | 
     if (await runningHost(context.directory)) return await askHost(meshDirectory(context.directory), command) as T;
     if (network === "none") {
       const key = await deviceKey(context.directory);
-      const logs = new MeshLogs(meshDirectory(context.directory), meshLogStore(context.directory), { device: key.publicKey, key: await signingKey(key.secret) }, undefined);
+      const logs = new HostLogs(meshDirectory(context.directory), meshLogStore(context.directory), keySigner(key.publicKey, await signingKey(key.secret)), undefined);
       await logs.person();
       return await runMeshCommand(logs, command) as T;
     }
@@ -252,13 +254,13 @@ function match<T>(items: readonly T[], text: string, keys: (item: T) => readonly
   throw new ConnectorSetupError(found.length ? `More than one ${what} matches "${text}": give more of its ID.` : `No ${what} matches "${text}".`);
 }
 
-async function mine(context: Context): Promise<{ logs: MeshLogs; person: string }> {
+async function mine(context: Context): Promise<{ logs: HostLogs; person: string }> {
   const found = await reader(context.directory);
   if (!found) throw new ConnectorSetupError(NOT_STARTED);
   return found;
 }
 
-async function workspaceOf(context: Context, text: string): Promise<{ logs: MeshLogs; person: string; workspace: string }> {
+async function workspaceOf(context: Context, text: string): Promise<{ logs: HostLogs; person: string; workspace: string }> {
   const found = await mine(context);
   const all = await found.logs.workspaces();
   const workspace = match(all.some(item => item.id === text) ? all : all.filter(item => !item.continued), text, item => [item.id, item.name], "workspace").id;

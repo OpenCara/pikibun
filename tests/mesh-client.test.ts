@@ -1,0 +1,448 @@
+import assert from "node:assert/strict";
+import test, { after, type TestContext } from "node:test";
+import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
+import { FileKeep, FileLogStorage } from "../apps/runner/src/mesh/storage.js";
+import { runnerModels } from "../apps/runner/src/provider.js";
+import { MeshClient, type FollowedView, type MeshClientOptions } from "../packages/client/src/mesh-client.js";
+import { decodeMeshCode, encodeMeshAddress, type MeshModel } from "../packages/shared/src/mesh.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { keySigner, publicKeyOfSecret, recoverySigner, secretSigner, signingKey, webKeys, type MeshKeys } from "../packages/shared/src/mesh-keys.js";
+import { LogStore } from "../packages/shared/src/mesh-log-store.js";
+import { MemoryKeep, MemoryLogStorage, memoryStorage, type MeshKeep, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
+import { toolGroupKey } from "../packages/shared/src/mesh-sessions.js";
+import type { SessionView } from "../packages/shared/src/types.js";
+import { USER_RULES } from "../packages/shared/src/user-log.js";
+import { WORKSPACE_RULES } from "../packages/shared/src/workspace-log.js";
+import { bash, git } from "./helpers/workspaces.js";
+
+const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
+const bounded = { timeout: 120_000 };
+const sessions = { timeout: 180_000, skip: process.platform !== "win32" && git && bash ? false : "a session on a host without the sandbox needs a POSIX host with git and bash" };
+const faux = { provider: "faux", modelId: "faux-1" };
+const fauxModel: MeshModel = { ...faux, name: "Deterministic test provider" };
+
+setTimeout(() => { process.stderr.write("tests/mesh-client.test.ts: still running after 420s\n"); process.exit(1); }, 420_000).unref();
+after(() => { setTimeout(() => { process.stderr.write("tests/mesh-client.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
+
+async function temporary(t: TestContext): Promise<string> {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-client-")));
+  await chmod(directory, 0o700);
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  return directory;
+}
+
+type Host = HostMesh & { directory: string };
+
+async function host(t: TestContext, name: string, options: { serves?: boolean } = {}): Promise<Host> {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-client-host-")));
+  await chmod(directory, 0o700);
+  const remove = () => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const mesh = await HostMesh.start(directory, {
+    ...loopback, syncMs: 3_600_000, name,
+    ...(options.serves ? {
+      sessions: (authority, device) => new RunnerRuntime({
+        directory: join(directory, "mesh", "runner"), device,
+        models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+        runner: { allowFaux: true, unsandboxed: true },
+      }, authority),
+    } : {}),
+  }).catch(async (error: unknown) => {
+    await remove();
+    throw error;
+  });
+  let closing: Promise<void> | undefined;
+  const close = mesh.close.bind(mesh);
+  mesh.close = () => {
+    closing ??= close();
+    return closing;
+  };
+  t.after(async () => {
+    await mesh.close();
+    await remove();
+  });
+  return Object.assign(mesh, { directory });
+}
+
+async function app(t: TestContext, name: string, storage: MeshStorage = memoryStorage(), extra: Partial<MeshClientOptions> = {}): Promise<MeshClient> {
+  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false, ...extra });
+  t.after(() => client.close());
+  return client;
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 400): Promise<T> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
+
+function texts(view: SessionView): string {
+  return view.entries.map(entry => entry.text).join("\n");
+}
+
+test("an app makes its key, is nobody's until a code from a host enrols it, and then keeps its person's log and their workspaces", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  await laptop.logs.set("name", "Fay");
+  const ws = await laptop.logs.foundWorkspace("Team");
+  const storage = memoryStorage();
+  const phone = await app(t, "Fay's phone", storage);
+
+  const kept = JSON.parse((await storage.keep.read("device.json"))!) as Record<string, string>;
+  assert.deepEqual(Object.keys(kept).sort(), ["createdAt", "publicKey", "secret", "version"]);
+  assert.equal(kept.publicKey, phone.device, "the key it made is the key of its endpoint");
+  assert.equal(phone.address().device, phone.device);
+  assert.equal(await phone.identity(), undefined, "it is nobody's device until it is enrolled");
+  await assert.rejects(phone.workspaces(), refused(409, /nobody's yet/));
+  await assert.rejects(phone.foundWorkspace("Mine"), refused(409, /nobody's yet/));
+  assert.deepEqual(await phone.sync(), { peers: 0, reached: 0, added: 0 });
+  assert.deepEqual((await storage.logs.logs()), [], "and it founds no person by itself");
+  await assert.rejects(phone.enrol("mesh-enrol1.nothing"), refused(400, /enrols a device/));
+  await assert.rejects(phone.enrol(await laptop.logs.inviteCode(ws, "member")), refused(400, /enrols a device/), "an invitation isn't an enrolment");
+
+  let changes = 0;
+  phone.onChange(() => { changes++; });
+  const code = await laptop.logs.enrolCode();
+  assert.equal(await phone.enrol(code), laptop.person);
+  assert.ok(changes > 0, "its screens are told that what it keeps changed");
+  assert.deepEqual((await laptop.logs.me()).state.devices.map(device => [device.key, device.kind, device.name]), [[laptop.device, "host", "Laptop"], [phone.device, "app", "Fay's phone"]]);
+  const identity = await phone.identity();
+  assert.deepEqual([identity?.person, identity?.name, identity?.device, identity?.enrolled, identity?.recovery, identity?.recoverySaved], [laptop.person, "Fay", phone.device, true, true, false],
+    "the recovery code stays with the device that made the person");
+  assert.deepEqual(identity?.devices.map(device => [device.key, device.kind, device.you]), [[laptop.device, "host", false], [phone.device, "app", true]]);
+  assert.deepEqual((await phone.workspaces()).map(item => [item.id, item.name, item.role]), [[ws, "Team", "owner"]], "it was given its person's workspaces as it was enrolled");
+  assert.deepEqual((await phone.members(ws)).map(member => [member.person, member.role, member.name, member.you, member.devices]), [[laptop.person, "owner", "Fay", true, 2]]);
+  const listed = await until(async () => (await laptop.logs.me()).state.devices[1]?.address, address => address !== undefined, "the app's address in its person's log");
+  assert.deepEqual(listed, { device: phone.device, direct: phone.address().direct });
+
+  const other = await app(t, "Someone's phone");
+  await assert.rejects(other.enrol(code), refused(403, /used already/), "a code works once");
+  assert.equal(await other.identity(), undefined);
+
+  const before = changes;
+  await laptop.logs.rename(ws, "Renamed");
+  await until(() => phone.workspaces(), found => found[0]?.name === "Renamed", "a host's change reaching the app as it is made");
+  assert.ok(changes > before);
+  await phone.rename(ws, "From the phone");
+  await until(() => laptop.logs.workspaces(), found => found[0]?.name === "From the phone", "what the app signs reaching the host: a person's devices act as one member");
+  await phone.setName("Fay B.");
+  await until(async () => (await laptop.logs.me()).state.settings.name, name => name === "Fay B.", "the name the app gave its person");
+
+  await phone.close();
+  const again = await app(t, "Fay's phone", storage);
+  assert.equal(again.device, phone.device, "the key outlives the app");
+  assert.equal((await again.identity())?.person, laptop.person);
+  assert.deepEqual((await again.workspaces()).map(item => [item.id, item.name]), [[ws, "From the phone"]], "and so does what it keeps");
+  await laptop.logs.rename(ws, "While it was away");
+  assert.ok((await again.sync()).reached >= 1);
+  assert.equal((await again.workspaces())[0]?.name, "While it was away");
+  await until(async () => (await laptop.logs.me()).state.devices[1]?.address?.direct, direct => direct?.join() === again.address().direct?.join(), "the host learning where the app is reached now");
+
+  const told = await laptop.logs.removeDevice(again.device);
+  assert.deepEqual(told, { peers: 1, reached: 1 });
+  const removed = await until(() => again.identity(), found => found?.enrolled === false, "the app hearing that its person removed it");
+  assert.deepEqual(removed?.devices.map(device => device.key), [laptop.device]);
+  await assert.rejects(again.rename(ws, "Taken"), refused(403));
+});
+
+test("an app founds a person and a workspace, admits a host's person by a code it answers itself, changes their role, and comes back by its recovery code", bounded, async t => {
+  const directory = await temporary(t);
+  const storage: MeshStorage = { logs: new FileLogStorage(join(directory, "logs")), keep: new FileKeep(directory) };
+  const [tablet, bo, cy] = await Promise.all([app(t, "Tablet", storage), host(t, "Bo's host"), host(t, "Cy's host")]);
+  await bo.logs.set("name", "Bo");
+
+  const made = await tablet.found();
+  assert.match(made.recoveryCode, /^([0-9A-HJKMNP-TV-Z]{4}-){7}[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.equal(await tablet.recoveryCode(), made.recoveryCode);
+  const state = (await tablet.logs.me()).state;
+  assert.deepEqual(state.devices.map(device => [device.key, device.kind, device.name]), [[tablet.device, "app", "Tablet"]], "its first device is an app");
+  assert.equal((await recoverySigner(made.recoveryCode)).device, state.recovery);
+  assert.equal((await tablet.identity())?.recoverySaved, true);
+  await assert.rejects(tablet.found(), refused(409, /already/));
+  if (process.platform !== "win32") assert.equal((await stat(join(directory, "device.json"))).mode & 0o777, 0o600);
+  await tablet.setName("Ana");
+
+  const ws = await tablet.foundWorkspace("Studio");
+  assert.equal((await stat(join(directory, "logs", ws, `${ws}.json`))).isFile(), true, "an operation a file, where the storage is a directory");
+  await assert.rejects(tablet.invite(ws, "owner"), refused(400));
+  const code = await tablet.invite(ws, "collaborator");
+  assert.equal(await tablet.codeOpen(code), true);
+  const invitation = decodeMeshCode(code);
+  assert.ok(invitation?.kind === "join" && invitation.address.device === tablet.device);
+  assert.deepEqual(await bo.logs.join(invitation), { workspace: ws, role: "collaborator" }, "a host joins by a code an app showed, and the app answers for it");
+  assert.equal(await tablet.codeOpen(code), false);
+  await assert.rejects(cy.logs.join(invitation), refused(403), "an invitation works once");
+  assert.deepEqual((await tablet.members(ws)).map(member => [member.person, member.role, member.name, member.you]), [[made.person, "owner", "Ana", true], [bo.person, "collaborator", "Bo", false]]);
+  assert.deepEqual((await bo.logs.members(ws)).map(member => [member.role, member.name]), [["owner", "Ana"], ["collaborator", "Bo"]]);
+
+  assert.deepEqual(await tablet.setRole(ws, bo.person, "admin"), { peers: 1, reached: 1 });
+  await until(() => bo.logs.members(ws), members => members[1]?.role === "admin", "the promotion reaching the host");
+  await bo.logs.rename(ws, "Bo's name for it");
+  await until(() => tablet.workspaces(), found => found[0]?.name === "Bo's name for it", "an admin's change reaching the app");
+  await tablet.setSetting(ws, toolGroupKey("readers"), { name: "Readers", tools: ["read"] });
+  assert.deepEqual(await tablet.setting(ws, toolGroupKey("readers")), { name: "Readers", tools: ["read"] });
+  await until(async () => (await bo.logs.store.workspace(ws))?.settings[toolGroupKey("readers")], value => value !== undefined, "the setting reaching the host");
+  await assert.rejects(tablet.setSetting(ws, "Not.A.Key", 1), refused(400));
+
+  const hosts = await until(() => tablet.hosts(ws), found => found[0]?.address !== undefined, "the member's host signing where it is reached");
+  assert.deepEqual(hosts, [{ device: bo.device, name: "Bo's host", person: bo.person, owner: "Bo", address: { device: bo.device, direct: bo.address().direct }, yours: false }],
+    "a workspace's hosts are its members' devices that are hosts");
+  assert.deepEqual((await tablet.sessions(ws)).map(found => [found.host.device, found.state, found.error?.status]), [[bo.device, "refused", 404]], "a host that serves no sessions says so");
+  await assert.rejects(bo.sessions.listAt(tablet.address(), ws), refused(404, /keeps no sessions/), "and an app keeps none to ask for");
+  await assert.rejects(cy.endpoint.ask(tablet.address(), { type: "log-ids", log: ws }, "log-ids"), refused(404, /device doesn't keep that log for you/), "an app gives a workspace's log to its members' devices only");
+  await assert.rejects(cy.endpoint.ask(tablet.address(), { type: "kept" }, "kept"), refused(403));
+  assert.deepEqual((await cy.endpoint.request(tablet.address(), { type: "vote" } as never)).response, { type: "error", status: 404, error: "This device doesn't answer that request" });
+  assert.deepEqual(Object.keys((await bo.endpoint.ask(tablet.address(), { type: "logs", logs: [ws, made.person] }, "logs")).summaries).sort(), [ws, made.person].sort());
+
+  const spare = await app(t, "Spare tablet");
+  await assert.rejects(spare.recover("0000-0000-0000-0000-0000-0000-0000-0000", made.person, bo.address()), refused(403, /recovery code/));
+  await assert.rejects(spare.recover(made.recoveryCode, made.person, "mesh1.nothing"), refused(400));
+  assert.equal(await spare.recover(made.recoveryCode, made.person, encodeMeshAddress(bo.address())), made.person, "from the log any host of one of the person's workspaces keeps");
+  assert.deepEqual((await spare.identity())?.devices.map(device => [device.name, device.kind, device.you]), [["Tablet", "app", false], ["Spare tablet", "app", true]]);
+  await until(() => tablet.identity(), found => found?.devices.length === 2, "the first device hearing of the one its recovery code enrolled");
+  assert.equal((await spare.sync()).reached >= 1, true);
+  assert.deepEqual((await spare.workspaces()).map(item => item.id), [ws], "a person's devices keep the same workspaces");
+  assert.equal(await tablet.forgetRecoveryCode(), true);
+  assert.equal(await tablet.recoveryCode(), undefined);
+  assert.equal((await tablet.identity())?.recoverySaved, false);
+
+  await tablet.setRole(ws, bo.person, "none");
+  await until(() => bo.logs.workspaces(), found => found[0]?.role === undefined, "the removed member's host hearing of it");
+  assert.deepEqual(await tablet.hosts(ws), [], "someone removed is no longer among the workspace's hosts");
+});
+
+test("a browser's key is enrolled for seven days, signs for its person and enrols nothing", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const ws = await laptop.logs.foundWorkspace("Team");
+  const tab = await app(t, "Fay's browser", memoryStorage(), { kind: "browser" });
+  await assert.rejects(tab.found(), refused(400, /founds no person/));
+  assert.equal(await tab.enrol(await laptop.logs.enrolCode()), laptop.person);
+  const enrolled = (await laptop.logs.me()).state.devices.find(device => device.key === tab.device);
+  assert.deepEqual([enrolled?.kind, enrolled?.name], ["browser", "Fay's browser"]);
+  const days = (Date.parse(enrolled!.until!) - Date.now()) / 86_400_000;
+  assert.ok(days > 6.9 && days <= 7, `the host that enrols it says when it ends: ${enrolled?.until}`);
+  assert.equal((await tab.identity())?.devices[1]?.until, enrolled?.until);
+  await assert.rejects(tab.enrolCode(), refused(400, /enrols no other device/));
+  await assert.rejects(tab.recover("0000-0000-0000-0000-0000-0000-0000-0000", laptop.person, laptop.address()), refused(400, /recovery code/));
+  await tab.rename(ws, "From a browser");
+  await until(() => laptop.logs.workspaces(), found => found[0]?.name === "From a browser", "what the browser signs reaching the host");
+  await assert.rejects(tab.removeDevice(laptop.device), refused(403), "a browser removes no device");
+});
+
+test("an app's own key is never worked out through WebCrypto, and a recovery key's only by what the platform supplies", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const refusing: MeshKeys = { publicKey: () => Promise.reject(new Error("This engine works out no public key")) };
+  const storage = memoryStorage();
+  const phone = await app(t, "Phone", storage, { keys: refusing });
+  assert.equal(await phone.enrol(await laptop.logs.enrolCode()), laptop.person);
+  await phone.setName("Fay");
+  await until(async () => (await laptop.logs.me()).state.settings.name, name => name === "Fay", "what the app signed with a key nothing derived");
+
+  const fresh = await app(t, "Fresh", memoryStorage(), { keys: refusing });
+  await assert.rejects(fresh.found(), /works out no public key/);
+  assert.equal(await fresh.identity(), undefined, "and nothing is left of a person that couldn't be founded");
+
+  const asked: number[] = [];
+  const counting: MeshKeys = { publicKey: secret => { asked.push(secret.length); return webKeys.publicKey(secret); } };
+  const [tablet, spare] = await Promise.all([app(t, "Tablet", memoryStorage(), { keys: counting }), app(t, "Spare", memoryStorage(), { keys: refusing })]);
+  const made = await tablet.found();
+  assert.deepEqual(asked, [32], "the platform is asked once, for the recovery key");
+  await spare.enrol(await tablet.enrolCode());
+  assert.equal((await tablet.identity())?.devices.length, 2);
+  await tablet.removeDevice(spare.device, made.recoveryCode);
+  assert.deepEqual([asked.length, (await tablet.identity())?.devices.length], [2, 1], "and again to sign with it");
+
+  const given = crypto.getRandomValues(new Uint8Array(32));
+  const keeping = memoryStorage();
+  const fixed = await app(t, "Kept elsewhere", keeping, { secret: given, keys: refusing });
+  assert.equal(fixed.device, await publicKeyOfSecret(given), "a key the platform keeps itself is the endpoint's");
+  assert.equal(await keeping.keep.read("device.json"), undefined);
+
+  await phone.close();
+  const kept = JSON.parse((await storage.keep.read("device.json"))!) as Record<string, string>;
+  await storage.keep.write("device.json", JSON.stringify({ ...kept, publicKey: tablet.device }));
+  await assert.rejects(MeshClient.open({ transport: irohTransport(), storage, name: "Phone", ...loopback, background: false }), /doesn't match its public key/);
+  await storage.keep.write("device.json", "not a key");
+  await assert.rejects(MeshClient.open({ transport: irohTransport(), storage, name: "Phone", ...loopback, background: false }), /can't be read/);
+});
+
+test("an app joins a workspace by a host's code, and leaves it", bounded, async t => {
+  const [owner, laptop] = await Promise.all([host(t, "Owner's host"), host(t, "Laptop")]);
+  const phone = await app(t, "Phone");
+  await phone.enrol(await laptop.logs.enrolCode());
+  const ws = await owner.logs.foundWorkspace("Team");
+  await assert.rejects(phone.join(await laptop.logs.enrolCode()), refused(400, /invitation/));
+  assert.deepEqual(await phone.join(await owner.logs.inviteCode(ws, "member")), { workspace: ws, role: "member" });
+  assert.deepEqual((await owner.logs.members(ws)).map(member => [member.person, member.role, member.devices]), [[owner.person, "owner", 1], [laptop.person, "member", 2]]);
+  assert.deepEqual((await phone.workspaces()).map(item => [item.id, item.role, item.members]), [[ws, "member", 2]]);
+  assert.deepEqual((await phone.hosts(ws)).map(found => [found.device, found.yours]).sort(), [[laptop.device, true], [owner.device, false]].sort());
+  await assert.rejects(phone.invite(ws), refused(403), "a member invites nobody");
+  await assert.rejects(phone.setRole(ws, owner.person, "none"), refused(403));
+  await until(async () => (await laptop.logs.me()).state.devices[1]?.address, address => address !== undefined, "the host learning where its person's app is reached");
+  await laptop.sync();
+  assert.deepEqual((await laptop.logs.workspaces()).map(item => [item.id, item.role]), [[ws, "member"]], "the person's host learns from the app which workspace they joined");
+
+  const left = await phone.leave(ws);
+  assert.ok(left.reached >= 1);
+  await until(() => owner.logs.members(ws), members => members.length === 1, "the owner's host hearing that they left");
+  assert.equal((await phone.workspaces())[0]?.role, undefined);
+
+  await owner.close();
+  assert.deepEqual((await phone.sessions(ws, { timeoutMs: 1_500 })).map(found => [found.host.device, found.state, found.sessions]), [[owner.device, "unreachable", []]],
+    "a host that isn't there is given up on, and said to be unreachable");
+});
+
+test("an app lists a workspace's hosts and their sessions, starts one, sends it a message and follows its view", sessions, async t => {
+  const shared = await host(t, "Shared host", { serves: true });
+  const [phone, reader] = await Promise.all([app(t, "Phone"), app(t, "Reader's phone")]);
+  await phone.found();
+  await phone.setName("Ana");
+  await reader.found();
+  const ws = await shared.logs.foundWorkspace("Team");
+  await phone.join(await shared.logs.inviteCode(ws, "collaborator"));
+  await reader.join(await shared.logs.inviteCode(ws, "viewer"));
+
+  const where = async (client: MeshClient) => (await client.sessions(ws)).find(found => found.host.device === shared.device);
+  const before = await where(phone);
+  assert.deepEqual([before?.host.name, before?.state, before?.workspace, before?.sessions, before?.creates, before?.models], ["Shared host", "listed", ws, [], false, []],
+    "a host takes sessions from its own person until it is shared");
+  const to = shared.address();
+  assert.deepEqual(before?.host.address, to);
+  await assert.rejects(phone.start(to, { workspace: ws, title: "Too early", model: faux }), refused(403, /pikibun mesh share/));
+  await shared.sessions.share(ws, true);
+  const offered = await where(phone);
+  assert.deepEqual([offered?.creates, offered?.models], [true, [fauxModel]]);
+
+  const made = await phone.start(to, { workspace: ws, title: "From an app", model: faux });
+  assert.match(made.id, /^s[0-9a-f]{32}$/, "the app chooses the session's ID, from 128 random bits");
+  assert.deepEqual({ ...made, id: "", createdAt: "" }, { id: "", workspace: ws, owner: (await phone.identity())!.person, title: "From an app", createdAt: "", model: faux });
+  assert.deepEqual(await phone.start(to, { workspace: ws, title: "From an app", model: faux, session: made.id }), made, "asking twice with one ID starts one session");
+  assert.deepEqual((await where(phone))?.sessions, [made]);
+  assert.deepEqual((await where(reader))?.sessions, [made], "every member's app sees every session of the workspace");
+  assert.equal((await where(reader))?.creates, false, "and a viewer's is told it starts none");
+  await assert.rejects(reader.start(to, { workspace: ws, title: "A viewer's", model: faux }), refused(403, /viewer/));
+
+  const first = await phone.act(to, made.id, "view", {});
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const sent = await phone.act(to, made.id, "submit", { content: "TEST_WRITE notes.txt\nwritten from an app", requestId: "first" });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const follow = async (client: MeshClient, done: (view: SessionView) => boolean, from?: FollowedView) => {
+    const stop = new AbortController();
+    const giveUp = setTimeout(() => stop.abort(), 60_000);
+    let held: FollowedView | undefined;
+    let shown = 0;
+    try {
+      const end = await client.view(to, made.id, followed => {
+        held = followed;
+        shown++;
+        if (done(followed.view)) stop.abort();
+      }, { signal: stop.signal, ...(from ? { from } : {}) });
+      assert.equal(end.status, 499, `the watch ended by itself: ${end.reason}`);
+    } finally {
+      clearTimeout(giveUp);
+    }
+    assert.ok(held && done(held.view), `the view never showed what was waited for: ${held ? texts(held.view).slice(0, 2000) : "no view"}`);
+    return { ...held, shown };
+  };
+  const written = await follow(phone, view => !view.busy && /Deterministic test provider result/.test(texts(view)));
+  assert.match(texts(written.view), /TEST_WRITE notes\.txt/);
+  assert.equal(await readFile(join(shared.directory, "mesh", "runner", "sessions", made.id, "sandbox", "worktree", "notes.txt"), "utf8"), "written from an app");
+  assert.equal(((await phone.act(to, made.id, "files", { path: "notes.txt" })).body as { files: { text?: string } }).files.text, "written from an app");
+
+  const frames: string[] = [];
+  const stop = new AbortController();
+  const watching = phone.watch(to, { session: made.id, since: written.revision }, frame => { frames.push(frame.type); if (frame.type === "patch") stop.abort(); }, { signal: stop.signal });
+  assert.equal((await phone.act(to, made.id, "submit", { content: "TEST_READ notes.txt", requestId: "second" })).status, 200);
+  assert.equal((await watching).status, 499);
+  assert.ok(!frames.includes("view"), `an app that names the revision it has is sent what changed: ${frames.join(",")}`);
+  const read = await follow(phone, view => !view.busy && /Deterministic test provider result:\s+written from an app/.test(texts(view)), written);
+  assert.ok(read.view.entries.length > written.view.entries.length);
+  const stale = await follow(phone, view => view.entries.length === read.view.entries.length, { view: written.view, revision: "0".repeat(32) });
+  assert.deepEqual(stale.view.entries.map(entry => entry.id), read.view.entries.map(entry => entry.id), "a revision the host no longer has is answered with the whole view");
+  const refit = follow(phone, view => !view.busy && view.entries.length > read.view.entries.length, { view: { ...read.view, entries: [] }, revision: read.revision });
+  await delay(300);
+  assert.equal((await phone.act(to, made.id, "submit", { content: "TEST_READ notes.txt", requestId: "third" })).status, 200);
+  assert.deepEqual((await refit).view.entries.slice(0, read.view.entries.length).map(entry => entry.id), read.view.entries.map(entry => entry.id),
+    "a view that the host's changes don't fit is asked for again, whole");
+
+  assert.equal((await follow(reader, view => view.entries.length > 0)).view.sessionId, made.id, "a viewer's app reads it");
+  await assert.rejects(reader.act(to, made.id, "submit", { content: "TEST_IDENTITY", requestId: "viewer" }), refused(403, /\(viewer\)/));
+  assert.deepEqual((await phone.act(to, made.id, "grants")).body, { owner: made.owner, grants: [] });
+
+  const ended = reader.view(to, made.id, () => {});
+  await delay(300);
+  await shared.logs.setRole(ws, (await reader.identity())!.person, "none");
+  assert.deepEqual(await ended, { type: "end", status: 404, reason: "This host has no such session for you" }, "a removal ends the watch of whom it removed");
+  await assert.rejects(reader.act(to, made.id, "view", {}), refused(404));
+});
+
+test("the app's side, and the shared code it stands on, use nothing of Node.js or of a host", bounded, async () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const bundled = await build({
+    absWorkingDir: root, entryPoints: ["packages/client/src/mesh-client.ts"], bundle: true, platform: "browser", format: "esm", write: false, metafile: true, logLevel: "silent",
+  });
+  const sources = Object.keys(bundled.metafile.inputs).sort();
+  assert.ok(sources.includes("packages/shared/src/mesh-endpoint.ts") && sources.includes("packages/shared/src/mesh-logs.ts") && sources.includes("packages/shared/src/workspace-log.ts"), sources.join(", "));
+  assert.deepEqual(sources.filter(source => !/^packages\/(shared|client)\/src\/[a-z-]+\.ts$/.test(source)), [], "nothing of a host, and no package");
+  const text = bundled.outputFiles[0]!.text;
+  for (const absent of [/\bnode:/, /\bprocess\./, /\bBuffer\b/, /\brequire\(/, /withResolvers/, /AbortSignal\.any/]) assert.doesNotMatch(text, absent);
+});
+
+async function sameKeep(keep: MeshKeep): Promise<void> {
+  assert.equal(await keep.read("person.json"), undefined);
+  assert.equal(await keep.remove("person.json"), false);
+  assert.equal(await keep.create("offers/one.json", "first"), true);
+  assert.equal(await keep.create("offers/one.json", "second"), false, "what is there is never written over by a second maker");
+  assert.equal(await keep.read("offers/one.json"), "first");
+  await keep.write("offers/one.json", "third");
+  assert.equal(await keep.read("offers/one.json"), "third");
+  assert.deepEqual([await keep.remove("offers/one.json"), await keep.remove("offers/one.json")], [true, false], "and is taken away once");
+}
+
+test("what a device keeps is the same in memory and in files, and two log stores over one storage see each other's operations", bounded, async t => {
+  const directory = await temporary(t);
+  await sameKeep(new MemoryKeep());
+  await sameKeep(new FileKeep(directory));
+  assert.throws(() => new FileKeep("relative"), /absolute path/);
+  assert.throws(() => new FileLogStorage("relative"), /absolute path/);
+  assert.equal(await new FileKeep(directory).read("../outside.json"), undefined);
+  await assert.rejects(new FileKeep(directory).write("../outside.json", "x"), /Invalid name/);
+  await assert.rejects(new FileLogStorage(directory).write("../outside", "x", "y"), /Invalid log/);
+
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const signer = await secretSigner(secret);
+  assert.deepEqual(await signer.sign(new Uint8Array([1, 2, 3])), await keySigner(signer.device, await signingKey(secret)).sign(new Uint8Array([1, 2, 3])));
+  for (const storage of [new MemoryLogStorage(), new FileLogStorage(join(directory, "logs"))]) {
+    const [first, second] = [new LogStore(storage), new LogStore(storage)];
+    assert.deepEqual(await first.logs(), []);
+    const person = await first.sign(signer, "user", {}, { type: "found", kind: "user", rules: USER_RULES, nonce: "n".repeat(24), device: { kind: "app", name: "Phone" } });
+    assert.deepEqual((await second.user(person.id))?.devices.map(device => [device.key, device.kind]), [[signer.device, "app"]]);
+    const ws = await second.sign(signer, "workspace", { actor: person.id }, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: "n".repeat(24), name: "Team", founder: person.id });
+    assert.equal((await first.workspace(ws.id))?.name, "Team");
+    await second.sign(signer, "workspace", { log: ws.id, actor: person.id }, { type: "name", name: "Renamed" });
+    assert.equal((await first.workspace(ws.id))?.name, "Renamed", "a store reads again what another wrote");
+    for (let turn = 0; turn < 40; turn++) {
+      const [writer, reader] = turn % 2 ? [first, second] : [second, first];
+      await writer.sign(signer, "workspace", { log: ws.id, actor: person.id }, { type: "name", name: `Name ${turn}` });
+      assert.equal((await reader.workspace(ws.id))?.name, `Name ${turn}`, "however soon after the last one it was written");
+    }
+    assert.deepEqual((await first.logs()).map(log => log.kind).sort(), ["user", "workspace"]);
+    assert.equal((await first.summary(ws.id))?.count, 42);
+    assert.deepEqual(await first.summary(ws.id), await second.summary(ws.id));
+    await first.forget(ws.id);
+    assert.equal(await second.workspace(ws.id), undefined);
+    assert.equal(await storage.stamp(ws.id), undefined);
+    assert.deepEqual((await second.logs()).map(log => log.id), [person.id]);
+  }
+});

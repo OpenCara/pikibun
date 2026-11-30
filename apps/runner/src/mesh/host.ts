@@ -1,17 +1,19 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress } from "../../../../packages/shared/src/mesh.js";
+import { MeshEndpoint, MeshError, type MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
+import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys.js";
+import type { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../identity.js";
 import { ConnectorSetupError } from "../protocol.js";
 import { MeshControl } from "./control.js";
-import { deviceKey, signingKey } from "./device-key.js";
-import { MeshEndpoint, MeshError, type MeshRelays } from "./endpoint.js";
-import { loadIroh, type Iroh } from "./iroh.js";
-import { LogStore } from "./log-store.js";
-import { MeshLogs, recoverySaved } from "./logs.js";
+import { deviceKey } from "./device-key.js";
+import { irohTransport, meshReporter, type Iroh } from "./iroh.js";
+import { HostLogs, recoverySaved } from "./logs.js";
 import type { SessionAuthority, SessionRuntime } from "./runtime.js";
 import { MeshSessions } from "./sessions.js";
+import { fileLogStore } from "./storage.js";
 
 const STATUS_FILE = "mesh.json";
 const STATUS_LIMIT = 8192;
@@ -20,7 +22,7 @@ const FIRST_SYNC_MS = 3_000;
 const SYNC_MS = 5 * 60_000;
 
 export const meshDirectory = (directory: string): string => join(directory, MESH_DIRECTORY);
-export const meshLogStore = (directory: string): LogStore => new LogStore(join(directory, MESH_DIRECTORY, "logs"));
+export const meshLogStore = (directory: string): LogStore => fileLogStore(join(directory, MESH_DIRECTORY, "logs"));
 
 export const MESH_RELAYS_ENV = "PIKIBUN_MESH_RELAYS";
 
@@ -97,7 +99,7 @@ export class HostMesh {
   #syncing?: Promise<unknown>;
   #runtime?: SessionRuntime;
 
-  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
+  private constructor(readonly endpoint: MeshEndpoint, readonly logs: HostLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
     private readonly hooks: HostMeshHooks) {
     this.#failures = new FailureLog(hooks.log);
   }
@@ -106,11 +108,11 @@ export class HostMesh {
     const key = await deviceKey(directory);
     const pending: MeshAddress[] = [];
     let started: HostMesh | undefined;
-    let logs: MeshLogs | undefined;
+    let logs: HostLogs | undefined;
     let sessions: MeshSessions | undefined;
     const endpoint = await MeshEndpoint.open({
-      iroh: options.iroh ?? loadIroh(), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
-      ...(hooks.log ? { log: hooks.log } : {}),
+      transport: irohTransport(options.iroh), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
+      report: meshReporter(hooks.log),
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
       handle: (request, peer, asked) => {
         if (!logs || !sessions || !started) throw new MeshError(503, "This host is still starting");
@@ -120,7 +122,7 @@ export class HostMesh {
     let runtime: SessionRuntime | undefined;
     try {
       const reviewing: { sessions?: MeshSessions } = {};
-      logs = new MeshLogs(meshDirectory(directory), meshLogStore(directory), { device: key.publicKey, key: await signingKey(key.secret) }, endpoint,
+      logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
         { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), pulled: () => { void reviewing.sessions?.review(); } });
       const person = await logs.person();
       sessions = new MeshSessions(meshDirectory(directory), logs, endpoint, { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}) });

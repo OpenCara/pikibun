@@ -7,9 +7,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
 import { deviceKey, savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
-import { MeshEndpoint, MeshError } from "../apps/runner/src/mesh/endpoint.js";
 import { HostMesh, meshAnnouncer, meshRelays, readMeshStatus } from "../apps/runner/src/mesh/host.js";
-import { loadIroh } from "../apps/runner/src/mesh/iroh.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain, reachedLine } from "../apps/runner/src/mesh-cli.js";
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
 import { publicKeyOf } from "../packages/shared/src/identity.js";
@@ -17,6 +16,7 @@ import {
   decodeMeshAddress, encodeMeshAddress, meshLimits, parseMeshAddress, parseMeshRequest, parseMeshResponse, sameMeshAddress, validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshRequest,
 } from "../packages/shared/src/mesh.js";
+import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
 const bounded = { timeout: 60_000 };
@@ -56,7 +56,7 @@ async function keyPair() {
 }
 
 async function endpoint(t: TestContext, secret: Uint8Array = randomBytes(32)): Promise<MeshEndpoint> {
-  const mesh = await MeshEndpoint.open({ iroh: loadIroh(), secret, ...loopback });
+  const mesh = await MeshEndpoint.open({ transport: irohTransport(), secret, ...loopback });
   afterwards(t, "an endpoint", () => mesh.close());
   return mesh;
 }
@@ -193,7 +193,7 @@ test("a peer that isn't there is given up on in time, and one that came back at 
   assert.ok(performance.now() - started < 5000);
 
   const secret = randomBytes(32);
-  const first = await MeshEndpoint.open({ iroh: loadIroh(), secret, ...loopback });
+  const first = await MeshEndpoint.open({ transport: irohTransport(), secret, ...loopback });
   const before = first.address();
   await left.ping(before);
   await first.close();

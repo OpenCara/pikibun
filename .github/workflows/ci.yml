@@ -272,7 +272,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts tests/mesh-logs.test.ts tests/mesh-sessions.test.ts
+      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts tests/mesh-logs.test.ts tests/mesh-sessions.test.ts tests/mesh-transport.test.ts tests/mesh-client.test.ts
 
   # A browser as a peer of the mesh (docs/design/mesh-browser.md): iroh compiled to WebAssembly with the toolchain
   # packages/mesh-wasm pins, then its proof in the runner's Chrome against a host that runs iroh's Node.js binding,

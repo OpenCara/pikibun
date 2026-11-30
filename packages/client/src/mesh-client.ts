@@ -1,0 +1,396 @@
+import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
+import type { Json } from "../../shared/src/log-rules";
+import {
+  decodeMeshAddress, decodeMeshCode, invitedRoles, isMeshSessionRequest,
+  type MeshAddress, type MeshModel, type MeshSessionAction, type MeshSessionSummary,
+} from "../../shared/src/mesh";
+import { askSession, listSessions, newSessionId, startSession, watchSession, type SessionWatch, type WatchedFrame } from "../../shared/src/mesh-asks";
+import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport } from "../../shared/src/mesh-endpoint";
+import { keySigner, newDeviceKey, recoverySigner, signingKey, signsAsItsDevice, type MeshKeys } from "../../shared/src/mesh-keys";
+import { LogStore } from "../../shared/src/mesh-log-store";
+import { MeshLogs, type Announced, type KeptWorkspace, type Member } from "../../shared/src/mesh-logs";
+import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
+import type { MeshTransport } from "../../shared/src/mesh-transport";
+import type { SessionView, WorkspaceRole } from "../../shared/src/types";
+import type { DeviceKind } from "../../shared/src/user-log";
+import { applyViewPatch, isPatchableView, isViewPatch } from "../../shared/src/view-patch";
+import type { MemberRole } from "../../shared/src/workspace-log";
+
+const DEVICE_FILE = "device.json";
+const FIRST_SYNC_MS = 3_000;
+const SYNC_MS = 5 * 60_000;
+const LIST_TIMEOUT = 8_000;
+const KEY_ATTEMPTS = 4;
+const FOLLOW_RESTARTS = 3;
+
+export interface MeshClientOptions {
+  transport: MeshTransport;
+  storage: MeshStorage;
+  name: string;
+  kind?: Exclude<DeviceKind, "host">;
+  secret?: Uint8Array;
+  keys?: MeshKeys;
+  relays?: MeshRelays;
+  bind?: string;
+  syncMs?: number;
+  background?: boolean;
+  report?: MeshReport;
+  now?: () => number;
+}
+
+export interface MeshDevice {
+  key: string;
+  kind: DeviceKind;
+  name: string;
+  until?: string;
+  address?: MeshAddress;
+  you: boolean;
+}
+
+export interface MeshIdentity {
+  person: string;
+  name?: string;
+  device: string;
+  devices: MeshDevice[];
+  enrolled: boolean;
+  leaving: string[];
+  recovery: boolean;
+  recoverySaved: boolean;
+}
+
+export interface WorkspaceHost {
+  device: string;
+  name: string;
+  person: string;
+  owner?: string;
+  address?: MeshAddress;
+  yours: boolean;
+}
+
+export interface HostSessions {
+  host: WorkspaceHost;
+  state: "listed" | "refused" | "unreachable" | "unaddressed";
+  workspace?: string;
+  sessions: MeshSessionSummary[];
+  creates: boolean;
+  models: MeshModel[];
+  error?: { status: number; message: string };
+}
+
+export interface FollowedView {
+  view: SessionView;
+  revision: string;
+}
+
+async function deviceKey(keep: MeshKeep): Promise<{ secret: Uint8Array; publicKey: string }> {
+  for (let attempt = 0; attempt < KEY_ATTEMPTS; attempt++) {
+    const text = await keep.read(DEVICE_FILE);
+    if (text !== undefined) {
+      let saved: { version?: unknown; publicKey?: unknown; secret?: unknown } | null;
+      try { saved = JSON.parse(text) as { version?: unknown; publicKey?: unknown; secret?: unknown } | null; } catch { saved = null; }
+      if (saved?.version !== 1 || typeof saved.publicKey !== "string" || !IDENTITY_KEY.test(saved.publicKey) || typeof saved.secret !== "string" || !IDENTITY_KEY.test(saved.secret)) {
+        throw new Error("This device's key can't be read from what it keeps");
+      }
+      return { secret: fromBase64url(saved.secret), publicKey: saved.publicKey };
+    }
+    const made = await newDeviceKey();
+    await keep.create(DEVICE_FILE, JSON.stringify({ version: 1, publicKey: made.publicKey, secret: base64url(made.secret), createdAt: new Date().toISOString() }));
+  }
+  throw new Error("The device key could not be made");
+}
+
+function unreferenced<T>(timer: T): T {
+  (timer as { unref?: () => void }).unref?.();
+  return timer;
+}
+
+export class MeshClient {
+  readonly #listeners = new Set<() => void>();
+  readonly #timers: ReturnType<typeof setTimeout>[] = [];
+  readonly #report: MeshReport;
+  #recording: Promise<void> = Promise.resolve();
+  #syncing?: Promise<{ peers: number; reached: number; added: number }>;
+  #version = -1;
+  #closed = false;
+
+  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, private readonly options: MeshClientOptions) {
+    this.#report = options.report ?? (() => {});
+  }
+
+  static async open(options: MeshClientOptions): Promise<MeshClient> {
+    const kept = options.secret ? undefined : await deviceKey(options.storage.keep);
+    const secret = options.secret ?? kept!.secret;
+    const pending: MeshAddress[] = [];
+    let started: MeshClient | undefined;
+    let logs: MeshLogs | undefined;
+    const endpoint = await MeshEndpoint.open({
+      transport: options.transport, secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
+      ...(options.report ? { report: options.report } : {}), called: "device",
+      onAddress: address => { if (started) started.#record(address); else pending.push(address); },
+      handle: (request, peer) => {
+        if (!logs || !started) throw new MeshError(503, "This device is still starting");
+        if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
+        return logs.answer(request, peer);
+      },
+    });
+    try {
+      if (kept && kept.publicKey !== endpoint.device) throw new Error("This device's private key doesn't match its public key");
+      const signer = keySigner(endpoint.device, await signingKey(secret));
+      if (!await signsAsItsDevice(signer)) throw new Error("This device's key doesn't sign for the key its endpoint is addressed by");
+      logs = new MeshLogs(options.storage.keep, new LogStore(options.storage.logs), signer, endpoint, {
+        kind: options.kind ?? "app", name: options.name, ...(options.keys ? { keys: options.keys } : {}),
+        ...(options.report ? { report: options.report } : {}), ...(options.now ? { now: options.now } : {}),
+        pulled: () => { if (started) started.#changed(); },
+      });
+      const opened = new MeshClient(endpoint, logs, options);
+      started = opened;
+      opened.#version = logs.store.version;
+      opened.#record(pending.at(-1) ?? endpoint.address());
+      await opened.#recording;
+      if (options.background !== false) opened.#background(options.syncMs ?? SYNC_MS);
+      return opened;
+    } catch (error) {
+      await endpoint.close();
+      throw error;
+    }
+  }
+
+  get device(): string { return this.endpoint.device; }
+
+  address(): MeshAddress { return this.endpoint.address(); }
+
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  }
+
+  #changed(): void {
+    const version = this.logs.store.version;
+    if (version === this.#version) return;
+    this.#version = version;
+    for (const listener of [...this.#listeners]) {
+      try { listener(); } catch (error) { this.#report("Telling a listener that the logs changed failed", error); }
+    }
+  }
+
+  async #done<T>(work: Promise<T>): Promise<T> {
+    try { return await work; } finally { this.#changed(); }
+  }
+
+  #background(every: number): void {
+    const sync = () => { void this.sync().catch(() => {}); };
+    this.#timers.push(unreferenced(setTimeout(sync, Math.min(FIRST_SYNC_MS, every))), unreferenced(setInterval(sync, every)));
+  }
+
+  #record(address: MeshAddress): void {
+    if (this.#closed) return;
+    this.#recording = this.#recording.then(async () => {
+      if (this.#closed || !await this.logs.known()) return;
+      await this.logs.publish(address);
+      this.#changed();
+    }).catch(error => this.#report("Recording this device's address in its person's log failed", error));
+  }
+
+  async identity(): Promise<MeshIdentity | undefined> {
+    const person = await this.logs.known();
+    if (!person) return undefined;
+    const { state } = await this.logs.me();
+    const name = state.settings.name;
+    return {
+      person, ...(typeof name === "string" ? { name } : {}), device: this.device,
+      devices: state.devices.map(device => ({
+        key: device.key, kind: device.kind, name: device.name, ...(device.until ? { until: device.until } : {}), ...(device.address ? { address: device.address } : {}), you: device.key === this.device,
+      })),
+      enrolled: state.devices.some(device => device.key === this.device), leaving: [...state.leaving],
+      recovery: state.recovery !== undefined, recoverySaved: await this.logs.savedRecovery(person) !== undefined,
+    };
+  }
+
+  async enrol(code: string): Promise<string> {
+    const decoded = decodeMeshCode(code);
+    if (decoded?.kind !== "enrol") throw new MeshError(400, "That isn't a code that enrols a device: one of your devices shows one");
+    return this.#done((async () => {
+      const person = await this.logs.enrolWith(decoded);
+      await this.logs.syncWith(decoded.address).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
+      return person;
+    })());
+  }
+
+  async found(): Promise<{ person: string; recoveryCode: string }> {
+    if (await this.logs.known()) throw new MeshError(409, "This device is one of a person's devices already");
+    return this.#done((async () => {
+      const person = await this.logs.found();
+      const recoveryCode = await this.logs.savedRecovery(person);
+      if (!recoveryCode) throw new MeshError(409, "This device became a person's while it was making one");
+      await this.logs.publish(this.endpoint.address()).catch(error => this.#report("Recording this device's address in its person's log failed", error));
+      return { person, recoveryCode };
+    })());
+  }
+
+  async recover(recoveryCode: string, person: string, from: string | MeshAddress): Promise<string> {
+    const address = typeof from === "string" ? decodeMeshAddress(from) : from;
+    if (!address) throw new MeshError(400, "That isn't a mesh address");
+    return this.#done(this.logs.recover(recoveryCode, person, address));
+  }
+
+  recoveryCode(): Promise<string | undefined> { return this.logs.savedRecovery(); }
+
+  forgetRecoveryCode(): Promise<boolean> { return this.logs.forgetRecovery(); }
+
+  enrolCode(): Promise<string> { return this.logs.enrolCode(); }
+
+  setName(name: string): Promise<void> { return this.#done(this.logs.set("name", name)); }
+
+  async removeDevice(device: string, recoveryCode?: string): Promise<Announced> {
+    return this.#done(this.logs.removeDevice(device, recoveryCode === undefined ? undefined : await recoverySigner(recoveryCode, this.options.keys)));
+  }
+
+  sync(): Promise<{ peers: number; reached: number; added: number }> {
+    if (this.#closed) return Promise.resolve({ peers: 0, reached: 0, added: 0 });
+    this.#syncing ??= (async () => {
+      try {
+        if (!await this.logs.known()) return { peers: 0, reached: 0, added: 0 };
+        return await this.logs.sync();
+      } finally {
+        this.#syncing = undefined;
+        this.#changed();
+      }
+    })();
+    return this.#syncing;
+  }
+
+  workspaces(): Promise<KeptWorkspace[]> { return this.logs.workspaces(); }
+
+  members(workspace: string): Promise<Member[]> { return this.logs.members(workspace); }
+
+  async setting(workspace: string, key: string): Promise<Json | undefined> {
+    return (await this.logs.store.workspace(await this.logs.current(workspace)))?.settings[key];
+  }
+
+  foundWorkspace(name: string): Promise<string> { return this.#done(this.logs.foundWorkspace(name)); }
+
+  async invite(workspace: string, role: WorkspaceRole = "member"): Promise<string> {
+    if (!(invitedRoles as readonly string[]).includes(role)) throw new MeshError(400, `A role to invite to is one of ${invitedRoles.join(", ")}`);
+    return this.logs.inviteCode(workspace, role as (typeof invitedRoles)[number]);
+  }
+
+  codeOpen(code: string): Promise<boolean> {
+    const decoded = decodeMeshCode(code);
+    return decoded ? this.logs.offered(decoded.secret) : Promise.resolve(false);
+  }
+
+  async join(code: string): Promise<{ workspace: string; role: WorkspaceRole }> {
+    const decoded = decodeMeshCode(code);
+    if (decoded?.kind !== "join") throw new MeshError(400, "That isn't an invitation to a workspace: an owner or admin of it shows one");
+    return this.#done(this.logs.join(decoded));
+  }
+
+  setRole(workspace: string, member: string, role: MemberRole): Promise<Announced> { return this.#done(this.logs.setRole(workspace, member, role)); }
+
+  async leave(workspace: string): Promise<Announced> {
+    return this.setRole(workspace, (await this.logs.me()).person, "none");
+  }
+
+  rename(workspace: string, name: string): Promise<void> { return this.#done(this.logs.rename(workspace, name)); }
+
+  setSetting(workspace: string, key: string, value: Json): Promise<Announced> { return this.#done(this.logs.setWorkspace(workspace, key, value)); }
+
+  handOver(workspace: string, member: string, former: MemberRole = "admin"): Promise<Announced & { successor: string }> { return this.#done(this.logs.handOver(workspace, member, former)); }
+
+  follow(workspace: string, successor: string): Promise<void> { return this.#done(this.logs.follow(workspace, successor)); }
+
+  async hosts(workspace: string): Promise<WorkspaceHost[]> {
+    const { person } = await this.logs.me();
+    const state = await this.logs.store.workspace(await this.logs.current(workspace));
+    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    const hosts: WorkspaceHost[] = [];
+    for (const member of Object.keys(state.roles).sort()) {
+      const user = await this.logs.store.user(member);
+      const owner = user?.settings.name;
+      for (const device of user?.devices ?? []) {
+        if (device.kind !== "host") continue;
+        hosts.push({
+          device: device.key, name: device.name, person: member, ...(typeof owner === "string" ? { owner } : {}), ...(device.address ? { address: device.address } : {}), yours: member === person,
+        });
+      }
+    }
+    return hosts;
+  }
+
+  async sessions(workspace: string, options: { timeoutMs?: number } = {}): Promise<HostSessions[]> {
+    const { person } = await this.logs.me();
+    const followed = await this.logs.current(workspace);
+    return Promise.all((await this.hosts(followed)).map(async (host): Promise<HostSessions> => {
+      const none = { host, sessions: [], creates: false, models: [] };
+      if (!host.address) return { ...none, state: "unaddressed" };
+      try {
+        const listed = await listSessions(this.endpoint, person, host.address, followed, { timeoutMs: options.timeoutMs ?? LIST_TIMEOUT });
+        return { host, state: "listed", workspace: listed.workspace, sessions: listed.sessions, creates: listed.creates, models: listed.models };
+      } catch (error) {
+        if (!(error instanceof MeshError)) throw error;
+        return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
+      }
+    }));
+  }
+
+  async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string }, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
+    const { person } = await this.logs.me();
+    return startSession(this.endpoint, person, host, { workspace: await this.logs.current(start.workspace), session: start.session ?? newSessionId(), title: start.title, model: start.model }, options);
+  }
+
+  async act(host: MeshAddress, session: string, action: MeshSessionAction, body?: unknown, options: { timeoutMs?: number } = {}): Promise<{ status: number; body: unknown }> {
+    return askSession(this.endpoint, (await this.logs.me()).person, host, session, action, body, options);
+  }
+
+  async watch(host: MeshAddress, watch: SessionWatch, frame: (frame: WatchedFrame) => void | Promise<void>, options: { timeoutMs?: number; idleMs?: number; signal?: AbortSignal } = {}): Promise<MeshEnd> {
+    return watchSession(this.endpoint, (await this.logs.me()).person, host, watch, frame, options);
+  }
+
+  async view(host: MeshAddress, session: string, shown: (followed: FollowedView) => void,
+    options: { from?: FollowedView; brief?: boolean; timeoutMs?: number; idleMs?: number; signal?: AbortSignal } = {}): Promise<MeshEnd> {
+    const { person } = await this.logs.me();
+    let held = options.from;
+    for (let restarts = 0; ; restarts++) {
+      const lost = new AbortController();
+      const stop = () => lost.abort();
+      options.signal?.addEventListener("abort", stop, { once: true });
+      if (options.signal?.aborted) stop();
+      let stale = false;
+      const restart = () => {
+        stale = true;
+        lost.abort();
+      };
+      try {
+        const end = await watchSession(this.endpoint, person, host, { session, ...(held ? { since: held.revision } : {}), ...(options.brief ? { brief: true as const } : {}) }, frame => {
+          if (stale || frame.type === "ping") return;
+          if (frame.type === "view") {
+            if (!isPatchableView(frame.view)) throw new MeshError(502, "The peer's answer wasn't understood");
+            held = { view: frame.view, revision: frame.revision };
+            shown(held);
+            return;
+          }
+          const patch = frame.patch;
+          if (!held || !isViewPatch(patch) || patch.base !== held.revision) return restart();
+          if (patch.base === patch.revision) return;
+          try { held = { view: applyViewPatch(held.view, patch), revision: patch.revision }; } catch { return restart(); }
+          shown(held);
+        }, { signal: lost.signal, ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}), ...(options.idleMs !== undefined ? { idleMs: options.idleMs } : {}) });
+        if (!stale || options.signal?.aborted) return end;
+        if (restarts + 1 >= FOLLOW_RESTARTS) throw new MeshError(502, "The host's changes didn't fit the view this device holds");
+        held = undefined;
+      } finally {
+        options.signal?.removeEventListener("abort", stop);
+      }
+    }
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    for (const timer of this.#timers) clearTimeout(timer);
+    this.logs.close();
+    await this.endpoint.close();
+    await this.#recording;
+    await this.#syncing?.catch(() => {});
+    this.#listeners.clear();
+  }
+}
