@@ -29,7 +29,7 @@ The settings are kept with the state, so later runs need only `--share`; without
 
 ## Exporting its workspaces for the mesh
 
-Pikibun is moving to a [mesh of peers](design/mesh.md#moving-an-existing-workspace), and a workspace moves there through a file. `pikibun serve --mesh-export DIRECTORY` writes one for each workspace this Pikibun keeps, your private workspace included, and stops:
+Pikibun is moving to a [mesh of peers](design/mesh.md#the-cut-over), and a workspace moves there through a file. `pikibun serve --mesh-export DIRECTORY` writes one for each workspace this Pikibun keeps, your private workspace included, and stops:
 
 ```sh
 npx pikibun@latest serve --mesh-export ./mesh-export

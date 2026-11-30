@@ -220,7 +220,7 @@ An operator's dump holds every session of the workspace, other members' included
 
 ## Exporting workspaces for the mesh
 
-Pikibun is moving from this Pikibun server to a [mesh of peers](design/mesh.md#moving-an-existing-workspace), and a workspace moves there through a file. `--mesh-export` writes one file for each workspace into a directory, with its members, their roles and its settings:
+Pikibun is moving from this Pikibun server to a [mesh of peers](design/mesh.md#the-cut-over), and a workspace moves there through a file. `--mesh-export` writes one file for each workspace into a directory, with its members, their roles and its settings:
 
 ```sh
 node dist/server/main.js --mesh-export /data/mesh-export
