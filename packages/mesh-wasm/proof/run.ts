@@ -16,7 +16,7 @@ import { base64url, fromBase64url } from "../../shared/src/identity.js";
 import { encodeMeshAddress, MESH_ALPN, type MeshAddress, type MeshModel } from "../../shared/src/mesh.js";
 import { verifyOperation } from "../../shared/src/mesh-log.js";
 import { userLog } from "../../shared/src/user-log.js";
-import { connectionProofLimits, verifyConnectionProof } from "../src/browser-device.js";
+import { connectionProofLimits, verifyConnectionProof, type ConnectionChallenge, type ConnectionProof } from "../src/browser-device.js";
 import { pkgDirectory } from "../build.mjs";
 import { launchChrome, type Page } from "./chrome.js";
 import { startSite } from "./site.js";
@@ -98,6 +98,7 @@ class StandIn {
   readonly proved: Proved[] = [];
   readonly refused: string[] = [];
   readonly key: string;
+  readonly #held: BiStream[] = [];
 
   private constructor(private readonly endpoint: Endpoint) {
     this.key = base64url(Uint8Array.from(endpoint.id().toBytes()));
@@ -137,8 +138,26 @@ class StandIn {
   }
 
   async #answer(stream: BiStream, peer: string, challenge: { nonce?: string; at?: number }): Promise<void> {
-    const asked = JSON.parse(Buffer.from(await stream.recv.readToEnd(64 * 1024)).toString("utf8")) as { type?: unknown; device?: unknown; signature?: unknown };
+    const head: number[] = [];
+    for (;;) {
+      const chunk = await stream.recv.read(PIECE);
+      const at = chunk.indexOf(10);
+      head.push(...(at < 0 ? chunk : chunk.slice(0, at)));
+      if (!chunk.length || at >= 0) break;
+      if (head.length > PIECE) throw new Error("Too large");
+    }
+    const asked = JSON.parse(Buffer.from(head).toString("utf8")) as { type?: unknown; device?: unknown; signature?: unknown };
     let answer: Record<string, unknown> = { type: "error", status: 404, error: "This stand-in answers only what a host is to accept of a browser's connection key" };
+    if (asked.type === "sink" || asked.type === "stopper") {
+      this.#held.push(stream);
+      if (asked.type === "stopper") await stream.recv.stop(7n);
+      return;
+    }
+    if (asked.type === "resetter") {
+      await stream.send.writeAll(Array.from(Buffer.alloc(1000, 120)));
+      await stream.send.reset(9n);
+      return;
+    }
     if (asked.type === "challenge") {
       challenge.nonce = randomBytes(16).toString("base64url");
       challenge.at = Date.now();
@@ -238,10 +257,12 @@ async function main(): Promise<number> {
 
   const site = await startSite({
     relays, ...(values.port ? { port: Number(values.port) } : {}),
-    home: async () => `/page.html?relay=${encodeURIComponent(relayParam)}#${await host.logs.enrolCode()}`,
+    home: async () => `/page.html?relay=${encodeURIComponent(relayParam)}&standin=${encodeURIComponent(encodeMeshAddress(standIn.address()))}#${await host.logs.enrolCode()}`,
   });
   cleanups.push(() => site.close());
-  const keysAddress = () => `${site.origin}/keys.html?relay=${encodeURIComponent(relayParam)}&host=${encodeURIComponent(encodeMeshAddress(standIn.address()))}`;
+  const bytes = Number(values["bench-bytes"] ?? (relays === "default" ? 1024 * 1024 : 8 * 1024 * 1024));
+  const query = `relay=${encodeURIComponent(relayParam)}&standin=${encodeURIComponent(encodeMeshAddress(standIn.address()))}`;
+  const keysAddress = () => `${site.origin}/keys.html?${query}`;
 
   if (values.keep) {
     console.log(`Open ${site.origin}/ in a browser on this computer: each visit is enrolled by a new code.\nIts keys: ${keysAddress()}\nThe logs' tests: ${site.origin}/rules.html\nStop with Ctrl-C.`);
@@ -254,7 +275,7 @@ async function main(): Promise<number> {
   const { page } = browser;
   console.log(`Browser: ${browser.version}`);
 
-  const peer = await finished(page, `${site.origin}/page.html?relay=${encodeURIComponent(relayParam)}#${await host.logs.enrolCode()}`, 180_000, "The page");
+  const peer = await finished(page, `${site.origin}/page.html?${query}${relays === "default" ? "" : `&own=${bytes}`}#${await host.logs.enrolCode()}`, 180_000, "The page");
   const step = (name: string) => (peer.steps as { name: string; ms: number }[]).find(item => item.name === name)?.ms;
   console.log(`✓ a page opened an endpoint (${step("Loading iroh's WebAssembly")} ms to load ${peer.wasmBytes} bytes of WebAssembly, ${step("Opening the endpoint")} ms to open, ${step("Reaching a relay")} ms to reach ${peer.address.relay})`);
   console.log(`✓ it reached the host and was answered ${peer.firstPong.sinceNavigationMs} ms after the page began to load (${step("Connecting to the host")} ms to connect), through a ${peer.firstPong.path.kind}; twenty more pings, median ${peer.pings.medianMs} ms`);
@@ -270,6 +291,10 @@ async function main(): Promise<number> {
   console.log(`✓ it judged the workspace's log (${found.name}, as ${found.role}), listed its sessions (${peer.sessions.before}), started one and listed it (${peer.sessions.after[0].title})`);
   if (peer.view?.status !== 200 || !peer.watched?.frames.includes("view")) throw new Error("The page didn't read or watch the session it started");
   console.log(`✓ it read the session's view and watched it; stopping the watch while a read waited took ${peer.watched.stoppedInMs} ms`);
+  const contract = peer.contract as { stopped: { settledInMs: number; writeAfter: string }; resetWhileWriting: { acceptedBytes: number; write: string; settledInMs: number }; peerReset: { read: string }; refusals: Record<string, string> };
+  if (!contract.stopped.writeAfter.startsWith("rejected") || !contract.resetWhileWriting.write.startsWith("rejected") || contract.resetWhileWriting.settledInMs > 1000 || !contract.peerReset.read.startsWith("rejected")
+    || Object.values(contract.refusals).some(result => !result.startsWith("rejected"))) throw new Error(`The transport doesn't keep its contract against iroh's Node.js binding: ${JSON.stringify(contract)}`);
+  console.log(`✓ against iroh's Node.js binding, a stream learns in ${contract.stopped.settledInMs} ms that its peer stopped reading, a write that waits (after ${Math.round(contract.resetWhileWriting.acceptedBytes / 1024)} KiB nobody read) is given up in ${contract.resetWhileWriting.settledInMs} ms by a reset, and a read fails when the peer resets`);
 
   const pageAddress = peer.address as MeshAddress;
   const pings: number[] = [];
@@ -280,9 +305,10 @@ async function main(): Promise<number> {
     hostPath = answer.path.kind;
   }
   console.log(`✓ the host dialled the page and was answered (${pings.join(", ")} ms, through a ${hostPath})`);
-  const bytes = Number(values["bench-bytes"] ?? (relays === "default" ? 1024 * 1024 : 8 * 1024 * 1024));
   const speed = await standIn.bench(pageAddress, bytes);
   console.log(`✓ ${(bytes / 1024 / 1024).toFixed(1)} MiB each way between iroh's Node.js binding and the page, through a ${speed.path}: ${speed.toBrowserMBs} MiB/s to the browser, ${speed.fromBrowserMBs} MiB/s from it`);
+  const between = peer.betweenTwoInThisPage as { thereMiBs: number; backMiBs: number; path: { kind: string } } | undefined;
+  if (between) console.log(`  (between two endpoints of the page itself, through a ${between.path.kind}: ${between.thereMiBs} and ${between.backMiBs} MiB/s)`);
   const served = await page.evaluate<{ pings: number }>("globalThis.proof.served");
 
   const first = await finished(page, keysAddress(), 120_000, "The key's page");
@@ -297,8 +323,18 @@ async function main(): Promise<number> {
     }
   }
   if (first.proof.challenge.connection === second.proof.challenge.connection) throw new Error("Two page loads connected with one key");
-  console.log(`✓ a key the page can't export (${Object.entries(second.device.exports as Record<string, string>).map(([format, result]) => `${format}: ${result}`).join("; ")}) outlived the page in IndexedDB and signed an operation Node.js verified (${second.signMs} ms a signature)`);
-  console.log(`✓ each page load connected with a key of its own, and that key was taken for the device's on a nonce the other side chose (${second.proof.roundTripsMs} ms for both requests)`);
+  const { challenge, proof } = second.proof as { challenge: ConnectionChallenge; proof: ConnectionProof };
+  const other = base64url(randomBytes(32));
+  const altered = [
+    await verifyConnectionProof(proof, { ...challenge, connection: other }), await verifyConnectionProof(proof, { ...challenge, host: other }),
+    await verifyConnectionProof(proof, { ...challenge, nonce: randomBytes(16).toString("base64url") }), await verifyConnectionProof({ ...proof, device: host.device }, challenge),
+    await verifyConnectionProof({ ...proof, extra: true }, challenge), await verifyConnectionProof(proof, { ...challenge, nonce: "short" }),
+  ];
+  if (await verifyConnectionProof(proof, challenge) !== second.device.publicKey || altered.some(taken => taken !== undefined) || first.proof.again !== "error" || second.proof.again !== "error" || standIn.refused.length !== 2) {
+    throw new Error("A proof was taken for another connection, host, nonce or device than it was signed for, or taken twice");
+  }
+  console.log(`✓ a key the page can't export (pkcs8, jwk and raw are refused: ${String(second.device.exports.pkcs8).replace(/^refused, /, "")}) outlived the page in IndexedDB and signed an operation Node.js verified (${second.signMs} ms a signature)`);
+  console.log(`✓ each page load connected with a key of its own, and that key was taken for the device's on a nonce the other side chose (${second.proof.roundTripsMs} ms for both requests), once, and for no other connection, host or nonce`);
   const without = second.withoutEd25519 as { supported: boolean; opening: string; verifying: string };
   if (without.supported || !/Ed25519/.test(without.opening) || !/Invalid signature/.test(without.verifying)) throw new Error("A browser without Ed25519 wasn't told so");
   console.log(`✓ with Ed25519 taken out of WebCrypto, the page makes no key ("${without.opening.slice(0, 60)}…") and refuses every operation (${without.verifying})`);

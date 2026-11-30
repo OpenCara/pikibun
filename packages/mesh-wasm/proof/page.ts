@@ -1,11 +1,11 @@
 import { base64url } from "../../shared/src/identity.js";
 import { vouching } from "../../shared/src/user-log.js";
-import { decodeMeshCode, MESH_ALPN, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../shared/src/mesh.js";
+import { decodeMeshAddress, decodeMeshCode, MESH_ALPN, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../shared/src/mesh.js";
 import { verifyOperation, type LogEntry } from "../../shared/src/mesh-log.js";
 import { resolveUser, userLog, type UserAction, type UserLogState } from "../../shared/src/user-log.js";
 import { resolveWorkspace, workspaceLog, type WorkspaceAction } from "../../shared/src/workspace-log.js";
 import { browserTransport, loadMeshWasm, type MeshConnection, type MeshPath, type MeshTransportEndpoint } from "../src/transport.js";
-import { ask, dial, serve, watch, within } from "./client.js";
+import { ask, bench, dial, serve, watch, within, writeAll } from "./client.js";
 
 interface Step { name: string; ms: number; atMs: number }
 
@@ -28,6 +28,13 @@ interface Report {
   sessions?: { before: number; creates: boolean; models: MeshModel[]; created?: MeshSessionSummary; after: MeshSessionSummary[] };
   view?: { status: number; title?: string; entries?: number };
   watched?: { frames: string[]; stoppedInMs: number };
+  contract?: {
+    stopped: { settledInMs: number; writeAfter: string };
+    resetWhileWriting: { acceptedBytes: number; write: string; settledInMs: number };
+    peerReset: { read: string };
+    refusals: Record<string, string>;
+  };
+  betweenTwoInThisPage?: { bytes: number; thereMiBs: number; backMiBs: number; path: MeshPath };
   served: { pings: number; bench?: { bytes: number; downMs: number; upMs: number } };
   done: boolean;
   error?: string;
@@ -94,6 +101,63 @@ async function ping(connection: MeshConnection): Promise<number> {
   const answer = await ask(connection, { type: "ping", nonce }, "pong");
   if (answer.nonce !== nonce) throw new Error("The host answered another ping");
   return Math.round((performance.now() - started) * 10) / 10;
+}
+
+const outcome = (work: Promise<unknown>) => work.then(() => "resolved", (error: unknown) => `rejected, ${error instanceof Error ? error.message : String(error)}`.slice(0, 160));
+
+async function contract(endpoint: MeshTransportEndpoint, standIn: MeshAddress, secret: Uint8Array): Promise<NonNullable<Report["contract"]>> {
+  const other = await dial(endpoint, standIn, 30_000);
+  const piece = new Uint8Array(64 * 1024).fill(120);
+  const head = (type: string) => new TextEncoder().encode(`${JSON.stringify({ type })}\n`);
+
+  const stopping = await other.open();
+  const stopped = stopping.send.stopped();
+  await writeAll(stopping, head("stopper"));
+  let began = performance.now();
+  await within(stopped, 5_000, "Learning that the peer stopped reading");
+  const settledInMs = Math.round(performance.now() - began);
+  const writeAfter = await outcome(stopping.send.write(piece));
+
+  const sinking = await other.open();
+  await writeAll(sinking, head("sink"));
+  let acceptedBytes = 0;
+  let resetWhileWriting: NonNullable<Report["contract"]>["resetWhileWriting"] | undefined;
+  while (!resetWhileWriting) {
+    const writing = sinking.send.write(piece);
+    const taken = await Promise.race([writing.then(() => true), new Promise<false>(resolve => setTimeout(() => resolve(false), 500))]);
+    if (taken) {
+      acceptedBytes += piece.length;
+      if (acceptedBytes > 256 * 1024 * 1024) throw new Error("A peer that reads nothing never made a write wait");
+      continue;
+    }
+    began = performance.now();
+    void sinking.send.reset(1);
+    const write = await within(outcome(writing), 5_000, "A waiting write that was reset");
+    resetWhileWriting = { acceptedBytes, write, settledInMs: Math.round(performance.now() - began) };
+  }
+
+  const resetting = await other.open();
+  await writeAll(resetting, head("resetter"));
+  await resetting.send.finish();
+  let read = "ended";
+  for (let reads = 0; reads < 64 && read === "ended"; reads++) {
+    const chunk = await within(resetting.recv.read(64 * 1024).then(bytes => bytes ?? null, (error: unknown) => error instanceof Error ? error : new Error(String(error))), 5_000, "Reading a stream the peer reset");
+    if (chunk instanceof Error) read = `rejected, ${chunk.message}`.slice(0, 160);
+    else if (chunk === null) break;
+  }
+  other.close();
+
+  const transport = browserTransport(loadMeshWasm({ module: new URL("./pkg/mesh_wasm.js", location.href) }));
+  const options = { secret, alpn: MESH_ALPN };
+  return {
+    stopped: { settledInMs, writeAfter }, resetWhileWriting, peerReset: { read },
+    refusals: {
+      noRelay: await outcome(transport.open({ ...options, relays: "none" })),
+      bind: await outcome(transport.open({ ...options, relays: "default", bind: "127.0.0.1:0" })),
+      shortSecret: await outcome(transport.open({ ...options, secret: secret.subarray(0, 31), relays: "default" })),
+      plainRelayFromHttps: await outcome(browserTransport(loadMeshWasm({ module: new URL("./pkg/mesh_wasm.js", location.href) }), { protocol: "https:" }).open({ ...options, relays: ["http://relay.example"] })),
+    },
+  };
 }
 
 async function run(): Promise<void> {
@@ -198,6 +262,23 @@ async function run(): Promise<void> {
       const frames: string[] = [];
       const { stoppedInMs } = await watch(connection, { type: "session-watch", person, session: session.id }, frame => { frames.push(frame.type); return frame.type === "view"; });
       report.watched = { frames, stoppedInMs };
+    });
+  }
+
+  const standIn = decodeMeshAddress(params.get("standin"));
+  if (standIn) await step("The transport's contract, against iroh's Node.js binding", async () => { report.contract = await contract(endpoint, standIn, secret); });
+
+  const own = Number(params.get("own") ?? 0);
+  if (own > 0) {
+    await step("Moving bytes between two endpoints of this page", async () => {
+      const second = await browserTransport(wasm).open({ secret: crypto.getRandomValues(new Uint8Array(32)), alpn: MESH_ALPN, relays });
+      try {
+        const between = await dial(second, report.address!, 30_000);
+        report.betweenTwoInThisPage = { ...await bench(between, own), path: await between.path() };
+        between.close();
+      } finally {
+        await second.close();
+      }
     });
   }
   report.done = true;

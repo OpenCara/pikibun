@@ -157,6 +157,27 @@ export async function watch(connection: MeshConnection, asked: Extract<MeshReque
   return { stoppedInMs: Math.round(performance.now() - started) };
 }
 
+export async function bench(connection: MeshConnection, bytes: number): Promise<{ bytes: number; thereMiBs: number; backMiBs: number }> {
+  const stream = await connection.open();
+  await writeAll(stream, encoder.encode(`${JSON.stringify({ type: "bench", bytes })}\n`));
+  const piece = new Uint8Array(PIECE).fill(120);
+  const sending = performance.now();
+  for (let left = bytes; left > 0; left -= PIECE) await stream.send.write(piece.subarray(0, Math.min(PIECE, left)));
+  await stream.send.finish();
+  let received = 0;
+  let first = 0;
+  for (;;) {
+    const chunk = await within(stream.recv.read(PIECE), 60_000, "Receiving");
+    if (!chunk) break;
+    if (!first) first = performance.now();
+    received += chunk.length;
+  }
+  if (received !== bytes) throw new Error(`${received} of ${bytes} bytes came back`);
+  const megabytes = bytes / (1024 * 1024);
+  const rate = (milliseconds: number) => Math.round(megabytes / (milliseconds / 1000) * 100) / 100;
+  return { bytes, thereMiBs: rate(first - sending), backMiBs: rate(performance.now() - first) };
+}
+
 export async function serve(endpoint: MeshTransportEndpoint, served: { pings: number; bench?: { bytes: number; downMs: number; upMs: number } }): Promise<void> {
   for (;;) {
     const incoming = await endpoint.accept();
