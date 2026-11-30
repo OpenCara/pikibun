@@ -359,7 +359,9 @@ async function main(): Promise<number> {
   check(await verifyConnectionProof(proof, challenge) === second.device.publicKey && second.proof.verifiedHere && second.proof.signsAsItsDevice && altered.every(taken => taken === undefined),
     "A proof the page signed was taken for another connection, host, nonce or device than it was signed for");
   for (const keys of [first, second]) {
-    const stored = keys.storage as { openedTogether: { keys: number; made: number }; exportable: string; mismatched: string; upgraded: string };
+    const stored = keys.storage as { openedTogether: { keys: number; made: number }; exportable: string; mismatched: string; upgraded: string; held: { whileHeld: string; afterwards: string; pastItsWait: string } };
+    check(stored.held.whileHeld === "waiting" && stored.held.afterwards === "kept,keys,logs,operations" && /held by another page/.test(stored.held.pastItsWait),
+      `A database another page holds at its earlier form wasn't waited for, or was waited for without end: ${JSON.stringify(stored.held)}`);
     check(stored.openedTogether.keys === 1 && stored.openedTogether.made === 1 && stored.exportable === "replaced" && stored.mismatched === "replaced" && stored.upgraded === "kept",
       `The browser's storage was trusted with more than a key that can't be exported and matches its record: ${JSON.stringify(stored)}`);
     check(keys.kept.twoAtOnce && keys.kept.operations === 40, `IndexedDB didn't keep what two connections wrote at once: ${JSON.stringify(keys.kept)}`);

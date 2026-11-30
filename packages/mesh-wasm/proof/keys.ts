@@ -4,6 +4,7 @@ import { signOperation, verifyOperation, type LogEntry } from "../../shared/src/
 import { verifyConnectionProof, type ConnectionChallenge, type ConnectionProof } from "../../shared/src/mesh-proof.js";
 import { userLog, type UserAction } from "../../shared/src/user-log.js";
 import { keepContract, logStorageContract } from "../../../tests/helpers/mesh-storage-contract.js";
+import { openDatabase } from "../src/browser-database.js";
 import { BrowserDevice, ed25519Supported } from "../src/browser-device.js";
 import { browserStorage } from "../src/browser-storage.js";
 
@@ -14,7 +15,7 @@ interface Report {
   operation?: LogEntry<UserAction>;
   signMs?: number;
   proof?: { challenge: ConnectionChallenge; proof: ConnectionProof; verifiedHere: boolean; signsAsItsDevice: boolean; proveMs: number };
-  storage?: { openedTogether: { keys: number; made: number }; exportable: string; mismatched: string; upgraded: string };
+  storage?: { openedTogether: { keys: number; made: number }; exportable: string; mismatched: string; upgraded: string; held: { whileHeld: string; afterwards: string; pastItsWait: string } };
   kept?: { contractMs: number; operations: number; twoAtOnce: boolean };
   withoutEd25519?: { supported: boolean; opening: string; verifying: string };
   done: boolean;
@@ -62,6 +63,39 @@ async function planted(name: string, record: unknown): Promise<string> {
   return result;
 }
 
+const pause = (milliseconds: number) => new Promise<void>(resolve => { setTimeout(resolve, milliseconds); });
+
+async function heldByAnother(): Promise<NonNullable<Report["storage"]>["held"]> {
+  const older = async (name: string): Promise<IDBDatabase> => {
+    await settled(indexedDB.deleteDatabase(name));
+    const opening = indexedDB.open(name, 1);
+    opening.onupgradeneeded = () => { opening.result.createObjectStore("keys"); };
+    return settled<IDBDatabase>(opening);
+  };
+  const first = await older("pikibun-mesh-proof-held");
+  const opening = openDatabase("pikibun-mesh-proof-held");
+  const whileHeld = await Promise.race([opening.then(() => "opened", error => `failed, ${said(error)}`), pause(300).then(() => "waiting")]);
+  first.close();
+  const afterwards = await Promise.race([
+    opening.then(database => {
+      const stores = [...database.objectStoreNames].sort().join();
+      database.close();
+      return stores;
+    }, error => `failed, ${said(error)}`),
+    pause(5_000).then(() => "still waiting"),
+  ]);
+  const second = await older("pikibun-mesh-proof-held-long");
+  const pastItsWait = await Promise.race([
+    openDatabase("pikibun-mesh-proof-held-long", 200).then(database => {
+      database.close();
+      return "opened";
+    }, said),
+    pause(3_000).then(() => "never gave up"),
+  ]);
+  second.close();
+  return { whileHeld, afterwards, pastItsWait };
+}
+
 async function storage(): Promise<NonNullable<Report["storage"]>> {
   const raw = async (key: CryptoKey) => base64url(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
   const together = "pikibun-mesh-proof-together";
@@ -91,6 +125,7 @@ async function storage(): Promise<NonNullable<Report["storage"]>> {
     exportable: await planted("pikibun-mesh-proof-exportable", { version: 1, publicKey: await raw(exportable.publicKey), privateKey: exportable.privateKey, createdAt }),
     mismatched: await planted("pikibun-mesh-proof-mismatched", { version: 1, publicKey: await raw(other!.publicKey), privateKey: kept!.privateKey, createdAt }),
     upgraded: !found.created && found.publicKey === olderKey && besides === "kept beside the key" ? "kept" : "lost",
+    held: await heldByAnother(),
   };
 }
 
