@@ -180,6 +180,8 @@ test("asked to start with no server, the host serves the mesh alone: it needs no
     assert.ok(!host.events.some(event => event.type === "status" && (event.state === "connecting" || event.state === "disconnected")), "it connects to nothing");
     const again = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true });
     assert.equal(again.type === "result" && !again.ok ? again.error.code : undefined, "already-running");
+    const unread = await host.request({ type: "view", sessionId: "session" });
+    assert.equal(unread.type === "result" && !unread.ok ? unread.error.code : undefined, "not-running", "the app's own reading is of a Pikibun server's sessions, and it serves none");
     const inspected = await host.request({ type: "inspect", allowFaux: true });
     assert.equal(inspected.type === "result" && inspected.ok ? inspected.inspection?.pairedServer : "unread", undefined, "and it made no pairing");
     const stopped = await host.request({ type: "stop" });

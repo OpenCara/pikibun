@@ -476,7 +476,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     const { logs, workspace } = await workspaceOf(context, rest[0]!);
     if (takes(1)) {
       const listing = await refusing(() => new ImportedMembers(logs).list(workspace));
-      write(`${rest[0]} was imported from ${listing.source.server}, where it was workspace ${listing.source.workspace}.\n`);
+      write(`${listing.name} (${workspace}) was imported from ${listing.source.server}, where it was workspace ${listing.source.workspace}.\n`);
       if (!listing.listed) write("This host doesn't keep the file it was imported from, so only the members someone became are listed, by their ID there.\n");
       for (const member of listing.members) {
         const became = member.person === undefined ? `nobody yet: "pikibun mesh invite ${workspace.slice(0, 8)} --member ${member.id}" shows a code for them`

@@ -35,6 +35,7 @@ export interface FormerMember {
 
 export interface FormerMembers {
   workspace: string;
+  name: string;
   source: ImportSource;
   listed: boolean;
   members: FormerMember[];
@@ -121,7 +122,7 @@ export class ImportedMembers {
       became.delete(member.id);
     }
     for (const [member, person] of became) members.push({ id: member, ...await who(person) });
-    return { workspace, source, listed: file !== undefined, members };
+    return { workspace, name: state.name, source, listed: file !== undefined, members };
   }
 
   async set(workspace: string, member: string, person: string | null): Promise<Announced> {
