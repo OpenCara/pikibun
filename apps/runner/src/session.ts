@@ -149,6 +149,7 @@ export type RunnerConfig = {
   dataDir: string; controlPlaneUrl?: string; sharedSecret?: string; allowFaux: boolean; allowTestShell?: boolean; fetch?: typeof fetch;
   connectorId?: string;
   privateEnvironment?: readonly string[];
+  withheld?: (sessionId: string) => boolean;
   authorize?: (request: AuthorizationRequest) => Promise<AuthorizationResult>;
   githubComment?: (request: GitHubCommentRequest) => Promise<{ id: number; url: string }>;
   githubRead?: (request: GitHubReadRequest) => Promise<GitHubIssueView>;
@@ -648,8 +649,8 @@ export class RunnerSession {
     } finally { await harness.close(context); }
   }
 
-  async rebind(sources: readonly string[] = [this.binding.session.id]): Promise<void> {
-    await this.initializeRepositories();
+  async rebind(sources: readonly string[] = [this.binding.session.id], options: { files?: boolean; interrupted?: string } = {}): Promise<void> {
+    if (options.files !== false) await this.initializeRepositories();
     const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model)
       : { models: runnerModels(this.binding.model, this.config.allowFaux) };
     const storage = await this.openStorage();
@@ -689,7 +690,7 @@ export class RunnerSession {
           delete approval.reviewHash;
           if (approval.status === "pending") {
             approval.status = "interrupted";
-            approval.result = "The session moved to another server; a new operation needs asking again.";
+            approval.result = options.interrupted ?? "The session moved to another server; a new operation needs asking again.";
           }
         }
         doc.json = JSON.stringify(state);

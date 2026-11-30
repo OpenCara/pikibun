@@ -47,7 +47,7 @@ import { PRIVATE_REPORT_LIMIT, PRIVATE_SESSIONS_VERSION } from "../../../package
 import { ReportDigest } from "./connector/report-digest.js";
 import type { PrivateHome } from "./private-home.js";
 import { HostMesh, meshDirectory, type HostMeshOptions } from "./mesh/host.js";
-import { RunnerRuntime, type SessionAuthority } from "./mesh/runtime.js";
+import { meshRunnerDirectory, RunnerRuntime, type ServerSessions, type SessionAuthority } from "./mesh/runtime.js";
 import type { MeshAddress } from "../../../packages/shared/src/mesh.js";
 
 const STATE_FILE = "connector.json";
@@ -185,6 +185,7 @@ export interface ConnectorRuntime {
   fetch(request: Request): Response | Promise<Response>;
   close(): Promise<void>;
   resume?(): Promise<void>;
+  release?(sessionId: string): Promise<void>;
   view?(sessionId: string, options: { since?: string; brief?: boolean }): Promise<LocalView>;
   entries?(sessionId: string, options: { conversation: string; before: string; limit: number; brief?: boolean }): Promise<LocalPage | null>;
   portable?(): Promise<PortableReport[]>;
@@ -274,6 +275,8 @@ export class LocalConnector {
   private provided = "[]";
   private manifestDue = false;
   private advertised?: ConnectorCapabilities;
+  private unpaired = false;
+  private readonly leaving = new Set<string>();
 
   constructor(private readonly options: ConnectorOptions) {
     this.ready = this.readiness.promise;
@@ -293,6 +296,8 @@ export class LocalConnector {
   }
 
   get connectorId(): string | undefined { return this.state?.connectorId; }
+
+  get alone(): boolean { return this.unpaired; }
 
   get mesh(): HostMesh | undefined { return this.hostMesh; }
 
@@ -316,6 +321,45 @@ export class LocalConnector {
     if (!this.options.runtimeFactory && process.platform !== "linux" && !this.options.unsandboxed && !this.options.sandboxBackend)
       throw new Error("This platform has no sandbox unless one is chosen (sandboxBackend); no host-shell fallback");
     this.directory = await privateDirectory(this.options.dataDir);
+    this.releaseLease = await (this.options.acquireLease ?? acquireRunnerLease)(this.directory, () => {
+      this.lifetime.abort();
+      this.disconnect(this.generation, "Runner lease lost");
+      void this.stop().catch(() => {});
+    });
+    this.lifetime.signal.throwIfAborted();
+    const origin = this.options.server === undefined ? undefined : controlPlaneOrigin(this.options.server, this.options.allowInsecureLoopback);
+    const replace = this.options.pairing !== undefined && this.options.replacePairing === true;
+    this.state = replace ? undefined : await readConnectorState(this.directory, origin, this.options.allowInsecureLoopback);
+    if (this.state && this.options.pairing) throw new ConnectorSetupError("This machine is already paired; run without --pairing-id, add --force to replace the saved pairing, or use a separate --state-dir for another connection");
+    this.unpaired = !this.state && !origin && !this.options.pairing;
+    if (!this.state && !this.unpaired && (!origin || !this.options.pairing)) throw new ConnectorSetupError("Pairing with a Pikibun server requires --server and --pairing-id");
+    this.browser = new HostBrowserSource({ supported: hostServicesSupported(),
+      ...this.options.browser, root: browserDownloads(this.directory), signal: this.lifetime.signal });
+    const linuxSandboxed = process.platform === "linux" && !this.options.unsandboxed && !this.options.sandboxBackend && !this.options.runtimeFactory;
+    const seatbeltSandboxed = process.platform === "darwin" && !this.options.unsandboxed && this.options.sandboxBackend?.kind === "seatbelt" && !this.options.runtimeFactory;
+    if (!this.unpaired) await this.prepareForServer(linuxSandboxed, seatbeltSandboxed);
+    if (this.options.mesh || this.unpaired) this.hostMesh = await this.startMesh(this.options.mesh ?? {});
+    this.lifetime.signal.throwIfAborted();
+    if (this.options.resources) {
+      try { await recoverResourceOrphans(this.options.resources); }
+      catch { this.options.onWarning?.("resources-unavailable"); }
+    }
+    if (this.unpaired) {
+      this.readiness.resolve();
+      return;
+    }
+    if (this.options.buildCaches ?? (linuxSandboxed || seatbeltSandboxed)) this.buildCaches = await this.buildCacheStore();
+    if (this.buildCaches) void this.evictBuildCaches(this.buildCaches);
+    if (!this.state) {
+      this.state = await claimConnectorPairing({ ...this.options, gpu: this.gpu, server: origin!, pairing: this.options.pairing!, signal: this.lifetime.signal });
+      await writeConnectorState(this.directory, this.state, this.options.allowInsecureLoopback, replace);
+    }
+    this.lifetime.signal.throwIfAborted();
+    this.loop = this.connectLoop();
+    void this.loop.catch(() => { this.readiness.reject(new Error("Connector stopped before becoming ready")); });
+  }
+
+  private async prepareForServer(linuxSandboxed: boolean, seatbeltSandboxed: boolean): Promise<void> {
     if (this.options.identityDir) {
       const identity = new IdentityStore(resolve(this.options.identityDir));
       try {
@@ -326,16 +370,12 @@ export class LocalConnector {
         this.options.onWarning?.("identity-unavailable", detail);
       }
     }
-    this.browser = new HostBrowserSource({ supported: hostServicesSupported(),
-      ...this.options.browser, root: browserDownloads(this.directory), signal: this.lifetime.signal });
     this.tunnel = new HostTunnelSource({ supported: hostServicesSupported(),
       ...this.options.tunnel, root: cloudflaredDownloads(this.directory), signal: this.lifetime.signal });
     const tunnel = this.tunnel;
     this.tunnels = new HostTunnels({ cloudflared: () => tunnel.current(), directory: join(this.directory, "tunnels"),
       log: line => { if (/\b(ERR|WRN)\b/.test(line)) process.stderr.write(`cloudflared: ${line.slice(0, 1000)}\n`); } });
     const connectorVersion = this.options.version ?? buildVersion;
-    const linuxSandboxed = process.platform === "linux" && !this.options.unsandboxed && !this.options.sandboxBackend && !this.options.runtimeFactory;
-    const seatbeltSandboxed = process.platform === "darwin" && !this.options.unsandboxed && this.options.sandboxBackend?.kind === "seatbelt" && !this.options.runtimeFactory;
     this.hostExtensions = this.options.extensions
       ?? new HostExtensions(ExtensionStore.forStateDir(this.directory), {
         remoteInstalls: this.options.remoteExtensionInstalls !== false,
@@ -368,38 +408,27 @@ export class LocalConnector {
             : {}),
       });
     await this.hostExtensions.load();
-    this.releaseLease = await (this.options.acquireLease ?? acquireRunnerLease)(this.directory, () => {
-      this.lifetime.abort();
-      this.disconnect(this.generation, "Runner lease lost");
-      void this.stop().catch(() => {});
-    });
-    this.lifetime.signal.throwIfAborted();
-    if (this.options.mesh) this.hostMesh = await this.startMesh(this.options.mesh);
-    this.lifetime.signal.throwIfAborted();
-    if (this.options.resources) {
-      try { await recoverResourceOrphans(this.options.resources); }
-      catch { this.options.onWarning?.("resources-unavailable"); }
-    }
-    if (this.options.buildCaches ?? (linuxSandboxed || seatbeltSandboxed)) this.buildCaches = await this.buildCacheStore();
-    if (this.buildCaches) void this.evictBuildCaches(this.buildCaches);
-    const origin = this.options.server === undefined ? undefined : controlPlaneOrigin(this.options.server, this.options.allowInsecureLoopback);
-    const replace = this.options.pairing !== undefined && this.options.replacePairing === true;
-    this.state = replace ? undefined : await readConnectorState(this.directory, origin, this.options.allowInsecureLoopback);
-    if (this.state && this.options.pairing) throw new ConnectorSetupError("This machine is already paired; run without --pairing-id, add --force to replace the saved pairing, or use a separate --state-dir for another connection");
-    if (!this.state) {
-      if (!origin || !this.options.pairing) throw new ConnectorSetupError("First connection requires --server and --pairing-id");
-      this.state = await claimConnectorPairing({ ...this.options, gpu: this.gpu, server: origin, pairing: this.options.pairing, signal: this.lifetime.signal });
-      await writeConnectorState(this.directory, this.state, this.options.allowInsecureLoopback, replace);
-    }
-    this.lifetime.signal.throwIfAborted();
-    this.loop = this.connectLoop();
-    void this.loop.catch(() => { this.readiness.reject(new Error("Connector stopped before becoming ready")); });
   }
 
   private async startMesh(options: HostMeshOptions): Promise<HostMesh> {
     const { allowFaux, allowTestShell, resources, unsandboxed, sessionsLeaveSandbox, privateEnvironment, sandboxBackend, localModels } = this.options;
+    const served: ServerSessions = {
+      directory: join(this.directory, "runner"),
+      hold: async session => {
+        this.leaving.add(session);
+        try { await this.runtime?.value.release?.(session); }
+        catch (error) {
+          this.leaving.delete(session);
+          throw error;
+        }
+      },
+      free: session => {
+        this.leaving.delete(session);
+        return Promise.resolve();
+      },
+    };
     const sessions = options.sessions ?? ((authority: SessionAuthority, device: string) => new RunnerRuntime({
-      directory: join(meshDirectory(this.directory), "runner"), device, models: localModels,
+      directory: meshRunnerDirectory(meshDirectory(this.directory)), device, models: localModels,
       runner: {
         allowFaux: allowFaux === true, ...(allowTestShell ? { allowTestShell } : {}), ...(resources ? { resources } : {}), ...(unsandboxed ? { unsandboxed } : {}),
         ...(sessionsLeaveSandbox ? { sessionsLeaveSandbox } : {}), ...(privateEnvironment ? { privateEnvironment } : {}), ...(sandboxBackend ? { sandboxBackend } : {}),
@@ -407,7 +436,7 @@ export class LocalConnector {
       },
     }, authority));
     try {
-      return await HostMesh.start(this.directory, { ...options, sessions }, { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });
+      return await HostMesh.start(this.directory, { served, ...options, sessions }, { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });
     } catch (error) {
       if (error instanceof ConnectorSetupError) throw error;
       const reason = (error instanceof Error ? error.message : String(error)).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 300);
@@ -726,6 +755,7 @@ export class LocalConnector {
       credentials: this.state!, directory: this.directory, secret: this.secret, options: this.options, lifetime: this.lifetime.signal, identity: this.identity,
       hostConfig: this.hostConfig, hostExtensions: this.hostExtensions, browser: () => this.browser, tunnel: () => this.tunnel, tunnels: () => this.tunnels,
       calls: this.calls, connection: () => this.connection(), requireGeneration: generation => this.requireGeneration(generation),
+      withheld: sessionId => this.leaving.has(sessionId),
       ...(this.buildCaches ? { buildCaches: this.buildCaches } : {}),
     }, repositoryCache);
   }
@@ -823,6 +853,7 @@ async function defaultRuntime(config: RunnerConfig): Promise<ConnectorRuntime> {
   const app = createRunnerApp(service);
   return {
     fetch: request => app.fetch(request), close: () => service.close(), resume: () => service.resume(),
+    release: sessionId => service.release(sessionId),
     view: (sessionId, options) => service.localView(sessionId, options),
     entries: (sessionId, options) => service.localEntries(sessionId, options),
     portable: () => service.portableSessions(),

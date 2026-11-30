@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { createConnector, controlPlaneOrigin } from "./connector.js";
-import { assertConnectorPlatform, assertPrerequisites, checkPrerequisites, defaultStateDir, loadConnectorModels, savedPairing, unsandboxedWarning, verifySandboxIsolation, isolationMessage } from "./connect-setup.js";
+import { ALONE, aloneNotice, assertConnectorPlatform, assertPrerequisites, checkPrerequisites, defaultStateDir, loadConnectorModels, savedPairing, unsandboxedWarning, verifySandboxIsolation, isolationMessage } from "./connect-setup.js";
 import { ConnectorSetupError } from "./protocol.js";
 import { identityDirectory } from "./identity.js";
 import { meshAnnouncer, meshRelays } from "./mesh/host.js";
@@ -14,24 +14,31 @@ import { DEFAULT_WINDOWS_LIMITS, validWindowsLimits, windowsRuntimeDirectory, ty
 
 const HELP = `Usage: pikibun connect [--server ORIGIN --pairing-id ID [--force]]
 
-Connect this machine to Pikibun as a host, using an outbound WebSocket to the Pikibun
-server. The host also opens its endpoint in Pikibun's peer-to-peer network, which
-other hosts and apps reach it at (see "pikibun mesh --help").
+Run this machine as a Pikibun host. It opens its endpoint in Pikibun's peer-to-peer
+network, which other hosts and apps reach it at, keeps your identity's and your
+workspaces' logs, and runs the sessions its peers ask it for (see "pikibun mesh --help").
 
-First time: in Pikibun, open Settings > Hosts > Pair a host and run the command it shows:
+With no pairing it does that alone and asks nothing: it reaches no Pikibun server, and
+needs none. Its first start makes it an identity of its own; "pikibun mesh join" makes
+it a device of one you have, or a member of a workspace.
+
+Paired with a Pikibun server, it also serves that server's sessions, over an outbound
+WebSocket, as before: the apps reach hosts that way until they are peers of the network
+themselves, and the pairing goes away then. To pair, in Pikibun open Settings > Hosts >
+Pair a host and run the command it shows:
   npx pikibun@latest connect --server https://pikibun.com --pairing-id PAIRING_ID
 then type the pairing code at the hidden prompt; it is never accepted as an argument.
 Later runs need no options: the connector reuses its private saved pairing.
 
-Everything else about the host is configured in Pikibun by its owner and admins
+Everything else about a paired host is configured in Pikibun by its owner and admins
 (Settings > Hosts > the host): its sharing (it stays private to you until you share it),
 who may run host commands, how long sandboxed commands may run, whether they get its GPU,
 whether pushes in your own sessions may use this machine's Git credentials, and its
 repository cache. Changes reach running sessions within a minute; the repository cache
-changes when the connector next connects.
+changes when the connector next connects. A host with no pairing has none of these yet.
 
 Your private sessions live on this computer's own Pikibun, the one "pikibun serve" runs:
-when none is running, the connector starts it without a window or sign-in link, from
+when none is running, a paired connector starts it without a window or sign-in link, from
 ~/.local/share/pikibun/server, and every server this computer is paired with shows them.
 
 Options:
@@ -287,9 +294,10 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   const localModels = await loadConnectorModels({ allowFaux: values["allow-faux"], piAgentDir: values["pi-agent-dir"], models });
   const resources = values.resources ? await resourceConfig(values.resources) : undefined;
   const paired = !values.force && await savedPairing(dataDir, values["allow-insecure-loopback"]) !== undefined;
-  if (!pairingId && !paired) {
-    throw new ConnectorSetupError("This machine is not paired yet. In Pikibun, open Connections, create a pairing code, then run:\n  npx pikibun@latest connect --server https://pikibun.com --pairing-id <PAIRING_ID>");
+  if (!pairingId && !paired && values.server) {
+    throw new ConnectorSetupError("--server names a Pikibun server to pair this machine with, which takes a pairing: in Pikibun, open Settings > Hosts > Pair a host, then run:\n  npx pikibun@latest connect --server https://pikibun.com --pairing-id <PAIRING_ID>\nWithout --server, this host serves Pikibun's peer-to-peer network with no Pikibun server.");
   }
+  const alone = !pairingId && !paired;
   if (pairingId && paired) {
     throw new ConnectorSetupError("This machine is already paired. Add --force to replace that pairing with this new one, run without --pairing-id to keep using it, or use a separate --state-dir for a second connection.");
   }
@@ -300,7 +308,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   const isolation = !unsandboxed && !sandboxBackend ? await verifySandboxIsolation() : undefined;
   const identityDir = identityDirectory(values["identity-dir"]);
   const hostCapabilities = { platform: process.platform, sandbox: isolation?.ok === true, productionShell: false };
-  const privateHome = startPrivateHome({ localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}), identityDir,
+  const privateHome = alone ? undefined : startPrivateHome({ localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}), identityDir,
     allowFaux: values["allow-faux"], allowTestShell: values["allow-test-shell"], capabilities: hostCapabilities });
   const connector = createConnector({
     dataDir, identityDir, ...(privateHome ? { privateHome } : {}),
@@ -323,12 +331,16 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     ? `Running unsandboxed: commands execute directly on this machine.\n${sessionsLeaveSandbox ? LEAVING_SANDBOX : KEPT_IN_SANDBOX}\n`
     : sandboxBackend ? `Experimental ${sandboxBackend.kind === "seatbelt" ? "macOS (Seatbelt)" : "Windows (process container)"} sandbox: not yet verified; report what breaks.\n`
     : `${isolationMessage(isolation)}\n`);
-  process.stderr.write("Host configuration (command time limit, GPU, Git credentials, repository cache) is set in Pikibun: Settings > Hosts > this host.\n");
+  process.stderr.write(alone ? `${ALONE}\n` : "Host configuration (command time limit, GPU, Git credentials, repository cache) is set in Pikibun: Settings > Hosts > this host.\n");
   const stopped = Promise.withResolvers<void>();
   const stop = () => { void connector.stop().then(() => stopped.resolve(), () => stopped.reject(new Error("Connector shutdown failed"))); };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  try { await connector.start(); await stopped.promise; }
+  try {
+    await connector.start();
+    if (connector.alone && connector.mesh) process.stderr.write(`${await aloneNotice(connector.mesh).catch(() => "It is running.")}\n`);
+    await stopped.promise;
+  }
   finally {
     process.off("SIGINT", stop); process.off("SIGTERM", stop);
     await connector.stop();

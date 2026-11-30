@@ -13,6 +13,7 @@ import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
 import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
 import { writePrivate } from "./identity.js";
+import { importedFrom, importFile, ImportedMembers } from "./imported-members.js";
 import { processAlive } from "./lock-file.js";
 import type { Refused } from "./mesh/allowed.js";
 import { askHost, runMeshCommand, type MeshCommand } from "./mesh/control.js";
@@ -20,6 +21,7 @@ import { deviceKey, savedDeviceKey } from "./mesh/device-key.js";
 import { HostMesh, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
 import { irohTransport, meshReporter } from "./mesh/iroh.js";
 import { HostLogs } from "./mesh/logs.js";
+import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
 import { ConnectorSetupError } from "./protocol.js";
 
 const HELP = `Usage: pikibun mesh <command> [options]
@@ -56,7 +58,10 @@ Workspaces:
   create NAME             Found a workspace, with you as its first owner
   members WORKSPACE       Its members and their roles
   invite WORKSPACE        Show a code that lets one person join it, as --role
-                          (member unless given)
+                          (member unless given). With --member WHO, for a workspace
+                          imported from a Pikibun server: the code is for WHO of that
+                          server's members, with the role they had there, and whoever
+                          uses it is recorded as who WHO became. Only an owner's is
   role WORKSPACE MEMBER ROLE
                           Give a member a role: owner, admin, collaborator, member or
                           viewer; "none" removes them. Nobody changes an equal or a senior
@@ -71,7 +76,14 @@ Workspaces:
                           Where a first owner named two logs a workspace continues as,
                           say which one this host follows
   import FILE             Found a workspace from the file a Pikibun server exported,
-                          with you as its first owner, and list whom to invite
+                          with you as its first owner, and list whom to invite. You
+                          are recorded as who its owner there became, or as --as WHO
+                          of its members ("none" for nobody)
+  imported WORKSPACE      Who each member of the Pikibun server's workspace that
+                          WORKSPACE was imported from became here
+  imported WORKSPACE WHO MEMBER
+                          As an owner, record that MEMBER is who WHO was there
+                          ("none" takes that away)
   setting WORKSPACE KEY [JSON]
                           Show one of its settings, or set it ("null" takes it away).
                           Owners and admins set them; a key starting with "reserved."
@@ -86,6 +98,14 @@ Sessions:
   allowed                 What this host allowed that its logs, as merged since, refuse:
                           a removal takes effect here only once it arrives. With --forget,
                           empty the list
+  adopt                   The sessions on this host that a Pikibun server made, by
+                          that server's workspace
+  adopt WORKSPACE         This host's sessions that a Pikibun server made for the
+                          workspace WORKSPACE was imported from, and whom each would
+                          be given to: the person its owner there became. With --give,
+                          while the host runs, give them: they are sessions of
+                          WORKSPACE from then on, and that Pikibun server opens them
+                          no more. The others stay as they are, to give later
 
 A workspace, member or device is named by its ID, the start of it, or its name.
 
@@ -95,6 +115,10 @@ Options:
   --bind ADDRESS          The address and port it then listens on (default: any)
   --role ROLE             With invite: admin, collaborator, member or viewer. With
                           hand-over: what you are in the workspace after
+  --member WHO            With invite: a member of the Pikibun server's workspace, by
+                          their ID, login or name there
+  --as WHO                With import: who you were there, likewise
+  --give                  With adopt: give the sessions that can be given
   --recovery-code CODE    With remove and recover: your recovery code
   --forget                With recovery: delete the saved copy. With allowed: empty the list
   --host DEVICE           With sessions: the device key, or its start, of a member's host
@@ -214,6 +238,14 @@ interface Context {
   waitMs: number;
 }
 
+async function refusing<T>(work: () => Promise<T>): Promise<T> {
+  try { return await work(); }
+  catch (error) {
+    if (error instanceof MeshError) throw new ConnectorSetupError(`${error.message}.`.replace(/\.\.$/, "."));
+    throw error;
+  }
+}
+
 async function act<T>(context: Context, command: MeshCommand, network: "none" | "dial" | "listen"): Promise<T> {
   try {
     if (await runningHost(context.directory)) return await askHost(meshDirectory(context.directory), command) as T;
@@ -267,6 +299,42 @@ async function workspaceOf(context: Context, text: string): Promise<{ logs: Host
   return { ...found, workspace };
 }
 
+interface Former { id: string; name?: string; login?: string }
+
+const formerLabel = (member: Former): string => `${member.name ?? member.id}${member.login ? ` (${member.login})` : ""}`;
+
+async function formerMember(logs: HostLogs, workspace: string, who: string): Promise<Former> {
+  const { source } = await refusing(() => importedFrom(logs, workspace));
+  const file = await importFile(logs, workspace, source);
+  return file ? match(file.members, who, item => [item.id, item.login, item.name], "member of that Pikibun server's workspace") : { id: who };
+}
+
+const counted = (count: number, what: string): string => `${count} ${what}${count === 1 ? "" : "s"}`;
+
+export function adoptionText(adoption: Adoption): string {
+  const { sessions } = adoption;
+  const lines = [`${adoption.name} (${adoption.workspace}) was imported from ${adoption.source.server}, where it was workspace ${adoption.source.workspace}.`,
+    `This host keeps ${counted(sessions.length, "session")} that Pikibun server made for it${sessions.length ? ":" : "."}`];
+  for (const item of sessions) {
+    const who = `${item.name ? `${item.name}, ` : ""}person ${item.person}`;
+    lines.push(`  ${item.title}`, `    ${item.session}, started ${item.createdAt}, owned there by ${item.member}`,
+      `    ${item.outcome === "given" ? `given to ${who}` : item.outcome === "gives" ? `would be given to ${who}` : `stays: ${item.reason}`}`);
+  }
+  const [given, gives, stays] = ["given", "gives", "stays"].map(outcome => sessions.filter(item => item.outcome === outcome).length) as [number, number, number];
+  if (!sessions.length) return `${lines.join("\n")}\n`;
+  if (adoption.given) {
+    lines.push(`Gave ${counted(given, "session")} to the people their owners became. ${stays + gives ? `${stays + gives} stay${stays + gives === 1 ? "s" : ""} as that Pikibun server left ${stays + gives === 1 ? "it" : "them"}, to give once that changes.` : "None is left."}`);
+  } else {
+    lines.push(`${gives} would be given and ${stays} stay${stays === 1 ? "s" : ""} as ${stays === 1 ? "it is" : "they are"}.`);
+    if (gives) {
+      lines.push(`"pikibun mesh adopt ${adoption.workspace.slice(0, 8)} --give" gives them, while the host runs. A session that was given is one of this workspace's:`,
+        "its members reach it over Pikibun's network as far as their roles allow, and that Pikibun server opens it no more.");
+    }
+  }
+  if (sessions.some(item => item.outcome === "stays" && item.person === undefined)) lines.push(`"pikibun mesh imported ${adoption.workspace.slice(0, 8)}" lists who became whom.`);
+  return `${lines.join("\n")}\n`;
+}
+
 function reached(announced: Announced | null | undefined): string {
   if (!announced || !announced.peers) return "No other host is known to tell yet: they learn of it when they next sync.";
   return `Told ${announced.reached} of ${announced.peers} other hosts now; the rest learn of it when they next sync.`;
@@ -315,9 +383,12 @@ export async function meshMain(given: string[], write: Write = text => { process
   const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
-    host: { type: "string" },
+    host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" },
   } });
-  const values = { ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }) };
+  const values = {
+    ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
+    ...(parsed.values.member === undefined ? {} : { member: named(parsed.values.member) }), ...(parsed.values.as === undefined ? {} : { as: named(parsed.values.as) }),
+  };
   const [command, ...rest] = parsed.positionals.map(named);
   if (values.help || command === undefined) { write(HELP); return; }
   const context: Context = { directory: stateDirectory(values["state-dir"]), relays: values.relay, bind: values.bind, write, waitMs };
@@ -392,10 +463,57 @@ export async function meshMain(given: string[], write: Write = text => { process
     return;
   }
   if (command === "invite" && takes(1)) {
-    const { workspace } = await workspaceOf(context, rest[0]!);
-    const made = await act<{ code: string; shown?: boolean }>(context, { type: "invite", workspace, role: values.role ?? "member" }, "listen");
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    const former = values.member === undefined ? undefined : await formerMember(logs, workspace, values.member);
+    const made = await act<{ code: string; role?: string; shown?: boolean }>(context,
+      { type: "invite", workspace, ...(former ? { member: former.id, ...(values.role === undefined ? {} : { role: values.role }) } : { role: values.role ?? "member" }) }, "listen");
     if (!made.shown) write(`${made.code}\n\nOn their host, within 15 minutes: pikibun mesh join <that code>\nIt works once.\n`);
+    if (former) write(`It admits them as ${made.role}, and whoever uses it is recorded as who ${formerLabel(former)} was on that Pikibun server.\n`);
     return;
+  }
+  if (command === "imported" && (takes(1) || takes(3))) {
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    if (takes(1)) {
+      const listing = await refusing(() => new ImportedMembers(logs).list(workspace));
+      write(`${rest[0]} was imported from ${listing.source.server}, where it was workspace ${listing.source.workspace}.\n`);
+      if (!listing.listed) write("This host doesn't keep the file it was imported from, so only the members someone became are listed, by their ID there.\n");
+      for (const member of listing.members) {
+        const became = member.person === undefined ? `nobody yet: "pikibun mesh invite ${workspace.slice(0, 8)} --member ${member.id}" shows a code for them`
+          : `is ${member.personName ? `${member.personName}, ` : ""}person ${member.person}, ${member.personRole ? `${member.personRole === "owner" || member.personRole === "admin" ? "an" : "a"} ${member.personRole} here` : "who has no role here now"}`;
+        write(`${(member.role ?? "").padEnd(12)} ${formerLabel(member)}\n             ${member.id}\n             ${became}\n`);
+      }
+      if (!listing.members.length) write("Nobody is recorded yet.\n");
+      return;
+    }
+    const former = await formerMember(logs, workspace, rest[1]!);
+    const member = rest[2] === "none" ? null : match(await logs.members(workspace), rest[2]!, item => [item.person, item.name], "member").person;
+    const announced = await act<Announced>(context, { type: "imported", workspace, member: former.id, person: member }, "dial");
+    write(`${member === null ? `Nobody is recorded as who ${formerLabel(former)} became any more` : `Recorded that ${member} is who ${formerLabel(former)} was on that Pikibun server`}.\n${reached(announced)}\n`);
+    return;
+  }
+  if (command === "adopt" && (takes(0) || takes(1))) {
+    await mine(context);
+    if (takes(0)) {
+      const made = await act<{ directory: string; workspaces: ServerMadeWorkspace[] }>(context, { type: "adopt" }, "none");
+      const total = made.workspaces.reduce((sum, item) => sum + item.sessions, 0);
+      write(`This host keeps ${counted(total, "session")} that a Pikibun server made, in ${made.directory}${total ? ":" : "."}\n`);
+      for (const item of made.workspaces) {
+        write(`  ${item.sessions} of that server's workspace ${item.workspace}\n`);
+        if (!item.imported.length) write("    which no workspace this host keeps was imported from: nobody reaches them over Pikibun's network, and they stay as they are\n");
+        for (const kept of item.imported) write(`    imported here as ${kept.name}: "pikibun mesh adopt ${kept.id.slice(0, 8)}" lists them\n`);
+      }
+      return;
+    }
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const given = new Map<string, Adoption["sessions"][number]>();
+    for (;;) {
+      const round = await act<Adoption>(context, { type: "adopt", workspace, give: values.give === true }, "none");
+      const gave = round.sessions.filter(item => item.outcome === "given");
+      for (const item of gave) given.set(item.session, item);
+      if (gave.length && round.sessions.some(item => item.outcome === "gives")) continue;
+      write(adoptionText({ ...round, sessions: [...[...given.values()].filter(item => !round.sessions.some(other => other.session === item.session)), ...round.sessions] }));
+      return;
+    }
   }
   if ((command === "role" && takes(3)) || (command === "leave" && takes(1))) {
     const { logs, person, workspace } = await workspaceOf(context, rest[0]!);
@@ -432,14 +550,21 @@ export async function meshMain(given: string[], write: Write = text => { process
       }
       throw new ConnectorSetupError("That isn't a workspace a Pikibun server exported.");
     }
+    const was = values.as === "none" ? undefined : values.as === undefined ? exported.members[0]! : match(exported.members, values.as, item => [item.id, item.login, item.name], "member in that file");
     const made = await act<{ workspace: string }>(context, { type: "import", name: exported.workspace.name, source: { server: exported.server, workspace: exported.workspace.id, exportedAt: exported.exportedAt } }, "none");
     const folder = join(meshDirectory(context.directory), "imports");
     await mkdir(folder, { recursive: true, mode: 0o700 });
     await writePrivate(join(folder, `${made.workspace}.json`), text, "replace");
+    if (was) await act(context, { type: "imported", workspace: made.workspace, member: was.id, person: (await mine(context)).person }, "none");
     write(`Founded workspace ${exported.workspace.name} from ${exported.server}, with you as its first owner.\n  ${made.workspace}\n`);
-    const others = exported.members.slice(1);
-    write(others.length ? `Its ${others.length} other member${others.length === 1 ? " joins" : "s join"} by a code each, with the role they had ("pikibun mesh invite ${made.workspace.slice(0, 8)} --role ROLE"):\n` : "It had no other member.\n");
-    for (const member of others) write(`  ${member.role.padEnd(12)} ${member.name}${member.login ? ` (${member.login})` : ""}\n`);
+    const others = exported.members.filter(member => member.id !== was?.id);
+    const short = made.workspace.slice(0, 8);
+    write(others.length ? `Its ${others.length}${was ? " other" : ""} member${others.length === 1 ? " joins" : "s join"} by a code each, which says who they were there, with the role they had ("pikibun mesh invite ${short} --member WHO"):\n`
+      : "It had no other member.\n");
+    for (const member of others) write(`  ${member.role.padEnd(12)} ${member.name}${member.login ? ` (${member.login})` : ""}\n               ${member.id}\n`);
+    if (others.some(member => member.role === "owner")) write("A code admits who was its owner there as an admin: \"pikibun mesh role\" makes them an owner after.\n");
+    write(was ? `You are recorded as who ${formerLabel(was)} was there: the sessions that Pikibun server made for them become yours on the hosts that give them ("pikibun mesh adopt ${short}").\n`
+      : `Nobody is recorded as who you were there. "pikibun mesh imported ${short} WHO MEMBER" records who became whom.\n`);
     write("Its settings are kept beside this host's logs for the steps that will read them; none does yet.\n");
     return;
   }

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { createConnector, controlPlaneOrigin, LocalViewUnavailable, type LocalConnector } from "./connector.js";
-import { assertConnectorPlatform, assertPrerequisites, defaultStateDir, hostIsolation, loadConnectorModels, npmPrerequisite, pythonVenvPrerequisite, savedPairing, appUnsandboxedWarning, verifySandboxIsolation, isolationMessage, type HostIsolation } from "./connect-setup.js";
+import { ALONE, aloneNotice, assertConnectorPlatform, assertPrerequisites, defaultStateDir, hostIsolation, loadConnectorModels, npmPrerequisite, pythonVenvPrerequisite, savedPairing, appUnsandboxedWarning, verifySandboxIsolation, isolationMessage, type HostIsolation } from "./connect-setup.js";
 import { stdioTransport, type Transport } from "./app-host-transport.js";
 import { pairingCodePattern, pairingIdPattern, type HostError, type HostErrorCode, type HostEvent, type HostInspection, type HostRequest, type HostState, type StartRequest } from "../../../packages/shared/src/app-host-protocol.js";
 import { RunnerLeaseBusyError } from "./lease.js";
@@ -26,10 +26,12 @@ const revision = z.string().regex(/^[0-9a-f]{32}$/);
 const entryName = z.string().regex(/^[^\u0000-\u001f\u007f]{1,300}$/);
 const developmentOptions = { allowFaux: z.boolean().optional(), allowInsecureLoopback: z.boolean().optional() };
 const isolationOptions = { experimentalSandbox: z.boolean().optional() };
-const hostRequestSchema: z.ZodType<HostRequest> = z.discriminatedUnion("type", [
+type Start = Omit<StartRequest, "server"> & { server?: string };
+type Asked = Exclude<HostRequest, StartRequest> | Start;
+const hostRequestSchema: z.ZodType<Asked> = z.discriminatedUnion("type", [
   z.object({ type: z.literal("inspect"), id: requestId, ...isolationOptions, ...developmentOptions }).strict(),
   z.object({
-    type: z.literal("start"), id: requestId, server: z.string().min(1).max(2048),
+    type: z.literal("start"), id: requestId, server: z.string().min(1).max(2048).optional(),
     pairing: z.object({ id: z.string().regex(pairingIdPattern), code: z.string().regex(pairingCodePattern) }).strict().optional(),
     replacePairing: z.boolean().optional(), unsandboxedConsent: z.boolean().optional(),
     models: z.array(z.object({ provider: z.string().min(1).max(128), modelId: z.string().min(1).max(256) }).strict()).min(1).max(200).optional(),
@@ -99,7 +101,7 @@ async function inspect(allowFaux = false, allowInsecureLoopback = false, experim
   return inspection;
 }
 
-async function start(request: StartRequest): Promise<void> {
+async function start(request: Start): Promise<void> {
   if (running) throw new HostFailure("already-running", "The host is already running.");
   let chosen: HostIsolation;
   try { chosen = await isolation(request.experimentalSandbox); }
@@ -110,30 +112,33 @@ async function start(request: StartRequest): Promise<void> {
   const sandbox = unsandboxed ? undefined : chosen.sandbox;
   if (unsandboxed && request.unsandboxedConsent !== true) throw new HostFailure("consent-required", "This computer has no isolated sandbox: running the host needs your consent to run agent work directly on it.");
   assertPrerequisites(prerequisites, unsandboxed, "");
-  let server: string;
-  try { server = controlPlaneOrigin(request.server, request.allowInsecureLoopback); }
+  let asked: string | undefined;
+  try { asked = request.server === undefined ? undefined : controlPlaneOrigin(request.server, request.allowInsecureLoopback); }
   catch { throw new HostFailure("setup", "The server must be an HTTPS origin such as https://pikibun.com."); }
+  if (asked === undefined && request.pairing) throw new HostFailure("setup", "A pairing code is a Pikibun server's: name the server it is from.");
   const localModels = await loadConnectorModels({ allowFaux: request.allowFaux, models: request.models });
   const replace = request.pairing !== undefined && request.replacePairing === true;
   const paired = replace ? undefined : await savedPairing(stateDir, request.allowInsecureLoopback);
-  if (!request.pairing && !paired) throw new HostFailure("not-paired", "This computer is not paired yet. In Pikibun, open Settings › Hosts, create a pairing code, then enter its pairing ID and code here.");
+  if (asked !== undefined && !request.pairing && !paired) throw new HostFailure("not-paired", "This computer is not paired yet. In Pikibun, open Settings › Hosts, create a pairing code, then enter its pairing ID and code here.");
   if (request.pairing && paired) throw new HostFailure("already-paired", "This computer is already paired. Choose \"Replace existing pairing\" to pair it again, or start without a new code to keep using it.");
-  if (paired && paired !== server) throw new HostFailure("server-mismatch", `This computer is paired with ${paired}, not ${server}. Pair it again with a code from ${server}, or switch the server back in Settings.`);
+  if (asked !== undefined && paired && paired !== asked) throw new HostFailure("server-mismatch", `This computer is paired with ${paired}, not ${asked}. Pair it again with a code from ${asked}, or switch the server back in Settings.`);
   if (running) throw new HostFailure("already-running", "The host is already running.");
+  const server = asked ?? paired;
+  const served = server === undefined ? {} : { server };
   const pairing = request.pairing && { id: request.pairing.id, code: request.pairing.code };
   const relays = meshRelays();
   const verified = !unsandboxed && !backend ? await verifySandboxIsolation() : undefined;
   const capabilities = { platform: process.platform, sandbox: verified?.ok === true, productionShell: false };
-  privateHome ??= startPrivateHome({ localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}), identityDir, allowFaux: request.allowFaux, capabilities });
+  if (server !== undefined) privateHome ??= startPrivateHome({ localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}), identityDir, allowFaux: request.allowFaux, capabilities });
   const connector = createConnector({
-    dataDir: stateDir, identityDir, server, pairing, replacePairing: replace, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),
+    dataDir: stateDir, identityDir, ...served, pairing, replacePairing: replace, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),
     allowInsecureLoopback: request.allowInsecureLoopback, allowFaux: request.allowFaux, ...(privateHome ? { privateHome } : {}),
     capabilities, mesh: { relays }, onMeshAddress: meshAnnouncer(line => log("info", line), relays, stateDir),
     onStatus: state => {
       if (running?.connector !== connector) return;
       if (state !== "stopped") {
         const connectorId = state === "connected" ? connector.connectorId : undefined;
-        status(state, { server, unsandboxed, ...(sandbox ? { sandbox } : {}), ...(connectorId ? { connectorId } : {}) });
+        status(state, { ...served, unsandboxed, ...(sandbox ? { sandbox } : {}), ...(connectorId ? { connectorId } : {}) });
         return;
       }
       const expected = running.stopRequested;
@@ -145,14 +150,19 @@ async function start(request: StartRequest): Promise<void> {
   });
   const current = { connector, stopRequested: false };
   running = current;
-  status("starting", { server, unsandboxed, ...(sandbox ? { sandbox } : {}) });
+  status("starting", { ...served, unsandboxed, ...(sandbox ? { sandbox } : {}) });
   log("info", unsandboxed
     ? "Running unsandboxed: commands execute directly on this machine."
     : backend ? `Experimental ${backend.kind === "seatbelt" ? "macOS (Seatbelt)" : "Windows (process container)"} sandbox: not yet verified; report what breaks.`
     : isolationMessage(verified));
-  log("info", "Host configuration (command time limit, GPU, Git credentials, repository cache) is set in Pikibun: Settings › Hosts › this host.");
+  log("info", server === undefined ? ALONE : "Host configuration (command time limit, GPU, Git credentials, repository cache) is set in Pikibun: Settings › Hosts › this host.");
   void connector.start().then(
-    () => log("info", `Connected to ${server}.`),
+    async () => {
+      if (server !== undefined) return log("info", `Connected to ${server}.`);
+      if (running?.connector !== connector || current.stopRequested) return;
+      status("connected", { unsandboxed, ...(sandbox ? { sandbox } : {}) });
+      if (connector.mesh) log("info", await aloneNotice(connector.mesh).catch(() => "It is running."));
+    },
     async (error: unknown) => {
       if (current.stopRequested) return;
       current.stopRequested = true;
@@ -186,7 +196,7 @@ async function login(id: number, provider: string, method: "oauth" | "api_key"):
   }
 }
 
-async function handle(request: HostRequest): Promise<void> {
+async function handle(request: Asked): Promise<void> {
   try {
     if (request.type === "providers") {
       let providers;

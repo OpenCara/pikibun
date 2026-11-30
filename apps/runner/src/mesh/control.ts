@@ -9,6 +9,7 @@ import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
 import type { MemberRole } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { createFilled } from "../identity.js";
+import { ImportedMembers } from "../imported-members.js";
 import type { HostLogs } from "./logs.js";
 import { MeshSessions } from "./sessions.js";
 
@@ -26,7 +27,9 @@ export type MeshCommand =
   | { type: "remove-device"; device: string; recovery?: string }
   | { type: "name"; name: string }
   | { type: "create"; name: string }
-  | { type: "invite"; workspace: string; role: string }
+  | { type: "invite"; workspace: string; role?: string; member?: string }
+  | { type: "imported"; workspace: string; member: string; person: string | null }
+  | { type: "adopt"; workspace?: string; give?: boolean }
   | { type: "role"; workspace: string; member: string; role: string }
   | { type: "rename"; workspace: string; name: string }
   | { type: "hand-over"; workspace: string; member: string; former: string }
@@ -55,8 +58,9 @@ async function hosted(logs: HostLogs, sessions: MeshSessions, workspace: string,
 
 export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given?: MeshSessions): Promise<unknown> {
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
-  if (command.type === "share" || command.type === "hosted" || command.type === "allowed") {
+  if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
+    if (command.type === "adopt") return command.workspace === undefined ? sessions.serverMade() : sessions.adoption(command.workspace, command.give === true);
     if (command.type === "share") return { shared: await sessions.share(command.workspace, command.shared) };
     if (command.type === "hosted") return hosted(logs, sessions, command.workspace, command.host);
     return command.forget ? { forgotten: await sessions.forgetAllowed() } : { allowed: await sessions.allowed() };
@@ -75,9 +79,12 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "remove-device") return logs.removeDevice(command.device, command.recovery === undefined ? undefined : await recoverySigner(command.recovery));
   if (command.type === "name") return logs.set("name", command.name);
   if (command.type === "create") return { workspace: await logs.foundWorkspace(command.name) };
+  if (command.type === "imported") return new ImportedMembers(logs).set(command.workspace, command.member, command.person);
   if (command.type === "invite") {
-    if (!(invitedRoles as readonly string[]).includes(command.role)) throw new MeshError(400, `A role to invite to is one of ${invitedRoles.join(", ")}`);
-    return { code: await logs.inviteCode(command.workspace, command.role as (typeof invitedRoles)[number]) };
+    if (command.member !== undefined) return new ImportedMembers(logs).invite(command.workspace, command.role, command.member);
+    const role = command.role ?? "member";
+    if (!(invitedRoles as readonly string[]).includes(role)) throw new MeshError(400, `A role to invite to is one of ${invitedRoles.join(", ")}`);
+    return { code: await logs.inviteCode(command.workspace, role as (typeof invitedRoles)[number]) };
   }
   if (command.type === "role") {
     if (!ROLES.includes(command.role)) throw new MeshError(400, `A role is one of ${ROLES.join(", ")}`);

@@ -7,6 +7,7 @@ import { readConnectorState } from "./connector.js";
 import { createFauxLocalModels, loadLocalPiModels, readPiSettings, type LocalModels } from "./local-pi.js";
 import type { Prerequisite, PrerequisiteFix } from "../../../packages/shared/src/app-host-protocol.js";
 import { aptFix, fixes, linuxPackages } from "./prerequisite-fixes.js";
+import type { HostMesh } from "./mesh/host.js";
 import { ConnectorSetupError } from "./protocol.js";
 import { bashPath, gitForWindowsRoot, SANDBOX_SHELL_HINT, sandboxNodePath, sandboxShellPath } from "./platform.js";
 import { MXC_SDK_VERSION, mxcEntry, mxcInstallHint, windowsRuntimeDirectory } from "./sandbox-backend.js";
@@ -284,6 +285,16 @@ export async function hostIsolation(experimental?: { stateDir: string }): Promis
 
 export async function savedPairing(dataDir: string, allowInsecureLoopback = false): Promise<string | undefined> {
   return (await readConnectorState(dataDir, undefined, allowInsecureLoopback))?.controlPlaneUrl;
+}
+
+export const ALONE = "This host is paired with no Pikibun server: it serves Pikibun's peer-to-peer network alone (\"pikibun mesh --help\").";
+
+export async function aloneNotice(mesh: Pick<HostMesh, "logs">): Promise<string> {
+  const { person, state } = await mesh.logs.me();
+  const name = typeof state.settings.name === "string" ? state.settings.name.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 100) : "";
+  const workspaces = (await mesh.logs.workspaces()).filter(item => !item.continued && item.role).length;
+  return `It is a device of ${name ? `${name}, ` : ""}person ${person}, and keeps ${workspaces} workspace${workspaces === 1 ? "" : "s"} you are in.`
+    + (workspaces ? "" : " \"pikibun mesh create NAME\" founds one; \"pikibun mesh join CODE\" joins one, or makes this host a device of an identity you already have.");
 }
 
 export function appUnsandboxedWarning(): string {
