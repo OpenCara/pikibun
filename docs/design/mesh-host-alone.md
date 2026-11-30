@@ -122,8 +122,8 @@ the same records.)
   names another member of the file, and `--as none` records nobody.
 - **By an invitation that names the member.** `pikibun mesh invite WORKSPACE --member WHO`, where `WHO` is a member
   of the file by ID, login or name. The code admits one person, with the role the file gave that member unless
-  `--role` says otherwise (the file's owner is admitted as an admin, and made an owner after), and the inviting host
-  then signs the record for whoever used it. Only an owner's invitation names a member; an admin invites as before,
+  `--role` says otherwise (the file's owner is admitted as an admin, and `pikibun mesh role` makes them an owner
+  after), and the inviting host then signs the record for whoever used it. Only an owner's invitation names a member; an admin invites as before,
   and an owner records the member after. An invitation is refused for a member someone is already recorded as.
 - **By hand.** `pikibun mesh imported WORKSPACE WHO MEMBER` records that `MEMBER` of the workspace is who `WHO`
   was, and `none` takes a record away. `pikibun mesh imported WORKSPACE` lists the file's members and who each became.
@@ -291,7 +291,8 @@ two tests of a record's form and of a given session's record run, as
   whom; the host that gives leaves that member's session until it holds their log, and gives it after a sync. A
   session whose ID a member asks a new session for is refused them.
 - A host that isn't running lists and gives nothing, and the command that answers for it while a code is open
-  records who used the code; a workspace founded in the mesh has no such sessions.
+  records who used the code; a workspace founded in the mesh has no such sessions; and two workspaces imported
+  from one are both named for its sessions, with the warning.
 - A portable session and one on a model its host no longer offers stay, each with its reason.
 - A paired connector that is connected to a server (a socket that welcomes it, a runner of the real kind) gives a
   session that server's runner has open, and that runner then has no such session; one that is working stays, and
@@ -322,6 +323,8 @@ answered with a reason and not copied; and what the app or the Pikibun server sh
 5. A session keeps the tools it had but for the ones a Pikibun server served, and loses its owner's Git identity
    and environment variables.
 6. A host alone starts neither the computer's own Pikibun nor reads the identity key.
+7. Where a workspace was imported from is what its first log's founding operation says: no setting changes it, an
+   owner's included.
 
 ## Not built
 

@@ -432,6 +432,12 @@ test("a host that isn't running lists what it would give and gives nothing, and 
   assert.match(output, /No host is running here[^]*The code was used\.\nIt admits them as collaborator, and whoever uses it is recorded as who Bo \(bo\) was on that Pikibun server\.\n$/);
   assert.ok((await run(left.directory, "imported", ws)).includes(`collaborator Bo (bo)\n             github:2\n             is person ${peer.person}, a collaborator here\n`),
     "the command that answers for a host that isn't running records who used its code");
+
+  const second = workspaceId(await run(left.directory, "import", await exported(left.directory, team)));
+  assert.match(await run(left.directory, "adopt"), new RegExp(`5 of that server's workspace ${TEAM}\\n {4}imported here as Team: "pikibun mesh adopt (${ws.slice(0, 8)}|${second.slice(0, 8)})" lists them\\n`
+    + ` {4}imported here as Team: "pikibun mesh adopt (${ws.slice(0, 8)}|${second.slice(0, 8)})" lists them\\n {4}More than one workspace here says it was imported from that one`),
+    "where two workspaces say they were imported from one, the host's person is told, and chooses by its ID");
+  await assert.rejects(run(left.directory, "adopt", "Team"), /More than one workspace matches "Team": give more of its ID/);
 });
 
 test("a session stays, with the reason said, where another connection of the computer may have it or its host can't run it", sessions, async t => {
