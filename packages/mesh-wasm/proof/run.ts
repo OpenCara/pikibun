@@ -265,7 +265,7 @@ async function main(): Promise<number> {
   const keysAddress = () => `${site.origin}/keys.html?${query}`;
 
   if (values.keep) {
-    console.log(`Open ${site.origin}/ in a browser on this computer: each visit is enrolled by a new code.\nIts keys: ${keysAddress()}\nThe logs' tests: ${site.origin}/rules.html\nStop with Ctrl-C.`);
+    console.log(`Open ${site.origin}/ in a browser on this computer: each visit is enrolled by a new code.\nIts keys: ${keysAddress()}\nThe transport: ${site.origin}/transport.html?relay=${encodeURIComponent(relayParam)}\nThe logs' tests: ${site.origin}/rules.html\nStop with Ctrl-C.`);
     await new Promise<void>(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
     return 0;
   }
@@ -316,6 +316,10 @@ async function main(): Promise<number> {
   if (between) console.log(`  (between two endpoints of the page itself, through a ${between.path.kind}: ${between.thereMiBs} and ${between.backMiBs} MiB/s)`);
   const served = await page.evaluate<{ pings: number }>("globalThis.proof.served");
 
+  const transport = await finished(page, `${site.origin}/transport.html?relay=${encodeURIComponent(relayParam)}`, 180_000, "The transport's page");
+  console.log(`✓ between two endpoints of one page, the transport does what its interface says: ${(transport.cases as { name: string; ms: number }[]).map(item => `${item.name} (${item.ms} ms)`).join("; ")}`
+    + `. A dial that was turned away failed after ${transport.repeatedDials.refusedInMs} ms and arrived ${transport.repeatedDials.afterRefusal} more time(s); one of another protocol, ${transport.repeatedDials.afterAnotherProtocol}`);
+
   const first = await finished(page, keysAddress(), 120_000, "The key's page");
   const second = await finished(page, keysAddress(), 120_000, "The key's page, loaded again");
   if (!first.supported || !first.device.created || second.device.created || first.device.publicKey !== second.device.publicKey) throw new Error("The browser's key didn't outlive the page");
@@ -356,7 +360,7 @@ async function main(): Promise<number> {
     console.log(`✓ the logs' rules: ${rules.passed} tests of tests/user-log.test.ts and tests/workspace-log.test.ts passed in the browser in ${(rules.ms / 1000).toFixed(1)} s (Ed25519: ${rules.ed25519.signMs} ms to sign, ${rules.ed25519.verifyMs} ms to verify)`);
   }
 
-  const report = { at: new Date().toISOString(), built, browser: browser.version, relays: relays === "default" ? "default" : relays, policy: site.policy, page: { ...peer, served }, hostPings: { ms: pings, path: hostPath }, speed, keys: { first, second }, rules };
+  const report = { at: new Date().toISOString(), built, browser: browser.version, relays: relays === "default" ? "default" : relays, policy: site.policy, page: { ...peer, served }, hostPings: { ms: pings, path: hostPath }, speed, transport, keys: { first, second }, rules };
   if (values.json) await writeFile(values.json, `${JSON.stringify(report, null, 2)}\n`);
   return 0;
 }

@@ -31,6 +31,9 @@ iroh's public relays and through iroh's relay on the same computer, a page:
 The page and the host need not share a relay: in most runs the page chose iroh's relay in the western United States
 and the host the one in Europe.
 
+Firefox 159 did all of it as well, in the build Playwright ships and through the relay on the same computer only
+([What was checked](#what-was-checked)).
+
 ## The package
 
 `packages/mesh-wasm` holds three things.
@@ -142,7 +145,7 @@ A browser opens no UDP socket, so each of its paths is a WebSocket to a relay.
 The logs' rules (`mesh-log.ts`, `log-rules.ts`, `user-log.ts` and `workspace-log.ts` in `packages/shared`) had only
 run in Node.js. In Chromium, all 26 tests of `tests/user-log.test.ts` and `tests/workspace-log.test.ts` pass, the
 files themselves and not a copy: signing and verifying, strict parsing, and the 300 random logs of each kind, judged
-reversed and shuffled. They take 3.4 to 4.0 seconds. The proof bundles the two files with small stand-ins for
+reversed and shuffled. They take 3.4 to 4.0 seconds there, and 6.9 in Firefox. The proof bundles the two files with small stand-ins for
 `node:test` and `node:assert` (`proof/shims`) and runs them in the page.
 
 **A browser without Ed25519 in WebCrypto** (Chrome before 137, Firefox before 129, Safari before 17) can't be a
@@ -271,8 +274,8 @@ asks. That a browser can be dialled was checked all the same, with the proof's d
   with a removal that doesn't keep it ([Devices in a workspace](mesh-log.md#devices-in-a-workspace)).
 - **Once no page of that origin is open: nothing new.** The key can't be taken along. The proofs already given
   run out within fifteen minutes.
-- **It can't read the key.** Chromium refused to export it in every format (`pkcs8`, `jwk`, `raw`), before and
-  after it was stored and read back.
+- **It can't read the key.** Chromium and Firefox refused to export it in every format (`pkcs8`, `jwk`, `raw`),
+  before and after it was stored and read back.
 
 Two things follow. **What a browser's key may sign in a workspace's log is the larger exposure, and is open**: the
 rules let a person's browser do there whatever the person may, and
@@ -318,6 +321,15 @@ proxy from the environment, and through one that lets no relay through, a page n
   millisecond. A write that waits, because nobody read the 1,216 KiB before it, is given up by a reset as fast. A
   read fails when the peer resets. An endpoint refuses `"none"` for relays, a `bind`, a key that isn't 32 bytes,
   and a plain relay from an HTTPS page.
+- **The transport's contract, between two endpoints of one page** (`proof/transport.ts`): the cases part 5a holds
+  the Node.js backing to (`tests/mesh-transport.test.ts` on its branch), written again for a relay. An endpoint's
+  key is the public half of the 32 bytes it was given, as WebCrypto derives it, so a device key means the same to
+  iroh and to the logs. A connection is dialled by key and relay alone, tells each side the other's key, says it
+  goes through a relay, and says when it closed. 200,000 bytes arrive whole and in order, then the end, again and
+  again; each side writes its own half; a reset, a stop and a closed connection each end what waited on them. An
+  endpoint turns a connection away, finishes no handshake of another protocol, and has no next connection once it
+  is closed. One thing differs from two endpoints on one computer without a relay: a dial that is turned away, or
+  is of another protocol, can arrive a second time before its dialler gives up, so whoever accepts sees it twice.
 - **The keys.** The page makes a device key; exporting it is refused; the page is loaded again and finds the same
   key, still not exportable. An operation it signs is verified in Node.js. Each load connects with another
   connection key to a stand-in for a host, which is iroh's Node.js binding answering `challenge` and `device` as
@@ -340,9 +352,15 @@ with nothing cached, took under six minutes, most of them compiling the two tool
 public relays the proof was run by hand, four times, and once more with the page served from an `https://` address
 through a tunnel.
 
+In Firefox the three pages were opened by hand, once, with a script that isn't in the repository: Firefox 159 as
+Playwright ships it, headless, with the relay on the same computer. Everything above held there: the first
+answer came 0.64 seconds after the page began to load, the key couldn't be exported and outlived the page, and
+the 26 tests passed. Playwright's WebKit didn't start on that computer, so nothing is known of it.
+
 ## Not checked, not built
 
-- **Any browser but Chromium 157**: Firefox, Safari, and a phone's browser. Safari's seven days in particular.
+- **Safari and any other WebKit, and a phone's browser.** Safari's seven days in particular. Firefox as Mozilla
+  ships it, and Firefox through a relay on the internet. Nothing in CI runs any browser but the runner's Chrome.
 - **The host's half** of the connection key, and with it a browser enrolled by a key it can't export against a
   real host: the stand-in proves the exchange and the check, not a host's use of them.
 - **Part 5a's endpoint over this transport.** The interface was followed as it stood on 5a's branch when this was

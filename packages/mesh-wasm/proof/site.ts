@@ -7,7 +7,7 @@ import { build } from "esbuild";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = join(here, "..", "pkg");
-const PAGES = ["page", "rules", "keys"] as const;
+const PAGES = ["page", "transport", "keys", "rules"] as const;
 type PageName = (typeof PAGES)[number];
 
 export const defaultRelayHosts = "*.relay.n0.iroh.link.";

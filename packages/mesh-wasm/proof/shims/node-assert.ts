@@ -76,4 +76,16 @@ async function rejects(work: Promise<unknown> | (() => Promise<unknown>), expect
   if (!matches(thrown, wanted)) fail(said, `The rejection doesn't fit: ${thrown instanceof Error ? thrown.message : shown(thrown)}`);
 }
 
-export default Object.assign(ok, { ok, equal, deepEqual, match, throws, rejects, strictEqual: equal, deepStrictEqual: deepEqual });
+interface Assert {
+  (value: unknown, message?: string): asserts value;
+  ok(value: unknown, message?: string): asserts value;
+  equal(actual: unknown, expected: unknown, message?: string): void;
+  deepEqual(actual: unknown, expected: unknown, message?: string): void;
+  match(actual: string, expected: RegExp, message?: string): void;
+  throws(work: () => unknown, expected?: Expected | string, message?: string): void;
+  rejects(work: Promise<unknown> | (() => Promise<unknown>), expected?: Expected | string, message?: string): Promise<void>;
+}
+
+const assert: Assert = Object.assign(ok, { ok, equal, deepEqual, match, throws, rejects });
+
+export default assert;
