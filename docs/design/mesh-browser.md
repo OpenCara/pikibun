@@ -1,11 +1,13 @@
 # A browser as a peer of the mesh
 
-Status: built, on the branch of [the cut-over](mesh.md#the-cut-over), as part 5b of [step 5](mesh.md#step-5-in-parts):
+Status: part 5b of [step 5](mesh.md#step-5-in-parts) is built, on the branch of [the cut-over](mesh.md#the-cut-over):
 iroh for a browser, the browser's half of its keys, and a proof of both in a real browser (`packages/mesh-wasm`).
-Nothing uses it yet: the app that does is part 5d. What a host has to accept for a browser's key is designed here and
-**not built**, since part 5a is moving the files it belongs in
-([What a host has to accept](#what-a-host-has-to-accept)). [What was checked](#what-was-checked) says how each claim
-here was tested, and [Not checked, not built](#not-checked-not-built) what wasn't.
+The first half of part 5d is built on it and **not settled**: the mesh's own client in a page, with its logs in
+IndexedDB; the host's half of a browser's key; and what else limits that key. Several of its choices are the owner's
+to make and are marked **proposed** where they are described, and two things it changes break what other parts of
+the branch were built on ([What it breaks](#what-it-breaks)). [What was checked](#what-was-checked) says how each
+claim here was tested, and [Not checked, not built](#not-checked-not-built) what wasn't, which includes one failure
+whose cause isn't known.
 
 Decision 10 of [the mesh](mesh.md#decisions) makes a browser a peer with a device key of its own, reached only through
 a relay, whose key the page can use but not export. Nobody had tried any of it: iroh publishes no package for a
@@ -36,17 +38,23 @@ Firefox 159 did all of it as well, in the build Playwright ships and through the
 
 ## The package
 
-`packages/mesh-wasm` holds three things.
+`packages/mesh-wasm` holds five things.
 
 - **A Rust crate** (`src/lib.rs`), compiled to WebAssembly with wasm-bindgen. It wraps the part of iroh that the
   mesh's endpoint uses and nothing else: an endpoint, connections, two-way streams. It applies iroh's minimal preset,
   as a host does, so it never uses iroh's lookup service: it doesn't publish itself, and a peer is dialled only by a
-  full address.
+  full address. It takes the most streams a peer may hold when the endpoint is made, which is before any handshake
+  ([whether that holds](#not-checked-not-built) isn't settled).
 - **The transport** (`src/transport.ts`): `browserTransport(loadMeshWasm({ module }))` is a `MeshTransport`, the
-  interface part 5a defines for the three backings of iroh
-  (`packages/shared/src/mesh-transport.ts` on 5a's branch; mirrored in `transport.ts` until both are on the cut-over's
-  branch, when the copy is to become an import).
+  one interface of `packages/shared/src/mesh-transport.ts`, which it imports: the copy part 5b carried is gone.
 - **The browser's keys** (`src/browser-device.ts`): [The key that can't be exported](#the-key-that-cant-be-exported).
+- **The browser's storage** (`src/browser-storage.ts`, `src/browser-database.ts`): IndexedDB behind the two
+  interfaces a device keeps things through ([What a browser keeps](#what-a-browser-keeps)).
+- **The client in a page** (`src/browser-peer.ts`): `openBrowserPeer({ wasm, name, relays })` opens the device key,
+  the storage and `MeshClient` ([an app's side](mesh-apps.md#an-apps-side)) as a device of kind `browser`, whose
+  endpoint has a key made for that opening and proves the device key on each connection. Its `forget()` closes the
+  client, clears the storage and deletes the key. A page is to call it before it asks to be enrolled again
+  ([why](#what-else-limits-a-browsers-key-proposed)); nothing calls it by itself.
 
 Where it differs from the Node.js binding, as `apps/runner/src/mesh/endpoint.ts` uses that:
 
@@ -220,12 +228,12 @@ public relays, once for each host a page connects to.
   round trip, so it could be shorter.
 - **The device key**: as its enrolment says, seven days as hosts give it today.
 
-### What a host has to accept
+### What a host accepts
 
-Not built. The files are `packages/shared/src/mesh.ts` for the messages and `apps/runner/src/mesh/endpoint.ts`, or
-what part 5a makes of it, for the rest. `verifyConnectionProof` and `connectionStatement` in
-`packages/mesh-wasm/src/browser-device.ts` are the check itself, written with what a host already uses (WebCrypto,
-`canonicalJson`), to be moved beside the messages.
+Built, and **proposed** as a whole: the owner has seen it and not answered. The messages are in
+`packages/shared/src/mesh.ts`, the statement and its check in `mesh-proof.ts`, and both sides of the exchange in the
+endpoint every peer shares (`mesh-endpoint.ts`), so an app that shows a browser a code takes its proof as a host
+does. Where what is built differs from what part 5b proposed, the item says so.
 
 1. **Two requests more**, each one message either way like `ping`:
 
@@ -235,34 +243,60 @@ what part 5a makes of it, for the rest. `verifyConnectionProof` and `connectionS
    | `{ "type": "device", "device": "…", "signature": "…" }` | `{ "type": "ok" }`, or an error with status 403 |
 
 2. **For `challenge`**, the host keeps the nonce and when it made it, with the connection: one at a time, a new one
-   replacing the last. Anybody may ask; a stranger gets a nonce and nothing else, and it costs the host a few bytes
-   for as long as the connection lasts.
+   replacing the last. Anybody who connected may ask; a stranger gets a nonce and nothing else, and it costs the
+   host a few bytes for as long as the connection lasts. Differs: a peer asks only on a connection it opened. On
+   one the host dialled, both requests are refused, so a key is proven only towards the side that was dialled.
 3. **For `device`**, the host takes the connection's nonce away, whatever comes next, and accepts only if all of
    this holds: there was one; it is at most 60 seconds old; and the signature is the named device's over the
    statement made of **the key iroh proved for this connection**, the named device, **the host's own device key**
    and that nonce. The connection key is never taken from the message: it is the one thing iroh vouches for.
+   Added: a connection that proved one device takes no proof of another, for as long as it lasts.
 4. **From then on, on that connection only**, the asking device is the named one and not the key iroh proved: for
-   `enrol`, for the logs' requests and for sessions alike. Until fifteen minutes after the nonce was made, when
-   the connection is again its own key's and a request that needs a device is answered 401, which tells the asker
-   to prove again. A watch is decided again at every look, as now, so one whose proof ran out ends.
+   `enrol`, for the logs' requests and for sessions alike. Until fifteen minutes after the nonce was made. Differs:
+   the connection isn't then its own key's again. Whatever it asks but a `ping`, a `challenge` and a `device` is
+   answered 401, which tells the asker to prove again: the endpoint can't tell which requests need a device. A
+   watch is decided again at every look, so one whose proof ran out ends, with 401. The fifteen minutes are counted
+   on a clock that runs from when the process started, not on the computer's date; what that clock does while a
+   computer sleeps wasn't checked.
 5. **Only for browsers** (proposed). With a proof in force a host enrols only a `browser`, and answers for a
    device only where the named person's log lists it as one. And it answers for a `browser` device only on a proven
-   connection. A host's or an app's key is its endpoint's and never needs this, so their keys stay what iroh alone
-   proves; and no page can skip the design by keeping an exportable key and connecting with it.
-6. **The asker's side**, in the endpoint part 5a writes: where it is given a prover, it asks `challenge` and sends
-   `device` on each new connection before anything else, again on a 401, and again before fifteen minutes are up
-   while it holds the connection. `BrowserDevice.prove` is that prover.
+   connection: it gives such a key no workspace's log and no list of workspaces, admits it to none, and answers it
+   for no session. A host's or an app's key is its endpoint's and never needs this, so their keys stay what iroh
+   alone proves; and no page can skip the design by keeping an exportable key and connecting with it.
+6. **The asker's side** (`MeshEndpoint`, where it is given a prover): it asks `challenge` and sends `device` on each
+   new connection before anything else, and again when a request is answered 401, after which it asks that request
+   once more. It is also to prove again every ten minutes while it holds the connection, by a timer; that timer
+   never ran in a test ([Not checked, not built](#not-checked-not-built)). `BrowserDevice.prover()` is that prover.
+   An endpoint with a prover accepts no connection.
+
+**A code says what it enrols** (proposed, and new here). An enrolment code is made for a browser
+(`pikibun mesh enrol --browser`) or for a host or an app, and enrols nothing else. Without it the asker chose: a
+page handed a code could have asked to be enrolled as an app, with a key it kept as it liked and no end to its
+time. A code is taken away before what it enrols is looked at, as [a code is before a host acts](mesh-hosts.md#codes):
+so a browser's code that a host or an app tries is used up by the refusal, and by the same path a host's or an
+app's code that a browser tries. Only asking to be enrolled as a browser on a connection that proved no key, or as
+anything else on one that did, is refused with the code left.
 
 Enrolment needs nothing more. A new browser makes its device key, connects with a connection key to the host in
 the code, proves the device key, and sends `enrol` with the code's secret: the host signs the enrolment of the
-device it was just shown proof of, where today it signs the key iroh saw.
+device it was just shown proof of, where for a host and an app it signs the key iroh saw.
 
 ### A browser isn't dialled (proposed)
 
-A device says where it is reached in its person's log, by its device key. A browser's endpoint has another key at
-every page load, so there is nothing to say, and a browser signs no address: hosts never dial one, and send it no
-`log-changed`. What a host has for a browser goes on the connection the browser opened, or waits until the browser
-asks. That a browser can be dialled was checked all the same, with the proof's device key as its endpoint's.
+Built. A browser's endpoint has another key at every page load, so there is nothing for it to sign as where it is
+reached, and it signs no address; a person's log lists none for it whatever it signs
+([A person's log](mesh-log.md#a-persons-log)). Its endpoint accepts no connection: a peer that dials the key and
+relay it connects with is turned away. It shows no code, an invitation to a workspace included, since a code is
+answered by whoever dials the device that showed it; inviting someone takes one of the person's other devices.
+
+What a host has for a browser goes on the connection the browser opened, or waits until the browser asks:
+
+- A host that a browser tells of a change fetches it on that connection, and takes no address from the request.
+- A host tells a browser of a change in a log the browser asked it for on that connection, for as long as the
+  connection lasts and its proof holds ([how a device hears of changes](mesh-apps.md#where-it-is-reached)).
+
+Part 5b had checked that a browser can be dialled, with its device key as its endpoint's. That no longer happens,
+and the proof now checks the reverse.
 
 ### What whoever serves the page can do
 
@@ -284,20 +318,35 @@ with a key each, and a person enrols each.
 
 ### What else limits a browser's key (proposed)
 
-Decision 10 limits a browser's key in what it may do, and so far only its time does
+Decision 10 limits a browser's key in what it may do, and until this part only its time did
 ([what the owner confirmed](mesh-sessions.md#what-the-owner-confirmed), 6). What the page's script can sign says
-where the limits belong. Neither is built, and both are rules of the logs, which aren't this part's to change:
+where the limits belong. Both of these are built, in the rules of the logs, and both are **proposed**:
 
-- **In a workspace's log, a browser's signature counts for less than its person's role.** Today it counts for all
-  of it: a script in an owner's page could remove every admin, or hand the workspace over, in operations that
-  outlast the page. Proposed: from a device its person's log lists as a browser, nothing counts that appoints or
-  removes an owner or an admin, hands the workspace over, or sets a reserved key. That is the line a person's own
-  log already draws, where [a reserved key needs a full device](mesh-log.md#a-persons-log). What is left, a member
-  added or a setting changed, is what an admin or an owner undoes.
+- **In a workspace's log, a browser's signature counts for less than its person's role.** Before, it counted for
+  all of it: a script in an owner's page could remove every admin, or hand the workspace over, in operations that
+  outlast the page. Now an operation a browser signed is judged as an admin's at most, whatever its person is
+  ([how](mesh-log.md#devices-in-a-workspace)). So from a browser nothing counts that appoints, changes or removes
+  an owner or an admin, or sets a reserved key, and a browser names no successor. An owner or an admin doesn't step
+  down or leave from a browser either: the operation is kept and does nothing while they hold that role. And of
+  two changes made without knowledge of each other, a browser's stands as an admin's would, below any owner's own
+  device. What is left, a member added, changed or removed, a name and a setting, is what an admin or an owner
+  undoes. In a session a browser still does whatever its person may.
 - **A browser's time ends in the log too.** Its enrolment's time is acted on by hosts' clocks, for requests; the
-  rules read none, so an operation the key signs counts whenever it is signed. Proposed: when the time is up, the
-  device that enrolled it removes it, keeping what it had seen, as for any removed device
-  ([Devices in a workspace](mesh-log.md#devices-in-a-workspace)).
+  rules read none, so an operation the key signs counts whenever it is signed. Now a host removes it once its time
+  is up, when that host syncs, keeping what the host had seen of it, as for any removed device
+  ([Devices in a workspace](mesh-log.md#devices-in-a-workspace)): the first of the person's hosts in their log's
+  order at once, the next an hour later, and so on, then their apps while open. Part 5b proposed that the device
+  which enrolled it does; that device may be an app that is closed, or gone. What it doesn't close: between its
+  time and its removal, what the browser signs still counts; a person none of whose devices runs has nobody to
+  remove it; and the rules can't tell a removal that was due from any other, which changes nothing, since a full
+  device removes a browser whenever it likes.
+
+A workspace's judgement learns what a device is from its person's log: an enrolled key is what its enrolment says,
+and a removed one what its last enrolment that stands said. So a browser's key that is removed and then enrolled
+again as a host or an app is a full device in all it ever signed, what its removal dropped included
+([why a removal isn't final](mesh-log.md#what-it-doesnt-protect-against)). That is why a browser that was removed,
+or whose time is up, is to forget its key and make another before it is enrolled again; `forget()` does that, and
+nothing calls it for the page.
 
 ### The browser's half
 
@@ -307,6 +356,60 @@ verifies. Two tabs that start at once make one key between them: each makes a ca
 wins. `prove(challenge)` signs a connection statement, `signingKey` is what `signOperation` takes,
 `connectionSecret()` makes a page load's connection key, and `forget()` deletes the device key, which ends the
 device on this side; removing it from the person's log is another device's to do.
+
+## What a browser keeps
+
+Everything is in one IndexedDB database of the page's origin, `pikibun-mesh`, behind the two interfaces a device
+keeps things through ([what a platform supplies of storage](mesh-apps.md#what-a-platform-supplies-of-storage)):
+
+| Store | What it holds |
+|---|---|
+| `keys` | The device key, as part 5b made it |
+| `operations` | Each operation's text, by its log and its ID |
+| `logs` | For each log, a mark made at random when the log was first kept, and how many operations it holds: the two are its stamp, so a log that was forgotten and is kept again has another |
+| `kept` | A device's few things by name. A browser has one, whose device it is, and a second once its person chose between two successors of a workspace. It keeps no key there, no recovery code and no code it showed, since it has none |
+
+- **It is made for two pages to share.** An operation is kept, and its log's stamp moved, in one transaction; making
+  a kept thing only where there is none, and taking one away, each decide inside one transaction. Two connections
+  in one page were tried, two pages weren't ([What was checked](#what-was-checked)).
+- **The database had one store in part 5b**, and is now at its second form. A key the first form kept is found
+  again. Opening it waits while another page still holds the first form, and gives up after five seconds, a
+  number that was chosen and not measured. Before, it failed at once. One run of the proof in eight failed with
+  that failure's message, very likely for this: nothing else says it, but the run wasn't caught at it.
+- **`clear()` empties all but the key**, and the client's `forget()` then deletes the key.
+- **Nothing here limits how much a browser keeps**, beyond what [a log may hold](mesh-log.md#what-it-doesnt-protect-against),
+  and a browser may drop all of it ([What it doesn't protect against](#what-it-doesnt-protect-against)).
+
+## What it breaks
+
+The first half of part 5d changes two things that every peer shares, and other parts of the branch were built on
+what they replace. Neither is settled.
+
+- **An app signs no address, and a person's log lists one for hosts only**
+  ([who signs where they are reached](mesh-apps.md#where-it-is-reached), proposed).
+  - Native Shell's proof (part 5c) fails where the mesh's own client is to have signed where its device is reached
+    (`apps/nsh-mesh/src/shared-proof.ts`), and its driver expects the host's log to list an address for each app
+    (`scripts/mesh-native.ts`). Seen in that part's CI, on macOS, and by running its proofs unchanged over iroh's
+    Node.js binding.
+  - The app's door over the client (the other half of part 5d) fails one of its seven tests, where it waits for an
+    enrolled app to sign where it is reached (`tests/mesh-app.test.ts`). With that one wait taken out, in a copy
+    run once, the test passes. Its `reached` field, which a device's row gets from its address
+    (`packages/client/src/mesh-api.ts`), is then always false for an app and a browser: read, not run. What that
+    field should mean is that part's to say.
+  - That door asks for an enrolment code without saying what it enrols, which now means a host or an app: it can't
+    show a code for a browser ([a code says what it enrols](#what-a-host-accepts)). Read, not run.
+- **A peer is asked on a connection it opened, in preference to being dialled.** It is how a host reaches a browser
+  at all, and how it tells a device that signed no address. It is applied to every peer, so every implementation
+  has to answer streams on a connection whichever side opened it. Part 5c's hand-written client
+  (`apps/nsh-mesh/src/client.ts`) answers only on connections it accepted: a host that it told of a change asks it
+  on the connection it dialled, is never answered, and that proof fails with "The host never took the operation this
+  device signed". Seen in that part's CI, on macOS, and over iroh's Node.js binding. Nothing falls back: the stream
+  opens, and isn't read.
+
+Two ways out of the second, neither built: that proof's client answers on the connections it dialled, as the mesh's
+own client does; or the endpoint dials a peer wherever a request carried an address, and uses the connection the
+peer opened only where there is nowhere to dial, which is a browser and a device being told of a change. The second
+would keep a peer written by hand working, and would dial an app as part 5a did.
 
 ## What it doesn't protect against
 
@@ -349,7 +452,7 @@ proxy from the environment, and through one that lets no relay through, a page n
 - **The keys.** The page makes a device key; exporting it is refused; the page is loaded again and finds the same
   key, still not exportable. An operation it signs is verified in Node.js. Each load connects with another
   connection key to a stand-in for a host, which is iroh's Node.js binding answering `challenge` and `device` as
-  [above](#what-a-host-has-to-accept): it takes the device key for the key the binding proved, refuses the same
+  [above](#what-a-host-accepts): it takes the device key for the key the binding proved, refuses the same
   proof sent again, and the check refuses a proof for another connection, host, nonce or device.
 - **Its storage.** Six openings at once make one key (in one page, not in several tabs). A stored key that can be
   exported, and one that isn't its record's, are each replaced by a new one.

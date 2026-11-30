@@ -5,6 +5,7 @@ import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
@@ -196,6 +197,37 @@ test("a host takes a browser's key for the key iroh proved for a connection, on 
   await plain.ask(to, { type: "kept" }, "kept");
   assert.deepEqual(seen.at(-1), [other.device, plain.device, true]);
   await assert.rejects(hosting.ask(plain.address(), { type: "challenge" }, "challenge"), refused(403, /the connection its page opened/), "a key is proven only towards the side that was dialled");
+});
+
+test("pikibun mesh enrol --browser shows a code that enrols a browser and nothing else, and without it a code that enrols no browser", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const shown = async (...flags: string[]): Promise<{ code: string; said: string }> => {
+    let said = "";
+    await meshMain(["enrol", ...flags, "--state-dir", laptop.directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => { said += text; }, 20_000);
+    const code = /^(mesh-enrol1\.[A-Za-z0-9_-]+)\n/.exec(said)?.[1];
+    assert.ok(code, said);
+    return { code, said };
+  };
+  const browsers = async () => (await newBrowserKey());
+
+  const first = await shown("--browser");
+  assert.match(first.said, /browser becomes one of your devices for seven days/);
+  const phone = await app(t, "Phone");
+  await assert.rejects(phone.enrol(first.code), refused(403, /enrols a browser, and nothing else/), "a browser's code makes no app");
+  assert.equal(await phone.identity(), undefined);
+  const key = await browsers();
+  const tab = await app(t, "Browser", memoryStorage(), { kind: "browser", device: key });
+  await assert.rejects(tab.enrol(first.code), refused(403, /used already/), "and the attempt used the code up: a code is taken away before what it enrols is looked at");
+  assert.equal(await tab.enrol((await shown("--browser")).code), laptop.person);
+
+  const plain = await shown();
+  assert.match(plain.said, /pikibun mesh join/);
+  const other = await app(t, "Another browser", memoryStorage(), { kind: "browser", device: await browsers() });
+  await assert.rejects(other.enrol(plain.code), refused(403, /enrols a host or an app, not a browser/), "a code for a host or an app makes no browser");
+  assert.equal(await phone.enrol((await shown()).code), laptop.person);
+
+  const devices = (await laptop.logs.me()).state.devices;
+  assert.deepEqual(devices.map(device => [device.key, device.kind, device.until !== undefined]), [[laptop.device, "host", false], [phone.device, "app", false], [key.device, "browser", true]]);
 });
 
 test("a host removes a browser whose time is up in its person's log, keeping what it had seen: the first of the person's hosts at once, the next an hour later", bounded, async t => {

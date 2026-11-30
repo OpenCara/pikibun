@@ -354,6 +354,29 @@ test("an app joins a workspace by a host's code, and leaves it", bounded, async 
     "a host that isn't there is given up on, and said to be unreachable");
 });
 
+test("an app that is open syncs by itself: soon after it is opened, and soon after it joined a workspace", bounded, async t => {
+  const [owner, laptop] = await Promise.all([host(t, "Owner's host"), host(t, "Laptop")]);
+  const storage = memoryStorage();
+  const first = await app(t, "Phone", storage);
+  await first.enrol(await laptop.logs.enrolCode());
+  await first.close();
+
+  const quiet = await app(t, "Phone", storage);
+  await delay(4_000);
+  assert.deepEqual(await quiet.attending(), [], "with its own work switched off, an app that nobody tells to sync holds no connection");
+  await quiet.close();
+
+  const phone = await app(t, "Phone", storage, { background: true, syncMs: 600_000, attendMs: 600_000 });
+  assert.deepEqual(await phone.attending(), []);
+  await until(() => phone.attending(), hosts => hosts.length === 1 && hosts[0] === laptop.device, "the app syncing by itself after it was opened, and keeping the connection");
+  await laptop.logs.set("name", "Fay");
+  await until(() => phone.identity(), found => found?.name === "Fay", "its host telling it of a change, with nobody having asked it to sync");
+
+  const ws = await owner.logs.foundWorkspace("Team");
+  await phone.join(await owner.logs.inviteCode(ws, "member"));
+  await until(() => laptop.logs.workspaces(), found => found.length === 1 && found[0]!.role === "member", "the app syncing by itself soon after it joined, so that its person's host learns of the workspace");
+});
+
 test("an app lists a workspace's hosts and their sessions, starts one, sends it a message and follows its view", sessions, async t => {
   const shared = await host(t, "Shared host", { serves: true });
   const [phone, reader] = await Promise.all([app(t, "Phone"), app(t, "Reader's phone")]);
