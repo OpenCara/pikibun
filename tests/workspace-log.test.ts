@@ -1,49 +1,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { publicKeyOf, signStatement, type DeviceStatement, type Signed } from "../packages/shared/src/identity.js";
+import { publicKeyOf } from "../packages/shared/src/identity.js";
+import { settingLimits, type Vouching } from "../packages/shared/src/log-rules.js";
 import { buildLogGraph, logLimits, LogTooLarge, operationId, parseOperation, signOperation, verifyOperation, type LogEntry, type LogOperation } from "../packages/shared/src/mesh-log.js";
 import {
-  judgeWorkspace, parseWorkspaceAction, resolveWorkspace, successorFounding, UnknownRules, WORKSPACE_RULES,
+  judgeWorkspace, parseWorkspaceAction, resolveWorkspace, successorFounding, UnknownRules, workspaceLog, WORKSPACE_RULES,
   type MemberRole, type WorkspaceAction, type WorkspaceFounding,
 } from "../packages/shared/src/workspace-log.js";
+import { generator, padded, shuffle, UnsignedLog } from "./helpers/logs.js";
 
 type Entry = LogEntry<WorkspaceAction>;
 
-const person = (name: string) => name.padEnd(43, "_");
-const [fay, olga, otto, ada, abe, max, mia, vic, eve] = ["fay", "olga", "otto", "ada", "abe", "max", "mia", "vic", "eve"].map(person) as [string, string, string, string, string, string, string, string, string];
-const unsigned = "A".repeat(86);
+const [fay, olga, otto, ada, abe, max, mia, vic, eve] = ["fay", "olga", "otto", "ada", "abe", "max", "mia", "vic", "eve"].map(padded) as [string, string, string, string, string, string, string, string, string];
+const laptop = padded("laptop");
 const nonce = "workspace-log-test-nonce";
-
-function certificate(actor: string): Signed<DeviceStatement> {
-  return { statement: { kind: "device", key: actor, device: person("device"), issuedAt: "2026-11-30T00:00:00.000Z" }, signature: unsigned };
-}
+const everyone: Vouching = () => "device";
+const resolve = (log: string, entries: Iterable<Entry>) => resolveWorkspace(log, entries, everyone);
 
 class Workspace {
-  readonly entries: Entry[] = [];
-  log = "";
-  #clock = 0;
+  readonly #log = new UnsignedLog<WorkspaceAction>();
+
+  get entries(): Entry[] { return this.#log.entries; }
+
+  get log(): string { return this.#log.log; }
 
   static async found(founder = fay, more: Partial<WorkspaceFounding> = {}, author = founder): Promise<Workspace> {
     const workspace = new Workspace();
-    workspace.log = await workspace.#add(author, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce, name: "Team", founder, ...more }, []);
+    await workspace.#log.add({ actor: author, device: laptop }, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce, name: "Team", founder, ...more }, []);
     return workspace;
   }
 
-  async #add(actor: string, action: WorkspaceAction, seen: string[]): Promise<string> {
-    const at = new Date(Date.UTC(2026, 10, 30) + this.#clock++).toISOString();
-    const operation: LogOperation<WorkspaceAction> = { ...(this.log ? { log: this.log } : {}), actor, device: certificate(actor), seen: [...seen].sort(), at, action };
-    const id = await operationId(operation);
-    this.entries.push({ id, operation, signature: unsigned });
-    return id;
-  }
+  heads(): string[] { return this.#log.heads(); }
 
-  heads(): string[] { return buildLogGraph(this.log, this.entries).heads; }
-
-  act(actor: string, action: WorkspaceAction, seen: string[] = this.heads()): Promise<string> { return this.#add(actor, action, seen); }
+  act(actor: string, action: WorkspaceAction, seen: string[] = this.heads()): Promise<string> { return this.#log.add({ actor, device: laptop }, action, seen); }
 
   role(actor: string, member: string, role: MemberRole, seen?: string[]): Promise<string> { return this.act(actor, { type: "role", member, role }, seen); }
 
-  state() { return resolveWorkspace(this.log, this.entries); }
+  state() { return resolve(this.log, this.entries); }
 
   reason(id: string) { return this.state().refused.find(refusal => refusal.id === id)?.reason; }
 }
@@ -51,7 +44,7 @@ class Workspace {
 test("a founding operation names the founder, who is the first owner, and may carry owners and members in their order", async () => {
   const plain = await Workspace.found();
   assert.deepEqual(plain.state(), {
-    log: plain.log, rules: 1, name: "Team", founder: fay, owners: [fay], roles: { [fay]: "owner" }, unconfirmed: {}, grants: { [fay]: plain.log }, successors: [],
+    log: plain.log, rules: 1, name: "Team", founder: fay, owners: [fay], roles: { [fay]: "owner" }, unconfirmed: {}, grants: { [fay]: plain.log }, settings: {}, successors: [],
     heads: [plain.log], waiting: [], refused: [],
   });
   const carried = await Workspace.found(fay, { owners: [olga, otto], roles: { [ada]: "admin", [max]: "member", [vic]: "viewer" } });
@@ -63,7 +56,7 @@ test("a founding operation names the founder, who is the first owner, and may ca
 
   const newer = await Workspace.found(fay, { rules: 2 });
   assert.throws(() => newer.state(), (error: unknown) => error instanceof UnknownRules && error.rules === 2);
-  assert.throws(() => resolveWorkspace(plain.log, []), /founding operation is missing/);
+  assert.throws(() => resolve(plain.log, []), /founding operation is missing/);
 });
 
 test("nobody changes an equal or a senior: owners appoint admins, admins manage the roles below theirs, and the founder is fixed", async () => {
@@ -147,7 +140,7 @@ test("of two changes made without knowledge of each other the more senior author
   await team.role(olga, max, "none", start);
   await team.role(fay, max, "admin", start);
   assert.equal(team.state().roles[max], "admin", "the first owner's change stands over the second's");
-  assert.deepEqual(resolveWorkspace(team.log, [...team.entries].reverse()), team.state());
+  assert.deepEqual(resolve(team.log, [...team.entries].reverse()), team.state());
 
   const next = team.heads();
   await team.role(ada, vic, "collaborator", next);
@@ -303,30 +296,20 @@ test("the state is the same whatever order operations arrive in, and operations 
   await team.act(fay, { type: "name", name: "Merged" });
   const expected = team.state();
   for (let round = 0; round < 20; round++) {
-    const shuffled = team.entries.map(entry => ({ entry, key: Math.random() })).sort((left, right) => left.key - right.key).map(item => item.entry);
-    assert.deepEqual(resolveWorkspace(team.log, [...shuffled, ...shuffled]), expected);
+    const shuffled = shuffle(team.entries);
+    assert.deepEqual(resolve(team.log, [...shuffled, ...shuffled]), expected);
   }
   const without = team.entries.filter(entry => entry.id !== third);
-  const partial = resolveWorkspace(team.log, without);
+  const partial = resolve(team.log, without);
   assert.equal(partial.waiting.length, 2, "what named the missing operation waits, and so does what named that");
   assert.equal(partial.roles[mia], undefined);
   assert.equal(partial.name, "Team");
 
   const foreign = await Workspace.found(olga);
   const stray = await foreign.role(olga, max, "admin");
-  assert.deepEqual(resolveWorkspace(team.log, [...team.entries, ...foreign.entries]).waiting, [foreign.log, stray].sort(), "another log's operations are never this one's");
-  assert.deepEqual({ ...resolveWorkspace(team.log, [...team.entries, ...foreign.entries]), waiting: [] }, expected);
+  assert.deepEqual(resolve(team.log, [...team.entries, ...foreign.entries]).waiting, [foreign.log, stray].sort(), "another log's operations are never this one's");
+  assert.deepEqual({ ...resolve(team.log, [...team.entries, ...foreign.entries]), waiting: [] }, expected);
 });
-
-function generator(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 async function randomWorkspace(seed: number, size: number): Promise<Workspace> {
   const random = generator(seed);
@@ -342,7 +325,8 @@ async function randomWorkspace(seed: number, size: number): Promise<Workspace> {
     const managers = people.filter(member => now[member] === "owner" || now[member] === "admin");
     const actor = random() < 0.7 ? pick(managers) : pick(people);
     const roll = random();
-    if (roll < 0.07) await team.act(actor, { type: "name", name: `Name ${step}` }, seen);
+    if (roll < 0.05) await team.act(actor, { type: "name", name: `Name ${step}` }, seen);
+    else if (roll < 0.07) await team.act(actor, { type: "setting", key: pick(["theme", "reserved.plan"]), value: step % 5 ? step : null }, seen);
     else if (roll < 0.1) await team.act(actor, { type: "succeed", successor: pick(known) }, seen);
     else await team.role(actor, roll < (contested ? 0.4 : 0.25) ? actor : pick(people.slice(0, -1)), pick(roles), seen);
   }
@@ -356,13 +340,11 @@ test("random logs settle in one pass, whatever order they arrive in, and keep th
   const longest = Number(process.env.WORKSPACE_LOG_SIZE ?? 60);
   for (let seed = 1; seed <= seeds; seed++) {
     const team = await randomWorkspace(seed, 20 + (seed % longest));
-    const judged = judgeWorkspace(team.log, team.entries);
+    const judged = judgeWorkspace(team.log, team.entries, everyone);
     const { state } = judged;
     assert.equal(judged.revisions, 0, `seed ${seed}: a verdict changed once every operation was judged`);
-    assert.deepEqual(resolveWorkspace(team.log, [...team.entries].reverse()), state, `seed ${seed}: reversed`);
-    const random = generator(seed * 7919);
-    const shuffled = team.entries.map(entry => ({ entry, key: random() })).sort((left, right) => left.key - right.key).map(item => item.entry);
-    assert.deepEqual(resolveWorkspace(team.log, shuffled), state, `seed ${seed}: shuffled`);
+    assert.deepEqual(resolve(team.log, [...team.entries].reverse()), state, `seed ${seed}: reversed`);
+    assert.deepEqual(resolve(team.log, shuffle(team.entries, generator(seed * 7919))), state, `seed ${seed}: shuffled`);
 
     assert.equal(state.owners[0], fay, `seed ${seed}: the founder is the first owner`);
     assert.deepEqual([...state.owners].sort(), Object.keys(state.roles).filter(member => state.roles[member] === "owner").sort(), `seed ${seed}: owners`);
@@ -372,7 +354,7 @@ test("random logs settle in one pass, whatever order they arrive in, and keep th
     if (state.refused.some(refusal => refusal.reason === "overridden")) overriddenSomewhere++;
 
     const graph = buildLogGraph(team.log, team.entries);
-    const author = (id: string) => team.entries.find(entry => entry.id === id)!.operation.actor;
+    const author = (id: string) => team.entries.find(entry => entry.id === id)!.operation.actor ?? "";
     assert.equal(state.grants[fay], team.log, `seed ${seed}: a counted change to the founder`);
     for (const [member, grant] of Object.entries(state.grants)) {
       assert.ok(judged.counted.has(grant), `seed ${seed}: ${member}'s role comes from an operation that doesn't count`);
@@ -384,50 +366,78 @@ test("random logs settle in one pass, whatever order they arrive in, and keep th
   assert.ok(refusedSomewhere > seeds * 0.9 && overriddenSomewhere > seeds * 0.3, `of ${seeds} random logs, ${refusedSomewhere} refuse something and ${overriddenSomewhere} override something`);
 });
 
-test("an operation is canonical, signed by a device key that its identity vouches for, and named by its hash", async () => {
+test("owners and admins keep the workspace's settings, a key at a time, and a reserved key is an owner's", async () => {
+  const team = await Workspace.found(fay, { owners: [olga], roles: { [ada]: "admin", [max]: "member" }, settings: { "sessions.preset": "balanced" } });
+  const start = team.heads();
+  assert.deepEqual(team.state().settings, { "sessions.preset": "balanced" }, "a founding operation can carry settings");
+  assert.equal(team.reason(await team.act(max, { type: "setting", key: "sessions.preset", value: "open" }, start)), "unauthorised");
+  await team.act(ada, { type: "setting", key: "sessions.preset", value: "locked" }, start);
+  const network = await team.act(ada, { type: "setting", key: "network", value: { allow: ["example.com"], strict: true } }, start);
+  assert.deepEqual(team.state().settings, { network: { allow: ["example.com"], strict: true }, "sessions.preset": "locked" });
+  await team.act(olga, { type: "setting", key: "sessions.preset", value: "open" }, start);
+  assert.equal(team.state().settings["sessions.preset"], "open", "of two values given without knowledge of each other the more senior author's stands");
+  assert.deepEqual(resolve(team.log, [...team.entries].reverse()), team.state());
+
+  assert.equal(team.reason(await team.act(ada, { type: "setting", key: "reserved.database", value: "mine" })), "unauthorised", "an admin doesn't set a reserved key");
+  await team.act(olga, { type: "setting", key: "reserved.database", value: { tls: "require" } });
+  await team.act(ada, { type: "setting", key: "sessions.preset", value: null });
+  assert.deepEqual(team.state().settings, { network: { allow: ["example.com"], strict: true }, "reserved.database": { tls: "require" } }, "null takes a key away");
+  assert.deepEqual(successorFounding(team.state(), { founder: fay, nonce }).settings, team.state().settings, "a successor starts with them");
+
+  await team.role(fay, ada, "none", [network]);
+  assert.deepEqual(team.state().settings, { network: { allow: ["example.com"], strict: true }, "reserved.database": { tls: "require" }, "sessions.preset": "open" },
+    "what an admin set that her removal hadn't seen goes with her, and the value it replaced is back");
+});
+
+test("an operation is canonical, signed by the device key it names, and named by its hash", async () => {
   const pair = async () => {
     const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
     return { privateKey: keys.privateKey, publicKey: await publicKeyOf(keys.publicKey) };
   };
-  const [identity, device, stranger] = [await pair(), await pair(), await pair()];
-  const issuedAt = "2026-11-30T00:00:00.000Z";
-  const vouched = await signStatement(identity.privateKey, { kind: "device", key: identity.publicKey, device: device.publicKey, issuedAt });
+  const [device, stranger] = [await pair(), await pair()];
+  const at = "2026-11-30T00:00:00.000Z";
   const founding: LogOperation<WorkspaceAction> = {
-    actor: identity.publicKey, device: vouched, seen: [], at: issuedAt,
-    action: { type: "found", kind: "workspace", rules: 1, nonce, name: "Signed", founder: identity.publicKey },
+    actor: fay, device: device.publicKey, seen: [], at,
+    action: { type: "found", kind: "workspace", rules: 1, nonce, name: "Signed", founder: fay },
   };
-  const first = await signOperation(device.privateKey, founding, parseWorkspaceAction);
+  const first = await signOperation(device.privateKey, founding, workspaceLog);
   assert.match(first.id, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(first.id, await operationId(first.operation));
-  assert.deepEqual(await verifyOperation(JSON.parse(JSON.stringify(first)), parseWorkspaceAction), first);
+  assert.deepEqual(await verifyOperation(JSON.parse(JSON.stringify(first)), workspaceLog), first);
   const reordered = { signature: first.signature, operation: Object.fromEntries(Object.entries(first.operation).reverse()) };
-  assert.equal((await verifyOperation(reordered, parseWorkspaceAction)).id, first.id, "the order of its fields isn't part of it");
+  assert.equal((await verifyOperation(reordered, workspaceLog)).id, first.id, "the order of its fields isn't part of it");
 
-  const second = await signOperation(device.privateKey, { log: first.id, actor: identity.publicKey, device: vouched, seen: [first.id], at: issuedAt, action: { type: "name", name: "Renamed" } }, parseWorkspaceAction);
-  assert.equal(resolveWorkspace(first.id, [await verifyOperation(second, parseWorkspaceAction), first]).name, "Renamed");
+  const second = await signOperation(device.privateKey, { log: first.id, actor: fay, device: device.publicKey, seen: [first.id], at, action: { type: "name", name: "Renamed" } }, workspaceLog);
+  assert.equal(resolve(first.id, [await verifyOperation(second, workspaceLog), first]).name, "Renamed");
 
-  await assert.rejects(verifyOperation({ ...first, operation: { ...first.operation, at: "2026-11-30T00:00:01.000Z" } }, parseWorkspaceAction), /Invalid signature/);
-  await assert.rejects(verifyOperation({ ...first, id: second.id }, parseWorkspaceAction), /Invalid operation/);
-  await assert.rejects(signOperation(stranger.privateKey, founding, parseWorkspaceAction), /names another key/);
-  const forged = await signStatement(stranger.privateKey, { kind: "device", key: stranger.publicKey, device: device.publicKey, issuedAt });
-  await assert.rejects(signOperation(device.privateKey, { ...founding, device: forged }, parseWorkspaceAction), /Invalid operation/, "an identity vouches only for its own operations");
-  await assert.rejects(verifyOperation({ ...first, operation: { ...first.operation, device: { ...vouched, signature: unsigned } } }, parseWorkspaceAction), /Invalid signature/);
+  await assert.rejects(verifyOperation({ ...first, operation: { ...first.operation, at: "2026-11-30T00:00:01.000Z" } }, workspaceLog), /Invalid signature/);
+  await assert.rejects(verifyOperation({ ...first, operation: { ...first.operation, actor: olga } }, workspaceLog), /Invalid signature/, "who it acts for is signed too");
+  await assert.rejects(verifyOperation({ ...first, operation: { ...first.operation, device: stranger.publicKey } }, workspaceLog), /Invalid signature/);
+  await assert.rejects(verifyOperation({ ...first, id: second.id }, workspaceLog), /Invalid operation/);
+  await assert.rejects(signOperation(stranger.privateKey, founding, workspaceLog), /names another device/);
 
   const valid = second.operation;
+  const deep = Array.from({ length: settingLimits.depth + 1 }).reduce<unknown>(inner => [inner], 1);
   const invalid: unknown[] = [
-    null, [], { ...valid, extra: 1 }, { ...valid, actor: "short" }, { ...valid, at: "yesterday" }, { ...valid, seen: [] }, { ...valid, log: undefined },
+    null, [], { ...valid, extra: 1 }, { ...valid, actor: "short" }, { ...valid, actor: undefined }, { ...valid, device: "short" }, { ...valid, device: { key: device.publicKey } },
+    { ...valid, at: "yesterday" }, { ...valid, seen: [] }, { ...valid, log: undefined },
     { ...valid, seen: [first.id, first.id] }, { ...valid, seen: [second.id, first.id].sort().reverse() }, { ...valid, seen: Array.from({ length: logLimits.seen + 1 }, () => first.id) },
     { ...founding, seen: [first.id] }, { ...founding, action: valid.action }, { ...valid, action: founding.action }, { ...valid, action: { type: "name", name: " " } },
-    { ...valid, action: { type: "name", name: "x".repeat(101) } }, { ...valid, action: { type: "role", member: identity.publicKey, role: "boss" } },
+    { ...valid, action: { type: "name", name: "x".repeat(101) } }, { ...valid, action: { type: "role", member: olga, role: "boss" } },
     { ...valid, action: { type: "role", member: "short", role: "admin" } }, { ...valid, action: { type: "succeed", successor: "short" } },
-    { ...valid, action: { type: "vote", member: identity.publicKey } }, { ...valid, action: { type: "name", name: "x", more: true } },
+    { ...valid, action: { type: "vote", member: olga } }, { ...valid, action: { type: "name", name: "x", more: true } },
+    { ...valid, action: { type: "setting", key: "Theme", value: 1 } }, { ...valid, action: { type: "setting", key: "theme" } }, { ...valid, action: { type: "setting", key: "a..b", value: 1 } },
+    { ...valid, action: { type: "setting", key: "theme", value: "x".repeat(settingLimits.valueBytes) } }, { ...valid, action: { type: "setting", key: "theme", value: deep } },
+    { ...valid, action: { type: "setting", key: "theme", value: Number.NaN } }, { ...valid, action: { type: "setting", key: "x".repeat(settingLimits.key + 1), value: 1 } },
     { ...founding, action: { ...founding.action, rules: 0 } }, { ...founding, action: { ...founding.action, nonce: "short" } },
-    { ...founding, action: { ...founding.action, owners: [identity.publicKey] } }, { ...founding, action: { ...founding.action, owners: [device.publicKey, device.publicKey] } },
-    { ...founding, action: { ...founding.action, owners: [device.publicKey], roles: { [device.publicKey]: "admin" } } },
-    { ...founding, action: { ...founding.action, roles: { [device.publicKey]: "owner" } } }, { ...founding, action: { ...founding.action, kind: "user" } },
+    { ...founding, action: { ...founding.action, owners: [fay] } }, { ...founding, action: { ...founding.action, owners: [olga, olga] } },
+    { ...founding, action: { ...founding.action, owners: [olga], roles: { [olga]: "admin" } } },
+    { ...founding, action: { ...founding.action, roles: { [olga]: "owner" } } }, { ...founding, action: { ...founding.action, kind: "user" } },
+    { ...founding, action: { ...founding.action, settings: { theme: null } } }, { ...founding, action: { ...founding.action, settings: [] } },
     { ...founding, action: { ...founding.action, predecessor: { log: first.id, heads: [] } } }, { ...founding, action: { ...founding.action, predecessor: { log: first.id } } },
   ];
-  for (const value of invalid) assert.throws(() => parseOperation(value, parseWorkspaceAction), /Invalid (workspace )?operation|Invalid (signed|identity) statement/, JSON.stringify(value)?.slice(0, 120));
+  for (const value of invalid) assert.throws(() => parseOperation(value, workspaceLog), /Invalid (workspace )?operation/, JSON.stringify(value)?.slice(0, 120));
+  assert.deepEqual(parseOperation({ ...valid, action: { type: "setting", key: "theme.dark-mode", value: { on: [true, null, 1.5, "x"] } } }, workspaceLog).action, { type: "setting", key: "theme.dark-mode", value: { on: [true, null, 1.5, "x"] } });
 });
 
 test("a log is read through its graph: heights, what came before what, its open ends, and a limit on its size", async () => {

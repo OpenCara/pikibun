@@ -1,4 +1,4 @@
-import { base64url, canonicalJson, fromBase64url, IDENTITY_KEY, parseSigned, verifyStatement, type DeviceStatement, type Signed } from "./identity.js";
+import { base64url, canonicalJson, fromBase64url, IDENTITY_KEY } from "./identity.js";
 
 const encoder = new TextEncoder();
 const SIGNATURE = /^[A-Za-z0-9_-]{86}$/;
@@ -6,6 +6,7 @@ const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const OPERATION_KEYS = ["log", "actor", "device", "seen", "at", "action"];
 
 export const OPERATION_ID = /^[A-Za-z0-9_-]{43}$/;
+export const DEVICE_KEY = IDENTITY_KEY;
 
 export const logLimits = {
   seen: 64,
@@ -15,8 +16,8 @@ export const logLimits = {
 
 export interface LogOperation<A> {
   log?: string;
-  actor: string;
-  device: Signed<DeviceStatement>;
+  actor?: string;
+  device: string;
   seen: string[];
   at: string;
   action: A;
@@ -31,7 +32,10 @@ export interface LogEntry<A> extends SignedOperation<A> {
   id: string;
 }
 
-export type ActionParser<A> = (value: unknown, founding: boolean) => A;
+export interface LogKind<A> {
+  actor: boolean;
+  action(value: unknown, founding: boolean): A;
+}
 
 export class LogTooLarge extends Error {
   constructor(readonly operations: number) { super(`A log holds at most ${logLimits.operations} operations before it is handed to a successor`); }
@@ -39,20 +43,22 @@ export class LogTooLarge extends Error {
 
 function invalid(): never { throw new Error("Invalid operation"); }
 
-export function parseOperation<A>(value: unknown, parseAction: ActionParser<A>): LogOperation<A> {
+export function parseOperation<A>(value: unknown, kind: LogKind<A>): LogOperation<A> {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !OPERATION_KEYS.includes(key)) || OPERATION_KEYS.some(key => key !== "log" && !(key in input))) invalid();
-  const { log, actor, seen, at } = input;
-  if (typeof actor !== "string" || !IDENTITY_KEY.test(actor) || typeof at !== "string" || !TIMESTAMP.test(at)) invalid();
+  if (Object.keys(input).some(key => !OPERATION_KEYS.includes(key)) || OPERATION_KEYS.some(key => key !== "log" && key !== "actor" && !(key in input))) invalid();
+  const { log, actor, device, seen, at } = input;
+  if (kind.actor ? typeof actor !== "string" || !OPERATION_ID.test(actor) : actor !== undefined) invalid();
+  if (typeof device !== "string" || !DEVICE_KEY.test(device) || typeof at !== "string" || !TIMESTAMP.test(at)) invalid();
   if (!Array.isArray(seen) || seen.length > logLimits.seen) invalid();
   const named = seen as unknown[];
   if (named.some((id, index) => typeof id !== "string" || !OPERATION_ID.test(id) || (index > 0 && !((named[index - 1] as string) < id)))) invalid();
   const founding = log === undefined;
   if (founding !== (named.length === 0) || (!founding && (typeof log !== "string" || !OPERATION_ID.test(log)))) invalid();
-  const device = parseSigned(input.device, "device");
-  if (device.statement.key !== actor) invalid();
-  const operation: LogOperation<A> = { ...(founding ? {} : { log: log as string }), actor, device, seen: named as string[], at, action: parseAction(input.action, founding) };
+  const operation: LogOperation<A> = {
+    ...(founding ? {} : { log: log as string }), ...(kind.actor ? { actor: actor as string } : {}),
+    device, seen: named as string[], at, action: kind.action(input.action, founding),
+  };
   if (encoder.encode(canonicalJson(operation)).length > logLimits.operationBytes) invalid();
   return JSON.parse(canonicalJson(operation)) as LogOperation<A>;
 }
@@ -68,30 +74,30 @@ export async function operationId(operation: LogOperation<unknown>): Promise<str
   return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", message(operation))));
 }
 
-export async function signOperation<A>(deviceKey: CryptoKey, operation: LogOperation<A>, parseAction: ActionParser<A>): Promise<LogEntry<A>> {
-  const checked = parseOperation(operation, parseAction);
-  const signature = base64url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, deviceKey, message(checked))));
-  const entry = { id: await operationId(checked), operation: checked, signature };
-  if (!await signedByDevice(entry)) throw new Error("The operation's device statement names another key than the one that signs it");
-  return entry;
-}
-
 async function signedByDevice(signed: SignedOperation<unknown>): Promise<boolean> {
   try {
-    const key = await crypto.subtle.importKey("raw", fromBase64url(signed.operation.device.statement.device), { name: "Ed25519" }, false, ["verify"]);
+    const key = await crypto.subtle.importKey("raw", fromBase64url(signed.operation.device), { name: "Ed25519" }, false, ["verify"]);
     return await crypto.subtle.verify({ name: "Ed25519" }, key, fromBase64url(signed.signature), message(signed.operation));
   } catch {
     return false;
   }
 }
 
-export async function verifyOperation<A>(value: unknown, parseAction: ActionParser<A>): Promise<LogEntry<A>> {
+export async function signOperation<A>(deviceKey: CryptoKey, operation: LogOperation<A>, kind: LogKind<A>): Promise<LogEntry<A>> {
+  const checked = parseOperation(operation, kind);
+  const signature = base64url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, deviceKey, message(checked))));
+  const entry = { id: await operationId(checked), operation: checked, signature };
+  if (!await signedByDevice(entry)) throw new Error("The operation names another device than the key that signs it");
+  return entry;
+}
+
+export async function verifyOperation<A>(value: unknown, kind: LogKind<A>): Promise<LogEntry<A>> {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   const input = value as Record<string, unknown>;
   if (Object.keys(input).some(key => key !== "operation" && key !== "signature" && key !== "id") || typeof input.signature !== "string" || !SIGNATURE.test(input.signature)) invalid();
-  const operation = parseOperation(input.operation, parseAction);
+  const operation = parseOperation(input.operation, kind);
   const signed = { operation, signature: input.signature };
-  if (!await verifyStatement(operation.device) || !await signedByDevice(signed)) throw new Error("Invalid signature");
+  if (!await signedByDevice(signed)) throw new Error("Invalid signature");
   const id = await operationId(operation);
   if (input.id !== undefined && input.id !== id) invalid();
   return { id, ...signed };

@@ -1,13 +1,13 @@
-# A workspace's log and its rules
+# The logs and their rules
 
-Status: being built, on the branch of [the cut-over](mesh.md#the-cut-over) (its step 2). Built: operations, and the
-rules that turn a workspace's log into its members, their roles, its owners' order and its name
-(`packages/shared/src/mesh-log.ts` and `workspace-log.ts`, with `tests/workspace-log.test.ts`). Nothing uses them yet:
-no host keeps a log, signs an operation or decides anything from one. [Not built](#not-built) says what step 2 still
-lacks.
+Status: built, on the branch of [the cut-over](mesh.md#the-cut-over), as its step 2: operations, the rules that turn
+a person's log into their devices, and the rules that turn a workspace's log into its members, their roles, its
+owners' order, its name and its settings (`packages/shared/src/mesh-log.ts`, `log-rules.ts`, `user-log.ts` and
+`workspace-log.ts`, with `tests/user-log.test.ts` and `tests/workspace-log.test.ts`).
+[Left to later steps](#left-to-later-steps) says what isn't in them.
 
-This is [decision 3](mesh.md#decisions) as code, and the part of the mesh to review hardest: every host must compute
-the same state from the same operations, and nothing but these rules says whose operations count.
+This is decisions 3 and 5 of [the mesh](mesh.md#decisions) as code, and the part of the mesh to review hardest: every
+host must compute the same state from the same operations, and nothing but these rules says whose operations count.
 
 ## Operations
 
@@ -16,24 +16,81 @@ An operation is one change, signed.
 | Field | What it is |
 |---|---|
 | `log` | The log it belongs to: the ID of that log's founding operation. A founding operation has none |
-| `actor` | The identity it acts for: a person's identity key |
-| `device` | The identity's signature over the device key that signs the operation (the `device` statement of [step 1](mesh.md#what-is-built)) |
+| `actor` | In a workspace's log, the person it acts for: the ID of that person's log. An operation in a person's own log has none |
+| `device` | The device key that signs it |
 | `seen` | The IDs of operations its author had seen, at most 64: in practice the log's open ends. Empty only on a founding operation |
 | `at` | When its author says it was made. Shown to people, never read by the rules |
 | `action` | The change |
 
 - **Form.** Canonical JSON after the line `pikibun log v1`, as the identity's statements are, signed with Ed25519 by
-  the device key. An unknown field, an unsorted `seen` or an action the log's kind doesn't have is refused before any
-  signature is checked.
+  the device key it names. An unknown field, an unsorted `seen` or an action the log's kind doesn't have is refused
+  before any signature is checked.
 - **ID.** The SHA-256 of what is signed. An operation that names another in `seen` names its exact content and, through
   it, everything that one had seen. So an operation's past is fixed when it is signed, and nobody can add to it later.
   This is what the rules use in place of a clock.
-- **Who signs.** A device, for an identity that vouches for it. A member of a workspace is an identity, so someone's
-  laptop and phone act as one member, and the log says which device signed what.
-- **A log's state depends on that log alone.** No rule reads another log. A host that holds a workspace's operations
-  needs nothing else to compute its state, so two hosts can only disagree by holding different operations.
+- **Who signs.** A device, never a person: a person has no key of their own ([A person's log](#a-persons-log)). A
+  member of a workspace is a person, so someone's laptop and phone act as one member, and the log says which device
+  signed what.
+- **Two kinds of log, one set of rules.** A person's log ranks their devices and a workspace's log ranks its members,
+  by the same code (`judgeRanks` in `log-rules.ts`): who may change whom, what a senior's change drops, and which of
+  two changes stands are decided the same way in both. What follows describes them for a workspace, where there are
+  more roles, and [A person's log](#a-persons-log) says how devices map onto them.
+- **What a state depends on.** A person's log is read alone. A workspace's log is read with the logs of the people who
+  act in it, for one question only: whether the device that signed an operation is one of its actor's
+  ([Devices in a workspace](#devices-in-a-workspace)). So two hosts can only disagree by holding different
+  operations.
 - **Operations that wait.** An operation counts only once everything it names is there, back to the founding
   operation. Until then it waits, and so does whatever names it.
+
+## A person's log
+
+A person is their devices ([decision 5](mesh.md#decisions)): there is no key that is the person. Their log's first
+operation is signed by their first device, and its ID is the person's, which is what a workspace's log names as a
+member.
+
+| A workspace has | A person has |
+|---|---|
+| The founder | Their recovery key, where the founding operation names one; otherwise their first device |
+| Owners, in the order they were appointed | Full devices (`host` and `app`), in the order they were enrolled |
+| Roles below admin | Browsers |
+| People who aren't members | Keys that aren't enrolled, or were removed |
+
+- **Any full device enrols another**, which ranks below it, as an appointed owner ranks below their appointer. A
+  browser's key enrols nothing ([decision 10](mesh.md#decisions)); its enrolment says when it expires, which hosts
+  are to act on, since the rules read no clock.
+- **An older device outranks a newer one.** A device removes the ones enrolled after it, and browsers, and never an
+  older one. So a stolen new phone can't evict a host, and two devices can never validly remove each other. The
+  decision reads "in a conflict"; a rule that let a newer device remove an older one unless the older objected would
+  come to the same, because the older device's holder objects at any later time by signing an operation that names
+  only old ones.
+- **A recovery key outranks every device**, and is named when the log is founded or never. It can't be added or
+  changed later for [the reason the first owner's place can't be handed over inside a log](#handing-a-workspace-over):
+  a key that could set it once could set it twice, and nothing would choose between the two. It signs in its
+  person's log only, and is no device.
+- **Without a recovery key, nobody removes the oldest device**, and whoever holds its key holds the identity. With
+  every device and the recovery key lost, the identity is gone, and the person is invited again as a new one.
+- **A device removes itself**, like a member who leaves: it stops acting at once, and it stands for the others once
+  an older device confirms it.
+- **Where a device is reached.** Each device signs its own address (a relay, and direct addresses where they are
+  stable), and the last one it signed stands. Nobody sets another device's.
+- **Settings.** Any enrolled device sets its person's [settings](#settings); a reserved key needs a full device.
+
+### Devices in a workspace
+
+An operation in a workspace's log counts only if the device that signed it is one its actor's log vouches for.
+
+- **A device that is enrolled** is vouched for in everything it signed.
+- **A key the person never enrolled**, or a person whose log a host doesn't hold, is vouched for in nothing. The
+  operation is refused (`device`), and so is what stood on it.
+- **A removed device is vouched for only in what its removal kept.** Two logs have no order between them, so a
+  removal can't say "before this" by itself. It lists, for each other log, operations of that log: the removed
+  device's operations count there if they are among those or came before them, and all others are dropped. A removal
+  that lists nothing for a workspace drops everything the device did there. Hosts are to list the open ends of every
+  log they hold when they sign a removal; that isn't built. This is the rule of decision 3 again, with "what the
+  senior hadn't seen" said in so many words: a stolen phone's key can sign as if long ago, and what its removal
+  didn't keep is dropped however it is dated.
+- **A workspace's founding operation is the exception**: whoever signs it gets nothing by signing, so its device is
+  not checked.
 
 ## Founding
 
@@ -44,7 +101,7 @@ A log's first operation founds it, and its ID is the log's.
 - It names the version of the **rules** the log follows ([decision 12](mesh.md#decisions)). A host that doesn't know
   that version computes nothing from the log and says so. A log's version never changes: a workspace moves to newer
   rules by [being handed to a successor](#handing-a-workspace-over) founded with them.
-- It may carry **owners, in their order, and members with their roles**. That is how a workspace
+- It may carry **owners, in their order, members with their roles, and settings**. That is how a workspace
   [moves over from a Pikibun server](mesh.md#moving-an-existing-workspace), and how a successor starts where its
   predecessor ended.
 - Whoever signs it gets nothing by signing: only the founder it names, and the people it lists, hold anything.
@@ -101,16 +158,33 @@ some level depends only on changes made from above that level, which are judged 
 judged, each is judged once more against the result. If the second judgement ever differed, the function would
 correct the verdicts up to three times and refuse what still differed, so that it gives one answer whatever happens.
 
-**How it is tested.** Beside a case for each rule, `tests/workspace-log.test.ts` builds 300 random logs on every run,
-in which people of every role, and a stranger, change each other and themselves, often naming only old operations.
-For each it checks that the state is the same in any order of arrival, that the second judgement changes nothing,
-that the founder stays first, and that no two people's roles were each decided by the other without either having
-seen the other's change. `WORKSPACE_LOG_SEEDS=6000 WORKSPACE_LOG_SIZE=120` runs more and longer ones, which is worth
-its five minutes after any change to the rules: a run of 4,000 found the case behind the step-down rule above, at
-its 3,456th log.
+**How it is tested.** Beside a case for each rule, `tests/workspace-log.test.ts` and `tests/user-log.test.ts` each
+build 300 random logs on every run, in which people of every role, or devices of every kind, and a stranger change
+each other and themselves, often naming only old operations. For each log they check that the state is the same in
+any order of arrival and that the second judgement changes nothing. For a workspace they also check that the founder
+stays first, and that no two people's roles were each decided by the other without either having seen the other's
+change; for a person, that the first device stays first where there is no recovery key, and that no key is both
+enrolled and removed. `WORKSPACE_LOG_SEEDS=6000 WORKSPACE_LOG_SIZE=120` (and `USER_LOG_SEEDS`, `USER_LOG_SIZE`) run
+more and longer ones, which is worth the minutes after any change to the rules. Two such runs found what the cases
+hadn't: the case behind the step-down rule above, at the 3,456th log of 4,000, and the flaw in making a device's
+removal final ([below](#what-it-doesnt-protect-against)), at the 989th.
 
 **The name.** Owners and admins name the workspace, by the same order: of two names given without knowledge of each
 other, the more senior author's stands.
+
+## Settings
+
+Both kinds of log keep settings: a value under a key, where a key is lowercase words joined by dots and a value is
+any JSON up to 16 KiB. The rules don't read them. They are for what later steps keep in a log, and for a person's
+profile.
+
+- **Who sets them.** In a workspace, owners and admins; in a person's log, any enrolled device. A key that starts
+  with `reserved.` is for the top rank only: an owner, or a full device.
+- **Each key on its own.** Of two values given for one key without knowledge of each other, the more senior author's
+  stands, as for the name. A value of `null` takes the key away.
+- **A dropped setting gives the earlier value back.** What an admin set that her removal hadn't seen goes with her,
+  and the key has the value it had before.
+- **Never a secret** ([decision 6](mesh.md#decisions)): every host that holds the log reads them.
 
 ## Handing a workspace over
 
@@ -154,20 +228,30 @@ What follows from it:
   either.
 - **A removal reaches a host only when the operation does** ([decision 4](mesh.md#decisions)). These rules say what
   the state is once it has.
-- **Anyone can sign an operation for any log.** One by a stranger changes nothing, but a host that kept every
-  operation it was sent would fill up. What a host keeps and what it refuses to store is for the hosts' side of the
-  logs.
+- **A removed key can be enrolled again**, by a device older than it was, and then everything it ever signed counts
+  again. A rule that made removal final was tried and dropped: a newer device could then cancel an older one's
+  enrolment of a key by enrolling and removing that key itself. A host that comes back after its removal is to make
+  a new key instead.
+- **A device that removed itself can still vouch for more**, by signing a second removal as if before, until an older
+  device confirms the first. As for a member who steps down, hosts should confirm at once.
+- **The oldest device's key is the person**, where there is no recovery key, as the founder's key is the workspace.
+- **Anyone can sign an operation for any log, and a log stops at 8,192 operations.** One by a stranger changes nothing,
+  but hosts that kept and named every operation they were sent would let a stranger fill a log. A host is to keep
+  only operations that count when it gets them, and the ones those name; that is the hosts' side, and isn't built.
+  A member with a role can still fill a workspace's log, and then its founder hands it to a successor. A person's
+  log has no successor.
 
-## Not built
+## Left to later steps
 
-Of step 2:
+- **What members offer to a workspace**, and whether an owner or admin accepted it (decisions 6 and 7): step 6, where
+  the kinds of things offered are built. Decision 1 puts a person's offers in their own log. That log is read by the
+  hosts of every workspace the person is in, so an offer to one workspace would be known in the others; whether
+  offers go in the workspace's log instead is to decide then.
+- **A person's claims**, such as a GitHub login attached to the identity (decision 5).
+- **A successor for a person's log.** A workspace is handed to a new log; a person can't be yet, so their log can't
+  start again shorter or move to newer rules.
+- **The hosts' side**, which is step 3: storing a log, sending it to another host, what a host refuses to keep,
+  confirming a step-down or a device that removed itself, listing what a removal keeps, and following a successor.
 
-- **A person's own log** ([decision 5](mesh.md#decisions)): their devices and which of them may enrol or remove
-  which, their profile, and what they offer to workspaces.
-- **Removing a device.** Every operation names the device that signed it, but nothing yet drops the operations of a
-  device its identity no longer vouches for.
-- **Replacing an identity's key** in a workspace's log, which `pikibun identity rotate` and `reset` need.
-- **The rest of a workspace's settings**, and what members offer to it (decisions 6 and 7): only its members, their
-  roles and its name are in the log so far.
-
-And nothing here stores a log, sends one to another host, or decides a request from one: steps 3 and 4.
+Step 1's `device` statement, by which an identity key signs a host's device key, is not used by these rules: a
+device belongs to a person because their log says so. It goes when hosts keep logs.

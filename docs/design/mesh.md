@@ -1,6 +1,6 @@
 # Pikibun as a mesh, without a server
 
-Status: being built: its first step on hosts, and the rules of its second ([What is built](#what-is-built)). The direction is the project owner's, from a
+Status: being built: its first step on hosts, and its second, the logs and their rules ([What is built](#what-is-built)). The direction is the project owner's, from a
 design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
 They also decided how Pikibun gets there: in full and once, with nothing kept compatible with the server it has today
 ([The cut-over](#the-cut-over)). The transport was chosen after measuring three libraries between real hosts
@@ -41,7 +41,7 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 
 The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline, and then 3, the hand-over of ownership in 2 and the relays
 of 9 as they are written here. The details of the rest, and 6, 11 and 12, are proposed here and still to be
-confirmed.
+confirmed. So is what building 5 settled, which is marked there.
 
 1. **No authority: a signed log on every host.** A change is an operation, signed by its author's key, that names the
    operations its author had already seen. A host keeps every operation and computes the state with one function,
@@ -84,7 +84,11 @@ confirmed.
 5. **A person is their devices.** Each host and device has a key, and any of them can enrol another. An older device
    outranks a newer one in a conflict, so a stolen new phone can't evict a host. An optional recovery phrase outranks
    them all. With every device and the phrase lost, the identity is gone and the person is invited again as a new
-   one. A GitHub login is a claim attached to an identity, not the identity.
+   one. A GitHub login is a claim attached to an identity, not the identity. As built, and to confirm
+   ([A person's log](mesh-log.md#a-persons-log)): a person's identity is their log, with no key of its own; a device
+   removes only the ones enrolled after it, which is what "outranks in a conflict" comes to; the recovery phrase is
+   chosen when the identity is made and can't be added or changed after; and without one, nobody removes the oldest
+   device.
 
 6. **Secrets never enter a log.** A user's credentials live on the hosts that user trusts and are synced among those
    hosts only. Lending one to a workspace is an operation ("this credential serves this workspace") that an owner or
@@ -130,9 +134,10 @@ confirmed.
     lists a Rust module builds every target from source ([the client's README](../../apps/nsh/README.md)), which is a
     build cost the client doesn't have today.
 
-12. **The rules have a version.** Every host must compute the same state from the same log, so a workspace's log names
-    the version of the rules it follows, and changing it is an operation an owner signs. The rules are written once, in
-    `packages/shared`, and run on hosts, in the apps and in browsers alike.
+12. **The rules have a version.** Every host must compute the same state from the same log, so a log names the
+    version of the rules it follows. As built, a log's version never changes: the first owner moves a workspace to
+    newer rules by [founding its successor](mesh-log.md#handing-a-workspace-over) with them. The rules are written
+    once, in `packages/shared`, and run on hosts, in the apps and in browsers alike.
 
 ## Where the server's work goes
 
@@ -263,9 +268,10 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Step 1, on hosts, is below. Of step 2, on the cut-over's branch: signed operations, and the rules that turn a
-workspace's log into its members, their roles, its owners' order and its name
-([A workspace's log and its rules](mesh-log.md), which also says what step 2 still lacks). No host keeps a log yet.
+Step 1, on hosts, is below. Step 2 is on the cut-over's branch: signed operations, the rules that turn a person's log
+into their devices, and the rules that turn a workspace's log into its members, their roles, its owners' order, its
+name and its settings ([The logs and their rules](mesh-log.md)). No host keeps a log yet, so nothing below uses
+them, and the `device` statement below is what they replace once hosts do.
 
 - **The device key.** A host makes an Ed25519 key of its own the first time it starts: `device.json` in its state
   directory (`apps/runner/src/mesh/device-key.ts`), `0600` and linked into place, as the identity key is. It is the
