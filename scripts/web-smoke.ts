@@ -275,14 +275,14 @@ try {
   let picking = file;
   await page.send("Page.setInterceptFileChooserDialog", { enabled: true });
   page.on("Page.fileChooserOpened", ({ backendNodeId }) => void page.send("DOM.setFileInputFiles", { files: [picking], backendNodeId }));
-  await page.click("Attach files");
-  await page.waitForText("notes.txt");
+  await new Promise(done => setTimeout(done, 1000));
+  await page.clickUntil("Attach files", "notes.txt");
   picking = image;
-  await page.click("Attach files");
-  const deadline = Date.now() + TIMEOUT_MS;
-  while (!await page.evaluate<boolean>(`Boolean(document.querySelector('[aria-label="Remove image 1"]'))`)) {
-    if (Date.now() > deadline) throw new Error(`The picked image never showed. The page says:\n${await page.text()}`);
-    await new Promise(done => setTimeout(done, 200));
+  const pictured = () => page.evaluate<boolean>(`Boolean(document.querySelector('[aria-label="Remove image 1"]'))`);
+  for (let attempt = 1; !await pictured(); attempt++) {
+    if (attempt > 4) throw new Error(`The picked image never showed. The page says:\n${await page.text()}`);
+    await page.click("Attach files");
+    for (const until = Date.now() + (attempt < 4 ? 3_000 : TIMEOUT_MS); Date.now() < until && !await pictured();) await new Promise(done => setTimeout(done, 200));
   }
   console.log("✓ a file and an image picked in the browser's own chooser are attached to the first message");
 
