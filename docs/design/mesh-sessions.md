@@ -75,6 +75,11 @@ In this order, and a refusal at any step ends it:
    one of its devices now: enrolled, not removed, and for a browser's key not past the time its enrolment says
    ([the rules read no clock, so hosts act on it](mesh-log.md#a-persons-log)). A device its host hasn't heard of yet
    is refused, and told to try again: the host learns of an enrolment when it next syncs that person's log.
+   **Proposed**, and built in the first half of part 5d: "the asking key" is the one iroh proved for the
+   connection, or, on a connection that proved a browser's key, that key
+   ([what a host accepts](mesh-browser.md#what-a-host-accepts)). A browser's key is answered only on such a
+   connection and a full device's key never on one, each refused as `unproven`. A watch is decided again each
+   time it looks, so it ends when its connection's proof ran out.
 2. **The workspace.** For `sessions` and `session-create`, the log the request names; for the others, the one the
    session's record names. Either way the log this host follows for it.
 3. **The role.** The person's role in that log as the host holds it. Someone with no role is told the same as
@@ -244,8 +249,10 @@ host's own decision. On the branch:
   says what that came to, by the removing author's clock.
 - **A run goes on for its sender while its sender may write**, whichever device sent the message. Removing a stolen
   device ends its requests on every host that heard; a message it already sent runs on until someone stops it.
-- **A browser's key is limited only in time.** Decision 10 says other hosts limit what such a key may do; what, is
-  for the step that makes browsers peers (5).
+- **In a session, a browser's key is limited only in time.** A host answers it whatever its person may do there.
+  What else limits it is in the logs, not here: from a browser nothing counts that changes an owner or an admin
+  ([proposed](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). So a script in an owner's page still
+  starts, reads and steers every session its person may, for as long as the page is open.
 - **A member may ask as much as they like.** Nothing limits how often a member's device asks a host it may ask,
   beyond the endpoint's streams and connections.
 - **A host's own person reads everything on it**: the sessions, their files and this ledger are files of theirs.
@@ -292,7 +299,9 @@ Six choices of this step were the owner's to make, and they agreed to each as bu
 4. A session whose owner is no longer a member answers nobody.
 5. A message a removed device had already sent runs on while its person may still write; only the device's new
    requests are refused. Its owner stops that work from another device.
-6. A browser's key is limited only by the time its enrolment says, until step 5 says what else limits it.
+6. A browser's key is limited only by the time its enrolment says, until step 5 says what else limits it. The
+   first half of part 5d proposes what, for the owner to confirm
+   ([what else limits a browser's key](mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
 
 ## Not built
 

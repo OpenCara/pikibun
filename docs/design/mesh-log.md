@@ -6,6 +6,12 @@ owners' order, its name and its settings (`packages/shared/src/mesh-log.ts`, `lo
 `workspace-log.ts`, with `tests/user-log.test.ts` and `tests/workspace-log.test.ts`).
 [Left to later steps](#left-to-later-steps) says what isn't in them.
 
+The first half of part 5d of [step 5](mesh.md#step-5-in-parts) changed the rules in two places, both **proposed**
+and marked so below: what a browser's key counts for in a workspace
+([A browser's key](#a-browsers-key-proposed)), and whose address a person's log lists
+([A person's log](#a-persons-log)). The version of the rules is still 1: no log of version 1 exists outside the
+cut-over's branch, so nothing was computed by the rules as they were.
+
 This is decisions 3 and 5 of [the mesh](mesh.md#decisions) as code, and the part of the mesh to review hardest: every
 host must compute the same state from the same operations, and nothing but these rules says whose operations count.
 
@@ -57,7 +63,8 @@ member.
 
 - **Any full device enrols another**, which ranks below it, as an appointed owner ranks below their appointer. A
   browser's key enrols nothing ([decision 10](mesh.md#decisions)); its enrolment says when it expires, which hosts
-  are to act on, since the rules read no clock.
+  act on, since the rules read no clock: they answer it nothing after that time, and one of them
+  [removes it](mesh-hosts.md#a-browser-whose-time-is-up).
 - **An older device outranks a newer one.** A device removes the ones enrolled after it, and browsers, and never an
   older one. So a stolen new phone can't evict a host, and two devices can never validly remove each other. The
   decision reads "in a conflict"; a rule that let a newer device remove an older one unless the older objected would
@@ -71,8 +78,11 @@ member.
   every device and the recovery key lost, the identity is gone, and the person is invited again as a new one.
 - **A device removes itself**, like a member who leaves: it stops acting at once, and it stands for the others once
   an older device confirms it.
-- **Where a device is reached.** Each device signs its own address (a relay, and direct addresses where they are
-  stable), and the last one it signed stands. Nobody sets another device's.
+- **Where a host is reached.** A host signs its own address (a relay, and direct addresses where they are
+  stable), and the last one it signed stands. Nobody sets another device's. **Proposed:** only a `host` is listed
+  with one. An address an app or a browser signs is a valid operation that the state leaves out, so a log that
+  holds such operations from before reads the same on every device. Until the first half of part 5d every device
+  was listed with the address it signed ([why not](mesh-apps.md#where-it-is-reached)).
 - **Settings.** Any enrolled device sets its person's [settings](#settings); a reserved key needs a full device.
   Everyone the person shares a workspace with reads them, so they hold a name and nothing private: a person's own
   preferences are to go between their devices and into no log, which isn't built.
@@ -93,6 +103,39 @@ An operation in a workspace's log counts only if the device that signed it is on
   didn't keep is dropped however it is dated.
 - **A workspace's founding operation is the exception**: whoever signs it gets nothing by signing, so its device is
   not checked.
+
+### A browser's key (proposed)
+
+Built in the first half of part 5d, and the owner's to confirm
+([why a browser's key is limited](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). A person's log says
+what each of their devices is, and a workspace's judgement asks it that too: an operation signed by a key its
+person's log lists as a `browser` is a browser's.
+
+- **It is judged as an admin's at most.** Where its person is an owner, the first one included, the operation is
+  judged as if an admin had signed it: in whom it may change, and in which of two changes made without knowledge
+  of each other stands. Where its person is an admin or below, nothing differs.
+- **So from a browser, nothing counts that takes an owner**: appointing, changing or removing an owner or an
+  admin, or setting a key that starts with `reserved.`. Such an operation is refused as `browser`, which tells its
+  author to use another device, where it would have counted from one.
+- **A browser names no successor.** That operation is refused as `browser` whoever signs it.
+- **An owner or an admin doesn't step down or leave from a browser.** The operation is kept and changes nothing
+  while its author holds such a role: it lowers neither what they do nor what others may do to them. Someone below
+  admin steps down and leaves from a browser as from any device.
+- **A removed browser's key is still a browser's**, in what its removal kept. A person's state lists the removed
+  keys whose last enrolment that stands was a browser's (`removedBrowsers`), and the judgement reads it.
+- **Until the key is made a full device.** A key is what its enrolment says, so a browser's key that is enrolled
+  again as a host or an app is a full device in everything it ever signed, like
+  [any removed key enrolled again](#what-it-doesnt-protect-against). A browser that was removed makes a new key
+  before it is enrolled again; the page has a call for it and nothing makes it
+  ([the browser's note](mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
+- **A workspace's founding operation is still nobody's**: a browser signs one, and is an admin at most in the
+  workspace it founded for its person.
+
+Three quarters of the random workspaces have a browser sign three operations in ten, for whoever is acting. Each
+is also judged with everything the browser signed dropped, and the two must agree in the owners and their order,
+the admins, who among them stepped down, the reserved keys and the successors. A person's random logs enrol and
+remove browsers as they did. The long runs passed once on these rules: 3,000 workspaces and 4,000 people of 110
+operations.
 
 ## Founding
 
@@ -121,6 +164,7 @@ The roles are the server's: owner, admin, collaborator, member, viewer.
 
 - **Nobody changes an equal or a senior.** An admin can't touch an admin, an owner can't touch one above. So two
   people can never validly remove each other.
+- **From a browser, an owner is an admin** ([A browser's key](#a-browsers-key-proposed), proposed).
 - **Owners are in one order.** The founder is first, then the owners its founding operation lists, then appointed
   ones. An appointed owner's place comes from the operation that appointed them: the shorter its longest chain of
   operations back to the founding one, the more senior, and of two as long, the one with the smaller ID. An
@@ -181,7 +225,7 @@ any JSON up to 16 KiB. The rules don't read them. They are for what later steps 
 profile.
 
 - **Who sets them.** In a workspace, owners and admins; in a person's log, any enrolled device. A key that starts
-  with `reserved.` is for the top rank only: an owner, or a full device.
+  with `reserved.` is for the top rank only: an owner, from a device that isn't a browser, or a full device.
 - **Each key on its own.** Of two values given for one key without knowledge of each other, the more senior author's
   stands, as for the name. A value of `null` takes the key away.
 - **A dropped setting gives the earlier value back.** What an admin set that her removal hadn't seen goes with her,

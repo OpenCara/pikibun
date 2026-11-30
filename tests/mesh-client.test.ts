@@ -17,7 +17,10 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { keyProver, keySigner, newBrowserKey, publicKeyOfSecret, recoverySigner, secretSigner, signingKey, webKeys, type MeshKeys } from "../packages/shared/src/mesh-keys.js";
 import { MemoryKeep, MemoryLogStorage, memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import { toolGroupKey } from "../packages/shared/src/mesh-sessions.js";
+import { LogStore } from "../packages/shared/src/mesh-log-store.js";
 import type { SessionView } from "../packages/shared/src/types.js";
+import { USER_RULES } from "../packages/shared/src/user-log.js";
+import { WORKSPACE_RULES } from "../packages/shared/src/workspace-log.js";
 import { keepContract, keepRaces, logStorageContract } from "./helpers/mesh-storage-contract.js";
 import { bash, git } from "./helpers/workspaces.js";
 
@@ -341,8 +344,9 @@ test("an app joins a workspace by a host's code, and leaves it", bounded, async 
   await assert.rejects(phone.setRole(ws, owner.person, "none"), refused(403));
   assert.deepEqual(await laptop.logs.workspaces(), [], "nobody dials the app to ask it");
   assert.ok((await phone.sync()).reached >= 2);
-  await until(() => laptop.logs.workspaces(), found => found.length === 1, "the app telling its person's host, when it syncs, of the workspace that host lacks");
-  assert.deepEqual((await laptop.logs.workspaces()).map(item => [item.id, item.role]), [[ws, "member"]], "the person's host learns from the app which workspace they joined");
+  const learned = await until(() => laptop.logs.workspaces(), found => found.length === 1 && found[0]!.role !== undefined,
+    "the app telling its person's host, when it syncs, of the workspace that host lacks, and that host keeping the whole of its log");
+  assert.deepEqual(learned.map(item => [item.id, item.role]), [[ws, "member"]], "the person's host learns from the app which workspace they joined");
 
   const left = await phone.leave(ws);
   assert.ok(left.reached >= 1);
@@ -471,6 +475,42 @@ test("the app's side, and the shared code it stands on, use nothing of Node.js o
   assert.deepEqual(sources.filter(source => !/^packages\/(shared|client)\/src\/[a-z-]+\.ts$/.test(source)), [], "nothing of a host, and no package");
   const text = bundled.outputFiles[0]!.text;
   for (const absent of [/\bnode:/, /\bprocess\./, /\bBuffer\b/, /\brequire\(/, /withResolvers/, /AbortSignal\.any/]) assert.doesNotMatch(text, absent);
+});
+
+test("whoever reads a log while it is being added sees it as it was at some earlier point, and then all of it", bounded, async () => {
+  const [ownerKey, memberKey] = [await newBrowserKey(), await newBrowserKey()];
+  const source = new LogStore(new MemoryLogStorage());
+  const founding = (name: string, nonce: string) => ({ type: "found" as const, kind: "user" as const, rules: USER_RULES, nonce: nonce.repeat(24), device: { kind: "host" as const, name } });
+  const owner = await source.sign(ownerKey, "user", {}, founding("Owner", "n"));
+  const member = await source.sign(memberKey, "user", {}, founding("Member", "m"));
+  const ws = await source.sign(ownerKey, "workspace", { actor: owner.id }, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: "w".repeat(24), name: "Team", founder: owner.id });
+  await source.sign(ownerKey, "workspace", { log: ws.id, actor: owner.id }, { type: "role", member: member.id, role: "member" });
+  await source.sign(ownerKey, "workspace", { log: ws.id, actor: owner.id }, { type: "name", name: "Renamed" });
+
+  const slow = new MemoryLogStorage();
+  const write = slow.write.bind(slow);
+  slow.write = async (log, id, text) => {
+    await write(log, id, text);
+    await delay(120);
+  };
+  const target = new LogStore(slow);
+  await target.add(owner.id, "user", await source.entries(owner.id));
+  await target.add(member.id, "user", await source.entries(member.id));
+  const adding = target.add(ws.id, "workspace", await source.entries(ws.id));
+  const seen = new Set<string>();
+  let settled = false;
+  void adding.then(() => { settled = true; }, () => { settled = true; });
+  while (!settled) {
+    const state = await target.workspace(ws.id);
+    seen.add(state === undefined ? "nothing" : `${state.name}, ${state.roles[member.id] ?? "no role yet"}, waiting ${state.waiting.length}, refused ${state.refused.length}`);
+    await delay(20);
+  }
+  assert.equal((await adding).added.length, 3);
+  const whole = await target.workspace(ws.id);
+  assert.deepEqual([whole?.name, whole?.roles[member.id]], ["Renamed", "member"]);
+  assert.deepEqual([...seen].filter(state => !["nothing", "Team, no role yet, waiting 0, refused 0", "Team, member, waiting 0, refused 0", "Renamed, member, waiting 0, refused 0"].includes(state)), [],
+    "each state on the way is the log with its later operations not there yet: nothing waits and nothing is refused");
+  assert.ok(seen.has("Team, no role yet, waiting 0, refused 0"), "a reader does see the log part-way: a workspace it keeps, in which someone has no role yet");
 });
 
 const racesFiles = { ...bounded, skip: process.platform === "win32" ? "in CI on Windows, of eight removals of one kept file at once more than one was told it took it (two, and four with another way of removing), cause unknown: a host's files are held there only to being taken once in turn" : false };

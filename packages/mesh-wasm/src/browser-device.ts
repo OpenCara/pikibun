@@ -24,10 +24,6 @@ export async function ed25519Supported(): Promise<boolean> {
   }
 }
 
-export function connectionSecret(): Uint8Array<ArrayBuffer> {
-  return crypto.getRandomValues(new Uint8Array(new ArrayBuffer(32)));
-}
-
 interface Kept {
   version: 1;
   publicKey: string;
