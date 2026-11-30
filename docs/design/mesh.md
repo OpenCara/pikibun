@@ -136,9 +136,11 @@ proposed here and still to be confirmed.
     a page served over HTTPS opens no plain connection. The page comes from the project's site, or from a host a team
     chooses; whoever serves the page can use the key while the page is open.
 
-11. **Phones and desktop apps are peers** through iroh in a Rust module of the Native Shell app. Untested. An app that
-    lists a Rust module builds every target from source ([the client's README](../../apps/nsh/README.md)), which is a
-    build cost the client doesn't have today.
+11. **Phones and desktop apps are peers** through iroh in a Rust module of the Native Shell app. Tried as part 5c, in
+    a terminal, in desktop windows and in an iPhone simulator, against a host on the same computer, and never on a
+    phone ([Native Shell's backing](mesh-native.md)). An app that lists a Rust module builds every target from source
+    ([the client's README](../../apps/nsh/README.md)); a release already builds three of them so, and the rest is
+    counted in [What it costs](mesh-native.md#what-it-costs).
 
 12. **The rules have a version.** Every host must compute the same state from the same log, so a log names the
     version of the rules it follows. As built, a log's version never changes: the first owner moves a workspace to
@@ -337,6 +339,12 @@ Step 1, on hosts, is below. Steps 2 to 4 and parts 5a and 5b are on the cut-over
   in Chromium that is a peer of a host through a relay, enrolled by a code, judging the logs with the same rules;
   and a browser's key that can't be exported, with what a host has to accept for it designed and not built
   ([A browser as a peer of the mesh](mesh-browser.md)). Nothing uses it yet.
+- **Step 5, part 5c**: iroh as a Rust module of the Native Shell app, behind the same interface, and a cut-down app
+  that proves it against a host with part 5a's endpoint and `MeshClient` as they are: it is enrolled by a code, keeps
+  and judges its person's log, signs an operation the host takes, and lists, starts and follows a session, on Linux,
+  macOS and Windows and in an iPhone simulator, with the host on the same computer. With it, the logs' rules checked
+  in Native Shell's engine against Node.js, and what building the module costs
+  ([Native Shell's backing](mesh-native.md)). The app itself doesn't link the module: that is part 5d.
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 

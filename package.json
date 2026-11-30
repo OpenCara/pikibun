@@ -24,6 +24,7 @@
     "test:client-live": "node --import tsx scripts/nsh-live.ts",
     "test:client-web": "node --import tsx scripts/web-smoke.ts",
     "test:client-macos": "node --import tsx scripts/nsh-macos-smoke.ts",
+    "test:mesh-native": "node --import tsx scripts/mesh-native.ts",
     "typecheck": "tsc --noEmit && node scripts/nsh.mjs check",
     "lint": "oxlint --deny-warnings",
     "check:comments": "node --import tsx --test tests/no-comments.test.ts",
