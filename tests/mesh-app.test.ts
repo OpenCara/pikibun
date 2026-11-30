@@ -1,0 +1,320 @@
+import assert from "node:assert/strict";
+import test, { after, type TestContext } from "node:test";
+import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
+import { runnerModels } from "../apps/runner/src/provider.js";
+import { ApiError, type Api } from "../packages/client/src/api.js";
+import { createMeshDoor, parseMeshSessionName, type MeshDeviceRow, type MeshDoor, type MeshHost, type MeshMember, type MeshWorkspace } from "../packages/client/src/mesh-api.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { meshMap } from "../packages/client/src/mesh-map.js";
+import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
+import { memberTools } from "../packages/shared/src/mesh-sessions.js";
+import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
+import type { ToolGroupSettings } from "../packages/shared/src/tool-groups.js";
+import type { ModelDefinition, SessionRecord, SessionView, UserProfile } from "../packages/shared/src/types.js";
+import { bash, git } from "./helpers/workspaces.js";
+
+const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
+const bounded = { timeout: 120_000 };
+const sessions = { timeout: 180_000, skip: process.platform !== "win32" && git && bash ? false : "a session on a host without the sandbox needs a POSIX host with git and bash" };
+const faux = { provider: "faux", modelId: "faux-1" };
+const fauxModel: MeshModel = { ...faux, name: "Deterministic test provider" };
+
+setTimeout(() => { process.stderr.write("tests/mesh-app.test.ts: still running after 420s\n"); process.exit(1); }, 420_000).unref();
+after(() => { setTimeout(() => { process.stderr.write("tests/mesh-app.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
+
+type Host = HostMesh & { directory: string };
+
+async function host(t: TestContext, name: string, options: { serves?: boolean } = {}): Promise<Host> {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-host-")));
+  await chmod(directory, 0o700);
+  const remove = () => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const mesh = await HostMesh.start(directory, {
+    ...loopback, syncMs: 3_600_000, name,
+    ...(options.serves ? {
+      sessions: (authority, device) => new RunnerRuntime({
+        directory: join(directory, "mesh", "runner"), device,
+        models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+        runner: { allowFaux: true, unsandboxed: true },
+      }, authority),
+    } : {}),
+  }).catch(async (error: unknown) => {
+    await remove();
+    throw error;
+  });
+  let closing: Promise<void> | undefined;
+  const close = mesh.close.bind(mesh);
+  mesh.close = () => {
+    closing ??= close();
+    return closing;
+  };
+  t.after(async () => {
+    await mesh.close();
+    await remove();
+  });
+  return Object.assign(mesh, { directory });
+}
+
+interface App extends MeshDoor {
+  client: MeshClient;
+  storage: MeshStorage;
+}
+
+async function app(t: TestContext, name: string, storage: MeshStorage = memoryStorage()): Promise<App> {
+  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false });
+  t.after(() => client.close());
+  return { client, storage, ...createMeshDoor({ client, keep: storage.keep, askMs: 1_500 }) };
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 400): Promise<T> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+const refused = (status: number, code: string, said?: RegExp) => (error: unknown) => error instanceof ApiError && error.status === status && error.code === code && (!said || said.test(error.message));
+
+const post = <T>(api: Api, path: string, body: unknown = {}) => api<T>(path, { method: "POST", body });
+
+test("a device is nobody's until it founds a person or is enrolled, and then its door answers for its person and their devices", bounded, async t => {
+  const [tablet, phone] = await Promise.all([app(t, "Tablet"), app(t, "Phone")]);
+  await assert.rejects(tablet.api("/api/me"), refused(401, "nobody", /enrol it by a code/));
+  await assert.rejects(tablet.api("/api/workspaces"), refused(401, "nobody"));
+
+  const made = await tablet.client.found();
+  const me = await tablet.api<{ user: UserProfile }>("/api/me");
+  assert.deepEqual(me.user, { id: made.person, username: null, githubId: null, githubLogin: null, displayName: "", gitName: "", gitEmail: `${made.person}@person.pikibun.invalid`, env: {}, githubConnected: false });
+  assert.equal((await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { displayName: " Ana ", gitName: "Ana", gitEmail: me.user.gitEmail, env: {} } })).user.displayName, "Ana");
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { gitEmail: "ana@example.com" } }), refused(501, "waits", /step 6/));
+
+  assert.deepEqual(await tablet.api("/api/me/recovery"), { made: true, kept: true }, "the recovery code is shown only when it is asked for");
+  assert.deepEqual(await tablet.api("/api/me/recovery?show=1"), { made: true, kept: true, code: made.recoveryCode });
+
+  const offered = await post<{ code: string; expiresAt: string }>(tablet.api, "/api/me/devices/codes");
+  assert.equal(decodeMeshCode(offered.code)?.kind, "enrol");
+  const minutes = (Date.parse(offered.expiresAt) - Date.now()) / 60_000;
+  assert.ok(minutes > 14 && minutes <= 15, offered.expiresAt);
+  assert.deepEqual(await post(tablet.api, "/api/codes/open", { code: offered.code }), { open: true });
+  assert.equal(await phone.client.enrol(offered.code), made.person);
+  assert.deepEqual(await post(tablet.api, "/api/codes/open", { code: offered.code }), { open: false }, "a code works once, and the device that showed it knows when");
+
+  const listed = await tablet.api<{ devices: MeshDeviceRow[]; enrols: boolean; recovery: boolean }>("/api/me/devices");
+  assert.deepEqual(listed.devices.map(device => [device.name, device.kind, device.you, device.removable]), [["Tablet", "app", true, true], ["Phone", "app", false, true]]);
+  assert.deepEqual([listed.enrols, listed.recovery], [true, true]);
+  const seen = await phone.api<{ devices: MeshDeviceRow[] }>("/api/me/devices");
+  assert.deepEqual(seen.devices.map(device => [device.name, device.you, device.removable]), [["Tablet", false, false], ["Phone", true, true]], "a device removes the ones enrolled after it, and itself");
+  assert.equal((await phone.api<{ user: UserProfile }>("/api/me")).user.displayName, "Ana");
+  await assert.rejects(phone.api(`/api/me/devices/${tablet.client.device}`, { method: "DELETE" }), refused(403, "refused"));
+
+  await until(() => tablet.api<{ devices: MeshDeviceRow[] }>("/api/me/devices"), found => found.devices.every(device => device.reached), "the enrolled device signing where it is reached");
+  const removed = await tablet.api<{ told: { peers: number; reached: number } }>(`/api/me/devices/${phone.client.device}`, { method: "DELETE" });
+  assert.deepEqual(removed.told, { peers: 1, reached: 1 }, "a removal says how many of the devices it was told to it reached");
+  await until(() => phone.client.identity(), found => found?.enrolled === false, "the removed device hearing of it");
+  assert.equal((await tablet.api<{ devices: MeshDeviceRow[] }>("/api/me/devices")).devices.length, 1);
+
+  assert.deepEqual(await tablet.api("/api/me/recovery", { method: "DELETE" }), { forgotten: true });
+  assert.deepEqual(await tablet.api("/api/me/recovery?show=1"), { made: true, kept: false });
+});
+
+test("workspaces, members, roles, invitations, tool groups and a hand-over are read from the logs and signed into them", bounded, async t => {
+  const [ana, bo, cy] = await Promise.all([app(t, "Ana's tablet"), app(t, "Bo's phone"), host(t, "Cy's host")]);
+  const [first, second] = [await ana.client.found(), await bo.client.found()];
+  await ana.client.setName("Ana");
+  await bo.client.setName("Bo");
+  await cy.logs.set("name", "Cy");
+
+  assert.deepEqual(await ana.api("/api/workspaces"), { workspaces: [] });
+  const founded = await post<{ workspace: MeshWorkspace }>(ana.api, "/api/workspaces", { name: "Studio" });
+  const ws = founded.workspace.id;
+  assert.deepEqual(founded.workspace, { id: ws, name: "Studio", ownerId: first.person, role: "owner", members: 1, first: true });
+  await assert.rejects(post(ana.api, "/api/workspaces", { name: "" }), refused(400, "invalid_input"));
+  assert.equal((await ana.api<{ workspace: MeshWorkspace }>(`/api/workspaces/${ws}`, { method: "PATCH", body: { name: "Atelier" } })).workspace.name, "Atelier");
+
+  const invitation = await post<{ code: string; role: string }>(ana.api, `/api/workspaces/${ws}/invitations`, { role: "collaborator" });
+  assert.equal(decodeMeshCode(invitation.code)?.kind, "join");
+  await assert.rejects(post(bo.api, "/api/workspaces/join", { code: await ana.client.enrolCode() }), refused(400, "invalid_input", /enrols a device/));
+  assert.deepEqual(await post(bo.api, "/api/workspaces/join", { code: invitation.code }), { workspace: ws, role: "collaborator", workspaceId: ws });
+  await assert.rejects(post(bo.api, "/api/workspaces/join", { code: invitation.code }), refused(403, "refused"), "an invitation works once");
+  assert.deepEqual((await bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.map(item => [item.id, item.name, item.role, item.first]), [[ws, "Atelier", "collaborator", false]]);
+  await assert.rejects(post(bo.api, `/api/workspaces/${ws}/invitations`, { role: "member" }), refused(403, "refused"));
+  assert.deepEqual(await cy.logs.join(decodeMeshCode((await post<{ code: string }>(ana.api, `/api/workspaces/${ws}/invitations`, { role: "member" })).code) as never), { workspace: ws, role: "member" });
+
+  const members = (await ana.api<{ members: MeshMember[] }>(`/api/workspaces/${ws}/members`)).members;
+  assert.deepEqual(members.map(member => [member.userId, member.role, member.displayName, member.you, member.devices]),
+    [[first.person, "owner", "Ana", true, 1], [second.person, "collaborator", "Bo", false, 1], [cy.person, "member", "Cy", false, 1]]);
+  const told = await ana.api<{ told: { peers: number; reached: number } }>(`/api/workspaces/${ws}/members/${second.person}`, { method: "PATCH", body: { role: "admin" } });
+  assert.ok(told.told.reached >= 1, JSON.stringify(told));
+  await until(() => bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces"), found => found.workspaces[0]?.role === "admin", "the promotion reaching the member's app");
+  await assert.rejects(ana.api(`/api/workspaces/${ws}/members/${second.person}`, { method: "PATCH", body: { role: "king" } }), refused(400, "invalid_input"));
+  await assert.rejects(bo.api(`/api/workspaces/${ws}/members/${first.person}`, { method: "DELETE" }), refused(403, "refused"), "nobody changes a senior");
+
+  const groups = await post<ToolGroupSettings>(ana.api, `/api/workspaces/${ws}/tool-groups`, { name: "Read only", tools: ["ls", "read"] });
+  assert.deepEqual(groups.groups.map(group => [group.id, group.name, group.tools]), [["tools.group.read-only", "Read only", ["ls", "read"]]]);
+  assert.equal(groups.admin, true);
+  const placed = await ana.api<ToolGroupSettings>(`/api/workspaces/${ws}/members/${cy.person}/tool-group`, { method: "PUT", body: { groupId: "tools.group.read-only" } });
+  assert.equal(placed.members.find(member => member.userId === cy.person)?.groupId, "tools.group.read-only");
+  await assert.rejects(ana.api(`/api/workspaces/${ws}/members/${second.person}/tool-group`, { method: "PUT", body: { groupId: "tools.group.read-only" } }), refused(400, "invalid_input", /owners and admins/));
+  const read = await until(async () => { const state = await cy.logs.store.workspace(ws); return state && memberTools(state, cy.person); }, found => found?.name === "Read only", "the host reading its person's tool group from the log");
+  assert.deepEqual(read?.tools, ["ls", "read"], "a host decides a member's tools from what the app signed");
+  const emptied = await ana.api<ToolGroupSettings>(`/api/workspaces/${ws}/members/${cy.person}/tool-group`, { method: "PUT", body: { groupId: null } });
+  assert.equal(emptied.members.find(member => member.userId === cy.person)?.groupId, null);
+  assert.deepEqual((await ana.api<ToolGroupSettings>(`/api/workspaces/${ws}/tool-groups/tools.group.read-only`, { method: "DELETE" })).groups, []);
+
+  const other = (await post<{ workspace: MeshWorkspace }>(ana.api, "/api/workspaces", { name: "Zoo" })).workspace.id;
+  const ordered = await ana.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces/order", { method: "PUT", body: { workspaceIds: [other, ws] } });
+  assert.deepEqual(ordered.workspaces.map(item => item.name), ["Zoo", "Atelier"]);
+  const hidden = await ana.api<{ workspaces: MeshWorkspace[] }>(`/api/workspaces/${other}/hidden`, { method: "PUT", body: { hidden: true } });
+  assert.deepEqual(hidden.workspaces.map(item => [item.name, item.hidden === true]), [["Zoo", true], ["Atelier", false]]);
+  assert.match((await ana.storage.keep.read("preferences.json"))!, /"order"/, "the order and what is hidden are kept on the device, in no log");
+  assert.deepEqual((await bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.map(item => item.name), ["Atelier"]);
+
+  await ana.api(`/api/workspaces/${ws}/members/${cy.person}`, { method: "DELETE" });
+  await until(() => cy.logs.workspaces(), found => found.every(item => item.role === undefined), "the removed member's host hearing of it");
+  await bo.api(`/api/workspaces/${ws}/members/${second.person}`, { method: "DELETE" });
+  await until(() => ana.api<{ members: MeshMember[] }>(`/api/workspaces/${ws}/members`), found => found.members.length === 1, "the owner's app hearing that a member left");
+  assert.deepEqual(await bo.api("/api/workspaces"), { workspaces: [] }, "a workspace someone left is no longer in their list");
+
+  const again = await post<{ code: string }>(ana.api, `/api/workspaces/${ws}/invitations`, { role: "admin" });
+  await post(bo.api, "/api/workspaces/join", { code: again.code });
+  await assert.rejects(post(bo.api, `/api/workspaces/${ws}/hand-over`, { member: second.person }), refused(403, "refused", /first owner/));
+  const handed = await post<{ successor: string }>(ana.api, `/api/workspaces/${ws}/hand-over`, { member: second.person, former: "member" });
+  const mine = await until(() => bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces"), found => found.workspaces[0]?.id === handed.successor, "the new first owner's app following the successor");
+  assert.deepEqual(mine.workspaces.map(item => [item.id, item.name, item.role, item.first, item.continues]), [[handed.successor, "Atelier", "owner", true, ws]]);
+  const followed = (await ana.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.find(item => item.name === "Atelier");
+  assert.deepEqual([followed?.id, followed?.role, followed?.first], [handed.successor, "member", false], "the workspace it became is listed in the old one's place");
+  assert.deepEqual((await ana.api<{ members: MeshMember[] }>(`/api/workspaces/${ws}/members`)).members.map(member => [member.displayName, member.role]), [["Bo", "owner"], ["Ana", "member"]],
+    "and a name that carries the old ID leads to it");
+});
+
+function texts(view: SessionView): string {
+  return view.entries.map(entry => entry.text).join("\n");
+}
+
+async function shown(door: MeshDoor, session: string, done: (view: SessionView) => boolean): Promise<SessionView> {
+  const stop = new AbortController();
+  const giveUp = setTimeout(() => stop.abort(), 60_000);
+  let held: SessionView | undefined;
+  try {
+    await door.follow(session, followed => {
+      held = followed.view;
+      if (done(followed.view)) stop.abort();
+    }, { signal: stop.signal });
+  } finally {
+    clearTimeout(giveUp);
+  }
+  assert.ok(held && done(held), `the view never showed what was waited for: ${held ? texts(held).slice(0, 2000) : "no view"}`);
+  return held;
+}
+
+test("sessions are listed from a workspace's hosts, started on one, and acted on and followed there", sessions, async t => {
+  const [shared, away] = await Promise.all([host(t, "Shared host", { serves: true }), host(t, "Away host")]);
+  const [ana, reader] = await Promise.all([app(t, "Ana's phone"), app(t, "Reader's phone")]);
+  const person = (await ana.client.found()).person;
+  await ana.client.setName("Ana");
+  const viewer = (await reader.client.found()).person;
+  const ws = await shared.logs.foundWorkspace("Team");
+  await ana.client.join(await shared.logs.inviteCode(ws, "collaborator"));
+  await reader.client.join(await shared.logs.inviteCode(ws, "viewer"));
+  await away.logs.join(decodeMeshCode(await shared.logs.inviteCode(ws, "member")) as never);
+  await until(async () => { await ana.client.sync(); return ana.client.hosts(ws); }, found => found.length === 2 && found.every(item => item.address), "both hosts signing where they are reached");
+  await away.close();
+
+  const before = (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors;
+  assert.deepEqual(before.map(item => [item.name, item.online, item.mesh.state, item.mesh.creates, item.workspaceIds]).sort(),
+    [["Away host", false, "unreachable", false, []], ["Shared host", true, "listed", false, []]], "a host that isn't there is named and said to be unreachable, and one that takes no sessions from this person says so");
+  assert.match(before.find(item => item.name === "Away host")!.mesh.said ?? "", /\S/);
+  assert.deepEqual(await ana.api(`/api/workspaces/${ws}/models`), { models: [] });
+  await shared.sessions.share(ws, true);
+  await delay(2_100);
+  const hosts = (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors;
+  const offering = hosts.find(item => item.id === shared.device)!;
+  assert.deepEqual([offering.ownerId, offering.online, offering.workspaceIds, offering.models, offering.capabilities.sandbox], [shared.person, true, [ws], [fauxModel], false]);
+  const models = (await ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`)).models;
+  assert.deepEqual(models, [{ id: `${shared.device}/faux/faux-1`, workspaceId: ws, name: fauxModel.name, provider: "faux", modelId: "faux-1", connectorId: shared.device, connectorOwnerId: shared.person }]);
+  assert.deepEqual((await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.map(item => item.name).sort(), ["Away host", "Shared host"]);
+
+  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "On the host itself", hostEnvironment: true }), refused(501, "waits"));
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "From the door", generateTitle: true, trustedConnectorId: shared.device })).session;
+  const name = parseMeshSessionName(made.id);
+  assert.ok(name && name.host === shared.device && /^s[0-9a-f]{32}$/.test(name.session), "a session's name in the app is its ID and its host's key");
+  assert.deepEqual({ ...made, id: "", createdAt: "" }, {
+    id: "", workspaceId: ws, ownerId: person, ownerName: "Ana", agentVersionId: "mesh", title: "From the door", policyVersion: 1, status: "ready", createdAt: "",
+    permissions: ["read", "ask", "write", "approve", "manage"], connectorId: shared.device, connectorOwnerId: shared.person, visibility: "workspace", viewable: true,
+  });
+  assert.deepEqual((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [made]);
+  assert.deepEqual((await ana.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session, made);
+  const read = (await reader.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
+  assert.deepEqual(read.map(item => [item.id, item.permissions]), [[made.id, ["read"]]], "what a person may do in a session is shown from the rules a host decides by");
+
+  const sent = await post<{ submissionId: string }>(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_WRITE notes.txt\nwritten through the door", requestId: "first" });
+  assert.match(sent.submissionId, /\S/);
+  const view = await shown(ana, made.id, found => !found.busy && /Deterministic test provider result/.test(texts(found)));
+  assert.equal(view.sessionId, name!.session);
+  const once = await ana.api<{ view: SessionView; revision: string }>(`/api/sessions/${made.id}/view`);
+  assert.deepEqual(once.view.entries.map(entry => entry.id), view.entries.map(entry => entry.id));
+  assert.match(once.revision, /^[0-9a-f]{32}$/);
+  const files = await ana.api<{ files: { type: string; text?: string } }>(`/api/sessions/${made.id}/files?path=${encodeURIComponent("./notes.txt")}`);
+  assert.deepEqual([files.files.type, files.files.text], ["file", "written through the door"]);
+  await assert.rejects(ana.api(`/api/sessions/${made.id}/files?path=..%2Foutside`), refused(400, "invalid_input"));
+  assert.ok("changes" in await ana.api<Record<string, unknown>>(`/api/sessions/${made.id}/changes`));
+  assert.ok("resources" in await ana.api<Record<string, unknown>>(`/api/sessions/${made.id}/resources`));
+  assert.deepEqual(await ana.api(`/api/sessions/${made.id}/artifacts`), { artifacts: [] });
+  const first = view.entries.find(entry => entry.role === "user")!;
+  await assert.rejects(ana.api(`/api/sessions/${made.id}/entries?conversation=${first.conversationId ?? "0"}&before=nothing&limit=50`), refused(404, "refused"));
+  assert.ok("stopped" in await post<Record<string, unknown>>(ana.api, `/api/sessions/${made.id}/stop`));
+
+  assert.deepEqual((await ana.api<{ grants: { userId: string; sessionRole: string | null; workspaceRole?: string }[] }>(`/api/sessions/${made.id}/grants`)).grants.map(grant => [grant.userId, grant.workspaceRole]),
+    [[person, "collaborator"]]);
+  await assert.rejects(reader.api(`/api/sessions/${made.id}/grants`), refused(403, "refused"));
+  await assert.rejects(post(reader.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "viewer" }), refused(403, "refused", /\(viewer\)/));
+  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/grants`, { userId: viewer, role: "collaborator" }), refused(403, "refused"), "a viewer is given only read");
+  assert.deepEqual((await post<{ grant: { userId: string; sessionRole: string } }>(ana.api, `/api/sessions/${made.id}/grants`, { userId: viewer, role: "viewer" })).grant.sessionRole, "viewer");
+  assert.deepEqual(await ana.api(`/api/sessions/${made.id}/grants/${viewer}`, { method: "DELETE" }), { ok: true });
+  assert.equal((await shown(reader, made.id, found => found.entries.length > 0)).sessionId, name!.session, "a viewer's app follows it");
+
+  await assert.rejects(ana.api(`/api/sessions/${name!.session}.${away.device}`), (error: unknown) => error instanceof ApiError && error.code === "host_unreachable");
+  await assert.rejects(ana.api(`/api/sessions/s${"0".repeat(32)}.${shared.device}`), refused(404, "not_found"));
+  await assert.rejects(ana.api("/api/sessions/11111111-2222-3333-4444-555555555555"), refused(404, "not_found", /its ID and its host's key/));
+
+  const ended = reader.follow(made.id, () => {});
+  await delay(300);
+  await shared.logs.setRole(ws, viewer, "none");
+  assert.deepEqual(await ended, { type: "end", status: 404, reason: "This host has no such session for you" }, "a removal ends the watch of whom it removed");
+});
+
+test("what waits and what is gone are refused in words, nothing is asked of a Pikibun server, and every other name is answered", bounded, async t => {
+  const asked: string[] = [];
+  const fetching = globalThis.fetch;
+  globalThis.fetch = (input => { asked.push(String(input)); return Promise.reject(new Error("The app asked a server")); }) as typeof fetch;
+  t.after(() => { globalThis.fetch = fetching; });
+  const tablet = await app(t, "Tablet");
+  await tablet.client.found();
+  const ws = (await post<{ workspace: MeshWorkspace }>(tablet.api, "/api/workspaces", { name: "Studio" })).workspace.id;
+  await assert.rejects(tablet.api(`/api/workspaces/${ws}/repositories`), refused(501, "waits", /^A workspace's repositories: not on the mesh yet \(step 6/));
+  await assert.rejects(post(tablet.api, "/api/auth/password/login", { username: "ana", password: "secret" }), refused(410, "gone", /went with the Pikibun server: a device is enrolled by a code/));
+  await assert.rejects(tablet.api(`/api/workspaces/${ws}`, { method: "DELETE" }), refused(410, "gone", /a member leaves it/));
+  await assert.rejects(tablet.api("/api/notifications/feed?after=n1"), refused(501, "waits", /step 7/));
+  await assert.rejects(tablet.api("/api/nothing"), refused(404, "unmapped"));
+  await assert.rejects(tablet.api("https://pikibun.example/api/me"), refused(404, "unmapped"), "a name is never an address");
+
+  const fill = (path: string) => path.replace(":workspace", ws).replace(":session", `s${"0".repeat(32)}.${tablet.client.device}`).replace(/:[a-z]+/g, "x").replace("*", "x");
+  const codes = new Map<string, number>();
+  for (const row of meshMap) {
+    const error = await tablet.api(fill(row.path), { method: row.method, ...(row.method === "GET" ? {} : { body: {} }) }).then(() => undefined, (reason: unknown) => reason);
+    const code = error === undefined ? "answered" : error instanceof ApiError ? error.code : `threw ${String(error)}`;
+    codes.set(code, (codes.get(code) ?? 0) + 1);
+    if (row.fate === "gone" || row.fate === "waits") assert.equal(code, row.fate, `${row.method} ${row.path}`);
+    else if (row.path.endsWith("/events")) assert.equal(code, "unbuilt", "a session's watch is followed, not asked for once");
+    else assert.ok(["answered", "invalid_input", "not_found", "refused", "host_unreachable"].includes(code), `${row.method} ${row.path} was answered ${code}`);
+  }
+  assert.equal(codes.get("unbuilt"), 1);
+  assert.deepEqual(asked, [], "no request left the device for a server");
+});

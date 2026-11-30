@@ -1,0 +1,323 @@
+# The app on the mesh: what each call and screen becomes
+
+Status: being built, on the branch of [the cut-over](mesh.md#the-cut-over), as the second half of part 5d of
+[step 5](mesh.md#step-5-in-parts). This note is the map: every name the app asks a Pikibun server by, every screen,
+and what becomes of each. [What is built](#what-is-built) says how much of it exists and how it was checked. Where a
+choice here is the owner's to make, it is marked **Proposed**.
+
+The app (`apps/nsh`, with `packages/client`) asks a Pikibun server everything through one function, `Api`: a method
+and a path, and an answer. After this step it is a peer: a device with a key, enrolled into its person's devices,
+which keeps its person's and its workspaces' logs and asks hosts for sessions
+([an app's side](mesh-apps.md#an-apps-side), `MeshClient`). Nothing it shows comes from a Pikibun server.
+
+## One door, and a table behind it
+
+The screens go on asking through one function, by the names they had. What answers is no longer a Pikibun server:
+a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five fates.
+
+| Fate | What answers |
+|---|---|
+| The logs | `MeshClient`, from the logs this device keeps, or by signing an operation into one and telling the peers that are up |
+| A host | The host that keeps the session, or each host of a workspace, asked over iroh, which decides from its own logs |
+| The device | The app itself, from its own storage |
+| Gone | Nothing: the name is refused, and says what is in its place |
+| Waits | Nothing: the name is refused, and says which step brings it |
+
+- **Why the names stay.** The app has about three hundred places that ask, in sixty files. Each asks for one thing
+  by one name, and the name is the smallest thing that can be mapped, counted and checked. A screen that asks for
+  something the mesh has is answered as before and needs no change; one that asks for something that waits is told
+  so, in words, where its content was.
+- **The names are no longer addresses.** Nothing is fetched from them. A name the table lacks is refused as unknown,
+  so no call can reach a Pikibun server by being forgotten: there is no HTTP client behind the door.
+- **Nothing falls back.** A name that is gone or waits is never asked of a Pikibun server, by any build.
+- **The table is checked.** `tests/mesh-app-map.test.ts` fails where a name in the app's sources isn't in the
+  table, where a row has two fates, and where the table below differs from the code's. A name built from parts
+  (a session's address, then `/grants`) is checked by its first part only; one the check misses is refused as
+  unknown when it is asked.
+
+## The map
+
+<!-- the map: written by tests/mesh-app-map.test.ts -->
+The table has 227 names. 218 are ones the app asked a Pikibun server: 17 are now read from or signed into the logs, 23 are asked of a host, 2 are kept on the device, 40 are gone, and 136 wait (29 for the rest of step 5, 85 for step 6, 14 for step 7, 8 for an open question). 9 are new, and all of those are the logs'.
+
+### Asked of the logs this device keeps (26)
+
+| The app asks | What it is |
+|---|---|
+| `GET /api/me` | Who this device is: its person's name and ID, from their log |
+| `PATCH /api/me` | The person's name, a setting in their log |
+| `GET /api/me/devices` | The person's devices, from their log |
+| `DELETE /api/me/devices/:device` | Removing a device, signed into the person's log |
+| `POST /api/me/devices/codes` | A code that enrols another device, which this device answers for (new) |
+| `POST /api/codes/open` | Whether a code this device showed is still unused (new) |
+| `GET, DELETE /api/me/recovery` | The recovery code, on the device that made the person, until it is forgotten there (new) |
+| `POST /api/sync` | Fetching the logs from the peers that are up, now (new) |
+| `GET, POST /api/workspaces` | The workspaces this device keeps, and founding one |
+| `POST /api/workspaces/join` | Joining a workspace by a code an owner or admin of it shows (new) |
+| `PATCH /api/workspaces/:workspace` | A workspace's name |
+| `GET /api/workspaces/:workspace/members` | A workspace's members and their roles |
+| `PATCH, DELETE /api/workspaces/:workspace/members/:person` | A member's role, their removal, and leaving |
+| `POST /api/workspaces/:workspace/invitations` | A code that admits one person with a role, which this device answers for (new) |
+| `POST /api/workspaces/:workspace/hand-over` | Handing a workspace to another member, by founding its successor (new) |
+| `PUT /api/workspaces/:workspace/follow` | Choosing which successor to follow where a workspace's first owner named two (new) |
+| `GET, POST /api/workspaces/:workspace/tool-groups`<br>`PATCH, DELETE /api/workspaces/:workspace/tool-groups/:group` | A workspace's tool groups, settings in its log |
+| `PUT /api/workspaces/:workspace/members/:person/tool-group` | The tool group a member is in, a setting in the workspace's log |
+| `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
+| `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
+
+### Asked of a host (23)
+
+| The app asks | What it is |
+|---|---|
+| `GET /api/workspaces/:workspace/connectors` | A workspace's hosts, named by its members' logs and each asked what it offers |
+| `GET /api/workspaces/:workspace/models` | The models a workspace's hosts offer the asking person |
+| `GET, POST /api/sessions` | The sessions each host of each workspace keeps, and starting one on a host |
+| `GET /api/sessions/:session` | A session's record, from its host's list, with what this person may do in it |
+| `GET /api/sessions/:session/view` | A session's view |
+| `GET /api/sessions/:session/entries` | Earlier entries of a conversation |
+| `GET /api/sessions/:session/events` | A session's watch: its view, then what changed |
+| `POST /api/sessions/:session/submit` | A message to a session |
+| `POST /api/sessions/:session/ask` | A side ask |
+| `POST /api/sessions/:session/stop` | Stopping a session's work |
+| `POST /api/sessions/:session/withdraw` | Taking a queued message back |
+| `POST /api/sessions/:session/revert` | Rewinding a conversation to a message |
+| `POST /api/sessions/:session/restart` | Restarting a session, by its owner |
+| `GET /api/sessions/:session/files` | A session's files |
+| `GET /api/sessions/:session/changes` | What Git sees in a session's worktree |
+| `GET /api/sessions/:session/images` | An image of a message |
+| `GET /api/sessions/:session/artifacts` | A session's artifacts |
+| `GET /api/sessions/:session/resources` | What a session uses of its host |
+| `POST /api/sessions/:session/uploads` | A file attached to a message |
+| `GET, POST /api/sessions/:session/grants` | A session's roles, kept on its host |
+| `DELETE /api/sessions/:session/grants/:person` | Taking a session role away |
+
+### Kept on this device (2)
+
+| The app asks | What it is |
+|---|---|
+| `PUT /api/workspaces/order` | The order of the workspaces in the list, kept on this device until a person's private preferences go between their devices |
+| `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, kept on this device until a person's private preferences go between their devices |
+
+### Gone with the Pikibun server (40)
+
+| The app asks | What it is | In its place |
+|---|---|---|
+| `GET /api/health` | What a Pikibun server offers for signing in | the app asks no Pikibun server what it is |
+| `GET /api/auth/github` | Signing in with GitHub | a device is enrolled by a code from one of its person's devices, or founds a person |
+| `POST /api/auth/github/start` | Signing in with GitHub for an invitation | a device is enrolled by a code from one of its person's devices, or founds a person |
+| `POST /api/auth/password/login` | Signing in with a password | a device is enrolled by a code from one of its person's devices, or founds a person |
+| `POST /api/auth/password/signup` | Making an account with a password | a device is enrolled by a code from one of its person's devices, or founds a person |
+| `POST /api/auth/native/code` | Signing an app in with a code from a Pikibun server | a device is enrolled by a code from one of its person's devices, or founds a person |
+| `POST /api/auth/native/local` | Signing in to a Pikibun server on this computer | a device is enrolled by a code from one of its person's devices, or founds a person |
+| `GET /api/auth/local` | The sign-in link of a Pikibun server on this computer | a device is enrolled by a code from one of its person's devices, or founds a person |
+| `GET /api/auth/csrf` | A browser session's request token | a request is signed by the device's key, or arrives on a connection iroh authenticated |
+| `POST /api/auth/logout` | Signing out | a device leaves by being removed in its person's log |
+| `POST /api/me/username` | Choosing a username | a person has a name in their log, and no account |
+| `POST, DELETE /api/me/password` | An account's password | a person has no account |
+| `POST /api/me/app-codes`<br>`GET, DELETE /api/me/app-codes/:code` | A code that signs an app in to a Pikibun server | a code that enrols a device (/api/me/devices/codes) |
+| `GET /api/admin/overview` | A Pikibun server's administration | nobody administers a mesh: a workspace's owners remove its members, and a person removes their own devices |
+| `GET /api/admin/users` | A Pikibun server's accounts | nobody administers a mesh: a workspace's owners remove its members, and a person removes their own devices |
+| `GET /api/admin/workspaces` | A Pikibun server's workspaces | nobody administers a mesh: a workspace's owners remove its members, and a person removes their own devices |
+| `GET /api/admin/hosts` | A Pikibun server's hosts | nobody administers a mesh: a workspace's owners remove its members, and a person removes their own devices |
+| `POST /api/admin/users/:user/suspend`<br>`POST /api/admin/users/:user/unsuspend` | Suspending an account | nobody administers a mesh: a workspace's owners remove its members, and a person removes their own devices |
+| `POST /api/connectors/pairings` | Pairing a host by a code from a Pikibun server | a host is enrolled into its person's devices by a code (pikibun mesh enrol) |
+| `DELETE /api/connectors/:host/permanent` | Deleting a host from a Pikibun server | a host is a device, removed in its person's log |
+| `GET, PUT, DELETE /api/workspaces/:workspace/invite-link` | A workspace's invite link | an owner or admin shows a code that admits one person with a role (/api/workspaces/:workspace/invitations) |
+| `GET /api/workspaces/:workspace/join-requests`<br>`POST /api/workspaces/:workspace/join-requests/:person/accept`<br>`DELETE /api/workspaces/:workspace/join-requests/:person` | Requests to join a workspace | an owner or admin shows a code that admits one person with a role (/api/workspaces/:workspace/invitations) |
+| `GET /api/join-requests`<br>`DELETE /api/join-requests/:workspace` | One's own requests to join | an owner or admin shows a code that admits one person with a role (/api/workspaces/:workspace/invitations) |
+| `GET, POST, DELETE /api/invite` | Joining by an invite link | joining by a code (/api/workspaces/join) |
+| `POST /api/workspaces/:workspace/members` | Adding a member by their account's ID | an owner or admin shows a code that admits one person with a role (/api/workspaces/:workspace/invitations) |
+| `DELETE /api/workspaces/:workspace` | Deleting a workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
+| `GET /api/deleted-workspaces` | Deleted workspaces | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
+| `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
+| `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
+
+### Waiting (136)
+
+| The app asks | What it is | For |
+|---|---|---|
+| `GET, POST /api/git/accounts`<br>`PUT, DELETE /api/git/accounts/github`<br>`POST /api/git/accounts/github/device`<br>`POST /api/git/accounts/github/device/:code`<br>`DELETE /api/git/accounts/:account`<br>`GET /api/git/accounts/:account/repositories` | A person's Git accounts | Step 6 |
+| `GET /api/source-accounts`<br>`PUT, DELETE /api/source-accounts/:provider`<br>`GET /api/source-accounts/:provider/oauth/start` | A person's document accounts | Step 6 |
+| `GET, POST /api/mcp-connections`<br>`POST /api/mcp-servers/oauth/app/finish`<br>`GET, POST, PUT, PATCH, DELETE /api/mcp-connections/*` | A person's remote MCP servers and their sign-ins | Step 6 |
+| `GET /api/trusted-hosts`<br>`PUT, DELETE /api/trusted-hosts/:host` | The hosts a person trusts with their accounts | Step 6 |
+| `GET, POST /api/workspaces/:workspace/repositories`<br>`DELETE /api/workspaces/:workspace/repositories/:repository`<br>`PUT /api/workspaces/:workspace/repositories/:repository/:setting` | A workspace's repositories | Step 6 |
+| `GET, POST /api/workspaces/:workspace/sources`<br>`DELETE /api/workspaces/:workspace/sources/:source`<br>`PUT /api/workspaces/:workspace/sources/:source/read-as` | A workspace's sources | Step 6 |
+| `GET, POST /api/workspaces/:workspace/connections`<br>`DELETE /api/workspaces/:workspace/connections/:connection`<br>`GET /api/workspaces/:workspace/connections/:connection/repositories` | The accounts members bring to a workspace | Step 6 |
+| `GET, POST /api/workspaces/:workspace/push-identities`<br>`DELETE /api/workspaces/:workspace/push-identities/:identity`<br>`POST /api/workspaces/:workspace/push-identities/:identity/authorize` | A workspace's push identities | Step 6 |
+| `GET, POST /api/workspaces/:workspace/mcp-servers`<br>`GET, POST, PATCH, DELETE /api/workspaces/:workspace/mcp-servers/*` | A workspace's MCP servers | Step 6 |
+| `GET, PUT, DELETE /api/workspaces/:workspace/extensions` | A workspace's extensions | Step 6 |
+| `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy | Step 6 |
+| `GET, PUT /api/workspaces/:workspace/github-reach` | Which GitHub repositories a workspace's sessions reach | Step 6 |
+| `GET, PUT, DELETE /api/workspaces/:workspace/database`<br>`POST /api/workspaces/:workspace/database/import`<br>`PUT, DELETE /api/workspaces/:workspace/database/consent` | A workspace's database | Step 6 |
+| `PUT /api/workspaces/:workspace/database/automatic-backups` | A workspace's database | Step 7 |
+| `GET /api/workspaces/:workspace/build-caches`<br>`PUT, DELETE /api/workspaces/:workspace/build-caches/:cache` | A workspace's build caches | Step 6 |
+| `GET, PUT /api/workspaces/:workspace/memory`<br>`POST /api/workspaces/:workspace/memory/notes` | A workspace's memory | Step 6 |
+| `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run`<br>`GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | Schedules | Step 6 |
+| `GET /api/workspaces/:workspace/auto-mode`<br>`GET, PUT /api/workspaces/:workspace/auto-mode/models` | Choosing a host and a model automatically | Step 6 |
+| `GET, PUT /api/workspaces/:workspace/transcripts` | A workspace's transcript settings, which no host reads from the workspace's log yet | Step 5 |
+| `GET, PUT /api/workspaces/:workspace/child-sessions` | A workspace's settings for sessions that sessions start, which no host reads from the workspace's log yet | Step 5 |
+| `GET, PUT /api/workspaces/:workspace/cache-warming` | A workspace's cache warming, which no host reads from the workspace's log yet | Step 5 |
+| `GET, PUT /api/workspaces/:workspace/packing` | A workspace's automatic packing, which no host reads from the workspace's log yet | Step 5 |
+| `GET, PUT /api/workspaces/:workspace/attachments` | A workspace's limit for attached files, which no host reads from the workspace's log yet | Step 5 |
+| `POST /api/workspaces/:workspace/preset` | A workspace's presets | Step 6 |
+| `GET /api/workspaces/:workspace/export` | A workspace's export | Step 7 |
+| `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
+| `PATCH /api/connectors/:host/config`<br>`PATCH /api/connectors/:host/models`<br>`PUT, DELETE /api/connectors/:host/admins/:person` | A host's settings, which its person changes on the host itself | Step 5 |
+| `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands for members a host's person grants them to | Step 5 |
+| `PUT, DELETE /api/connectors/:host/shares/:workspace` | Sharing a host with a workspace, which is its person's own command until it is an offer in the workspace's log (pikibun mesh share) | Step 6 |
+| `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Step 6 |
+| `GET /api/connectors/:host/directories` | Browsing a host's directories | Step 5 |
+| `PATCH /api/sessions/:session` | A session's title, and brief tool output for everyone, which a host's record of a session doesn't hold yet | Step 5 |
+| `POST /api/sessions/:session/archive`<br>`POST /api/sessions/:session/unarchive` | Archiving a session, which a host's record of a session doesn't hold yet | Step 5 |
+| `POST /api/sessions/:session/pack` | Packing a session's files, which a host's record of a session doesn't hold yet | Step 5 |
+| `POST /api/sessions/:session/fork` | Forking a session | Step 5 |
+| `POST /api/sessions/:session/tunnel/stop` | A session's tunnel | Step 5 |
+| `POST /api/sessions/:session/sudo` | A session's sudo prompt | Step 5 |
+| `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Step 5 |
+| `POST /api/sessions/:session/migrate`<br>`GET /api/sessions/:session/migrations`<br>`POST /api/sessions/:session/migrations/:migration/cancel` | Moving a session to another host | Step 5 |
+| `GET /api/sessions/:session/audit` | A session's activity, which is its host's record of what it ran | Step 5 |
+| `POST /api/sessions/:session/backup`<br>`GET /api/sessions/:session/backups`<br>`GET /api/sessions/:session/backups/:backup/download`<br>`POST /api/sessions/:session/backups/:backup/restore` | A session's backups | Step 7 |
+| `GET /api/sessions/:session/export` | A session's export | Step 7 |
+| `GET /api/sessions/:session/connections` | Messages between sessions | Step 6 |
+| `GET /api/sessions/:session/pull-request` | A session's pull request | Step 6 |
+| `PUT /api/sessions/:session/audience-sharing`<br>`GET, PUT, DELETE /api/sessions/:session/link`<br>`GET /api/shared`<br>`GET /api/shared/view`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
+| `GET /api/notifications/config`<br>`PUT /api/notifications/preferences`<br>`POST /api/notifications/devices`<br>`DELETE /api/notifications/devices/:device`<br>`POST /api/notifications/test`<br>`POST /api/notifications/handled`<br>`GET /api/notifications/feed` | Notifications | Step 7 |
+<!-- the map ends -->
+
+## The screens
+
+| Screen | Becomes |
+|---|---|
+| Signing in: a Pikibun server's address, GitHub, a password, a code from a signed-in app, a developer token, the list of servers (`screens/SignIn.tsx`) | Gone. In its place, [a first screen](#in-place-of-signing-in) that enrols this device by a code or founds a person |
+| Choosing a username (`screens/UsernameSetup.tsx`) | Gone: a person has a name in their log |
+| The server switch in the sidebar, **Add a server**, **Servers** under Profile | Gone: there are no servers to switch between |
+| The sidebar and the session list | Each workspace from the logs, and under it the sessions its hosts keep. A host that can't be reached, or that refuses, is named with what it said |
+| A new session, on the home and as a page | The workspace from the logs, a host of it that takes sessions from this person, and one of that host's models. Repositories, the host's own directories, sessions that leave the sandbox, and choosing a host and model automatically wait |
+| A session: the transcript, the chat box, the queue, stopping, taking a message back, rewinding, restarting, side asks, attached files and images | Its host's: `view`, `entries`, the watch, `submit`, `ask`, `stop`, `withdraw`, `revert`, `restart`, `upload`, `image`. Forking, the sudo prompt, a new title and unarchiving wait |
+| A session's panel | **Files**, **Changes**, **Artifacts**, **Browser** (which reads the session's files), the resources and the session roles under **Details**: its host's. **Review**, **Schedules**, **Activity**, **App** (a tunnel), and under **Details** the share link, backups, moving to another host, messages between sessions, the export and brief tool output: wait |
+| A session's menu | Copying its link stays. Renaming, archiving, unarchiving and packing wait |
+| All sessions, and opening one by its ID | The hosts' lists. An ID means a session on one host; the app looks for it among the hosts of its workspaces |
+| A shared session, for someone who is no member (`#/shared/…`) | Waits: [an open question](mesh.md#open-questions) |
+| Joining a workspace by a link (`#/join/…`) | Joining by a code, pasted or opened as a link |
+| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. Git identity, GitHub, Git and document accounts, MCP connections: wait for step 6. Requests to join: gone |
+| Settings › Password | Gone |
+| Settings › Notifications, and showing them | Wait for step 7 |
+| Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. A host's own pages (models, compaction, admins, host commands, extensions, sharing with a workspace, trusting it with accounts): wait |
+| Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups: the logs. Deleting and restoring, the invite link, requests to join and adding a member by an ID: gone. Repositories, sources, accounts brought to it, push identities, MCP servers, extensions, the network policy, the database, build caches, memory, schedules, presets, the export, and the settings no host reads from the log yet: wait |
+| Settings › Sharing MCP servers | Waits for step 6 |
+| Settings › Administration | Gone: nobody administers a mesh |
+| Settings › Local hosts (the desktop builds) | A host this app starts was paired with a Pikibun server by a code the app made there: gone. Starting one that needs no Pikibun server waits for part 5e, which builds that host |
+| Settings › Self host (the desktop builds) | Gone with what it ran: a Pikibun server on this computer |
+| Settings › Appearance, the app's own updates, the command palette | As they were: none of them asked a Pikibun server |
+
+## In place of signing in
+
+**Proposed**, and told to the owner, who hasn't answered: an app is nobody's device until it is enrolled or told to
+found a person ([whose device it is](mesh-apps.md#whose-device-it-is)). So the first screen offers two things and
+nothing else:
+
+- **Enrol this device** by a code that one of the person's devices shows: pasted, or opened as a link
+  (`pikibun://mesh/enrol?code=…`, and on the web `#/enrol/…`), which the app already draws and takes as a QR code.
+  The screen names the device that showed the code and asks before it enrols.
+- **Start as a new person.** The app founds a person with itself as the first device, and shows the recovery code
+  once, on a screen that is left only by saying it was written down. Until the person has the code forgotten on the
+  device, the app reminds them that the device still keeps it, as a host does
+  ([whose device a host is](mesh-hosts.md#whose-device-a-host-is)).
+
+Under **Settings › Profile**, **Devices** lists the person's devices from their log, shows a code that enrols
+another (as text, a link and a QR code, for fifteen minutes and one use), and removes one. A device removes only
+the ones enrolled after it ([a person's log](mesh-log.md#a-persons-log)), and the list says so where it can't.
+
+## Workspaces and people
+
+- **A workspace is its log**, named by its log's ID, which changes when its first owner hands it over: the app
+  follows, as hosts do, and addresses that carry the old ID lead to the workspace it became.
+- **Members** are people, each with the name their own log gives and the number of their devices.
+- **Inviting** is a code for one person, with a role, that works once within fifteen minutes and is answered by
+  the device that showed it, so that device has to stay open until the code is used
+  ([codes](mesh-hosts.md#codes)). **Proposed**, since it changes what people may do: the invite link that many
+  people could ask to join by, and the requests an owner then accepted, are gone, and so is adding someone by an
+  ID.
+- **Leaving** is a person's own operation. **Deleting a workspace is gone** (**proposed**): nobody deletes a log
+  that every member's device keeps. A member leaves; the first owner, whom nothing removes, hands it over.
+- **The order of the workspaces and which are hidden** are kept on the device (**proposed**), since a person's
+  private preferences, which are to go between their devices and into no log, aren't built.
+
+## Sessions
+
+- **A session is on a host.** The app lists a workspace's hosts from the logs and asks each. What a person may do
+  in a session is shown from the same rules a host decides by (`packages/shared/src/mesh-sessions.ts`), computed
+  on the app from its own copy of the logs: for showing, never for allowing.
+- **The watch replaces the event stream.** The app's live-session code followed a Pikibun server's event stream
+  and read a session's record every thirty seconds to learn whether it was still allowed. A host's watch says both:
+  it sends the view and what changed, and ends, saying why, when the asker may no longer read.
+- **What a session of the mesh can't do** is [listed with the hosts' part](mesh-sessions.md#not-built), and shown
+  as waiting.
+
+## What waits, and how it is shown
+
+A name that waits is refused by the door with one sentence: what it is, and which step brings it. The screen that
+asked shows that sentence where its content was, as it shows any refusal. Nothing is hidden for waiting, and a
+section whose every part waits says so once.
+
+## The builds
+
+- **The web build** is plain files that anything can serve, with no Pikibun server behind them
+  ([decision 10](mesh.md#decisions)). Its transport is iroh in WebAssembly (`packages/mesh-wasm`).
+- **The terminal and native builds** get their transport from the Rust module of part 5c. The app opens its mesh
+  through one function that is given a `MeshTransport`; that function is the seam.
+
+## The door
+
+`createMeshDoor` (`packages/client/src/mesh-api.ts`) is the function behind the door: given a `MeshClient` and a
+place to keep the device's own preferences, it answers every name of the table, with the shapes the screens were
+written for.
+
+- **A session's name is its ID and its host's key**, joined by a dot. Two hosts may keep sessions with one ID
+  ([what a request names](mesh-sessions.md#what-a-request-names)), and an ID alone doesn't say whom to ask. So a
+  link to a session says where it is, and opening one asks one host and not every host of every workspace.
+- **A model's name is its host's key, its provider and its ID.** A model is one host's offer to one person, and
+  starting a session with it names the host.
+- **A host is a device.** What the screens knew as a host's record is made from its person's log (its key, its
+  name, whose it is) and from what it answered: whether it was reached, whether it takes sessions from the asking
+  person, and with which models. A host doesn't say what sandbox it has, so the app says "Sandbox unverified".
+- **Hosts are asked one at a time and remembered briefly.** An answer is reused for two seconds, so that the
+  screens that ask for a workspace's hosts, its models and its sessions together ask each host once. A host that
+  couldn't be reached within eight seconds isn't tried again for thirty: the lists are read every ten to thirty
+  seconds, and would otherwise wait eight seconds each time for a host that is switched off. Asking to sync
+  forgets what was remembered.
+- **A list doesn't say everything a record did.** A host's list has a session's title, owner, model and when it
+  was made. It doesn't say whether the session is working, so the list shows no activity; nor which session roles
+  it gave, so a person's permissions in the list are their workspace role's, and a session role shows only once
+  the session is opened by someone who manages it.
+- **A change says whom it reached.** A role, a removal and a hand-over answer with how many of the devices they
+  were told to were reached ([decision 4](mesh.md#decisions)).
+- **Tool groups are the settings a host reads** ([tool groups](mesh-sessions.md#tool-groups)): a group's ID is its
+  setting's key, a group for owners and admins is one an owner made under the reserved keys, and a member is put
+  only in a group of their own kind.
+- **A person's name is the one thing of a profile that is in a log.** The name and address a person commits with,
+  and their environment, are refused as waiting for step 6.
+
+## What is built
+
+- **The map**: the table, its check, and this note.
+- **The door**, with every name of the table that the logs, a host or the device answers.
+
+Nothing uses the door but its tests: the app still signs in to a Pikibun server and asks its HTTP API, and the
+screens described above are not built.
+
+Checked by `tests/mesh-app-map.test.ts` (the table against the app's sources and against this note) and
+`tests/mesh-app.test.ts`, in Node.js, between apps and hosts on one computer with no relay, on Linux; CI's
+`platforms` job runs the second on macOS and Windows too, but for the test that starts a session, which is skipped
+on Windows with [the others that do](mesh-sessions.md#what-is-built). What was checked: a device that is nobody's
+is told so; one that founds a person reads its profile, shows and forgets its recovery code, shows a code that
+enrols another device and learns when it was used, lists its devices with which of them it may remove, and removes
+one; a workspace is founded, renamed, joined by a code, left, and handed over, after which its old ID leads to its
+successor; roles change and say whom they reached; a tool group an app makes and puts a member in is the one that
+member's host reads; the order of the workspaces and which are hidden stay on the device; a workspace's hosts are
+listed with the one that is off said to be unreachable; a session is started with a host's model, listed, read,
+sent a message, followed until its answer, and its files, changes, resources, artifacts and session roles read;
+a viewer reads and is refused the rest; a removal ends the removed member's watch; every name that waits or is
+gone is refused with its sentence, and no request leaves the device for a Pikibun server.
+
+Not checked: a browser, Native Shell's engine, two computers, a relay.
