@@ -128,7 +128,8 @@ the same records.)
 - **By hand.** `pikibun mesh imported WORKSPACE WHO MEMBER` records that `MEMBER` of the workspace is who `WHO`
   was, and `none` takes a record away. `pikibun mesh imported WORKSPACE` lists the file's members and who each became.
 - **The file is on the importer's host** (`mesh/imports`). Another owner's host doesn't have it, so there a member is
-  named by their exact ID and `--role` must be given, and the list shows only the members someone became.
+  named by their exact ID, which the command says it takes as such, `--role` must be given, and the list shows only
+  the members someone became.
 
 The invitation is the code [a host already shows](mesh-hosts.md#codes), unchanged: the host that showed it keeps,
 beside the code's own record, which member it was for (`mesh/invited`, named by the hash of the code's secret, for
@@ -166,8 +167,11 @@ Gave 1 session to the people their owners became. 2 stay as that Pikibun server 
    is the workspace `WORKSPACE` was imported from.
 2. **Its owner.** The record names its owner by the server's ID, and the log's record for that ID names a person. With
    no record, the session stays.
-3. **That the person is a member now.** Someone with no role is given nothing: a session whose owner isn't a member
-   [answers nobody](mesh-sessions.md#how-a-host-decides) anyway.
+3. **That the person is a member now, and known here.** Someone with no role is given nothing: a session whose
+   owner isn't a member [answers nobody](mesh-sessions.md#how-a-host-decides) anyway. Nor is someone whose log this
+   host doesn't hold yet, as happens where another host admitted them: it couldn't tell their devices from a
+   stranger's, and would name them nothing in the session's commits. The host's next sync, or `pikibun mesh sync`,
+   fetches it.
 4. **That this host can run it.** It stays if the host doesn't offer its model now, if it last ran in a sandbox and
    this host runs without one ([as for any session](local-private-sessions.md#a-session-that-would-leave-its-sandbox)),
    or if it runs directly on the host and its new owner isn't the host's own person (commands on the host's own
@@ -175,7 +179,8 @@ Gave 1 session to the people their owners became. 2 stay as that Pikibun server 
 5. **That it is idle.** A session that is working, has a message waiting or an operation in progress stays.
 
 The command is the host's person's, on the host: it names the workspace, and the host's person must have a role in
-it. No request over the network gives a session.
+it. No request over the network gives a session. A request to start a session is refused the ID of a session a
+Pikibun server made on that host, so that a member can't keep one from being given by taking its ID.
 
 ### What giving does
 
@@ -282,7 +287,12 @@ two tests of a record's form and of a given session's record run, as
   outside the workspace reaches nothing. Run again after another member joined, it gives theirs, and finishes one
   whose folder had been moved without its record. After the workspace was handed over, a session is given to the
   log it continues as.
-- A host that isn't running lists and gives nothing; a workspace founded in the mesh has no such sessions.
+- A second owner's host, which has the log and not the file, invites a member by their ID and lists who became
+  whom; the host that gives leaves that member's session until it holds their log, and gives it after a sync. A
+  session whose ID a member asks a new session for is refused them.
+- A host that isn't running lists and gives nothing, and the command that answers for it while a code is open
+  records who used the code; a workspace founded in the mesh has no such sessions.
+- A portable session and one on a model its host no longer offers stay, each with its reason.
 - A paired connector that is connected to a server (a socket that welcomes it, a runner of the real kind) gives a
   session that server's runner has open, and that runner then has no such session; one that is working stays, and
   stays open there. The runner lets go of an idle session, of none in the middle of a run, and opens none that is
@@ -290,6 +300,12 @@ two tests of a record's form and of a given session's record run, as
 - In the Linux sandbox: a session is given with its files and works on; a packed one is given packed, its
   conversation is read and its files are refused as packed; a session that runs on the host in a folder its owner
   chose is given to the host's own person and works on there; another member's stays.
+
+Each of eighteen checks was removed in turn to see a test fail for it: that the record's key is an owner's, that the
+command refuses anyone else, each of the six reasons a session stays, the founding operation as where a workspace
+came from, the runner's two refusals and the connector asking it to let go, the one record a member, the ID a new
+session may not take, the record signed when a code is used, the tools left out, and that a host alone starts no
+Pikibun of the computer's own and makes no identity key.
 
 Not checked: two computers, a relay; a session with clones from the host's repository cache, one of the legacy kind
 with pinned repositories, the macOS and Windows sandboxes; a state directory a real Pikibun server filled, or one
