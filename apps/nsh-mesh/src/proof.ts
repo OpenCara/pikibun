@@ -97,6 +97,12 @@ export async function meshProof(input: ProofInput, backing: ProofBacking, say: S
     if (pinged.response.type !== "pong" || pinged.response.nonce !== nonce) throw new Error("The host answered another ping");
     say("ping", `the host ${short(host.device)} answered in ${Math.round(performance.now() - started)} ms, ${pinged.path.kind}`);
 
+    const tried = meshLimits.streams * 3;
+    const open = await client.held(host, tried);
+    say("streams", open > meshLimits.streams
+      ? `the host let this device hold ${open} of ${tried} streams open at once, though it limits a connection to ${meshLimits.streams} once it has accepted it`
+      : `the host held this device to ${open} streams at once, of ${tried} it tried to open`);
+
     const enrolled = await client.ask(host, { type: "enrol", secret: code.secret, kind: "app", name: input.name ?? "Pikibun's mesh proof" }, "enrolled");
     if (enrolled.person !== code.person) throw new Error("The host enrolled this device for another person than the code names");
     say("enrol", `this device is an app of person ${short(code.person)}`);

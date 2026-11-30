@@ -93,7 +93,8 @@ export async function conformance(transport: MeshTransport, streams: number): Pr
 
     const stopping = await opened(first.out, first.in);
     const reading = outcome(stopping.in.recv.read(PIECE));
-    holds(await Promise.race([reading, pause(300)]) === "pending", "A read with nothing to read ended");
+    const hearing = outcome(stopping.out.send.stopped());
+    holds(await Promise.race([reading, hearing, pause(300)]) === "pending", "A read with nothing to read ended, or a writer was told its reader had gone");
     const stopped = performance.now();
     await stopping.in.recv.stop(1);
     holds("error" in await within(reading, 2_000, "A stopped read"), "A read that was stopped gave bytes");
@@ -123,11 +124,26 @@ export async function conformance(transport: MeshTransport, streams: number): Pr
 
     const closing = settles(narrow.in.closed(), "Hearing that the peer closed a connection");
     const waiting = outcome(narrow.in.accept());
+    const cut = outcome(held[1]!.in.recv.read(PIECE));
     narrow.out.close();
     await closing;
+    await settles(narrow.in.closed(), "A closed connection saying so to whoever asks later");
     holds("error" in await within(waiting, 10_000, "Accepting on a closed connection"), "A closed connection gave a stream");
+    holds("error" in await within(cut, 10_000, "A read in flight on a closed connection"), "A read in flight outlived its connection");
     await rejects(narrow.out.open(), "Opening a stream on a closed connection");
     kept.push("closing a connection ends what waits on it, on both sides");
+
+    const other = await transport.open({ secret: secret(), alpn: "pikibun/another/1", relays: "none", bind: "127.0.0.1:0" });
+    try {
+      const stray = outcome(other.connect({ key: right.key, direct: right.address().direct.filter(address => address.startsWith("127.0.0.1:")) }));
+      const misdialled = await within(right.accept(), 10_000, "Another protocol's dial arriving");
+      holds(misdialled !== undefined, "An open endpoint accepted nothing");
+      await rejects(misdialled.accept(), "Another protocol's handshake");
+      holds("error" in await within(stray, 15_000, "A dial with another protocol"), "A dial with another protocol was established");
+    } finally {
+      await other.close().catch(() => {});
+    }
+    kept.push("a dial with another protocol arrives, and its handshake is never finished");
 
     const refused = outcome(left.connect({ key: right.key, direct: right.address().direct.filter(address => address.startsWith("127.0.0.1:")) }));
     const incoming = await within(right.accept(), 10_000, "A connection arriving");

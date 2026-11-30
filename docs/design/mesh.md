@@ -136,9 +136,11 @@ proposed here and still to be confirmed.
     a page served over HTTPS opens no plain connection. The page comes from the project's site, or from a host a team
     chooses; whoever serves the page can use the key while the page is open.
 
-11. **Phones and desktop apps are peers** through iroh in a Rust module of the Native Shell app. Untested. An app that
-    lists a Rust module builds every target from source ([the client's README](../../apps/nsh/README.md)), which is a
-    build cost the client doesn't have today.
+11. **Phones and desktop apps are peers** through iroh in a Rust module of the Native Shell app. Tried as part 5c, in
+    a terminal and in desktop windows, against a host, and never on a phone
+    ([Native Shell's backing](mesh-native.md)). An app that lists a Rust module builds every target from source
+    ([the client's README](../../apps/nsh/README.md)); a release already builds three of them so, and the rest is
+    counted in [What it costs](mesh-native.md#what-it-costs).
 
 12. **The rules have a version.** Every host must compute the same state from the same log, so a log names the
     version of the rules it follows. As built, a log's version never changes: the first owner moves a workspace to
@@ -325,6 +327,12 @@ Step 1, on hosts, is below. Steps 2 to 4 are on the cut-over's branch and have n
   whoever may read it, and lists what it allowed that its logs refuse once they are merged
   ([How a host answers its peers' session requests](mesh-sessions.md)). What it replaces on the server (the relay,
   its tickets, the authorization callback) stays until step 5, since the apps reach hosts through it.
+
+- **Step 5, part 5c**: iroh as a Rust module of the Native Shell app, and a cut-down app that proves it against a
+  host: it is enrolled by a code, reads and verifies its person's log, signs an operation the host takes, and lists,
+  starts and watches a session. With it, the logs' rules checked in Native Shell's engine against Node.js, and what
+  building the module costs ([Native Shell's backing](mesh-native.md)). The app itself doesn't link the module:
+  that is part 5d.
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 

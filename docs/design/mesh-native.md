@@ -1,0 +1,379 @@
+# Native Shell's backing: iroh in a Rust module of the app
+
+Status: built on the branch of [the cut-over](mesh.md#the-cut-over), as part 5c of
+[step 5](mesh.md#step-5-in-parts): a Rust module of the Native Shell app that carries iroh
+(`apps/nsh/ext/pikibun-mesh`), a cut-down app that proves it against a Pikibun host (`apps/nsh-mesh`, run by
+`scripts/mesh-native.ts` as `pnpm test:mesh-native`), and a workflow that runs the proof
+(`.github/workflows/mesh-native.yml`). The app itself (`apps/nsh`) links no module yet: that is part 5d
+([How the module is switched on](#how-the-module-is-switched-on)). [What was run, and where](#what-was-run-and-where)
+says what was checked, and [Not built, not checked](#not-built-not-checked) what wasn't.
+
+[Decision 11](mesh.md#decisions) made phones and desktop apps peers through iroh in a Rust module of the Native Shell
+app, and said nobody had tried it, and that an app with a Rust module builds every target from source. This note is
+what trying it found.
+
+## In short
+
+- **It works.** A Rust module gives TSX an iroh endpoint, its connections and their streams as promises, with bytes as
+  `Uint8Array`. A cut-down app with it reached a host that runs iroh's Node.js binding 1.2.0, pinged it, was enrolled
+  by its code as an `app`, fetched and verified its person's log, signed an operation the host then came and took,
+  and listed, started and watched a session
+  ([What was run, and where](#what-was-run-and-where)).
+- **Native Shell's engine has the cryptography the rules need.** Ed25519 and SHA-256 are in its WebCrypto, and random
+  logs settle there to the states Node.js computes. The module signs, verifies and hashes nothing; it derives a public
+  key from a secret, which the engine can't ([The rules in Native Shell's engine](#the-rules-in-native-shells-engine)).
+- **Building from source is less of a change than decision 11 feared.** A release's macOS, Windows and iPhone apps
+  are built from source on CI's runners already. The module adds about 8 MB to each, and nothing on the web as long
+  as the web build doesn't list it. What does change: Linux, Android and the terminal app's six hosts, which are
+  prebuilt today, and every job that tests the app ([What it costs](#what-it-costs)).
+- **An app has nowhere good to keep its key yet.** Native Shell's storage is one plain file. The module could keep the
+  key in the system's keychain, which nothing here builds
+  ([Where an app keeps its key and its logs](#where-an-app-keeps-its-key-and-its-logs)).
+
+## The module
+
+`apps/nsh/ext/pikibun-mesh` is an nshm: a Cargo library with a `#[native_module("pikibun-mesh")]` entry, which an app
+lists in `nsh.json` `"dependencies"` by path and imports from TSX by that name. Native Shell generates its TypeScript
+declarations from the Rust signatures (`.nsh/types/pikibun-mesh.d.ts`), with each item's doc comment, which is why
+the Rust sources carry doc comments on what TSX sees and no other comment.
+
+| TSX | What it is |
+|---|---|
+| `Mesh.open({ secret, alpn, relays, bind, streams })` | Opens an endpoint: a promise of a `MeshEndpoint` |
+| `Mesh.publicKey(secret)` | The public key of an Ed25519 secret key, both 32 bytes |
+| `Mesh.available()`, `Mesh.irohVersion()` | Whether this build carries iroh (the web's doesn't), and which |
+| `MeshEndpoint` | `key`, `address()`, `addressChanged(after)`, `connect(peer)`, `accept()`, `networkChanged()`, `close()` |
+| `MeshIncoming` | `accept()`, `refuse()` |
+| `MeshConnection` | `peer`, `limitStreams(most)`, `open()`, `accept()`, `path()`, `closed()`, `closeReason()`, `close()` |
+| `MeshStream` | `write(bytes)`, `finish()`, `reset(code)`, `stopped()`, `read(most)`, `stop(code)` |
+
+It is the transport and nothing more: it knows nothing of requests, JSON, logs or limits. A TSX file of some sixty
+lines (`apps/nsh-mesh/src/transport.tsx`) turns it into the `MeshTransport` that part 5a writes the mesh's shared
+endpoint to, and moves into the app with part 5d. Part 5a wasn't merged when this was built, so the proof carries a
+copy of that interface (`apps/nsh-mesh/src/mesh-transport.ts`) and a little client of its own, and the shared
+endpoint itself has not run over this module.
+
+### How a call crosses
+
+- **Bytes are `Uint8Array`s** both ways, where iroh's Node.js binding takes and returns arrays of numbers
+  ([What iroh costs](mesh.md#what-iroh-costs)).
+- **A call that waits returns a promise.** Native Shell runs such a call as a task on its engine's thread, inside a
+  tokio runtime of its own. The module keeps a runtime of its own beside it, two threads named `pikibun-mesh`, runs
+  iroh there, and has the engine's task wait for that work's handle. So iroh never runs on the thread that draws the
+  app, and doesn't share Native Shell's two task threads.
+- **A promise nobody waits for any more is cancelled**: when the engine drops a call's task (the app's VM closed, a
+  test ended), the work behind it is aborted. Reading a stream is safe to cancel.
+- **Objects are Native Shell classes** whose Rust value lives until the JavaScript object is collected, or
+  `dispose()` is called. An endpoint whose object goes is closed, and every endpoint an app's VM opened is closed
+  when that VM goes (a reload while developing, the end of a test).
+- **Nothing calls back into JavaScript.** The one place the interface wants a callback, watching the endpoint's
+  address, is a promise instead: `addressChanged(after)` resolves once the address has changed more often than
+  `after` says, and the adapter asks again.
+- **A failure is an `Error` with a `code`**: `ERR_PIKIBUN_MESH`, `ERR_PIKIBUN_MESH_STOPPED` for a stream this side
+  stopped or reset, `ERR_PIKIBUN_MESH_CLOSED`, and Native Shell's `ERR_ACCESS_DENIED`. A wrong argument (a key that
+  isn't 32 bytes, an address that isn't `ip:port`) is a `TypeError` or `RangeError` before anything is opened.
+
+### Where it differs from the Node.js binding
+
+| | iroh's Node.js binding 1.2.0, as `apps/runner/src/mesh/endpoint.ts` uses it | The module |
+|---|---|---|
+| iroh | 1.2 | 1.5.0, the Rust crate |
+| Bytes | `Array<number>` | `Uint8Array` |
+| Stopping a stream | Waits behind the read in flight, so a host learns of it at its next frame | Ends the read in flight at once: measured at 0 ms |
+| A peer's streams | `setMaxConcurrentBiStreams` once a connection is accepted | The same call, and `streams` when the endpoint is opened, which holds from a connection's first stream ([below](#a-peers-streams)) |
+| The path in use | Read from the connection, at once | The same; the adapter wraps it in a promise |
+| An address watch | A callback | A promise that the adapter asks again |
+| A change of network | Nothing to call | `networkChanged()`, which nothing calls yet |
+| Lookup service | `presetMinimal`: none | `presets::Minimal`: none |
+
+### A peer's streams
+
+A host limits each connection to 16 open streams by calling `setMaxConcurrentBiStreams` once it has accepted the
+connection ([Requests](mesh.md#what-is-built)). That call can't take back what the handshake allowed: iroh's default
+transport parameters hand a peer 100 two-way and 100 one-way streams, and the later call only withholds new ones until
+the open count falls under the new limit (`set_max_concurrent` and `ensure_remote_streams` in noq-proto 1.5.0). The
+proof tries it against a host, by opening 48 streams on one connection
+([What was run, and where](#what-was-run-and-where)).
+
+In Rust the limit can be part of the endpoint's transport configuration, where it is in the handshake. So `Mesh.open`
+takes `streams`, the most two-way streams a peer may hold towards this endpoint, and then allows no one-way stream;
+the transport's check opens that many and finds the next one waiting. Part 5a's `MeshTransportOptions.streams` is
+this option. iroh's Node.js binding takes a limit only on a connection it has accepted, so part 5a has the shared
+endpoint count for itself on every backing, and answer 16 of a connection's streams at a time.
+
+### What it may reach
+
+Native code isn't held by an app's `capabilities`: Native Shell checks its own modules' calls, and a Rust module checks
+its own. So the module does:
+
+- **An endpoint opens only where the app may reach every host** (`"network": { "hosts": ["*"] }` in `nsh.json`, which
+  the app has): an endpoint dials peers and relays at addresses nobody knows in advance. Otherwise `Mesh.open` throws
+  `ERR_ACCESS_DENIED`.
+- **A test's app opens one only with `network: "live"`**, as Native Shell's own sockets do: without it `Mesh.open` is
+  refused before any socket is bound.
+
+Native Shell's limits on sockets, in flight data and memory don't count what the module holds. The bounds are the
+endpoint's own ([Requests](mesh.md#what-is-built)), kept by the code above the transport.
+
+### What of iroh it is built with
+
+- **`tls-ring` and nothing else of iroh's features**, where iroh's default is four. Not `portmapper` (UPnP, PCP and
+  NAT-PMP, which ask the local network's router: UPnP's multicast needs an entitlement from Apple on an iPhone),
+  not `fast-apple-datapath` (system calls Apple doesn't document, which its review may refuse), not `metrics`.
+  Which of them the hosts' Node.js binding is built with wasn't checked, nor what leaving port mapping out costs a
+  desktop app behind a home router.
+- **An iPhone asks its owner before an app reaches the local network**, which a direct path to a host on the same
+  Wi-Fi is. The module's manifest carries the sentence iOS shows then (`NSLocalNetworkUsageDescription`), and Native
+  Shell merges it into the app's `Info.plist`: seen in the package built here, not on a phone.
+- **A relay's certificate is checked against the roots compiled in** (Mozilla's, `webpki-roots`), not the system's
+  store. So a relay with a certificate from a private authority is refused; one addressed by `http://` has none.
+- **No lookup service**, as on hosts: a peer is dialled by an address that carries its relay or its own addresses.
+- **The versions are pinned**: `iroh = "=1.5.0"`, `nsh-core = "=0.7.2"` and `tokio = "=1.54.1"` in `Cargo.toml`,
+  Rust 1.100.1 in `rust-toolchain.toml`, and every crate below them in the lock files the proof keeps
+  ([What it costs](#building-from-source)).
+
+### On the web
+
+Native Shell builds an app's Rust for the web too, to WebAssembly. There the module compiles to two functions:
+`Mesh.available()` is `false` and nothing opens. A browser's backing is
+[part 5b's](mesh-browser.md), and the web build needn't list this module at all
+([How the module is switched on](#how-the-module-is-switched-on)).
+
+## The proof
+
+`apps/nsh-mesh` is an app of one screen beside the real one, with the module, a text field for an enrolment code and
+the lines of what it did. `pnpm test:mesh-native` (`scripts/mesh-native.ts`) drives it with Native Shell's test runner,
+which opens the app headless on the engine, or with `--target` in a terminal, a desktop window, a simulator:
+
+1. **Node.js settles 300 random logs of people and 300 of workspaces**, with the generators of
+   `tests/user-log.test.ts` and `tests/workspace-log.test.ts`, and hashes the states. The app must settle the same
+   logs to the same hashes ([The rules in Native Shell's engine](#the-rules-in-native-shells-engine)).
+2. **The app builds**, which compiles Native Shell's crates and iroh's with the pinned Rust. It comes before the host,
+   since a cold build outlasts an enrolment code's fifteen minutes: the first run on a macOS runner proved that.
+3. **Two endpoints in the app talk to each other**, to check what `MeshTransport` promises, where a host can't be
+   made to show it: a body of several pieces, a read's end, a stop during a read, a reset, the limit of streams, a
+   refusal, another protocol's dial, a closed connection and a closed endpoint (`src/conformance.ts`).
+4. **A Pikibun host starts**, the same `HostMesh` as `pikibun connect` runs, with iroh's Node.js binding, no relay and
+   loopback alone, founds a workspace and makes an enrolment code.
+5. **The app is given the code** and, with a little client of the protocol written for the proof (`src/client.ts`;
+   the real one is part 5a's):
+   - makes a device key in the engine, and opens an endpoint with it;
+   - pings the host;
+   - tries to hold 48 streams open at once ([A peer's streams](#a-peers-streams));
+   - is enrolled as an `app`;
+   - fetches its person's log, verifies every operation's signature and hash, and settles it with the shared rules
+     to find itself among the devices;
+   - signs an operation of its own (where it is reached), tells the host its log changed, and answers when the host
+     dials it and asks for the log: so the host accepted a connection from the app's key, and the app one from the
+     host's;
+   - asks which workspaces the host keeps, fetches and settles the workspace's log;
+   - lists the workspace's sessions, starts one, lists again, watches its view and stops watching.
+6. **The host is asked what it holds**: its person's log must list an `app` device with the address the app signed,
+   and its sessions the one the app started.
+
+With `--relays default` the host and the app use iroh's public relays, and the code names the host by its relay
+alone. `--package <target>` packages the app for a target instead, to see that it builds and how large it is.
+`--update-locks` takes the lock files a build wrote as the pinned ones.
+
+### What was run, and where
+
+Nothing that opens a socket ran on the computer this was written on (an Apple silicon Mac, macOS 26.6): its session
+sandbox refuses to bind one. There the module and the app were built and type-checked, the tests that need no network
+ran, and packages were built to be weighed. Everything between two endpoints ran on GitHub's runners, each a host and
+an app on one computer over loopback.
+
+| Where | Headless, on Native Shell's engine | In a terminal (`--target tui`) | In a window of the desktop |
+|---|---|---|---|
+| Linux x64 (`ubuntu-latest`) | All of it | All of it | Not run yet |
+| macOS arm64 (`macos-latest`) | All of it | All of it | Not run yet: the app asked for a window of its own, which it isn't granted |
+| Windows x64 (`windows-latest`) | The rules, the transport's contract, and against a host as far as the operation the host took; the host of that run answered no session request | Not run yet | Not run yet |
+
+"All of it" is the six steps above, with a session started and watched. On Windows the app lists sessions and
+starts none: a host starts a session without its sandbox only on a POSIX computer
+(`tests/mesh-sessions.test.ts` skips there for the same reason).
+
+## The rules in Native Shell's engine
+
+`packages/shared/src/mesh-log.ts`, `log-rules.ts`, `user-log.ts` and `workspace-log.ts` had only run in Node.js. They
+run unchanged in Native Shell's engine (QuickJS, with a standard library that has WebCrypto):
+
+- **Ed25519 and SHA-256 are there**: `generateKey`, `sign`, `verify`, `importKey` of a raw public key, `exportKey`,
+  and `digest`. RFC 8032's first three test vectors sign to the same bytes.
+- **300 random logs of people and 300 of workspaces settle to the same states as in Node.js**: 15,150 operations each,
+  every log in three orders, compared by the SHA-256 of the states' canonical JSON. The engine takes 10 and 9 seconds
+  for them where Node.js takes 3 for both (an Apple silicon Mac; 20 and 17 against 8 on CI's Linux runner).
+- **It is fast enough**: 35,000 signatures and 26,000 verifications a second on that Mac, 23,000 of each on CI's
+  Linux runner.
+- **It agrees with Node.js on signatures that implementations disagree on.** Of the twelve cases of
+  [ed25519-speccheck](https://github.com/novifinancial/ed25519-speccheck) (small-order keys and points, non-canonical
+  encodings), both accept the fourth and refuse the rest. Hosts and apps that verified differently would settle one
+  log to two states.
+
+Three things differ from Node.js, and from what `apps/runner/src/mesh/device-key.ts` relies on:
+
+- **A private key imported from a bare seed signs, but doesn't export.** PKCS#8 of the 32-byte seed alone, which is
+  how a host turns its secret into a signing key, imports and signs correctly. `exportKey("jwk")` of that key fails,
+  so the public key can't be had from it. Hence `Mesh.publicKey`, which part 5a's shared code takes as `MeshKeys`.
+- **A JWK private key without its public half doesn't import.** With `d` and `x` it does, and a key `generateKey`
+  made exports both.
+- **A refusal is a plain `Error`**, with a message about the engine's own exception types, never a `DOMException`.
+  Code can catch it and can't tell why.
+
+The repository's test files themselves can't be bundled for the engine: Native Shell's bundler refuses every `node:`
+import before an alias could replace it. So the proof carries the two random-log generators
+(`apps/nsh-mesh/src/random-logs.ts`), which Node.js and the engine both run, and none of the other tests of the rules.
+
+## Where an app keeps its key and its logs
+
+Nothing here is built: part 5c was asked to say what there is.
+
+**What Native Shell has.**
+
+| | What it is | Where |
+|---|---|---|
+| `Storage` | Strings by key, 5 MB for the whole app, one JSON file rewritten whole after each change, made with the process's default permissions | `~/Library/Application Support/<id>/storage.json` (macOS), `%APPDATA%\<id>\` (Windows), `$XDG_DATA_HOME/<id>/` (Linux), the app's container (iOS), its private files (Android), `localStorage` (the web) |
+| `fs/promises` | Files under the roots `capabilities.fs` grants, a write of at most 8 MiB | The desktops. Native Shell's documentation says both that it works on iOS and Android and that it refuses there; not tried |
+| The keychain, the Keystore | Nothing ([longbridge/nsh#1061](https://github.com/longbridge/nsh/issues/1061)) | |
+| A Rust module | Whatever Rust reaches | Everywhere but the web |
+
+**The key's protection, if it were kept in `Storage` as sign-ins are today.**
+
+| Platform | What protects the file |
+|---|---|
+| macOS | The user's `Library` is the user's alone. Any program the user runs reads it. A host's `device.json` is no better off, but is at least `0600` wherever it is |
+| Windows | The profile's permissions: the user and administrators |
+| Linux | The file's mode is the umask's, usually readable by everyone, under `~/.local/share`, which many distributions leave open: other accounts of the computer may read it |
+| iOS | The app's container, encrypted while the phone is locked before its first unlock. It is in the phone's backups, so a restored phone has the same device key as the old one |
+| Android | The app's private files. Native Shell's manifest doesn't turn Android's automatic backup off, so the same may hold; not checked on a device |
+| The terminal app | As its desktop |
+
+A device key is meant to be one device: its person's log says which keys are theirs, and removing a device removes a
+key. A key that travels in a backup is two devices nobody can tell apart.
+
+**Proposed**: the module that carries iroh keeps the key, since it is the one native code every build has.
+
+- On macOS and iOS the Keychain, as an item that never leaves the device
+  (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); on Android a key in the Keystore that wraps the seed; on
+  Windows the seed under DPAPI; on Linux the Secret Service where a session has one, and a `0600` file as a host's
+  elsewhere, which is also all a terminal on a computer without a desktop has.
+- The seed then needn't enter JavaScript at all: the module opens the endpoint from the key it keeps, and signs. The
+  shared code of part 5a already asks for a signer and not a key (`DeviceSigner`), so only `MeshTransportOptions.secret` would
+  change, to the key's name.
+- Until that exists, an app's device key is as exposed as its sign-in token is today, and 5d should say so where it
+  enrols.
+
+**The logs** are public to their readers and signed, so they need room and not secrecy. A person's log and a few
+workspaces' can pass `Storage`'s 5 MB: a log holds up to 8,192 operations of a few hundred bytes each, and `Storage`
+rewrites all of it at every change. So, proposed: one file for each operation, as a host keeps them
+([Where the logs are](mesh-hosts.md#where-the-logs-are)), under the app's data directory, written by the module on
+every platform (part 5a's `LogStorage` is six calls), with `fs/promises` as the fallback on the desktops if
+the module shouldn't touch files. The small things beside the logs (which person, which workspaces: part 5a's `MeshKeep`) fit
+`Storage`.
+
+## What it costs
+
+Measured on an Apple silicon Mac with 14 cores, macOS 26.6, Rust 1.100.1, and on GitHub's runners where said. Times
+are with nothing built yet and the crates already downloaded.
+
+### Building from source
+
+An app that lists a Rust module gets no prebuilt runner: Native Shell writes a Cargo workspace (`.nsh/rust`) that
+depends on the module and on Native Shell's own crates from crates.io at the CLI's version, and builds what the
+command needs: a small program that describes the module (for the TypeScript declarations), the headless runner for
+`nsh test`, a host or a release runner for each target.
+
+- **791 crates** in the workspace's lock for every target together, and 710 in the terminal host's, which is a
+  workspace of its own. The targets built on the Mac (macOS, iOS, the terminal, the web) downloaded 816 crate files,
+  130 MB packed. The pinned Rust is 451 MB, and 100 to 160 MB more for each further target's standard library.
+- **7 GB of build output** on a runner after the headless runner and the terminal host, which is why the workflow
+  doesn't cache it: packed it was 1.4 GB for one runner, against the 10 GB a repository's caches may hold.
+- **Native Shell keeps no lock file for an app's Rust**: `.nsh/rust/Cargo.lock` is written by the build and ignored
+  by Git, so two builds may differ in every crate below the pinned three. The proof seeds it from
+  `apps/nsh-mesh/locks/` before a build and fails if the build changed it. A release would have to do the same.
+- **The web runtime needs a C compiler that targets WebAssembly**, for one of Native Shell's own dependencies (zstd).
+  Apple's clang doesn't; Homebrew's LLVM does, as does clang on Linux.
+
+### Time
+
+| What | The Mac | GitHub's runner |
+|---|---|---|
+| The headless runner, for `nsh test` (unoptimized module, optimized dependencies) | 2 min 54 s | 12 min 41 s (Linux), 18 min 30 s (macOS), 23 min 55 s (Windows) |
+| The terminal host, development build, after the above | 1 min 19 s | 5 min 48 s (Linux) |
+| The app's macOS runner, release | 1 min 17 s, and 56 s for the describing program; 1 min 5 s without the module | 8 min 36 s without the module, in the last release |
+| The terminal host, release | 1 min 34 s, and 1 min for the describing program; the same without iroh | |
+| The app's web runtime | 2 min 23 s, and 59 s; 11 s with the prebuilt one | |
+| An iPhone's runner, release (the proof's app) | 1 min 3 s | |
+
+### Size
+
+| What | Prebuilt by Native Shell | From source, no module | With the module |
+|---|---|---|---|
+| Pikibun's macOS runner (arm64) | 53.8 MB | 53.5 MB; 40.6 MB stripped | 64.3 MB; 48.4 MB stripped |
+| The terminal host (macOS arm64) | 50.8 MB | 66.7 MB; 50.3 MB stripped | 77.3 MB; 57.9 MB stripped |
+| Pikibun's web runtime (`nsh.wasm`) | 9.0 MB; 2.1 MB with Brotli | | 9.3 MB; 2.6 MB with Brotli, with the module's stub |
+
+iroh adds 7.6 to 7.8 MB to a stripped binary, about a fifth. `nsh package` doesn't strip the runner it builds, so the
+macOS app a release ships today is the 53.5 MB one.
+
+### What releases and CI would have to change
+
+`release-app.yml` wasn't changed. What its last run (`app-v0.45.0`) did, and what linking the module would change:
+
+| Target | Today | With the module |
+|---|---|---|
+| macOS | **Built from source already**: since 0.7, `nsh package` builds an app's own runner wherever `cargo` is on the path, and falls back to the prebuilt one if that fails. 8 min 36 s, with whatever Rust the runner's image has | The same build with iroh's crates in it. It must pin its Rust and its lock file, and can't fall back |
+| Windows | Built from source already, the same way: 7 min 59 s | The same. `Pikibun.exe` is then built in this repository's CI, so SignPath may sign it too, which the workflow's comment and `.github/signpath` say it may not |
+| iOS | Built from source already, for `nsh-extra`'s push module: 4 min 36 s for that crate and 10 min 41 s for the runner | The same build, with one crate more |
+| Linux | Prebuilt: the build is tried and fails on a runner without GTK's headers, and `nsh package` warns and takes the prebuilt runner | `libgtk-4-dev` and `libwebkitgtk-6.0-dev` on the runner, and a binary tied to that runner's glibc |
+| Android | Prebuilt, the same way: "building libnsh.so for arm64-v8a failed" on a runner whose Rust has no Android target | Rust's Android targets, one for each ABI the package has (two today), and the NDK the runner has |
+| The terminal app | Six prebuilt hosts, checked against pinned digests and packed in under a minute on one runner | Six builds: Linux x64 and arm64, macOS arm64 and x64, Windows x64 and arm64, each on a runner of its kind or cross-compiled. Native Shell has no command that builds a host without running it: the proof's came out of `nsh test --target tui --release` |
+| The web (pikibun.com, the image, `pikibun serve`) | The prebuilt runtime, packaged in 17 seconds | Untouched, if the web build doesn't list the module. If it did: Rust and its WebAssembly target in CI's `client` and `image` jobs and in the `Dockerfile`, two and a half minutes more on the Mac, and a larger runtime |
+| `pnpm test:client`, `pnpm typecheck` | The prebuilt headless runner | Untouched if the tests stand in for the module, as they do for push. If they link it: Rust in CI's `client` and `checks` jobs, and twelve minutes more each time nothing is cached |
+
+## How the module is switched on
+
+It is off: `apps/nsh/nsh.json` lists no dependency, so the app builds, tests and releases as before, with no Rust.
+
+To link it, `nsh.json` gets `"dependencies": { "pikibun-mesh": { "path": "ext/pikibun-mesh" } }`. That was done by
+hand for the sizes above, for the macOS app and the web. **Proposed for 5d**: don't write it into `nsh.json`, where it
+would hold for every target, but let `scripts/nsh.mjs` add it for the native targets, as it adds `nsh-extra` for iOS
+([`NSH_TARGET_MODULES`](upstream-workarounds.md#native-shell)), with the pinned Rust (`RUSTUP_TOOLCHAIN`) and the lock
+file seeded as `scripts/mesh-native.ts` does. Then the web build and the image stay as they are, the app reaches the
+module by a dynamic `import()`, which is refused where none is linked, and its headless tests stand in for it at that
+seam.
+
+## What Native Shell does that shaped this
+
+- **A test file of a `--target` run isn't run by the app's host**, but by the CLI's own engine, which has no module:
+  importing `pikibun-mesh` there fails. So everything the proof shows of a target happens inside the app, and the test
+  file only reads its screen. Headless, a test file does run with the module (`tests/module.test.tsx`).
+- **`nsh test --target` needs to listen on a port**, for its development server, and takes one path.
+- **`nsh test` finds every `*.test.tsx` below an app**, and Native Shell's type check takes every file below it. So
+  the proof is beside `apps/nsh` and not inside it, where the app's own tests and checks would have needed Rust.
+- **A component's function runs again when a signal it read changes.** The proof's work is started outside the
+  component for that.
+
+## Proposed, for the owner
+
+- **Where the device key is kept**, and that the seed doesn't enter JavaScript
+  ([above](#where-an-app-keeps-its-key-and-its-logs)).
+- **That a device key must not travel in a backup**: it decides what a restored phone is.
+- **That an app's endpoint asks for the whole network** (`hosts: ["*"]`), and refuses to open otherwise.
+- **No port mapping in the apps**, where hosts have it.
+- **Which targets ship the module**: all the native ones, and not the web.
+
+## Not built, not checked
+
+- **A phone.** Nothing ran on an iPhone, an iPad or an Android device.
+- **Two computers, a NAT, a mobile network.** Every run was on one computer. The measurements in
+  [the mesh](mesh.md#what-was-measured) are of iroh's Node.js binding, not of this module.
+- **Part 5a's shared endpoint over this module.** The proof speaks the protocol with a client of its own, and checks
+  the transport's contract with a copy of the interface.
+- **The module in the app.** `apps/nsh` doesn't import it. It was linked into the app's macOS and web builds only to
+  weigh them, and neither was started.
+- **Keeping the key or the logs.** The proof makes a key for each run and keeps nothing.
+- **A long life.** No endpoint stayed open for hours, went to sleep with a laptop or changed networks. iroh wants to
+  be told of a network change where the system doesn't tell it (`Endpoint::network_change`); the module passes that
+  on as `networkChanged()`, and nothing calls it.
+- **Bulk transfer.** The largest thing sent was 200 KiB.
+- **The app's releases.** `release-app.yml` is as it was.

@@ -1,7 +1,6 @@
 import nshProcess from "process";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Window } from "nsh/desktop";
 import { meshLimits } from "../../packages/shared/src/mesh";
 import { conformance } from "./src/conformance";
 import { checkCrypto } from "./src/crypto-check";
@@ -16,7 +15,7 @@ interface Given {
   bind?: string;
   session?: string;
   seeds?: number;
-  expected?: { people?: string; workspaces?: string };
+  expected?: { people?: string; workspaces?: string; edges?: string };
   transport?: boolean;
 }
 
@@ -52,6 +51,8 @@ async function engine(asked: Given): Promise<void> {
   say("engine", `${nshProcess.platform} ${nshProcess.arch}, iroh ${irohVersion()}`);
   const crypto = await checkCrypto();
   say("crypto", `Ed25519 and SHA-256 in WebCrypto, ${crypto.signaturesPerSecond} signatures and ${crypto.verificationsPerSecond} verifications a second; a bare seed as PKCS#8 ${crypto.bareSeed}, a private key without its public key ${crypto.privateKeyWithoutPublic ? "imports" : "doesn't import"}, and a refusal is ${crypto.errorName === "Error" ? "a plain Error" : `a ${crypto.errorName}`}`);
+  const node = asked.expected?.edges;
+  say("edges", `twelve signatures that implementations of Ed25519 disagree on verify here as ${crypto.edges}${node === undefined ? "" : node === crypto.edges ? ", as in Node.js" : `, and in Node.js as ${node}`}`);
   const seeds = asked.seeds ?? 0;
   if (seeds < 1) return;
   rules("people", await randomPeople(seeds, 60, frame), asked.expected?.people);
@@ -114,4 +115,4 @@ function App() {
   );
 }
 
-mount(() => <Window id="main">{App}</Window>);
+mount(App);

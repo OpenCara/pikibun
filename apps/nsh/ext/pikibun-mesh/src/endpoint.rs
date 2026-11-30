@@ -211,6 +211,15 @@ impl MeshEndpoint {
         })
     }
 
+    /// Tells iroh that the device's network changed (another Wi-Fi, mobile data, back from sleep), so that it looks for its paths again at once. Resolves when it has been told.
+    pub fn network_changed(&self) -> Later<()> {
+        let shared = self.shared.clone();
+        Later::new(run(async move {
+            shared.endpoint.network_change().await;
+            Ok(())
+        }))
+    }
+
     /// Closes every connection and the endpoint, and resolves when that is done.
     pub fn close(&self) -> Later<()> {
         let closing = self.shared.close();

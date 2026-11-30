@@ -1,7 +1,7 @@
 import nshProcess from "process";
 import { expect, open, test } from "nsh/test";
 
-interface Asked { code?: string; session?: string; seeds?: number; sockets?: boolean; expected?: { people?: string; workspaces?: string } }
+interface Asked { code?: string; session?: string; seeds?: number; sockets?: boolean; expected?: { people?: string; workspaces?: string; edges?: string } }
 
 const asked = JSON.parse(nshProcess.env.PIKIBUN_MESH_PROOF || "{}") as Asked;
 const seeds = asked.seeds ?? 300;
@@ -18,6 +18,7 @@ test("the engine signs, verifies and hashes as the logs' rules need, and settles
   expect(line(texts, "proof")).toBe("proof: done");
   expect(line(texts, "engine")).toContain("iroh 1.5.0");
   expect(line(texts, "crypto")).toContain("Ed25519 and SHA-256 in WebCrypto");
+  expect(line(texts, "edges")).toMatch(/verify here as [01x]{12}/);
   expect(line(texts, "people")).toContain(`people: ${seeds} random logs`);
   expect(line(texts, "workspaces")).toContain(`workspaces: ${seeds} random logs`);
   if (asked.expected) {
@@ -33,12 +34,12 @@ withSockets("two endpoints in the app keep the contract the mesh's endpoint is w
   const texts = app.texts();
   console.log(steps(texts));
   expect(line(texts, "proof")).toBe("proof: done");
-  expect(texts.filter(text => text.startsWith("transport: ")).length).toBe(8);
+  expect(texts.filter(text => text.startsWith("transport: ")).length).toBe(9);
   expect(texts.some(text => text.startsWith("transport: a stop ends a read in flight at once"))).toBe(true);
 }, 150_000);
 
 withHost("the app reaches a Pikibun host, is enrolled by its code, reads its person's log and a workspace's sessions, and is asked in turn", async () => {
-  const app = await open("../App.tsx", { network: "live", storage: { proof: JSON.stringify({ seeds: 0 }) } });
+  const app = await open("../App.tsx", { network: "live", storage: { proof: JSON.stringify({ ...asked, seeds: 0 }) } });
   await app.waitUntil(() => app.texts().some(text => text.startsWith("proof: ")), { timeout: 150_000 });
   const texts = app.texts();
   console.log(steps(texts));

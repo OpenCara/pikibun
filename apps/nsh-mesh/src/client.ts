@@ -1,6 +1,6 @@
 import { base64url, fromBase64url } from "../../../packages/shared/src/identity";
 import {
-  meshLimits, parseMeshAddress, parseMeshFrame, parseMeshRequest, parseMeshResponse,
+  meshLimits, parseMeshAddress, parseMeshFrame, parseMeshRequest, parseMeshResponse, validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshFrame, type MeshRequest, type MeshResponse,
 } from "../../../packages/shared/src/mesh";
 import type { MeshConnection, MeshPath, MeshRecvStream, MeshSendStream, MeshStream, MeshTransportEndpoint } from "./mesh-transport";
@@ -68,8 +68,8 @@ export class LittleClient {
 
   address(): MeshAddress {
     const { relay, direct } = this.endpoint.address();
-    const own = [...new Set(direct)].filter(item => !/^(?:0\.0\.0\.0|\[::\]):/.test(item)).slice(0, meshLimits.directAddresses);
-    const address = parseMeshAddress({ device: this.device, ...(relay ? { relay } : {}), ...(own.length ? { direct: own } : {}) });
+    const own = [...new Set(direct)].filter(item => validDirectAddress(item) && !/^(?:0\.0\.0\.0|\[::\]):/.test(item)).slice(0, meshLimits.directAddresses);
+    const address = parseMeshAddress({ device: this.device, ...(relay && validRelayUrl(relay) ? { relay } : {}), ...(own.length ? { direct: own } : {}) });
     if (!address) throw new Error("This endpoint's address isn't one the mesh takes");
     return address;
   }
@@ -83,6 +83,25 @@ export class LittleClient {
       void dialing.then(connection => connection.closed().then(forget), forget);
     }
     return dialing;
+  }
+
+  async held(to: MeshAddress, tries: number, milliseconds = 1_500): Promise<number> {
+    const connection = await within(this.#connection(to), 15_000, "Reaching the peer");
+    let open = 0;
+    let counting = true;
+    const streams: MeshStream[] = [];
+    for (let attempt = 0; attempt < tries; attempt++) {
+      void connection.open().then(async stream => {
+        if (!counting) return give(stream);
+        streams.push(stream);
+        await stream.send.write(Uint8Array.of(123));
+        if (counting) open++;
+      }).catch(() => {});
+    }
+    await new Promise<void>(resolve => { setTimeout(resolve, milliseconds); });
+    counting = false;
+    for (const stream of streams) give(stream);
+    return open;
   }
 
   async request(to: MeshAddress, request: MeshRequest, { body, timeoutMs = 15_000 }: { body?: unknown; timeoutMs?: number } = {}): Promise<{ response: MeshResponse; path: MeshPath }> {

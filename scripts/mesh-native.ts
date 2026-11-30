@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { edgeVerdicts } from "../apps/nsh-mesh/src/crypto-check.ts";
 import { randomPeople, randomWorkspaces } from "../apps/nsh-mesh/src/random-logs.ts";
 import { HostMesh } from "../apps/runner/src/mesh/host.ts";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.ts";
@@ -15,7 +16,7 @@ const crate = resolve("apps/nsh/ext/pikibun-mesh");
 const SESSION = "Started from Native Shell";
 const model: MeshModel = { provider: "faux", modelId: "faux-1", name: "Deterministic test provider" };
 const locks = [["Cargo.lock", ".nsh/rust/Cargo.lock"], ["tui.Cargo.lock", ".nsh/rust/tui/Cargo.lock"]] as const;
-const components: Record<string, string> = { tui: "tui", ios: "ios", android: "android", web: "web" };
+const components: Record<string, string> = { tui: "tui", ios: "ios", "ios-simulator": "ios", android: "android", web: "web" };
 
 function option(args: string[], name: string): string | undefined {
   const at = args.indexOf(name);
@@ -72,10 +73,42 @@ async function nsh(args: string[], env: Record<string, string>): Promise<number>
   return await new Promise<number>((done, fail) => { child.on("error", fail); child.on("exit", status => done(status ?? 1)); });
 }
 
+async function locked(work: () => Promise<number>, again: string): Promise<number> {
+  if (!updateLocks) await seedLocks();
+  let status = await work();
+  if (updateLocks) await keepLocks();
+  const drifted = updateLocks ? [] : await driftedLocks();
+  if (drifted.length) {
+    console.error(`Cargo resolved other crates than the ones pinned: ${drifted.join("; ")}. Run "pnpm test:mesh-native --update-locks${again}" and review the change.`);
+    status ||= 1;
+  }
+  return status;
+}
+
+async function packaged(platform: string, rust: string): Promise<number> {
+  if (components[platform]) await nshComponent(components[platform], { required: true });
+  const out = resolve(option(args, "--out") ?? join(app, ".nsh", "packages", platform));
+  await rm(out, { recursive: true, force: true });
+  const began = Date.now();
+  const status = await locked(() => nsh(["package", "App.tsx", "--target", platform, "--out", out, ...args], { RUSTUP_TOOLCHAIN: rust }), ` --package ${platform}`);
+  if (status !== 0) return status;
+  console.log(`Packaged for ${platform} in ${Math.round((Date.now() - began) / 1000)} s. Its files of 1 MiB and more:`);
+  for (const entry of await readdir(out, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const { size } = await stat(path);
+    if (size >= 1024 * 1024) console.log(`  ${String(size).padStart(10)}  ${path.slice(out.length + 1)}`);
+  }
+  return 0;
+}
+
 const args = process.argv.slice(2);
 const target = option(args, "--target");
+const platform = option(args, "--package");
 const seeds = Number(option(args, "--seeds") ?? 300);
 const reach = option(args, "--reach");
+const relays = option(args, "--relays") ?? "none";
+const relayed = relays === "none" || relays === "default" ? relays : relays.split(",");
 const withHost = !flag(args, "--no-host");
 const updateLocks = flag(args, "--update-locks");
 if (!Number.isSafeInteger(seeds) || seeds < 0) throw new Error("--seeds takes a count");
@@ -85,55 +118,52 @@ let host: HostMesh | undefined;
 let directory: string | undefined;
 try {
   const rust = await toolchain();
+  if (platform) process.exit(await packaged(platform, rust));
   const started = Date.now();
   const people = await randomPeople(seeds);
   const workspaces = await randomWorkspaces(seeds);
   console.log(`Node.js settled ${seeds} random logs of people as ${people.digest} and of workspaces as ${workspaces.digest}, in ${Date.now() - started} ms.`);
-  const proof: Record<string, unknown> = { seeds, sockets: withHost, expected: { people: people.digest, workspaces: workspaces.digest } };
-  const serves = process.platform !== "win32";
+  const edges = await edgeVerdicts();
+  console.log(`Node.js verifies twelve signatures that implementations of Ed25519 disagree on as ${edges}.`);
+  const proof: Record<string, unknown> = { seeds, sockets: withHost, expected: { people: people.digest, workspaces: workspaces.digest, edges } };
+  const starts = process.platform !== "win32";
   const test = (more: string[], given: Record<string, unknown>) => nsh(["test", ...more, ...(target ? ["--target", target] : []), ...args], { PIKIBUN_MESH_PROOF: JSON.stringify(given), RUSTUP_TOOLCHAIN: rust });
   if (target && components[target]) await nshComponent(components[target]);
-  if (!updateLocks) await seedLocks();
-  status = target ? 0 : await nsh(["check"], { RUSTUP_TOOLCHAIN: rust });
-  if (status === 0) status = await test(target ? ["tests/proof.test.tsx"] : [], proof);
-  if (updateLocks) await keepLocks();
-  const drifted = updateLocks ? [] : await driftedLocks();
-  if (drifted.length) {
-    console.error(`Cargo resolved other crates than the ones pinned: ${drifted.join("; ")}. Run "pnpm test:mesh-native --update-locks${target ? ` --target ${target}` : ""}" and review the change.`);
-    status ||= 1;
-  }
+  status = await locked(async () => (target ? 0 : await nsh(["check"], { RUSTUP_TOOLCHAIN: rust })) || await test(target ? ["tests/proof.test.tsx"] : [], proof), target ? ` --target ${target}` : "");
   if (withHost && status === 0) {
     directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-native-")));
     await chmod(directory, 0o700);
     const home = directory;
-    host = await HostMesh.start(home, {
-      relays: "none", bind: reach ? `0.0.0.0:0` : "127.0.0.1:0", name: "The proof's host", syncMs: 3_600_000,
-      ...(serves ? {
-        sessions: (authority, device) => new RunnerRuntime({
-          directory: join(home, "mesh", "runner"), device,
-          models: { manifest: () => Promise.resolve([model]), resolve: chosen => Promise.resolve({ models: runnerModels(chosen, true), provider: chosen.provider, modelId: chosen.modelId }) },
-          runner: { allowFaux: true, unsandboxed: true },
-        }, authority),
-      } : {}),
+    const starting = HostMesh.start(home, {
+      relays: relayed, bind: reach ? `0.0.0.0:0` : "127.0.0.1:0", name: "The proof's host", syncMs: 3_600_000,
+      sessions: (authority, device) => new RunnerRuntime({
+        directory: join(home, "mesh", "runner"), device,
+        models: { manifest: () => Promise.resolve([model]), resolve: chosen => Promise.resolve({ models: runnerModels(chosen, true), provider: chosen.provider, modelId: chosen.modelId }) },
+        runner: { allowFaux: true, unsandboxed: true },
+      }, authority),
     });
+    host = await Promise.race([starting, new Promise<never>((_, reject) => { setTimeout(() => reject(new Error("The proof's host didn't start in 60 seconds")), 60_000).unref(); })]);
     const workspace = await host.logs.foundWorkspace("Proof team");
-    let code = await host.logs.enrolCode();
-    if (reach) {
-      const decoded = decodeMeshCode(code);
-      if (decoded?.kind !== "enrol") throw new Error("The host made no enrolment code");
-      const port = decoded.address.direct?.[0]?.split(":").at(-1);
-      code = encodeMeshCode({ ...decoded, address: { device: decoded.address.device, direct: [`${reach}:${port}`] } });
+    for (let waited = 0; relays !== "none" && !host.address().relay; waited += 250) {
+      if (waited >= 30_000) throw new Error("The host reached no relay in 30 seconds");
+      await new Promise(resolve => { setTimeout(resolve, 250); });
     }
+    let code = await host.logs.enrolCode();
+    const decoded = decodeMeshCode(code);
+    if (decoded?.kind !== "enrol") throw new Error("The host made no enrolment code");
+    const port = decoded.address.direct?.[0]?.split(":").at(-1);
+    if (decoded.address.relay) code = encodeMeshCode({ ...decoded, address: { device: decoded.address.device, relay: decoded.address.relay } });
+    else if (reach) code = encodeMeshCode({ ...decoded, address: { device: decoded.address.device, direct: [`${reach}:${port}`] } });
     console.log(`A Pikibun host with iroh's Node.js binding listens at ${JSON.stringify(host.address())}, as person ${host.person}, with the workspace ${workspace}.`);
-    status = await test(["tests/proof.test.tsx", "--filter", "reaches a Pikibun host"], { ...proof, code, relays: "none", ...(reach ? {} : { bind: "127.0.0.1:0" }), ...(serves ? { session: SESSION } : {}) });
+    status = await test(["tests/proof.test.tsx", "--filter", "reaches a Pikibun host"], { ...proof, code, relays: relayed, ...(reach || relays !== "none" ? {} : { bind: "127.0.0.1:0" }), ...(starts ? { session: SESSION } : {}) });
     if (status !== 0) throw new Error("The app's proof against the host failed");
     const { state } = await host.logs.me();
     const device = state.devices.find(item => item.kind === "app");
     if (!device) throw new Error("The host's own log lists no app device after the proof");
     if (!device.address) throw new Error("The host's log doesn't say where the app is reached: it never took the operation the app signed");
     const hosted = await host.sessions.hosted(workspace);
-    if (serves && !hosted.some(session => session.title === SESSION)) throw new Error("The host keeps no session the app started");
-    console.log(`The host's log lists the app ${device.key} ("${device.name}"), reached at ${JSON.stringify(device.address)}${serves ? `, and the host keeps ${hosted.length} session of that workspace` : ""}.`);
+    if (starts && !hosted.some(session => session.title === SESSION)) throw new Error("The host keeps no session the app started");
+    console.log(`The host's log lists the app ${device.key} ("${device.name}"), reached at ${JSON.stringify(device.address)}, and the host keeps ${hosted.length} session of that workspace.`);
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
