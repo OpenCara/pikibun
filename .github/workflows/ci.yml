@@ -253,7 +253,8 @@ jobs:
       - run: node packages/cli/dist/pikibun.js serve --help
 
   # The sandboxes' shared rules on macOS and Windows: every file tool case through each workspace the platform has (on
-  # macOS, Seatbelt itself, with sandbox-exec), and the native sandboxes' own tests.
+  # macOS, Seatbelt itself, with sandbox-exec), and the native sandboxes' own tests. And a host's mesh endpoint, with
+  # iroh's own build for each: a host that can't open it doesn't start.
   platforms:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -271,7 +272,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts
+      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts
 
   # TRUST_PROXY with forwarded requests, on the image's own Node: its health check sends no forwarded headers, so it
   # stayed healthy while every request through a TLS proxy was a 500 (#71).

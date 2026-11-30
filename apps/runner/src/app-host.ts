@@ -9,6 +9,7 @@ import { pairingCodePattern, pairingIdPattern, type HostError, type HostErrorCod
 import { RunnerLeaseBusyError } from "./lease.js";
 import { buildVersion } from "../../../packages/shared/src/version.js";
 import { identityDirectory } from "./identity.js";
+import { meshAnnouncer, meshRelays } from "./mesh/host.js";
 import { startPrivateHome, type PrivateHome } from "./private-home.js";
 import { ConnectorSetupError, RunnerError } from "./protocol.js";
 import { transcriptPage } from "../../../packages/shared/src/transcript-display.js";
@@ -120,13 +121,14 @@ async function start(request: StartRequest): Promise<void> {
   if (paired && paired !== server) throw new HostFailure("server-mismatch", `This computer is paired with ${paired}, not ${server}. Pair it again with a code from ${server}, or switch the server back in Settings.`);
   if (running) throw new HostFailure("already-running", "The host is already running.");
   const pairing = request.pairing && { id: request.pairing.id, code: request.pairing.code };
+  const relays = meshRelays();
   const verified = !unsandboxed && !backend ? await verifySandboxIsolation() : undefined;
   const capabilities = { platform: process.platform, sandbox: verified?.ok === true, productionShell: false };
   privateHome ??= startPrivateHome({ localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}), identityDir, allowFaux: request.allowFaux, capabilities });
   const connector = createConnector({
     dataDir: stateDir, identityDir, server, pairing, replacePairing: replace, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),
     allowInsecureLoopback: request.allowInsecureLoopback, allowFaux: request.allowFaux, ...(privateHome ? { privateHome } : {}),
-    capabilities,
+    capabilities, mesh: { relays }, onMeshAddress: meshAnnouncer(line => log("info", line), relays),
     onStatus: state => {
       if (running?.connector !== connector) return;
       if (state !== "stopped") {

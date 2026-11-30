@@ -46,8 +46,11 @@ import type { LocalPage, LocalView } from "../../../packages/shared/src/app-host
 import { PRIVATE_REPORT_LIMIT, PRIVATE_SESSIONS_VERSION } from "../../../packages/shared/src/private-sessions.js";
 import { ReportDigest } from "./connector/report-digest.js";
 import type { PrivateHome } from "./private-home.js";
+import { HostMesh, type HostMeshOptions } from "./mesh/host.js";
+import type { MeshAddress } from "../../../packages/shared/src/mesh.js";
 
 const STATE_FILE = "connector.json";
+const MESH_NEEDS_IDENTITY = "This host's place in Pikibun's network is signed by your identity, which couldn't be read or made. Check the identity directory (--identity-dir).";
 const EXTENSION_SYNC_MS = 30_000;
 const HOST_CONFIG_LIMIT = 128 * 1024;
 const RECONNECT_WAIT = 15_000;
@@ -230,6 +233,8 @@ export interface ConnectorOptions {
   extensionModelCalls?: boolean;
   privateHome?: PrivateHome;
   privateReportMs?: number;
+  mesh?: HostMeshOptions;
+  onMeshAddress?: (address: MeshAddress) => void;
   onStatus?: (status: "connecting" | "connected" | "disconnected" | "stopped", reason?: string) => void;
   onWarning?: (warning: "resources-unavailable" | "identity-unavailable" | "build-caches-unavailable", detail?: string) => void;
 }
@@ -263,6 +268,7 @@ export class LocalConnector {
   private readonly gpu?: GpuKind;
   private hostExtensions?: HostExtensions;
   private identity?: IdentityStore;
+  private hostMesh?: HostMesh;
   private hardwareProbe?: HardwareProbe;
   private buildCaches?: BuildCacheStore;
   private provided = "[]";
@@ -288,12 +294,16 @@ export class LocalConnector {
 
   get connectorId(): string | undefined { return this.state?.connectorId; }
 
+  get mesh(): HostMesh | undefined { return this.hostMesh; }
+
   start(): Promise<void> {
     if (this.lifetime.signal.aborted) return Promise.reject(new Error("Connector has stopped"));
     this.starting ??= this.initialize().catch(async (error: unknown) => {
       const failure = error instanceof ConnectorSetupError ? error
         : new Error("Connector initialization failed; verify private state, pairing, local models and lease prerequisites");
       this.readiness.reject(failure);
+      await this.hostMesh?.close().catch(() => {});
+      this.hostMesh = undefined;
       await this.releaseLease?.();
       this.releaseLease = undefined;
       throw failure;
@@ -312,7 +322,9 @@ export class LocalConnector {
         await identity.key();
         this.identity = identity;
       } catch (error) {
-        this.options.onWarning?.("identity-unavailable", `${identity.root}: ${error instanceof Error ? error.message : String(error)}`);
+        const detail = `${identity.root}: ${error instanceof Error ? error.message : String(error)}`;
+        if (this.options.mesh) throw new ConnectorSetupError(`${MESH_NEEDS_IDENTITY} (${detail.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 400)})`);
+        this.options.onWarning?.("identity-unavailable", detail);
       }
     }
     this.browser = new HostBrowserSource({ supported: hostServicesSupported(),
@@ -363,6 +375,8 @@ export class LocalConnector {
       void this.stop().catch(() => {});
     });
     this.lifetime.signal.throwIfAborted();
+    if (this.options.mesh) this.hostMesh = await this.startMesh(this.options.mesh);
+    this.lifetime.signal.throwIfAborted();
     if (this.options.resources) {
       try { await recoverResourceOrphans(this.options.resources); }
       catch { this.options.onWarning?.("resources-unavailable"); }
@@ -381,6 +395,17 @@ export class LocalConnector {
     this.lifetime.signal.throwIfAborted();
     this.loop = this.connectLoop();
     void this.loop.catch(() => { this.readiness.reject(new Error("Connector stopped before becoming ready")); });
+  }
+
+  private async startMesh(options: HostMeshOptions): Promise<HostMesh> {
+    if (!this.identity) throw new ConnectorSetupError(MESH_NEEDS_IDENTITY);
+    try {
+      return await HostMesh.start(this.directory, this.identity, options, { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });
+    } catch (error) {
+      if (error instanceof ConnectorSetupError) throw error;
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 300);
+      throw new ConnectorSetupError(`This host couldn't open its endpoint in Pikibun's network: ${reason}`);
+    }
   }
 
   private disconnect(generation?: Generation, reason = "Connection ended"): void {
@@ -771,6 +796,7 @@ export class LocalConnector {
       await this.retireRuntime().catch(() => {});
       await this.tunnels?.close().catch(() => {});
       this.tunnel?.close();
+      await this.hostMesh?.close().catch(() => {});
     } finally { await this.releaseLease?.(); this.releaseLease = undefined; this.options.onStatus?.("stopped"); }
   }
 }

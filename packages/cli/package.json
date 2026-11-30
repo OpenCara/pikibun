@@ -23,6 +23,7 @@
     "@earendil-works/pi-durable": "1.7.0",
     "@earendil-works/pi-schema": "1.7.0",
     "@hono/node-server": "1.19.11",
+    "@number0/iroh": "1.2.0",
     "hono": "4.12.8",
     "ws": "8.21.0",
     "zod": "4.3.6"
