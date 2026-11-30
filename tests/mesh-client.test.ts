@@ -15,12 +15,10 @@ import { MeshClient, type FollowedView, type MeshClientOptions } from "../packag
 import { decodeMeshCode, encodeMeshAddress, type MeshModel } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { keyProver, keySigner, newBrowserKey, publicKeyOfSecret, recoverySigner, secretSigner, signingKey, webKeys, type MeshKeys } from "../packages/shared/src/mesh-keys.js";
-import { LogStore } from "../packages/shared/src/mesh-log-store.js";
-import { MemoryKeep, MemoryLogStorage, memoryStorage, type MeshKeep, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
+import { MemoryKeep, MemoryLogStorage, memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import { toolGroupKey } from "../packages/shared/src/mesh-sessions.js";
 import type { SessionView } from "../packages/shared/src/types.js";
-import { USER_RULES } from "../packages/shared/src/user-log.js";
-import { WORKSPACE_RULES } from "../packages/shared/src/workspace-log.js";
+import { keepContract, logStorageContract } from "./helpers/mesh-storage-contract.js";
 import { bash, git } from "./helpers/workspaces.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
@@ -450,50 +448,15 @@ test("the app's side, and the shared code it stands on, use nothing of Node.js o
   for (const absent of [/\bnode:/, /\bprocess\./, /\bBuffer\b/, /\brequire\(/, /withResolvers/, /AbortSignal\.any/]) assert.doesNotMatch(text, absent);
 });
 
-async function sameKeep(keep: MeshKeep): Promise<void> {
-  assert.equal(await keep.read("person.json"), undefined);
-  assert.equal(await keep.remove("person.json"), false);
-  assert.equal(await keep.create("offers/one.json", "first"), true);
-  assert.equal(await keep.create("offers/one.json", "second"), false, "what is there is never written over by a second maker");
-  assert.equal(await keep.read("offers/one.json"), "first");
-  await keep.write("offers/one.json", "third");
-  assert.equal(await keep.read("offers/one.json"), "third");
-  assert.deepEqual([await keep.remove("offers/one.json"), await keep.remove("offers/one.json")], [true, false], "and is taken away once");
-}
-
 test("what a device keeps is the same in memory and in files, and two log stores over one storage see each other's operations", bounded, async t => {
   const directory = await temporary(t);
-  await sameKeep(new MemoryKeep());
-  await sameKeep(new FileKeep(directory));
+  await keepContract(new MemoryKeep());
+  await keepContract(new FileKeep(directory));
   assert.throws(() => new FileKeep("relative"), /absolute path/);
   assert.throws(() => new FileLogStorage("relative"), /absolute path/);
-  assert.equal(await new FileKeep(directory).read("../outside.json"), undefined);
-  await assert.rejects(new FileKeep(directory).write("../outside.json", "x"), /Invalid name/);
-  await assert.rejects(new FileLogStorage(directory).write("../outside", "x", "y"), /Invalid log/);
 
   const secret = crypto.getRandomValues(new Uint8Array(32));
   const signer = await secretSigner(secret);
   assert.deepEqual(await signer.sign(new Uint8Array([1, 2, 3])), await keySigner(signer.device, await signingKey(secret)).sign(new Uint8Array([1, 2, 3])));
-  for (const storage of [new MemoryLogStorage(), new FileLogStorage(join(directory, "logs"))]) {
-    const [first, second] = [new LogStore(storage), new LogStore(storage)];
-    assert.deepEqual(await first.logs(), []);
-    const person = await first.sign(signer, "user", {}, { type: "found", kind: "user", rules: USER_RULES, nonce: "n".repeat(24), device: { kind: "app", name: "Phone" } });
-    assert.deepEqual((await second.user(person.id))?.devices.map(device => [device.key, device.kind]), [[signer.device, "app"]]);
-    const ws = await second.sign(signer, "workspace", { actor: person.id }, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: "n".repeat(24), name: "Team", founder: person.id });
-    assert.equal((await first.workspace(ws.id))?.name, "Team");
-    await second.sign(signer, "workspace", { log: ws.id, actor: person.id }, { type: "name", name: "Renamed" });
-    assert.equal((await first.workspace(ws.id))?.name, "Renamed", "a store reads again what another wrote");
-    for (let turn = 0; turn < 40; turn++) {
-      const [writer, reader] = turn % 2 ? [first, second] : [second, first];
-      await writer.sign(signer, "workspace", { log: ws.id, actor: person.id }, { type: "name", name: `Name ${turn}` });
-      assert.equal((await reader.workspace(ws.id))?.name, `Name ${turn}`, "however soon after the last one it was written");
-    }
-    assert.deepEqual((await first.logs()).map(log => log.kind).sort(), ["user", "workspace"]);
-    assert.equal((await first.summary(ws.id))?.count, 42);
-    assert.deepEqual(await first.summary(ws.id), await second.summary(ws.id));
-    await first.forget(ws.id);
-    assert.equal(await second.workspace(ws.id), undefined);
-    assert.equal(await storage.stamp(ws.id), undefined);
-    assert.deepEqual((await second.logs()).map(log => log.id), [person.id]);
-  }
+  for (const storage of [new MemoryLogStorage(), new FileLogStorage(join(directory, "logs"))]) await logStorageContract(storage);
 });

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -15,6 +16,7 @@ export const defaultRelayHosts = "*.relay.n0.iroh.link.";
 export interface Site {
   origin: string;
   policy: string;
+  client: { bytes: number; minifiedBytes: number; minifiedGzipBytes: number };
   close(): Promise<void>;
 }
 
@@ -27,9 +29,9 @@ export function pagePolicy(relays: "default" | readonly string[]): string {
   ].join("; ");
 }
 
-async function bundle(name: PageName): Promise<Uint8Array> {
+async function bundle(name: PageName, minify = false): Promise<Uint8Array> {
   const result = await build({
-    entryPoints: [join(here, `${name}.ts`)], bundle: true, format: "esm", platform: "browser", target: "es2022", write: false, legalComments: "none", logLevel: "silent",
+    entryPoints: [join(here, `${name}.ts`)], bundle: true, format: "esm", platform: "browser", target: "es2022", write: false, legalComments: "none", logLevel: "silent", minify,
     alias: { "node:test": join(here, "shims", "node-test.ts"), "node:assert/strict": join(here, "shims", "node-assert.ts") },
     define: { "process.env": "{}" },
   });
@@ -38,9 +40,10 @@ async function bundle(name: PageName): Promise<Uint8Array> {
 
 export async function startSite(options: { port?: number; relays: "default" | readonly string[]; home?: () => Promise<string> | string }): Promise<Site> {
   const [template, wasm, glue, ...scripts] = await Promise.all([
-    readFile(join(here, "page.html"), "utf8"), readFile(join(pkg, "mesh_wasm_bg.wasm")), readFile(join(pkg, "mesh_wasm.js")), ...PAGES.map(bundle),
+    readFile(join(here, "page.html"), "utf8"), readFile(join(pkg, "mesh_wasm_bg.wasm")), readFile(join(pkg, "mesh_wasm.js")), ...PAGES.map(name => bundle(name)),
   ]);
   const policy = pagePolicy(options.relays);
+  const minified = await bundle("page", true);
   const files = new Map<string, { type: string; body: Uint8Array | string }>([
     ["/pkg/mesh_wasm_bg.wasm", { type: "application/wasm", body: wasm }],
     ["/pkg/mesh_wasm.js", { type: "text/javascript; charset=utf-8", body: glue }],
@@ -77,6 +80,7 @@ export async function startSite(options: { port?: number; relays: "default" | re
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     policy,
+    client: { bytes: scripts[0]!.length, minifiedBytes: minified.length, minifiedGzipBytes: gzipSync(minified, { level: 9 }).length },
     close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }),
   };
 }

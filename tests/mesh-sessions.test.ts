@@ -525,11 +525,13 @@ test("a device is answered once the host knows it as its person's, and no longer
   const id = sessionId();
   await b.sessions.startAt(to, { workspace: ws, session: id, title: "Mine", model: faux });
 
+  await assert.rejects(phone.endpoint.ask(to, { type: "session", person: b.person, session: id, action: "view", body: true }, "session", { body: {} }), refused(403, /enrolled a moment ago/),
+    "a host that hasn't heard of an enrolment doesn't take the device's word");
   const code = decodeMeshCode(await b.logs.enrolCode());
   assert.ok(code?.kind === "enrol");
   assert.equal(await phone.logs.enrolWith(code), b.person);
-  await assert.rejects(phone.sessions.actAt(to, id, "view", {}), refused(403, /enrolled a moment ago/), "a host that hasn't heard of an enrolment doesn't take the device's word");
-  await a.sync();
+  await until(() => phone.sessions.actAt(to, id, "view", {}).then(answer => answer.status, () => 0), status => status === 200,
+    "the host hearing of the enrolment from the host that signed it, which tells the hosts connected to it");
   assert.equal((await phone.sessions.actAt(to, id, "view", {})).status, 200, "a person's devices act as one member");
   assert.equal((await phone.sessions.actAt(to, id, "stop")).status, 200);
 

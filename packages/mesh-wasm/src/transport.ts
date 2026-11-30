@@ -39,7 +39,7 @@ interface WasmEndpoint {
 }
 
 export interface MeshWasm {
-  WasmEndpoint: { open(secret: Uint8Array, alpn: Uint8Array, relays: string[], defaultRelays: boolean): Promise<WasmEndpoint> };
+  WasmEndpoint: { open(secret: Uint8Array, alpn: Uint8Array, relays: string[], defaultRelays: boolean, streams?: number): Promise<WasmEndpoint> };
 }
 
 export interface MeshWasmSource {
@@ -105,7 +105,8 @@ export function browserTransport(wasm: MeshWasm | Promise<MeshWasm>, page: { pro
       const relays = options.relays === "default" ? [] : [...options.relays];
       if (options.relays !== "default" && !relays.length) throw new Error("A browser reaches its peers only through a relay");
       if (page?.protocol === "https:" && relays.some(insecure)) throw new Error("A page served over HTTPS reaches only a relay with a certificate: its address starts with https://");
-      const endpoint = await (await wasm).WasmEndpoint.open(options.secret, new TextEncoder().encode(options.alpn), relays, options.relays === "default");
+      if (options.streams !== undefined && (!Number.isSafeInteger(options.streams) || options.streams < 0 || options.streams > 0xffff)) throw new Error("The most streams a peer may hold is a whole number");
+      const endpoint = await (await wasm).WasmEndpoint.open(options.secret, new TextEncoder().encode(options.alpn), relays, options.relays === "default", options.streams);
       const key = endpoint.key();
       const watches = new Set<{ stop(): void }>();
       return {

@@ -19,6 +19,12 @@ export interface MeshStorage {
   keep: MeshKeep;
 }
 
+const LOG_NAME = /^[A-Za-z0-9_-]{1,128}$/;
+const KEPT_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}(\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127})?$/;
+
+export const storedLogName = (value: string): boolean => LOG_NAME.test(value);
+export const keptName = (value: string): boolean => KEPT_NAME.test(value);
+
 export class MemoryLogStorage implements LogStorage {
   readonly #logs = new Map<string, { stamp: number; operations: Map<string, string> }>();
   #writes = 0;
@@ -35,6 +41,7 @@ export class MemoryLogStorage implements LogStorage {
   read(log: string, id: string): Promise<string | undefined> { return Promise.resolve(this.#logs.get(log)?.operations.get(id)); }
 
   write(log: string, id: string, text: string): Promise<void> {
+    if (!storedLogName(log) || !storedLogName(id)) return Promise.reject(new Error("Invalid log"));
     const held = this.#logs.get(log) ?? { stamp: 0, operations: new Map<string, string>() };
     if (!held.operations.has(id)) {
       held.operations.set(id, text);
@@ -56,11 +63,13 @@ export class MemoryKeep implements MeshKeep {
   read(name: string): Promise<string | undefined> { return Promise.resolve(this.#kept.get(name)); }
 
   write(name: string, text: string): Promise<void> {
+    if (!keptName(name)) return Promise.reject(new Error("Invalid name for something a device keeps"));
     this.#kept.set(name, text);
     return Promise.resolve();
   }
 
   create(name: string, text: string): Promise<boolean> {
+    if (!keptName(name)) return Promise.reject(new Error("Invalid name for something a device keeps"));
     if (this.#kept.has(name)) return Promise.resolve(false);
     this.#kept.set(name, text);
     return Promise.resolve(true);
