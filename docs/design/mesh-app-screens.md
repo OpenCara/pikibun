@@ -267,9 +267,57 @@ section whose every part waits says so once.
 - **The terminal and native builds** get their transport from the Rust module of part 5c. The app opens its mesh
   through one function that is given a `MeshTransport`; that function is the seam.
 
+## The door
+
+`createMeshDoor` (`packages/client/src/mesh-api.ts`) is the function behind the door: given a `MeshClient` and a
+place to keep the device's own preferences, it answers every name of the table, with the shapes the screens were
+written for.
+
+- **A session's name is its ID and its host's key**, joined by a dot. Two hosts may keep sessions with one ID
+  ([what a request names](mesh-sessions.md#what-a-request-names)), and an ID alone doesn't say whom to ask. So a
+  link to a session says where it is, and opening one asks one host and not every host of every workspace.
+- **A model's name is its host's key, its provider and its ID.** A model is one host's offer to one person, and
+  starting a session with it names the host.
+- **A host is a device.** What the screens knew as a host's record is made from its person's log (its key, its
+  name, whose it is) and from what it answered: whether it was reached, whether it takes sessions from the asking
+  person, and with which models. A host doesn't say what sandbox it has, so the app says "Sandbox unverified".
+- **Hosts are asked one at a time and remembered briefly.** An answer is reused for two seconds, so that the
+  screens that ask for a workspace's hosts, its models and its sessions together ask each host once. A host that
+  couldn't be reached within eight seconds isn't tried again for thirty: the lists are read every ten to thirty
+  seconds, and would otherwise wait eight seconds each time for a host that is switched off. Asking to sync
+  forgets what was remembered.
+- **A list doesn't say everything a record did.** A host's list has a session's title, owner, model and when it
+  was made. It doesn't say whether the session is working, so the list shows no activity; nor which session roles
+  it gave, so a person's permissions in the list are their workspace role's, and a session role shows only once
+  the session is opened by someone who manages it.
+- **A change says whom it reached.** A role, a removal and a hand-over answer with how many of the devices they
+  were told to were reached ([decision 4](mesh.md#decisions)).
+- **Tool groups are the settings a host reads** ([tool groups](mesh-sessions.md#tool-groups)): a group's ID is its
+  setting's key, a group for owners and admins is one an owner made under the reserved keys, and a member is put
+  only in a group of their own kind.
+- **A person's name is the one thing of a profile that is in a log.** The name and address a person commits with,
+  and their environment, are refused as waiting for step 6.
+
 ## What is built
 
-The map: the table, its check, and this note. Nothing else of this part exists yet: the app still signs in to a
-Pikibun server and asks its HTTP API.
+- **The map**: the table, its check, and this note.
+- **The door**, with every name of the table that the logs, a host or the device answers.
 
-`tests/mesh-app-map.test.ts` checks the table against the app's sources and against this note.
+Nothing uses the door but its tests: the app still signs in to a Pikibun server and asks its HTTP API, and the
+screens described above are not built.
+
+Checked by `tests/mesh-app-map.test.ts` (the table against the app's sources and against this note) and
+`tests/mesh-app.test.ts`, in Node.js, between apps and hosts on one computer with no relay, on Linux; CI's
+`platforms` job runs the second on macOS and Windows too, but for the test that starts a session, which is skipped
+on Windows with [the others that do](mesh-sessions.md#what-is-built). What was checked: a device that is nobody's
+is told so; one that founds a person reads its profile, shows and forgets its recovery code, shows a code that
+enrols another device and learns when it was used, lists its devices with which of them it may remove, and removes
+one; a workspace is founded, renamed, joined by a code, left, and handed over, after which its old ID leads to its
+successor; roles change and say whom they reached; a tool group an app makes and puts a member in is the one that
+member's host reads; the order of the workspaces and which are hidden stay on the device; a workspace's hosts are
+listed with the one that is off said to be unreachable; a session is started with a host's model, listed, read,
+sent a message, followed until its answer, and its files, changes, resources, artifacts and session roles read;
+a viewer reads and is refused the rest; a removal ends the removed member's watch; every name that waits or is
+gone is refused with its sentence, and no request leaves the device for a Pikibun server.
+
+Not checked: a browser, Native Shell's engine, two computers, a relay.
