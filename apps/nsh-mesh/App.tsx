@@ -1,7 +1,6 @@
 import nshProcess from "process";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { meshLimits } from "../../packages/shared/src/mesh";
 import { conformance } from "./src/conformance";
 import { checkCrypto } from "./src/crypto-check";
 import type { MeshRelays } from "./src/mesh-transport";
@@ -61,12 +60,12 @@ async function engine(asked: Given): Promise<void> {
 
 async function transport(): Promise<void> {
   const streams = 4;
-  for (const kept of await conformance(nativeTransport(streams), streams)) say("transport", kept);
+  for (const kept of await conformance(nativeTransport(), streams)) say("transport", kept);
 }
 
 async function mesh(asked: Given, code: string): Promise<void> {
   await meshProof({ code, ...(asked.relays === undefined ? {} : { relays: asked.relays }), ...(asked.bind ? { bind: asked.bind } : {}), ...(asked.session ? { session: asked.session } : {}) },
-    { transport: nativeTransport(meshLimits.streams), publicKeyOf }, say);
+    { transport: nativeTransport(), publicKeyOf }, say);
 }
 
 async function run(work: () => Promise<void>): Promise<void> {

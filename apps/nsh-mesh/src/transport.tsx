@@ -63,9 +63,9 @@ function endpoint(native: NativeEndpoint): MeshTransportEndpoint {
   };
 }
 
-export function nativeTransport(streams?: number): MeshTransport {
+export function nativeTransport(): MeshTransport {
   return {
-    async open({ secret, alpn, relays, bind }) {
+    async open({ secret, alpn, relays, bind, streams }) {
       return endpoint(await Mesh.open({ secret, alpn, relays: relays === "default" ? null : relays === "none" ? [] : [...relays], bind: bind ?? null, streams: streams ?? null }));
     },
   };

@@ -84,7 +84,7 @@ export async function meshProof(input: ProofInput, backing: ProofBacking, say: S
   const host = code.address;
   const key = await newDeviceKey();
   if (base64url(backing.publicKeyOf(key.secret)) !== key.publicKey) throw new Error("The module and the engine derive different public keys from one secret");
-  const endpoint = await backing.transport.open({ secret: key.secret, alpn: MESH_ALPN, relays: input.relays ?? "default", ...(input.bind ? { bind: input.bind } : {}) });
+  const endpoint = await backing.transport.open({ secret: key.secret, alpn: MESH_ALPN, relays: input.relays ?? "default", ...(input.bind ? { bind: input.bind } : {}), streams: meshLimits.streams });
   try {
     if (base64url(endpoint.key) !== key.publicKey) throw new Error("The endpoint's key isn't the device key it was opened with");
     const client = new LittleClient(endpoint);

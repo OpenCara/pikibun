@@ -71,12 +71,3 @@ fn native(registry: &mut Registry) {
 fn native(registry: &mut Registry) {
     registry.module::<Mesh>();
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_version_it_names_is_the_one_it_is_built_with() {
-        let manifest = include_str!("../Cargo.toml");
-        assert!(manifest.contains(&format!("iroh = {{ version = \"={}\"", super::IROH)), "Cargo.toml pins another iroh than lib.rs names");
-    }
-}

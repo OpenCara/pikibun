@@ -49,11 +49,11 @@ the Rust sources carry doc comments on what TSX sees and no other comment.
 | `MeshConnection` | `peer`, `limitStreams(most)`, `open()`, `accept()`, `path()`, `closed()`, `closeReason()`, `close()` |
 | `MeshStream` | `write(bytes)`, `finish()`, `reset(code)`, `stopped()`, `read(most)`, `stop(code)` |
 
-It is the transport and nothing more: it knows nothing of requests, JSON, logs or limits. A TSX file of some sixty
+It is the transport and nothing more: it knows nothing of requests, JSON, logs or limits. A TSX file of under eighty
 lines (`apps/nsh-mesh/src/transport.tsx`) turns it into the `MeshTransport` that part 5a writes the mesh's shared
 endpoint to, and moves into the app with part 5d. Part 5a wasn't merged when this was built, so the proof carries a
-copy of that interface (`apps/nsh-mesh/src/mesh-transport.ts`) and a little client of its own, and the shared
-endpoint itself has not run over this module.
+copy of that interface (`apps/nsh-mesh/src/mesh-transport.ts`, the same text) and a little client of its own, and
+the shared endpoint itself has not run over this module.
 
 ### How a call crosses
 
@@ -81,7 +81,7 @@ endpoint itself has not run over this module.
 |---|---|---|
 | iroh | 1.2 | 1.5.0, the Rust crate |
 | Bytes | `Array<number>` | `Uint8Array` |
-| Stopping a stream | Waits behind the read in flight, so a host learns of it at its next frame | Ends the read in flight at once: measured at 0 ms |
+| Stopping a stream | Waits behind the read in flight, so a host learns of it at its next frame | Ends the read in flight at once: 0 or 1 ms later in the runs here, and once 11 ms |
 | A peer's streams | `setMaxConcurrentBiStreams` once a connection is accepted | The same call, and `streams` when the endpoint is opened, which holds from a connection's first stream ([below](#a-peers-streams)) |
 | The path in use | Read from the connection, at once | The same; the adapter wraps it in a promise |
 | An address watch | A callback | A promise that the adapter asks again |
@@ -277,9 +277,9 @@ Nothing here is built: part 5c was asked to say what there is.
 |---|---|
 | macOS | The user's `Library` is the user's alone. Any program the user runs reads it. A host's `device.json` is no better off, but is at least `0600` wherever it is |
 | Windows | The profile's permissions: the user and administrators |
-| Linux | The file's mode is the umask's, usually readable by everyone, under `~/.local/share`, which many distributions leave open: other accounts of the computer may read it |
+| Linux | The file's mode is the umask's, usually readable by everyone who can enter the home directory, which some distributions leave open: other accounts of the computer may then read it |
 | iOS | The app's container, encrypted while the phone is locked before its first unlock. It is in the phone's backups, so a restored phone has the same device key as the old one |
-| Android | The app's private files. Native Shell's manifest doesn't turn Android's automatic backup off, so the same may hold; not checked on a device |
+| Android | The app's private files. Nothing in Native Shell's sources turns Android's automatic backup off (`allowBackup`), so the same may hold; not checked on a device |
 | The terminal app | As its desktop |
 
 A device key is meant to be one device: its person's log says which keys are theirs, and removing a device removes a
@@ -291,9 +291,9 @@ key. A key that travels in a backup is two devices nobody can tell apart.
   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); on Android a key in the Keystore that wraps the seed; on
   Windows the seed under DPAPI; on Linux the Secret Service where a session has one, and a `0600` file as a host's
   elsewhere, which is also all a terminal on a computer without a desktop has.
-- The seed then needn't enter JavaScript at all: the module opens the endpoint from the key it keeps, and signs. The
-  shared code of part 5a already asks for a signer and not a key (`DeviceSigner`), so only `MeshTransportOptions.secret` would
-  change, to the key's name.
+- The seed then needn't enter JavaScript at all: the module opens the endpoint from the key it keeps, and signs.
+  Part 5a's shared code already asks for a signer and not a key (`DeviceSigner`), so only
+  `MeshTransportOptions.secret` would change, to the key's name.
 - Until that exists, an app's device key is as exposed as its sign-in token is today, and 5d should say so where it
   enrols.
 
@@ -301,9 +301,9 @@ key. A key that travels in a backup is two devices nobody can tell apart.
 workspaces' can pass `Storage`'s 5 MB: a log holds up to 8,192 operations of a few hundred bytes each, and `Storage`
 rewrites all of it at every change. So, proposed: one file for each operation, as a host keeps them
 ([Where the logs are](mesh-hosts.md#where-the-logs-are)), under the app's data directory, written by the module on
-every platform (part 5a's `LogStorage` is six calls), with `fs/promises` as the fallback on the desktops if
-the module shouldn't touch files. The small things beside the logs (which person, which workspaces: part 5a's `MeshKeep`) fit
-`Storage`.
+every platform (part 5a's `LogStorage` is six calls), with `fs/promises` as the fallback on the desktops if the
+module shouldn't touch files. The small things beside the logs (which person, which workspaces: part 5a's
+`MeshKeep`) fit `Storage`.
 
 ## What it costs
 

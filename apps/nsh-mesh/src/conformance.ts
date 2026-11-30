@@ -60,7 +60,7 @@ async function opened(from: MeshConnection, to: MeshConnection): Promise<{ out: 
 export async function conformance(transport: MeshTransport, streams: number): Promise<string[]> {
   const kept: string[] = [];
   const secret = () => crypto.getRandomValues(new Uint8Array(32));
-  const open = () => transport.open({ secret: secret(), alpn: ALPN, relays: "none", bind: "127.0.0.1:0" });
+  const open = () => transport.open({ secret: secret(), alpn: ALPN, relays: "none", bind: "127.0.0.1:0", streams });
   const [left, right] = await Promise.all([open(), open()]);
   try {
     holds(left.key.length === 32 && right.key.length === 32 && base64url(left.key) !== base64url(right.key), "Two endpoints share a key, or a key isn't 32 bytes");
@@ -133,7 +133,7 @@ export async function conformance(transport: MeshTransport, streams: number): Pr
     await rejects(narrow.out.open(), "Opening a stream on a closed connection");
     kept.push("closing a connection ends what waits on it, on both sides");
 
-    const other = await transport.open({ secret: secret(), alpn: "pikibun/another/1", relays: "none", bind: "127.0.0.1:0" });
+    const other = await transport.open({ secret: secret(), alpn: "pikibun/another/1", relays: "none", bind: "127.0.0.1:0", streams });
     try {
       const stray = outcome(other.connect({ key: right.key, direct: right.address().direct.filter(address => address.startsWith("127.0.0.1:")) }));
       const misdialled = await within(right.accept(), 10_000, "Another protocol's dial arriving");
