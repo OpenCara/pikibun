@@ -107,8 +107,8 @@ export class MeshLogs {
     return new MeshError(500, this.options.kind === "host" ? "This host's own log is missing from its state directory" : "This device's own log is missing from what it keeps");
   }
 
-  #full(): FullDeviceKind {
-    if (this.options.kind === "browser") throw new MeshError(400, "A browser is enrolled by one of its person's devices, and by nothing else");
+  #full(refusal: string): FullDeviceKind {
+    if (this.options.kind === "browser") throw new MeshError(400, refusal);
     return this.options.kind;
   }
 
@@ -133,7 +133,7 @@ export class MeshLogs {
   }
 
   async found(): Promise<string> {
-    const kind = this.#full();
+    const kind = this.#full("A browser founds no person: one of its person's devices enrols it, by a code");
     const code = newRecoveryCode();
     const recovery = await recoverySigner(code);
     const founding = await this.store.sign(this.signer, "user", {}, {
@@ -456,6 +456,16 @@ export class MeshLogs {
     return { peers, reached, added };
   }
 
+  async syncWith(address: MeshAddress): Promise<number> {
+    const { person } = await this.me();
+    const workspaces = (await this.store.logs()).filter(log => log.kind === "workspace").map(log => log.id);
+    const theirs = await this.#reach().ask(address, { type: "kept" }, "kept", { timeoutMs: ANNOUNCE_TIMEOUT }).then(answer => answer.logs, () => []);
+    let added = await this.pull(address, [person, ...new Set([...workspaces, ...theirs])]);
+    for (const workspace of new Set([...workspaces, ...theirs])) added += await this.pull(address, await this.people(workspace)).catch(() => 0);
+    await this.#fetchSuccessors([address]);
+    return added;
+  }
+
   async confirm(): Promise<void> {
     const { person, state } = await this.me();
     const changed: string[] = [];
@@ -477,6 +487,7 @@ export class MeshLogs {
   }
 
   async enrolCode(): Promise<string> {
+    this.#full("A browser's key enrols no other device");
     const { person } = await this.me();
     const secret = await this.#offer({ kind: "enrol", expiresAt: new Date(this.#now() + OFFER_MINUTES * 60_000).toISOString() });
     return encodeMeshCode({ kind: "enrol", address: this.#reach().address(), secret, person });
@@ -499,7 +510,7 @@ export class MeshLogs {
   }
 
   async recover(code: string, person: string, from: MeshAddress): Promise<string> {
-    const kind = this.#full();
+    const kind = this.#full("A browser is enrolled by a code from one of its person's devices, not by their recovery code");
     const recovery = await recoverySigner(code);
     await this.pull(from, [person]);
     const state = await this.store.user(person);
