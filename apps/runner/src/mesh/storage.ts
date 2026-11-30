@@ -1,4 +1,6 @@
-import { chmod, lstat, mkdir, readdir, readFile, rm, unlink } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { chmod, lstat, mkdir, readdir, readFile, rename, rm, truncate, unlink } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { logLimits } from "../../../../packages/shared/src/mesh-log.js";
 import { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
@@ -7,6 +9,8 @@ import { createFilled, writePrivate } from "../identity.js";
 
 const ENTRY_FILE_LIMIT = 2 * logLimits.operationBytes;
 const FRESH_NS = 2_000_000_000n;
+const DISCARD_TRIES = 3;
+const DISCARD_RETRY_MS = 20;
 const LOG_NAME = /^[A-Za-z0-9_-]{1,128}$/;
 const KEPT_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}(\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127})?$/;
 
@@ -68,6 +72,23 @@ export class FileLogStorage implements LogStorage {
   }
 }
 
+async function discard(path: string): Promise<void> {
+  let emptied = false;
+  let failure: unknown;
+  for (let attempt = 0; attempt < DISCARD_TRIES; attempt++) {
+    if (attempt) await delay(DISCARD_RETRY_MS);
+    if (!emptied) emptied = await truncate(path, 0).then(() => true, () => false);
+    try {
+      await unlink(path);
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      failure = error;
+    }
+  }
+  if (!emptied) throw new Error(`What was taken away could be neither emptied nor deleted, and can still be read where it was moved to: ${path}`, { cause: failure });
+}
+
 export class FileKeep implements MeshKeep {
   constructor(readonly directory: string) {
     if (!isAbsolute(directory)) throw new Error("The mesh's directory must be an absolute path");
@@ -97,12 +118,16 @@ export class FileKeep implements MeshKeep {
   }
 
   async remove(name: string): Promise<boolean> {
+    let taken: string;
     try {
-      await unlink(this.path(name));
-      return true;
+      const path = this.path(name);
+      taken = `${path}.${randomBytes(8).toString("hex")}.taken`;
+      await rename(path, taken);
     } catch {
       return false;
     }
+    await discard(taken);
+    return true;
   }
 }
 
