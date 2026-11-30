@@ -61,8 +61,17 @@ class Page {
   }
 
   async type(label: string, text: string) {
-    await this.click(label);
-    await this.send("Input.insertText", { text });
+    const typed = () => this.evaluate<boolean>(`[...document.querySelectorAll("textarea, input")].some(field => field.getAttribute("aria-label") === ${JSON.stringify(label)} && field.value === ${JSON.stringify(text)})`);
+    for (let attempt = 1; ; attempt++) {
+      await this.click(label);
+      await this.send("Input.insertText", { text });
+      await new Promise(done => setTimeout(done, 500));
+      if (await typed().catch(() => false)) return;
+      if (attempt >= 4) throw new Error(`"${label}" never took what was typed. The page says:\n${await this.text().catch(() => "")}`);
+      await this.evaluate(`(() => { for (const field of document.querySelectorAll("textarea, input")) if (field.getAttribute("aria-label") === ${JSON.stringify(label)} && field.value) { field.focus(); field.select(); } })()`).catch(() => undefined);
+      await this.send("Input.insertText", { text: "" });
+      await new Promise(done => setTimeout(done, 1000));
+    }
   }
 
   send(method: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -257,6 +266,8 @@ try {
   await page.waitForText("What should we work on?", 60_000);
   console.log("✓ the page opened again is still the same device: it kept its key and its logs");
   const said = "TEST_IDENTITY from the smoke test";
+  await page.waitForText("Deterministic test provider", 60_000);
+  await new Promise(done => setTimeout(done, 1000));
   await page.type("Describe a task, or start without one", said);
   await new Promise(done => setTimeout(done, 500));
   await page.clickUntil("Start session", "Live");
