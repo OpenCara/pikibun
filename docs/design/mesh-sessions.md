@@ -203,8 +203,8 @@ goes on allowing what the removal ends. That can't be prevented. It is recorded:
   when to when (`mesh/allowed.json`, at most 8,192 entries), for seven days: each request with its device, and,
   without a device, what was done for a person inside a session (`act:` and the permission it took), which is each
   request once more and every tool call of a message's run.
-- **The review.** Whenever its logs change, by a sync, by a peer saying so or by something this host signed, the
-  host decides every entry of the ledger again, against the logs as they are now. An entry they refuse leaves the
+- **The review.** Once its logs have changed, the host decides every entry of the ledger again, against the logs
+  as they are now: after a sync, after a peer said a log changed, and before it next answers anything. An entry they refuse leaves the
   ledger, and goes on the list if it was allowed after the change that refuses it was made. Only the logs are asked
   again: a session role is taken as it was, so taking one away lists nothing.
 - **The list.** `pikibun mesh allowed` shows it: who, from which device, in which session, what, how often and
