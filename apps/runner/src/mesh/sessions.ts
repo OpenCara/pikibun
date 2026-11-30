@@ -27,9 +27,9 @@ import { shapedAnswer } from "./answers.js";
 import {
   adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
+import { hostShared } from "../../../../packages/shared/src/mesh-offers.js";
 import { MeshViews } from "./views.js";
 
-const SHARED_FILE = "shared.json";
 const ALLOWED_FILE = "allowed.json";
 const SESSIONS_DIRECTORY = "sessions";
 const WORKING_MS = 500;
@@ -126,7 +126,6 @@ export class MeshSessions {
   readonly #served: ServerSessions;
   #adopting: Promise<unknown> = Promise.resolve();
   #runtime?: SessionRuntime;
-  #shared?: Set<string>;
   #reviewed = -1;
   #reviewing?: Promise<void>;
 
@@ -240,34 +239,25 @@ export class MeshSessions {
 
   async #takes(person: string, workspace: Followed): Promise<boolean> {
     if (!startsSessions(workspace.state, person)) return false;
-    if (person === (await this.logs.me()).person) return true;
-    for (const log of await this.shared()) if (await this.#current(log) === workspace.id) return true;
-    return false;
+    const mine = (await this.logs.me()).person;
+    return person === mine || hostShared(workspace.state, mine, this.logs.device);
   }
 
   async shared(): Promise<string[]> {
-    if (!this.#shared) {
-      const found = new Set<string>();
-      try {
-        const value = JSON.parse(await readFile(join(this.directory, SHARED_FILE), "utf8")) as { version?: unknown; workspaces?: unknown };
-        for (const log of value?.version === 1 && Array.isArray(value.workspaces) ? value.workspaces : []) if (typeof log === "string" && OPERATION_ID.test(log)) found.add(log);
-      } catch { }
-      this.#shared = found;
+    const { person } = await this.logs.me();
+    const shared: string[] = [];
+    for (const workspace of await this.logs.workspaces()) {
+      if (workspace.continued) continue;
+      const state = await this.logs.store.workspace(workspace.id).catch(() => undefined);
+      if (state && hostShared(state, person, this.logs.device)) shared.push(workspace.id);
     }
-    return [...this.#shared].sort();
+    return shared.sort();
   }
 
-  async share(workspace: string, shared: boolean): Promise<string[]> {
+  async share(workspace: string, shared: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
     const followed = await this.#workspace(workspace);
-    const { person } = await this.logs.me();
-    if (!followed?.state.roles[person]) throw new MeshError(404, "This host keeps no such workspace, or you have no role in it");
-    const current = new Set(await this.shared());
-    for (const log of [...current]) if (await this.#current(log) === followed.id) current.delete(log);
-    if (shared) current.add(followed.id);
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await writePrivate(join(this.directory, SHARED_FILE), JSON.stringify({ version: 1, workspaces: [...current].sort() }), "replace");
-    this.#shared = current;
-    return [...current].sort();
+    if (!followed) throw new MeshError(404, "This host keeps no such workspace, or you have no role in it");
+    return this.logs.shareHost(followed.id, this.logs.device, shared);
   }
 
   async workspace(log: string): Promise<WorkspaceExtensionsAnswer> {
@@ -409,7 +399,7 @@ export class MeshSessions {
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
     if (!startsSessions(workspace.state, asker.person)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it");
     if (!await this.#takes(asker.person, workspace)) {
-      throw new MeshError(403, "This host takes sessions in this workspace from its own person only. Its person shares it with the workspace's members with \"pikibun mesh share\"");
+      throw new MeshError(403, "This host takes sessions in this workspace from its own person only: its person hasn't offered it to the workspace (\"pikibun mesh share\"), or no owner or admin accepted that");
     }
     const existing = this.#starting.get(request.session) ?? await runtime.session(request.session);
     if (existing) {

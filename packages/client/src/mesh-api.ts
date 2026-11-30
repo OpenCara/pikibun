@@ -10,8 +10,10 @@ import { permissions, workspaceRoles, type ModelDefinition, type Permission, typ
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
+import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
-import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshWorkspace } from "./mesh-names";
+import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
+import { managesOffers, offeredHost } from "../../shared/src/mesh-offers";
 
 export * from "./mesh-names";
 
@@ -154,7 +156,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (!host.address) return { ...none, state: "unaddressed" };
       try {
         const answer = await listSessions(client.endpoint, person, host.address, workspace, { timeoutMs: askMs });
-        return { host, state: "listed", workspace: answer.workspace, sessions: answer.sessions, creates: answer.creates, models: answer.models };
+        const creates = answer.creates && takesSessions(host);
+        return { host, state: "listed", workspace: answer.workspace, sessions: answer.sessions, creates, models: creates ? answer.models : [] };
       } catch (error) {
         if (!(error instanceof MeshError)) throw error;
         return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
@@ -176,12 +179,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   function hostRow(found: HostSessions, workspace: string): MeshHost {
-    const mesh: MeshHostState = { state: found.state, creates: found.creates, ...(found.error ? { said: found.error.message } : {}) };
+    const mesh: MeshHostState = { state: found.state, creates: found.creates, ...(found.error ? { said: found.error.message } : {}), ...(found.host.offer ? { offers: { [workspace]: found.host.offer } } : {}) };
     reached.set(found.host.device, mesh);
     return {
       id: found.host.device, ownerId: found.host.person, ownerName: found.host.owner ?? shortId(found.host.person), name: found.host.name, createdAt: "", revokedAt: null,
       online: found.state === "listed", models: found.models.map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name })),
-      workspaceIds: found.creates ? [workspace] : [], connectedWorkspaceIds: [workspace],
+      workspaceIds: found.host.offer === "accepted" ? [workspace] : [], connectedWorkspaceIds: [workspace],
       capabilities: { platform: "", sandbox: false, productionShell: false, chatOptions: true, chatImages: true, fileUploads: true, fileBrowser: true, artifacts: true, sessionResources: true },
       ...(found.host.yours ? { role: "owner" as const } : {}), mesh,
     };
@@ -419,7 +422,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           const known = hosts.get(row.id);
           if (known) hosts.set(row.id, { ...known, online: known.online || row.online, models: known.models.length ? known.models : row.models,
             workspaceIds: [...known.workspaceIds, ...row.workspaceIds], connectedWorkspaceIds: [...(known.connectedWorkspaceIds ?? []), workspace.id],
-            mesh: known.mesh.state === "listed" ? known.mesh : row.mesh });
+            mesh: { ...(known.mesh.state === "listed" ? known.mesh : row.mesh), ...(known.mesh.offers || row.mesh.offers ? { offers: { ...known.mesh.offers, ...row.mesh.offers } } : {}) } });
           else hosts.set(row.id, row);
         }
       }
@@ -436,6 +439,42 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const mine = await identity();
       if (!mine.devices.some(device => device.key === params.host && device.kind === "host")) throw new ApiError(403, "refused", "A host is removed by its own person: it is one of their devices.");
       return { told: await client.removeDevice(key(params.host, "A host")) };
+    },
+    "PUT /api/connectors/:host/shares/:workspace": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const shared = await client.shareHost(held.id, key(params.host, "A host"), true);
+      forget(held.id);
+      return { shared: { offered: shared.offered, accepted: shared.accepted } };
+    },
+    "DELETE /api/connectors/:host/shares/:workspace": async ({ params }) => {
+      const held = await state(params.workspace!);
+      await client.shareHost(held.id, key(params.host, "A host"), false);
+      forget(held.id);
+      return { shared: { offered: false, accepted: false } };
+    },
+    "GET /api/workspaces/:workspace/offers": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
+      const hosts = new Map((await client.hosts(held.id)).map(host => [host.device, host]));
+      const offers: MeshOffer[] = held.state.offers.map(offer => {
+        const device = offeredHost(offer);
+        const host = device ? hosts.get(device) : undefined;
+        return {
+          id: offer.id, name: offer.name, kind: device ? "host" : "other", memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member), state: offer.answer ?? "offered",
+          ...(offer.by ? { byName: named.get(offer.by) ?? shortId(offer.by) } : {}), mine: offer.member === person,
+          ...(device ? { host: { id: device, name: host?.person === offer.member ? host.name : shortId(device) } } : {}), value: offer.value,
+        };
+      });
+      return { offers, answers: managesOffers(held.state, person) };
+    },
+    "PUT /api/workspaces/:workspace/offers/:offer": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const answer = body.answer;
+      if (answer !== null && answer !== "accepted" && answer !== "disabled" && answer !== "disallowed") throw invalid("An offer is accepted, disabled or disallowed.");
+      const told = await client.answerOffer(held.id, key(params.offer, "An offer"), answer);
+      forget(held.id);
+      return { told };
     },
     "GET /api/workspaces/:workspace/connectors": async ({ params }) => {
       const held = await state(params.workspace!);

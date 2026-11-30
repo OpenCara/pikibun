@@ -14,7 +14,20 @@ export const workspaceLogLimits = {
   name: 100,
   foundingOwners: 64,
   foundingMembers: 5000,
+  foundingOffers: 256,
 } as const;
+
+export const offerAnswers = ["accepted", "disabled", "disallowed"] as const;
+export type OfferAnswer = (typeof offerAnswers)[number];
+
+export interface WorkspaceOffer {
+  id: string;
+  member: string;
+  name: string;
+  value: Json;
+  answer?: OfferAnswer;
+  by?: string;
+}
 
 export type MemberRole = WorkspaceRole | "none";
 export type AppointedRole = Exclude<WorkspaceRole, "owner">;
@@ -29,6 +42,7 @@ export interface WorkspaceFounding {
   owners?: string[];
   roles?: Record<string, AppointedRole>;
   settings?: Record<string, Json>;
+  offers?: WorkspaceOffer[];
   predecessor?: { log: string; heads: string[] };
 }
 
@@ -37,6 +51,8 @@ export type WorkspaceAction =
   | { type: "role"; member: string; role: MemberRole }
   | { type: "name"; name: string }
   | { type: "setting"; key: string; value: Json }
+  | { type: "offer"; name: string; value: Json }
+  | { type: "answer"; offer: string; value: OfferAnswer | null }
   | { type: "succeed"; successor: string };
 
 export interface WorkspaceLogState {
@@ -49,6 +65,7 @@ export interface WorkspaceLogState {
   unconfirmed: Record<string, WorkspaceRole>;
   grants: Record<string, string>;
   settings: Record<string, Json>;
+  offers: WorkspaceOffer[];
   successors: string[];
   predecessor?: { log: string; heads: string[] };
   heads: string[];
@@ -87,8 +104,29 @@ function workspaceName(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= workspaceLogLimits.name && !/[\x00-\x1f\x7f]/.test(value);
 }
 
+const answer = (value: unknown): value is OfferAnswer => typeof value === "string" && (offerAnswers as readonly string[]).includes(value);
+
+function parseOffers(value: unknown): WorkspaceOffer[] | undefined {
+  if (!Array.isArray(value) || value.length > workspaceLogLimits.foundingOffers) return undefined;
+  const offers: WorkspaceOffer[] = [];
+  const named = new Set<string>();
+  const ids = new Set<string>();
+  for (const item of value as unknown[]) {
+    const offer = record(item);
+    if (!offer || !exact(offer, ["id", "member", "name", "value"], ["answer", "by"]) || !operation(offer.id) || !identity(offer.member) || !settingKey(offer.name)
+      || offer.value === null || !settingValue(offer.value) || (offer.answer !== undefined && !answer(offer.answer))
+      || (offer.by !== undefined && (!identity(offer.by) || offer.answer === undefined))) return undefined;
+    const key = `${offer.member}\n${offer.name}`;
+    if (named.has(key) || ids.has(offer.id)) return undefined;
+    named.add(key);
+    ids.add(offer.id);
+    offers.push({ id: offer.id, member: offer.member, name: offer.name, value: offer.value, ...(offer.answer ? { answer: offer.answer } : {}), ...(offer.by ? { by: offer.by } : {}) });
+  }
+  return offers;
+}
+
 function parseFounding(input: Record<string, unknown>): WorkspaceFounding {
-  if (!exact(input, ["type", "kind", "rules", "nonce", "name", "founder"], ["owners", "roles", "settings", "predecessor"]) || input.kind !== "workspace"
+  if (!exact(input, ["type", "kind", "rules", "nonce", "name", "founder"], ["owners", "roles", "settings", "offers", "predecessor"]) || input.kind !== "workspace"
     || !Number.isSafeInteger(input.rules) || (input.rules as number) < 1 || typeof input.nonce !== "string" || !NONCE.test(input.nonce)
     || !workspaceName(input.name) || !identity(input.founder)) malformed();
   const founding: WorkspaceFounding = { type: "found", kind: "workspace", rules: input.rules as number, nonce: input.nonce, name: input.name, founder: input.founder };
@@ -115,6 +153,11 @@ function parseFounding(input: Record<string, unknown>): WorkspaceFounding {
     if (!settings) malformed();
     founding.settings = settings;
   }
+  if (input.offers !== undefined) {
+    const offers = parseOffers(input.offers);
+    if (!offers) malformed();
+    founding.offers = offers;
+  }
   if (input.predecessor !== undefined) {
     const predecessor = record(input.predecessor);
     if (!predecessor || !exact(predecessor, ["log", "heads"]) || !operation(predecessor.log) || !Array.isArray(predecessor.heads)
@@ -135,6 +178,10 @@ export function parseWorkspaceAction(value: unknown, founding: boolean): Workspa
   }
   if (input.type === "name" && exact(input, ["type", "name"]) && workspaceName(input.name)) return { type: "name", name: input.name };
   if (input.type === "setting" && exact(input, ["type", "key", "value"]) && settingKey(input.key) && settingValue(input.value)) return { type: "setting", key: input.key, value: input.value };
+  if (input.type === "offer" && exact(input, ["type", "name", "value"]) && settingKey(input.name) && settingValue(input.value)) return { type: "offer", name: input.name, value: input.value };
+  if (input.type === "answer" && exact(input, ["type", "offer", "value"]) && operation(input.offer) && (input.value === null || answer(input.value))) {
+    return { type: "answer", offer: input.offer, value: input.value };
+  }
   if (input.type === "succeed" && exact(input, ["type", "successor"]) && operation(input.successor)) return { type: "succeed", successor: input.successor };
   return malformed();
 }
@@ -174,7 +221,8 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
     limited,
     permits: (node, level) => {
       const action = actions[node]!;
-      if (action.type === "name") return level.kind <= 1;
+      if (action.type === "name" || action.type === "answer") return level.kind <= 1;
+      if (action.type === "offer") return level.kind <= 2;
       if (action.type === "setting") return settingAllowed(action.key, level, 1);
       return action.type === "succeed" && actors[node] === founder;
     },
@@ -199,6 +247,36 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
   });
   const renamed = judged.replay(names).at(-1);
 
+  const offered = new Map<string, number[]>();
+  const answered = new Map<string, number[]>();
+  const listed = (lists: Map<string, number[]>, key: string, node: number) => {
+    const list = lists.get(key);
+    if (list) list.push(node); else lists.set(key, [node]);
+  };
+  actions.forEach((action, node) => {
+    if (!judged.counts(node)) return;
+    if (action.type === "offer") listed(offered, `${actors[node]}\n${action.name}`, node);
+    if (action.type === "answer") listed(answered, action.offer, node);
+  });
+  const standing = new Map<string, WorkspaceOffer>();
+  for (const offer of founding.offers ?? []) standing.set(`${offer.member}\n${offer.name}`, offer);
+  for (const [key, nodes] of offered) {
+    const last = judged.replay(nodes).at(-1);
+    if (last === undefined) continue;
+    const action = actions[last] as { name: string; value: Json };
+    if (action.value === null) standing.delete(key);
+    else standing.set(key, { id: ids[last]!, member: actors[last]!, name: action.name, value: action.value });
+  }
+  const offers: WorkspaceOffer[] = [];
+  for (const offer of standing.values()) {
+    if (!roles[offer.member]) continue;
+    const decided = judged.replay(answered.get(offer.id) ?? []).at(-1);
+    if (decided === undefined) { offers.push(offer); continue; }
+    const value = (actions[decided] as { value: OfferAnswer | null }).value;
+    offers.push({ id: offer.id, member: offer.member, name: offer.name, value: offer.value, ...(value ? { answer: value, by: actors[decided]! } : {}) });
+  }
+  offers.sort((left, right) => (left.member < right.member ? -1 : left.member > right.member ? 1 : left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+
   return {
     state: {
       log, rules: founding.rules, founder,
@@ -209,6 +287,7 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
         const action = actions[node]!;
         return action.type === "setting" ? action : undefined;
       }),
+      offers,
       successors: [...successors].sort(),
       ...(founding.predecessor ? { predecessor: founding.predecessor } : {}),
       heads: graph.heads, waiting: graph.waiting,
@@ -235,10 +314,14 @@ export function successorFounding(state: WorkspaceLogState, options: { founder: 
   const roles: Record<string, AppointedRole> = {};
   for (const [member, role] of Object.entries(state.roles)) if (role !== "owner" && member !== options.founder) roles[member] = role;
   if (handed && former !== "owner" && former !== "none") roles[state.founder] = former;
+  const members = new Set([options.founder, ...owners, ...Object.keys(roles)]);
+  const carried = state.offers.filter(offer => members.has(offer.member));
+  if (carried.length > workspaceLogLimits.foundingOffers) throw new Error(`A workspace is handed over with at most ${workspaceLogLimits.foundingOffers} offers: withdraw or disallow some first`);
   return {
     type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: options.nonce, name: state.name, founder: options.founder,
     ...(owners.length ? { owners } : {}), ...(Object.keys(roles).length ? { roles } : {}),
     ...(Object.keys(state.settings).length ? { settings: state.settings } : {}),
+    ...(carried.length ? { offers: carried } : {}),
     predecessor: { log: state.log, heads: state.heads },
   };
 }

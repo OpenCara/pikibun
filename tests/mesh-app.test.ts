@@ -11,6 +11,7 @@ import { runnerModels } from "../apps/runner/src/provider.js";
 import { ApiError, type Api } from "../packages/client/src/api.js";
 import { createViewCache, startLiveSession, type LiveSession, type StreamStatus } from "../packages/client/src/live-session.js";
 import { createMeshDoor, parseMeshSessionName, type MeshDeviceRow, type MeshDoor, type MeshHost, type MeshMember, type MeshWorkspace } from "../packages/client/src/mesh-api.js";
+import type { MeshOffer } from "../packages/client/src/mesh-names.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { meshMap } from "../packages/client/src/mesh-map.js";
 import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
@@ -198,6 +199,49 @@ test("workspaces, members, roles, invitations, tool groups and a hand-over are r
     "and a name that carries the old ID leads to it");
 });
 
+test("a person offers their host to a workspace from an app, and an owner or admin answers the offer from theirs", bounded, async t => {
+  const [mine, theirs] = await Promise.all([host(t, "My host"), host(t, "Their host")]);
+  const [phone, tablet] = await Promise.all([app(t, "My phone"), app(t, "Their tablet")]);
+  await phone.client.enrol(await mine.logs.enrolCode());
+  await tablet.client.enrol(await theirs.logs.enrolCode());
+  const ws = await mine.logs.foundWorkspace("Team");
+  await theirs.logs.join(decodeMeshCode(await mine.logs.inviteCode(ws, "member")) as never);
+  const share = (door: App, device: string, method: "PUT" | "DELETE") => door.api<{ shared: { offered: boolean; accepted: boolean } }>(`/api/connectors/${device}/shares/${ws}`, { method, body: {} });
+  const offersOf = (door: App) => door.api<{ offers: MeshOffer[]; answers: boolean }>(`/api/workspaces/${ws}/offers`);
+  const hostsOf = async (door: App) => (await door.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors;
+  for (const door of [phone, tablet]) {
+    await until(async () => { await door.client.sync(); return door.client.hosts(ws).catch(() => []); }, found => found.length === 2 && found.every(item => item.address), "an app learning of the workspace and its two hosts");
+  }
+  assert.deepEqual(await offersOf(tablet), { offers: [], answers: false });
+
+  await assert.rejects(share(tablet, mine.device, "PUT"), refused(403, "refused", /its own person/), "nobody offers someone else's host");
+  assert.deepEqual((await share(tablet, theirs.device, "PUT")).shared, { offered: true, accepted: false }, "a member offers their host, and it waits for an answer");
+  const waiting = await until(() => offersOf(phone), found => found.offers.length === 1, "the owner's app hearing of the offer");
+  assert.equal(waiting.answers, true);
+  const offer = waiting.offers[0]!;
+  assert.deepEqual({ ...offer, id: "", name: "" }, {
+    id: "", name: "", kind: "host", memberId: theirs.person, memberName: theirs.person.slice(0, 8), state: "offered", mine: false, host: { id: theirs.device, name: "Their host" }, value: { kind: "host", device: theirs.device },
+  });
+  assert.equal((await offersOf(tablet)).offers[0]!.mine, true);
+  assert.deepEqual((await hostsOf(tablet)).map(item => [item.name, item.workspaceIds, item.mesh.offers]).sort(), [["My host", [], undefined], ["Their host", [], { [ws]: "offered" }]]);
+  await assert.rejects(tablet.api(`/api/workspaces/${ws}/offers/${offer.id}`, { method: "PUT", body: { answer: "accepted" } }), refused(403, "refused"), "a member answers no offer");
+  await assert.rejects(phone.api(`/api/workspaces/${ws}/offers/${offer.id}`, { method: "PUT", body: { answer: "yes" } }), refused(400, "invalid_input"));
+
+  await phone.api(`/api/workspaces/${ws}/offers/${offer.id}`, { method: "PUT", body: { answer: "accepted" } });
+  await until(() => theirs.sessions.shared(), shared => shared.includes(ws), "the offered host hearing that it was accepted");
+  const accepted = await until(() => offersOf(tablet), found => found.offers[0]?.state === "accepted", "the member's app hearing of the answer");
+  assert.equal(accepted.offers[0]!.byName, mine.person.slice(0, 8));
+  await until(() => hostsOf(tablet), found => found.some(item => item.id === theirs.device && item.workspaceIds.includes(ws)), "the host shown as shared with the workspace");
+
+  assert.deepEqual((await share(phone, mine.device, "PUT")).shared, { offered: true, accepted: true }, "an owner's own host is accepted as it is offered");
+  await until(() => mine.sessions.shared(), shared => shared.includes(ws), "the owner's host hearing of its own offer");
+  assert.deepEqual((await share(phone, mine.device, "DELETE")).shared, { offered: false, accepted: false });
+  await until(() => mine.sessions.shared(), shared => !shared.includes(ws), "the owner's host hearing that its offer was withdrawn");
+  await phone.api(`/api/workspaces/${ws}/offers/${offer.id}`, { method: "PUT", body: { answer: "disallowed" } });
+  await until(() => theirs.sessions.shared(), shared => !shared.includes(ws), "the offered host hearing that it was disallowed");
+  assert.deepEqual((await offersOf(phone)).offers.map(item => [item.host?.name, item.state]), [["Their host", "disallowed"]]);
+});
+
 function texts(view: SessionView): string {
   return view.entries.map(entry => entry.text).join("\n");
 }
@@ -260,6 +304,7 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.match(before.find(item => item.name === "Away host")!.mesh.said ?? "", /\S/);
   assert.deepEqual(await ana.api(`/api/workspaces/${ws}/models`), { models: [] });
   await shared.sessions.share(ws, true);
+  await until(() => ana.client.hosts(ws), found => found.some(item => item.offer === "accepted"), "the app hearing that the host is the workspace's");
   await delay(2_100);
   const hosts = (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors;
   const offering = hosts.find(item => item.id === shared.device)!;

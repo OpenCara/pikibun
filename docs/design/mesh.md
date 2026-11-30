@@ -297,6 +297,21 @@ address, connecting to an address, and streams in both directions that are writt
 5a and one backing, and what 5e deletes needs 5d. What a host does in 5e needs no app, and was built before it
 ([its note](mesh-host-alone.md)).
 
+### Step 6 in parts
+
+Step 6 is several things that share one way of being offered. Its parts, proposed here:
+
+| Part | What |
+|---|---|
+| 6a | Offers and their answers as operations of a workspace's log, which every member signs the first of; a shared host as the first thing offered, in place of the list a host kept |
+| 6b | A workspace's repositories and its network policy as settings of its log, and a session that starts with repositories and reaches the network its workspace allows |
+| 6c | A person's credentials on the hosts they trust: kept there, synced among those hosts only, and used by the sessions those hosts run for their person, for Git, the forges' command lines and the GitHub tools |
+| 6d | A credential offered to a workspace, and used by its members' sessions on the lender's hosts; then a call that goes through a lender's host from a session on another |
+| 6e | Skills, extensions and plugins offered the same way, as text or as a package pinned to a digest, travelling beside the log |
+| 6f | The vault, the GitHub broker and push identities deleted from the Pikibun server, with what the hosts asked it for them |
+
+6a is built ([What members offer a workspace](mesh-offers.md)). The rest isn't.
+
 ### Moving an existing workspace
 
 The owner decided that what a Pikibun server holds today moves over, and that no code of the server stays to do it.
@@ -317,8 +332,8 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Step 1, on hosts, is below. Steps 2 to 4, parts 5a, 5b and 5c, the first part of 5d and the host's half of 5e are on
-the cut-over's branch and have notes of their own:
+Step 1, on hosts, is below. Steps 2 to 4, parts 5a, 5b and 5c, part 5d but for the terminal and native builds, the
+host's half of 5e and part 6a are on the cut-over's branch and have notes of their own:
 
 - **Step 2**: signed operations, the rules that turn a person's log into their devices, and the rules that turn a
   workspace's log into its members, their roles, its owners' order, its name and its settings
@@ -371,8 +386,13 @@ the cut-over's branch and have notes of their own:
   broke part 5c's proof, one test of the app's door and the app's page, which were mended to it
   ([what it changed for the other parts](mesh-browser.md#what-it-changed-for-the-other-parts)).
 
-The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did, until
-its host gives it to the mesh.
+- **Step 6, part 6a**: a member offers something to a workspace and an owner or admin accepts, disables or
+  disallows it, as operations of the workspace's log; and a host is shared with a workspace by such an offer, which
+  the host and the apps read from the log ([What members offer a workspace](mesh-offers.md)).
+
+The web build is a peer; the terminal and native builds aren't yet. A session of the mesh has the file tools alone
+until the rest of step 6, so the sessions people use for work are still the Pikibun server's, which does all it
+did, until its host gives them to the mesh.
 
 - **The device key.** A host makes an Ed25519 key of its own the first time it starts: `device.json` in its state
   directory (`apps/runner/src/mesh/device-key.ts`), `0600` and linked into place, as the identity key is. It is the

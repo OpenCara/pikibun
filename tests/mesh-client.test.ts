@@ -399,8 +399,9 @@ test("an app lists a workspace's hosts and their sessions, starts one, sends it 
   assert.deepEqual(before?.host.address, to);
   await assert.rejects(phone.start(to, { workspace: ws, title: "Too early", model: faux }), refused(403, /pikibun mesh share/));
   await shared.sessions.share(ws, true);
+  await until(() => phone.hosts(ws), hosts => hosts.some(host => host.offer === "accepted"), "the app hearing that the host was offered and accepted");
   const offered = await where(phone);
-  assert.deepEqual([offered?.creates, offered?.models], [true, [fauxModel]]);
+  assert.deepEqual([offered?.creates, offered?.models], [true, [fauxModel]], "an app takes a host for the workspace's once its own copy of the log says its offer was accepted");
 
   const made = await phone.start(to, { workspace: ws, title: "From an app", model: faux });
   assert.match(made.id, /^s[0-9a-f]{32}$/, "the app chooses the session's ID, from 128 random bits");

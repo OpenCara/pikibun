@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 227 names. 218 are ones the app asked a Pikibun server: 17 are now read from or signed into the logs, 23 are asked of a host, 2 are kept on the device, 40 are gone, and 136 wait (29 for the rest of step 5, 85 for step 6, 14 for step 7, 8 for an open question). 9 are new, and all of those are the logs'.
+The table has 229 names. 218 are ones the app asked a Pikibun server: 19 are now read from or signed into the logs, 23 are asked of a host, 2 are kept on the device, 40 are gone, and 134 wait (29 for the rest of step 5, 83 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
 
-### Asked of the logs this device keeps (26)
+### Asked of the logs this device keeps (30)
 
 | The app asks | What it is |
 |---|---|
@@ -51,6 +51,9 @@ The table has 227 names. 218 are ones the app asked a Pikibun server: 17 are now
 | `POST /api/me/devices/codes` | A code that enrols another device, which this device answers for (new) |
 | `POST /api/codes/open` | Whether a code this device showed is still unused (new) |
 | `GET, DELETE /api/me/recovery` | The recovery code, on the device that made the person, until it is forgotten there (new) |
+| `PUT, DELETE /api/connectors/:host/shares/:workspace` | Offering one of the person's hosts to a workspace, and withdrawing that: an offer in the workspace's log, accepted with it where the person is an owner or admin |
+| `GET /api/workspaces/:workspace/offers` | What a workspace's members offer it, and what its owners and admins answered (new) |
+| `PUT /api/workspaces/:workspace/offers/:offer` | An owner's or admin's answer to an offer: accepted, disabled or disallowed (new) |
 | `POST /api/sync` | Fetching the logs from the peers that are up, now (new) |
 | `GET, POST /api/workspaces` | The workspaces this device keeps, and founding one |
 | `POST /api/workspaces/join` | Joining a workspace by a code an owner or admin of it shows (new) |
@@ -132,7 +135,7 @@ The table has 227 names. 218 are ones the app asked a Pikibun server: 17 are now
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 
-### Waiting (136)
+### Waiting (134)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -164,7 +167,6 @@ The table has 227 names. 218 are ones the app asked a Pikibun server: 17 are now
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
 | `PATCH /api/connectors/:host/config`<br>`PATCH /api/connectors/:host/models`<br>`PUT, DELETE /api/connectors/:host/admins/:person` | A host's settings, which its person changes on the host itself | Step 5 |
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands for members a host's person grants them to | Step 5 |
-| `PUT, DELETE /api/connectors/:host/shares/:workspace` | Sharing a host with a workspace, which is its person's own command until it is an offer in the workspace's log (pikibun mesh share) | Step 6 |
 | `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Step 6 |
 | `GET /api/connectors/:host/directories` | Browsing a host's directories | Step 5 |
 | `PATCH /api/sessions/:session` | A session's title, and brief tool output for everyone, which a host's record of a session doesn't hold yet | Step 5 |
@@ -202,7 +204,7 @@ The table has 227 names. 218 are ones the app asked a Pikibun server: 17 are now
 | Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. Git identity, GitHub, Git and document accounts, MCP connections: wait for step 6. Requests to join: gone |
 | Settings › Password | Gone |
 | Settings › Notifications, and showing them | Wait for step 7 |
-| Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. A host's own pages (models, compaction, admins, host commands, extensions, sharing with a workspace, trusting it with accounts): wait |
+| Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. A host's other pages (models, compaction, admins, host commands, extensions, trusting it with accounts): wait |
 | Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups: the logs. Deleting and restoring, the invite link, requests to join and adding a member by an ID: gone. Repositories, sources, accounts brought to it, push identities, MCP servers, extensions, the network policy, the database, build caches, memory, schedules, presets, the export, and the settings no host reads from the log yet: wait |
 | Settings › Sharing MCP servers | Waits for step 6 |
 | Settings › Administration | Gone: nobody administers a mesh |

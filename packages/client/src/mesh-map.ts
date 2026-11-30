@@ -41,6 +41,9 @@ logs("DELETE", "/api/me/devices/:device", "Removing a device, signed into the pe
 logs("POST", "/api/me/devices/codes", "A code that enrols another device, which this device answers for", true);
 logs("POST", "/api/codes/open", "Whether a code this device showed is still unused", true);
 logs("GET DELETE", "/api/me/recovery", "The recovery code, on the device that made the person, until it is forgotten there", true);
+logs("PUT DELETE", `${C}/shares/:workspace`, "Offering one of the person's hosts to a workspace, and withdrawing that: an offer in the workspace's log, accepted with it where the person is an owner or admin");
+logs("GET", `${W}/offers`, "What a workspace's members offer it, and what its owners and admins answered", true);
+logs("PUT", `${W}/offers/:offer`, "An owner's or admin's answer to an offer: accepted, disabled or disallowed", true);
 logs("POST", "/api/sync", "Fetching the logs from the peers that are up, now", true);
 logs("GET POST", "/api/workspaces", "The workspaces this device keeps, and founding one");
 logs("POST", "/api/workspaces/join", "Joining a workspace by a code an owner or admin of it shows", true);
@@ -190,7 +193,6 @@ waits("5", "PATCH", `${C}/config`, hostSettings);
 waits("5", "PATCH", `${C}/models`, hostSettings);
 waits("5", "PUT DELETE", `${C}/admins/:person`, hostSettings);
 waits("5", "PUT DELETE", `${C}/host-grants/:workspace`, "Host commands for members a host's person grants them to");
-waits("6", "PUT DELETE", `${C}/shares/:workspace`, "Sharing a host with a workspace, which is its person's own command until it is an offer in the workspace's log (pikibun mesh share)");
 waits("6", "GET PATCH", `${C}/extensions`, "A host's extensions");
 waits("6", "POST", `${C}/extensions/requests`, "A host's extensions");
 waits("5", "GET", `${C}/directories`, "Browsing a host's directories");

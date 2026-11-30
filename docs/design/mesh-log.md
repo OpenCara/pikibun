@@ -236,6 +236,13 @@ profile.
   [the records](mesh-host-alone.md#the-record)) and its tool groups (`tools.group.`, `tools.member.` and the same
   after `reserved.`, [step 4](mesh-sessions.md#tool-groups)). In a person's, their `name`.
 
+## Offers
+
+A member offers something to a workspace, and an owner or admin answers the offer: two more operations of a
+workspace's log, which every member signs the first of. The rules keep the latest offer under each member's name
+for it and the answer to that exact offer, and read no value
+([What members offer a workspace](mesh-offers.md)).
+
 ## Handing a workspace over
 
 "Ownership can be handed to another member" is two different things.
@@ -293,9 +300,10 @@ What follows from it:
 
 ## Left to later steps
 
-- **What members offer to a workspace**, and whether an owner or admin accepted it (decisions 6 and 7): step 6, where
-  the kinds of things offered are built. They go in the workspace's log (the owner's decision): a person's log is
-  read by the hosts of every workspace the person is in, so an offer kept there would be known in the others.
+- **The kinds of things members offer to a workspace** (decisions 6 and 7), but for a host: the rest of step 6.
+  Offers and their answers are operations of a workspace's log
+  ([What members offer a workspace](mesh-offers.md)): a person's log is read by the hosts of every workspace the
+  person is in, so an offer kept there would be known in the others (the owner's decision).
 - **A person's claims**, such as a GitHub login attached to the identity (decision 5).
 - **A successor for a person's log.** A workspace is handed to a new log; a person can't be yet, so their log can't
   start again shorter or move to newer rules.

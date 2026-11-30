@@ -10,7 +10,8 @@ import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
 import { USER_RULES, userLogLimits, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
-import { successorFounding, WORKSPACE_RULES, type MemberRole, type WorkspaceLogState } from "./workspace-log.js";
+import { hostOffer, hostOfferName, managesOffers } from "./mesh-offers.js";
+import { successorFounding, WORKSPACE_RULES, type MemberRole, type OfferAnswer, type WorkspaceLogState } from "./workspace-log.js";
 import type { WorkspaceRole } from "./types.js";
 
 const PERSON_FILE = "person.json";
@@ -817,6 +818,39 @@ export class MeshLogs {
     await this.#workspace(workspace);
     await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "setting", key, value }));
     return this.announce([workspace]);
+  }
+
+  async offerTo(workspace: string, name: string, value: Json): Promise<Announced & { offer: string }> {
+    if (!settingKey(name) || !settingValue(value)) throw new MeshError(400, "An offer has a name of lowercase words joined by dots, and JSON of at most 16 KiB");
+    const { person } = await this.me();
+    await this.#workspace(workspace);
+    const entry = await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "offer", name, value }));
+    return { ...await this.announce([workspace]), offer: entry.id };
+  }
+
+  async answerOffer(workspace: string, offer: string, value: OfferAnswer | null): Promise<Announced> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    if (!state.offers.some(item => item.id === offer)) throw new MeshError(404, "That workspace has no such offer: it was withdrawn or changed, or its member left");
+    await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "answer", offer, value }));
+    return this.announce([workspace]);
+  }
+
+  async shareHost(workspace: string, device: string, shared: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    const { person, state: mine } = await this.me();
+    if (!mine.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(403, "A host is offered to a workspace by its own person: it is one of their devices");
+    const state = await this.#workspace(workspace);
+    if (!state.roles[person]) throw new MeshError(404, `This ${this.#self} keeps no such workspace, or you have no role in it`);
+    const standing = hostOffer(state, person, device);
+    if (!shared) {
+      if (standing) await this.offerTo(workspace, standing.name, null);
+      return { workspace, offered: false, accepted: false };
+    }
+    const offer = standing?.id ?? (await this.offerTo(workspace, hostOfferName(device), { kind: "host", device })).offer;
+    if (standing?.answer === "accepted") return { workspace, offered: true, accepted: true };
+    if (!managesOffers(state, person)) return { workspace, offered: true, accepted: false };
+    await this.answerOffer(workspace, offer, "accepted");
+    return { workspace, offered: true, accepted: true };
   }
 
   async rename(workspace: string, name: string): Promise<void> {

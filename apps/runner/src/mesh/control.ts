@@ -6,7 +6,7 @@ import { decodeMeshAddress, decodeMeshCode, invitedRoles } from "../../../../pac
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
-import type { MemberRole } from "../../../../packages/shared/src/workspace-log.js";
+import { offerAnswers, type MemberRole, type OfferAnswer } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { createFilled } from "../identity.js";
 import { ImportedMembers } from "../imported-members.js";
@@ -37,6 +37,8 @@ export type MeshCommand =
   | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string } }
   | { type: "setting"; workspace: string; key: string; value: Json }
   | { type: "share"; workspace: string; shared: boolean }
+  | { type: "offers"; workspace: string }
+  | { type: "answer"; workspace: string; offer: string; answer: string | null }
   | { type: "hosted"; workspace: string; host?: string }
   | { type: "allowed"; forget?: boolean }
   | { type: "sync" };
@@ -61,9 +63,23 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "adopt") return command.workspace === undefined ? sessions.serverMade() : sessions.adoption(command.workspace, command.give === true);
-    if (command.type === "share") return { shared: await sessions.share(command.workspace, command.shared) };
+    if (command.type === "share") return sessions.share(command.workspace, command.shared);
     if (command.type === "hosted") return hosted(logs, sessions, command.workspace, command.host);
     return command.forget ? { forgotten: await sessions.forgetAllowed() } : { allowed: await sessions.allowed() };
+  }
+  if (command.type === "offers") {
+    const state = await logs.store.workspace(command.workspace);
+    if (!state) throw new MeshError(404, "This host doesn't keep that workspace");
+    const names = new Map((await logs.members(command.workspace)).map(member => [member.person, member.name]));
+    return { offers: state.offers.map(offer => ({ ...offer, memberName: names.get(offer.member) ?? null, ...(offer.by ? { byName: names.get(offer.by) ?? null } : {}) })) };
+  }
+  if (command.type === "answer") {
+    if (command.answer !== null && !(offerAnswers as readonly string[]).includes(command.answer)) throw new MeshError(400, "An offer is accepted, disabled or disallowed");
+    const state = await logs.store.workspace(command.workspace);
+    const found = (state?.offers ?? []).filter(offer => offer.id === command.offer || (command.offer.length >= 4 && offer.id.startsWith(command.offer)) || offer.name === command.offer
+      || (command.offer === "host." && offer.name.startsWith("host.")));
+    if (found.length !== 1) throw new MeshError(404, found.length ? "More than one offer matches: give more of its ID" : "That workspace has no such offer");
+    return { offer: found[0], ...await logs.answerOffer(command.workspace, found[0]!.id, command.answer as OfferAnswer | null) };
   }
   if (command.type === "enrol-code") return { code: await logs.enrolCode(command.browser === true ? "browser" : "device") };
   if (command.type === "join") {

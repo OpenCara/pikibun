@@ -117,13 +117,11 @@ same answer.
   sets or takes away one, one change at a time for a session, and `grants` lists them. As on the Pikibun server, nobody gives a role with a permission
   they lack, a viewer is given only read, the owner's own access can't be changed, and a role only adds to what the
   workspace's role gives.
-- **Which hosts take whose sessions is the host's person's choice.** A host takes sessions from its own person in
-  every workspace they have a role in, and from other members only in the workspaces it was shared with
-  (`pikibun mesh share`), which it keeps beside its logs (`mesh/shared.json`). The owner agreed to this until step 6: the Pikibun server kept
-  this as a row anyone in the workspace could read; here a member learns it by asking the host. The owner decided
-  that what members offer a workspace goes in that workspace's log ([decision 1](mesh.md#decisions)); a shared host
-  is such an offer, and becomes one in the log with the step that builds offers (6), so that members' apps can list
-  a workspace's hosts without asking each.
+- **Which hosts take whose sessions is the host's person's offer, and the workspace's to accept.** A host takes
+  sessions from its own person in every workspace they have a role in, and from other members only in the
+  workspaces it was offered to (`pikibun mesh share`) where an owner or admin accepted that. Step 4 kept this as a
+  list beside the host's logs; since step 6 it is [an offer in the workspace's log](mesh-offers.md#a-shared-host),
+  which is where the owner decided offers go ([decision 1](mesh.md#decisions)).
 - **Commands on the host's own machine are for the host's person alone.** A session on a host without the sandbox
   runs commands only in messages its host's person sent, in their own sessions. Granting that to other members, and
   sessions that leave the sandbox by choice, wait for the step that moves a host's settings
@@ -299,7 +297,8 @@ Not checked: two computers, a relay, and a large answer over a real link. The me
 
 Six choices of this step were the owner's to make, and they agreed to each as built:
 
-1. A shared host is a list on the host until step 6 makes it an offer in the workspace's log.
+1. A shared host is a list on the host until step 6 makes it an offer in the workspace's log, which
+   [it now is](mesh-offers.md#a-shared-host).
 2. Tool groups are workspace settings, and only an owner limits an admin's or an owner's tools.
 3. The list of what a host allowed reads a clock, for display only, with five minutes' margin.
 4. A session whose owner is no longer a member answers nobody.

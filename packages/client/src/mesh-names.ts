@@ -34,10 +34,26 @@ export interface MeshDevices {
   leaving: string[];
 }
 
+export type MeshOfferState = "offered" | "accepted" | "disabled" | "disallowed";
+
 export interface MeshHostState {
   state: "listed" | "refused" | "unreachable" | "unaddressed" | "unasked";
   creates: boolean;
   said?: string;
+  offers?: Record<string, MeshOfferState>;
+}
+
+export interface MeshOffer {
+  id: string;
+  name: string;
+  kind: "host" | "other";
+  memberId: string;
+  memberName: string;
+  state: MeshOfferState;
+  byName?: string;
+  mine: boolean;
+  host?: { id: string; name: string };
+  value: unknown;
 }
 
 export type MeshHost = ConnectorInfo & { mesh: MeshHostState };

@@ -88,7 +88,7 @@ const identity = (seed: string) => Buffer.alloc(32, seed).toString("base64url");
 
 function workspaceState(roles: Record<string, WorkspaceRole>, settings: WorkspaceLogState["settings"] = {}): WorkspaceLogState {
   const founder = Object.keys(roles)[0]!;
-  return { log: identity("w"), rules: 1, name: "Team", founder, owners: [founder], roles, unconfirmed: {}, grants: {}, settings, successors: [], heads: [], waiting: [], refused: [] };
+  return { log: identity("w"), rules: 1, name: "Team", founder, owners: [founder], roles, unconfirmed: {}, grants: {}, settings, offers: [], successors: [], heads: [], waiting: [], refused: [] };
 }
 
 function texts(view: SessionView): string {
@@ -384,7 +384,7 @@ test("a member starts a session on another member's host, sends it a message and
   const id = sessionId();
   const start = { workspace: ws, session: id, title: "Write the notes", model: faux };
   await assert.rejects(b.sessions.startAt(to, start), refused(403, /pikibun mesh share/));
-  assert.deepEqual(await a.sessions.share(ws, true), [ws]);
+  assert.deepEqual(await a.sessions.share(ws, true), { workspace: ws, offered: true, accepted: true }, "an owner's offer of their own host is accepted with it");
   assert.deepEqual(await b.sessions.listAt(to, ws), { ...before, creates: true, models: [fauxModel] });
   assert.equal((await d.sessions.listAt(to, ws)).creates, false, "a viewer starts none");
   await assert.rejects(d.sessions.startAt(to, { ...start, session: sessionId() }), refused(403, /viewer/));
@@ -467,9 +467,15 @@ test("work goes on until a removal reaches the host, which then ends the watches
   for (const member of [a, b, c]) await joins(o, ws, member, "collaborator");
   for (const member of [b, c]) await knows(a, ws, member.person, "collaborator");
   await a.sync();
-  await a.sessions.share(ws, true);
   const to = a.address();
   const id = sessionId();
+  assert.deepEqual(await a.sessions.share(ws, true), { workspace: ws, offered: true, accepted: false }, "a member offers their host, and doesn't accept it");
+  await assert.rejects(b.sessions.startAt(to, { workspace: ws, session: id, title: "Before", model: faux }), refused(403, /no owner or admin accepted/), "an offer nobody accepted shares nothing");
+  const offered = await until(async () => (await o.logs.store.workspace(ws))?.offers ?? [], offers => offers.length === 1, "the owner's host hearing of the offer");
+  assert.deepEqual(offered.map(offer => [offer.member, offer.value, offer.answer]), [[a.person, { kind: "host", device: a.device }, undefined]]);
+  await assert.rejects(b.logs.answerOffer(ws, offered[0]!.id, "accepted"), refused(403), "a collaborator answers no offer");
+  await o.logs.answerOffer(ws, offered[0]!.id, "accepted");
+  await until(() => a.sessions.shared(), shared => shared.includes(ws), "the host hearing that its offer was accepted");
   await b.sessions.startAt(to, { workspace: ws, session: id, title: "Before", model: faux });
   assert.equal((await b.sessions.actAt(to, id, "view", {})).status, 200);
   assert.equal((await b.sessions.actAt(to, id, "stop")).status, 200);
@@ -556,8 +562,20 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   await joins(a, ws, b, "member");
   assert.match(await run(a, "sessions", "Team"), new RegExp(`^Host ${a.device} keeps 0 sessions of that workspace\\.\\n$`));
   assert.match(await run(b, "sessions", "Team", "--host", a.device.slice(0, 8)), /keeps 0 sessions of that workspace\.\nIt takes no session from you/);
+  assert.equal(await run(a, "offers", "Team"), "Its members offer it nothing.\n");
   assert.match(await run(a, "share", "Team"), /may now start them on this host/);
   assert.deepEqual(await a.sessions.shared(), [ws]);
+  await a.logs.set("name", "Ada");
+  assert.ok((await run(a, "offers", "Team")).startsWith(`host ${a.device}\n  offered by Ada, accepted by Ada\n  `));
+  assert.match(await run(b, "share", "Team"), /is offered to that workspace\. It takes its members' sessions once an owner or admin accepts the offer/);
+  const theirs = await until(async () => (await a.logs.store.workspace(ws))?.offers.find(offer => offer.member === b.person), offer => offer !== undefined, "the owner's host hearing of a member's offer");
+  await assert.rejects(run(a, "accept", "Team", "host"), /More than one offer matches/);
+  await assert.rejects(run(b, "accept", "Team", theirs!.id), /may not make that change/, "a member accepts nothing");
+  assert.ok((await run(a, "disable", "Team", theirs!.id.slice(0, 10))).startsWith(`Disabled host ${b.device}.\n`));
+  assert.ok((await run(a, "offers", "Team")).includes(`host ${b.device}\n  offered by ${b.person.slice(0, 8)}, disabled by Ada\n`));
+  assert.ok((await run(a, "accept", "Team", theirs!.name)).startsWith(`Accepted host ${b.device}.\n`));
+  assert.match(await run(a, "disallow", "Team", theirs!.id), /^Disallowed host /);
+  await assert.rejects(run(a, "accept", "Team", "nothing"), /no such offer/);
   const id = sessionId();
   await b.sessions.startAt(a.address(), { workspace: ws, session: id, title: "From the command line", model: faux });
   const listed = await run(b, "sessions", ws.slice(0, 8), "--host", a.device);

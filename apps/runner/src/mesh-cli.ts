@@ -10,6 +10,8 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
+import { offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import type { WorkspaceOffer } from "../../../packages/shared/src/workspace-log.js";
 import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
 import { writePrivate } from "./identity.js";
@@ -90,11 +92,20 @@ Workspaces:
                           Show one of its settings, or set it ("null" takes it away).
                           Owners and admins set them; a key starting with "reserved."
                           is an owner's
+  offers WORKSPACE        What its members offer it (a host, so far), and what its
+                          owners and admins answered
+  accept WORKSPACE OFFER  As an owner or admin, accept an offer, named by its ID, the
+                          start of it, or its name where one member has it
+  disable WORKSPACE OFFER Keep an offer, unused
+  disallow WORKSPACE OFFER
+                          Refuse an offer
 
 Sessions:
-  share WORKSPACE         Let its members start sessions on this host. Until then the
-                          host takes sessions from you alone
-  unshare WORKSPACE       Stop that. The sessions they started stay
+  share WORKSPACE         Offer this host to the workspace, for its members to start
+                          sessions on. It takes them once an owner or admin accepted
+                          the offer, which this does as well where you are one. Until
+                          then the host takes sessions from you alone
+  unshare WORKSPACE       Withdraw that offer. The sessions they started stay
   sessions WORKSPACE      The sessions this host keeps for it, while the host runs. With
                           --host, the ones a member's host keeps, asked over the network
   allowed                 What this host allowed that its logs, as merged since, refuse:
@@ -594,9 +605,28 @@ export async function meshMain(given: string[], write: Write = text => { process
   }
   if ((command === "share" || command === "unshare") && takes(1)) {
     const { workspace } = await workspaceOf(context, rest[0]!);
-    await act(context, { type: "share", workspace, shared: command === "share" }, "none");
-    write(command === "share" ? "Members of that workspace whose role starts sessions may now start them on this host. They run as their owner, on this computer.\n"
-      : "This host takes sessions in that workspace from you alone again. The sessions others started here stay.\n");
+    const shared = await act<{ offered: boolean; accepted: boolean }>(context, { type: "share", workspace, shared: command === "share" }, "dial");
+    write(!shared.offered ? "This host takes sessions in that workspace from you alone again. The sessions others started here stay.\n"
+      : shared.accepted ? "Members of that workspace whose role starts sessions may now start them on this host. They run as their owner, on this computer.\n"
+        : `This host is offered to that workspace. It takes its members' sessions once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} host").\n`);
+    return;
+  }
+  if (command === "offers" && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const { offers } = await act<{ offers: (WorkspaceOffer & { memberName: string | null; byName?: string | null })[] }>(context, { type: "offers", workspace }, "none");
+    if (!offers.length) write("Its members offer it nothing.\n");
+    for (const offer of offers) {
+      const host = offeredHost(offer);
+      write(`${host ? `host ${host}` : offer.name}\n  offered by ${offer.memberName ?? offer.member.slice(0, 8)}, ${offer.answer ? `${offer.answer} by ${offer.byName ?? offer.by?.slice(0, 8)}` : "not answered"}\n  ${offer.id}\n`);
+    }
+    return;
+  }
+  if ((command === "accept" || command === "disable" || command === "disallow") && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const answer = command === "accept" ? "accepted" : command === "disable" ? "disabled" : "disallowed";
+    const named = rest[1] === "host" ? "host." : rest[1]!;
+    const answered = await act<Announced & { offer: WorkspaceOffer }>(context, { type: "answer", workspace, offer: named, answer }, "dial");
+    write(`${answer === "accepted" ? "Accepted" : answer === "disabled" ? "Disabled" : "Disallowed"} ${offeredHost(answered.offer) ? `host ${offeredHost(answered.offer)}` : answered.offer.name}.\n${reached(answered)}\n`);
     return;
   }
   if (command === "sessions" && takes(1)) {
@@ -607,7 +637,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     for (const session of found.sessions) write(`  ${session.title}\n    ${session.id}, started ${session.createdAt} by ${session.owner}, on ${session.model.provider}/${session.model.modelId}\n`);
     if (found.creates !== undefined) {
       write(found.creates ? `It takes sessions from you, on ${found.models?.map(model => `${model.provider}/${model.modelId}`).join(", ") || "no model"}.\n`
-        : "It takes no session from you: its person hasn't shared it with this workspace, or your role starts none.\n");
+        : "It takes no session from you: its person hasn't offered it to this workspace, no owner or admin accepted that, or your role starts none.\n");
     }
     return;
   }

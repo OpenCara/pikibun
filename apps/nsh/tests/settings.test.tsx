@@ -297,36 +297,32 @@ describe("settings", () => {
     expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1`)).toEqual({ name: "Studio Mac" });
   });
 
-  test("a host's sharing lists every workspace with a toggle that shares or, once confirmed, stops sharing it, and can't share one with no sources", async () => {
+  test("a host's sharing lists every workspace with a toggle that offers the host to it or, once confirmed, withdraws that, and says where an offer waits for an answer", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
-    const empty = { id: "w3", name: "Empty Room", ownerId: "u1", role: "owner" };
+    const third = { id: "w3", name: "Loom Room", ownerId: "u2", role: "member" };
+    const fourth = { id: "w4", name: "Mill", ownerId: "u2", role: "member" };
+    let offers: Record<string, string> = { w4: "disallowed" };
     const app = await openSettings("hosts", {
-      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ id: "w0", name: "Private", ownerId: "u1", role: "owner", personal: true }, workspace, second, empty] } },
-      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w0", "w1"] }] } },
-      [`GET ${ORIGIN}/api/workspaces/w2/repositories`]: { body: { repositories: [], required: true, sources: 1 } },
-      [`GET ${ORIGIN}/api/workspaces/w3/repositories`]: { body: { repositories: [], required: true, sources: 0 } },
-      [`PUT ${ORIGIN}/api/connectors/c1/shares/w2`]: { body: { connector: host } },
-      [`DELETE ${ORIGIN}/api/connectors/c1/shares/w1`]: { status: 204, body: "" },
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ id: "w0", name: "Private", ownerId: "u1", role: "owner", personal: true }, workspace, second, third, fourth] } },
+      [`GET ${ORIGIN}/api/connectors`]: () => ({ body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w0", "w1"], mesh: { state: "listed", creates: true, offers } }] } }),
+      [`PUT ${ORIGIN}/api/connectors/c1/shares/w2`]: { body: { shared: { offered: true, accepted: true } } },
+      [`PUT ${ORIGIN}/api/connectors/c1/shares/w3`]: () => { offers = { ...offers, w3: "offered" }; return { body: { shared: { offered: true, accepted: false } } }; },
+      [`DELETE ${ORIGIN}/api/connectors/c1/shares/w1`]: { body: { shared: { offered: false, accepted: false } } },
     }, { clock: {} });
     await app.press("id:host-row-c1");
     await app.waitFor("id:host-sharing");
-    for (const id of ["w0", "w1", "w2", "w3"]) await app.waitFor(`id:host-share-${id}`);
-    await app.waitFor("text:Shared with 1 of 3");
+    for (const id of ["w0", "w1", "w2", "w3", "w4"]) await app.waitFor(`id:host-share-${id}`);
+    await app.waitFor("text:Shared with 1 of 4");
     expect(app.shows("id:host-share-toggle-w0")).toBe(false);
-    await app.waitFor("text:Off · No sources yet. Ask an owner or admin to add one before sharing");
-    await expect(app.press("id:host-share-toggle-w3")).rejects.toThrow(/is disabled/);
+    await app.waitFor("text:Offered, and disallowed by its owners and admins");
 
     await app.waitFor("text:Off: your use only");
-    const sourceChecks = () => app.requests().filter(item => item.method === "GET" && item.url === `${ORIGIN}/api/workspaces/w2/repositories`).length;
-    const polls = () => app.requests().filter(item => item.method === "GET" && item.url === `${ORIGIN}/api/connectors`).length;
-    const before = polls();
-    await app.clock!.runFor(25_000);
-    await app.waitUntil(() => polls() > before);
-    expect(sourceChecks()).toBe(1);
-    expect(app.shows("text:Off: your use only")).toBe(true);
     await app.press("id:host-share-toggle-w2");
     await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/connectors/c1/shares/w2`));
     await app.waitFor("text:Shared with Difference Engine. Session permissions are unchanged; personal Pi history is not imported.");
+    await app.press("id:host-share-toggle-w3");
+    await app.waitFor("text:Offered to Loom Room. Its members start sessions here once one of its owners or admins accepts the offer.");
+    await app.waitFor("text:Offered: waiting for one of its owners or admins to accept");
 
     const asked: string[] = [];
     app.onDialog(dialog => { asked.push(dialog.title ?? ""); return asked.length === 1 ? "Cancel" : "Stop sharing"; });

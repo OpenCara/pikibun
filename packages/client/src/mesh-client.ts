@@ -1,3 +1,5 @@
+import { hostOffer } from "../../shared/src/mesh-offers";
+import type { OfferAnswer, WorkspaceOffer } from "../../shared/src/workspace-log";
 import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
 import type { Json } from "../../shared/src/log-rules";
 import {
@@ -70,7 +72,10 @@ export interface WorkspaceHost {
   owner?: string;
   address?: MeshAddress;
   yours: boolean;
+  offer?: "offered" | OfferAnswer;
 }
+
+export const takesSessions = (host: WorkspaceHost): boolean => host.yours || host.offer === "accepted";
 
 export interface HostSessions {
   host: WorkspaceHost;
@@ -338,12 +343,32 @@ export class MeshClient {
       const owner = user?.settings.name;
       for (const device of user?.devices ?? []) {
         if (device.kind !== "host") continue;
+        const offer = hostOffer(state, member, device.key);
         hosts.push({
           device: device.key, name: device.name, person: member, ...(typeof owner === "string" ? { owner } : {}), ...(device.address ? { address: device.address } : {}), yours: member === person,
+          ...(offer ? { offer: offer.answer ?? "offered" } : {}),
         });
       }
     }
     return hosts;
+  }
+
+  async offers(workspace: string): Promise<WorkspaceOffer[]> {
+    const state = await this.logs.store.workspace(await this.logs.current(workspace));
+    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    return state.offers;
+  }
+
+  async offer(workspace: string, name: string, value: Json): Promise<Announced & { offer: string }> {
+    return this.#done(this.logs.offerTo(await this.logs.current(workspace), name, value));
+  }
+
+  async answerOffer(workspace: string, offer: string, answer: OfferAnswer | null): Promise<Announced> {
+    return this.#done(this.logs.answerOffer(await this.logs.current(workspace), offer, answer));
+  }
+
+  async shareHost(workspace: string, device: string, shared: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    return this.#done(this.logs.shareHost(await this.logs.current(workspace), device, shared));
   }
 
   async sessions(workspace: string, options: { timeoutMs?: number } = {}): Promise<HostSessions[]> {
@@ -354,7 +379,8 @@ export class MeshClient {
       if (!host.address) return { ...none, state: "unaddressed" };
       try {
         const listed = await listSessions(this.endpoint, person, host.address, followed, { timeoutMs: options.timeoutMs ?? LIST_TIMEOUT });
-        return { host, state: "listed", workspace: listed.workspace, sessions: listed.sessions, creates: listed.creates, models: listed.models };
+        const creates = listed.creates && takesSessions(host);
+        return { host, state: "listed", workspace: listed.workspace, sessions: listed.sessions, creates, models: creates ? listed.models : [] };
       } catch (error) {
         if (!(error instanceof MeshError)) throw error;
         return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };

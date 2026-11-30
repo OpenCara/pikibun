@@ -46,7 +46,7 @@ class Workspace {
 test("a founding operation names the founder, who is the first owner, and may carry owners and members in their order", async () => {
   const plain = await Workspace.found();
   assert.deepEqual(plain.state(), {
-    log: plain.log, rules: 1, name: "Team", founder: fay, owners: [fay], roles: { [fay]: "owner" }, unconfirmed: {}, grants: { [fay]: plain.log }, settings: {}, successors: [],
+    log: plain.log, rules: 1, name: "Team", founder: fay, owners: [fay], roles: { [fay]: "owner" }, unconfirmed: {}, grants: { [fay]: plain.log }, settings: {}, offers: [], successors: [],
     heads: [plain.log], waiting: [], refused: [],
   });
   const carried = await Workspace.found(fay, { owners: [olga, otto], roles: { [ada]: "admin", [max]: "member", [vic]: "viewer" } });
@@ -374,6 +374,93 @@ test("a browser's key counts for less than its person's role: it changes no owne
   assert.deepEqual(resolveWorkspace(team.log, team.entries, noBrowsers).owners, team.state().owners);
 });
 
+test("a member offers something to the workspace under a name of their own, and an owner or admin answers that offer", async () => {
+  const team = await Workspace.found(fay, { roles: { [ada]: "admin", [max]: "member", [vic]: "viewer" } });
+  const host = await team.act(max, { type: "offer", name: "host.one", value: { device: laptop } });
+  assert.deepEqual(team.state().offers, [{ id: host, member: max, name: "host.one", value: { device: laptop } }], "an offer stands unanswered until someone who manages the workspace answers it");
+  assert.equal(team.reason(await team.act(eve, { type: "offer", name: "host.one", value: 1 })), "unauthorised", "someone who isn't a member offers nothing");
+  assert.equal(team.reason(await team.act(max, { type: "answer", offer: host, value: "accepted" })), "unauthorised", "a member doesn't answer an offer, their own included");
+  assert.equal(team.reason(await team.act(vic, { type: "answer", offer: host, value: "accepted" })), "unauthorised");
+  const viewers = await team.act(vic, { type: "offer", name: "host.one", value: { device: page } });
+  assert.deepEqual(team.state().offers.map(offer => [offer.member, offer.name, offer.id]), [[max, "host.one", host], [vic, "host.one", viewers]], "a name is its member's own: two members' offers under one name are two offers");
+
+  await team.act(ada, { type: "answer", offer: host, value: "accepted" });
+  assert.deepEqual(team.state().offers[0], { id: host, member: max, name: "host.one", value: { device: laptop }, answer: "accepted", by: ada });
+  await team.act(fay, { type: "answer", offer: host, value: "disabled" });
+  assert.deepEqual([team.state().offers[0]!.answer, team.state().offers[0]!.by], ["disabled", fay], "the latest answer stands");
+  await team.act(ada, { type: "answer", offer: host, value: null });
+  assert.equal(team.state().offers[0]!.answer, undefined, "and an answer can be taken back");
+  await team.act(ada, { type: "answer", offer: host, value: "accepted" });
+
+  const changed = await team.act(max, { type: "offer", name: "host.one", value: { device: page } });
+  assert.deepEqual(team.state().offers[0], { id: changed, member: max, name: "host.one", value: { device: page } }, "an answer is for the offer as it was: one that changed is unanswered again");
+  await team.act(max, { type: "offer", name: "host.one", value: null });
+  assert.deepEqual(team.state().offers.map(offer => offer.member), [vic], "an offer of null withdraws it");
+  await team.act(ada, { type: "answer", offer: team.log, value: "accepted" });
+  await team.act(ada, { type: "answer", offer: padded("nothing"), value: "accepted" });
+  assert.equal(team.state().offers.length, 1, "an answer that names no offer answers nothing");
+  assert.deepEqual(team.state().refused.map(refusal => refusal.reason), ["unauthorised", "unauthorised", "unauthorised"]);
+});
+
+test("of two answers given without knowledge of each other the more senior author's stands, and an offer leaves with its member", async () => {
+  const team = await Workspace.found(fay, { owners: [olga], roles: { [ada]: "admin", [max]: "member" } });
+  const offer = await team.act(max, { type: "offer", name: "credential.git", value: { host: "github.com" } });
+  const start = team.heads();
+  await team.act(ada, { type: "answer", offer, value: "accepted" }, start);
+  await team.act(olga, { type: "answer", offer, value: "disallowed" }, start);
+  assert.deepEqual([team.state().offers[0]!.answer, team.state().offers[0]!.by], ["disallowed", olga]);
+  await team.act(ada, { type: "answer", offer, value: "accepted" });
+  assert.deepEqual([team.state().offers[0]!.answer, team.state().offers[0]!.by], ["accepted", ada], "an answer that saw the other one replaces it, whoever gave it");
+
+  const before = team.heads();
+  await team.role(ada, max, "none", before);
+  const unseen = await team.act(max, { type: "offer", name: "skill.notes", value: "text" }, before);
+  assert.equal(team.reason(unseen), "overridden", "what a member offered without having seen their removal doesn't count");
+  assert.deepEqual(team.state().offers, [], "and a removed member's offers are no longer the workspace's");
+  await team.role(ada, max, "viewer");
+  assert.deepEqual(team.state().offers.map(item => [item.id, item.answer]), [[offer, "accepted"]], "someone admitted again has the offers they had, answered as they were");
+});
+
+test("a workspace handed over keeps its members' offers and their answers, which are answered again by the ID they had", async () => {
+  const team = await Workspace.found(fay, { roles: { [ada]: "admin", [max]: "member", [mia]: "member" } });
+  const host = await team.act(max, { type: "offer", name: "host.one", value: { device: laptop } });
+  const skill = await team.act(mia, { type: "offer", name: "skill.notes", value: "text" });
+  await team.act(ada, { type: "answer", offer: host, value: "accepted" });
+  const founding = successorFounding(team.state(), { founder: ada, nonce });
+  assert.deepEqual(founding.offers, [
+    { id: host, member: max, name: "host.one", value: { device: laptop }, answer: "accepted", by: ada }, { id: skill, member: mia, name: "skill.notes", value: "text" },
+  ]);
+  assert.deepEqual(parseWorkspaceAction(JSON.parse(JSON.stringify(founding)), true), founding);
+  const next = await Workspace.found(ada, founding);
+  assert.deepEqual(next.state().offers, founding.offers);
+  await next.act(ada, { type: "answer", offer: skill, value: "disabled" });
+  await next.act(fay, { type: "answer", offer: host, value: "disallowed" });
+  assert.deepEqual(next.state().offers.map(offer => [offer.id, offer.answer, offer.by]), [[host, "disallowed", fay], [skill, "disabled", ada]]);
+  const again = await next.act(max, { type: "offer", name: "host.one", value: { device: page } });
+  assert.deepEqual(next.state().offers[0], { id: again, member: max, name: "host.one", value: { device: page } }, "an offer made again in the successor replaces the one it carried");
+
+  const left = successorFounding(team.state(), { founder: max, nonce, former: "none" });
+  assert.deepEqual(left.offers?.map(offer => offer.member), [max, mia]);
+  await team.role(fay, mia, "none");
+  assert.deepEqual(successorFounding(team.state(), { founder: ada, nonce }).offers?.map(offer => offer.member), [max], "someone who is no longer a member carries no offer over");
+
+  for (const [offers, why] of [
+    [[{ id: host, member: max, name: "host.one", value: null }], "an offer of nothing"],
+    [[{ id: host, member: max, name: "Host", value: 1 }], "a name that isn't a key"],
+    [[{ id: host, member: max, name: "host.one", value: 1 }, { id: skill, member: max, name: "host.one", value: 2 }], "one name twice for one member"],
+    [[{ id: host, member: max, name: "host.one", value: 1 }, { id: host, member: mia, name: "host.one", value: 2 }], "one ID twice"],
+    [[{ id: host, member: max, name: "host.one", value: 1, by: ada }], "an answerer without an answer"],
+    [[{ id: host, member: max, name: "host.one", value: 1, answer: "yes" }], "an answer that isn't one"],
+    [Array.from({ length: 257 }, (_, place) => ({ id: host, member: max, name: `host.n${place}`, value: 1 })), "more than 256"],
+  ] as const) {
+    assert.throws(() => parseWorkspaceAction({ type: "found", kind: "workspace", rules: 1, nonce, name: "Team", founder: fay, offers }, true), /Invalid workspace operation/, why);
+  }
+  for (const action of [{ type: "offer", name: "Host", value: 1 }, { type: "offer", name: "host.one" }, { type: "answer", offer: "short", value: "accepted" }, { type: "answer", offer: host, value: "yes" },
+    { type: "answer", offer: host }, { type: "offer", name: "host.one", value: "x".repeat(settingLimits.valueBytes) }]) {
+    assert.throws(() => parseWorkspaceAction(action, false), /Invalid workspace operation/);
+  }
+});
+
 async function randomWorkspace(seed: number, size: number): Promise<Workspace> {
   const random = generator(seed);
   const devices = generator(seed + 0x5bd1e995);
@@ -393,6 +480,8 @@ async function randomWorkspace(seed: number, size: number): Promise<Workspace> {
     if (roll < 0.05) await team.act(actor, { type: "name", name: `Name ${step}` }, seen, device);
     else if (roll < 0.07) await team.act(actor, { type: "setting", key: pick(["theme", "reserved.plan"]), value: step % 5 ? step : null }, seen, device);
     else if (roll < 0.1) await team.act(actor, { type: "succeed", successor: pick(known) }, seen, device);
+    else if (roll < 0.17) await team.act(pick(people), { type: "offer", name: pick(["host.one", "skill.notes"]), value: step % 6 ? { step } : null }, seen, device);
+    else if (roll < 0.22) await team.act(actor, { type: "answer", offer: pick(known), value: pick(["accepted", "disabled", "disallowed", null]) }, seen, device);
     else await team.role(actor, roll < (contested ? 0.4 : 0.25) ? actor : pick(people.slice(0, -1)), pick(roles), seen, device);
   }
   return team;
@@ -401,6 +490,8 @@ async function randomWorkspace(seed: number, size: number): Promise<Workspace> {
 test("random logs settle in one pass, whatever order they arrive in, and keep the rules' promises", { timeout: 300_000 }, async () => {
   let refusedSomewhere = 0;
   let overriddenSomewhere = 0;
+  let offeredSomewhere = 0;
+  let answeredSomewhere = 0;
   let browserSomewhere = 0;
   let browserCounted = 0;
   const managing = (roles: Record<string, string>) => Object.entries(roles).filter(([, role]) => role === "owner" || role === "admin").sort(([left], [right]) => (left < right ? -1 : 1));
@@ -411,6 +502,12 @@ test("random logs settle in one pass, whatever order they arrive in, and keep th
     const team = await randomWorkspace(seed, 20 + (seed % longest));
     const judged = judgeWorkspace(team.log, team.entries, everyone);
     const { state } = judged;
+    for (const offer of state.offers) {
+      assert.ok(state.roles[offer.member], `seed ${seed}: an offer listed is a member's`);
+      assert.ok(offer.value !== null && (offer.answer === undefined) === (offer.by === undefined), `seed ${seed}: an offer listed has a value, and an answer has its author`);
+      offeredSomewhere += 1;
+      if (offer.answer) answeredSomewhere += 1;
+    }
     assert.equal(judged.revisions, 0, `seed ${seed}: a verdict changed once every operation was judged`);
     assert.deepEqual(resolve(team.log, [...team.entries].reverse()), state, `seed ${seed}: reversed`);
     assert.deepEqual(resolve(team.log, shuffle(team.entries, generator(seed * 7919))), state, `seed ${seed}: shuffled`);
@@ -442,6 +539,7 @@ test("random logs settle in one pass, whatever order they arrive in, and keep th
   }
   assert.ok(refusedSomewhere > seeds * 0.9 && overriddenSomewhere > seeds * 0.3 && browserSomewhere > seeds * 0.3 && browserCounted > seeds * 0.3,
     `of ${seeds} random logs, ${refusedSomewhere} refuse something, ${overriddenSomewhere} override something, ${browserSomewhere} refuse a browser what its person may do and ${browserCounted} count something a browser signed`);
+  assert.ok(offeredSomewhere > seeds * 0.5 && answeredSomewhere > 0, `the ${seeds} random logs end with ${offeredSomewhere} offers, ${answeredSomewhere} of them answered`);
 });
 
 test("owners and admins keep the workspace's settings, a key at a time, and a reserved key is an owner's", async () => {
