@@ -3,10 +3,12 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { assertConnectorPlatform, assertPrerequisites, checkPrerequisites, loadConnectorModels } from '../../../runner/src/connect-setup.js';
 import { confirmUnsandboxed, KEPT_IN_SANDBOX, LEAVING_SANDBOX, promptHidden, resourceConfig } from '../../../runner/src/connect-cli.js';
+import { acquireRunnerLease } from '../../../runner/src/lease.js';
 import { ConnectorSetupError } from '../../../runner/src/protocol.js';
 import { identityDirectory } from '../../../runner/src/identity.js';
 import { ConfigurationError } from '../config.js';
-import { openDatabase } from '../db/index.js';
+import { openDatabase, type Database } from '../db/index.js';
+import { migrationsDirectory, readMigrations } from '../db/migrations.js';
 import { exportWorkspacesForMesh, MeshExportError, meshExportReport, meshExportRequest } from '../mesh-export.js';
 import { startLocalHost, type LocalHost, type LocalHostOptions } from './host.js';
 import { githubOAuthAppInstructions, LOCAL_ORIGIN_HOST, LocalServerError, startLocalServer } from './launch.js';
@@ -137,16 +139,29 @@ export function listenChoice(values: readonly string[]): string[] {
   return listen;
 }
 
+async function migrationsPending(db: Database): Promise<boolean> {
+  const files = await readMigrations(migrationsDirectory(db.provider));
+  let applied: { name: string }[];
+  try { applied = await db.query<{ name: string }>('SELECT name FROM schema_migrations').all(); } catch { return true; }
+  const names = new Set(applied.map(row => row.name));
+  return files.some(file => !names.has(file.name));
+}
+
 export async function localMeshExport(stateDir: string, argv: readonly string[]): Promise<{ text: string; ok: boolean }> {
+  let stopped: (() => Promise<void>) | undefined;
   try {
     const request = meshExportRequest(argv);
     if (!request) throw new MeshExportError('--mesh-export DIRECTORY names the directory to write into.');
     const database = join(resolve(stateDir), 'pikibun.sqlite');
     const state = existsSync(database) ? await peekLocalState(stateDir) : undefined;
     if (!state) throw new MeshExportError(`No Pikibun keeps its data in ${resolve(stateDir)}: name the state directory of the one to export with --state-dir.`);
+    stopped = await acquireRunnerLease(resolve(stateDir), () => {}).catch(() => undefined);
     const db = await openDatabase(`sqlite://${database}`);
     try {
-      await db.migrate();
+      if (stopped) await db.migrate();
+      else if (await migrationsPending(db)) {
+        throw new MeshExportError(`The Pikibun running from ${resolve(stateDir)} is an older release, whose data this one would update to read it: stop it or update it, then export.`);
+      }
       return meshExportReport(await exportWorkspacesForMesh(db, state.shared?.origin ?? `http://${LOCAL_ORIGIN_HOST}:${state.port}`, request), '');
     } finally {
       await db.close();
@@ -154,6 +169,8 @@ export async function localMeshExport(stateDir: string, argv: readonly string[])
   } catch (error) {
     if (error instanceof MeshExportError || error instanceof LocalStateError) throw new ConnectorSetupError(error.message.replace(/^./, first => first.toUpperCase()));
     throw error;
+  } finally {
+    await stopped?.();
   }
 }
 

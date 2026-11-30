@@ -86,7 +86,7 @@ with the mesh once the Pikibun server is gone.
 | `tool-groups` | `groups` (`id`, `name`, `tools`, by the names `packages/shared/src/tool-groups.ts` has today) and `members` (`userId`, `groupId`). A member without an entry has their role's tools | `workspace_tool_groups`, `workspace_member_tool_groups` |
 | `mcp-servers` | Remote MCP servers and HTTP APIs: `id`, `kind` (`mcp` or `http`), `name`, `prefix`, `url`, `queryNames`, `enabled`, `signInAs`, `headerNames` (the names of the headers its sign-in sends, never their values), `oauth` (`by`, `at`) where someone signed the workspace in, `readOnlyTools`, `offTools`, `definition` (an HTTP API's tools), `shared` (`connectionId`, `userId`, `status`, `acceptedBy`, `acceptedAt`) for one a member shares from their own connection, `createdBy`, `createdAt` | `workspace_mcp_servers` |
 | `mcp-connections` | Members' [personal connections](connections.md) that they brought to the workspace or share with it: `id`, `userId`, `name`, `url`, `queryNames`, `headerNames`, `oauth` (it is signed in with OAuth), `serverIds` (the workspace's servers it serves), `broughtAt` (`null` for one that is only shared), `createdAt` | `mcp_connections`, `mcp_connection_workspaces` |
-| `schedules` | `id`, `name`, `cron`, `timeZone`, `content`, `readOnly`, `oneShot`, `enabled`, `ownerId` (whom a run acts as), `createdBy`, `sessionId` (the session each run wakes, or `null` for one that starts a session each run), `originSessionId`, `modelId` (one of `models`), `thinkingLevel`, `createdAt` | `schedules` |
+| `schedules` | `id`, `name`, `cron`, `timeZone`, `content`, `readOnly`, `oneShot`, `enabled`, `ownerId` (whom a run acts as), `createdBy`, `sessionId` (the session each run wakes, or `null` for one that starts a session each run), `originSessionId` (the session it was made from, if any), `modelId` (one of `models`, unless that model's host has gone), `thinkingLevel`, `createdAt` | `schedules` |
 | `memory` | `instructions`, `memory`, and the `notes` still waiting for an owner or admin: `id`, `authorId`, `sessionId`, `text`, `createdAt` | `workspace_memory`, `workspace_memory_notes` |
 | `build-caches` | `name`, `env`, `writerGroups` (IDs of `tool-groups`) | `workspace_build_caches` |
 | `auto-models` | A member's own choice of models for auto mode: `userId`, `models` (`provider/modelId`). A member without an entry lets it choose any | `member_auto_models` |
@@ -123,6 +123,23 @@ for the same reason.
   (`deleted_workspace_members`), and `workspace.deleted` says when and by whom. So nothing comes back by itself, and
   nothing is lost for someone who wants it.
 
+## The two commands
+
+The file is written by whoever runs the Pikibun server, from its own command line, with no sign-in and no request to
+a running Pikibun server: both commands read the database themselves and start nothing.
+
+- **`node dist/server/main.js --mesh-export DIRECTORY`** is for a Pikibun server run from the image or from source. It
+  reads the database `DATABASE_URL` names and takes `server` from `APP_ORIGIN`. Like the other maintenance commands
+  it applies pending migrations first and takes no lock, so it runs beside the Pikibun server of the same release.
+- **`pikibun serve --mesh-export DIRECTORY`** is for a Pikibun on someone's own computer, whose database is in its
+  state directory. It tries the state directory's lease first. With the lease, no Pikibun runs from there, and it
+  applies pending migrations as a start would. Without it, one is running: the command reads beside it and applies
+  nothing, and where migrations are pending it stops and says so. The `pikibun` someone runs from npm can be newer
+  than the Pikibun their desktop app is running, and updating that one's data under it would change tables it is
+  using.
+- **`--workspace ID`** writes one workspace with either. Neither records anything in the audit log, as the operator's
+  dump doesn't.
+
 ## Not the dump
 
 `--dump-workspace` and a workspace's **Data export** write another document: its sessions' records and history, for
@@ -135,5 +152,7 @@ file by those fields (`dumpWorkspaceId`), and `parseWorkspaceExport` refuses a d
 
 `tests/mesh-export.test.ts` exports a database with every section filled and compares each with what was put in,
 passes every file through `parseWorkspaceExport`, and runs the Pikibun server's entry point and `pikibun serve` with
-the option. It writes the same files from SQLite and from Postgres, the latter only where `TEST_DATABASE_URL` names a
-server, as in CI. No file was read by the mesh's own import, which isn't on `main`.
+the option, beside a database that is locked as a running Pikibun server locks it. It writes the same files from
+SQLite and from Postgres, the latter only where `TEST_DATABASE_URL` names a Postgres, as in CI. The bundled
+`dist/server/main.js` wrote a file once by hand, outside a container. No file was read by the mesh's own import,
+which isn't on `main`.

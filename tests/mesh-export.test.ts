@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -14,7 +14,7 @@ import {
   exportOrigin, exportWorkspacesForMesh, MeshExportError, meshExportReport, meshExportRequest, workspaceExport, workspaceExportFile, workspaceExportText,
 } from "../apps/server/src/mesh-export.js";
 import type { Env } from "../apps/server/src/types.js";
-import { dumpWorkspaceId, DumpImportError } from "../apps/server/src/workspace-databases/import.js";
+import { dumpWorkspaceId, DumpImportError, importFromDump } from "../apps/server/src/workspace-databases/import.js";
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
 import { fileUploadLimits } from "../packages/shared/src/file-uploads.js";
 import { parseHttpApiDefinition } from "../packages/shared/src/http-apis.js";
@@ -570,14 +570,59 @@ test("pikibun serve --mesh-export writes the files of the Pikibun on this comput
   await assert.rejects(serveMain(["--mesh-export", out, "--state-dir", stateDir, "--workspace", "nowhere"]), refused(/^Workspace nowhere not found$/));
 });
 
+test("pikibun serve --mesh-export updates a stopped Pikibun's data to read it, and never a running one's", async t => {
+  const root = temporary(t, "mesh-export-older");
+  const stateDir = join(root, "server");
+  const out = join(root, "out");
+  await loadLocalState(stateDir);
+  const released = fileURLToPath(new URL("../apps/server/migrations/sqlite/", import.meta.url));
+  const files = readdirSync(released).filter(name => name.endsWith(".sql")).sort();
+  mkdirSync(join(root, "earlier", "sqlite"), { recursive: true });
+  for (const name of files.slice(0, -1)) copyFileSync(join(released, name), join(root, "earlier", "sqlite", name));
+  const url = `sqlite://${join(stateDir, "pikibun.sqlite")}`;
+  const configured = process.env.MIGRATIONS_DIR;
+  process.env.MIGRATIONS_DIR = join(root, "earlier");
+  try {
+    const earlier = await openDatabase(url);
+    await earlier.migrate();
+    await insert(earlier, "users", { id: "password:ada", display_name: "Ada", git_name: "Ada", git_email: "ada@example.test", auth_kind: "password", created_at: day(1),
+      username: "ada" });
+    await insert(earlier, "workspaces", { id: "mine", name: "Private", owner_id: "password:ada", created_at: day(1) });
+    await insert(earlier, "workspace_members", { workspace_id: "mine", user_id: "password:ada", role: "owner", created_at: day(1) });
+    await earlier.close();
+  } finally {
+    if (configured === undefined) delete process.env.MIGRATIONS_DIR; else process.env.MIGRATIONS_DIR = configured;
+  }
+  const applied = async () => {
+    const db = await openDatabase(url);
+    try { return Number(await db.query<{ n: number }>("SELECT COUNT(*) AS n FROM schema_migrations").first("n")); } finally { await db.close(); }
+  };
+  assert.equal(await applied(), files.length - 1);
+
+  const running = await openLocalState(stateDir);
+  await assert.rejects(localMeshExport(stateDir, ["--mesh-export", out]),
+    (error: unknown) => error instanceof ConnectorSetupError && /is an older release, whose data this one would update to read it: stop it or update it, then export/.test(error.message));
+  assert.equal(await applied(), files.length - 1, "a running Pikibun's data is left as its release keeps it");
+  assert.deepEqual(readdirSync(root).sort(), ["earlier", "server"]);
+  await running.release();
+
+  const report = await localMeshExport(stateDir, ["--mesh-export", out]);
+  assert.equal(report.ok, true);
+  assert.equal(await applied(), files.length);
+  assert.deepEqual(read(out, "mine").document.members, [{ id: "password:ada", name: "Ada", login: "ada", role: "owner" }]);
+  await (await openLocalState(stateDir)).release();
+});
+
 test("a workspace's export for the mesh and a dump of its sessions, which name one format, are not taken for each other", async t => {
   const { db } = await testDatabase();
   t.after(() => db.close());
   await seed(db);
   const exported = await workspaceExport(db, origin, "team", exportedAt);
   assert.ok(exported);
-  assert.throws(() => dumpWorkspaceId(JSON.parse(workspaceExportText(exported.document))),
-    (error: unknown) => error instanceof DumpImportError && /export for the mesh \(--mesh-export\), not a dump/.test(error.message));
+  const notADump = (error: unknown) => error instanceof DumpImportError && /export for the mesh \(--mesh-export\), not a dump/.test(error.message);
+  const file = JSON.parse(workspaceExportText(exported.document)) as unknown;
+  assert.throws(() => dumpWorkspaceId(file), notADump, "the command line's import finds its workspace this way");
+  assert.throws(() => importFromDump(file, { id: "team", name: "Team", ownerId: "github:1" }), notADump, "and so does a workspace's Import dump");
   const dump = await exportWorkspace(db, "team", null);
   assert.ok(dump);
   assert.equal(dump.format, WORKSPACE_EXPORT_FORMAT);
