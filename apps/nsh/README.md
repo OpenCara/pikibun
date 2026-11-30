@@ -408,3 +408,7 @@ Each workaround below is on the [list of upstream workarounds](../../docs/design
   panel (`index.tsx` lists them).
 - `src/components`, `src/ui.tsx`, `src/theme.ts`: the transcript, the chat box and the UI kit.
 - `web/host.js`: the page's host on the web.
+- `ext/pikibun-mesh`: iroh as a Rust module (an nshm) for [the mesh](../../docs/design/mesh.md). No build of the app
+  links it yet, so none needs Rust for it: `nsh.json` doesn't list it, and a cut-down app beside this one
+  (`apps/nsh-mesh`, `pnpm test:mesh-native`) proves it against a host. See
+  [Native Shell's backing](../../docs/design/mesh-native.md).
