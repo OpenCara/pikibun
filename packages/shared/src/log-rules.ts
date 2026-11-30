@@ -3,9 +3,9 @@ import type { LogGraph } from "./mesh-log.js";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-export type Refusal = "unauthorised" | "overridden" | "founder" | "malformed" | "unsettled" | "device";
+export type Refusal = "unauthorised" | "overridden" | "founder" | "malformed" | "unsettled" | "device" | "browser";
 
-export type Vouch = "device" | "unknown" | { kept: readonly string[] };
+export type Vouch = "device" | "browser" | "unknown" | { kept: readonly string[]; browser?: boolean };
 export type Vouching = (person: string, device: string) => Vouch;
 
 export class UnknownRules extends Error {
@@ -79,6 +79,7 @@ export interface RankRules {
   actors: readonly string[];
   changes: readonly (Change | undefined)[];
   refused: readonly (Refusal | undefined)[];
+  limited?: readonly boolean[];
   permits(node: number, level: Level): boolean;
 }
 
@@ -113,6 +114,8 @@ export function judgeRanks(graph: LogGraph<unknown>, rules: RankRules): RankJudg
   authority[0] = foundingSlot(0);
 
   const refuse = (node: number, reason: Refusal) => { counted[node] = -1; reasons.set(node, reason); };
+  const limited = (node: number): boolean => rules.limited?.[node] === true;
+  const capped = (node: number, level: Level): Level => limited(node) && seniority(level, MANAGER) < 0 ? MANAGER : level;
   const roleOf = (node: number): string => rules.changes[node]!.role;
   const rank = (role: string): number => rules.ranks[role] ?? 0;
   const levelFor = (role: string, node: number): Level => {
@@ -188,7 +191,7 @@ export function judgeRanks(graph: LogGraph<unknown>, rules: RankRules): RankJudg
     const given = granted(subject, within);
     let { role, level } = given;
     for (const node of lowerings.get(subject) ?? []) {
-      if (counted[node] !== 1 || !within(node) || rank(roleOf(node)) >= rank(role) || graph.ancestor(node, given.by)) continue;
+      if (counted[node] !== 1 || !within(node) || rank(roleOf(node)) >= rank(role) || graph.ancestor(node, given.by) || (limited(node) && given.level.kind <= 1)) continue;
       role = roleOf(node);
       level = levelFor(role, node);
     }
@@ -196,6 +199,11 @@ export function judgeRanks(graph: LogGraph<unknown>, rules: RankRules): RankJudg
   }
 
   function standing(node: number): { own: Level; level: Level } {
+    const full = uncapped(node);
+    return { own: capped(node, full.own), level: capped(node, full.level) };
+  }
+
+  function uncapped(node: number): { own: Level; level: Level } {
     const actor = actors[node]!;
     const seen = (other: number) => graph.ancestor(other, node);
     const own = acting(actor, seen).level;
@@ -221,6 +229,7 @@ export function judgeRanks(graph: LogGraph<unknown>, rules: RankRules): RankJudg
     if (rules.changes[node]?.subject === founder) return { counted: false, level: OUT, reason: "founder" };
     const { own, level } = standing(node);
     if (allowed(node, level)) return { counted: true, level };
+    if (limited(node) && allowed(node, uncapped(node).level)) return { counted: false, level, reason: "browser" };
     return { counted: false, level, reason: seniority(own, level) !== 0 && allowed(node, own) ? "overridden" : "unauthorised" };
   }
 

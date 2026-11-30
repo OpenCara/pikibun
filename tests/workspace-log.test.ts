@@ -13,8 +13,10 @@ type Entry = LogEntry<WorkspaceAction>;
 
 const [fay, olga, otto, ada, abe, max, mia, vic, eve] = ["fay", "olga", "otto", "ada", "abe", "max", "mia", "vic", "eve"].map(padded) as [string, string, string, string, string, string, string, string, string];
 const laptop = padded("laptop");
+const page = padded("page");
 const nonce = "workspace-log-test-nonce";
-const everyone: Vouching = () => "device";
+const everyone: Vouching = (_person, device) => device === page ? "browser" : "device";
+const noBrowsers: Vouching = (_person, device) => device === page ? "unknown" : "device";
 const resolve = (log: string, entries: Iterable<Entry>) => resolveWorkspace(log, entries, everyone);
 
 class Workspace {
@@ -32,9 +34,9 @@ class Workspace {
 
   heads(): string[] { return this.#log.heads(); }
 
-  act(actor: string, action: WorkspaceAction, seen: string[] = this.heads()): Promise<string> { return this.#log.add({ actor, device: laptop }, action, seen); }
+  act(actor: string, action: WorkspaceAction, seen: string[] = this.heads(), device = laptop): Promise<string> { return this.#log.add({ actor, device }, action, seen); }
 
-  role(actor: string, member: string, role: MemberRole, seen?: string[]): Promise<string> { return this.act(actor, { type: "role", member, role }, seen); }
+  role(actor: string, member: string, role: MemberRole, seen?: string[], device?: string): Promise<string> { return this.act(actor, { type: "role", member, role }, seen, device); }
 
   state() { return resolve(this.log, this.entries); }
 
@@ -311,8 +313,70 @@ test("the state is the same whatever order operations arrive in, and operations 
   assert.deepEqual({ ...resolve(team.log, [...team.entries, ...foreign.entries]), waiting: [] }, expected);
 });
 
+test("a browser's key counts for less than its person's role: it changes no owner or admin, hands nothing over, sets no reserved key, and ranks as an admin's", async () => {
+  const team = await Workspace.found(fay, { owners: [olga], roles: { [ada]: "admin", [abe]: "admin", [max]: "member", [vic]: "viewer" } });
+  const start = team.heads();
+  const refused: [string, WorkspaceAction, string][] = [
+    [fay, { type: "role", member: mia, role: "admin" }, "a browser appoints no admin"],
+    [fay, { type: "role", member: mia, role: "owner" }, "nor an owner"],
+    [fay, { type: "role", member: ada, role: "none" }, "it removes no admin"],
+    [fay, { type: "role", member: ada, role: "member" }, "or changes one"],
+    [fay, { type: "role", member: olga, role: "none" }, "or an owner"],
+    [fay, { type: "setting", key: "reserved.plan", value: "mine" }, "it sets no reserved key"],
+    [fay, { type: "succeed", successor: padded("successor") }, "and hands the workspace to nobody"],
+    [olga, { type: "role", member: abe, role: "viewer" }, "whichever owner's browser it is"],
+  ];
+  for (const [actor, action, why] of refused) assert.equal(team.reason(await team.act(actor, action, start, page)), "browser", why);
+  assert.equal(team.reason(await team.role(ada, abe, "none", start, page)), "unauthorised", "what its person may not do either is refused as before");
+  assert.equal(team.reason(await team.role(max, mia, "member", start, page)), "unauthorised");
+  assert.deepEqual(team.state().owners, [fay, olga]);
+  assert.deepEqual(team.state().roles, { [abe]: "admin", [ada]: "admin", [fay]: "owner", [max]: "member", [olga]: "owner", [vic]: "viewer" });
+  assert.deepEqual([team.state().settings, team.state().successors], [{}, []]);
+
+  const allowed = [
+    await team.role(fay, mia, "member", start, page), await team.role(olga, vic, "collaborator", start, page), await team.role(ada, max, "viewer", start, page),
+    await team.act(fay, { type: "name", name: "From a browser" }, start, page), await team.act(ada, { type: "setting", key: "theme", value: "dark" }, start, page),
+  ];
+  assert.deepEqual(allowed.map(id => team.reason(id)), [undefined, undefined, undefined, undefined, undefined], "a member added or changed, a name and a setting are what is left");
+  assert.deepEqual(team.state().roles, { [abe]: "admin", [ada]: "admin", [fay]: "owner", [max]: "viewer", [mia]: "member", [olga]: "owner", [vic]: "collaborator" });
+  assert.deepEqual([team.state().name, team.state().settings], ["From a browser", { theme: "dark" }]);
+
+  const merged = team.heads();
+  await team.role(olga, olga, "member", merged, page);
+  await team.role(ada, ada, "none", merged, page);
+  await team.role(max, max, "none", merged, page);
+  assert.deepEqual([team.state().roles[olga], team.state().roles[ada], team.state().roles[max]], ["owner", "admin", undefined], "an owner or an admin doesn't step down or leave from a browser, and a member does");
+  assert.deepEqual(team.state().unconfirmed, { [max]: "viewer" });
+  assert.deepEqual(team.state().owners, [fay, olga]);
+  await team.role(fay, ada, "member", merged);
+  assert.equal(team.state().roles[ada], undefined, "once an owner made her a member without having seen it, what her browser signed is a member's leaving");
+
+  const contested = await Workspace.found(fay, { owners: [olga], roles: { [ada]: "admin", [max]: "member" } });
+  const base = contested.heads();
+  await contested.role(fay, max, "collaborator", base, page);
+  assert.equal(contested.state().roles[max], "collaborator");
+  await contested.role(ada, max, "viewer", base);
+  assert.equal(contested.state().roles[max], "viewer", "against an admin's change made alongside, the first owner's browser is an equal: the lower role stands");
+  await contested.act(fay, { type: "name", name: "The first owner's browser's" }, base, page);
+  await contested.act(olga, { type: "name", name: "The second owner's" }, base);
+  assert.equal(contested.state().name, "The second owner's", "and any owner's own device stands over it");
+  await contested.role(olga, max, "member", base);
+  assert.equal(contested.state().roles[max], "member");
+  assert.deepEqual(resolve(contested.log, [...contested.entries].reverse()), contested.state());
+  assert.deepEqual(resolve(team.log, shuffle(team.entries)), team.state());
+
+  const kept: Vouching = (_person, device) => device === page ? { kept: [allowed[0]!], browser: true } : "device";
+  const after = resolveWorkspace(team.log, team.entries, kept);
+  assert.equal(after.roles[mia], "member", "a removed browser's operations count where its removal kept them");
+  assert.equal(after.refused.find(refusal => refusal.id === allowed[1])?.reason, "device");
+  const once: Vouching = (_person, device) => device === page ? { kept: team.heads(), browser: true } : "device";
+  assert.deepEqual(resolveWorkspace(team.log, team.entries, once), team.state(), "and are a browser's still");
+  assert.deepEqual(resolveWorkspace(team.log, team.entries, noBrowsers).owners, team.state().owners);
+});
+
 async function randomWorkspace(seed: number, size: number): Promise<Workspace> {
   const random = generator(seed);
+  const devices = generator(seed + 0x5bd1e995);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const people = [fay, olga, otto, ada, abe, max, mia, vic, eve];
   const contested = seed % 3 === 0;
@@ -325,10 +389,11 @@ async function randomWorkspace(seed: number, size: number): Promise<Workspace> {
     const managers = people.filter(member => now[member] === "owner" || now[member] === "admin");
     const actor = random() < 0.7 ? pick(managers) : pick(people);
     const roll = random();
-    if (roll < 0.05) await team.act(actor, { type: "name", name: `Name ${step}` }, seen);
-    else if (roll < 0.07) await team.act(actor, { type: "setting", key: pick(["theme", "reserved.plan"]), value: step % 5 ? step : null }, seen);
-    else if (roll < 0.1) await team.act(actor, { type: "succeed", successor: pick(known) }, seen);
-    else await team.role(actor, roll < (contested ? 0.4 : 0.25) ? actor : pick(people.slice(0, -1)), pick(roles), seen);
+    const device = seed % 4 && devices() < 0.3 ? page : laptop;
+    if (roll < 0.05) await team.act(actor, { type: "name", name: `Name ${step}` }, seen, device);
+    else if (roll < 0.07) await team.act(actor, { type: "setting", key: pick(["theme", "reserved.plan"]), value: step % 5 ? step : null }, seen, device);
+    else if (roll < 0.1) await team.act(actor, { type: "succeed", successor: pick(known) }, seen, device);
+    else await team.role(actor, roll < (contested ? 0.4 : 0.25) ? actor : pick(people.slice(0, -1)), pick(roles), seen, device);
   }
   return team;
 }
@@ -336,6 +401,10 @@ async function randomWorkspace(seed: number, size: number): Promise<Workspace> {
 test("random logs settle in one pass, whatever order they arrive in, and keep the rules' promises", { timeout: 300_000 }, async () => {
   let refusedSomewhere = 0;
   let overriddenSomewhere = 0;
+  let browserSomewhere = 0;
+  let browserCounted = 0;
+  const managing = (roles: Record<string, string>) => Object.entries(roles).filter(([, role]) => role === "owner" || role === "admin").sort(([left], [right]) => (left < right ? -1 : 1));
+  const reserved = (settings: Record<string, unknown>) => Object.entries(settings).filter(([key]) => key.startsWith("reserved."));
   const seeds = Number(process.env.WORKSPACE_LOG_SEEDS ?? 300);
   const longest = Number(process.env.WORKSPACE_LOG_SIZE ?? 60);
   for (let seed = 1; seed <= seeds; seed++) {
@@ -352,6 +421,14 @@ test("random logs settle in one pass, whatever order they arrive in, and keep th
     assert.ok(state.refused.every(refusal => refusal.reason !== "unsettled" && refusal.reason !== "malformed"), `seed ${seed}`);
     if (state.refused.length) refusedSomewhere++;
     if (state.refused.some(refusal => refusal.reason === "overridden")) overriddenSomewhere++;
+    if (state.refused.some(refusal => refusal.reason === "browser")) browserSomewhere++;
+    if (team.entries.some(entry => entry.operation.device === page && judged.counted.has(entry.id))) browserCounted++;
+
+    const without = resolveWorkspace(team.log, team.entries, noBrowsers);
+    assert.deepEqual(state.owners, without.owners, `seed ${seed}: the owners and their order are what they would be had no browser signed anything`);
+    assert.deepEqual(managing(state.roles), managing(without.roles), `seed ${seed}: and so are the admins`);
+    assert.deepEqual(managing(state.unconfirmed), managing(without.unconfirmed), `seed ${seed}: no owner or admin stepped down from a browser`);
+    assert.deepEqual([reserved(state.settings), state.successors], [reserved(without.settings), without.successors], `seed ${seed}: reserved keys and successors`);
 
     const graph = buildLogGraph(team.log, team.entries);
     const author = (id: string) => team.entries.find(entry => entry.id === id)!.operation.actor ?? "";
@@ -363,7 +440,8 @@ test("random logs settle in one pass, whatever order they arrive in, and keep th
       assert.ok(!graph.concurrent(graph.index(grant)!, graph.index(other)!), `seed ${seed}: ${grant} and ${other} decide each other's authors, neither having seen the other`);
     }
   }
-  assert.ok(refusedSomewhere > seeds * 0.9 && overriddenSomewhere > seeds * 0.3, `of ${seeds} random logs, ${refusedSomewhere} refuse something and ${overriddenSomewhere} override something`);
+  assert.ok(refusedSomewhere > seeds * 0.9 && overriddenSomewhere > seeds * 0.3 && browserSomewhere > seeds * 0.3 && browserCounted > seeds * 0.3,
+    `of ${seeds} random logs, ${refusedSomewhere} refuse something, ${overriddenSomewhere} override something, ${browserSomewhere} refuse a browser what its person may do and ${browserCounted} count something a browser signed`);
 });
 
 test("owners and admins keep the workspace's settings, a key at a time, and a reserved key is an owner's", async () => {

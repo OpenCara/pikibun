@@ -155,19 +155,23 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
   (founding.owners ?? []).forEach((owner, place) => start.set(owner, { role: "owner", level: foundingSlot(place + 1) }));
   for (const [member, role] of Object.entries(founding.roles ?? {})) start.set(member, { role, level: role === "admin" ? MANAGER : BELOW });
 
+  const vouches = graph.entries.map((entry, node) => node === 0 ? "device" as const : vouch(actors[node]!, entry.operation.device));
   const vouched = (node: number): boolean => {
-    const answer = vouch(actors[node]!, graph.entries[node]!.operation.device);
-    if (answer === "device" || answer === "unknown") return answer === "device";
+    const answer = vouches[node]!;
+    if (typeof answer === "string") return answer !== "unknown";
     return answer.kept.some(head => {
       const kept = graph.index(head);
       return kept !== undefined && (kept === node || graph.ancestor(node, kept));
     });
   };
+  const limited = vouches.map(answer => answer === "browser" || (typeof answer === "object" && answer.browser === true));
 
   const judged = judgeRanks(graph, {
     founder, start, actors, out: "none", tiers: TIER, ranks: RANK,
     changes: actions.map(action => action.type === "role" ? { subject: action.member, role: action.role } : undefined),
-    refused: actions.map((action, node) => node === 0 ? undefined : action.type === "found" ? "malformed" : vouched(node) ? undefined : "device"),
+    refused: actions.map((action, node) => node === 0 ? undefined : action.type === "found" ? "malformed" : !vouched(node) ? "device"
+      : limited[node] && action.type === "succeed" ? "browser" : undefined),
+    limited,
     permits: (node, level) => {
       const action = actions[node]!;
       if (action.type === "name") return level.kind <= 1;

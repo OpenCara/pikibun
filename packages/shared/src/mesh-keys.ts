@@ -1,9 +1,14 @@
 import { base64url, fromBase64url, IDENTITY_KEY } from "./identity.js";
 import { MeshError } from "./mesh-endpoint.js";
+import { signConnectionProof, type ConnectionChallenge, type ConnectionProof } from "./mesh-proof.js";
 
 export interface DeviceSigner {
   readonly device: string;
   sign(message: Uint8Array): Promise<Uint8Array>;
+}
+
+export interface DeviceProver extends DeviceSigner {
+  prove(challenge: ConnectionChallenge): Promise<ConnectionProof>;
 }
 
 export interface MeshKeys {
@@ -58,6 +63,16 @@ export async function newDeviceKey(): Promise<{ secret: Uint8Array<ArrayBuffer>;
 
 export function keySigner(device: string, key: CryptoKey): DeviceSigner {
   return { device, sign: async message => new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, owned(message))) };
+}
+
+export function keyProver(device: string, key: CryptoKey): DeviceProver {
+  const signer = keySigner(device, key);
+  return { device, sign: message => signer.sign(message), prove: challenge => signConnectionProof(device, message => signer.sign(message), challenge) };
+}
+
+export async function newBrowserKey(): Promise<DeviceProver> {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]) as unknown as CryptoKeyPair;
+  return keyProver(base64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))), pair.privateKey);
 }
 
 export async function secretSigner(secret: Uint8Array, keys: MeshKeys = webKeys): Promise<DeviceSigner> {

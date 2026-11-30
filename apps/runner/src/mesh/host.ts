@@ -112,18 +112,18 @@ export class HostMesh {
     let sessions: MeshSessions | undefined;
     const endpoint = await MeshEndpoint.open({
       transport: irohTransport(options.iroh), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
-      report: meshReporter(hooks.log),
+      report: meshReporter(hooks.log), ...(options.now ? { now: options.now } : {}),
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
       handle: (request, peer, asked) => {
         if (!logs || !sessions || !started) throw new MeshError(503, "This host is still starting");
-        return isMeshSessionRequest(request) ? sessions.answer(request, peer, asked) : logs.answer(request, peer);
+        return isMeshSessionRequest(request) ? sessions.answer(request, peer, asked) : logs.answer(request, peer, asked);
       },
     });
     let runtime: SessionRuntime | undefined;
     try {
       const reviewing: { sessions?: MeshSessions } = {};
       logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
-        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), pulled: () => { void reviewing.sessions?.review(); } });
+        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); } });
       const person = await logs.person();
       sessions = new MeshSessions(meshDirectory(directory), logs, endpoint, { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}) });
       reviewing.sessions = sessions;

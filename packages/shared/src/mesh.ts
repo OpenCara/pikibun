@@ -1,4 +1,5 @@
 import { base64url, canonicalJson, fromBase64url, IDENTITY_KEY } from "./identity.js";
+import { proofNonce, proofSignature } from "./mesh-proof.js";
 
 export const MESH_ALPN = "pikibun/mesh/1";
 
@@ -52,6 +53,8 @@ export interface MeshSessionSummary {
 
 export type MeshRequest =
   | { type: "ping"; nonce: string }
+  | { type: "challenge" }
+  | { type: "device"; device: string; signature: string }
   | { type: "logs"; logs: string[] }
   | { type: "log-ids"; log: string; after?: string }
   | { type: "log-ops"; log: string; ids: string[] }
@@ -66,9 +69,12 @@ export type MeshRequest =
 
 export const meshSessionRequestTypes = ["sessions", "session-create", "session", "session-watch"] as const;
 export type MeshSessionRequest = Extract<MeshRequest, { type: (typeof meshSessionRequestTypes)[number] }>;
-export type MeshLogRequest = Exclude<MeshRequest, MeshSessionRequest | { type: "ping" }>;
+export const meshEndpointRequestTypes = ["ping", "challenge", "device"] as const;
+export type MeshEndpointRequest = Extract<MeshRequest, { type: (typeof meshEndpointRequestTypes)[number] }>;
+export type MeshHandledRequest = Exclude<MeshRequest, MeshEndpointRequest>;
+export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = ["ping", "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", ...meshSessionRequestTypes];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", ...meshSessionRequestTypes];
 
 export const meshStreamRequestTypes: readonly MeshRequest["type"][] = ["session-watch"];
 
@@ -78,6 +84,7 @@ export function isMeshSessionRequest(request: MeshRequest): request is MeshSessi
 
 export type MeshResponse =
   | { type: "pong"; nonce: string }
+  | { type: "challenge"; nonce: string }
   | { type: "logs"; summaries: Record<string, LogSummary> }
   | { type: "log-ids"; ids: string[]; more: boolean }
   | { type: "log-ops"; entries: unknown[] }
@@ -225,6 +232,10 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (!input) return null;
   const text = (field: unknown, pattern: RegExp): field is string => typeof field === "string" && pattern.test(field);
   if (input.type === "ping" && only(input, ["type", "nonce"]) && text(input.nonce, NONCE)) return { type: "ping", nonce: input.nonce };
+  if (input.type === "challenge" && only(input, ["type"])) return { type: "challenge" };
+  if (input.type === "device" && only(input, ["type", "device", "signature"]) && text(input.device, IDENTITY_KEY) && proofSignature(input.signature)) {
+    return { type: "device", device: input.device, signature: input.signature };
+  }
   if (input.type === "logs" && only(input, ["type", "logs"]) && logIds(input.logs, meshLimits.logs) && input.logs.length) return { type: "logs", logs: [...input.logs] };
   if (input.type === "log-ids" && only(input, ["type", "log"], ["after"]) && text(input.log, LOG_ID) && (input.after === undefined || text(input.after, LOG_ID))) {
     return { type: "log-ids", log: input.log, ...(input.after === undefined ? {} : { after: input.after }) };
@@ -299,6 +310,7 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
   const input = record(value);
   if (!input) return null;
   if (input.type === "pong" && only(input, ["type", "nonce"]) && typeof input.nonce === "string" && NONCE.test(input.nonce)) return { type: "pong", nonce: input.nonce };
+  if (input.type === "challenge" && only(input, ["type", "nonce"]) && proofNonce(input.nonce)) return { type: "challenge", nonce: input.nonce };
   if (input.type === "ok" && only(input, ["type"])) return { type: "ok" };
   if (input.type === "kept" && only(input, ["type", "logs"]) && logIds(input.logs, meshLimits.logs, true)) return { type: "kept", logs: [...input.logs] };
   if (input.type === "logs" && only(input, ["type", "summaries"])) {
