@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "pikibun-mesh",
+      "version": "0.0.0",
+      "path": "../nsh/ext/pikibun-mesh",
+      "module": "pikibun-mesh"
+    }
+  ]
+}

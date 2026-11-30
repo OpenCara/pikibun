@@ -1,0 +1,127 @@
+name: Mesh in Native Shell
+# The mesh's Rust module of the Native Shell app (apps/nsh/ext/pikibun-mesh: iroh), built from source with the Rust
+# toolchain it pins, and proved by a cut-down app (apps/nsh-mesh) against a Pikibun host that runs iroh's Node.js
+# binding: docs/design/mesh-native.md. The app's own builds don't link the module yet, so CI's other jobs need no Rust;
+# this workflow runs for the pull requests that change what it builds or what the proof speaks, and by hand.
+on:
+  pull_request:
+    paths:
+      - apps/nsh/ext/**
+      - apps/nsh-mesh/**
+      - apps/runner/src/mesh/**
+      - packages/client/src/mesh*.ts
+      - packages/shared/src/identity.ts
+      - packages/shared/src/log-rules.ts
+      - packages/shared/src/mesh*.ts
+      - packages/shared/src/user-log.ts
+      - packages/shared/src/workspace-log.ts
+      - scripts/mesh-native.ts
+      - scripts/nsh.mjs
+      - tests/helpers/logs.ts
+      - .github/workflows/mesh-native.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mesh-native-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  # Every job builds Native Shell's runners and hosts with the module, from source: about 700 crates when nothing is
+  # built yet, which is each run, since what Cargo builds is some 7 GB a runner and isn't cached.
+  #
+  # proof: the app settles the rules' random logs as Node.js does, keeps the transport's contract between two endpoints
+  # of its own, and reaches a host started on loopback with no relay: headless on Native Shell's engine, in a terminal
+  # (an in-memory one), and in a window of the runner's desktop. ios: the same in an iPhone simulator, and an unsigned
+  # package for iPhones. packages: that each remaining target builds and links, and how large it comes out. relay: the
+  # app and the host know each other only through iroh's public relays, which the project doesn't run and which may
+  # refuse or be down, so this one job may fail without failing the run.
+  mesh:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: proof (Linux)
+            os: ubuntu-latest
+            apt: libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth
+            first: pnpm test:mesh-native
+            second: pnpm test:mesh-native --target tui
+            third: dbus-run-session -- xvfb-run -a pnpm test:mesh-native --target linux
+          - name: proof (macOS)
+            os: macos-latest
+            first: pnpm test:mesh-native
+            second: pnpm test:mesh-native --target tui
+            third: pnpm test:mesh-native --target macos
+          - name: proof (Windows)
+            os: windows-latest
+            first: pnpm test:mesh-native
+            second: pnpm test:mesh-native --target tui
+            third: pnpm test:mesh-native --target windows
+          - name: relay (Linux)
+            os: ubuntu-latest
+            lenient: true
+            first: pnpm test:mesh-native --relays default
+          - name: ios
+            os: macos-latest
+            rust: aarch64-apple-ios-sim aarch64-apple-ios
+            first: pnpm test:mesh-native --target ios
+            second: pnpm test:mesh-native --package ios
+          - name: packages (Linux, Android)
+            os: ubuntu-latest
+            apt: libgtk-4-dev libwebkitgtk-6.0-dev
+            rust: aarch64-linux-android armv7-linux-androideabi
+            first: pnpm test:mesh-native --package linux
+            second: pnpm test:mesh-native --package android
+          - name: packages (macOS)
+            os: macos-latest
+            first: pnpm test:mesh-native --package macos
+          - name: packages (Windows)
+            os: windows-latest
+            first: pnpm test:mesh-native --package windows
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.lenient == true }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: What Native Shell's Linux desktop is built against
+        if: matrix.apt
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
+      - name: The Rust toolchain the module pins
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.rust }}
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          targets=""
+          for target in $TARGETS; do targets="$targets --target $target"; done
+          rustup toolchain install "$channel" --profile minimal --no-self-update $targets
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache/nsh
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: mesh-native-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'scripts/nsh.mjs') }}
+      - name: ${{ matrix.first }}
+        run: ${{ matrix.first }}
+      - name: ${{ matrix.second || 'Nothing more' }}
+        if: matrix.second
+        run: ${{ matrix.second }}
+      - name: ${{ matrix.third || 'Nothing more' }}
+        if: matrix.third
+        run: ${{ matrix.third }}
+      - name: What was built
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          du -sh apps/nsh-mesh/target 2>/dev/null || true
+          find apps/nsh-mesh/target -maxdepth 2 -type f -name 'nsh-app-pikibun-mesh-*' ! -name '*.d' -exec ls -l {} + 2>/dev/null || true
