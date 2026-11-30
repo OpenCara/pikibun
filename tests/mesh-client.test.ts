@@ -122,6 +122,8 @@ test("an app makes its key, is nobody's until a code from a host enrols it, and 
   assert.deepEqual((await phone.workspaces()).map(item => [item.id, item.name, item.role]), [[ws, "Team", "owner"]], "it was given its person's workspaces as it was enrolled");
   assert.deepEqual((await phone.members(ws)).map(member => [member.person, member.role, member.name, member.you, member.devices]), [[laptop.person, "owner", "Fay", true, 2]]);
   assert.deepEqual((await laptop.logs.me()).state.devices.map(device => device.address?.device), [laptop.device, undefined], "only the host signs where it is reached: an app signs no address");
+  assert.deepEqual([...new Set((await phone.logs.store.entries(laptop.person)).filter(entry => entry.operation.action.type === "address").map(entry => entry.operation.device))], [laptop.device],
+    "and puts none in the log");
 
   const other = await app(t, "Someone's phone");
   await assert.rejects(other.enrol(code), refused(403, /used already/), "a code works once");

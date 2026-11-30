@@ -272,12 +272,13 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts tests/mesh-logs.test.ts tests/mesh-sessions.test.ts tests/mesh-transport.test.ts tests/mesh-client.test.ts
+      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts tests/mesh-logs.test.ts tests/mesh-sessions.test.ts tests/mesh-transport.test.ts tests/mesh-client.test.ts tests/mesh-browser.test.ts
 
   # A browser as a peer of the mesh (docs/design/mesh-browser.md): iroh compiled to WebAssembly with the toolchain
-  # packages/mesh-wasm pins, then its proof in the runner's Chrome against a host that runs iroh's Node.js binding,
-  # through iroh's relay started on the runner (no test here depends on the internet's relays). A pull request runs it
-  # only when it changes what the proof stands on; everything else does.
+  # packages/mesh-wasm pins, then its proof in the runner's Chrome: the mesh's client (packages/client) in a page,
+  # against a host that runs iroh's Node.js binding, through iroh's relay started on the runner (no test here depends
+  # on the internet's relays). A pull request runs it only when it changes what the proof stands on; everything else
+  # does.
   mesh-wasm:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -299,7 +300,7 @@ jobs:
           run=true
           if [ "$EVENT" = pull_request ]; then
             git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-            if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qE '^(packages/mesh-wasm/|packages/shared/src/|apps/runner/src/mesh/|tests/(user-log|workspace-log)\.test\.ts$|tests/helpers/logs\.ts$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed"; then run=false; fi
+            if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qE '^(packages/mesh-wasm/|packages/shared/src/|packages/client/src/mesh-client\.ts$|apps/runner/src/mesh/|tests/(user-log|workspace-log)\.test\.ts$|tests/helpers/(logs|mesh-transport-contract|mesh-storage-contract)\.ts$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed"; then run=false; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "The browser's proof runs: $run."

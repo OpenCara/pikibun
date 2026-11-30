@@ -262,7 +262,13 @@ async function main(): Promise<number> {
   if (values.keep) {
     console.log(`Open ${site.origin}/ in a browser on this computer: the first visit is enrolled by a new code, and ${site.origin}/page.html?${query} opens it again with the key and the logs it kept.\n`
       + `Its keys and its storage: ${site.origin}/keys.html\nThe transport: ${transportAddress}\nThe logs' tests: ${site.origin}/rules.html\nStop with Ctrl-C.`);
+    const answering = setInterval(() => {
+      void (async () => {
+        if ((await host.logs.workspaces()).find(item => item.id === workspace)?.name === "Renamed from a browser") await host.logs.rename(workspace, `Renamed by the host ${Date.now()}`);
+      })().catch(() => {});
+    }, 500);
     await new Promise<void>(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
+    clearInterval(answering);
     return 0;
   }
 
