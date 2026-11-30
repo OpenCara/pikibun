@@ -564,7 +564,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(`Founded workspace ${exported.workspace.name} from ${exported.server}, with you as its first owner.\n  ${made.workspace}\n`);
     const others = exported.members.filter(member => member.id !== was?.id);
     const short = made.workspace.slice(0, 8);
-    write(others.length ? `Its ${others.length}${was ? " other" : ""} member${others.length === 1 ? " joins" : "s join"} by a code each, which says who they were there, with the role they had ("pikibun mesh invite ${short} --member WHO"):\n`
+    write(others.length ? `Its ${others.length}${was ? " other" : ""} member${others.length === 1 ? " joins" : "s join"} by a code each, with the role they had, which says who they were there ("pikibun mesh invite ${short} --member WHO"):\n`
       : "It had no other member.\n");
     for (const member of others) write(`  ${member.role.padEnd(12)} ${member.name}${member.login ? ` (${member.login})` : ""}\n               ${member.id}\n`);
     if (others.some(member => member.role === "owner")) write("A code admits who was its owner there as an admin: \"pikibun mesh role\" makes them an owner after.\n");

@@ -290,7 +290,7 @@ test("a host gives the sessions a Pikibun server made to the people their owners
   assert.match(await run(a.directory, "adopt"), new RegExp(`^This host keeps 6 sessions that a Pikibun server made, in ${literal(join(a.directory, "runner"))}:\\n {2}5 of that server's workspace ${TEAM}\\n {4}which no workspace this host keeps was imported from[^\\n]*\\n {2}1 of that server's workspace ${OTHER}\\n`));
   const imported = await run(a.directory, "import", await exported(a.directory, team));
   const ws = workspaceId(imported);
-  assert.match(imported, /Its 3 other members join by a code each, which says who they were there[^]*\n {2}collaborator Bo \(bo\)\n {15}github:2\n[^]*\nYou are recorded as who Fay \(fay\) was there/);
+  assert.match(imported, /Its 3 other members join by a code each, with the role they had, which says who they were there[^]*\n {2}collaborator Bo \(bo\)\n {15}github:2\n[^]*\nYou are recorded as who Fay \(fay\) was there/);
   assert.equal(await importedMember((await a.logs.store.workspace(ws))!.settings, fay.id), a.person, "whoever imports is taken to be the file's owner");
   assert.match(await run(a.directory, "adopt"), new RegExp(`5 of that server's workspace ${TEAM}\\n {4}imported here as Team: "pikibun mesh adopt ${ws.slice(0, 8)}" lists them\\n`));
 
