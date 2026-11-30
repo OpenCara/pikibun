@@ -16,7 +16,8 @@ The logs themselves, and the rules, are in [The logs and their rules](mesh-log.m
   Until its owner has done both, it protects nothing the device key doesn't: whoever reads the disk has both. So a
   host says that it still keeps the code each time it starts (never the code), until its owner forgot it there. The
   owner chose this over making no code unless asked, which would leave an identity made by a plain first start with
-  no recovery, ever.
+  no recovery, ever. Step 7 is to replace copying the code by hand with one encrypted backup file, kept by its owner
+  or in an optional account ([decision 13](mesh.md#decisions)).
 - **A host joins a person it didn't make by a code** ([Codes](#codes)), and then drops the one it made.
 - **The identity key of [portable sessions](portable-sessions.md#the-identity) signs nothing here.** Step 1's `device`
   statement is gone: a device is a person's because their log says so. The identity key still marks portable
@@ -163,10 +164,13 @@ host that was stopped doesn't act on what was asked before.
 ## Not built
 
 - **A person's private preferences**, which go between their own devices and into no log.
+- **A person's backup** (decision 13, step 7): one encrypted file with their ID, recovery code, log and preferences,
+  and restoring from it. Until then, recovering needs the code, the person's ID and a host that keeps their log.
 - **Apps and browsers** as devices (step 5): a browser's enrolment gets seven days, and nothing removes it then.
 - **Listing what a host allowed that the merged log would have refused** (decision 4): it comes with step 4, when
   hosts allow anything.
 - **A link in place of a code.** A code is text to paste into `pikibun mesh join`; a link that opens the app comes
   with the apps, in step 5.
-- **Deleting what sign-in, pairing codes and invitations were on the server**: the apps still use them until step 5,
-  so step 3 replaces them for hosts only.
+- **Deleting what pairing codes and invitations were on the server**: the apps still use them until step 5, so
+  step 3 replaces them for hosts only. Signing in with GitHub or a password isn't deleted then: the optional account
+  of decision 13 uses it.
