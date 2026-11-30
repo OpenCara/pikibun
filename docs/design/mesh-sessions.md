@@ -1,9 +1,11 @@
 # How a host answers its peers' session requests
 
-Status: being built, on the branch of [the cut-over](mesh.md#the-cut-over), as its step 4. This note is written
-before the code, as the plan for it; [What is built](#what-is-built) says what exists and was checked, and is the
-part to trust. The logs a host decides from are in [The logs and their rules](mesh-log.md), and how a host keeps and
-syncs them in [How a host keeps and syncs the logs](mesh-hosts.md).
+Status: built on hosts, on the branch of [the cut-over](mesh.md#the-cut-over), as its step 4
+(`packages/shared/src/mesh-sessions.ts`, and `sessions.ts`, `runtime.ts`, `views.ts`, `answers.ts` and `allowed.ts` in
+`apps/runner/src/mesh`, with `tests/mesh-sessions.test.ts`). [What is built](#what-is-built) says what exists and how
+it was checked, and [Not built](#not-built) what waits. The logs a host decides from are in
+[The logs and their rules](mesh-log.md), and how a host keeps and syncs them in
+[How a host keeps and syncs the logs](mesh-hosts.md).
 
 Today the Pikibun server relays every request for a session to its host, with a ticket it signs, and the host asks
 the Pikibun server again before it acts ([How it works](../how-it-works.md)). In the mesh a peer asks the host
@@ -23,11 +25,12 @@ role that person has in the session's workspace, and what that role and the work
 - **A workspace is named by its log's ID**, never by a Pikibun server's row. A host
   [follows a workspace that was handed over](mesh-hosts.md#handing-a-workspace-over), so it takes the ID of any log in
   that chain it keeps and answers for the log it follows.
-- **A session is named by its ID on its host**, which the asker chooses when it starts one: at least 128 random
-  bits, so that a `session-create` sent twice starts one session and not two. Two hosts may hold sessions with the
-  same ID; a request reaches one host, and the ID means that host's session.
+- **A session is named by its ID on its host**, which the asker chooses when it starts one: 22 to 128 letters,
+  digits, dashes and underscores, to be made from at least 128 random bits, so that a `session-create` sent twice
+  starts one session and not two. Two hosts may hold sessions with the same ID; a request reaches one host, and the
+  ID means that host's session.
 - **A request to a session doesn't name its workspace.** The session's own record does, and the host decides from
-  that. So no request can move a session to another workspace, and an ID a stranger learned gets them nothing.
+  that. So no request can move a session to another workspace, and an ID someone learned gets them nothing.
 - **Every request names the person the device acts for**, as an operation in a workspace's log names its actor. iroh
   proves the device key; the host checks that this person's log vouches for it. Without the name, a host would have
   to search its members' logs for the key, and anybody can enrol anybody's key in a log of their own: a member could
@@ -36,11 +39,13 @@ role that person has in the session's workspace, and what that role and the work
 ## Which sessions belong to which workspace
 
 A session made in the mesh records its workspace's log and its owner's person in its binding, which is written once
-when the session starts and never changed (`apps/runner/src/protocol.ts`): `workspaceId` is the log's ID,
-`ownerId` and `owner.id` the person's, `connectorId` the host's device key and `connectorOwnerId` the person whose
-device the host was. The host resolves the recorded log to the one it follows each time it decides, so a session
-goes with its workspace to a successor, and stays with the old log while its first owner named two and nobody on the
-host has chosen.
+when the session starts and never changed (`meshBinding` in `apps/runner/src/mesh/runtime.ts`): `workspaceId` is the
+log's ID, `ownerId` and `owner.id` the person's, `connectorId` the host's device key and `connectorOwnerId` the
+person whose device the host was. The host resolves the recorded log to the one it follows each time it decides, so
+a session goes with its workspace to a successor, and stays with the old log while its first owner named two and
+nobody on the host has chosen. The name and address its commits carry are its owner's `name` and `git.email` in
+their own log, as the host held them when the session started, and an address that leads nowhere
+(`<person>@person.pikibun.invalid`) where they set none.
 
 Sessions made through a Pikibun server are another matter. They are on their hosts, in the same form, but their
 bindings name that server's workspace row and user. A workspace's log records which server and workspace it was
@@ -55,7 +60,8 @@ The apps still reach hosts through the Pikibun server, with its relay, its ticke
 No rule of the cut-over lets a session be decided by both, so on the branch a host keeps two sets:
 
 - **The mesh's**, in `mesh/runner` in its state directory: started and reached over iroh, decided from the logs.
-  Nothing in them asks a Pikibun server anything; a tool that would need one isn't offered.
+  Nothing in them asks a Pikibun server anything, and a call that would need one is refused
+  (`RunnerRuntime`, which gives the runner no control plane at all).
 - **The Pikibun server's**, in `runner`, as before: reached through the relay and decided by that server.
 
 A host needs a pairing with a Pikibun server to start at all until the step that removes that
@@ -67,7 +73,8 @@ In this order, and a refusal at any step ends it:
 
 1. **The device.** The person the request names must be one whose log this host keeps, and the asking key must be
    one of its devices now: enrolled, not removed, and for a browser's key not past the time its enrolment says
-   ([the rules read no clock, so hosts act on it](mesh-log.md#a-persons-log)).
+   ([the rules read no clock, so hosts act on it](mesh-log.md#a-persons-log)). A device its host hasn't heard of yet
+   is refused, and told to try again: the host learns of an enrolment when it next syncs that person's log.
 2. **The workspace.** For `sessions` and `session-create`, the log the request names; for the others, the one the
    session's record names. Either way the log this host follows for it.
 3. **The role.** The person's role in that log as the host holds it. Someone with no role is told the same as
@@ -90,20 +97,24 @@ same answer.
 |---|---|
 | `view`, `entries`, `artifacts`, `resources`, watching | read |
 | `ask`, `withdraw` | ask |
-| `submit`, `stop`, `title`, `files`, `changes`, `revert`, `upload`, `image` | write |
+| `submit`, `stop`, `files`, `changes`, `revert`, `upload`, `image` | write |
 | `grants`, `grant` | manage |
 | `restart` | being the owner |
 | Starting a session | A role that starts sessions (not a viewer), on a host that takes them from that person |
 
-- **Session roles are kept with the session, on its host**, not in a log: a session isn't in a log, and its owner,
-  who gives them, may hold no role that writes to the workspace's. `grant` sets one and `grants` lists them. As on
-  the Pikibun server, nobody gives a role with a permission they lack, a viewer is given only read, the owner's own
-  access can't be changed, and a role only adds to what the workspace's role gives.
+- **A session whose owner is no longer a member answers nobody**, as on the Pikibun server, where every read of a
+  session went through its owner's membership: it runs as its owner, and its owner has left.
+- **Session roles are kept with the session, on its host** (`mesh/sessions/<session>.json`), not in a log: a
+  session isn't in a log, and its owner, who gives them, may hold no role that writes to the workspace's. `grant`
+  sets or takes away one and `grants` lists them. As on the Pikibun server, nobody gives a role with a permission
+  they lack, a viewer is given only read, the owner's own access can't be changed, and a role only adds to what the
+  workspace's role gives.
 - **Which hosts take whose sessions is the host's person's choice.** A host takes sessions from its own person in
   every workspace they have a role in, and from other members only in the workspaces it was shared with
   (`pikibun mesh share`), which it keeps beside its logs (`mesh/shared.json`). **Proposed**: the Pikibun server kept
-  this as a row anyone in the workspace could read; whether a share becomes an offer in a log, so that members' apps
-  can list the hosts a workspace has, is for the step that builds offers (6).
+  this as a row anyone in the workspace could read; here a member learns it by asking the host. Whether a share
+  becomes an offer in a log, so that members' apps can list the hosts a workspace has without asking each, is for
+  the step that builds offers (6).
 - **Commands on the host's own machine are for the host's person alone.** A session on a host without the sandbox
   runs commands only in messages its host's person sent, in their own sessions. Granting that to other members, and
   sessions that leave the sandbox by choice, wait for the step that moves a host's settings
@@ -116,14 +127,14 @@ before ([Whose tools a message runs](security-rationale.md#whose-tools-a-message
 the workspace's log:
 
 - **By role**, where nothing else is set: the table in `packages/shared/src/tool-groups.ts`.
-- **By a group** an owner or admin made: the setting `tools.group.<name>` holds its tools, and
+- **By a group** an owner or admin made: the setting `tools.group.<name>` holds its name and tools, and
   `tools.member.<person>` puts a member in it (a person's ID is written in hexadecimal there, since a setting's key is
-  lowercase).
+  lowercase). A group that isn't well formed, or isn't there, leaves the role's tools.
 - **Only an owner limits an admin or an owner.** The Pikibun server let admins make groups and refused them a group
   with an admin in it. A log's settings have one rule, that a key starting with `reserved.` is an owner's, so the
   same is said with two sets of keys: `tools.member.` counts only for members below admin, and
   `reserved.tools.member.` with `reserved.tools.group.` for admins and owners. **Proposed**, since it is a rule
-  about what people may do.
+  about what people may do. `pikibun mesh setting` sets them, as any setting.
 
 ### What moved into the log, and what waits
 
@@ -136,7 +147,7 @@ the workspace's log:
 | Which hosts a workspace's members may use | The host's own list (proposed, above) |
 | Tickets: one action, one body, sixty seconds | Nothing replaces them: the request arrives on a connection iroh authenticated, and is decided as it arrives |
 | The authorization callback, before and during a run | The host's own decision, from its logs, at every tool call |
-| A message's admission, and the hour it lasts | Waits for step 6: it bounds calls that use a credential, and the mesh's sessions have none yet |
+| A message's admission, and the hour it lasts | Waits for step 6: it bounds calls that use a credential, and the mesh's sessions have none yet. The host gives each message an ID of its own in its place, which nothing checks |
 | Archived, packed, frozen and migrating sessions | Wait for step 5, with the session's record the apps manage |
 | Suspended accounts, test accounts | Gone: removing a member is the log's |
 | Host commands granted to members, sessions on the host | Wait for step 5, with a host's settings |
@@ -144,33 +155,43 @@ the workspace's log:
 
 ## What a host sends
 
-- **Shaped on the host.** The Pikibun server redacted secrets, left approvals out, and gave a tunnel's link only to
-  people who may write, before any app saw a view. The host does that now, before the view leaves it, with the same
-  functions (`packages/shared/src/redaction.ts`, `transcript-display.ts`, `tunnel.ts`): a reader's device is never
-  sent what a reader may not see.
+The Pikibun server shaped what a host answered before any app saw it. The host does that now, before anything
+leaves it, with the same functions, so a reader's device is never sent what a reader may not see:
+
+- **A view** (`apps/runner/src/mesh/views.ts`): secrets redacted, for the session's owner too; approvals and a sudo
+  prompt left out; and a tunnel's link only for people who may write, the others getting its bare address
+  (`packages/shared/src/redaction.ts` and `tunnel.ts`).
 - **The latest 50 entries of each conversation**, and earlier ones by the `entries` action, as the host already does
-  for [the app on its own computer](local-views.md).
+  for [the app on its own computer](local-views.md). An asker may ask for tool output in brief.
+- **A file, the worktree's changes and an artifact** (`answers.ts`): their text redacted the same way, and marked
+  where something was hidden.
 
 ## Requests with a body, large answers and streams
 
 The endpoint's requests were one JSON message each way, 64 KiB and 1 MiB
-([step 1](mesh.md#what-is-built)). Sessions need three more things, each bounded:
+([step 1](mesh.md#what-is-built)). Sessions need three more things, each bounded (`MeshEndpoint`):
 
-- **A body.** A request is a line of JSON, and a `session` request may be followed by a second line, its body, of at
-  most 1 MiB. The host reads the first line, decides, and only then reads the body: a stranger still makes a host
-  hold at most 64 KiB a stream.
+- **A body.** A request is a line of JSON, and a `session` request that says so is followed by a second line, its
+  body, of at most 1 MiB. The host reads the first line, decides, and only then reads the body: a stranger still
+  makes a host hold at most 64 KiB a stream. A refusal is sent without the body being read, and reaches an asker
+  who is still sending it.
 - **A large answer.** A session's answer may be 24 MiB, which is what the relay allowed. Both sides move it in
   64 KiB pieces, since iroh's bindings take and return bytes as arrays of numbers
-  ([What iroh costs](mesh.md#what-iroh-costs)).
+  ([What iroh costs](mesh.md#what-iroh-costs)); each piece gets 30 seconds to be taken.
 - **A stream.** The answer to `session-watch` is lines of JSON, one frame a line: the view with its revision (or
-  what changed since the revision the asker named), then each change as it happens, and a `ping` every 15 seconds
-  without one. It ends with an `end` frame that says why: the asker may no longer read the session, the session
-  closed, or the host is stopping. The asker ends it by stopping the stream. A host holds at most 8 watches for a
-  connection, gives a frame 30 seconds to be taken, and looks at a watched session about twice a second while it
-  works, once for all its watchers.
+  what changed since the revision the asker named), then each change as it happens, and a `ping` where there is
+  nothing to send, at once and then after every 15 seconds without a frame. It ends with an `end` frame that says
+  why: the asker may no longer read the session, the session couldn't be read, or the host is stopping. A host
+  holds at most 8 watches for a connection, which leaves streams for its other requests. Each watch looks twice a
+  second while the session works and every second and a half otherwise, and the session itself is read at most
+  every 400 ms, however many watch it.
 
-The decision is made again for every frame a watch sends, so a removal that reaches the host ends the watches of
-the member it removed.
+The decision is made again at every look, so a removal that reaches the host ends the watches of the member it
+removed.
+
+An asker ends a watch by stopping the stream, and stops waiting at once. The host learns of it at its next frame,
+15 seconds later at most: iroh's bindings make a stream's stop wait behind the read in flight, which ends only when
+something arrives. An asker gives up on a host that sends nothing for 45 seconds.
 
 ## What a host allowed that the merged log refuses
 
@@ -178,13 +199,18 @@ A host acts on its own copy ([decision 4](mesh.md#decisions)), so for as long as
 goes on allowing what the removal ends. That can't be prevented. It is recorded:
 
 - **The ledger.** For each hour, person, device, session and action it allowed, the host keeps how often and from
-  when to when (`mesh/allowed.json`), for seven days: requests, and what each run did for its sender after.
-- **The review.** Whenever its logs change, the host decides every entry of the ledger again, against the logs as
-  they are now. An entry they refuse leaves the ledger, and goes on the list if it was allowed after the change that
-  refuses it was made.
+  when to when (`mesh/allowed.json`, at most 8,192 entries), for seven days: each request with its device, and,
+  without a device, what was done for a person inside a session (`act:` and the permission it took), which is each
+  request once more and every tool call of a message's run.
+- **The review.** Whenever its logs change, by a sync, by a peer saying so or by something this host signed, the
+  host decides every entry of the ledger again, against the logs as they are now. An entry they refuse leaves the
+  ledger, and goes on the list if it was allowed after the change that refuses it was made. Only the logs are asked
+  again: a session role is taken as it was, so taking one away lists nothing.
 - **The list.** `pikibun mesh allowed` shows it: who, from which device, in which session, what, how often and
-  until when, with the operation that refuses it now, who signed that, and when it says it was made beside when this
-  host learned of it.
+  until when, with why the logs refuse it now (no longer a member, the role no longer allows it, the device was
+  removed, or the session's owner left), the operation that says so, who signed that, and when it says it was made
+  beside when this host learned of it. The host also says in its log that the list grew. `--forget` empties it;
+  otherwise an item stays 90 days, and the list holds 1,024.
 - **After, by whose clock.** Nothing orders a request against an operation that hadn't arrived: the rules read no
   clock, and the request is in no log. The time an operation carries is its author's word. The list uses it, for
   this one purpose and never to decide anything: an allowance counts as after a change if this host made it no more
@@ -194,20 +220,72 @@ goes on allowing what the removal ends. That can't be prevented. It is recorded:
 
 No freshness rule stops work: a host that reaches nobody goes on answering from the logs it has.
 
+## What step 4 replaces, and what stays until step 5
+
+For hosts among themselves, the relay is iroh, a ticket is nothing at all, and the authorization callback is the
+host's own decision. On the branch:
+
+- **Deleted**: the runner's `events` stream of a session's view (`apps/runner/src/server.ts`), with its action in
+  the tickets. The relay already refused it and nothing called it; a watch over iroh is what streams a view now.
+- **Stays, because the apps use it through the Pikibun server's API**: the relay (`apps/server/src/connector-hub.ts`
+  and `apps/runner/src/connector/frames.ts`), its tickets (`verifyRunnerTicket`, the runner's HTTP form in
+  `createRunnerApp`) and the authorization callback (`ControlPlaneCalls.authorize`). Step 5 makes the apps peers and
+  deletes them.
+- **One thing carried over in name only.** The runner's methods take a ticket to say who asks. For a session of
+  the mesh the host fills one in itself, with the person it decided for; nothing signs it and nothing checks one.
+  Giving it another name waits for the relay's deletion, when the Pikibun server's tickets are gone from the same
+  code.
+
 ## What it doesn't protect against
 
 - **A removed member, or a removed device, keeps what a host offers until that host hears** (decision 4). The list
   says what that came to, by the removing author's clock.
 - **A run goes on for its sender while its sender may write**, whichever device sent the message. Removing a stolen
   device ends its requests on every host that heard; a message it already sent runs on until someone stops it.
+- **A browser's key is limited only in time.** Decision 10 says other hosts limit what such a key may do; what, is
+  for the step that makes browsers peers (5).
+- **A member may ask as much as they like.** Nothing limits how often a member's device asks a host it may ask,
+  beyond the endpoint's streams and connections.
 - **A host's own person reads everything on it**: the sessions, their files and this ledger are files of theirs.
 - **A modified host skips all of it** for what it runs itself
   ([What it doesn't protect against](mesh.md#what-it-doesnt-protect-against)).
 
 ## What is built
 
-Nothing yet: this note comes first.
+- **The requests** above, parsed strictly on both sides (`packages/shared/src/mesh.ts`), and the endpoint's bodies,
+  large answers and streams.
+- **The rules** for sessions and tool groups (`packages/shared/src/mesh-sessions.ts`), and the host's decision from
+  them (`MeshSessions`).
+- **The mesh's sessions on a host** (`RunnerRuntime`): the same runner that serves the Pikibun server's, with the
+  host's decision in place of the authorization callback and nothing in place of the rest. Every host that
+  `pikibun connect` or the app starts serves them. A session has the file tools.
+- **Session roles, sharing a host, and the ledger with its list.**
+- **`pikibun mesh`**: `share` and `unshare`, `sessions` (this host's, or with `--host` a member's, asked over iroh),
+  `allowed`, and `setting` for a workspace's settings.
+
+Checked by `tests/mesh-sessions.test.ts`, between hosts on one computer with no relay: a member starts a session on
+another member's host, sends it messages and watches the answers arrive; each role is refused what it may not do; a
+secret is hidden before a view, a file or earlier entries leave the host; a tool group set in the log stops a
+sender's tool; a session role adds and is taken away; a removal that a host hasn't heard of changes nothing there,
+and once it arrives ends the removed member's watch and puts what they were allowed since on the list, with nothing
+from before; a device is answered once the host knows it and no longer once it is removed; a host goes on answering
+with its workspace's owner gone; and a connector serves these sessions with no Pikibun server reached. A 3 MiB
+answer and a 700 KiB body cross whole. Each of six checks was removed in turn to see a test fail for it.
+
+Not checked: two computers, a relay, and a large answer over a real link. The measurements in
+[the mesh](mesh.md#what-was-measured) are what is known about those.
 
 ## Not built
 
-To be filled in as the step lands.
+- **The apps as askers** (step 5). Nothing but another host's `pikibun mesh sessions --host` and the tests asks a
+  host for a session; no command starts or messages one.
+- **Reaching the sessions a Pikibun server made**, and saying which person each one's owner became: with step 5,
+  which is when they leave that server.
+- **A host that starts with no Pikibun server.** `pikibun connect` still needs its pairing.
+- **The rest of what a session's record holds**: a new title, archiving and packing, brief tool output for
+  everyone, deleting. And the actions that need what later steps move: backups and restores, forks, tunnels, sudo,
+  browsing the host's directories.
+- **Anything a session needs a credential, the network or an extension for** (steps 5 and 6): repositories,
+  pushes, GitHub, sources, schedules, other sessions, and the tools extensions switch on.
+- **Host commands for members a host's person grants them to**, and sessions that run on the host by choice.
+- **A host that became another person's device** keeps the sessions it started before under the person it was.

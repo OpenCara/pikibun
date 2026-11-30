@@ -39,7 +39,7 @@ export function connectorPath(action: RunnerAction, sessionId: string, suffix = 
       if (!suffix) return `${base}/view`;
       if (!isRevision(suffix)) fail(400, 'invalid_revision', 'Invalid view revision.');
       return `${base}/view/${suffix}`;
-    case 'events': case 'submit': case 'ask': case 'backup': case 'restart': case 'restore': case 'stop': case 'files': case 'changes': case 'revert': case 'fork':
+    case 'submit': case 'ask': case 'backup': case 'restart': case 'restore': case 'stop': case 'files': case 'changes': case 'revert': case 'fork':
     case 'pack': case 'unpack': case 'withdraw': case 'upload': case 'tunnel': case 'image': case 'sudo': case 'attach': case 'portable': case 'artifacts': case 'title': case 'resources':
       return `${base}/${action}`;
     default: return fail(400, 'invalid_action', 'Invalid connector action.');
@@ -72,7 +72,7 @@ export async function validateConnectorRpc(envelope: ConnectorRelayEnvelope): Pr
       typeof ticket.ownerId !== 'string' || ticket.ownerId.length > 133 || !Number.isSafeInteger(ticket.policyVersion) ||
       !Number.isSafeInteger(ticket.iat) || !Number.isSafeInteger(ticket.exp) || ticket.iat > now + 5 ||
       ticket.exp <= now || ticket.exp - ticket.iat > 60 || ticket.exp <= ticket.iat ||
-      !Object.hasOwn(connectorPermissions, ticket.action) || ticket.action === 'events') {
+      !Object.hasOwn(connectorPermissions, ticket.action)) {
     fail(400, 'invalid_rpc', 'Invalid connector request.');
   }
   const parts = typeof request.path === 'string' ? request.path.split('/') : [];
@@ -110,7 +110,7 @@ export async function connectorRequest(c: AppContext, row: SessionRow, action: R
   }
   const envelope: ConnectorRelayEnvelope = { connectorId: row.connector_id, credentialHash: connection.credential_hash,
     connectionHash: connection.connection_hash, request: { type: 'request', id: ticket.jti,
-      method: action === 'view' || action === 'events' ? 'GET' : 'POST', path: connectorPath(action, row.id, suffix), body: serialized, ticket } };
+      method: action === 'view' ? 'GET' : 'POST', path: connectorPath(action, row.id, suffix), body: serialized, ticket } };
   await validateConnectorRpc(envelope);
   let response: Response;
   try {

@@ -70,7 +70,7 @@ function binding(): RunnerBinding {
 async function rpc(action: RunnerAction = 'view', body = '', id = 'request'): Promise<ConnectorRpcRequest> {
   const now = Math.floor(Date.now() / 1000);
   return {
-    type: 'request', id, method: action === 'view' || action === 'events' ? 'GET' : 'POST',
+    type: 'request', id, method: action === 'view' ? 'GET' : 'POST',
     path: action === 'create' ? '/v1/sessions' : `/v1/sessions/session/${action}`,
     body,
     ticket: {
@@ -200,7 +200,7 @@ test('connector manifests reject duplicates, excessive catalogs and implicit fau
 });
 
 test('relay accepts exactly the supported action/method/path combinations and locally signs bound tickets', async t => {
-  const bodies: Record<Exclude<RunnerAction, 'events' | 'private' | 'directories'>, string> = {
+  const bodies: Record<Exclude<RunnerAction, 'private' | 'directories'>, string> = {
     create: JSON.stringify(binding()), view: '', submit: '{}', ask: '{}',
     backup: '{}', restart: '{}', restore: JSON.stringify({ binding: binding() }), stop: '{}',
     files: JSON.stringify({ path: 'src' }), changes: '{}', revert: JSON.stringify({ entryId: '1:2' }),
@@ -308,7 +308,7 @@ test('relay rejects events, wrong methods, path tricks, unknown envelope fields 
   const view = await rpc();
   const submit = await rpc('submit', '{}');
   const cases: [string, unknown][] = [
-    ['events', await rpc('events')], ['GET submit', { ...submit, method: 'GET' }],
+    ['events', await rpc('events' as RunnerAction)], ['GET submit', { ...submit, method: 'GET' }],
     ['POST view', { ...view, method: 'POST' }], ['DELETE view', { ...view, method: 'DELETE' }],
     ['GET create', { ...await rpc('create', JSON.stringify(binding())), method: 'GET' }],
     ['query', { ...view, path: `${view.path}?token=hidden` }], ['fragment', { ...view, path: `${view.path}#fragment` }],

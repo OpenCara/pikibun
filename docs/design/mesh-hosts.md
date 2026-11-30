@@ -2,8 +2,8 @@
 
 Status: built on hosts, on the branch of [the cut-over](mesh.md#the-cut-over), as its step 3
 (`apps/runner/src/mesh/log-store.ts`, `logs.ts`, `control.ts` and `host.ts`, with `tests/mesh-logs.test.ts`).
-[Not built](#not-built) says what waits for other steps. Nothing decides a session's request from a log yet: that is
-step 4.
+[Not built](#not-built) says what waits for other steps. What a host decides from these logs is step 4's:
+[How a host answers its peers' session requests](mesh-sessions.md).
 The logs themselves, and the rules, are in [The logs and their rules](mesh-log.md).
 
 ## Whose device a host is
@@ -158,8 +158,6 @@ host that was stopped doesn't act on what was asked before.
 ## Not built
 
 - **Apps and browsers** as devices (step 5): a browser's enrolment gets seven days, and nothing removes it then.
-- **Listing what a host allowed that the merged log would have refused** (decision 4): it comes with step 4, when
-  hosts allow anything.
 - **A link in place of a code.** A code is text to paste into `pikibun mesh join`; a link that opens the app comes
   with the apps, in step 5.
 - **Deleting what sign-in, pairing codes and invitations were on the server**: the apps still use them until step 5,
