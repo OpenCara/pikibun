@@ -18,6 +18,7 @@ import { FailureLog, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../identity.js";
 import { RunnerError } from "../protocol.js";
 import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
+import { shapedAnswer } from "./answers.js";
 import { MeshError, type MeshAsked, type MeshEnd, type MeshEndpoint } from "./endpoint.js";
 import type { MeshLogs } from "./logs.js";
 import type { HostedSession, RuntimeAction, SessionAuthority, SessionRuntime } from "./runtime.js";
@@ -370,7 +371,7 @@ export class MeshSessions {
       }
       return { owner: hosted.owner, grants: Object.entries(grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) };
     }
-    return this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body);
+    return shapedAnswer(action, await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body));
   }
 
   async #watch(asker: Asker, request: Extract<MeshSessionRequest, { type: "session-watch" }>, asked: MeshAsked): Promise<void> {

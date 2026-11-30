@@ -416,6 +416,15 @@ test("a member starts a session on another member's host, sends it a message and
   assert.equal(await readFile(join(a.directory, "mesh", "runner", "sessions", id, "sandbox", "worktree", "notes.txt"), "utf8"), "written over the mesh");
   assert.equal(((await b.sessions.actAt(to, id, "files", { path: "notes.txt" })).body as { files: { text?: string } }).files.text, "written over the mesh");
   assert.equal((await watched(c, a, id, view => view.entries.length > 0)).frames[0], "view", "a member reads every session of the workspace");
+
+  const token = `ghp_${"0123456789abcdefghijklmnopqrstuvwxyz".slice(0, 36)}`;
+  assert.equal((await b.sessions.actAt(to, id, "submit", { content: `TEST_WRITE env.txt\nGITHUB_TOKEN=${token}`, requestId: "secret" })).status, 200);
+  const shown = await settled(b, a, id, /env\.txt/);
+  assert.ok(!JSON.stringify(shown).includes(token) && texts(shown).includes("[redacted]"), "a secret is hidden before the view leaves the host, for its owner too");
+  assert.equal((await readFile(join(a.directory, "mesh", "runner", "sessions", id, "sandbox", "worktree", "env.txt"), "utf8")).includes(token), true);
+  assert.deepEqual(((await b.sessions.actAt(to, id, "files", { path: "env.txt" })).body as { files: { text?: string; redacted?: boolean } }).files.text, "GITHUB_TOKEN=[redacted]");
+  const page = await b.sessions.actAt(to, id, "entries", { conversation: shown.entries[0]!.conversationId, before: shown.entries.at(-1)!.id, limit: 50 });
+  assert.ok(page.status === 200 && !JSON.stringify(page.body).includes(token) && (page.body as { entries: unknown[] }).entries.length === shown.entries.length - 1, JSON.stringify(page).slice(0, 300));
   assert.equal((await d.sessions.actAt(to, id, "view", {})).status, 200);
 
   await assert.rejects(c.sessions.actAt(to, id, "submit", { content: "TEST_IDENTITY", requestId: "c" }), refused(403, /\(member\) doesn't let you submit it/));
