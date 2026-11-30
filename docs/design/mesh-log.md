@@ -194,8 +194,8 @@ profile.
   appointed before them, and an owner above confirms the step-down.
 - **The first owner** hands over the workspace itself, by founding its **successor**: a new log whose founding
   operation names the new founder, carries the owners, members and name of the old one, and names the old log and its
-  open ends. The first owner then signs, in the old log, that it continues as the successor. Hosts are to follow it
-  and use the new log from then on; their side isn't built.
+  open ends. The first owner then signs, in the old log, that it continues as the successor. Hosts follow it and
+  use the new log from then on.
 
 Why the first owner's place isn't handed over inside the log: whoever has ever held it could take it back. The former
 holder's key can still sign operations that name only old ones, as if made before the hand-over. For anyone else, a
@@ -207,7 +207,7 @@ former founder's key holds only the role the new founder's log gives it, and is 
 What follows from it:
 
 - **A workspace's log ID changes when its first owner does.** Whatever refers to a workspace has to follow its
-  successors. That is for the hosts' side of the logs, which isn't built.
+  successors, as [hosts do](mesh-hosts.md#handing-a-workspace-over).
 - **Which successor to follow isn't the log's to say.** The old log lists every successor its founder signed. With
   one, a host follows it. With two, which only a founder's key used twice produces, a person chooses.
 - **A founder whose key is lost can't hand over.** The other owners carry on below an empty first place, and can found
@@ -250,5 +250,4 @@ What follows from it:
 - **A person's claims**, such as a GitHub login attached to the identity (decision 5).
 - **A successor for a person's log.** A workspace is handed to a new log; a person can't be yet, so their log can't
   start again shorter or move to newer rules.
-- **Following a successor** on hosts. The rest of the hosts' side is built:
-  [How a host keeps and syncs the logs](mesh-hosts.md).
+- **The hosts' side** is in [How a host keeps and syncs the logs](mesh-hosts.md).

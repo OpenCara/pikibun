@@ -1,8 +1,9 @@
 # How a host keeps and syncs the logs
 
-Status: built on hosts, on the branch of [the cut-over](mesh.md#the-cut-over), as most of its step 3
+Status: built on hosts, on the branch of [the cut-over](mesh.md#the-cut-over), as its step 3
 (`apps/runner/src/mesh/log-store.ts`, `logs.ts`, `control.ts` and `host.ts`, with `tests/mesh-logs.test.ts`).
-[Not built](#not-built) says what is left of it. Nothing decides a session's request from a log yet: that is step 4.
+[Not built](#not-built) says what waits for other steps. Nothing decides a session's request from a log yet: that is
+step 4.
 The logs themselves, and the rules, are in [The logs and their rules](mesh-log.md).
 
 ## Whose device a host is
@@ -46,7 +47,7 @@ operations it names, since it can't be judged without them.
   host got it and was dropped by a senior's change before another did is kept by the first only.
 
 A member with a role can still fill a workspace's log with operations that count. Its founder then
-[hands it to a successor](mesh-log.md#handing-a-workspace-over), which hosts don't follow yet.
+[hands it over](#handing-a-workspace-over) to a successor, to themselves if they keep it.
 
 ## Sync
 
@@ -110,6 +111,35 @@ A device is enrolled, and a workspace joined, by a code that an enrolled device 
   count and that nothing has named yet: so everything that host had seen of the device stands, and
   [nothing else](mesh-log.md#devices-in-a-workspace).
 
+## Handing a workspace over
+
+`pikibun mesh hand-over WORKSPACE MEMBER`, on the first owner's host, founds
+[the successor](mesh-log.md#handing-a-workspace-over) with the workspace's owners, members, name and settings, signs
+in the old log that it continues as that one, and tells the hosts that are up.
+
+- **A host follows the one successor its workspace's first owner named.** It fetches that log from the host that told
+  it, or from the workspace's other hosts when it next syncs, checks that the log names this workspace as the one it
+  continues, and from then on lists the successor in the workspace's place.
+- **With two named, a person chooses** (`pikibun mesh follow`), and the host remembers it (`mesh/follow.json`).
+- **A successor's hosts give it to its members only**, so someone the new first owner left out never gets it, and
+  their host goes on showing the old log, with the ID it continues as.
+- **The old log is kept**, and still synced: nothing stops a member who hasn't heard from signing in it, and what
+  they sign there changes nothing in the successor.
+
+## Moving a workspace from a Pikibun server
+
+`pikibun mesh import FILE` founds a workspace from the file a Pikibun server's export writes
+(`packages/shared/src/workspace-export.ts` is its form: the workspace's name, its members with their roles, and its
+settings by section).
+
+- **Whoever imports is the first owner.** The file is no proof of anything: it comes from whoever runs the server.
+- **Members join by a code each**, with the role the file lists, which the command prints. The file can't carry
+  them into the log, as [a founding operation could](mesh-log.md#founding): a member of the server has no log yet
+  for it to name.
+- **The settings aren't read yet.** The file is kept beside the host's logs (`mesh/imports`), and the workspace's
+  log records which server and workspace it came from; each later step maps the sections it takes over.
+- **The export itself is the Pikibun server's**, on `main`, and isn't on this branch.
+
 ## The command line and a running host
 
 `pikibun mesh` acts as the host's device, and two endpoints can't share a key. So where the host runs, a command
@@ -127,9 +157,10 @@ host that was stopped doesn't act on what was asked before.
 
 ## Not built
 
-- **Following a successor**, and handing a workspace over from the command line.
 - **Apps and browsers** as devices (step 5): a browser's enrolment gets seven days, and nothing removes it then.
 - **Listing what a host allowed that the merged log would have refused** (decision 4): it comes with step 4, when
   hosts allow anything.
-- **Moving a workspace from a Pikibun server**: the export on `main` and the import here.
-- **Deleting what sign-in, pairing codes and invitations were on the server**: the apps still use them until step 5.
+- **A link in place of a code.** A code is text to paste into `pikibun mesh join`; a link that opens the app comes
+  with the apps, in step 5.
+- **Deleting what sign-in, pairing codes and invitations were on the server**: the apps still use them until step 5,
+  so step 3 replaces them for hosts only.

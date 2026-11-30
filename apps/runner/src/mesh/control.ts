@@ -26,6 +26,9 @@ export type MeshCommand =
   | { type: "invite"; workspace: string; role: string }
   | { type: "role"; workspace: string; member: string; role: string }
   | { type: "rename"; workspace: string; name: string }
+  | { type: "hand-over"; workspace: string; member: string; former: string }
+  | { type: "follow"; workspace: string; successor: string }
+  | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string } }
   | { type: "sync" };
 
 export type MeshCommandAnswer = { ok: true; value: unknown } | { ok: false; status: number; error: string };
@@ -56,6 +59,12 @@ export async function runMeshCommand(logs: MeshLogs, command: MeshCommand): Prom
     return logs.setRole(command.workspace, command.member, command.role as MemberRole);
   }
   if (command.type === "rename") return logs.rename(command.workspace, command.name);
+  if (command.type === "hand-over") {
+    if (!ROLES.includes(command.former)) throw new MeshError(400, `A role is one of ${ROLES.join(", ")}`);
+    return logs.handOver(command.workspace, command.member, command.former as MemberRole);
+  }
+  if (command.type === "follow") return logs.follow(command.workspace, command.successor);
+  if (command.type === "import") return { workspace: await logs.importWorkspace(command.name, command.source) };
   return logs.sync();
 }
 

@@ -9,7 +9,7 @@ import {
 } from "../../../../packages/shared/src/mesh.js";
 import { logLimits, OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import { USER_RULES, userLogLimits, type UserDevice, type UserLogState } from "../../../../packages/shared/src/user-log.js";
-import { WORKSPACE_RULES, type MemberRole, type WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
+import { successorFounding, WORKSPACE_RULES, type MemberRole, type WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 import type { WorkspaceRole } from "../../../../packages/shared/src/types.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { createFilled, writePrivate } from "../identity.js";
@@ -18,6 +18,7 @@ import { MeshError, type MeshEndpoint } from "./endpoint.js";
 import { RefusedOperation, type LogStore, type Signer } from "./log-store.js";
 
 const PERSON_FILE = "person.json";
+const FOLLOW_FILE = "follow.json";
 const OFFER_MINUTES = 15;
 const ANNOUNCE_TIMEOUT = 8_000;
 const PULL_TIMEOUT = 30_000;
@@ -45,6 +46,16 @@ export interface Member {
 }
 
 export interface Announced { peers: number; reached: number }
+
+export interface KeptWorkspace {
+  id: string;
+  name: string;
+  role?: WorkspaceRole;
+  members: number;
+  continues?: string;
+  continued?: string;
+  choose?: string[];
+}
 
 export function newRecoveryCode(): string {
   const bytes = randomBytes(RECOVERY_CHARACTERS);
@@ -207,7 +218,10 @@ export class MeshLogs {
       if (request.address.device !== peer) throw new MeshError(400, "That address isn't the asking device's own");
       const kept: string[] = [];
       for (const log of request.logs) if (await this.store.kind(log)) kept.push(log);
-      if (kept.length) void this.pull(request.address, kept).then(() => this.confirm()).catch(error => this.#failures.report("Pulling a changed log failed", error));
+      if (kept.length) {
+        void this.pull(request.address, kept).then(() => this.#fetchSuccessors([request.address])).then(() => this.confirm())
+          .catch(error => this.#failures.report("Pulling a changed log failed", error));
+      }
       return { type: "ok" };
     }
     if (request.type === "kept") {
@@ -392,6 +406,7 @@ export class MeshLogs {
     for (const workspace of workspaces) {
       for (const address of shuffled(await this.peers([workspace])).slice(0, SYNC_PEERS)) await from(address, [workspace, ...await this.#people(workspace)]);
     }
+    await this.#fetchSuccessors();
     await this.confirm();
     return { peers, reached, added };
   }
@@ -476,15 +491,98 @@ export class MeshLogs {
     void this.announce([person]);
   }
 
-  async workspaces(): Promise<{ id: string; name: string; role?: WorkspaceRole; members: number; successors: string[] }[]> {
+  async #chosen(): Promise<Record<string, string>> {
+    try {
+      const value = JSON.parse(await readFile(join(this.directory, FOLLOW_FILE), "utf8")) as { version?: unknown; chosen?: unknown };
+      const chosen = value?.version === 1 && value.chosen && typeof value.chosen === "object" ? value.chosen as Record<string, unknown> : {};
+      return Object.fromEntries(Object.entries(chosen).filter((entry): entry is [string, string] => OPERATION_ID.test(entry[0]) && typeof entry[1] === "string" && OPERATION_ID.test(entry[1])));
+    } catch {
+      return {};
+    }
+  }
+
+  async #successorsOf(workspace: string, state: WorkspaceLogState): Promise<{ named: string[]; kept: string[] }> {
+    const kept: string[] = [];
+    for (const successor of state.successors) {
+      if ((await this.store.workspace(successor))?.predecessor?.log === workspace) kept.push(successor);
+    }
+    return { named: state.successors, kept };
+  }
+
+  async #fetchSuccessors(from?: readonly MeshAddress[]): Promise<void> {
+    if (!this.endpoint || this.#closed) return;
+    for (const log of await this.store.logs()) {
+      const state = log.kind === "workspace" ? await this.store.workspace(log.id) : undefined;
+      for (const successor of state?.successors ?? []) {
+        if (await this.store.kind(successor)) continue;
+        for (const address of from ?? shuffled(await this.peers([log.id])).slice(0, SYNC_PEERS)) {
+          await this.pull(address, [successor]).catch(() => 0);
+          const fetched = await this.store.workspace(successor).catch(() => undefined);
+          if (fetched && fetched.predecessor?.log !== log.id) await this.store.forget(successor);
+          if (fetched) break;
+        }
+      }
+    }
+  }
+
+  async workspaces(): Promise<KeptWorkspace[]> {
     const { person } = await this.me();
-    const found = [];
+    const chosen = await this.#chosen();
+    const found = new Map<string, KeptWorkspace>();
+    const followed = new Map<string, string>();
     for (const log of await this.store.logs()) {
       if (log.kind !== "workspace") continue;
       const state = await this.store.workspace(log.id);
-      if (state) found.push({ id: log.id, name: state.name, ...(state.roles[person] ? { role: state.roles[person] } : {}), members: Object.keys(state.roles).length, successors: state.successors });
+      if (!state) continue;
+      const item: KeptWorkspace = { id: log.id, name: state.name, ...(state.roles[person] ? { role: state.roles[person] } : {}), members: Object.keys(state.roles).length };
+      const { named, kept } = await this.#successorsOf(log.id, state);
+      const next = chosen[log.id] !== undefined && kept.includes(chosen[log.id]!) ? chosen[log.id] : named.length === 1 ? kept[0] : undefined;
+      if (next) followed.set(log.id, next); else if (named.length > 1) item.choose = named;
+      found.set(log.id, item);
     }
-    return found;
+    for (const [old, next] of followed) {
+      found.get(old)!.continued = next;
+      const successor = found.get(next);
+      if (successor) successor.continues = old;
+    }
+    return [...found.values()];
+  }
+
+  async current(workspace: string): Promise<string> {
+    const all = new Map((await this.workspaces()).map(item => [item.id, item]));
+    let at = workspace;
+    for (let steps = 0; steps < all.size && all.get(at)?.continued; steps++) at = all.get(at)!.continued!;
+    return at;
+  }
+
+  async handOver(workspace: string, member: string, former: MemberRole): Promise<Announced & { successor: string }> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    if (state.founder !== person) throw new MeshError(403, "Only a workspace's first owner hands it over");
+    if (state.successors.length) throw new MeshError(409, "This workspace was handed over already");
+    let founding;
+    try { founding = successorFounding(state, { founder: member, nonce: randomBytes(18).toString("base64url"), former }); }
+    catch (error) { throw new MeshError(400, error instanceof Error ? error.message : "That workspace can't be handed over"); }
+    const successor = await this.#signed(() => this.store.sign(this.signer, "workspace", { actor: person }, founding));
+    await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "succeed", successor: successor.id }));
+    return { successor: successor.id, ...await this.announce([workspace]) };
+  }
+
+  async follow(workspace: string, successor: string): Promise<void> {
+    const state = await this.#workspace(workspace);
+    if (!state.successors.includes(successor)) throw new MeshError(400, "That isn't one of the logs this workspace's first owner said it continues as");
+    if ((await this.store.workspace(successor))?.predecessor?.log !== workspace) throw new MeshError(404, "This host doesn't keep that successor: its hosts give it only to its members");
+    await writePrivate(await this.#path(FOLLOW_FILE), JSON.stringify({ version: 1, chosen: { ...await this.#chosen(), [workspace]: successor } }), "replace");
+  }
+
+  async importWorkspace(name: string, source: { server: string; workspace: string; exportedAt: string }): Promise<string> {
+    const { person } = await this.me();
+    if (!NAME.test(name) || !name.trim()) throw new MeshError(400, "A workspace's name is 1 to 100 characters");
+    const founding = await this.store.sign(this.signer, "workspace", { actor: person }, {
+      type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: randomBytes(18).toString("base64url"), name, founder: person,
+      settings: { "import.source": source },
+    });
+    return founding.id;
   }
 
   async foundWorkspace(name: string): Promise<string> {

@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { readFile, unlink } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { decodeMeshAddress, decodeMeshCode, encodeMeshAddress, type MeshAddress } from "../../../packages/shared/src/mesh.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
+import { parseWorkspaceExport, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
+import { writePrivate } from "./identity.js";
 import { processAlive } from "./lock-file.js";
 import { askHost, runMeshCommand, type MeshCommand } from "./mesh/control.js";
 import { deviceKey, savedDeviceKey, signingKey } from "./mesh/device-key.js";
@@ -56,6 +58,16 @@ Workspaces:
                           viewer; "none" removes them. Nobody changes an equal or a senior
   leave WORKSPACE         Leave it
   rename WORKSPACE NAME   Give it another name
+  hand-over WORKSPACE MEMBER
+                          As its first owner, hand it to MEMBER: the workspace continues
+                          as a new log that they found, in which you are --role (admin
+                          unless given; "none" leaves). Naming yourself starts it again
+                          as a shorter log
+  follow WORKSPACE SUCCESSOR
+                          Where a first owner named two logs a workspace continues as,
+                          say which one this host follows
+  import FILE             Found a workspace from the file a Pikibun server exported,
+                          with you as its first owner, and list whom to invite
 
 A workspace, member or device is named by its ID, the start of it, or its name.
 
@@ -63,7 +75,8 @@ Options:
   --state-dir PATH        The host's private state (default ~/.local/share/pikibun/connector)
   --relay URL             Relays to use where this command opens the endpoint itself
   --bind ADDRESS          The address and port it then listens on (default: any)
-  --role ROLE             With invite: admin, collaborator, member or viewer
+  --role ROLE             With invite: admin, collaborator, member or viewer. With
+                          hand-over: what you are in the workspace after
   --recovery-code CODE    With remove and recover: your recovery code
   --forget                With recovery: delete the saved copy
   --count N               With ping: how many times to ask, a second apart (default 4)
@@ -221,7 +234,8 @@ async function mine(context: Context): Promise<{ logs: MeshLogs; person: string 
 
 async function workspaceOf(context: Context, text: string): Promise<{ logs: MeshLogs; person: string; workspace: string }> {
   const found = await mine(context);
-  const workspace = match(await found.logs.workspaces(), text, item => [item.id, item.name], "workspace").id;
+  const all = await found.logs.workspaces();
+  const workspace = match(all.some(item => item.id === text) ? all : all.filter(item => !item.continued), text, item => [item.id, item.name], "workspace").id;
   return { ...found, workspace };
 }
 
@@ -324,8 +338,10 @@ export async function meshMain(args: string[], write: Write = text => { process.
     const found = await logs.workspaces();
     if (!found.length) write("This host keeps no workspace. \"pikibun mesh create NAME\" founds one; \"pikibun mesh join CODE\" joins one.\n");
     for (const item of found) {
+      if (item.continued) continue;
       write(`${item.name}: ${item.role ? `you are ${item.role === "owner" || item.role === "admin" ? "an" : "a"} ${item.role}` : "you are no longer a member"}, ${item.members} member${item.members === 1 ? "" : "s"}\n  ${item.id}\n`);
-      if (item.successors.length) write(`  It continues as ${item.successors.join(" and as ")}\n`);
+      if (item.continues) write(`  It continues ${item.continues}, which its first owner handed over\n`);
+      if (item.choose) write(`  Its first owner said it continues as ${item.choose.length} logs: ${item.choose.join(", ")}\n  "pikibun mesh follow" says which one this host follows\n`);
     }
     return;
   }
@@ -353,6 +369,38 @@ export async function meshMain(args: string[], write: Write = text => { process.
     const role = command === "leave" ? "none" : rest[2]!;
     const announced = await act<Announced>(context, { type: "role", workspace, member, role }, "dial");
     write(`${command === "leave" ? "You left the workspace" : role === "none" ? `Removed ${member}` : `${member} is now ${role}`}.\n${reached(announced)}\n`);
+    return;
+  }
+  if (command === "hand-over" && takes(2)) {
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    const member = match(await logs.members(workspace), rest[1]!, item => [item.person, item.name], "member").person;
+    const handed = await act<Announced & { successor: string }>(context, { type: "hand-over", workspace, member, former: values.role ?? "admin" }, "dial");
+    write(`The workspace continues as ${handed.successor}, whose first owner is ${member}.\n${reached(handed)}\n`);
+    return;
+  }
+  if (command === "follow" && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    await act(context, { type: "follow", workspace, successor: rest[1]! }, "none");
+    write(`This host follows ${rest[1]}.\n`);
+    return;
+  }
+  if (command === "import" && takes(1)) {
+    const path = resolve(rest[0]!);
+    const size = await stat(path).then(found => found.size, () => -1);
+    if (size < 0 || size > workspaceExportLimits.bytes) throw new ConnectorSetupError(size < 0 ? `${path} can't be read.` : "That file is too large to be a workspace's export.");
+    const text = await readFile(path, "utf8");
+    let exported;
+    try { exported = parseWorkspaceExport(JSON.parse(text)); }
+    catch { throw new ConnectorSetupError("That isn't a workspace a Pikibun server exported."); }
+    const made = await act<{ workspace: string }>(context, { type: "import", name: exported.workspace.name, source: { server: exported.server, workspace: exported.workspace.id, exportedAt: exported.exportedAt } }, "none");
+    const folder = join(meshDirectory(context.directory), "imports");
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    await writePrivate(join(folder, `${made.workspace}.json`), text, "replace");
+    write(`Founded workspace ${exported.workspace.name} from ${exported.server}, with you as its first owner.\n  ${made.workspace}\n`);
+    const others = exported.members.slice(1);
+    write(others.length ? `Its ${others.length} other member${others.length === 1 ? " joins" : "s join"} by a code each, with the role they had ("pikibun mesh invite ${made.workspace.slice(0, 8)} --role ROLE"):\n` : "It had no other member.\n");
+    for (const member of others) write(`  ${member.role.padEnd(12)} ${member.name}${member.login ? ` (${member.login})` : ""}\n`);
+    write("Its settings are kept beside this host's logs for the steps that will read them; none does yet.\n");
     return;
   }
   if (command === "rename" && takes(2)) {

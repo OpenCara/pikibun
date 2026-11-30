@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
-import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,6 +12,7 @@ import { normalRecoveryCode, recoverySigner } from "../apps/runner/src/mesh/logs
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { decodeMeshCode, encodeMeshCode, parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh.js";
 import { signOperation } from "../packages/shared/src/mesh-log.js";
+import { parseWorkspaceExport } from "../packages/shared/src/workspace-export.js";
 import { workspaceLog, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
@@ -128,6 +129,30 @@ test("a workspace is joined by a code, its log reaches every member's host, and 
   await assert.rejects(c.logs.rename(ws, "Mine"), refused(403));
 });
 
+test("a first owner hands a workspace over to a successor log, which its members' hosts follow", bounded, async t => {
+  const [a, c] = await Promise.all([host(t, "Fay"), host(t, "Cy")]);
+  const ws = await a.logs.foundWorkspace("Team");
+  const code = decodeMeshCode(await a.logs.inviteCode(ws, "member"));
+  assert.ok(code?.kind === "join");
+  await c.logs.join(code);
+  await assert.rejects(c.logs.handOver(ws, c.person, "admin"), refused(403), "only the first owner hands it over");
+  await assert.rejects(a.logs.handOver(ws, "A".repeat(43), "admin"), refused(400));
+
+  const handed = await a.logs.handOver(ws, c.person, "admin");
+  assert.deepEqual([handed.peers, handed.reached], [1, 1]);
+  const mine = await a.logs.workspaces();
+  assert.deepEqual(mine.map(item => [item.id, item.role, item.continued, item.continues]), [[ws, "owner", handed.successor, undefined], [handed.successor, "admin", undefined, ws]].sort((left, right) => (left[0]! < right[0]! ? -1 : 1)));
+  assert.equal(await a.logs.current(ws), handed.successor);
+  const theirs = await until(() => c.logs.workspaces(), found => found.some(item => item.id === handed.successor), "the successor reaching the new founder's host");
+  assert.equal(theirs.find(item => item.id === handed.successor)?.role, "owner");
+  assert.equal(await c.logs.current(ws), handed.successor);
+  await c.logs.setRole(handed.successor, a.person, "none");
+  await until(() => a.logs.workspaces(), found => found.find(item => item.id === handed.successor)?.role === undefined, "the former founder being removed like anyone");
+  await assert.rejects(a.logs.handOver(ws, a.person, "owner"), refused(409));
+  await assert.rejects(a.logs.follow(ws, ws), refused(400));
+  await a.logs.follow(ws, handed.successor);
+});
+
 test("a store keeps only operations that count, whichever process wrote them", bounded, async t => {
   const a = await host(t, "Fay");
   const ws = await a.logs.foundWorkspace("Team");
@@ -183,6 +208,22 @@ test("the command line reaches a running host, and answers for one that isn't ru
   await assert.rejects(run(a.directory, "role", "Team", them, "boss"), /A role is one of/);
   await assert.rejects(run(a.directory, "join", "mesh-join1.nothing"), /isn't a code/);
 
+  const exported = join(second, "export.json");
+  await writeFile(exported, JSON.stringify({
+    format: "pikibun-workspace-export-v1", exportedAt: "2026-11-30T00:00:00.000Z", server: "https://pikibun.example", workspace: { id: "ws_1", name: "Moved" },
+    members: [{ id: "u1", name: "Fay", login: "fay", role: "owner" }, { id: "u2", name: "Cy", role: "admin" }], settings: { presets: { preset: "balanced" } },
+  }));
+  const imported = await run(second, "import", exported);
+  assert.match(imported, /^Founded workspace Moved from https:\/\/pikibun\.example, with you as its first owner\.\n {2}[A-Za-z0-9_-]{43}\nIts 1 other member joins by a code[^]*\n {2}admin +Cy\n/);
+  assert.match(await run(second, "workspaces"), /Moved: you are an owner, 1 member/);
+  await writeFile(exported, JSON.stringify({ format: "other" }));
+  await assert.rejects(run(second, "import", exported), /isn't a workspace a Pikibun server exported/);
+  await assert.rejects(run(second, "import", join(second, "absent.json")), /can't be read/);
+  const self = /person ([A-Za-z0-9_-]{43})\n/.exec(await run(second, "status"))![1]!;
+  const handed = await run(second, "hand-over", "Moved", self, "--role", "owner");
+  assert.match(handed, /The workspace continues as [A-Za-z0-9_-]{43}, whose first owner is/);
+  assert.match(await run(second, "workspaces"), /Moved: you are an owner, 1 member\n {2}[A-Za-z0-9_-]{43}\n {2}It continues [A-Za-z0-9_-]{43}, which its first owner handed over\n/);
+
   const shown = Promise.withResolvers<string>();
   let output = "";
   const waiting = meshMain(["invite", "Solo", "--state-dir", second, "--relay", "none", "--bind", "127.0.0.1:0"], text => {
@@ -220,4 +261,15 @@ test("the requests and answers of the logs are parsed strictly", () => {
   for (const answer of [{ type: "logs", summaries: { [id]: { kind: "other", count: 1, digest: id } } }, { type: "log-ids", ids: [id, id], more: false }, { type: "log-ops", entries: [1] },
     { type: "joined", workspace: id, role: "owner" }, { type: "enrolled", person: "short" }]) assert.equal(parseMeshResponse(answer), null, JSON.stringify(answer));
   assert.equal(decodeMeshCode("mesh-enrol1.nothing"), null);
+
+  const exported = {
+    format: "pikibun-workspace-export-v1", exportedAt: "2026-11-30T00:00:00.000Z", server: "https://pikibun.example", workspace: { id: "ws_1", name: "Team" },
+    members: [{ id: "u1", name: "Fay", login: "fay", role: "owner" }, { id: "u2", name: "Cy", role: "viewer" }], settings: { presets: { preset: "balanced" } },
+  };
+  assert.deepEqual(parseWorkspaceExport(exported), exported);
+  for (const wrong of [{ ...exported, format: "v0" }, { ...exported, server: "pikibun.example" }, { ...exported, members: [] }, { ...exported, members: [exported.members[1]] },
+    { ...exported, members: [exported.members[0], exported.members[0]] }, { ...exported, members: [exported.members[0], { ...exported.members[1], role: "boss" }] },
+    { ...exported, settings: { "Bad Section": 1 } }, { ...exported, workspace: { id: "ws_1", name: " " } }, { ...exported, exportedAt: "today" }]) {
+    assert.throws(() => parseWorkspaceExport(wrong), /isn't a workspace a Pikibun server exported/, JSON.stringify(wrong).slice(0, 100));
+  }
 });

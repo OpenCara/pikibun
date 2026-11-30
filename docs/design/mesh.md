@@ -261,10 +261,12 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 - The last release of the Pikibun server, from `main`, gets an export command: one file for each workspace, with
   its members, their roles and its settings.
-- The mesh reads that file and nothing else of the server. A workspace's owner signs a founding operation that
-  carries the members and their roles ([a founding operation can](mesh-log.md#founding)), so the new log starts where
-  the server's rows ended.
-- How each credential reaches a host its owner trusts belongs to step 6 and isn't designed.
+- The mesh reads that file and nothing else of the server ([how](mesh-hosts.md#moving-a-workspace-from-a-pikibun-server)).
+  Whoever imports it founds the workspace and is its first owner. Its members join by a code each, with the role
+  they had: the file can't name them in the new log, since a member of the server has no identity in the mesh until
+  their own host makes one.
+- Each later step maps the settings it takes over. How each credential reaches a host its owner trusts belongs to
+  step 6 and isn't designed.
 
 ## What is built
 
@@ -274,8 +276,9 @@ Step 1, on hosts, is below. Steps 2 and 3 are on the cut-over's branch and have 
   workspace's log into its members, their roles, its owners' order, its name and its settings
   ([The logs and their rules](mesh-log.md)).
 - **Step 3**: a host makes or joins a person, keeps their log and its workspaces' logs, syncs them with its peers,
-  enrols a device and admits a member by a code, and is driven by `pikibun mesh`
-  ([How a host keeps and syncs the logs](mesh-hosts.md), which says what of step 3 is left).
+  enrols a device and admits a member by a code, follows a workspace that was handed over, founds one from a Pikibun
+  server's export, and is driven by `pikibun mesh` ([How a host keeps and syncs the logs](mesh-hosts.md)). What it
+  replaces on the server (sign-in, pairing codes, invitations) stays until step 5, since the apps use it.
 
 Nothing decides a session's request from a log yet, and the Pikibun server still does all it did.
 
@@ -330,7 +333,7 @@ measurements above are what is known about that.
 - **History while a host is offline.** A session's conversation stays on its host, as today. Whether a person's other
   trusted hosts keep a copy is undecided.
 - **How the logs stay small.** A founder hands the workspace to a successor log that starts from its members and
-  their roles ([Handing a workspace over](mesh-log.md#handing-a-workspace-over)). When hosts do that, and how they
-  follow it, isn't designed.
+  their roles, and hosts follow it ([Handing a workspace over](mesh-hosts.md#handing-a-workspace-over)). Nothing does
+  that by itself as a log nears its limit, and a person's log has no successor.
 - **What the branch merges without.** The services above have no answer yet, so each either gets one on the branch
   or is gone from Pikibun when the branch merges ([The cut-over](#the-cut-over)).
