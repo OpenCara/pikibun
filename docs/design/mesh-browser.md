@@ -277,11 +277,25 @@ asks. That a browser can be dialled was checked all the same, with the proof's d
 - **It can't read the key.** Chromium and Firefox refused to export it in every format (`pkcs8`, `jwk`, `raw`),
   before and after it was stored and read back.
 
-Two things follow. **What a browser's key may sign in a workspace's log is the larger exposure, and is open**: the
-rules let a person's browser do there whatever the person may, and
-[sessions limit it only in time](mesh-sessions.md#what-it-doesnt-protect-against). And **a key belongs to an
-origin**: the project's site and a page a team serves from its own host are two origins with a key each, and a
-person enrols each.
+**A key belongs to an origin**: the project's site and a page a team serves from its own host are two origins
+with a key each, and a person enrols each.
+
+### What else limits a browser's key (proposed)
+
+Decision 10 limits a browser's key in what it may do, and so far only its time does
+([what the owner confirmed](mesh-sessions.md#what-the-owner-confirmed), 6). What the page's script can sign says
+where the limits belong. Neither is built, and both are rules of the logs, which aren't this part's to change:
+
+- **In a workspace's log, a browser's signature counts for less than its person's role.** Today it counts for all
+  of it: a script in an owner's page could remove every admin, or hand the workspace over, in operations that
+  outlast the page. Proposed: from a device its person's log lists as a browser, nothing counts that appoints or
+  removes an owner or an admin, hands the workspace over, or sets a reserved key. That is the line a person's own
+  log already draws, where [a reserved key needs a full device](mesh-log.md#a-persons-log). What is left, a member
+  added or a setting changed, is what an admin or an owner undoes.
+- **A browser's time ends in the log too.** Its enrolment's time is acted on by hosts' clocks, for requests; the
+  rules read none, so an operation the key signs counts whenever it is signed. Proposed: when the time is up, the
+  device that enrolled it removes it, keeping what it had seen, as for any removed device
+  ([Devices in a workspace](mesh-log.md#devices-in-a-workspace)).
 
 ### The browser's half
 
