@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import {
-  IMPORT_SOURCE_SETTING, importedMember, meshLimits, parseImportSource,
+  importedMember, meshLimits,
   type ImportSource, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -20,6 +20,7 @@ import { isRevision } from "../../../../packages/shared/src/view-patch.js";
 import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../identity.js";
+import { importOrigin } from "../imported-members.js";
 import { RunnerError } from "../protocol.js";
 import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
 import { shapedAnswer } from "./answers.js";
@@ -65,6 +66,7 @@ export interface AdoptedSession {
 export interface Adoption {
   workspace: string;
   name: string;
+  importer: { person: string; name?: string };
   source: ImportSource;
   given: boolean;
   sessions: AdoptedSession[];
@@ -315,7 +317,7 @@ export class MeshSessions {
     const imported = new Map<string, { id: string; name: string }[]>();
     for (const kept of await this.logs.workspaces()) {
       if (kept.continued) continue;
-      const source = parseImportSource((await this.logs.store.workspace(kept.id).catch(() => undefined))?.settings[IMPORT_SOURCE_SETTING]);
+      const source = (await importOrigin(this.logs, kept.id))?.source;
       if (source && counts.has(source.workspace)) imported.set(source.workspace, [...imported.get(source.workspace) ?? [], { id: kept.id, name: kept.name }]);
     }
     return {
@@ -334,8 +336,9 @@ export class MeshSessions {
     const followed = await this.#workspace(named);
     const host = (await this.logs.me()).person;
     if (!followed?.state.roles[host]) throw new MeshError(404, "This host keeps no such workspace, or you have no role in it");
-    const source = parseImportSource(followed.state.settings[IMPORT_SOURCE_SETTING]);
-    if (!source) throw new MeshError(409, "That workspace wasn't imported from a Pikibun server, so no session a Pikibun server made is its");
+    const origin = await importOrigin(this.logs, followed.id);
+    if (!origin) throw new MeshError(409, "That workspace wasn't imported from a Pikibun server, so no session a Pikibun server made is its");
+    const { source } = origin;
     if (give && !this.#runtime?.adopt) throw new MeshError(409, "This host gives sessions while it runs (\"pikibun connect\", or the app's host)");
     const models = await this.#runtime?.models();
     const sessions: AdoptedSession[] = [];
@@ -346,7 +349,8 @@ export class MeshSessions {
       if (item.outcome === "given") given++;
       sessions.push(item);
     }
-    return { workspace: followed.id, name: followed.state.name, source, given: give, sessions };
+    const importer = plain((await this.logs.store.user(origin.importer))?.settings.name, 100, "");
+    return { workspace: followed.id, name: followed.state.name, importer: { person: origin.importer, ...(importer ? { name: importer } : {}) }, source, given: give, sessions };
   }
 
   async #adopted(made: ServerMade, workspace: Followed, host: string, models: readonly { provider: string; modelId: string }[] | undefined, give: boolean): Promise<AdoptedSession> {

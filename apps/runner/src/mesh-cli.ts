@@ -313,7 +313,8 @@ const counted = (count: number, what: string): string => `${count} ${what}${coun
 
 export function adoptionText(adoption: Adoption): string {
   const { sessions } = adoption;
-  const lines = [`${adoption.name} (${adoption.workspace}) was imported from ${adoption.source.server}, where it was workspace ${adoption.source.workspace}.`,
+  const lines = [`${adoption.name} (${adoption.workspace}) was imported from ${adoption.source.server}, where it was workspace ${adoption.source.workspace},`,
+    `by ${adoption.importer.name ? `${adoption.importer.name}, ` : ""}person ${adoption.importer.person}. Its owners say who became whom.`,
     `This host keeps ${counted(sessions.length, "session")} that Pikibun server made for it${sessions.length ? ":" : "."}`];
   for (const item of sessions) {
     const who = `${item.name ? `${item.name}, ` : ""}person ${item.person}`;
@@ -501,6 +502,7 @@ export async function meshMain(given: string[], write: Write = text => { process
         write(`  ${item.sessions} of that server's workspace ${item.workspace}\n`);
         if (!item.imported.length) write("    which no workspace this host keeps was imported from: nobody reaches them over Pikibun's network, and they stay as they are\n");
         for (const kept of item.imported) write(`    imported here as ${kept.name}: "pikibun mesh adopt ${kept.id.slice(0, 8)}" lists them\n`);
+        if (item.imported.length > 1) write("    More than one workspace here says it was imported from that one: a session is given to one of them, and then it is that one's\n");
       }
       return;
     }

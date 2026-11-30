@@ -75,6 +75,7 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, wha
 }
 
 const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const texts = (view: SessionView): string => view.entries.map(entry => entry.text).join("\n");
 
 async function run(directory: string, ...args: string[]): Promise<string> {
@@ -286,7 +287,7 @@ test("a host gives the sessions a Pikibun server made to the people their owners
   const serverSession = (id: string) => join(a.directory, "runner", "sessions", id, "binding.json");
   const meshSession = (id: string) => join(a.directory, "mesh", "runner", "sessions", id, "binding.json");
 
-  assert.match(await run(a.directory, "adopt"), new RegExp(`^This host keeps 6 sessions that a Pikibun server made, in ${a.directory}/runner:\\n {2}5 of that server's workspace ${TEAM}\\n {4}which no workspace this host keeps was imported from[^\\n]*\\n {2}1 of that server's workspace ${OTHER}\\n`));
+  assert.match(await run(a.directory, "adopt"), new RegExp(`^This host keeps 6 sessions that a Pikibun server made, in ${literal(join(a.directory, "runner"))}:\\n {2}5 of that server's workspace ${TEAM}\\n {4}which no workspace this host keeps was imported from[^\\n]*\\n {2}1 of that server's workspace ${OTHER}\\n`));
   const imported = await run(a.directory, "import", await exported(a.directory, team));
   const ws = workspaceId(imported);
   assert.match(imported, /Its 3 other members join by a code each, which says who they were there[^]*\n {2}collaborator Bo \(bo\)\n {15}github:2\n[^]*\nYou are recorded as who Fay \(fay\) was there/);
@@ -294,7 +295,7 @@ test("a host gives the sessions a Pikibun server made to the people their owners
   assert.match(await run(a.directory, "adopt"), new RegExp(`5 of that server's workspace ${TEAM}\\n {4}imported here as Team: "pikibun mesh adopt ${ws.slice(0, 8)}" lists them\\n`));
 
   const plan = await run(a.directory, "adopt", "Team");
-  assert.match(plan, new RegExp(`^Team \\(${ws}\\) was imported from https://pikibun\\.example, where it was workspace ${TEAM}\\.\\nThis host keeps 5 sessions that Pikibun server made for it:\\n`));
+  assert.match(plan, new RegExp(`^Team \\(${ws}\\) was imported from https://pikibun\\.example, where it was workspace ${TEAM},\\nby person ${a.person}\\. Its owners say who became whom\\.\\nThis host keeps 5 sessions that Pikibun server made for it:\\n`));
   assert.ok(plan.includes(`  Fay's notes\n    ${ids.fay}, started 2026-10-01T09:00:00.000Z, owned there by github:1\n    would be given to person ${a.person}\n`), plan);
   assert.ok(plan.includes(`  Bo's parser\n    ${ids.bo}, started 2026-10-01T09:00:00.000Z, owned there by github:2\n    stays: nobody is recorded as who its owner there became\n`), plan);
   assert.match(plan, /\n2 would be given and 3 stay as they are\.\n"pikibun mesh adopt [A-Za-z0-9_-]{8} --give" gives them, while the host runs\.[^]*\n"pikibun mesh imported [A-Za-z0-9_-]{8}" lists who became whom\.\n$/);
@@ -315,6 +316,10 @@ test("a host gives the sessions a Pikibun server made to the people their owners
   await assert.rejects(run(d.directory, "invite", "Team", "--member", "password:cy", "--role", "member"), /Only an owner of the workspace/);
   await assert.rejects(d.logs.setWorkspace(ws, await importedMemberKey(cy.id), { member: cy.id, person: d.person }), refused(403), "the log refuses an admin's record, whatever their host is made to sign");
   await assert.rejects(new ImportedMembers(a.logs).set(ws, cy.id, c.person), refused(404, /no role in the workspace/), "nor is someone outside the workspace recorded");
+  await d.logs.setWorkspace(ws, "import.source", { server: SERVER, workspace: OTHER, exportedAt: "2026-11-30T00:00:00.000Z" });
+  await until(async () => (await a.logs.store.workspace(ws))?.settings["import.source"], value => (value as { workspace?: string } | undefined)?.workspace === OTHER, "the admin's setting reaching the host");
+  assert.match(await run(a.directory, "adopt", "Team"), new RegExp(`where it was workspace ${TEAM},\\n[^]*\\nThis host keeps 5 sessions that Pikibun server made for it:\\n`),
+    "where a workspace was imported from is what its founding says: nothing set later moves another workspace's sessions into it");
 
   const listed = await run(a.directory, "imported", "Team");
   assert.ok(listed.includes(`owner        Fay (fay)\n             github:1\n             is person ${a.person}, an owner here\n`), listed);
@@ -369,6 +374,14 @@ test("a host gives the sessions a Pikibun server made to the people their owners
   assert.match(await run(a.directory, "adopt"), new RegExp(`^This host keeps 2 sessions that a Pikibun server made[^]*1 of that server's workspace ${TEAM}\\n[^]*1 of that server's workspace ${OTHER}\\n {4}which no workspace this host keeps was imported from`));
   assert.equal((await serverMadeSessions(join(a.directory, "runner"), join(a.directory, "mesh", "runner"))).length, 2);
   assert.deepEqual(await a.sessions.allowed(), []);
+
+  const successor = /continues as ([A-Za-z0-9_-]{43}),/.exec(await run(a.directory, "hand-over", "Team", a.person, "--role", "owner"))![1]!;
+  assert.deepEqual((await a.sessions.hosted(successor)).map(session => session.id).sort(), [ids.bo, ids.busy, ids.cy, ids.fay].sort(), "the sessions go with their workspace to the log it continues as");
+  await a.logs.setRole(successor, d.person, "member");
+  const handed = await run(a.directory, "adopt", "Team", "--give");
+  assert.match(handed, new RegExp(`^Team \\(${successor}\\) was imported from https://pikibun\\.example, where it was workspace ${TEAM},\\nby person ${a.person}\\.`), "which still says where the first log was imported from");
+  assert.ok(handed.includes(`  Di's review\n    ${ids.di}, started 2026-10-01T09:00:00.000Z, owned there by github:4\n    given to person ${d.person}\n`), handed);
+  assert.equal((JSON.parse(await readFile(meshSession(ids.di), "utf8")) as RunnerBinding).session.workspaceId, successor);
 });
 
 test("a host that isn't running lists what it would give and gives nothing, and a workspace that wasn't imported has no session of a Pikibun server", sessions, async t => {
@@ -487,24 +500,33 @@ test("the Pikibun server's runner lets go of a session that is being given, and 
   assert.notEqual(await service.get(left.ids.di), running);
 });
 
-test("a session in the sandbox is given with its files, a packed one still packed, and both are read in the mesh", sandboxed, async t => {
+test("a session in the sandbox is given with its files, a packed one still packed, and one that runs on the host itself only to the host's own person", sandboxed, async t => {
   const directory = await temporary(t);
-  const ids = { open: randomUUID(), packed: randomUUID() };
+  const chosen = await temporary(t);
+  const ids = { open: randomUUID(), packed: randomUUID(), onHost: randomUUID(), theirs: randomUUID() };
   const service = serverRunner(directory, { unsandboxed: false });
   await service.initialize();
   await serverMakes(service, serverBinding(ids.open, TEAM, fay, "In the sandbox"), "TEST_WRITE kept.txt\nwritten in the sandbox");
   const packed = serverBinding(ids.packed, TEAM, fay, "Archived");
   await serverMakes(service, packed, "TEST_WRITE packed.txt\nwritten before it was packed");
   assert.equal((await service.pack(ids.packed, await ticket(packed, "pack"))).packed, true);
+  await serverMakes(service, serverBinding(ids.onHost, TEAM, fay, "On the host", { hostEnvironment: true, hostDirectory: chosen }), "TEST_WRITE there.txt\nwritten in a folder its owner chose");
+  await serverMakes(service, serverBinding(ids.theirs, TEAM, bo, "A member's, on the host", { hostEnvironment: true }));
   await service.close();
   const a = await host(t, "Fay's host", { directory, serves: true, sandboxed: true });
   const ws = workspaceId(await run(directory, "import", await exported(directory, team)));
-  assert.match(await run(directory, "adopt", ws, "--give"), /\nGave 2 sessions to the people their owners became\. None is left\.\n/);
+  assert.match(await run(directory, "adopt", ws, "--give"), /\nGave 3 sessions to the people their owners became\. 1 stays as that Pikibun server left it, to give once that changes\.\n/);
   const folder = join(directory, "mesh", "runner", "sessions");
   assert.equal((await stat(join(folder, ids.packed, "sandbox.pack"))).isFile(), true, "a packed session is still packed");
   await assert.rejects(stat(join(folder, ids.packed, "sandbox")), /ENOENT/);
   const peer = await host(t, "Peer");
   await joins(peer, await run(directory, "invite", ws, "--role", "admin"));
+  await run(directory, "imported", ws, "bo", peer.person);
+  assert.match(await run(directory, "adopt", ws, "--give"), /\n {4}stays: it runs directly on this computer, which only its host's own person's sessions do\nGave 0 sessions/);
+  assert.equal((await a.sessions.actAt(peer.address(), ids.onHost, "view", {}).catch(error => (error as MeshError).status)), 404);
+  assert.equal((await peer.sessions.actAt(a.address(), ids.onHost, "submit", { content: "TEST_READ there.txt", requestId: "on-the-host" })).status, 200);
+  await until(async () => ((await peer.sessions.actAt(a.address(), ids.onHost, "view", {})).body as { view: SessionView }).view,
+    view => !view.busy && /Deterministic test provider result:\s+written in a folder its owner chose/.test(texts(view)), "the host's own person's session working on, in the folder it had");
   const to = a.address();
   assert.match(texts(((await peer.sessions.actAt(to, ids.packed, "view", {})).body as { view: SessionView }).view), /TEST_WRITE packed\.txt/);
   assert.deepEqual(await peer.sessions.actAt(to, ids.packed, "files", { path: "packed.txt" }), { status: 409, body: { error: "This session's files are packed. Unarchive it to use them" } });

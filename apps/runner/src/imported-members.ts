@@ -8,7 +8,7 @@ import {
 } from "../../../packages/shared/src/mesh.js";
 import { MeshError } from "../../../packages/shared/src/mesh-endpoint.js";
 import { sha256 } from "../../../packages/shared/src/mesh-keys.js";
-import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
+import type { Announced, MeshLogs } from "../../../packages/shared/src/mesh-logs.js";
 import type { WorkspaceRole } from "../../../packages/shared/src/types.js";
 import { parseWorkspaceExport, type WorkspaceExport } from "../../../packages/shared/src/workspace-export.js";
 import type { WorkspaceLogState } from "../../../packages/shared/src/workspace-log.js";
@@ -61,27 +61,38 @@ async function memberKey(member: string): Promise<string> {
   catch { throw new MeshError(400, "A member of a Pikibun server is named by their ID there, of at most 128 characters"); }
 }
 
-export async function importedFrom(logs: HostLogs, workspace: string): Promise<{ state: WorkspaceLogState; source: ImportSource }> {
-  const state = await logs.store.workspace(workspace).catch(() => undefined);
-  if (!state) throw new MeshError(404, "This host doesn't keep that workspace");
-  const source = parseImportSource(state.settings[IMPORT_SOURCE_SETTING]);
-  if (!source) throw new MeshError(409, NOT_IMPORTED);
-  return { state, source };
+async function continued(logs: MeshLogs, workspace: string): Promise<string[]> {
+  const kept = new Map((await logs.workspaces()).map(item => [item.id, item]));
+  const chain = [workspace];
+  for (let at = kept.get(workspace)?.continues; at !== undefined && !chain.includes(at) && chain.length < PREDECESSORS; at = kept.get(at)?.continues) chain.push(at);
+  return chain;
 }
 
-export async function importFile(logs: HostLogs, workspace: string, source: ImportSource): Promise<WorkspaceExport | undefined> {
-  let at: string | undefined = workspace;
-  for (let steps = 0; at !== undefined && steps < PREDECESSORS; steps++) {
-    const text = await logs.keep.read(`${IMPORTS}/${at}.json`);
-    if (text !== undefined) {
-      try {
-        const file = parseWorkspaceExport(JSON.parse(text));
-        return file.server === source.server && file.workspace.id === source.workspace ? file : undefined;
-      } catch {
-        return undefined;
-      }
+export async function importOrigin(logs: MeshLogs, workspace: string): Promise<{ source: ImportSource; importer: string } | undefined> {
+  const first = (await continued(logs, workspace)).at(-1)!;
+  const founding = (await logs.store.entries(first, [first]))[0]?.operation.action as { type?: unknown; founder?: unknown; settings?: Record<string, unknown> } | undefined;
+  const source = founding?.type === "found" ? parseImportSource(founding.settings?.[IMPORT_SOURCE_SETTING]) : undefined;
+  return source && typeof founding?.founder === "string" ? { source, importer: founding.founder } : undefined;
+}
+
+export async function importedFrom(logs: MeshLogs, workspace: string): Promise<{ state: WorkspaceLogState; source: ImportSource }> {
+  const state = await logs.store.workspace(workspace).catch(() => undefined);
+  if (!state) throw new MeshError(404, "This host doesn't keep that workspace");
+  const origin = await importOrigin(logs, workspace);
+  if (!origin) throw new MeshError(409, NOT_IMPORTED);
+  return { state, source: origin.source };
+}
+
+export async function importFile(logs: MeshLogs, workspace: string, source: ImportSource): Promise<WorkspaceExport | undefined> {
+  for (const log of await continued(logs, workspace)) {
+    const text = await logs.keep.read(`${IMPORTS}/${log}.json`);
+    if (text === undefined) continue;
+    try {
+      const file = parseWorkspaceExport(JSON.parse(text));
+      return file.server === source.server && file.workspace.id === source.workspace ? file : undefined;
+    } catch {
+      return undefined;
     }
-    at = (await logs.store.workspace(at).catch(() => undefined))?.predecessor?.log;
   }
   return undefined;
 }
