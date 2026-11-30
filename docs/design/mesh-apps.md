@@ -61,6 +61,7 @@ A backing is checked by opening the shared endpoint over it and asking a host th
 | `alpn` | The one protocol the endpoint accepts and dials |
 | `relays` | `"default"` for iroh's public relays, `"none"` for no relay, or the relays' addresses (`https://`, or `http://` for one without a certificate), which the endpoint above has checked. Never an empty list: the endpoint above says `"none"` |
 | `bind` | Where it listens, as `address:port`, when given. A backing that can't choose (a browser) rejects it, as it rejects `"none"` for relays |
+| `streams` | The most two-way streams a peer may have open towards this endpoint at once, with no one-way stream at all. For a backing that can say so before a connection's handshake, which is the only time iroh takes it in full ([below](#how-many-streams-a-peer-holds)). One that can't ignores it |
 
 An endpoint never uses iroh's lookup service, in either direction: it doesn't publish itself, and a peer is dialled
 only by an address that carries its key with its relay or its own addresses
@@ -84,12 +85,27 @@ A dial with another protocol also arrives as one, and its `accept()` rejects.
 | Member | Contract |
 |---|---|
 | `peer` | The other side's public key, 32 bytes, as iroh proved it. Everything a host decides starts from it |
-| `limitStreams(most)` | From now on the peer may have at most `most` two-way streams open towards this side at once, and no one-way stream. Called once, in the turn a connection was accepted, before its first stream is taken |
+| `limitStreams(most)` | Asks that the peer have at most `most` two-way streams open towards this side at once, and no one-way stream. Called once, in the turn a connection was accepted, before its first stream is taken. iroh applies it only once the peer has used what the handshake allowed, so the endpoint doesn't rely on it ([below](#how-many-streams-a-peer-holds)) |
 | `open()` | Opens a two-way stream |
 | `accept()` | The next two-way stream the peer opened, which iroh shows only once the peer has written to it. Rejects once the connection is closed |
 | `path()` | The path in use: `direct`, `relay` or `unknown`, with its round trip in milliseconds where known. A browser's is always `relay`. The endpoint waits two seconds for it and then says `unknown` |
 | `closed()` | Settles when the connection is closed, by either side and for whatever reason. Resolving and rejecting mean the same. The endpoint stops using a connection once it has |
 | `close()` | Closes it now, with code 0 and no reason |
+
+### How many streams a peer holds
+
+A host answers 16 of a connection's streams at a time ([why it is bounded](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
+Step 1 asked iroh for that, on each connection as it was accepted, which is the only place iroh's Node.js binding
+takes it. It doesn't hold there: iroh's handshake has by then allowed the peer a hundred streams, and a limit set
+afterwards isn't taken back from them. Measured with the binding: against a limit of 2, and of 16, a peer opened a
+hundred streams at once and all arrived. Part 5c found the reason in iroh's source, and that the same hundred holds
+for one-way streams, which wasn't measured here.
+
+So the endpoint counts for itself, on every backing: it takes a connection's next stream only while it is answering
+fewer than 16 of them. The rest wait, unread and unanswered, in what iroh's flow control lets a peer send before
+anyone reads, and are answered in their turn: a peer that asks for more at once than a host answers at once waits,
+and isn't refused. The endpoint still asks iroh both ways, `streams` when an endpoint is made and `limitStreams`
+when a connection is accepted, so that a backing which can keep a peer from opening a seventeenth does.
 
 ### A stream
 
@@ -133,7 +149,9 @@ something else would be caught, and a signature was checked when the operation a
 stores share one storage without a lock, as a host and a `pikibun mesh` command share a directory, and as two tabs
 of a browser will share a database. A host's is one file an operation, as before
 ([where the logs are](mesh-hosts.md#where-the-logs-are)), and its stamp is its directory's identity and modification
-time.
+time. For two seconds after a change the stamp also counts the directory's operations: a file system's clock ticks
+more slowly than two writes follow each other, so the time alone gave one stamp to a log before and after a write.
+A test that has two stores write and read in turns failed for it one run in a few, and doesn't since.
 
 **`MeshKeep`** holds a device's own few things, each a text under a name: a name is letters, digits, dots, dashes
 and underscores, with at most one `/`.
@@ -162,19 +180,32 @@ On a host these are the files they were, in `mesh` in its state directory. Both 
 ## The device key's signing
 
 A device signs operations with its key, and the same key is the secret its endpoint is opened with. The shared code
-takes them apart:
+takes them apart, and asks a platform for one thing more:
 
 - **`DeviceSigner`**: the device's public key, and `sign(message)`, which gives an Ed25519 signature of exactly
   those bytes. An operation is signed through it (`signOperation` takes such a function, or a WebCrypto key as
   before), and checked against the key the operation names before it is kept, so a signer that signs with another
   key signs nothing.
 - **The endpoint's secret**: 32 bytes, given to the transport.
+- **`MeshKeys`**: `publicKey(secret)`, the public key of a 32-byte secret. WebCrypto's, unless the platform supplies
+  another.
 
-For a host and an app they are one key, and `secretSigner(secret)` makes the signer from it with WebCrypto. They are
-separate so that a key which can't be read out can still sign: a key a Rust module keeps, or a browser's key that
-can't be exported, which signs the key a page connects with
-([decision 10](mesh.md#decisions)). How a host then learns that such a connection is the browser's is part 5b's;
-nothing here decides it.
+For a host and an app the signer's key and the endpoint's secret are one key. They are separate so that a key which
+can't be read out can still sign: a key a Rust module keeps, or a browser's key that can't be exported, which signs
+the key a page connects with ([decision 10](mesh.md#decisions)). How a host then learns that such a connection is
+the browser's is part 5b's; nothing here decides it.
+
+`MeshKeys` is there because WebCrypto can't be counted on to work a public key out. Part 5c measured Native Shell's
+engine: a private key imported from its 32 bytes signs there, but can't be exported, which is how a public key is
+read from one. So the shared code asks for a public key only where nothing else knows it:
+
+- **An app's own key is never worked out.** It is made by WebCrypto as a pair, whose two halves are kept together,
+  and when it is read again its public half is checked against the key iroh says the endpoint has: iroh works that
+  out on every platform. A signer is also tried once before it is used, by checking its signature of random bytes
+  against the key it names.
+- **A recovery key is.** Its secret comes from the recovery code and nothing else holds its public half before a
+  person is founded with it. Founding a person, and signing with a recovery code, ask `MeshKeys`; on Native Shell
+  the app is to pass its Rust module's.
 
 The recovery code is the same on every platform: 32 letters and digits whose SHA-256, after a version line, is the
 seed of the recovery key ([whose device a host is](mesh-hosts.md#whose-device-a-host-is)).
@@ -271,6 +302,10 @@ iroh's public relays are named by region.
   often than a host.
 - **An app that was removed keeps the logs it had.** It is given nothing signed after, as a removed host isn't
   ([who is given a log](mesh-hosts.md#who-is-given-a-log)).
+- **A peer may open streams that nobody reads**, up to what iroh's handshake allows: the two-way ones beyond the
+  16 being answered, and one-way ones, which the endpoint never takes. What they hold is what iroh's flow control
+  lets a peer send unread, which wasn't measured. Only a backing that sets `streams` before the handshake keeps a
+  peer from opening them, and iroh's Node.js binding has no way to.
 
 ## What is built
 
@@ -289,8 +324,12 @@ host's person by a code it answers itself, changes their role and a setting, and
 members' devices only; a second app comes back by the recovery code; a browser's key is enrolled for seven days and
 enrols nothing; an app joins a workspace by a host's code and leaves it; it lists a workspace's hosts, tells one
 that isn't there from one that serves no sessions, starts a session, sends it messages, follows its view by what
-changed, and is cut off when its person is removed. The storage's two forms behave alike, and two stores over one
-storage see each other's operations. Each of thirteen checks was removed in turn to see a test fail for it.
+changed, and is cut off when its person is removed. An app whose platform works out no public key is enrolled and
+signs, and is asked for one only to found a person or to sign with a recovery code. The storage's two forms behave
+alike, and two stores over one storage see each other's operations, however soon one writes after the other. A host
+asked 40 things at once on one connection answers 16 at a time, and all of them. Each of seventeen checks was
+removed in turn to see a test fail for it; so was the count in a host's stamp, for which the test fails one run in
+a few.
 
 Not checked: a browser, Native Shell's engine, two computers, a relay. The measurements in
 [the mesh](mesh.md#what-was-measured) are what is known about the network.
