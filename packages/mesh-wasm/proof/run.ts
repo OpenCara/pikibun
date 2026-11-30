@@ -289,12 +289,17 @@ async function main(): Promise<number> {
   const hosted = await host.sessions.hosted(workspace);
   if (!peer.sessions.created || hosted.length !== 1 || hosted[0]!.id !== peer.sessions.created.id || peer.sessions.after.length !== 1) throw new Error("The session the page started isn't the one the host keeps");
   console.log(`✓ it judged the workspace's log (${found.name}, as ${found.role}), listed its sessions (${peer.sessions.before}), started one and listed it (${peer.sessions.after[0].title})`);
-  if (peer.view?.status !== 200 || !peer.watched?.frames.includes("view")) throw new Error("The page didn't read or watch the session it started");
-  console.log(`✓ it read the session's view and watched it; stopping the watch while a read waited took ${peer.watched.stoppedInMs} ms`);
-  const contract = peer.contract as { stopped: { settledInMs: number; writeAfter: string }; resetWhileWriting: { acceptedBytes: number; write: string; settledInMs: number }; peerReset: { read: string }; refusals: Record<string, string> };
-  if (!contract.stopped.writeAfter.startsWith("rejected") || !contract.resetWhileWriting.write.startsWith("rejected") || contract.resetWhileWriting.settledInMs > 1000 || !contract.peerReset.read.startsWith("rejected")
+  if (peer.view?.status !== 200 || !peer.watched?.frames.includes("view") || !peer.contract) throw new Error("The page didn't read or watch the session it started");
+  console.log("✓ it read the session's view and watched it");
+  const contract = peer.contract as {
+    stopped: { settledInMs: number; writeAfter: string }; stopWhileReading: { read: string; settledInMs: number };
+    resetWhileWriting: { acceptedBytes: number; write: string; settledInMs: number }; peerReset: { read: string }; refusals: Record<string, string>;
+  };
+  if (!contract.stopped.writeAfter.startsWith("rejected") || !contract.stopWhileReading.read.startsWith("rejected") || contract.stopWhileReading.settledInMs > 1000
+    || !contract.resetWhileWriting.write.startsWith("rejected") || contract.resetWhileWriting.settledInMs > 1000 || !contract.peerReset.read.startsWith("rejected")
     || Object.values(contract.refusals).some(result => !result.startsWith("rejected"))) throw new Error(`The transport doesn't keep its contract against iroh's Node.js binding: ${JSON.stringify(contract)}`);
-  console.log(`✓ against iroh's Node.js binding, a stream learns in ${contract.stopped.settledInMs} ms that its peer stopped reading, a write that waits (after ${Math.round(contract.resetWhileWriting.acceptedBytes / 1024)} KiB nobody read) is given up in ${contract.resetWhileWriting.settledInMs} ms by a reset, and a read fails when the peer resets`);
+  console.log(`✓ against iroh's Node.js binding, a stream learns in ${contract.stopped.settledInMs} ms that its peer stopped reading, a read that waits is given up in ${contract.stopWhileReading.settledInMs} ms by a stop, `
+    + `a write that waits (after ${Math.round(contract.resetWhileWriting.acceptedBytes / 1024)} KiB nobody read) in ${contract.resetWhileWriting.settledInMs} ms by a reset, and a read fails when the peer resets`);
 
   const pageAddress = peer.address as MeshAddress;
   const pings: number[] = [];
@@ -333,7 +338,13 @@ async function main(): Promise<number> {
   if (await verifyConnectionProof(proof, challenge) !== second.device.publicKey || altered.some(taken => taken !== undefined) || first.proof.again !== "error" || second.proof.again !== "error" || standIn.refused.length !== 2) {
     throw new Error("A proof was taken for another connection, host, nonce or device than it was signed for, or taken twice");
   }
-  console.log(`✓ a key the page can't export (pkcs8, jwk and raw are refused: ${String(second.device.exports.pkcs8).replace(/^refused, /, "")}) outlived the page in IndexedDB and signed an operation Node.js verified (${second.signMs} ms a signature)`);
+  for (const keys of [first, second]) {
+    const stored = keys.storage as { openedTogether: { keys: number; made: number }; exportable: string; mismatched: string };
+    if (stored.openedTogether.keys !== 1 || stored.openedTogether.made !== 1 || stored.exportable !== "replaced" || stored.mismatched !== "replaced") {
+      throw new Error(`The browser's storage was trusted with more than a key that can't be exported and matches its record: ${JSON.stringify(stored)}`);
+    }
+  }
+  console.log(`✓ a key the page can't export (pkcs8, jwk and raw are refused: ${String(second.device.exports.pkcs8).replace(/^refused, /, "")}) outlived the page in IndexedDB and signed an operation Node.js verified (${second.signMs} ms a signature); six openings at once made one key, and a stored key that could be exported, or wasn't its record's, was replaced`);
   console.log(`✓ each page load connected with a key of its own, and that key was taken for the device's on a nonce the other side chose (${second.proof.roundTripsMs} ms for both requests), once, and for no other connection, host or nonce`);
   const without = second.withoutEd25519 as { supported: boolean; opening: string; verifying: string };
   if (without.supported || !/Ed25519/.test(without.opening) || !/Invalid signature/.test(without.verifying)) throw new Error("A browser without Ed25519 wasn't told so");

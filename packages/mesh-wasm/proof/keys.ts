@@ -13,6 +13,7 @@ interface Report {
   operation?: LogEntry<UserAction>;
   signMs?: number;
   proof?: { challenge: ConnectionChallenge; proof: ConnectionProof; verifiedHere: boolean; hostTook?: string; roundTripsMs: number; again: string };
+  storage?: { openedTogether: { keys: number; made: number }; exportable: string; mismatched: string };
   withoutEd25519?: { supported: boolean; opening: string; verifying: string };
   done: boolean;
   error?: string;
@@ -36,6 +37,42 @@ async function withoutEd25519<T>(work: () => Promise<T>): Promise<T> {
   Object.assign(subtle, { generateKey: refusing(saved.generateKey, 0), importKey: refusing(saved.importKey, 2), sign: refusing(saved.sign, 0), verify: refusing(saved.verify, 0) });
   try { return await work(); }
   finally { Object.assign(subtle, saved); }
+}
+
+function settled<T>(request: IDBRequest<T> | IDBOpenDBRequest): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result as T);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function planted(name: string, record: unknown): Promise<string> {
+  await settled(indexedDB.deleteDatabase(name));
+  const opening = indexedDB.open(name, 1);
+  opening.onupgradeneeded = () => { opening.result.createObjectStore("keys"); };
+  const db = await settled<IDBDatabase>(opening);
+  await settled(db.transaction("keys", "readwrite").objectStore("keys").put(record, "device"));
+  db.close();
+  const device = await BrowserDevice.open({ database: name });
+  const result = device.created && device.publicKey !== (record as { publicKey: string }).publicKey && !device.signingKey.extractable ? "replaced" : "kept";
+  await device.forget();
+  return result;
+}
+
+async function storage(): Promise<NonNullable<Report["storage"]>> {
+  const raw = async (key: CryptoKey) => base64url(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
+  const together = "pikibun-mesh-proof-together";
+  await settled(indexedDB.deleteDatabase(together));
+  const opened = await Promise.all(Array.from({ length: 6 }, () => BrowserDevice.open({ database: together })));
+  await opened[0]!.forget();
+  const exportable = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
+  const [kept, other] = await Promise.all([0, 1].map(() => crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]) as Promise<CryptoKeyPair>));
+  const createdAt = new Date().toISOString();
+  return {
+    openedTogether: { keys: new Set(opened.map(device => device.publicKey)).size, made: opened.filter(device => device.created).length },
+    exportable: await planted("pikibun-mesh-proof-exportable", { version: 1, publicKey: await raw(exportable.publicKey), privateKey: exportable.privateKey, createdAt }),
+    mismatched: await planted("pikibun-mesh-proof-mismatched", { version: 1, publicKey: await raw(other!.publicKey), privateKey: kept!.privateKey, createdAt }),
+  };
 }
 
 async function run(): Promise<void> {
@@ -78,6 +115,9 @@ async function run(): Promise<void> {
       await endpoint.close();
     }
   }
+
+  state.textContent = "What the browser's storage is trusted with";
+  report.storage = await storage();
 
   state.textContent = "As a browser with no Ed25519 in WebCrypto";
   const good = JSON.parse(JSON.stringify(report.operation)) as unknown;

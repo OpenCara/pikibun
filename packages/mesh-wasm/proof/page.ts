@@ -27,9 +27,10 @@ interface Report {
   workspaces?: { id: string; name: string; role?: string; operations: number }[];
   sessions?: { before: number; creates: boolean; models: MeshModel[]; created?: MeshSessionSummary; after: MeshSessionSummary[] };
   view?: { status: number; title?: string; entries?: number };
-  watched?: { frames: string[]; stoppedInMs: number };
+  watched?: { frames: string[] };
   contract?: {
     stopped: { settledInMs: number; writeAfter: string };
+    stopWhileReading: { read: string; settledInMs: number };
     resetWhileWriting: { acceptedBytes: number; write: string; settledInMs: number };
     peerReset: { read: string };
     refusals: Record<string, string>;
@@ -136,6 +137,15 @@ async function contract(endpoint: MeshTransportEndpoint, standIn: MeshAddress, s
     resetWhileWriting = { acceptedBytes, write, settledInMs: Math.round(performance.now() - began) };
   }
 
+  const quiet = await other.open();
+  await writeAll(quiet, head("sink"));
+  const reading = outcome(quiet.recv.read(64 * 1024));
+  if (await Promise.race([reading, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 500))]) !== undefined) throw new Error("A read settled on a stream nobody wrote to");
+  began = performance.now();
+  void quiet.recv.stop(1);
+  const stopWhileReading = { read: await within(reading, 5_000, "A waiting read that was stopped"), settledInMs: Math.round(performance.now() - began) };
+  void quiet.send.reset(1);
+
   const resetting = await other.open();
   await writeAll(resetting, head("resetter"));
   await resetting.send.finish();
@@ -150,7 +160,7 @@ async function contract(endpoint: MeshTransportEndpoint, standIn: MeshAddress, s
   const transport = browserTransport(loadMeshWasm({ module: new URL("./pkg/mesh_wasm.js", location.href) }));
   const options = { secret, alpn: MESH_ALPN };
   return {
-    stopped: { settledInMs, writeAfter }, resetWhileWriting, peerReset: { read },
+    stopped: { settledInMs, writeAfter }, stopWhileReading, resetWhileWriting, peerReset: { read },
     refusals: {
       noRelay: await outcome(transport.open({ ...options, relays: "none" })),
       bind: await outcome(transport.open({ ...options, relays: "default", bind: "127.0.0.1:0" })),
@@ -258,10 +268,10 @@ async function run(): Promise<void> {
       const view = (answer.body as { view?: { title?: string; entries?: unknown[] } } | null)?.view;
       report.view = { status: answer.status, ...(view?.title === undefined ? {} : { title: view.title }), ...(view?.entries ? { entries: view.entries.length } : {}) };
     });
-    await step("Watching the session, then stopping while a read waits", async () => {
+    await step("Watching the session", async () => {
       const frames: string[] = [];
-      const { stoppedInMs } = await watch(connection, { type: "session-watch", person, session: session.id }, frame => { frames.push(frame.type); return frame.type === "view"; });
-      report.watched = { frames, stoppedInMs };
+      await watch(connection, { type: "session-watch", person, session: session.id }, frame => { frames.push(frame.type); return frame.type === "view"; });
+      report.watched = { frames };
     });
   }
 

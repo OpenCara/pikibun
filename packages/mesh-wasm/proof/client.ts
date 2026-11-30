@@ -136,7 +136,7 @@ export async function ask<K extends MeshResponse["type"]>(connection: MeshConnec
   return response as Extract<MeshResponse, { type: K }>;
 }
 
-export async function watch(connection: MeshConnection, asked: Extract<MeshRequest, { type: "session-watch" }>, frame: (frame: MeshFrame) => boolean, timeoutMs = 20_000): Promise<{ stoppedInMs: number }> {
+export async function watch(connection: MeshConnection, asked: Extract<MeshRequest, { type: "session-watch" }>, frame: (frame: MeshFrame) => boolean, timeoutMs = 20_000): Promise<void> {
   const stream = await within(connection.open(), timeoutMs, "Opening a stream");
   await writeAll(stream, payload(asked, undefined));
   await stream.send.finish();
@@ -150,11 +150,7 @@ export async function watch(connection: MeshConnection, asked: Extract<MeshReque
     if (parsed.type === "end") throw new Refused(parsed.status, parsed.reason);
     if (frame(parsed)) break;
   }
-  const reading = stream.recv.read(PIECE).then(() => "read", () => "rejected");
-  const started = performance.now();
   await stream.recv.stop(0);
-  await within(reading, 5_000, "Stopping a watch whose read is in flight");
-  return { stoppedInMs: Math.round(performance.now() - started) };
 }
 
 export async function bench(connection: MeshConnection, bytes: number): Promise<{ bytes: number; thereMiBs: number; backMiBs: number }> {

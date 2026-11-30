@@ -102,6 +102,11 @@ function database(name: string): Promise<IDBDatabase> {
   });
 }
 
+function sameRecord(left: unknown, right: unknown): boolean {
+  const [one, other] = [left as Partial<Kept> | undefined, right as Partial<Kept> | undefined];
+  return typeof one?.publicKey === "string" && one.publicKey === other?.publicKey && one.createdAt === other.createdAt;
+}
+
 async function usable(value: unknown): Promise<Kept | undefined> {
   const kept = value as Partial<Kept> | undefined;
   const key = kept?.privateKey;
@@ -124,7 +129,8 @@ export class BrowserDevice {
     const name = options.database ?? DATABASE;
     const db = await database(name);
     try {
-      const found = await usable(await settled(db.transaction(STORE, "readonly").objectStore(STORE).get(RECORD)));
+      const before = await settled(db.transaction(STORE, "readonly").objectStore(STORE).get(RECORD)) as unknown;
+      const found = await usable(before);
       if (found) return new BrowserDevice(found.publicKey, found.privateKey, found.createdAt, false, name);
       let pair: CryptoKeyPair;
       try { pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]) as CryptoKeyPair; }
@@ -134,12 +140,12 @@ export class BrowserDevice {
       const store = transaction.objectStore(STORE);
       const done = finished(transaction);
       const raced = await settled(store.get(RECORD)) as unknown;
-      const theirs = (raced as Partial<Kept> | undefined)?.version === 1 && (raced as Kept).privateKey instanceof CryptoKey && !(raced as Kept).privateKey.extractable ? raced as Kept : undefined;
-      if (!theirs) store.put(made, RECORD);
+      const ours = raced === undefined || sameRecord(raced, before) || (raced as Partial<Kept>).version !== 1;
+      if (ours) store.put(made, RECORD);
       await done;
-      const kept = theirs ? await usable(theirs) : made;
-      if (!kept) throw new Error("The key this browser keeps can't be used: forget it and enrol this browser again");
-      return new BrowserDevice(kept.publicKey, kept.privateKey, kept.createdAt, kept === made, name);
+      const kept = ours ? made : await usable(raced);
+      if (!kept) throw new Error("Another page of this site stored a key that can't be used: forget it and enrol this browser again");
+      return new BrowserDevice(kept.publicKey, kept.privateKey, kept.createdAt, ours, name);
     } finally {
       db.close();
     }
