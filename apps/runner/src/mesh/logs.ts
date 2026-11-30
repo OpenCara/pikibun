@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import {
-  encodeMeshCode, invitedRoles, meshLimits,
+  encodeMeshCode, invitedRoles, logDigest, meshLimits,
   type LogSummary, type MeshAddress, type MeshCode, type MeshRequest, type MeshResponse,
 } from "../../../../packages/shared/src/mesh.js";
 import { logLimits, OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
@@ -57,6 +57,15 @@ export interface KeptWorkspace {
   choose?: string[];
 }
 
+export async function recoverySaved(directory: string): Promise<boolean> {
+  try {
+    const value = JSON.parse(await readFile(join(directory, PERSON_FILE), "utf8")) as { log?: unknown };
+    return typeof value?.log === "string" && OPERATION_ID.test(value.log) && (await lstat(join(directory, `recovery-${value.log}.txt`))).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function newRecoveryCode(): string {
   const bytes = randomBytes(RECOVERY_CHARACTERS);
   const characters = Array.from(bytes, byte => CROCKFORD[byte & 31]!);
@@ -85,7 +94,11 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
 
 export class MeshLogs {
   readonly #failures: FailureLog;
-  readonly #members = new Map<string, { version: number; devices: Set<string> }>();
+  readonly #readers = new Map<string, {
+    version: number;
+    devices: Map<string, { full: boolean; until: string[] }>;
+    views: Map<string, { summary: LogSummary; ids: string[]; only: Set<string> }>;
+  }>();
   #person?: string;
   #pulling: Promise<unknown> = Promise.resolve();
   #closed = false;
@@ -169,45 +182,65 @@ export class MeshLogs {
     return [...new Set([...Object.keys(current.roles), ...Object.keys(current.grants), ...await this.store.actors(log)])].sort();
   }
 
-  async #memberDevices(log: string): Promise<Set<string>> {
-    const cached = this.#members.get(log);
-    if (cached?.version === this.store.version) return cached.devices;
-    const devices = new Set<string>();
-    const state = await this.store.workspace(log);
-    for (const person of state ? new Set([...Object.keys(state.roles), ...Object.keys(state.grants)]) : []) {
-      for (const device of (await this.store.user(person))?.devices ?? []) devices.add(device.key);
+  async #reader(log: string, peer: string): Promise<{ full: boolean; until: string[] } | undefined> {
+    let cached = this.#readers.get(log);
+    if (cached?.version !== this.store.version) {
+      const devices = new Map<string, { full: boolean; until: string[] }>();
+      const state = await this.store.workspace(log);
+      for (const person of state ? new Set([...Object.keys(state.roles), ...Object.keys(state.grants)]) : []) {
+        for (const device of (await this.store.user(person))?.devices ?? []) {
+          const reader = devices.get(device.key) ?? { full: false, until: [] };
+          if (state!.roles[person]) reader.full = true; else if (state!.grants[person]) reader.until.push(state!.grants[person]!);
+          devices.set(device.key, reader);
+        }
+      }
+      cached = { version: this.store.version, devices, views: new Map() };
+      this.#readers.set(log, cached);
     }
-    this.#members.set(log, { version: this.store.version, devices });
-    return devices;
+    return cached.devices.get(peer);
   }
 
-  async #serves(log: string, peer: string): Promise<LogSummary | undefined> {
+  async #view(log: string, peer: string): Promise<{ summary: LogSummary; ids: string[]; only?: Set<string> } | undefined> {
     const summary = await this.store.summary(log);
     if (!summary) return undefined;
-    return summary.kind === "user" || (await this.#memberDevices(log)).has(peer) ? summary : undefined;
+    if (summary.kind === "user") return { summary, ids: await this.store.ids(log) };
+    const reader = await this.#reader(log, peer);
+    if (!reader) return undefined;
+    if (reader.full) return { summary, ids: await this.store.ids(log) };
+    const views = this.#readers.get(log)!.views;
+    const key = [...reader.until].sort().join(",");
+    let view = views.get(key);
+    if (!view) {
+      const only = await this.store.ancestry(log, reader.until);
+      const ids = [...only].sort();
+      view = { summary: { kind: summary.kind, count: Math.max(1, ids.length), digest: await logDigest(ids) }, ids, only };
+      views.set(key, view);
+    }
+    return view;
   }
 
   async answer(request: Exclude<MeshRequest, { type: "ping" }>, peer: string): Promise<MeshResponse> {
     if (request.type === "logs") {
       const summaries: Record<string, LogSummary> = {};
       for (const log of request.logs) {
-        const summary = await this.#serves(log, peer);
-        if (summary) summaries[log] = summary;
+        const view = await this.#view(log, peer);
+        if (view?.ids.length) summaries[log] = view.summary;
       }
       return { type: "logs", summaries };
     }
     if (request.type === "log-ids") {
-      if (!await this.#serves(request.log, peer)) throw new MeshError(404, "This host doesn't keep that log for you");
-      const ids = await this.store.ids(request.log);
-      const from = request.after === undefined ? 0 : ids.findIndex(id => id > request.after!);
-      const page = from < 0 ? [] : ids.slice(from, from + meshLimits.logIds);
-      return { type: "log-ids", ids: page, more: from >= 0 && from + page.length < ids.length };
+      const view = await this.#view(request.log, peer);
+      if (!view) throw new MeshError(404, "This host doesn't keep that log for you");
+      const from = request.after === undefined ? 0 : view.ids.findIndex(id => id > request.after!);
+      const page = from < 0 ? [] : view.ids.slice(from, from + meshLimits.logIds);
+      return { type: "log-ids", ids: page, more: from >= 0 && from + page.length < view.ids.length };
     }
     if (request.type === "log-ops") {
-      if (!await this.#serves(request.log, peer)) throw new MeshError(404, "This host doesn't keep that log for you");
+      const view = await this.#view(request.log, peer);
+      if (!view) throw new MeshError(404, "This host doesn't keep that log for you");
       const entries: unknown[] = [];
       let size = 0;
-      for (const entry of await this.store.entries(request.log, request.ids)) {
+      for (const entry of await this.store.entries(request.log, request.ids.filter(id => !view.only || view.only.has(id)))) {
         size += JSON.stringify(entry).length * 2;
         if (entries.length && size > ANSWER_BUDGET) break;
         entries.push(entry);

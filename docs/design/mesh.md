@@ -39,14 +39,18 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 
 ## Decisions
 
-The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline, and then 3, the hand-over of ownership in 2 and the relays
-of 9 as they are written here. The details of the rest, and 6, 11 and 12, are proposed here and still to be
-confirmed. So is what building 5 settled, which is marked there.
+The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline, and then, as they are written here: 3, the hand-over of
+ownership in 2, the relays of 9, and what building 1, 4 and 5 settled (where offers go, what a removed member's
+hosts are given, and how devices and the recovery code rank). The details of the rest, and 6, 11 and 12, are proposed
+here and still to be confirmed.
 
 1. **No authority: a signed log on every host.** A change is an operation, signed by its author's key, that names the
    operations its author had already seen. A host keeps every operation and computes the state with one function,
    whatever order they arrived in, so hosts that hold the same operations agree. There is a log per user (their
-   devices, profile and offers) and a log per workspace (members, roles, acceptances, settings). The statements of
+   devices, where each is reached, and their name) and a log per workspace (members, roles, settings, and what
+   members offer to it with whether it was accepted). A person's log is read by everyone they share a workspace
+   with, so it holds only what those people need: an offer to one workspace goes in that workspace's log, where the
+   others don't see it, and a person's private preferences go between their own devices and into no log. The statements of
    `packages/shared/src/identity.ts` are the model: canonical JSON after a version line, Ed25519 through WebCrypto,
    strict parsing before any signature is checked.
 
@@ -80,19 +84,21 @@ confirmed. So is what building 5 settled, which is marked there.
    that host offers: its sessions, its models and any credential lent through it. This can't be prevented, so it is
    made visible. A removal is pushed to every reachable peer at once and its author sees how many hosts it reached;
    after syncing, a host lists what it allowed that the merged log would have refused. No freshness rule stops work.
+   A removed member's hosts are given the workspace's log up to their removal and nothing signed after it: enough to
+   learn that they were removed.
 
 5. **A person is their devices.** Each host and device has a key, and any of them can enrol another. An older device
    outranks a newer one in a conflict, so a stolen new phone can't evict a host. An optional recovery phrase outranks
    them all. With every device and the phrase lost, the identity is gone and the person is invited again as a new
-   one. A GitHub login is a claim attached to an identity, not the identity. As built, and to confirm
+   one. A GitHub login is a claim attached to an identity, not the identity. As the owner then confirmed
    ([A person's log](mesh-log.md#a-persons-log)): a person's identity is their log, with no key of its own; a device
    removes only the ones enrolled after it, which is what "outranks in a conflict" comes to; the recovery phrase is
-   chosen when the identity is made and can't be added or changed after; and without one, nobody removes the oldest
-   device.
+   a code made with the identity, which can't be added or changed after, so every host makes one and reminds its
+   owner to write it down; and without one, nobody removes the oldest device.
 
 6. **Secrets never enter a log.** A user's credentials live on the hosts that user trusts and are synced among those
-   hosts only. Lending one to a workspace is an operation ("this credential serves this workspace") that an owner or
-   admin accepts; the secret stays on the lender's hosts, and a call that uses it goes through one of them. It works
+   hosts only. Lending one to a workspace is an operation in that workspace's log ("this credential serves this
+   workspace") that an owner or admin accepts; the secret stays on the lender's hosts, and a call that uses it goes through one of them. It works
    while one of them is online and stops when the lender withdraws it, since a copy handed out could never be
    recalled. A workspace owns no secret: an action uses the acting member's own credential, or one lent to the
    workspace. Where a sign-in's refresh token rotates, exactly one of its owner's hosts refreshes it.

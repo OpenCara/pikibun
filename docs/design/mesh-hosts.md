@@ -13,8 +13,10 @@ The logs themselves, and the rules, are in [The logs and their rules](mesh-log.m
 - **It makes a recovery code with it**, since [one can't be added later](mesh-log.md#a-persons-log): 32 letters and
   digits, whose hash is the seed of the recovery key the founding operation names. The code is saved beside the
   device key (`mesh/recovery-<person>.txt`, `0600`). `pikibun mesh recovery` shows it and `--forget` deletes it.
-  Until its owner has done both, it protects nothing the device key doesn't: whoever reads the disk has both. That
-  default is proposed here, not the owner's decision.
+  Until its owner has done both, it protects nothing the device key doesn't: whoever reads the disk has both. So a
+  host says that it still keeps the code each time it starts (never the code), until its owner forgot it there. The
+  owner chose this over making no code unless asked, which would leave an identity made by a plain first start with
+  no recovery, ever.
 - **A host joins a person it didn't make by a code** ([Codes](#codes)), and then drops the one it made.
 - **The identity key of [portable sessions](portable-sessions.md#the-identity) signs nothing here.** Step 1's `device`
   statement is gone: a device is a person's because their log says so. The identity key still marks portable
@@ -80,8 +82,11 @@ iroh proves which device key is asking. A host gives:
   have, and an inviter needs it before the person is a member of anything. It holds device keys and names, relay
   addresses and settings: so a person's settings are read by everyone they share a workspace with, and nothing
   private goes in them.
-- **A workspace's log to the devices of people it gave a role**, those it later removed included, so that a removed
-  member's hosts learn of it. The cost: a removed member can keep reading who is in the workspace.
+- **A workspace's log to its members' devices**, and to the devices of someone it removed, **up to their removal**:
+  the operation that decides they are out and everything that one had seen, with nothing signed after. So a removed
+  member's hosts learn of it, which is what decision 4 needs, and read nothing of the workspace from then on. Someone
+  added again is given all of it. Giving a person's log to fewer people was considered and gains nothing: a removed
+  member's host needs the remover's log to check the removal.
 - **The list of workspaces it keeps** to its own person's devices only.
 
 ## Codes
@@ -157,6 +162,7 @@ host that was stopped doesn't act on what was asked before.
 
 ## Not built
 
+- **A person's private preferences**, which go between their own devices and into no log.
 - **Apps and browsers** as devices (step 5): a browser's enrolment gets seven days, and nothing removes it then.
 - **Listing what a host allowed that the merged log would have refused** (decision 4): it comes with step 4, when
   hosts allow anything.

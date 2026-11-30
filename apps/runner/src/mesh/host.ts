@@ -9,7 +9,7 @@ import { deviceKey, signingKey } from "./device-key.js";
 import { MeshEndpoint, MeshError, type MeshRelays } from "./endpoint.js";
 import { loadIroh, type Iroh } from "./iroh.js";
 import { LogStore } from "./log-store.js";
-import { MeshLogs } from "./logs.js";
+import { MeshLogs, recoverySaved } from "./logs.js";
 
 const STATUS_FILE = "mesh.json";
 const STATUS_LIMIT = 8192;
@@ -51,9 +51,16 @@ export function meshRelays(given?: readonly string[], env: string | undefined = 
   return values;
 }
 
-export function meshAnnouncer(write: (line: string) => void, relays: MeshRelays = "default"): (address: MeshAddress) => void {
+export const RECOVERY_REMINDER = "This computer still keeps your identity's recovery code. Write it down (\"pikibun mesh recovery\"), then delete it here (\"pikibun mesh recovery --forget\").";
+
+export function meshAnnouncer(write: (line: string) => void, relays: MeshRelays = "default", directory?: string): (address: MeshAddress) => void {
   let announced: string | undefined;
+  let reminded = false;
   return address => {
+    if (directory && !reminded) {
+      reminded = true;
+      void recoverySaved(meshDirectory(directory)).then(saved => { if (saved) write(RECOVERY_REMINDER); });
+    }
     if (!address.relay && relays !== "none" && announced === undefined) return;
     const line = `Mesh endpoint: device ${address.device}, ${address.relay ? `through the relay ${address.relay}` : "with no relay"}. "pikibun mesh status" shows its address.`;
     if (line === announced) return;

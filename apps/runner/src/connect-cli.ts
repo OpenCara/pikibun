@@ -304,7 +304,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     allowFaux: values["allow-faux"], allowTestShell: values["allow-test-shell"], capabilities: hostCapabilities });
   const connector = createConnector({
     dataDir, identityDir, ...(privateHome ? { privateHome } : {}),
-    mesh: { relays }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }, relays),
+    mesh: { relays }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }, relays, dataDir),
     server: values.server, pairing, replacePairing: values.force, localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}),
     ...(values["build-caches"] ? { buildCacheRoot: resolve(values["build-caches"]) } : {}),
     remoteExtensionInstalls: values["no-remote-installs"] !== true,
