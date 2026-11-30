@@ -3,7 +3,7 @@ import {
   meshLimits, parseMeshAddress, parseMeshFrame, parseMeshRequest, parseMeshResponse, validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshFrame, type MeshRequest, type MeshResponse,
 } from "../../../packages/shared/src/mesh";
-import type { MeshConnection, MeshPath, MeshRecvStream, MeshSendStream, MeshStream, MeshTransportEndpoint } from "./mesh-transport";
+import type { MeshConnection, MeshPath, MeshRecvStream, MeshSendStream, MeshStream, MeshTransportEndpoint } from "../../../packages/shared/src/mesh-transport";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });

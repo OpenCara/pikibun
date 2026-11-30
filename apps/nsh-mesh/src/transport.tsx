@@ -1,5 +1,5 @@
 import { Mesh, type MeshConnection as NativeConnection, type MeshEndpoint as NativeEndpoint, type MeshStream as NativeStream } from "pikibun-mesh";
-import type { MeshConnection, MeshPath, MeshStream, MeshTransport, MeshTransportEndpoint } from "./mesh-transport";
+import type { MeshConnection, MeshPath, MeshStream, MeshTransport, MeshTransportEndpoint } from "../../../packages/shared/src/mesh-transport";
 
 const settled = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, () => undefined);
 

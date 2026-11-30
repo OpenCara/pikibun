@@ -3,13 +3,17 @@ import { mount, signal, Storage, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { conformance } from "./src/conformance";
 import { checkCrypto } from "./src/crypto-check";
-import type { MeshRelays } from "./src/mesh-transport";
+import { base64url } from "../../packages/shared/src/identity";
+import { keySigner, newDeviceKey, signingKey, signsAsItsDevice } from "../../packages/shared/src/mesh-keys";
+import type { MeshRelays } from "../../packages/shared/src/mesh-transport";
 import { meshProof } from "./src/proof";
 import { randomPeople, randomWorkspaces, type RulesRun } from "./src/random-logs";
+import { sharedProof } from "./src/shared-proof";
 import { irohVersion, nativeTransport, publicKeyOf } from "./src/transport";
 
 interface Given {
   code?: string;
+  shared?: string;
   relays?: MeshRelays;
   bind?: string;
   session?: string;
@@ -52,6 +56,10 @@ async function engine(asked: Given): Promise<void> {
   say("crypto", `Ed25519 and SHA-256 in WebCrypto, ${crypto.signaturesPerSecond} signatures and ${crypto.verificationsPerSecond} verifications a second; a bare seed as PKCS#8 ${crypto.bareSeed}, a private key without its public key ${crypto.privateKeyWithoutPublic ? "imports" : "doesn't import"}, and a refusal is ${crypto.errorName === "Error" ? "a plain Error" : `a ${crypto.errorName}`}`);
   const node = asked.expected?.edges;
   say("edges", `twelve signatures that implementations of Ed25519 disagree on verify here as ${crypto.edges}${node === undefined ? "" : node === crypto.edges ? ", as in Node.js" : `, and in Node.js as ${node}`}`);
+  const made = await newDeviceKey();
+  if (!await signsAsItsDevice(keySigner(made.publicKey, await signingKey(made.secret)))) throw new Error("A device key the shared code made doesn't sign as its device here");
+  if (base64url(publicKeyOf(made.secret)) !== made.publicKey) throw new Error("The module derives another public key than the engine made");
+  say("keys", "the mesh's shared code makes a device key here and signs with it as that device, and the module derives the same public key from its secret");
   const seeds = asked.seeds ?? 0;
   if (seeds < 1) return;
   rules("people", await randomPeople(seeds, 60, frame), asked.expected?.people);
@@ -66,6 +74,11 @@ async function transport(): Promise<void> {
 async function mesh(asked: Given, code: string): Promise<void> {
   await meshProof({ code, ...(asked.relays === undefined ? {} : { relays: asked.relays }), ...(asked.bind ? { bind: asked.bind } : {}), ...(asked.session ? { session: asked.session } : {}) },
     { transport: nativeTransport(), publicKeyOf }, say);
+}
+
+async function shared(asked: Given, code: string): Promise<void> {
+  await sharedProof({ code, ...(asked.relays === undefined ? {} : { relays: asked.relays }), ...(asked.bind ? { bind: asked.bind } : {}), ...(asked.session ? { session: `${asked.session}, by the shared client` } : {}) },
+    { transport: nativeTransport(), keys: { publicKey: secret => Promise.resolve(base64url(publicKeyOf(secret))) } }, say);
 }
 
 async function run(work: () => Promise<void>): Promise<void> {
@@ -87,8 +100,16 @@ void run(async () => {
   asked = await given();
   await engine(asked);
   if (asked.transport) await transport();
+  let failed: unknown;
+  if (asked.shared) {
+    await shared(asked, asked.shared).catch((error: unknown) => {
+      failed = error;
+      say("shared", `failed: ${reason(error)}`);
+    });
+  }
   if (asked.code) await mesh(asked, asked.code);
   else say("mesh", "no enrolment code given: paste one from \"pikibun mesh enrol\"");
+  if (failed !== undefined) throw failed;
 });
 
 function App() {

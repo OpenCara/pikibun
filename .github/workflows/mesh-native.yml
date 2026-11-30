@@ -9,6 +9,7 @@ on:
       - apps/nsh/ext/**
       - apps/nsh-mesh/**
       - apps/runner/src/mesh/**
+      - packages/client/src/mesh*.ts
       - packages/shared/src/identity.ts
       - packages/shared/src/log-rules.ts
       - packages/shared/src/mesh*.ts

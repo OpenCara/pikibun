@@ -151,22 +151,28 @@ try {
       if (waited >= 30_000) throw new Error("The host reached no relay in 30 seconds");
       await new Promise(resolve => { setTimeout(resolve, 250); });
     }
-    let code = await host.logs.enrolCode();
-    const decoded = decodeMeshCode(code);
-    if (decoded?.kind !== "enrol") throw new Error("The host made no enrolment code");
-    const port = decoded.address.direct?.[0]?.split(":").at(-1);
-    if (decoded.address.relay) code = encodeMeshCode({ ...decoded, address: { device: decoded.address.device, relay: decoded.address.relay } });
-    else if (reach) code = encodeMeshCode({ ...decoded, address: { device: decoded.address.device, direct: [`${reach}:${port}`] } });
+    const running = host;
+    const offered = async () => {
+      const code = await running.logs.enrolCode();
+      const decoded = decodeMeshCode(code);
+      if (decoded?.kind !== "enrol") throw new Error("The host made no enrolment code");
+      const port = decoded.address.direct?.[0]?.split(":").at(-1);
+      if (decoded.address.relay) return encodeMeshCode({ ...decoded, address: { device: decoded.address.device, relay: decoded.address.relay } });
+      return reach ? encodeMeshCode({ ...decoded, address: { device: decoded.address.device, direct: [`${reach}:${port}`] } }) : code;
+    };
+    const [code, shared] = [await offered(), await offered()];
     console.log(`A Pikibun host with iroh's Node.js binding listens at ${JSON.stringify(host.address())}, as person ${host.person}, with the workspace ${workspace}.`);
-    status = await test(["tests/proof.test.tsx", "--filter", "reaches a Pikibun host"], { ...proof, code, relays: relayed, ...(reach || relays !== "none" ? {} : { bind: "127.0.0.1:0" }), ...(starts ? { session: SESSION } : {}) });
+    status = await test(["tests/proof.test.tsx", "--filter", "reaches a Pikibun host"], { ...proof, code, shared, relays: relayed, ...(reach || relays !== "none" ? {} : { bind: "127.0.0.1:0" }), ...(starts ? { session: SESSION } : {}) });
     if (status !== 0) throw new Error("The app's proof against the host failed");
     const { state } = await host.logs.me();
-    const device = state.devices.find(item => item.kind === "app");
-    if (!device) throw new Error("The host's own log lists no app device after the proof");
-    if (!device.address) throw new Error("The host's log doesn't say where the app is reached: it never took the operation the app signed");
+    const devices = state.devices.filter(item => item.kind === "app");
+    if (devices.length !== 2) throw new Error(`The host's own log lists ${devices.length} app devices after the proof, where the app enrolled two`);
+    if (devices.some(device => !device.address)) throw new Error("The host's log doesn't say where an app is reached: it never took the operation the app signed");
     const hosted = await host.sessions.hosted(workspace);
-    if (starts && !hosted.some(session => session.title === SESSION)) throw new Error("The host keeps no session the app started");
-    console.log(`The host's log lists the app ${device.key} ("${device.name}"), reached at ${JSON.stringify(device.address)}, and the host keeps ${hosted.length} session of that workspace.`);
+    for (const title of starts ? [SESSION, `${SESSION}, by the shared client`] : []) {
+      if (!hosted.some(session => session.title === title)) throw new Error(`The host keeps no session "${title}", which the app started`);
+    }
+    console.log(`The host's log lists the app's two devices, ${devices.map(device => `${device.key} ("${device.name}") reached at ${JSON.stringify(device.address)}`).join(" and ")}, and the host keeps ${hosted.length} sessions of that workspace.`);
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

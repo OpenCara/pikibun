@@ -1,6 +1,6 @@
 import { base64url } from "../../../packages/shared/src/identity";
 import { within } from "./client";
-import type { MeshConnection, MeshRecvStream, MeshStream, MeshTransport, MeshTransportEndpoint } from "./mesh-transport";
+import type { MeshConnection, MeshRecvStream, MeshStream, MeshTransport, MeshTransportEndpoint } from "../../../packages/shared/src/mesh-transport";
 
 const ALPN = "pikibun/mesh-conformance/1";
 const PIECE = 64 * 1024;

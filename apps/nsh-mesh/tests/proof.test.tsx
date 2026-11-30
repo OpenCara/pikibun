@@ -1,7 +1,7 @@
 import nshProcess from "process";
 import { expect, open, test } from "nsh/test";
 
-interface Asked { code?: string; session?: string; seeds?: number; sockets?: boolean; expected?: { people?: string; workspaces?: string; edges?: string } }
+interface Asked { code?: string; shared?: string; session?: string; seeds?: number; sockets?: boolean; expected?: { people?: string; workspaces?: string; edges?: string } }
 
 const asked = JSON.parse(nshProcess.env.PIKIBUN_MESH_PROOF || "{}") as Asked;
 const seeds = asked.seeds ?? 300;
@@ -20,6 +20,7 @@ test("the engine signs, verifies and hashes as the logs' rules need, and settles
   expect(line(texts, "engine")).toContain("iroh 1.5.0");
   expect(line(texts, "crypto")).toContain("Ed25519 and SHA-256 in WebCrypto");
   expect(line(texts, "edges")).toMatch(/verify here as [01x]{12}/);
+  expect(line(texts, "keys")).toContain("signs with it as that device");
   expect(line(texts, "people")).toContain(`people: ${seeds} random logs`);
   expect(line(texts, "workspaces")).toContain(`workspaces: ${seeds} random logs`);
   if (asked.expected) {
@@ -41,7 +42,7 @@ withSockets("two endpoints in the app keep the contract the mesh's endpoint is w
 
 withHost("the app reaches a Pikibun host, is enrolled by its code, reads its person's log and a workspace's sessions, and is asked in turn", async () => {
   const app = await open("../App.tsx", { network: "live", storage: { proof: JSON.stringify({ ...asked, seeds: 0 }) } });
-  await app.waitUntil(() => shown(app).some(text => text.startsWith("proof: ")), { timeout: 150_000 });
+  await app.waitUntil(() => shown(app).some(text => text.startsWith("proof: ")), { timeout: 240_000 });
   const texts = shown(app);
   console.log(steps(texts));
   expect(line(texts, "proof")).toBe("proof: done");
@@ -55,4 +56,9 @@ withHost("the app reaches a Pikibun host, is enrolled by its code, reads its per
     expect(line(texts, "started")).toContain(`"${asked.session}" on the host`);
     expect(line(texts, "watched")).toContain("frames of its view");
   }
-}, 180_000);
+  if (asked.shared) {
+    expect(line(texts, "shared")).toContain("is an app of person");
+    expect(line(texts, "kept")).toContain("1 workspace, \"Proof team\", as its owner");
+    if (asked.session) expect(line(texts, "followed")).toContain(`"${asked.session}, by the shared client" started on the host`);
+  }
+}, 300_000);

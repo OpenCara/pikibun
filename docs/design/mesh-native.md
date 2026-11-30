@@ -18,8 +18,10 @@ what trying it found.
   `Uint8Array`. A cut-down app with it reached a host that runs iroh's Node.js binding 1.2.0, pinged it, was enrolled
   by its code as an `app`, fetched and verified its person's log, signed an operation the host then came and took,
   and listed, started and watched a session: on Native Shell's engine alone, in a terminal, in desktop windows and
-  in an iPhone simulator, on Linux, macOS and Windows, each time with the host on the same computer. It was
-  packaged for all five native targets, Android among them, and ran on no phone
+  in an iPhone simulator, on Linux, macOS and Windows, each time with the host on the same computer. It did so
+  twice, with a little client written for the proof and with [part 5a's](mesh-apps.md) own endpoint and
+  `MeshClient`, which run in Native Shell's engine as they are. It was packaged for all five native targets, Android
+  among them, and ran on no phone
   ([What was run, and where](#what-was-run-and-where)).
 - **Native Shell's engine has the cryptography the rules need.** Ed25519 and SHA-256 are in its WebCrypto, and random
   logs settle there to the states Node.js computes. The module signs, verifies and hashes nothing; it derives a public
@@ -50,10 +52,9 @@ the Rust sources carry doc comments on what TSX sees and no other comment.
 | `MeshStream` | `write(bytes)`, `finish()`, `reset(code)`, `stopped()`, `read(most)`, `stop(code)` |
 
 It is the transport and nothing more: it knows nothing of requests, JSON, logs or limits. A TSX file of under eighty
-lines (`apps/nsh-mesh/src/transport.tsx`) turns it into the `MeshTransport` that part 5a writes the mesh's shared
-endpoint to, and moves into the app with part 5d. Part 5a wasn't merged when this was built, so the proof carries a
-copy of that interface (`apps/nsh-mesh/src/mesh-transport.ts`, the same text) and a little client of its own, and
-the shared endpoint itself has not run over this module.
+lines (`apps/nsh-mesh/src/transport.tsx`) turns it into the `MeshTransport` the mesh's shared endpoint is written to
+([What a platform supplies of iroh](mesh-apps.md#what-a-platform-supplies-of-iroh)), and moves into the app with part
+5d. The shared endpoint and the app's side on it, `MeshClient`, run over it unchanged ([The proof](#the-proof)).
 
 ### How a call crosses
 
@@ -99,9 +100,10 @@ proof tries it against a host, by opening 48 streams on one connection
 
 In Rust the limit can be part of the endpoint's transport configuration, where it is in the handshake. So `Mesh.open`
 takes `streams`, the most two-way streams a peer may hold towards this endpoint, and then allows no one-way stream;
-the transport's check opens that many and finds the next one waiting. Part 5a's `MeshTransportOptions.streams` is
-this option. iroh's Node.js binding takes a limit only on a connection it has accepted, so part 5a has the shared
-endpoint count for itself on every backing, and answer 16 of a connection's streams at a time.
+the transport's check opens that many and finds the next one waiting. `MeshTransportOptions.streams` is this option.
+iroh's Node.js binding takes a limit only on a connection it has accepted, so the shared endpoint counts for itself
+on every backing, and answers 16 of a connection's streams at a time
+([How many streams a peer holds](mesh-apps.md#how-many-streams-a-peer-holds)).
 
 ### What it may reach
 
@@ -158,8 +160,15 @@ which opens the app headless on the engine, or with `--target` in a terminal, a 
    refusal, another protocol's dial, a closed connection and a closed endpoint (`src/conformance.ts`).
 4. **A Pikibun host starts**, the same `HostMesh` as `pikibun connect` runs, with iroh's Node.js binding, no relay and
    loopback alone, founds a workspace and makes an enrolment code.
-5. **The app is given the code** and, with a little client of the protocol written for the proof (`src/client.ts`;
-   the real one is part 5a's):
+5. **The app is given the code and opens the mesh's own `MeshClient`** (`packages/client/src/mesh-client.ts`)
+   over the module, with what it keeps in memory and the module's `publicKey` as its `MeshKeys`
+   (`src/shared-proof.ts`). The shared endpoint pings the host. The client makes its device key, is enrolled as an
+   `app`, pulls and judges its person's log and its workspaces', and signs where it is reached; the proof
+   waits until the host holds the person's log exactly as the app does, which it can only once it has come for that
+   operation. Then the client syncs, lists its workspaces, asks the workspace's host for its sessions, starts one and
+   follows its view until the first arrives.
+6. **The app is given a second code** and does the same as a second device, with a little client of the protocol
+   written for the proof before part 5a's was there (`src/client.ts`), which speaks to the transport directly:
    - makes a device key in the engine, and opens an endpoint with it;
    - pings the host;
    - tries to hold 48 streams open at once ([A peer's streams](#a-peers-streams));
@@ -171,12 +180,12 @@ which opens the app headless on the engine, or with `--target` in a terminal, a 
      host's;
    - asks which workspaces the host keeps, fetches and settles the workspace's log;
    - lists the workspace's sessions, starts one, lists again, watches its view and stops watching.
-6. **The host is asked what it holds**: its person's log must list an `app` device with the address the app signed,
-   and its sessions the one the app started.
+7. **The host is asked what it holds**: its person's log must list two `app` devices, each with the address it
+   signed, and its sessions the two the app started.
 
-With `--relays default` the host and the app use iroh's public relays: the code names the host by its relay alone,
-and the app waits for a relay of its own and names itself by that alone, in the operation it signs and to the host
-that is to dial it. `--package <target>` packages the app for a target instead, to see that it builds and how large
+With `--relays default` the host and the app use iroh's public relays: the codes name the host by its relay alone,
+and the proof's little client waits for a relay of its own and names itself by that alone, in the operation it signs
+and to the host that is to dial it. `--package <target>` packages the app for a target instead, to see that it builds and how large
 it is. `--update-locks` takes the lock files a build wrote as the pinned ones.
 
 `.github/workflows/mesh-native.yml` runs these as eight jobs, for the pull requests that change the module, the
@@ -198,16 +207,16 @@ an app on one computer over loopback, with no relay.
 | Windows x64 (`windows-latest`) | All of it but starting a session | All of it but starting a session | All of it but starting a session (`--target windows`) |
 | An iPhone simulator, on `macos-latest` | | | All of it (`--target ios`) |
 
-"All of it" is the six steps above: the rules' random logs, the transport's contract, and against a host a ping, the
+"All of it" is the seven steps above: the rules' random logs, the transport's contract, and against a host a ping, the
 streams, the enrolment, the person's log, the signed operation the host came for, the workspace's log, and a session
-listed, started and watched. On Windows the app lists the workspace's sessions and starts none: a host starts a
+listed, started and watched, by the proof's client and again by the mesh's own. On Windows the app lists the workspace's sessions and starts none: a host starts a
 session without its sandbox only on a POSIX computer (`tests/mesh-sessions.test.ts` skips there for the same reason).
 
 What the runs measured of a host:
 
 - **A ping** was answered in 4 to 10 ms on Linux and Windows and in 33 to 79 ms on the macOS runners, on a direct path.
-- **The host let the app hold 48 streams open at once**, each time, though it limits a connection to 16 once it has
-  accepted it ([A peer's streams](#a-peers-streams)).
+- **The host's iroh let the app hold 48 streams open at once**, each time, though the host asks it for at most 16
+  once it has accepted a connection ([A peer's streams](#a-peers-streams)).
 - **Stopping a watch** ended the read in flight at once: 0 or 1 ms later, and once 11 ms.
 
 **Through relays** (`--relays default`, on Linux, headless): the host's code named it by its relay alone
@@ -248,7 +257,8 @@ Three things differ from Node.js, and from what `apps/runner/src/mesh/device-key
 
 - **A private key imported from a bare seed signs, but doesn't export.** PKCS#8 of the 32-byte seed alone, which is
   how a host turns its secret into a signing key, imports and signs correctly. `exportKey("jwk")` of that key fails,
-  so the public key can't be had from it. Hence `Mesh.publicKey`, which part 5a's shared code takes as `MeshKeys`.
+  so the public key can't be had from it. Hence `Mesh.publicKey`, which the shared code takes as its `MeshKeys`
+  ([The device key's signing](mesh-apps.md#the-device-keys-signing)).
 - **A JWK private key without its public half doesn't import.** With `d` and `x` it does, and a key `generateKey`
   made exports both.
 - **A refusal is a plain `Error`**, with a message about the engine's own exception types, never a `DOMException`.
@@ -292,8 +302,8 @@ key. A key that travels in a backup is two devices nobody can tell apart.
   Windows the seed under DPAPI; on Linux the Secret Service where a session has one, and a `0600` file as a host's
   elsewhere, which is also all a terminal on a computer without a desktop has.
 - The seed then needn't enter JavaScript at all: the module opens the endpoint from the key it keeps, and signs.
-  Part 5a's shared code already asks for a signer and not a key (`DeviceSigner`), so only
-  `MeshTransportOptions.secret` would change, to the key's name.
+  The shared code already asks for a signer and not a key (`DeviceSigner`), so only `MeshTransportOptions.secret`
+  would change, to the key's name.
 - Until that exists, an app's device key is as exposed as its sign-in token is today, and 5d should say so where it
   enrols.
 
@@ -301,9 +311,10 @@ key. A key that travels in a backup is two devices nobody can tell apart.
 workspaces' can pass `Storage`'s 5 MB: a log holds up to 8,192 operations of a few hundred bytes each, and `Storage`
 rewrites all of it at every change. So, proposed: one file for each operation, as a host keeps them
 ([Where the logs are](mesh-hosts.md#where-the-logs-are)), under the app's data directory, written by the module on
-every platform (part 5a's `LogStorage` is six calls), with `fs/promises` as the fallback on the desktops if the
-module shouldn't touch files. The small things beside the logs (which person, which workspaces: part 5a's
-`MeshKeep`) fit `Storage`.
+every platform (`LogStorage` is six calls: [what a platform supplies of storage](mesh-apps.md#what-a-platform-supplies-of-storage)),
+with `fs/promises` as the fallback on the desktops if the module shouldn't touch files. The small things beside the
+logs (which person, which workspaces: `MeshKeep`) fit `Storage`, but for the device key, which `MeshKeep` holds
+as `device.json` unless the app keeps it elsewhere.
 
 ## What it costs
 
@@ -441,8 +452,10 @@ seam.
   cross-compiled on the Mac (80.3 MB) and not run.
 - **Two computers, a NAT, a mobile network.** Every run was on one computer. The measurements in
   [the mesh](mesh.md#what-was-measured) are of iroh's Node.js binding, not of this module.
-- **Part 5a's shared endpoint over this module.** The proof speaks the protocol with a client of its own, and checks
-  the transport's contract with a copy of the interface.
+- **The rest of the mesh's own client.** Of `MeshClient` the proof calls `enrol`, `identity`, `sync`,
+  `workspaces`, `sessions`, `start` and `view`, with what it keeps held in memory. Founding a person, a recovery
+  code, invitations, removing a device, its background sync and storage that lasts didn't run in the engine, and
+  `tests/mesh-client.test.ts` can't: Native Shell's bundler takes no `node:` import.
 - **The module in the app.** `apps/nsh` doesn't import it. It was linked into the app's macOS and web builds only to
   weigh them, and neither was started.
 - **Keeping the key or the logs.** The proof makes a key for each run and keeps nothing.
