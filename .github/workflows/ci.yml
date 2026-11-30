@@ -274,6 +274,81 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts tests/mesh-logs.test.ts tests/mesh-sessions.test.ts tests/mesh-transport.test.ts tests/mesh-client.test.ts
 
+  # A browser as a peer of the mesh (docs/design/mesh-browser.md): iroh compiled to WebAssembly with the toolchain
+  # packages/mesh-wasm pins, then its proof in the runner's Chrome against a host that runs iroh's Node.js binding,
+  # through iroh's relay started on the runner (no test here depends on the internet's relays). A pull request runs it
+  # only when it changes what the proof stands on; everything else does.
+  mesh-wasm:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # The same versions as packages/mesh-wasm/Cargo.toml pins: the build refuses another wasm-bindgen.
+      WASM_BINDGEN_VERSION: 0.2.130
+      IROH_RELAY_VERSION: 1.5.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+      - name: Whether the changes touch what the proof stands on
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+            if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qE '^(packages/mesh-wasm/|packages/shared/src/|apps/runner/src/mesh/|tests/(user-log|workspace-log)\.test\.ts$|tests/helpers/logs\.ts$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed"; then run=false; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "The browser's proof runs: $run."
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        if: steps.paths.outputs.run == 'true'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: steps.paths.outputs.run == 'true'
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.paths.outputs.run == 'true'
+      # What cargo downloaded and built: the crates, the two tools below, and the crate's own target directory.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: steps.paths.outputs.run == 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/iroh-relay
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            packages/mesh-wasm/target
+          key: mesh-wasm-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}-${{ env.IROH_RELAY_VERSION }}-${{ hashFiles('packages/mesh-wasm/Cargo.lock', 'packages/mesh-wasm/rust-toolchain.toml') }}
+      # rust-toolchain.toml names the Rust release and the wasm32 target, which rustup (the runner has it) installs;
+      # cargo then uses that release in this directory, for the two tools as well.
+      - name: The pinned Rust toolchain, wasm-bindgen and iroh's relay
+        if: steps.paths.outputs.run == 'true'
+        working-directory: packages/mesh-wasm
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          cargo --version
+          cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+          cargo install iroh-relay --version "$IROH_RELAY_VERSION" --features server --locked
+      - name: iroh for a browser
+        if: steps.paths.outputs.run == 'true'
+        run: node packages/mesh-wasm/build.mjs
+      - name: A page in Chrome is a peer of a host that runs iroh's Node.js binding
+        if: steps.paths.outputs.run == 'true'
+        run: node --import tsx packages/mesh-wasm/proof/run.ts --relay local --json "$RUNNER_TEMP/mesh-browser-proof.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && steps.paths.outputs.run == 'true' }}
+        with:
+          name: mesh-browser-proof
+          path: ${{ runner.temp }}/mesh-browser-proof.json
+          if-no-files-found: ignore
+          retention-days: 14
+
   # TRUST_PROXY with forwarded requests, on the image's own Node: its health check sends no forwarded headers, so it
   # stayed healthy while every request through a TLS proxy was a 500 (#71).
   image:
@@ -307,7 +382,7 @@ jobs:
 
   # The one result: every job passed, or was skipped as the changes didn't need it.
   verify:
-    needs: [changes, checks, tests, coverage, client, platforms, image]
+    needs: [changes, checks, tests, coverage, client, platforms, mesh-wasm, image]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

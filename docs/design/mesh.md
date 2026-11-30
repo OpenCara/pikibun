@@ -311,7 +311,7 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Step 1, on hosts, is below. Steps 2 to 4 and part 5a are on the cut-over's branch and have notes of their own:
+Step 1, on hosts, is below. Steps 2 to 4 and parts 5a and 5b are on the cut-over's branch and have notes of their own:
 
 - **Step 2**: signed operations, the rules that turn a person's log into their devices, and the rules that turn a
   workspace's log into its members, their roles, its owners' order, its name and its settings
@@ -333,6 +333,10 @@ Step 1, on hosts, is below. Steps 2 to 4 and part 5a are on the cut-over's branc
   lists, starts, messages and watches sessions on a workspace's hosts
   ([The mesh's shared code, and an app's side of it](mesh-apps.md)). Nothing uses it but its tests: the browser's
   and Native Shell's backings are parts 5b and 5c, and the app's screens part 5d.
+- **Step 5, part 5b**: iroh compiled to WebAssembly behind the interface the mesh's endpoint is written to; a page
+  in Chromium that is a peer of a host through a relay, enrolled by a code, judging the logs with the same rules;
+  and a browser's key that can't be exported, with what a host has to accept for it designed and not built
+  ([A browser as a peer of the mesh](mesh-browser.md)). Nothing uses it yet.
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 
