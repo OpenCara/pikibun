@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import type { Json } from "../../../packages/shared/src/log-rules.js";
 import { decodeMeshAddress, decodeMeshCode, encodeMeshAddress, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../../packages/shared/src/mesh.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
-import { parseWorkspaceExport, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
+import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
 import { writePrivate } from "./identity.js";
 import { processAlive } from "./lock-file.js";
@@ -423,7 +423,13 @@ export async function meshMain(given: string[], write: Write = text => { process
     const text = await readFile(path, "utf8");
     let exported;
     try { exported = parseWorkspaceExport(JSON.parse(text)); }
-    catch { throw new ConnectorSetupError("That isn't a workspace a Pikibun server exported."); }
+    catch {
+      const other = await Promise.resolve(text).then(JSON.parse).catch(() => null) as { format?: unknown; server?: unknown; settings?: unknown } | null;
+      if (other?.format === WORKSPACE_EXPORT_FORMAT && (other.server === undefined || other.settings === undefined)) {
+        throw new ConnectorSetupError("That is a workspace's data export, which carries its data and not its members' roles. The mesh reads the file that the Pikibun server's --mesh-export writes.");
+      }
+      throw new ConnectorSetupError("That isn't a workspace a Pikibun server exported.");
+    }
     const made = await act<{ workspace: string }>(context, { type: "import", name: exported.workspace.name, source: { server: exported.server, workspace: exported.workspace.id, exportedAt: exported.exportedAt } }, "none");
     const folder = join(meshDirectory(context.directory), "imports");
     await mkdir(folder, { recursive: true, mode: 0o700 });

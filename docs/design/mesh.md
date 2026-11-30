@@ -281,8 +281,9 @@ The order of the steps is proposed here, not the owner's. Each stands on the one
 The owner decided that what a Pikibun server holds today moves over, and that no code of the server stays to do it.
 Workspaces, members, roles, settings and credentials move; sessions are already on their hosts.
 
-- The last release of the Pikibun server, from `main`, gets an export command: one file for each workspace, with
-  its members, their roles and its settings.
+- The last release of the Pikibun server, from `main`, has an export command, `--mesh-export`: one file for each
+  workspace, with its members, their roles and its settings
+  ([what a file holds, and what it leaves out](workspace-export.md)).
 - The mesh reads that file and nothing else of the server ([how](mesh-hosts.md#moving-a-workspace-from-a-pikibun-server)).
   Whoever imports it founds the workspace and is its first owner. Its members join by a code each, with the role
   they had: the file can't name them in the new log, since a member of the server has no identity in the mesh until

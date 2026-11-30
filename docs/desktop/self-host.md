@@ -70,3 +70,7 @@ Every other Git provider, GitHub Enterprise Server included, connects with its o
 The app runs your Pikibun for you alone. The same server, with the same data, can serve others too, from a terminal: stop it in the app, then run `npx pikibun@latest serve --share`. It needs a public HTTPS address served by a TLS proxy or tunnel you run (Tailscale Serve or Funnel, Cloudflare Tunnel, Caddy), administrators (list yourself, `password:ada`, and give yourself a password with `--create-admin ada`), and a way for others to sign in: usernames and passwords, or a GitHub OAuth app whose callback is on that address. See [Sharing it with others](../local.md#sharing-it-with-others).
 
 Your teammates then use the app as [clients](client.md) of your server's public address, and can make their own computers [hosts](host.md) for it.
+
+## Exporting its workspaces for the mesh
+
+Pikibun is moving to a mesh of peers, and a workspace moves there through a file. From a terminal, `npx pikibun@latest serve --mesh-export DIRECTORY` writes one for each workspace your Pikibun keeps, your private workspace included, from the same state directory; the app can keep running it meanwhile. See [Exporting its workspaces for the mesh](../local.md#exporting-its-workspaces-for-the-mesh).

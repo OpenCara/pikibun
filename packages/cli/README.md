@@ -218,3 +218,11 @@ npx pikibun@latest serve --share --public-origin https://pikibun.example.com --a
 ```
 
 runs the same server from the same data as a full multi-user Pikibun: people sign in at the public HTTPS address, create workspaces, and pair their own machines with `connect`. It still serves plain HTTP on port 7878 (on every interface unless `--listen` chooses others, `--listen loopback` for a proxy on this computer); a TLS proxy or tunnel you run (`tailscale serve`, Cloudflare Tunnel, Caddy) serves the public address and forwards to it, with `--trust-proxy` if it sets `X-Forwarded-Proto`/`-Host`. `--admin` lists the administrators by user ID (repeatable; `https://api.github.com/users/<login>` shows a GitHub account's numeric ID), and the first of them with an account owns this computer's host. `--signup` decides who may create an account (`invite`, the default, `open` or `off`). People sign in with GitHub through an OAuth app whose callback is `<public origin>/api/auth/github/callback` (`--github-client-id`, its secret as before), with usernames and passwords (`--password-auth`), or both; `--create-admin USERNAME` makes a listed `password:` administrator's account, or gives you, the owner who signed in without a password, your first one (list yourself as `--admin password:ada`), asking for it at a hidden prompt. The settings are remembered, so later runs need only `--share`; without it, the same data serves you alone again.
+
+### Exporting its workspaces for the mesh
+
+```sh
+npx pikibun@latest serve --mesh-export ./mesh-export
+```
+
+writes one file for each workspace this Pikibun keeps, with its members, their roles and its settings, and stops: the file a workspace moves to the mesh through ([what it holds](https://github.com/OpenCara/pikibun/blob/main/docs/design/workspace-export.md)). No credential is in a file. It starts nothing and also runs while this Pikibun does; `--workspace ID` writes one workspace alone, and `--state-dir` names another Pikibun's data.

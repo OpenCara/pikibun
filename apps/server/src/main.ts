@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs';
 import { ConfigurationError, defaultDatabaseUrl, loadConfig } from './config.js';
 import { exportSession, exportWorkspace } from './data-export.js';
 import { openDatabase } from './db/index.js';
+import { exportOrigin, exportWorkspacesForMesh, MeshExportError, meshExportReport, meshExportRequest, type MeshExportRequest } from './mesh-export.js';
 import { passwordCommand, PasswordCommandError, readNewPassword, runPasswordCommand, type PasswordCommand } from './password-accounts-cli.js';
 import { migrateWhenReachable, startServer } from './serve.js';
 import { DumpImportError, importDumpFromCommandLine } from './workspace-databases/import.js';
@@ -66,14 +67,42 @@ const commandLine = process.argv.slice(2);
 const dump = dumpRequest(commandLine);
 const importFile = importRequest(commandLine);
 let accountCommand: PasswordCommand | null = null;
-try { accountCommand = passwordCommand(commandLine); } catch (error) {
-  if (!(error instanceof PasswordCommandError)) throw error;
+let meshExport: MeshExportRequest | null = null;
+try {
+  accountCommand = passwordCommand(commandLine);
+  meshExport = meshExportRequest(commandLine);
+} catch (error) {
+  if (!(error instanceof PasswordCommandError) && !(error instanceof MeshExportError)) throw error;
   console.error(`pikibun: ${error.message}`);
   process.exit(2);
 }
-if ([dump, importFile, accountCommand].filter(Boolean).length > 1) {
-  console.error('pikibun: dump, import or manage an account, one at a time');
+if ([dump, importFile, accountCommand, meshExport].filter(Boolean).length > 1) {
+  console.error('pikibun: dump, import, export for the mesh or manage an account, one at a time');
   process.exit(2);
+}
+
+if (meshExport) {
+  let report: { text: string; ok: boolean } | null = null;
+  let failure: string | null = null;
+  try {
+    const origin = exportOrigin(process.env.APP_ORIGIN);
+    const db = await openDatabase(process.env.DATABASE_URL || defaultDatabaseUrl);
+    try {
+      await migrateWhenReachable(db);
+      report = meshExportReport(await exportWorkspacesForMesh(db, origin, meshExport));
+    } finally {
+      await db.close();
+    }
+  } catch (error) {
+    if (!(error instanceof MeshExportError)) throw error;
+    failure = error.message;
+  }
+  if (report === null || !report.ok) {
+    console.error(report === null ? `pikibun: ${failure}` : report.text.trimEnd());
+    process.exit(1);
+  }
+  await writeOut(report.text);
+  process.exit(0);
 }
 
 if (accountCommand) {

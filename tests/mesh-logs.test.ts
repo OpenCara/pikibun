@@ -239,6 +239,8 @@ test("the command line reaches a running host, and answers for one that isn't ru
   assert.match(await run(second, "workspaces"), /Moved: you are an owner, 1 member/);
   await writeFile(exported, JSON.stringify({ format: "other" }));
   await assert.rejects(run(second, "import", exported), /isn't a workspace a Pikibun server exported/);
+  await writeFile(exported, JSON.stringify({ format: "pikibun-workspace-export-v1", workspace: { id: "ws_1", name: "Moved" }, tables: {} }));
+  await assert.rejects(run(second, "import", exported), /That is a workspace's data export[^]*--mesh-export/);
   await assert.rejects(run(second, "import", join(second, "absent.json")), /can't be read/);
   const self = /person ([A-Za-z0-9_-]{43})\n/.exec(await run(second, "status"))![1]!;
   const handed = await run(second, "hand-over", "Moved", self, "--role", "owner");

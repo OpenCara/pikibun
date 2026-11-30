@@ -144,7 +144,9 @@ settings by section).
   for it to name.
 - **The settings aren't read yet.** The file is kept beside the host's logs (`mesh/imports`), and the workspace's
   log records which server and workspace it came from; each later step maps the sections it takes over.
-- **The export itself is the Pikibun server's**, on `main`, and isn't on this branch.
+- **The export is the Pikibun server's** (`--mesh-export`, [what a file holds](workspace-export.md)). A test writes
+  a file from a filled database and imports it; no file from a real deployment was tried.
+- **A workspace's Data export isn't that file**, though it carries the same format name, and the command says so.
 
 ## The command line and a running host
 
