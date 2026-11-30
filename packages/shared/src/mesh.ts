@@ -348,3 +348,49 @@ export async function logDigest(ids: Iterable<string>): Promise<string> {
   copy.set(bytes);
   return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", copy)));
 }
+
+export const IMPORT_SOURCE_SETTING = "import.source";
+export const IMPORTED_MEMBER_SETTING = "reserved.import.member.";
+
+export interface ImportSource { server: string; workspace: string; exportedAt: string }
+export interface ImportedMember { member: string; person: string }
+
+const SERVER_ID = /^[^\x00-\x1f\x7f]{1,128}$/;
+
+export function parseImportSource(value: unknown): ImportSource | undefined {
+  const input = record(value);
+  if (!input || !only(input, ["server", "workspace", "exportedAt"]) || typeof input.server !== "string" || !input.server || input.server.length > 300
+    || typeof input.workspace !== "string" || !SERVER_ID.test(input.workspace) || typeof input.exportedAt !== "string" || !TIMESTAMP.test(input.exportedAt)) return undefined;
+  return { server: input.server, workspace: input.workspace, exportedAt: input.exportedAt };
+}
+
+export async function importedMemberKey(member: string): Promise<string> {
+  if (!SERVER_ID.test(member)) throw new Error("A member of a Pikibun server is named by an ID of 1 to 128 characters");
+  const bytes = encoder.encode(member);
+  const copy = new Uint8Array(new ArrayBuffer(bytes.length));
+  copy.set(bytes);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", copy));
+  return `${IMPORTED_MEMBER_SETTING}${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function parseImportedMember(value: unknown): ImportedMember | undefined {
+  const input = record(value);
+  if (!input || !only(input, ["member", "person"]) || typeof input.member !== "string" || !SERVER_ID.test(input.member)
+    || typeof input.person !== "string" || !LOG_ID.test(input.person)) return undefined;
+  return { member: input.member, person: input.person };
+}
+
+export async function importedMember(settings: Readonly<Record<string, unknown>>, member: string): Promise<string | undefined> {
+  if (!SERVER_ID.test(member)) return undefined;
+  const found = parseImportedMember(settings[await importedMemberKey(member)]);
+  return found?.member === member ? found.person : undefined;
+}
+
+export async function importedMembers(settings: Readonly<Record<string, unknown>>): Promise<ImportedMember[]> {
+  const found: ImportedMember[] = [];
+  for (const [key, value] of Object.entries(settings)) {
+    const item = key.startsWith(IMPORTED_MEMBER_SETTING) ? parseImportedMember(value) : undefined;
+    if (item && await importedMemberKey(item.member) === key) found.push(item);
+  }
+  return found.sort((left, right) => (left.member < right.member ? -1 : left.member > right.member ? 1 : 0));
+}
