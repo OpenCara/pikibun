@@ -264,14 +264,15 @@ async function exportOf(db: Database, server: string, workspace: ListedWorkspace
       OR EXISTS (SELECT 1 FROM workspace_mcp_servers s WHERE s.workspace_id = ? AND s.shared_connection_id = c.id)
     ORDER BY c.created_at, c.id`, id, id);
   const sharer = new Map(mcpConnectionRows.map(row => [row.id, row.user_id]));
+  const signInAs = (row: { sign_in_as: string | null }): RemoteMcpSignInAs =>
+    (remoteMcpSignInAsValues as readonly string[]).includes(row.sign_in_as ?? '') ? row.sign_in_as as RemoteMcpSignInAs : 'workspace';
   const mcpServers = serverRows.map((row): ExportedMcpServer => {
     let definition: ExportedMcpServer['definition'];
     if (row.kind === 'http' && row.definition_json) {
       try { definition = parseHttpApiDefinition(JSON.parse(row.definition_json)); } catch { definition = undefined; }
     }
-    const signInAs = (remoteMcpSignInAsValues as readonly string[]).includes(row.sign_in_as ?? '') ? row.sign_in_as as RemoteMcpSignInAs : 'workspace';
     return {
-      id: row.id, kind: row.kind === 'http' ? 'http' : 'mcp', name: row.name, prefix: row.prefix, ...address(row.url), enabled: on(row.enabled), signInAs,
+      id: row.id, kind: row.kind === 'http' ? 'http' : 'mcp', name: row.name, prefix: row.prefix, ...address(row.url), enabled: on(row.enabled), signInAs: signInAs(row),
       headerNames: strings(row.header_names_json), ...(row.oauth_at ? { oauth: { by: row.oauth_by, at: row.oauth_at } } : {}),
       readOnlyTools: strings(row.read_only_tools_json), offTools: strings(row.off_tools_json), ...(definition ? { definition } : {}),
       ...(row.shared_connection_id ? { shared: {
@@ -283,8 +284,8 @@ async function exportOf(db: Database, server: string, workspace: ListedWorkspace
   });
   const mcpConnections = mcpConnectionRows.filter(row => member.has(row.user_id)).map((row): ExportedMcpConnection => ({
     id: row.id, userId: row.user_id, name: row.name, ...address(row.url), headerNames: strings(row.header_names_json), oauth: row.oauth_at !== null,
-    serverIds: serverRows.filter(item => item.shared_connection_id === row.id || (row.brought_at !== null && item.shared_connection_id === null && item.url === row.url))
-      .map(item => item.id),
+    serverIds: serverRows.filter(item => item.shared_connection_id === row.id
+      || (row.brought_at !== null && item.shared_connection_id === null && item.url === row.url && signInAs(item) !== 'workspace')).map(item => item.id),
     broughtAt: row.brought_at, createdAt: row.created_at,
   }));
 
@@ -426,8 +427,8 @@ export async function exportWorkspacesForMesh(db: Database, server: string, requ
       catch (error) { throw new MeshExportError(`its file couldn't be written in ${directory} (${(error as NodeJS.ErrnoException).code ?? 'error'})`); }
       outcome.written.push({ ...label, name: document.workspace.name, members: document.members.length, file, notes });
     } catch (error) {
-      if (!(error instanceof MeshExportError)) throw error;
-      outcome.failed.push({ ...label, reason: error.message });
+      outcome.failed.push({ ...label, reason: error instanceof MeshExportError ? error.message
+        : `what the Pikibun server keeps for it couldn't be read (${oneLine(error instanceof Error ? error.message : String(error), 300)})` });
     }
   }
   return outcome;

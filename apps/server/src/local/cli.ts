@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { assertConnectorPlatform, assertPrerequisites, checkPrerequisites, loadConnectorModels } from '../../../runner/src/connect-setup.js';
 import { confirmUnsandboxed, KEPT_IN_SANDBOX, LEAVING_SANDBOX, promptHidden, resourceConfig } from '../../../runner/src/connect-cli.js';
-import { acquireRunnerLease } from '../../../runner/src/lease.js';
+import { acquireRunnerLease, RunnerLeaseBusyError } from '../../../runner/src/lease.js';
 import { ConnectorSetupError } from '../../../runner/src/protocol.js';
 import { identityDirectory } from '../../../runner/src/identity.js';
 import { ConfigurationError } from '../config.js';
@@ -155,7 +155,10 @@ export async function localMeshExport(stateDir: string, argv: readonly string[])
     const database = join(resolve(stateDir), 'pikibun.sqlite');
     const state = existsSync(database) ? await peekLocalState(stateDir) : undefined;
     if (!state) throw new MeshExportError(`No Pikibun keeps its data in ${resolve(stateDir)}: name the state directory of the one to export with --state-dir.`);
-    stopped = await acquireRunnerLease(resolve(stateDir), () => {}).catch(() => undefined);
+    stopped = await acquireRunnerLease(resolve(stateDir), () => {}).catch((error: unknown) => {
+      if (error instanceof RunnerLeaseBusyError) return undefined;
+      throw new MeshExportError('The local server state could not be locked: this needs flock (Linux, util-linux) or lockf (macOS).');
+    });
     const db = await openDatabase(`sqlite://${database}`);
     try {
       if (stopped) await db.migrate();

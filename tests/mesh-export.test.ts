@@ -164,7 +164,8 @@ async function seed(db: Database): Promise<void> {
     mcpConnection("mconn-bob", "password:bob", "My Linear", linearUrl, day(15), { headers_ciphertext: secret("mconn-headers"), header_names_json: JSON.stringify(["Authorization"]) }),
     mcpConnection("mconn-cy", "github:3", "Cy tools", "https://mcp.example.com/mcp", day(16), { oauth_ciphertext: secret("mconn-oauth"), oauth_at: day(16) }),
     mcpConnection("mconn-former", "github:9", "Former's Linear", linearUrl, day(17)),
-    mcpConnection("mconn-elsewhere", "password:bob", "Elsewhere", "https://mcp.elsewhere.example/mcp", day(18)));
+    mcpConnection("mconn-elsewhere", "password:bob", "Elsewhere", "https://mcp.elsewhere.example/mcp", day(18)),
+    mcpConnection("mconn-dee", "password:dee", "Dee's plain", "https://mcp.plain.example/mcp", day(19)));
   const server = (id: string, prefix: string, name: string, url: string, at: string, more: Record<string, SqlValue> = {}) => ({
     id, workspace_id: "team", prefix, name, url, created_by: "github:1", updated_by: "github:1", created_at: at, updated_at: at, ...more });
   await insert(db, "workspace_mcp_servers",
@@ -175,10 +176,12 @@ async function seed(db: Database): Promise<void> {
     server("mcp-http", "tripo", "Tripo", "https://api.tripo3d.ai/v2", day(16), { kind: "http", definition_json: JSON.stringify(httpDefinition),
       header_names_json: JSON.stringify(["Authorization"]), headers_ciphertext: secret("http-api-key"), enabled: 0 }),
     server("mcp-shared", "cy", "Cy tools", "https://mcp.example.com/mcp", day(17), { shared_connection_id: "mconn-cy", share_status: "accepted", accepted_by: "github:1",
-      accepted_at: day(17) }));
+      accepted_at: day(17) }),
+    server("mcp-plain", "plain", "Plain", "https://mcp.plain.example/mcp", day(18)));
   await insert(db, "mcp_connection_workspaces",
     { connection_id: "mconn-bob", workspace_id: "team", created_at: day(18) },
-    { connection_id: "mconn-former", workspace_id: "team", created_at: day(18) });
+    { connection_id: "mconn-former", workspace_id: "team", created_at: day(18) },
+    { connection_id: "mconn-dee", workspace_id: "team", created_at: day(20) });
   await insert(db, "mcp_oauth_states", { state_hash: secret("mcp-state"), server_id: "mcp-1", user_id: "github:1", url: linearUrl, verifier: secret("mcp-verifier"),
     client_ciphertext: secret("mcp-client"), expires_at: 4070908800, created_at: day(15) });
   await insert(db, "mcp_device_sign_ins", { id: "device-sign-in", user_id: "github:1", server_id: "mcp-1", url: linearUrl, device_ciphertext: secret("mcp-device"),
@@ -329,13 +332,18 @@ test("every workspace gets a file the mesh reads, with its owner first, its memb
     { id: "mcp-shared", kind: "mcp", name: "Cy tools", prefix: "cy", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [], readOnlyTools: [],
       offTools: [], shared: { connectionId: "mconn-cy", userId: "github:3", status: "accepted", acceptedBy: "github:1", acceptedAt: day(17) }, createdBy: "github:1",
       createdAt: day(17) },
+    { id: "mcp-plain", kind: "mcp", name: "Plain", prefix: "plain", url: "https://mcp.plain.example/mcp", enabled: true, signInAs: "workspace", headerNames: [],
+      readOnlyTools: [], offTools: [], createdBy: "github:1", createdAt: day(18) },
   ]);
   assert.deepEqual(s["mcp-connections"], [
     { id: "mconn-bob", userId: "password:bob", name: "My Linear", url: "https://mcp.linear.app/mcp", queryNames: ["api_key", "team"], headerNames: ["Authorization"], oauth: false,
       serverIds: ["mcp-1"], broughtAt: day(18), createdAt: day(15) },
     { id: "mconn-cy", userId: "github:3", name: "Cy tools", url: "https://mcp.example.com/mcp", headerNames: [], oauth: true, serverIds: ["mcp-shared"], broughtAt: null,
       createdAt: day(16) },
+    { id: "mconn-dee", userId: "password:dee", name: "Dee's plain", url: "https://mcp.plain.example/mcp", headerNames: [], oauth: false, serverIds: [], broughtAt: day(20),
+      createdAt: day(19) },
   ]);
+  assert.equal(s["mcp-servers"][3]!.signInAs, "workspace", "a server that signs in as the workspace calls with no member's connection, brought there or not");
   assert.deepEqual(s.schedules, [
     { id: "schedule-1", name: "Nightly", cron: "0 3 * * *", timeZone: "Europe/Paris", content: "Run the tests", readOnly: false, oneShot: true, enabled: true,
       ownerId: "github:1", createdBy: "github:1", sessionId: null, originSessionId: "session-1", modelId: "model-a", thinkingLevel: "high", createdAt: day(19) },
@@ -468,6 +476,20 @@ test("a workspace whose file the mesh would refuse is not written, and the other
   const large = { ...exported.document, settings: { ...exported.document.settings, memory: { instructions: "", memory: "m".repeat(workspaceExportLimits.bytes), notes: [] } } };
   assert.throws(() => workspaceExportText(large), fails(/its file would be 17 MiB, and a file holds at most 16 MiB \(its largest section is memory\)/));
   assert.throws(() => workspaceExportText({ ...exported.document, members: [] }), fails(/wouldn't be read as a workspace's export/));
+});
+
+test("a workspace whose rows can't be read is reported, and the others are written", async t => {
+  const { db, sqlite } = await testDatabase();
+  t.after(() => db.close());
+  await seed(db);
+  sqlite.prepare("UPDATE workspace_network_policies SET domains_json = '{' WHERE workspace_id = 'team'").run();
+  const directory = temporary(t, "mesh-export-unreadable");
+  const outcome = await exportWorkspacesForMesh(db, origin, { directory }, exportedAt);
+  assert.deepEqual(outcome.written.map(item => item.id), ["other", "private-ada"]);
+  assert.deepEqual(outcome.failed.map(item => item.id), ["team"]);
+  assert.match(outcome.failed[0]!.reason, /^what the Pikibun server keeps for it couldn't be read \(.*JSON.*\)$/);
+  assert.equal(meshExportReport(outcome).ok, false);
+  assert.deepEqual(readdirSync(directory).sort(), ["workspace-other.json", "workspace-private-ada.json"]);
 });
 
 test("Postgres writes the same files as SQLite", { skip: postgresServer ? false : "TEST_DATABASE_URL is not set; skipping the export from Postgres" }, async t => {
