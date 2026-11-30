@@ -1,4 +1,3 @@
-import type { ConnectorInfo } from "../../shared/src/connector";
 import { entryImageRequest } from "../../shared/src/entry-images";
 import { decodeMeshCode, type MeshAddress, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { listSessions } from "../../shared/src/mesh-asks";
@@ -7,18 +6,20 @@ import { memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, to
 import type { MeshKeep } from "../../shared/src/mesh-storage";
 import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
-import { permissions, workspaceRoles, type ModelDefinition, type Permission, type SessionRecord, type SessionRole, type UserProfile, type Workspace, type WorkspaceRole } from "../../shared/src/types";
+import { permissions, workspaceRoles, type ModelDefinition, type Permission, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
+import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshWorkspace } from "./mesh-names";
+
+export * from "./mesh-names";
 
 const PREFERENCES = "preferences.json";
 const CODE_MINUTES = 15;
 const LISTED_MS = 2_000;
 const ASK_MS = 8_000;
 const AWAY_MS = 30_000;
-const SESSION_NAME = /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.([A-Za-z0-9_-]{43})$/;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
 
 export interface MeshDoorOptions {
@@ -33,38 +34,6 @@ export interface MeshDoor {
   follow(session: string, shown: (followed: FollowedView) => void, options?: { from?: FollowedView; brief?: boolean; signal?: AbortSignal }): Promise<MeshEnd>;
 }
 
-export interface MeshDeviceRow {
-  id: string;
-  name: string;
-  kind: "host" | "app" | "browser";
-  you: boolean;
-  reached: boolean;
-  removable: boolean;
-  expiresAt?: string;
-}
-
-export interface MeshHostState {
-  state: HostSessions["state"] | "unasked";
-  creates: boolean;
-  said?: string;
-}
-
-export type MeshHost = ConnectorInfo & { mesh: MeshHostState };
-
-export interface MeshMember {
-  userId: string;
-  role: WorkspaceRole;
-  displayName: string;
-  name?: string;
-  username: null;
-  githubLogin: null;
-  devices: number;
-  you: boolean;
-  unconfirmed?: WorkspaceRole;
-}
-
-export type MeshWorkspace = Workspace & { members: number; first: boolean; continues?: string; successors?: string[] };
-
 interface Asked {
   params: Record<string, string>;
   query: URLSearchParams;
@@ -75,19 +44,6 @@ interface Located {
   session: string;
   host: WorkspaceHost;
   address: MeshAddress;
-}
-
-export function meshSessionName(session: string, host: string): string {
-  return `${session}.${host}`;
-}
-
-export function parseMeshSessionName(name: string): { session: string; host: string } | undefined {
-  const found = SESSION_NAME.exec(name);
-  return found ? { session: found[1]!, host: found[2]! } : undefined;
-}
-
-export function shortId(id: string): string {
-  return id.slice(0, 8);
 }
 
 function refused(error: unknown): unknown {

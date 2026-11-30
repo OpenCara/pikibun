@@ -3,13 +3,13 @@ import { writeClipboard } from "../lib/clipboard";
 import { managesSession, segment, type SessionRecord } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
-import { pageAvailable, routeHash } from "../lib/page";
+import { pageAvailable, pageBase, routeHash } from "../lib/page";
 import { createAction, type Action } from "../lib/resource";
 import { archiveRequest, confirmArchive, openDescendants, unarchiveNotice } from "../lib/session-actions";
 import { Field, TextField } from "../form";
 import { Button, Feedback, FormSheet, type MenuAction, type SwipeAction } from "../ui";
 
-export const sessionLink = (id: string): string => `${session().origin}/${routeHash({ name: "session", sessionId: id })}`;
+export const sessionLink = (id: string): string => (pageBase() ? `${pageBase()}/${routeHash({ name: "session", sessionId: id })}` : id);
 
 export interface SessionMenu {
   action: Action;

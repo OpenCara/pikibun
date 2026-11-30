@@ -218,7 +218,8 @@ nothing else:
 
 - **Enrol this device** by a code that one of the person's devices shows: pasted, or opened as a link
   (`pikibun://mesh/enrol?code=…`, and on the web `#/enrol/…`), which the app already draws and takes as a QR code.
-  The screen names the device that showed the code and asks before it enrols.
+  A code says nothing of its device but its key, so the screen shows the first characters of that key, and asks
+  before it enrols where a link opened it.
 - **Start as a new person.** The app founds a person with itself as the first device, and shows the recovery code
   once, on a screen that is left only by saying it was written down. Until the person has the code forgotten on the
   device, the app reminds them that the device still keeps it, as a host does
@@ -262,10 +263,44 @@ section whose every part waits says so once.
 
 ## The builds
 
-- **The web build** is plain files that anything can serve, with no Pikibun server behind them
-  ([decision 10](mesh.md#decisions)). Its transport is iroh in WebAssembly (`packages/mesh-wasm`).
-- **The terminal and native builds** get their transport from the Rust module of part 5c. The app opens its mesh
-  through one function that is given a `MeshTransport`; that function is the seam.
+The app runs in Native Shell's own JavaScript engine on every platform, the web included, where that engine is
+WebAssembly inside the page. So the app never holds `MeshClient` itself. It holds an `AppMesh`
+(`apps/nsh/src/lib/mesh.ts`): the door, who the device is, enrolling and founding, following a session, and being
+told that the logs changed. Everything that crosses it is plain values, so it can be on the other side of a bridge.
+`openMesh()` opens the platform's, and `provideMesh()` gives it another: that is the seam.
+
+### The web build
+
+Plain files that anything can serve, with no Pikibun server behind them ([decision 10](mesh.md#decisions)).
+
+- **`MeshClient` runs in the page's own JavaScript**, not in Native Shell's engine: `mesh-page.js`
+  (`packages/client/src/mesh-page.ts`, bundled by `scripts/nsh.mjs`), with iroh in WebAssembly beside it
+  (`mesh_wasm.js` and `mesh_wasm_bg.wasm`, from `packages/mesh-wasm`). The page has the browser's WebCrypto and
+  IndexedDB, which is where [part 5b](mesh-browser.md) proved all of this; Native Shell's engine exports no
+  private key ([what it supplies](mesh-apps.md#the-device-keys-signing)), and has no IndexedDB.
+- **The bridge is the page's host** (`apps/nsh/web/host.js`, Native Shell's `web.host`): the app calls
+  `mesh.open`, `mesh.identity`, `mesh.enrol`, `mesh.api` and the rest, each answered with a value or with a
+  refusal's status, code and sentence; the page sends `mesh.change` when the logs changed and `mesh.view` for each
+  view of a session being followed. A view crosses whole each time it changes.
+- **It is a `browser` device**: enrolled by a code for the seven days the enrolling device writes, founding no
+  person and enrolling no other device ([an app's side](mesh-apps.md#whose-device-it-is)). So the first screen in
+  a browser offers enrolling alone.
+- **Its logs and its own few things are in IndexedDB** (`pikibun-mesh-app`): an operation a record, a counter for
+  each log that changes with every write as its stamp, and the keep's four operations each in one transaction.
+- **Its relays are the page's to name.** A file `mesh.json` beside the page, `{ "relays": ["https://…"] }`, names
+  them; without it the page uses iroh's public relays. **Proposed**: whoever serves the page chooses its relays,
+  as they choose the page.
+- **Building it needs Rust**, for `packages/mesh-wasm` ([building it](mesh-browser.md#building-it)), unless its
+  `pkg/` is already built. `pnpm build` therefore no longer runs on a computer with Node.js alone. The entry that
+  joins the page's part to iroh's WebAssembly is `scripts/mesh-page.ts`: `packages/client` imports nothing but
+  `packages/shared`, and stays so.
+
+### The terminal and native builds
+
+Their transport is iroh in the Rust module of [part 5c](mesh-native.md) (`nativeTransport()` in
+`apps/nsh-mesh/src/transport.tsx`, with the module's `publicKeyOf` for `MeshKeys`). There `MeshClient` runs in
+Native Shell's engine, behind the same `AppMesh`. **Not built**: the app doesn't link the module, and until it
+does these builds open no mesh and say so on their first screen.
 
 ## The door
 
@@ -302,22 +337,77 @@ written for.
 
 - **The map**: the table, its check, and this note.
 - **The door**, with every name of the table that the logs, a host or the device answers.
+- **The app on the door.** It opens its mesh where it restored a sign-in, and has no HTTP client: `createApi`, the
+  event stream's reader and everything that signed in are deleted, with the screens that are gone (signing in,
+  choosing a username, the password, administration, requests to join, signing an app in, self hosting, the server
+  switch, a shared session's page).
+- **The first screen** (`screens/Enrol.tsx`): enrolling by a code pasted or opened as a link, founding a person
+  where the device may, the recovery code shown once and the reminder until it is forgotten on the device.
+- **Devices and the recovery code** under Settings › Profile, with a code that enrols another device as text, a
+  link and a QR code.
+- **Workspaces**: the list, founding, the name, members with their roles, inviting by a code and joining by one,
+  leaving, handing over, and choosing a successor to follow.
+- **Sessions**: the list, a new one, the conversation followed by its host's watch
+  (`packages/client/src/live-session.ts`), messages, and what the panel reads of its host.
+- **What waits** says its sentence where a screen asks for it. A new session starts with an empty worktree and
+  says why; Local hosts and a shared session's page each say theirs once.
+- **The web build**, as above.
 
-Nothing uses the door but its tests: the app still signs in to a Pikibun server and asks its HTTP API, and the
-screens described above are not built.
+### How it was checked
 
-Checked by `tests/mesh-app-map.test.ts` (the table against the app's sources and against this note) and
-`tests/mesh-app.test.ts`, in Node.js, between apps and hosts on one computer with no relay, on Linux; CI's
-`platforms` job runs the second on macOS and Windows too, but for the test that starts a session, which is skipped
-on Windows with [the others that do](mesh-sessions.md#what-is-built). What was checked: a device that is nobody's
-is told so; one that founds a person reads its profile, shows and forgets its recovery code, shows a code that
-enrols another device and learns when it was used, lists its devices with which of them it may remove, and removes
-one; a workspace is founded, renamed, joined by a code, left, and handed over, after which its old ID leads to its
-successor; roles change and say whom they reached; a tool group an app makes and puts a member in is the one that
-member's host reads; the order of the workspaces and which are hidden stay on the device; a workspace's hosts are
-listed with the one that is off said to be unreachable; a session is started with a host's model, listed, read,
-sent a message, followed until its answer, and its files, changes, resources, artifacts and session roles read;
-a viewer reads and is refused the rest; a removal ends the removed member's watch; every name that waits or is
-gone is refused with its sentence, and no request leaves the device for a Pikibun server.
+- `tests/mesh-app-map.test.ts` (the table against the app's sources and against this note) and
+  `tests/mesh-app.test.ts`, in Node.js, between apps and hosts on one computer with no relay, on Linux; CI's
+  `platforms` job runs the second on macOS and Windows too, but for the test that starts a session, which is
+  skipped on Windows with [the others that do](mesh-sessions.md#what-is-built). What was checked: a device that is
+  nobody's is told so; one that founds a person reads its profile, shows and forgets its recovery code, shows a
+  code that enrols another device and learns when it was used, lists its devices with which of them it may remove,
+  and removes one; a workspace is founded, renamed, joined by a code, left, and handed over, after which its old
+  ID leads to its successor; roles change and say whom they reached; a tool group an app makes and puts a member
+  in is the one that member's host reads; the order of the workspaces and which are hidden stay on the device; a
+  workspace's hosts are listed with the one that is off said to be unreachable; a session is started with a host's
+  model, listed, read, sent a message, followed until its answer, and its files, changes, resources, artifacts and
+  session roles read; a viewer reads and is refused the rest; a removal ends the removed member's watch; every
+  name that waits or is gone is refused with its sentence, and no request leaves the device for a Pikibun server.
+  The live session, over the same door: it shows a session's record and the host's view, keeps the view for the
+  next time the session is opened, follows nothing while the app is in the background and catches up when it is in
+  front again, tries a host that is away again and says why, and shows nothing more of a session once its host
+  ends the watch of someone it removed.
+- **The web build, by hand**, in headless Chromium 157 against `tests/helpers/mesh-web-stand.ts`: a host as
+  `pikibun connect` starts it, behind iroh's relay on the same computer, and the built site served as plain files
+  with a `mesh.json`. The page was enrolled by a link (`#/enrol/…`) as a `browser` device, which the host's
+  person's log then listed; showed the workspace from the logs, its host and that host's model; started a session
+  and sent it a message, whose answer arrived by the watch; listed the workspace's members; and showed an
+  invitation with its code, link and QR code; and under Settings › Profile listed its person's two devices, the
+  host as one it can't remove and itself as a browser enrolled for seven days. The last run was served with a
+  Content-Security-Policy that names the relay (`script-src 'self' 'wasm-unsafe-eval'`, `connect-src` with the
+  relay's `http://` and `ws://` addresses, `img-src 'self' blob: data:`), and the browser reported no violation.
+  A page whose stored logs named a host and a relay that were gone said that no host takes sessions, and went on.
+- `nsh check` and the repository's `tsc` pass.
 
-Not checked: a browser, Native Shell's engine, two computers, a relay.
+### Not checked, not built
+
+- **The app's own tests fail.** `apps/nsh/tests` (`pnpm test:client`, `pnpm test:client-tui`) open the app
+  against a stubbed Pikibun server and sign in to it. They are not converted: they need the app opened on a
+  stand-in `AppMesh`, and the ones for screens that are gone deleted. `scripts/web-smoke.ts`
+  (`pnpm test:client-web`), `scripts/nsh-live.ts` and `scripts/dev-native.ts` drive a Pikibun server too. So CI's
+  `client` job fails on this work, and it isn't merged into the cut-over's branch.
+- **The web build in CI.** The check above was run by hand; nothing in CI builds the site with its WebAssembly or
+  drives it. The container image's build runs `pnpm build`, which now needs Rust.
+- **The browser's key that can't be exported** ([decision 10](mesh.md#decisions)). The page keeps its key in
+  IndexedDB as `MeshClient` writes it, where the page's script reads it. The key of
+  [part 5b](mesh-browser.md#the-key-that-cant-be-exported), and a host's half of it, aren't in `MeshClient` yet.
+- **The page's policy against iroh's public relays**, whose names end in a dot
+  ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use)): the policy was tried with a relay on
+  the same computer only.
+- **The terminal and native builds**, as above: no screen of them reaches the mesh.
+- **The session list's hosts.** A host that can't be reached is named where a new session chooses its host and
+  under Settings › Hosts, not yet in the sidebar beside its workspace's sessions.
+- **Screens that still ask for what is gone or waits** show the door's sentence as an error where their content
+  was, rather than one calm line: most of Settings › Hosts' pages for one host, a workspace's Sources, Agents and
+  Sessions tabs but for tool groups, and the session panel's waiting tabs.
+- **Recovering by the recovery code** on the first screen. `AppMesh` has it; no screen asks for the code, the
+  person's ID and a host's address.
+- **A person's name beside their ID.** Screens that showed `@username` show a person's name, or the first
+  characters of their ID where they have none.
+- **Two computers, a relay on the internet, Firefox and Safari.**
+- `apps/nsh/README.md` still describes signing in, servers and self hosting.

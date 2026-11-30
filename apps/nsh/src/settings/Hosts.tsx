@@ -1,11 +1,10 @@
-import { computed, effect, signal, untracked, View } from "nsh";
-import type { ConnectorInfo, ConnectorPairing } from "../../../../packages/shared/src/connector";
+import { computed, signal, untracked, View } from "nsh";
+import type { ConnectorInfo } from "../../../../packages/shared/src/connector";
 import type { WorkspaceRepositoryList } from "../../../../packages/shared/src/repositories";
 import type { TrustedHostsResponse } from "../../../../packages/shared/src/trusted-hosts";
 import { modelKey, segment, type Workspace } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
-import { hostRenamed } from "../lib/this-computer";
 import { timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
 import { ConnectionStatus, createConnections, HostCapabilities, hostTone } from "../hosts";
@@ -124,64 +123,15 @@ function WorkspaceSharedHosts(props: { workspace: Workspace; trust: Trust }) {
 }
 
 function PairHostSheet(props: { open: boolean; onClose: () => void; refresh: () => void; go: SectionProps["go"] }) {
-  const data = useAppData();
-  const name = signal("");
-  const pairing = signal<ConnectorPairing | null>(null);
-  const expired = signal(false);
-  const action = createAction();
-  effect(() => {
-    const current = pairing();
-    if (!current) return;
-    const timer = setTimeout(() => { pairing.set(null); expired.set(true); }, Math.max(0, new Date(current.expiresAt).getTime() - Date.now()));
-    return () => clearTimeout(timer);
-  });
-  function create() {
-    if (action.busy() || !name().trim()) return;
-    pairing.set(null);
-    expired.set(false);
-    void action.run(async () => {
-      const result = await session().api<{ pairing: ConnectorPairing }>("/api/connectors/pairings", { method: "POST", body: { name: name().trim() } });
-      pairing.set(result.pairing);
-    });
-  }
-  function done() {
-    pairing.set(null);
-    props.refresh();
-    props.onClose();
-  }
-  const workspace = () => data.workspaces().find(item => item.id === data.lastWorkspaceId()) ?? data.workspaces()[0] ?? null;
-  const createLabel = () => (action.busy() ? "Creating code…" : pairing() ? "Create another code" : "Create pairing code");
+  const done = () => { props.refresh(); props.onClose(); };
   return (
-    <FormSheet open={props.open} wide title="Pair a host" onClose={props.onClose} testID="pair-host-sheet"
-      footer={<If when={pairing()} else={<Button variant="primary" label={createLabel()} disabled={action.busy() || !name().trim()} onPress={create} testID="pair-create" />}>
-        <Button variant="outline" label={createLabel()} disabled={action.busy() || !name().trim()} onPress={create} />
-        <Button variant="primary" label="Done" onPress={done} />
-      </If>}>
-      <Field label="Host name" hint="The host is yours: you can use it in every workspace you belong to, and it stays private to you until you share it with one">
-        <TextField testID="pair-host-name" value={name()} onChange={value => name.set(value)} maxLength={120} placeholder="My Linux workstation" onSubmit={create} />
+    <FormSheet open={props.open} wide title="Add a host" onClose={props.onClose} testID="pair-host-sheet" footer={<Button variant="primary" label="Done" onPress={done} />}>
+      <Note>A host is one of a person's devices: a computer that runs the pikibun connector and the agents. It isn't paired with anything. It becomes yours by a code one of your devices shows.</Note>
+      <Field label="1. Here, show a code">
+        <Button small variant="outline" icon="key" label="Open Devices" onPress={() => { props.onClose(); props.go({ name: "settings", section: "profile" }); }} />
       </Field>
-      <Feedback error={action.error()} />
-      <If when={expired()}><Banner tone="warning" title="Pairing code expired">The code was cleared. Create a new code to try again.</Banner></If>
-      <If when={pairing()}>
-        {current => (
-          <View style={{ gap: 16 }}>
-            <Small>{`Code ready. Expires ${timestamp(current().expiresAt)}`}</Small>
-            <Field label="Run this on your host">
-              <CopyField value={`npx pikibun@latest connect --server ${session().origin} --pairing-id ${current().id}`} label="Copy command" />
-            </Field>
-            <Field label="Paste at the hidden prompt, not on the command line"><CopyField testID="pair-code" value={current().code} label="Copy code" /></Field>
-            <Note>Single-use secret: don't share it. It is held only in this app's memory. Hiding it doesn't revoke it; an unused code stays valid until it expires.</Note>
-            <If when={workspace()}>
-              {target => <Button small variant="ghost" label={`Start a session in ${target().name}`} onPress={() => { done(); props.go({ name: "new", workspaceId: target().id }); }} />}
-            </If>
-          </View>
-        )}
-      </If>
-      <CollapsibleRow plain title="Host requirements">
-        <Note>Linux or WSL2 (native Windows is unsupported) with Node.js 24, Pi configured there with its providers and models, and bubblewrap, Python 3, Git and flock installed.</Note>
-        <Note>No app checkout is needed; run from any folder. Session source downloads into private caches. Never paste a token into this app or a command.</Note>
-        <Note>macOS has no sandbox: add --unsafe-no-sandbox to run agent work directly on your Mac as your user, with only Git required. The connector asks you to confirm, and Pikibun labels the host Unsandboxed: approved commands run with access to your files, credentials and network, and no resource limits.</Note>
-      </CollapsibleRow>
+      <Field label="2. On the host, run this and paste the code"><CopyField testID="pair-command" value="pikibun mesh join" label="Copy command" /></Field>
+      <Note>A host that was started by itself made a person of its own. Joining yours drops that one. To let a workspace's other members start sessions on it, share it there on the host: pikibun mesh share.</Note>
     </FormSheet>
   );
 }
@@ -220,7 +170,6 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
     if (next === connector().name) { renaming.set(false); return; }
     const saved = await renameAction.run(async () => {
       await session().api(`/api/connectors/${segment(connector().id)}`, { method: "PATCH", body: { name: next } });
-      await hostRenamed(session().origin, connector().id, next).catch(() => undefined);
       props.refresh();
     }, "Host renamed");
     if (saved) renaming.set(false);

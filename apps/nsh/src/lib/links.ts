@@ -1,11 +1,10 @@
 import { openUrl } from "nsh";
-import { openServerPage } from "./page";
-import { usesBrowserSession } from "./server";
+import { ApiError } from "../shared";
 
-export const opensServerPages = usesBrowserSession;
+export const opensServerPages: boolean = false;
 
 export function openServerLink(path: string): void {
-  if (!openServerPage(path)) void openUrl(path).catch(() => undefined);
+  throw new ApiError(410, "gone", `Nothing serves ${path}: the app asks no Pikibun server.`);
 }
 
 export function openExternal(url: string): void {

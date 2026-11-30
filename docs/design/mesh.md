@@ -345,9 +345,12 @@ Step 1, on hosts, is below. Steps 2 to 4 and parts 5a and 5b are on the cut-over
   macOS and Windows and in an iPhone simulator, with the host on the same computer. With it, the logs' rules checked
   in Native Shell's engine against Node.js, and what building the module costs
   ([Native Shell's backing](mesh-native.md)). The app itself doesn't link the module: that is part 5d.
-- **Step 5, part 5d, the app**: the map of what each of the app's calls and screens becomes: read from the logs,
-  asked of a host, gone with the Pikibun server, or waiting for a later step
-  ([The app on the mesh](mesh-app-screens.md)). Its note says how much of the map is built.
+- **Step 5, part 5d, the app**: the map of what each of the app's calls and screens becomes (read from the logs,
+  asked of a host, gone with the Pikibun server, or waiting for a later step), a door over `MeshClient` that
+  answers them, and the app on that door: a first screen in place of signing in, devices, workspaces and people
+  from the logs, sessions from their hosts, and a web build that is a peer through iroh in WebAssembly
+  ([The app on the mesh](mesh-app-screens.md)). Its note says what of that was checked, and what wasn't: the
+  app's own tests aren't converted.
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 

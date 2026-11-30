@@ -9,6 +9,7 @@ import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { ApiError, type Api } from "../packages/client/src/api.js";
+import { createViewCache, startLiveSession, type LiveSession, type StreamStatus } from "../packages/client/src/live-session.js";
 import { createMeshDoor, parseMeshSessionName, type MeshDeviceRow, type MeshDoor, type MeshHost, type MeshMember, type MeshWorkspace } from "../packages/client/src/mesh-api.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { meshMap } from "../packages/client/src/mesh-map.js";
@@ -21,11 +22,11 @@ import { bash, git } from "./helpers/workspaces.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
 const bounded = { timeout: 120_000 };
-const sessions = { timeout: 180_000, skip: process.platform !== "win32" && git && bash ? false : "a session on a host without the sandbox needs a POSIX host with git and bash" };
+const sessions = { timeout: 300_000, skip: process.platform !== "win32" && git && bash ? false : "a session on a host without the sandbox needs a POSIX host with git and bash" };
 const faux = { provider: "faux", modelId: "faux-1" };
 const fauxModel: MeshModel = { ...faux, name: "Deterministic test provider" };
 
-setTimeout(() => { process.stderr.write("tests/mesh-app.test.ts: still running after 420s\n"); process.exit(1); }, 420_000).unref();
+setTimeout(() => { process.stderr.write("tests/mesh-app.test.ts: still running after 600s\n"); process.exit(1); }, 600_000).unref();
 after(() => { setTimeout(() => { process.stderr.write("tests/mesh-app.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
 
 type Host = HostMesh & { directory: string };
@@ -214,6 +215,29 @@ async function shown(door: MeshDoor, session: string, done: (view: SessionView) 
   return held;
 }
 
+interface Followed {
+  live: LiveSession;
+  record: () => SessionRecord | null | undefined;
+  view: () => SessionView | null | undefined;
+  statuses: StreamStatus[];
+  errors: string[];
+}
+
+function live(door: MeshDoor, session: string, options: { hidden?: () => boolean; visibility?: Set<() => void>; cache?: ReturnType<typeof createViewCache> } = {}): Followed {
+  let record: SessionRecord | null | undefined;
+  let view: SessionView | null | undefined;
+  const statuses: StreamStatus[] = [];
+  const errors: string[] = [];
+  const started = startLiveSession(session, {
+    session: value => { record = value; }, view: value => { view = value; }, error: value => { if (value) errors.push(value); }, status: value => { if (statuses.at(-1) !== value) statuses.push(value); },
+  }, {
+    api: door.api, follow: (name, shown, followOptions) => door.follow(name, shown, followOptions), hidden: options.hidden ?? (() => false),
+    onVisibilityChange: listener => { options.visibility?.add(listener); return () => options.visibility?.delete(listener); },
+    ...(options.cache ? { cache: options.cache } : {}),
+  });
+  return { live: started, record: () => record, view: () => view, statuses, errors };
+}
+
 test("sessions are listed from a workspace's hosts, started on one, and acted on and followed there", sessions, async t => {
   const [shared, away] = await Promise.all([host(t, "Shared host", { serves: true }), host(t, "Away host")]);
   const [ana, reader] = await Promise.all([app(t, "Ana's phone"), app(t, "Reader's phone")]);
@@ -284,10 +308,40 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   await assert.rejects(ana.api(`/api/sessions/s${"0".repeat(32)}.${shared.device}`), refused(404, "not_found"));
   await assert.rejects(ana.api("/api/sessions/11111111-2222-3333-4444-555555555555"), refused(404, "not_found", /its ID and its host's key/));
 
+  const cache = createViewCache();
+  const visibility = new Set<() => void>();
+  let hidden = false;
+  const watched = live(ana, made.id, { hidden: () => hidden, visibility, cache });
+  t.after(() => watched.live.stop());
+  await until(async () => watched.view(), found => Boolean(found && found.entries.length === view.entries.length), "the live session showing the host's view");
+  assert.deepEqual([watched.record()?.id, watched.record()?.title, watched.statuses, watched.errors], [made.id, "From the door", ["online"], []]);
+  assert.equal(cache.get(made.id)?.view.entries.length, view.entries.length, "the view it holds is kept for the next time the session is opened");
+  hidden = true;
+  for (const listener of [...visibility]) listener();
+  await post(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_READ notes.txt", requestId: "while hidden" });
+  await shown(reader, made.id, found => !found.busy && found.entries.length > view.entries.length);
+  assert.equal(watched.view()?.entries.length, view.entries.length, "an app in the background follows nothing");
+  hidden = false;
+  for (const listener of [...visibility]) listener();
+  await until(async () => watched.view(), found => Boolean(found && found.entries.length > view.entries.length), "the live session catching up once the app is in front again");
+  await watched.live.loadOlder(first.conversationId ?? "0");
+  watched.live.stop();
+
+  const lost = live(ana, `${name!.session}.${away.device}`);
+  t.after(() => lost.live.stop());
+  await until(async () => lost.statuses, found => found.includes("reconnecting"), "a session whose host is away being tried again");
+  assert.ok(lost.errors.length > 0 && lost.record() === undefined, "and saying why, without forgetting the session");
+  lost.live.stop();
+
+  const removed = live(reader, made.id);
+  t.after(() => removed.live.stop());
+  await until(async () => removed.view(), found => Boolean(found), "the viewer's live session");
   const ended = reader.follow(made.id, () => {});
   await delay(300);
   await shared.logs.setRole(ws, viewer, "none");
   assert.deepEqual(await ended, { type: "end", status: 404, reason: "This host has no such session for you" }, "a removal ends the watch of whom it removed");
+  await until(async () => removed.statuses, found => found.at(-1) === "offline", "the removed member's live session ending");
+  assert.deepEqual([removed.record(), removed.view(), removed.errors.at(-1)], [null, null, "This host has no such session for you"], "and showing nothing of it any more");
 });
 
 test("what waits and what is gone are refused in words, nothing is asked of a Pikibun server, and every other name is answered", bounded, async t => {

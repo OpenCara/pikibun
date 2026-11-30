@@ -5,6 +5,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { arch, platform } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { buildMeshWasm, pkgDirectory } from "../packages/mesh-wasm/build.mjs";
 import { fixWebSite } from "./nsh-web-fixes.mjs";
 
 export const NSH_VERSION = "v0.7.2";
@@ -274,12 +276,24 @@ export async function buildWeb(out = path.join(repository, "dist", "client")) {
   if (!site || !existsSync(path.join(staging, site, "index.html"))) throw new Error(`nsh package wrote no site into ${staging}`);
   fixWebSite(path.join(staging, site));
   for (const name of ["sw.js", "favicon.svg"]) cpSync(path.join(app, "web", name), path.join(staging, site, name));
+  await meshPage(path.join(staging, site));
   cpSync(path.join(app, "src", "assets", "model-viewer.js"), path.join(staging, site, "model-viewer.js"));
   rmSync(out, { recursive: true, force: true });
   mkdirSync(path.dirname(out), { recursive: true });
   cpSync(path.join(staging, site), out, { recursive: true });
   rmSync(staging, { recursive: true, force: true });
   console.error(`The web app is in ${path.relative(repository, out) || out}.`);
+}
+
+export const MESH_WASM_FILES = Object.freeze(["mesh_wasm.js", "mesh_wasm_bg.wasm"]);
+
+export async function meshPage(site) {
+  await build({
+    absWorkingDir: repository, entryPoints: [path.join("scripts", "mesh-page.ts")], outfile: path.join(site, "mesh-page.js"),
+    bundle: true, platform: "browser", format: "esm", target: "es2022", minify: true, legalComments: "none", logLevel: "warning",
+  });
+  if (!MESH_WASM_FILES.every(name => existsSync(path.join(pkgDirectory, name)))) buildMeshWasm({ quiet: true });
+  for (const name of MESH_WASM_FILES) cpSync(path.join(pkgDirectory, name), path.join(site, name));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

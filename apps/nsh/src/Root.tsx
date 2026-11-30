@@ -2,21 +2,14 @@ import { computed, effect, keymap, safeArea, signal, untracked, View, windowSize
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { t } from "nsh/i18n";
 import { HomeUpdate } from "./components/AppUpdate";
-import { HomeCommandUpdate } from "./components/CommandUpdate";
 import { CommandPalette } from "./components/CommandPalette";
 import { NewWorkspaceSheet } from "./components/NewWorkspaceSheet";
 import { AppDataContext, createAppData, useAppData } from "./lib/app-data";
 import { startUpdateChecks } from "./lib/app-update";
 import { CommandsContext, createCommandRegistry, type AppCommand, type CommandRegistry } from "./lib/commands";
-import { addServer, auth, restore, servers, session, switchServer } from "./lib/auth";
-import { createAction, type Action } from "./lib/resource";
-import { createNotificationDelivery } from "./lib/notifications";
+import { auth, restore, session } from "./lib/auth";
 import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
 import { isWorkspaceTab, shownWorkspaceTab, showWorkspaceTab, type WorkspaceTab } from "./lib/workspace-tabs";
-import { displayOrigin, usesBrowserSession } from "./lib/server";
-import { takeRememberedInvite, takeReturn } from "./lib/sign-in-memory";
-import { computerName, hostsHere, resumeThisComputer } from "./lib/this-computer";
-import { resumeThisServer, signInToThisServer, thisServer, thisServerOrigin } from "./lib/this-server";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
 import { NewSessionForm } from "./screens/NewSession";
 import { OpenSession } from "./screens/OpenSession";
@@ -24,16 +17,14 @@ import { drawsHeaders, headerInPage, Page, PageHeader, pageStyle } from "./scree
 import { SessionList } from "./screens/SessionList";
 import { Sessions } from "./screens/Sessions";
 import { SessionView } from "./screens/SessionView";
-import { SharedSession } from "./screens/SharedSession";
-import { SignIn } from "./screens/SignIn";
-import { UsernameSetup } from "./screens/UsernameSetup";
+import { Enrol, madeRecoveryCode, RecoveryCode, RecoveryReminder } from "./screens/Enrol";
 import { applyStoredLanguage } from "./lib/language";
 import { applyStoredAppearance } from "./settings/Appearance";
 import { findSection, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
-import { canCreateSessions, type PaletteSession } from "./shared";
+import { canCreateSessions, findMeshRow, meshRefusal, shortId, type PaletteSession } from "./shared";
 import { layout, palette } from "./theme";
 import { Logo } from "./logo";
-import { DropdownMenu, IconButton, IdentityBadge, Loading, NavItem, Small, type MenuAction } from "./ui";
+import { Banner, IconButton, IdentityBadge, Loading, NavItem } from "./ui";
 
 const NEW_SESSION_KEY = "mod+shift+o";
 const COMMANDS_KEY = "mod+k";
@@ -56,31 +47,24 @@ export function Root() {
   void applyStoredAppearance();
   void applyStoredLanguage();
   void restore();
-  resumeThisComputer();
-  resumeThisServer();
   startUpdateChecks();
   const signedIn = () => auth().status === "signedIn";
-  const shared = () => {
-    const route = pageRoute();
-    return route.name === "shared" ? route.token : null;
-  };
-  const invite = () => {
-    const route = pageRoute();
-    return route.name === "join" ? route.token : undefined;
-  };
+  const shared = () => pageRoute().name === "shared";
   return (
     <View style={{ flex: 1, backgroundColor: palette().background }}>
-      <If when={shared()}
+      <If when={!shared()}
         else={
-          <If when={auth().status !== "loading"} else={<Loading />}>
-            <If when={signedIn()} else={<SignIn inviteToken={invite()} />}>
-              <If when={!(auth().status === "signedIn" && (auth() as { user: { usernameRequired?: boolean } }).user.usernameRequired)} else={<UsernameSetup />}>
-                <Shell />
-              </If>
+          <View style={{ flex: 1, justifyContent: "center", padding: 24, width: "100%", maxWidth: 480, alignSelf: "center" }}>
+            <Banner testID="shared-waits" tone="info" title="This link shows nothing yet">{meshRefusal(findMeshRow("GET", "/api/shared")!)}</Banner>
+          </View>
+        }>
+        <If when={auth().status !== "loading"} else={<Loading />}>
+          <If when={signedIn()} else={<Enrol />}>
+            <If when={madeRecoveryCode()} else={<Shell />}>
+              {code => <RecoveryCode code={code()} onDone={() => madeRecoveryCode.set(null)} />}
             </If>
           </If>
-        }>
-        {token => <Each of={[token()]} key={value => value}>{value => <SharedSession token={value()} />}</Each>}
+        </If>
       </If>
     </View>
   );
@@ -88,7 +72,6 @@ export function Root() {
 
 function Shell() {
   const data = createAppData();
-  createNotificationDelivery(untracked(session).user.id);
   const nav = createNavStack<Route>([{ name: "sessions" }]);
   const wide = () => windowSize().width >= WIDE;
   const selected = signal<string | null>(null);
@@ -156,6 +139,7 @@ function Shell() {
         if (route.section === "workspaces" && route.id) showWorkspaceTab(route.id, isWorkspaceTab(route.tab) ? route.tab : "overview");
         nav.popToRoot(); openSettings(route.section, route.id); break;
       case "join": nav.popToRoot(); nav.push({ name: "join", token: route.token }); break;
+      case "enrol": nav.popToRoot(); selected.set(null); break;
       case "shared": break;
     }
   }
@@ -163,13 +147,6 @@ function Shell() {
     const route = pageRoute();
     untracked(() => go(route));
   });
-  if (usesBrowserSession) {
-    void Promise.all([takeRememberedInvite(), takeReturn()]).then(([token, back]) => {
-      const at = untracked(pageRoute);
-      if (token && at.name !== "join") go({ name: "join", token });
-      else if (back && at.name === "home") go(back);
-    });
-  }
   effect(() => {
     const top = nav.routes().at(-1);
     const beside = selected();
@@ -264,7 +241,7 @@ function Shell() {
                     <Page title={t("nav.sessions")} leading={drawsHeaders ? <Logo size={22} /> : settingsButton()} actions={drawsHeaders ? <>{listActions()}{settingsButton()}</> : listActions()}>
                       <View style={{ flex: 1 }}>
                         <HomeUpdate style={{ paddingHorizontal: 16, paddingTop: 12 }} />
-                        <HomeCommandUpdate style={{ paddingHorizontal: 16, paddingTop: 12 }} openLocalHosts={() => openSettings("desktop")} />
+                        <RecoveryReminder style={{ paddingHorizontal: 16, paddingTop: 12 }} />
                         <SessionList onOpen={openSession} onNew={() => startNew()} onNewIn={startNew} onWorkspaceSettings={workspaceSettings}
                           onNewWorkspace={() => creatingWorkspace.set(true)} />
                       </View>
@@ -283,7 +260,7 @@ function Shell() {
                                 {toolbar(true)}
                               </View>
                               <HomeUpdate style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingTop: 20 }} />
-                              <HomeCommandUpdate style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingTop: 20 }} openLocalHosts={() => openSettings("desktop")} />
+                              <RecoveryReminder style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingTop: 20 }} />
                               <Each of={[homeKey()]} key={value => String(value)}>
                                 {() => <NewSessionForm home workspaceId={untracked(homeWorkspace)} onStarted={openFromPage} go={go} />}
                               </Each>
@@ -443,7 +420,6 @@ function Sidebar(props: {
   onNewIn: (workspaceId: string) => void; onWorkspaceSettings: (workspaceId: string) => void; onNewWorkspace: () => void;
 }) {
   const user = () => session().user;
-  const switching = createAction();
   return (
     <View testID="sidebar" style={{ width: layout.sidebar, paddingTop: safeArea().top, backgroundColor: palette().sidebar, borderRightWidth: 1, borderColor: palette().border }}>
       <View desktop={{ windowDrag: true }} style={{ gap: 2, paddingTop: 12, paddingHorizontal: 8, paddingBottom: 4 }}>
@@ -451,45 +427,12 @@ function Sidebar(props: {
       </View>
       <SessionList compact selectedId={props.selectedId} onOpen={props.onOpen} onNew={props.onNew} onNewIn={props.onNewIn} onWorkspaceSettings={props.onWorkspaceSettings}
         onNewWorkspace={props.onNewWorkspace} />
-      <If when={switching.error()}>
-        {problem => <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}><Small tone="danger" testID="server-switch-problem">{problem()}</Small></View>}
-      </If>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2, borderTopWidth: 1, borderColor: palette().border, padding: 8, paddingBottom: Math.max(8, safeArea().bottom) }}>
-        <NavItem testID="open-profile" style={{ flex: 1 }} label={user().username || user().githubLogin ? `@${user().username || user().githubLogin}` : user().displayName}
-          leading={<IdentityBadge name={user().displayName || user().githubLogin || "?"} id={user().id} />} onPress={() => props.onSettings("profile")} />
-        <If when={!usesBrowserSession}>
-          <ServerSwitch action={switching} />
-        </If>
+        <NavItem testID="open-profile" style={{ flex: 1 }} label={user().displayName || shortId(user().id)}
+          leading={<IdentityBadge name={user().displayName || "?"} id={user().id} />} onPress={() => props.onSettings("profile")} />
         <IconButton testID="open-settings" icon="settings" label={t("nav.settings")} shortcut={SETTINGS_KEY} onPress={() => props.onSettings()} />
       </View>
     </View>
-  );
-}
-
-function ServerSwitch(props: { action: Action }) {
-  const current = () => session().origin;
-  const own = () => (hostsHere ? thisServer().running() : undefined);
-  const run = (work: () => Promise<unknown>) => { if (!props.action.busy()) void props.action.run(async () => { await work(); }); };
-  const items = (): (MenuAction | "separator")[] => {
-    const saved = servers();
-    const list = saved.some(item => item.origin === current()) ? saved : [{ origin: current(), account: "" }, ...saved];
-    const mine = (origin: string) => origin === thisServerOrigin();
-    const rows = list.filter(item => !mine(item.origin)).map((item): MenuAction => ({
-      label: displayOrigin(item.origin), icon: item.origin === current() ? "check" : "cloud", testID: `server-menu-${displayOrigin(item.origin)}`,
-      hint: item.origin === current() ? [item.account, t("server.this")].filter(Boolean).join(" · ") : item.account || undefined,
-      onSelect: () => { if (item.origin !== untracked(current)) run(() => switchServer(item.origin)); },
-    }));
-    const here = mine(current());
-    const local: MenuAction[] = hostsHere ? [{
-      label: t("server.own", { computer: computerName }), icon: here ? "check" : "database", testID: "server-menu-own",
-      hint: here ? (own() ? t("server.this") : t("server.own_stopped")) : own() ? t("server.own_running") : t("server.own_start"),
-      onSelect: () => { if (untracked(own) !== untracked(current)) run(() => signInToThisServer({ switching: true })); },
-    }] : [];
-    return [...local, ...rows, "separator", { label: t("server.add"), icon: "plus", testID: "server-menu-add", onSelect: addServer }];
-  };
-  return (
-    <DropdownMenu label={t("server.switch")} placement="top" items={items()}
-      trigger={<IconButton testID="open-servers" icon="cloud" label={t("server.switch")} onPress={() => undefined} />} />
   );
 }
 
