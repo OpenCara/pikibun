@@ -364,7 +364,8 @@ frame arrives by itself and ended the read anyway. It now reads a stream nobody 
 CI's `mesh-wasm` job builds the crate with the pinned toolchain and runs the proof with `--relay local` in the
 runner's Chrome, so it needs no relay on the internet. It runs for a pull request that changes the package, the
 shared code, the host's mesh or the two test files, and for everything that isn't a pull request. Its first run,
-with nothing cached, took under six minutes, most of them compiling the two tools and the crate. Through iroh's
+with nothing cached, took under six minutes, most of them compiling the two tools and the crate; the next, with
+what cargo had built kept, a minute and a half. Through iroh's
 public relays the proof was run by hand, four times, and once more with the page served from an `https://` address
 through a tunnel.
 
@@ -380,8 +381,11 @@ nothing is known of it.
   ships it, and Firefox through a relay on the internet. Nothing in CI runs any browser but the runner's Chrome.
 - **The host's half** of the connection key, and with it a browser enrolled by a key it can't export against a
   real host: the stand-in proves the exchange and the check, not a host's use of them.
-- **Part 5a's endpoint over this transport.** The interface was followed as it stood on 5a's branch when this was
-  written; the proof drives the transport through a client of its own.
+- **Part 5a's endpoint over this transport, in the repository.** It was tried on a developer's computer, with
+  5a's branch as it stood (`5030c8e9`) merged into this one: its app's side, `MeshClient` over the shared endpoint
+  with its logs kept in memory, ran in the page unchanged, was enrolled by a code, listed the workspace's sessions
+  on its host, started one and followed its view. The proof here drives the transport through a client of its
+  own, and takes that page in once both parts are on the cut-over's branch.
 - **A host opening a stream on a connection a browser opened**, which is how a host would tell a browser anything.
 - **A page that stays open**: a tab in the background, where browsers slow timers down; a computer that sleeps; a
   network that changes; a connection held for hours and proven again each quarter of one.
