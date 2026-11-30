@@ -331,7 +331,6 @@ Step 1, on hosts, is below. Steps 2 to 4 are on the cut-over's branch and have n
   in Chromium that is a peer of a host through a relay, enrolled by a code, judging the logs with the same rules;
   and a browser's key that can't be exported, with what a host has to accept for it designed and not built
   ([A browser as a peer of the mesh](mesh-browser.md)). Nothing uses it yet.
-
 - **Step 5, part 5c**: iroh as a Rust module of the Native Shell app, and a cut-down app that proves it against a
   host: it is enrolled by a code, reads and verifies its person's log, signs an operation the host takes, and lists,
   starts and watches a session. With it, the logs' rules checked in Native Shell's engine against Node.js, and what

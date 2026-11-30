@@ -129,7 +129,8 @@ endpoint's own ([Requests](mesh.md#what-is-built)), kept by the code above the t
   store. So a relay with a certificate from a private authority is refused; one addressed by `http://` has none.
 - **No lookup service**, as on hosts: a peer is dialled by an address that carries its relay or its own addresses.
 - **The versions are pinned**: `iroh = "=1.5.0"`, `nsh-core = "=0.7.2"` and `tokio = "=1.54.1"` in `Cargo.toml`,
-  Rust 1.100.1 in `rust-toolchain.toml`, and every crate below them in the lock files the proof keeps
+  Rust 1.100.0 in `rust-toolchain.toml`, which is the release part 5b's crate pins, and every crate below them in the
+  lock files the proof keeps
   ([What it costs](#building-from-source)).
 
 ### On the web
@@ -272,7 +273,8 @@ the module shouldn't touch files. The small things beside the logs (which person
 
 ## What it costs
 
-Measured on an Apple silicon Mac with 14 cores, macOS 26.6, Rust 1.100.1, and on GitHub's runners where said. Times
+Measured on an Apple silicon Mac (M3 Max, 14 cores, macOS 26.6) with Rust 1.100.1, which the module pinned until it
+took part 5b's 1.100.0, and on GitHub's runners where said. Times
 are with nothing built yet and the crates already downloaded.
 
 ### Building from source
