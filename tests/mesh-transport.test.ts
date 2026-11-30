@@ -72,12 +72,11 @@ test("an endpoint of iroh's Node.js binding is addressed by its key, and reaches
   await soon(watch.stop(), "the address watch stopping");
   assert.ok(changes >= 0);
 
-  let closed = false;
-  void accepted.closed().then(() => { closed = true; });
+  const learning = accepted.closed();
   dialed.close();
   await soon(dialed.closed(), "the closed connection saying so");
-  await soon(accepted.closed(), "the other side learning of it");
-  assert.equal(closed, true);
+  await soon(learning, "the other side learning of it");
+  await soon(accepted.closed(), "a connection that closed saying so to whoever asks later");
   await fails(accepted.accept(), "a closed connection giving no stream");
   await fails(dialed.open(), "a closed connection opening no stream");
 });

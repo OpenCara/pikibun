@@ -272,7 +272,7 @@ export class MeshLogs {
     }
     if (request.type === "kept") {
       const { state } = await this.me();
-      if (!state.devices.some(device => device.key === peer)) throw new MeshError(403, "Only a person's own devices are told which workspaces a host keeps");
+      if (!state.devices.some(device => device.key === peer)) throw new MeshError(403, `Only a person's own devices are told which workspaces a ${this.#self} keeps`);
       return { type: "kept", logs: (await this.store.logs()).filter(log => log.kind === "workspace").map(log => log.id).slice(0, meshLimits.logs) };
     }
     if (request.type === "enrol") return this.#enrol(request, peer);
