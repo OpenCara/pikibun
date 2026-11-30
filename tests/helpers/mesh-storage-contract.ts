@@ -5,7 +5,15 @@ import type { LogStorage, MeshKeep } from "../../packages/shared/src/mesh-storag
 import { USER_RULES } from "../../packages/shared/src/user-log.js";
 import { WORKSPACE_RULES } from "../../packages/shared/src/workspace-log.js";
 
-export async function keepContract(keep: MeshKeep): Promise<void> {
+export async function keepRaces(keep: MeshKeep, rounds = 12): Promise<void> {
+  for (let round = 0; round < rounds; round++) {
+    assert.equal((await Promise.all(Array.from({ length: 8 }, (_, maker) => keep.create("person.json", String(maker))))).filter(Boolean).length, 1, `round ${round}: of several makers at once, one is told yes`);
+    assert.equal((await Promise.all(Array.from({ length: 8 }, () => keep.remove("person.json")))).filter(Boolean).length, 1, `round ${round}: and of several takers, one`);
+    assert.equal(await keep.read("person.json"), undefined, `round ${round}: what was taken is gone`);
+  }
+}
+
+export async function keepContract(keep: MeshKeep, races = true): Promise<void> {
   assert.equal(await keep.read("person.json"), undefined);
   assert.equal(await keep.remove("person.json"), false);
   assert.equal(await keep.create("offers/one.json", "first"), true);
@@ -14,11 +22,7 @@ export async function keepContract(keep: MeshKeep): Promise<void> {
   await keep.write("offers/one.json", "third");
   assert.equal(await keep.read("offers/one.json"), "third");
   assert.deepEqual([await keep.remove("offers/one.json"), await keep.remove("offers/one.json")], [true, false], "and is taken away once");
-  for (let round = 0; round < 12; round++) {
-    assert.equal((await Promise.all(Array.from({ length: 8 }, (_, maker) => keep.create("person.json", String(maker))))).filter(Boolean).length, 1, `round ${round}: of several makers at once, one is told yes`);
-    assert.equal((await Promise.all(Array.from({ length: 8 }, () => keep.remove("person.json")))).filter(Boolean).length, 1, `round ${round}: and of several takers, one`);
-    assert.equal(await keep.read("person.json"), undefined, `round ${round}: what was taken is gone`);
-  }
+  if (races) await keepRaces(keep);
   assert.equal(await keep.read("../outside.json"), undefined);
   await assert.rejects(keep.write("../outside.json", "x"), /Invalid name/);
 }
