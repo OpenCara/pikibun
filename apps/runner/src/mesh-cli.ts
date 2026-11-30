@@ -62,6 +62,7 @@ A workspace, member or device is named by its ID, the start of it, or its name.
 Options:
   --state-dir PATH        The host's private state (default ~/.local/share/pikibun/connector)
   --relay URL             Relays to use where this command opens the endpoint itself
+  --bind ADDRESS          The address and port it then listens on (default: any)
   --role ROLE             With invite: admin, collaborator, member or viewer
   --recovery-code CODE    With remove and recover: your recovery code
   --forget                With recovery: delete the saved copy
@@ -167,6 +168,7 @@ async function ping(target: MeshAddress, count: number, timeoutMs: number, write
 interface Context {
   directory: string;
   relays: readonly string[] | undefined;
+  bind: string | undefined;
   write: Write;
   waitMs: number;
 }
@@ -180,7 +182,7 @@ async function act<T>(context: Context, command: MeshCommand, network: "none" | 
       await logs.person();
       return await runMeshCommand(logs, command) as T;
     }
-    const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), background: false });
+    const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), ...(context.bind ? { bind: context.bind } : {}), background: false });
     try {
       const value = await runMeshCommand(mesh.logs, command) as T;
       const code = (value as { code?: unknown } | null)?.code;
@@ -266,11 +268,11 @@ async function recovery(context: Context, forget: boolean): Promise<void> {
 export async function meshMain(args: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS): Promise<void> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
-    relay: { type: "string", multiple: true }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
+    relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
   } });
   const [command, ...rest] = positionals;
   if (values.help || command === undefined) { write(HELP); return; }
-  const context: Context = { directory: stateDirectory(values["state-dir"]), relays: values.relay, write, waitMs };
+  const context: Context = { directory: stateDirectory(values["state-dir"]), relays: values.relay, bind: values.bind, write, waitMs };
   const takes = (count: number) => rest.length === count;
   if (command === "status" && takes(0)) return status(context.directory, write);
   if (command === "ping" && takes(1)) {

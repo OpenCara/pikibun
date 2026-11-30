@@ -156,7 +156,7 @@ test("the command line reaches a running host, and answers for one that isn't ru
   const second = await temporary(t);
   const run = async (directory: string, ...args: string[]) => {
     let output = "";
-    await meshMain([...args, "--state-dir", directory, "--relay", "none"], text => { output += text; }, 20_000);
+    await meshMain([...args, "--state-dir", directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => { output += text; }, 20_000);
     return output;
   };
   assert.match(await run(a.directory, "status"), new RegExp(`One of the devices of person ${a.person}\\n {2}device 1 of 1`));
@@ -185,7 +185,7 @@ test("the command line reaches a running host, and answers for one that isn't ru
 
   const shown = Promise.withResolvers<string>();
   let output = "";
-  const waiting = meshMain(["invite", "Solo", "--state-dir", second, "--relay", "none"], text => {
+  const waiting = meshMain(["invite", "Solo", "--state-dir", second, "--relay", "none", "--bind", "127.0.0.1:0"], text => {
     output += text;
     const found = /^(mesh-join1\.[A-Za-z0-9_-]+)\n/.exec(output)?.[1];
     if (found) shown.resolve(found);
