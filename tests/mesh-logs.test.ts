@@ -4,13 +4,13 @@ import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { signingKey, savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
-import { MeshError } from "../apps/runner/src/mesh/endpoint.js";
+import { savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
 import { HostMesh, meshAnnouncer, RECOVERY_REMINDER } from "../apps/runner/src/mesh/host.js";
-import { LogStore } from "../apps/runner/src/mesh/log-store.js";
-import { normalRecoveryCode, recoverySigner } from "../apps/runner/src/mesh/logs.js";
+import { fileLogStore } from "../apps/runner/src/mesh/storage.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { decodeMeshCode, encodeMeshCode, parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { normalRecoveryCode, recoverySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
 import { signOperation } from "../packages/shared/src/mesh-log.js";
 import { parseWorkspaceExport } from "../packages/shared/src/workspace-export.js";
 import { workspaceLog, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
@@ -177,7 +177,7 @@ test("a first owner hands a workspace over to a successor log, which its members
 test("a store keeps only operations that count, whichever process wrote them", bounded, async t => {
   const a = await host(t, "Fay");
   const ws = await a.logs.foundWorkspace("Team");
-  const other = new LogStore(join(a.directory, "mesh", "logs"));
+  const other = fileLogStore(join(a.directory, "mesh", "logs"));
   assert.deepEqual(await other.workspace(ws), await a.logs.store.workspace(ws), "a second reader of the same directory sees the same log");
   await a.logs.rename(ws, "Again");
   assert.equal((await other.workspace(ws))?.name, "Again");

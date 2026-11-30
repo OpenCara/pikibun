@@ -1,17 +1,15 @@
-import { chmod, lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
-import type { Refusal } from "../../../../packages/shared/src/log-rules.js";
-import { logDigest, logKinds, type LogKindName, type LogSummary } from "../../../../packages/shared/src/mesh.js";
-import { logLimits, LogTooLarge, OPERATION_ID, operationId, parseOperation, signOperation, verifyOperation, type LogEntry, type LogKind, type LogOperation } from "../../../../packages/shared/src/mesh-log.js";
-import { judgeUser, userLog, vouching, type UserAction, type UserLogState } from "../../../../packages/shared/src/user-log.js";
-import { judgeWorkspace, workspaceLog, type WorkspaceAction, type WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
-import { createFilled } from "../identity.js";
+import type { Refusal } from "./log-rules.js";
+import { logDigest, logKinds, type LogKindName, type LogSummary } from "./mesh.js";
+import type { DeviceSigner } from "./mesh-keys.js";
+import { logLimits, LogTooLarge, OPERATION_ID, operationId, parseOperation, signOperation, verifyOperation, type LogEntry, type LogKind, type LogOperation } from "./mesh-log.js";
+import type { LogStorage } from "./mesh-storage.js";
+import { judgeUser, userLog, vouching, type UserAction, type UserLogState } from "./user-log.js";
+import { judgeWorkspace, workspaceLog, type WorkspaceAction, type WorkspaceLogState } from "./workspace-log.js";
 
 export type AnyAction = UserAction | WorkspaceAction;
 export type AnyEntry = LogEntry<AnyAction>;
 
 const SIGNATURE = /^[A-Za-z0-9_-]{86}$/;
-const ENTRY_FILE_LIMIT = 2 * logLimits.operationBytes;
 const PENDING_LIMIT = 1024;
 const kinds: Record<LogKindName, LogKind<AnyAction>> = { user: userLog, workspace: workspaceLog };
 
@@ -41,11 +39,6 @@ export interface Admission {
   people: string[];
 }
 
-export interface Signer {
-  device: string;
-  key: CryptoKey;
-}
-
 export class RefusedOperation extends Error {
   constructor(readonly reason: Refusal | "invalid" | "waiting") {
     super(reason === "unauthorised" || reason === "founder" || reason === "overridden" ? "This device, or the person it acts for, may not make that change"
@@ -63,25 +56,13 @@ export class LogStore {
   #version = 0;
   #queue: Promise<unknown> = Promise.resolve();
 
-  constructor(readonly root: string) {
-    if (!isAbsolute(root)) throw new Error("The logs' directory must be an absolute path");
-  }
+  constructor(private readonly storage: LogStorage) {}
 
-  async #directory(log?: string): Promise<string> {
-    const path = log ? join(this.root, log) : this.root;
-    await mkdir(path, { recursive: true, mode: 0o700 });
-    const stat = await lstat(path);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`${path} must be a directory`);
-    if (process.platform !== "win32") await chmod(path, 0o700);
-    return path;
-  }
-
-  async #read(directory: string, id: string, kind?: LogKindName): Promise<{ kind: LogKindName; entry: AnyEntry } | undefined> {
+  async #read(log: string, id: string, kind?: LogKindName): Promise<{ kind: LogKindName; entry: AnyEntry } | undefined> {
     try {
-      const path = join(directory, `${id}.json`);
-      const stat = await lstat(path);
-      if (!stat.isFile() || stat.size > ENTRY_FILE_LIMIT) return undefined;
-      const value = recordOf(JSON.parse(await readFile(path, "utf8")));
+      const text = await this.storage.read(log, id);
+      if (text === undefined) return undefined;
+      const value = recordOf(JSON.parse(text));
       const action = recordOf(recordOf(value?.operation)?.action);
       const found = kind ?? (logKinds as readonly unknown[]).find(name => name === action?.kind) as LogKindName | undefined;
       if (!value || !found || typeof value.signature !== "string" || !SIGNATURE.test(value.signature)) return undefined;
@@ -94,28 +75,23 @@ export class LogStore {
 
   async #load(log: string): Promise<Held | undefined> {
     if (!OPERATION_ID.test(log)) return undefined;
-    const directory = join(this.root, log);
-    let stamp: string;
-    try {
-      const stat = await lstat(directory, { bigint: true });
-      if (!stat.isDirectory()) return undefined;
-      stamp = `${stat.ino}:${stat.mtimeNs}`;
-    } catch {
+    let stamp: string | undefined;
+    try { stamp = await this.storage.stamp(log); } catch { stamp = undefined; }
+    if (stamp === undefined) {
       this.#held.delete(log);
       return undefined;
     }
     let held = this.#held.get(log);
     if (held?.stamp === stamp) return held;
     if (!held) {
-      const founding = await this.#read(directory, log);
+      const founding = await this.#read(log, log);
       if (!founding || founding.entry.operation.log !== undefined) return undefined;
       held = { kind: founding.kind, entries: new Map([[log, founding.entry]]), stamp: "" };
     }
     let changed = held.stamp === "";
-    for (const name of await readdir(directory)) {
-      const id = name.endsWith(".json") ? name.slice(0, -5) : "";
+    for (const id of await this.storage.ids(log)) {
       if (!OPERATION_ID.test(id) || held.entries.has(id)) continue;
-      const read = await this.#read(directory, id, held.kind);
+      const read = await this.#read(log, id, held.kind);
       if (!read || read.entry.operation.log !== log) continue;
       held.entries.set(id, read.entry);
       changed = true;
@@ -163,9 +139,9 @@ export class LogStore {
 
   async logs(): Promise<{ id: string; kind: LogKindName }[]> {
     let names: string[];
-    try { names = await readdir(this.root); } catch { return []; }
+    try { names = await this.storage.logs(); } catch { return []; }
     const found: { id: string; kind: LogKindName }[] = [];
-    for (const id of names.sort()) {
+    for (const id of [...names].sort()) {
       const kind = await this.kind(id);
       if (kind) found.push({ id, kind });
     }
@@ -280,15 +256,14 @@ export class LogStore {
     };
     const ordered = [...keep].sort((left, right) => depthOf(left) - depthOf(right) || (left < right ? -1 : 1));
     if (ordered.length) {
-      const directory = await this.#directory(log);
       const next: Held = held ?? { kind, entries: new Map(), stamp: "" };
       for (const id of ordered) {
         const entry = fresh.get(id)!;
-        await createFilled(join(directory, `${id}.json`), JSON.stringify(entry));
+        await this.storage.write(log, id, JSON.stringify(entry));
         next.entries.set(id, entry);
       }
-      const stat = await lstat(directory, { bigint: true });
-      next.stamp = next.entries.size === (await readdir(directory)).filter(name => name.endsWith(".json")).length ? `${stat.ino}:${stat.mtimeNs}` : "stale";
+      const stamp = await this.storage.stamp(log);
+      next.stamp = stamp !== undefined && next.entries.size === (await this.storage.ids(log)).length ? stamp : "stale";
       next.judged = undefined;
       this.#changed(log, next);
     }
@@ -302,14 +277,14 @@ export class LogStore {
     return { added: ordered, refused, waiting: park(waiting), missing: [...missing].sort(), people: people.sort() };
   }
 
-  async sign<A extends AnyAction>(signer: Signer, kind: LogKindName, target: { log?: string; actor?: string }, action: A): Promise<LogEntry<A>> {
+  async sign<A extends AnyAction>(signer: DeviceSigner, kind: LogKindName, target: { log?: string; actor?: string }, action: A): Promise<LogEntry<A>> {
     const seen = target.log ? await this.heads(target.log) : [];
     if (target.log && !seen.length) throw new Error("This host doesn't hold that log");
     const operation: LogOperation<AnyAction> = {
       ...(target.log ? { log: target.log } : {}), ...(target.actor ? { actor: target.actor } : {}),
       device: signer.device, seen, at: new Date().toISOString(), action,
     };
-    const entry = await signOperation(signer.key, operation, kinds[kind]);
+    const entry = await signOperation(message => signer.sign(message), operation, kinds[kind]);
     const admission = await this.add(target.log ?? entry.id, kind, [entry]);
     if (!admission.added.includes(entry.id)) throw new RefusedOperation(admission.refused.find(item => item.id === entry.id)?.reason ?? "waiting");
     return entry as LogEntry<A>;
@@ -317,7 +292,7 @@ export class LogStore {
 
   async forget(log: string): Promise<void> {
     if (!OPERATION_ID.test(log)) return;
-    await rm(join(this.root, log), { recursive: true, force: true });
+    await this.storage.forget(log);
     this.#held.delete(log);
     this.#pending.delete(log);
     this.#version++;

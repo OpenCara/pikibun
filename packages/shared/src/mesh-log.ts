@@ -83,9 +83,12 @@ async function signedByDevice(signed: SignedOperation<unknown>): Promise<boolean
   }
 }
 
-export async function signOperation<A>(deviceKey: CryptoKey, operation: LogOperation<A>, kind: LogKind<A>): Promise<LogEntry<A>> {
+export type OperationSigner = CryptoKey | ((message: Uint8Array) => Promise<Uint8Array>);
+
+export async function signOperation<A>(deviceKey: OperationSigner, operation: LogOperation<A>, kind: LogKind<A>): Promise<LogEntry<A>> {
   const checked = parseOperation(operation, kind);
-  const signature = base64url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, deviceKey, message(checked))));
+  const signed = typeof deviceKey === "function" ? await deviceKey(message(checked)) : new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, deviceKey, message(checked)));
+  const signature = base64url(signed);
   const entry = { id: await operationId(checked), operation: checked, signature };
   if (!await signedByDevice(entry)) throw new Error("The operation names another device than the key that signs it");
   return entry;
