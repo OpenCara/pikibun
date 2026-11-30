@@ -144,8 +144,13 @@ settings by section).
 - **Members join by a code each**, with the role the file lists, which the command prints. The file can't carry
   them into the log, as [a founding operation could](mesh-log.md#founding): a member of the server has no log yet
   for it to name.
+- **The log records who each member became**: the importer as the file's owner (or as `--as` says), and whoever
+  uses an owner's code that names a member (`pikibun mesh invite --member`). Hosts go by those records when they
+  give the sessions that Pikibun server made to people of the mesh
+  ([the records, and who may make one](mesh-host-alone.md#who-a-member-of-the-pikibun-server-became)).
 - **The settings aren't read yet.** The file is kept beside the host's logs (`mesh/imports`), and the workspace's
-  log records which server and workspace it came from; each later step maps the sections it takes over.
+  log records which server and workspace it came from; each later step maps the sections it takes over. Its list of
+  members is read, on the host that keeps it, to name a member by login or name.
 - **The export is the Pikibun server's** (`--mesh-export`, [what a file holds](workspace-export.md)). A test writes
   a file from a filled database and imports it; no file from a real deployment was tried.
 - **A workspace's Data export isn't that file**, though it carries the same format name, and the command says so.

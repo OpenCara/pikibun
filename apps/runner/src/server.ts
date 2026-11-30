@@ -19,6 +19,8 @@ import { PortableLeases } from "./portable-lease.js";
 import { assertSandboxKept, lastRan, recordRan, runsSandboxed } from "./sandbox-record.js";
 
 export const MOVED_SESSION = "This session was moved to another server this computer is paired with";
+export const GIVEN_SESSION = "This session is being given to its workspace in Pikibun's network, where its members reach it from now on";
+const GIVEN_NOTICE = "The session was given to its workspace in Pikibun's network; a new operation needs asking again.";
 const KEPT_FILE = "portable.json";
 const KEPT_BYTES = 256 * 1024;
 const ARCHIVED_FILE = "portable-archived.json";
@@ -151,6 +153,7 @@ export class RunnerService {
   async get(id: string): Promise<RunnerSession> {
     assertId(id);
     if (this.closed) throw new RunnerError(503, "Runner service is closed");
+    if (this.config.withheld?.(id)) throw new RunnerError(410, GIVEN_SESSION);
     const existing = this.sessions.get(id);
     if (existing) {
       const session = await existing;
@@ -477,21 +480,66 @@ export class RunnerService {
     return { session: binding.session, kept };
   }
 
-  private async rebind(binding: RunnerBinding, directory: string, sources: readonly string[]): Promise<void> {
+  private async rebind(binding: RunnerBinding, directory: string, sources: readonly string[], given?: { packed: boolean }): Promise<void> {
     const ownerConfig = join(directory, "sandbox", OWNER_CONFIG);
-    const pinned = await readFile(ownerConfig, "utf8").catch(() => undefined);
+    const pinned = given?.packed ? undefined : await readFile(ownerConfig, "utf8").catch(() => undefined);
     const path = join(directory, "binding.json");
     const restoreOwnerConfig = async () => {
+      if (given?.packed) return;
       await rm(ownerConfig, { force: true });
       if (pinned !== undefined) await writeFile(ownerConfig, pinned, { mode: 0o400, flag: "wx" });
     };
-    await rm(ownerConfig, { force: true });
+    if (!given?.packed) await rm(ownerConfig, { force: true });
     const staged = new RunnerSession(binding, directory, this.config);
-    try { await staged.rebind(sources); }
+    try { await staged.rebind(sources, given ? { files: !given.packed, interrupted: GIVEN_NOTICE } : {}); }
     catch (error) { await restoreOwnerConfig().catch(() => {}); throw error; }
     finally { await staged.sandbox.close().catch(() => {}); }
     try { await replaceFile(path, JSON.stringify(binding)); }
-    catch { throw new RunnerError(503, "The session's new record couldn't be saved on this host. Bring it here again to finish"); }
+    catch {
+      throw new RunnerError(503, given ? "The session's new record couldn't be saved on this host. Give it again to finish"
+        : "The session's new record couldn't be saved on this host. Bring it here again to finish");
+    }
+  }
+
+  async release(id: string): Promise<void> {
+    assertId(id);
+    await this.packing.get(id);
+    const pending = this.sessions.get(id);
+    if (!pending) return;
+    const session = await pending.catch(() => undefined);
+    if (session && (await exists(join(session.directory, WORK_MARKER)) || (await session.view()).busy)) throw new RunnerError(409, "This session is working. Stop it, or wait for it to finish");
+    if (this.sessions.get(id) !== pending) return;
+    if (session) await this.evict(id, session);
+    else this.sessions.delete(id);
+  }
+
+  async adopt(source: string, home: string, input: unknown): Promise<void> {
+    if (this.closed) throw new RunnerError(503, "Runner service is closed");
+    const id = assertId((input as RunnerBinding | null)?.session?.id ?? "");
+    const binding = immutable(this.binding(input, id));
+    const directory = join(this.dataDir, "sessions", id);
+    const moved = source === directory;
+    if (this.sessions.has(id)) throw new RunnerError(409, "This host has a session with that ID open already");
+    let current: RunnerBinding;
+    try { current = JSON.parse(await readFile(join(source, "binding.json"), "utf8")) as RunnerBinding; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new RunnerError(404, "Session not found"); throw error; }
+    if (current?.session?.id !== id || await realpath(source) !== source) throw new RunnerError(403, "Invalid session storage");
+    if (await exists(join(source, WORK_MARKER))) throw new RunnerError(409, "This session is working. Stop it, or wait for it to finish");
+    assertSandboxKept(await lastRan(source), runsSandboxed(binding, this.config), this.config.sessionsLeaveSandbox === true);
+    const packed = await settlePack(source);
+    if (!moved) {
+      if (await exists(directory)) throw new RunnerError(409, "This host has a session with that ID already");
+      try { await rename(source, directory); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EXDEV") throw new RunnerError(409, "This session's folder is on another file system than this host's sessions, and isn't copied across");
+        throw error;
+      }
+    }
+    try { await this.rebind(binding, directory, [id], { packed }); }
+    catch (error) {
+      if (!(error instanceof RunnerError && error.status === 503) && home !== directory && !await exists(home)) await rename(directory, home).catch(() => {});
+      throw error;
+    }
   }
 
   async provision(input: unknown, ticket: RunnerTicket): Promise<RunnerSession> {

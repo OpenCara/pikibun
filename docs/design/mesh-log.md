@@ -187,9 +187,10 @@ profile.
 - **A dropped setting gives the earlier value back.** What an admin set that her removal hadn't seen goes with her,
   and the key has the value it had before.
 - **Never a secret** ([decision 6](mesh.md#decisions)): every host that holds the log reads them.
-- **What is kept there so far.** In a workspace's log, where it was imported from (`import.source`) and its tool
-  groups (`tools.group.`, `tools.member.` and the same after `reserved.`,
-  [step 4](mesh-sessions.md#tool-groups)). In a person's, their `name`.
+- **What is kept there so far.** In a workspace's log, where it was imported from (`import.source`), who each
+  member of that Pikibun server became (`reserved.import.member.`, an owner's:
+  [the records](mesh-host-alone.md#the-record)) and its tool groups (`tools.group.`, `tools.member.` and the same
+  after `reserved.`, [step 4](mesh-sessions.md#tool-groups)). In a person's, their `name`.
 
 ## Handing a workspace over
 

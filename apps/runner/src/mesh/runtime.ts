@@ -1,12 +1,14 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LocalModelSummary } from "../../../../packages/shared/src/connector.js";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import { meshLimits, type MeshModel } from "../../../../packages/shared/src/mesh.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
-import { retiredToolNames, toolNames, type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView } from "../../../../packages/shared/src/types.js";
+import {
+  canonicalToolName, retiredToolNames, toolNames, type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView,
+} from "../../../../packages/shared/src/types.js";
 import type { LogLine } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { actOnSession, RunnerService, type SessionAction } from "../server.js";
@@ -14,6 +16,23 @@ import type { RunnerConfig } from "../session.js";
 
 const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["github_read", "github_comment", "github_merge", "github_issue", "git_push", "schedule", "sessions", "source_read"];
 const AGENT = "mesh";
+const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const BINDING_BYTES = 4 * 1024 * 1024;
+
+export const meshRunnerDirectory = (mesh: string): string => join(mesh, "runner");
+
+export interface ServerSessions {
+  directory: string;
+  hold?(session: string): Promise<void>;
+  free?(session: string): Promise<void>;
+}
+
+export interface ServerMade {
+  id: string;
+  directory: string;
+  home: string;
+  binding: RunnerBinding;
+}
 
 export interface HostedSession {
   id: string;
@@ -47,6 +66,7 @@ export interface SessionRuntime {
   start(start: SessionStart): Promise<HostedSession>;
   act(session: string, action: RuntimeAction, person: string, body: unknown): Promise<unknown>;
   view(session: string): Promise<SessionView>;
+  adopt?(made: ServerMade, binding: RunnerBinding): Promise<HostedSession>;
   resume?(): Promise<void>;
   close(): Promise<void>;
 }
@@ -86,6 +106,53 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
       tools: toolNames.filter(tool => !(retiredToolNames as readonly string[]).includes(tool) && !SERVED_BY_A_PIKIBUN_SERVER.includes(tool)), modelId: model, createdAt,
     },
     model: { id: model, workspaceId: start.workspace, name: model.slice(0, 200), provider: start.model.provider, modelId: start.model.modelId, connectorId: start.host.device, connectorOwnerId: start.host.person },
+  };
+}
+
+export function serverMade(value: unknown, id: string): RunnerBinding | undefined {
+  const binding = value as Partial<RunnerBinding> | null;
+  const text = (field: unknown, most: number): field is string => typeof field === "string" && field.length > 0 && field.length <= most && !/[\x00-\x1f\x7f]/.test(field);
+  if (!binding || hostedSession(binding, id) || binding.session?.id !== id || !text(binding.session.workspaceId, 128) || !text(binding.session.ownerId, 128)
+    || binding.owner?.id !== binding.session.ownerId || typeof binding.session.title !== "string" || typeof binding.session.createdAt !== "string"
+    || !binding.agent || !Array.isArray(binding.agent.tools) || typeof binding.agent.instructions !== "string"
+    || !binding.model || !text(binding.model.provider, 100) || !text(binding.model.modelId, 200)) return undefined;
+  return binding as RunnerBinding;
+}
+
+export async function serverMadeSessions(served: string, runner: string): Promise<ServerMade[]> {
+  const found = new Map<string, ServerMade>();
+  for (const folder of [join(runner, "sessions"), join(served, "sessions")]) {
+    let names: string[];
+    try { names = await readdir(folder); } catch { continue; }
+    for (const name of names.sort()) {
+      if (!SESSION_NAME.test(name) || found.has(name)) continue;
+      try {
+        const path = join(folder, name, "binding.json");
+        const stat = await lstat(path);
+        const binding = stat.isFile() && stat.size <= BINDING_BYTES ? serverMade(JSON.parse(await readFile(path, "utf8")), name) : undefined;
+        if (binding) found.set(name, { id: name, directory: join(folder, name), home: join(served, "sessions", name), binding });
+      } catch { }
+    }
+  }
+  return [...found.values()].sort((left, right) => (left.binding.session.createdAt < right.binding.session.createdAt ? 1 : left.binding.session.createdAt > right.binding.session.createdAt ? -1 : left.id < right.id ? -1 : 1));
+}
+
+export function adoptedBinding(server: RunnerBinding, to: Pick<SessionStart, "workspace" | "owner" | "host">): RunnerBinding {
+  const made = Date.parse(server.session.createdAt);
+  const title = server.session.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200).trim() || "Untitled session";
+  const binding = meshBinding({ id: server.session.id, title, model: { provider: server.model.provider, modelId: server.model.modelId }, ...to },
+    new Date(Number.isFinite(made) ? made : 0).toISOString());
+  const { repositories, repositoryMode, branch, hostEnvironment, hostDirectory } = server.session;
+  return {
+    ...binding,
+    session: {
+      ...binding.session, ...(repositories?.length ? { repositories } : {}), ...(repositoryMode ? { repositoryMode } : {}), ...(branch ? { branch } : {}),
+      ...(hostEnvironment ? { hostEnvironment } : {}), ...(hostDirectory ? { hostDirectory } : {}),
+    },
+    agent: {
+      ...binding.agent, instructions: server.agent.instructions,
+      tools: server.agent.tools.filter(tool => typeof tool === "string" && !SERVED_BY_A_PIKIBUN_SERVER.includes(canonicalToolName(tool))),
+    },
   };
 }
 
@@ -188,6 +255,15 @@ export class RunnerRuntime implements SessionRuntime {
     await this.#started();
     if (!await this.#read(id)) throw new RunnerError(404, "Session not found");
     return (await this.#service.get(id)).view();
+  }
+
+  async adopt(made: ServerMade, binding: RunnerBinding): Promise<HostedSession> {
+    await this.#started();
+    const planned = hostedSession(binding, made.id);
+    if (!planned) throw new RunnerError(400, "Invalid session");
+    await this.#service.adopt(made.directory, made.home, binding);
+    this.#hosted.set(made.id, planned);
+    return planned;
   }
 
   resume(): Promise<void> {

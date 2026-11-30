@@ -85,7 +85,7 @@ test("the host refuses malformed requests and reports what this machine would ru
     for (const malformed of [
       { type: "inspect", id: 1, extra: true },
       { type: "launch", id: 2 },
-      { type: "start", id: 3 },
+      { type: "start", id: 3, server: "" },
       { type: "start", id: 4, server: "https://pikibun.example", pairing: { id: "not-a-pairing-id", code: pairing.code } },
       { type: "start", id: 5, server: "https://pikibun.example", pairing: { ...pairing, code: "short" } },
       { type: "view", id: 6, sessionId: "../session" },
@@ -154,6 +154,40 @@ test("starting needs consent where unsandboxed, a pairing, and the paired server
       await host.next(event => event.type === "status" && event.state === "stopped");
     } finally { await release(); }
     assert.ok(!JSON.stringify(host.events).includes(pairing.code));
+  } finally {
+    await host.close();
+  }
+});
+
+test("asked to start with no server, the host serves the mesh alone: it needs no pairing, and says whose device it is", async t => {
+  if (process.platform !== "darwin" && process.platform !== "linux") { t.skip("the connector runs on macOS and Linux"); return; }
+  const stateDir = await realpath(await mkdtemp(join(tmpdir(), "pikibun-app-host-alone-")));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  const host = await launch(stateDir, stateDir);
+  try {
+    const refused = await host.request({ type: "start", pairing, allowFaux: true, unsandboxedConsent: true });
+    assert.deepEqual(refused.type === "result" && !refused.ok && refused.error, { code: "setup", message: "A pairing code is a Pikibun server's: name the server it is from." });
+    const started = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true });
+    assert.ok(started.type === "result" && started.ok, JSON.stringify(started));
+    const connected = await host.next(event => event.type === "status" && event.state === "connected");
+    assert.ok(connected.type === "status" && connected.server === undefined && connected.connectorId === undefined, JSON.stringify(connected));
+    const starting = host.events.find(event => event.type === "status" && event.state === "starting");
+    assert.ok(starting?.type === "status" && starting.server === undefined);
+    await host.next(event => event.type === "log" && /^It is a device of person [A-Za-z0-9_-]{43}, and keeps 0 workspaces you are in\./.test(event.message));
+    const logged = host.events.flatMap(event => (event.type === "log" ? [event.message] : []));
+    assert.ok(logged.some(message => message.startsWith("This host is paired with no Pikibun server")) && logged.some(message => message.startsWith("Mesh endpoint: device ")), logged.join("\n"));
+    assert.ok(!logged.some(message => /Connected to|Settings \u203a Hosts/.test(message)), logged.join("\n"));
+    assert.ok(!host.events.some(event => event.type === "status" && (event.state === "connecting" || event.state === "disconnected")), "it connects to nothing");
+    const again = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true });
+    assert.equal(again.type === "result" && !again.ok ? again.error.code : undefined, "already-running");
+    const unread = await host.request({ type: "view", sessionId: "session" });
+    assert.equal(unread.type === "result" && !unread.ok ? unread.error.code : undefined, "not-running", "the app's own reading is of a Pikibun server's sessions, and it serves none");
+    const inspected = await host.request({ type: "inspect", allowFaux: true });
+    assert.equal(inspected.type === "result" && inspected.ok ? inspected.inspection?.pairedServer : "unread", undefined, "and it made no pairing");
+    const stopped = await host.request({ type: "stop" });
+    assert.ok(stopped.type === "result" && stopped.ok, JSON.stringify(stopped));
+    await host.next(event => event.type === "status" && event.state === "stopped");
+    assert.ok(!host.events.some(event => event.type === "failed"), JSON.stringify(host.events.filter(event => event.type === "failed")));
   } finally {
     await host.close();
   }

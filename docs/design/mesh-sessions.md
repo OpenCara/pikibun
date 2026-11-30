@@ -50,9 +50,10 @@ address that leads nowhere (`<person>@person.pikibun.invalid`): a person's log h
 Sessions made through a Pikibun server are another matter. They are on their hosts, in the same form, but their
 bindings name that server's workspace row and user. A workspace's log records which server and workspace it was
 [imported from](mesh-hosts.md#moving-a-workspace-from-a-pikibun-server) (`import.source`), which says which log
-such a session belongs to; nothing yet says which person its owner became. So step 4 doesn't reach them: they stay
-with the Pikibun server until the step that takes the apps off it rewrites their bindings
-([Not built](#not-built)).
+such a session belongs to, and who each of that server's members became. A host's person has the host give such a
+session to the person its owner became: its binding is then written again as above, in the mesh's directory, and
+from then on it is a session of the mesh like any other. Until then nothing over the mesh reaches it
+([how, and what a given session keeps](mesh-host-alone.md#giving-the-sessions)).
 
 ## Two sets of sessions, until step 5
 
@@ -62,10 +63,12 @@ No rule of the cut-over lets a session be decided by both, so on the branch a ho
 - **The mesh's**, in `mesh/runner` in its state directory: started and reached over iroh, decided from the logs.
   Nothing in them asks a Pikibun server anything, and a call that would need one is refused
   (`RunnerRuntime`, which gives the runner no control plane at all).
-- **The Pikibun server's**, in `runner`, as before: reached through the relay and decided by that server.
+- **The Pikibun server's**, in `runner`, as before: reached through the relay and decided by that server. A host
+  that is paired with one serves them; a host [with no pairing](mesh-host-alone.md#a-host-that-starts-alone) only
+  keeps them.
 
-A host needs a pairing with a Pikibun server to start at all until the step that removes that
-([Not built](#not-built)).
+A session is in one set at a time. It moves from the Pikibun server's to the mesh's when its host
+[gives it](mesh-host-alone.md#giving-the-sessions), and never back.
 
 ## How a host decides
 
@@ -299,9 +302,6 @@ Six choices of this step were the owner's to make, and they agreed to each as bu
 - **The apps as askers** (step 5). Nothing but another host's `pikibun mesh sessions --host` and the tests asks a
   host for a session; no command starts or messages one. An app's side asks all four requests
   ([what it asks](mesh-apps.md#what-it-asks)), in its tests only: no app calls it yet.
-- **Reaching the sessions a Pikibun server made**, and saying which person each one's owner became: with step 5,
-  which is when they leave that server.
-- **A host that starts with no Pikibun server.** `pikibun connect` still needs its pairing.
 - **The rest of what a session's record holds**: a new title, archiving and packing, brief tool output for
   everyone, deleting. And the actions that need what later steps move: backups and restores, forks, tunnels, sudo,
   browsing the host's directories.

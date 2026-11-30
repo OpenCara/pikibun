@@ -53,6 +53,7 @@ export interface RunnerConfigSource {
   connection(): Promise<Generation>;
   requireGeneration(generation: Generation): void;
   buildCaches?: BuildCacheStore;
+  withheld?(sessionId: string): boolean;
 }
 
 function runnerExtensions(source: RunnerConfigSource, extensions: HostExtensions): NonNullable<RunnerConfig["extensions"]> {
@@ -80,6 +81,7 @@ export function connectorRunnerConfig(source: RunnerConfigSource, repositoryCach
     resources: options.resources, unsandboxed: options.unsandboxed === true,
     ...(options.unsandboxed === true && options.sessionsLeaveSandbox === true ? { sessionsLeaveSandbox: true } : {}),
     ...(options.privateEnvironment?.length ? { privateEnvironment: options.privateEnvironment } : {}),
+    ...(source.withheld ? { withheld: (sessionId: string) => source.withheld!(sessionId) } : {}),
     pikiHostSignIn: process.env.PIKIBUN_PIKI_HOST_SIGN_IN === "1",
     ...(options.sandboxBackend && !options.unsandboxed ? { sandboxBackend: options.sandboxBackend } : {}),
     resolveModels: model => {

@@ -723,7 +723,9 @@ A host answers its peers' requests for the sessions it keeps for the mesh, with 
   this for every app; without one, a reader's device would otherwise hold what a reader may not see.
 - **Two sets of sessions that don't meet.** The mesh's sessions are in a directory of their own, served by a runner
   that has no control plane: a call that would ask a Pikibun server fails, with nothing to fall back to. The Pikibun
-  server's sessions aren't reached over the mesh, and the mesh's aren't reached by a ticket.
+  server's sessions aren't reached over the mesh, and the mesh's aren't reached by a ticket. A session crosses once,
+  from the first set to the second, when its host's own person has the host give it
+  ([below](#sessions-a-pikibun-server-made-given-to-the-mesh)).
 - **A host shares itself.** It takes sessions from other members only in the workspaces its own person shared it
   with, a list kept on the host. On a host without the sandbox, commands run only for the host's person.
 - **What it allowed is kept.** A removal reaches a host when it next syncs
@@ -733,6 +735,37 @@ A host answers its peers' requests for the sessions it keeps for the mesh, with 
   device already sent runs on while its person may write; a browser's key is limited only in time; nothing limits how
   often a member asks; the host's own person reads every session on it; and a modified host skips all of this for
   what it runs.
+
+## Sessions a Pikibun server made, given to the mesh
+
+A host starts with no Pikibun server, and gives the sessions such a server made to the people their owners became
+([design](mesh-host-alone.md)). What keeps that safe:
+
+- **A host alone opens nothing new.** With no pairing it is the endpoint, the logs and the mesh's sessions a paired
+  host already had, and nothing else: no connection to a Pikibun server, no Pikibun of the computer's own, no
+  identity key.
+- **Only the host's own person gives, and only by naming the workspace.** Giving is a command in the host's own
+  `0700` directory, never a request over the network. Without `--give` it only lists: each session, whom it would
+  go to, the log's ID and who imported it. The host's person must have a role in the workspace.
+- **Whose a session becomes is an owner's word in the log.** A record that a person was a member of the Pikibun
+  server is a setting under `reserved.`, which the logs' rules keep for owners: an admin's doesn't count on any
+  host. A host gives a session only to someone with a role in the workspace now.
+- **Which workspace a session is in is fixed when the workspace is founded.** A host reads where a workspace was
+  imported from in the founding operation of the first log of its chain that it keeps, not in a setting someone may
+  change, so nobody points a workspace at another one's sessions afterwards.
+- **A session is in one set of sessions at a time.** A paired host's runner for its Pikibun server closes a session
+  before it is given, opens none while one is being given, and lets go of none that is working. The session's
+  folder then leaves where that runner looks.
+- **What a session's owner had on the Pikibun server stays behind.** Its new record carries no environment
+  variables, Git address or account of the member it belonged to, and none of the tools a Pikibun server served.
+- **Idle, and whole.** Only a session with nothing running or waiting is given. Its folder moves by a rename, then
+  its record is written; a host stopped in between leaves a folder nobody reaches, which the next run finishes.
+- **Not covered:** the file a workspace is imported from proves nothing, so whoever imports it and the workspace's
+  owners decide who becomes the owner of whose sessions; anyone can found a workspace that says it was imported
+  from another's, and a host's person who gives it their sessions has given them, which is why the command lists
+  first; a session given by a wrong record isn't given back; a host that keeps only a handed-over workspace's
+  successor believes its founding for where it came from; and every member reads which account on the Pikibun
+  server each recorded person was.
 
 ## An app's side of the mesh
 

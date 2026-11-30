@@ -206,7 +206,7 @@ The table has 227 names. 218 are ones the app asked a Pikibun server: 17 are now
 | Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups: the logs. Deleting and restoring, the invite link, requests to join and adding a member by an ID: gone. Repositories, sources, accounts brought to it, push identities, MCP servers, extensions, the network policy, the database, build caches, memory, schedules, presets, the export, and the settings no host reads from the log yet: wait |
 | Settings › Sharing MCP servers | Waits for step 6 |
 | Settings › Administration | Gone: nobody administers a mesh |
-| Settings › Local hosts (the desktop builds) | A host this app starts was paired with a Pikibun server by a code the app made there: gone. Starting one that needs no Pikibun server waits for part 5e, which builds that host |
+| Settings › Local hosts (the desktop builds) | A host this app starts was paired with a Pikibun server by a code the app made there: gone. Starting one that needs no Pikibun server: the host is built, and starts alone on a `start` that names no server ([its note](mesh-host-alone.md#the-apps-host)); the screen that asks it so waits |
 | Settings › Self host (the desktop builds) | Gone with what it ran: a Pikibun server on this computer |
 | Settings › Appearance, the app's own updates, the command palette | As they were: none of them asked a Pikibun server |
 

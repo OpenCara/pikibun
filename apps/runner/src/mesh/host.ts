@@ -6,12 +6,13 @@ import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys
 import type { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../identity.js";
+import { ImportedMembers } from "../imported-members.js";
 import { ConnectorSetupError } from "../protocol.js";
 import { MeshControl } from "./control.js";
 import { deviceKey } from "./device-key.js";
 import { irohTransport, meshReporter, type Iroh } from "./iroh.js";
 import { HostLogs, recoverySaved } from "./logs.js";
-import type { SessionAuthority, SessionRuntime } from "./runtime.js";
+import type { ServerSessions, SessionAuthority, SessionRuntime } from "./runtime.js";
 import { MeshSessions } from "./sessions.js";
 import { fileLogStore } from "./storage.js";
 
@@ -34,6 +35,7 @@ export interface HostMeshOptions {
   syncMs?: number;
   background?: boolean;
   sessions?(authority: SessionAuthority, device: string): SessionRuntime | Promise<SessionRuntime>;
+  served?: ServerSessions;
   now?(): number;
 }
 
@@ -110,13 +112,16 @@ export class HostMesh {
     let started: HostMesh | undefined;
     let logs: HostLogs | undefined;
     let sessions: MeshSessions | undefined;
+    let imported: ImportedMembers | undefined;
     const endpoint = await MeshEndpoint.open({
       transport: irohTransport(options.iroh), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
       report: meshReporter(hooks.log),
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
       handle: (request, peer, asked) => {
-        if (!logs || !sessions || !started) throw new MeshError(503, "This host is still starting");
-        return isMeshSessionRequest(request) ? sessions.answer(request, peer, asked) : logs.answer(request, peer);
+        if (!logs || !sessions || !imported || !started) throw new MeshError(503, "This host is still starting");
+        if (isMeshSessionRequest(request)) return sessions.answer(request, peer, asked);
+        const answering = logs;
+        return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer)) : logs.answer(request, peer);
       },
     });
     let runtime: SessionRuntime | undefined;
@@ -125,7 +130,10 @@ export class HostMesh {
       logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
         { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), pulled: () => { void reviewing.sessions?.review(); } });
       const person = await logs.person();
-      sessions = new MeshSessions(meshDirectory(directory), logs, endpoint, { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}) });
+      const failures = new FailureLog(hooks.log);
+      imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));
+      sessions = new MeshSessions(meshDirectory(directory), logs, endpoint,
+        { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}) });
       reviewing.sessions = sessions;
       if (options.sessions) {
         runtime = await options.sessions(sessions.authority(), key.publicKey);

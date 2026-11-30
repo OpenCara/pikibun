@@ -1,9 +1,10 @@
-import { mkdir, readFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import {
-  meshLimits, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary,
+  importedMember, meshLimits,
+  type ImportSource, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
 import { MeshError, type MeshAsked, type MeshEnd, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
@@ -19,10 +20,13 @@ import { isRevision } from "../../../../packages/shared/src/view-patch.js";
 import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../identity.js";
+import { importOrigin } from "../imported-members.js";
 import { RunnerError } from "../protocol.js";
 import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
 import { shapedAnswer } from "./answers.js";
-import type { HostedSession, RuntimeAction, SessionAuthority, SessionRuntime } from "./runtime.js";
+import {
+  adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
+} from "./runtime.js";
 import { MeshViews } from "./views.js";
 
 const SHARED_FILE = "shared.json";
@@ -40,10 +44,38 @@ const WATCHED = "watch";
 const LISTED = "sessions";
 const STARTED = "create";
 const ACTED = "act:";
+const GIVEN_AT_ONCE = 50;
 
 export interface MeshSessionsOptions {
   log?: LogLine;
   now?: () => number;
+  served?: ServerSessions;
+}
+
+export interface AdoptedSession {
+  session: string;
+  title: string;
+  createdAt: string;
+  member: string;
+  person?: string;
+  name?: string;
+  outcome: "given" | "gives" | "stays";
+  reason?: string;
+}
+
+export interface Adoption {
+  workspace: string;
+  name: string;
+  importer: { person: string; name?: string };
+  source: ImportSource;
+  given: boolean;
+  sessions: AdoptedSession[];
+}
+
+export interface ServerMadeWorkspace {
+  workspace: string;
+  sessions: number;
+  imported: { id: string; name: string }[];
 }
 
 interface Asker {
@@ -86,6 +118,8 @@ export class MeshSessions {
   readonly #changing = new Map<string, Promise<void>>();
   readonly #stopping = new AbortController();
   readonly #now: () => number;
+  readonly #served: ServerSessions;
+  #adopting: Promise<unknown> = Promise.resolve();
   #runtime?: SessionRuntime;
   #shared?: Set<string>;
   #reviewed = -1;
@@ -95,6 +129,7 @@ export class MeshSessions {
     this.#failures = new FailureLog(options.log);
     this.#now = options.now ?? Date.now;
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
+    this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
   }
 
   async serve(runtime: SessionRuntime): Promise<void> {
@@ -274,6 +309,84 @@ export class MeshSessions {
     return sessions;
   }
 
+  async serverMade(): Promise<{ directory: string; workspaces: ServerMadeWorkspace[] }> {
+    const counts = new Map<string, number>();
+    for (const made of await serverMadeSessions(this.#served.directory, meshRunnerDirectory(this.directory))) {
+      counts.set(made.binding.session.workspaceId, (counts.get(made.binding.session.workspaceId) ?? 0) + 1);
+    }
+    const imported = new Map<string, { id: string; name: string }[]>();
+    for (const kept of await this.logs.workspaces()) {
+      if (kept.continued) continue;
+      const source = (await importOrigin(this.logs, kept.id))?.source;
+      if (source && counts.has(source.workspace)) imported.set(source.workspace, [...imported.get(source.workspace) ?? [], { id: kept.id, name: kept.name }]);
+    }
+    return {
+      directory: this.#served.directory,
+      workspaces: [...counts].sort(([left], [right]) => (left < right ? -1 : 1)).map(([workspace, sessions]) => ({ workspace, sessions, imported: imported.get(workspace) ?? [] })),
+    };
+  }
+
+  adoption(named: string, give = false): Promise<Adoption> {
+    const work = this.#adopting.then(() => this.#adoption(named, give));
+    this.#adopting = work.catch(() => {});
+    return work;
+  }
+
+  async #adoption(named: string, give: boolean): Promise<Adoption> {
+    const followed = await this.#workspace(named);
+    const host = (await this.logs.me()).person;
+    if (!followed?.state.roles[host]) throw new MeshError(404, "This host keeps no such workspace, or you have no role in it");
+    const origin = await importOrigin(this.logs, followed.id);
+    if (!origin) throw new MeshError(409, "That workspace wasn't imported from a Pikibun server, so no session a Pikibun server made is its");
+    const { source } = origin;
+    if (give && !this.#runtime?.adopt) throw new MeshError(409, "This host gives sessions while it runs (\"pikibun connect\", or the app's host)");
+    const models = await this.#runtime?.models();
+    const sessions: AdoptedSession[] = [];
+    let given = 0;
+    for (const made of await serverMadeSessions(this.#served.directory, meshRunnerDirectory(this.directory))) {
+      if (made.binding.session.workspaceId !== source.workspace) continue;
+      const item = await this.#adopted(made, followed, host, models, give && given < GIVEN_AT_ONCE);
+      if (item.outcome === "given") given++;
+      sessions.push(item);
+    }
+    const importer = plain((await this.logs.store.user(origin.importer))?.settings.name, 100, "");
+    return { workspace: followed.id, name: followed.state.name, importer: { person: origin.importer, ...(importer ? { name: importer } : {}) }, source, given: give, sessions };
+  }
+
+  async #adopted(made: ServerMade, workspace: Followed, host: string, models: readonly { provider: string; modelId: string }[] | undefined, give: boolean): Promise<AdoptedSession> {
+    const { session, model } = made.binding;
+    const item = { session: made.id, title: plain(session.title, 200, "Untitled session"), createdAt: session.createdAt, member: session.ownerId };
+    const person = await importedMember(workspace.state.settings, session.ownerId);
+    if (!person) return { ...item, outcome: "stays", reason: "nobody is recorded as who its owner there became" };
+    const user = await this.logs.store.user(person);
+    const name = typeof user?.settings.name === "string" ? plain(user.settings.name, 100, "") : "";
+    const whose = { ...item, person, ...(name ? { name } : {}) };
+    const stays = (reason: string): AdoptedSession => ({ ...whose, outcome: "stays", reason });
+    if (!workspace.state.roles[person]) return stays("the person its owner there became has no role in the workspace now");
+    if (!user) return stays("this host doesn't hold the log of the person its owner there became yet (\"pikibun mesh sync\" fetches it)");
+    if (session.portable === true) return stays("it is a portable session, which another connection of this computer may have open");
+    if (session.hostEnvironment === true && person !== host) return stays("it runs directly on this computer, which only its host's own person's sessions do");
+    if (models && !models.some(offered => offered.provider === model.provider && offered.modelId === model.modelId)) return stays(`this host doesn't offer its model now (${plain(`${model.provider}/${model.modelId}`, 120, "unknown")})`);
+    if (made.directory === made.home && await this.#runtime?.session(made.id)) return stays("this host keeps another session with that ID");
+    if (!give) return { ...whose, outcome: "gives" };
+    const binding = adoptedBinding(made.binding, {
+      workspace: workspace.id, owner: { person, name: name || "Pikibun member", email: `${person}@person.pikibun.invalid` }, host: { device: this.logs.device, person: host },
+    });
+    try {
+      await this.#served.hold?.(made.id);
+      try { await this.#serving().adopt!(made, binding); }
+      finally { await this.#served.free?.(made.id); }
+    } catch (error) {
+      if (error instanceof RunnerError && error.status < 500) return stays(plain(error.message, 300, "it couldn't be given").replace(/^This session /, "it ").replace(/\.$/, ""));
+      this.#failures.report(`Session ${made.id}: giving it to its workspace failed`, error);
+      return stays("it couldn't be given: this host's log says why");
+    }
+    await unlink(join(this.directory, SESSIONS_DIRECTORY, `${made.id}.json`)).catch(() => {});
+    this.#grants.delete(made.id);
+    this.#raw.delete(made.id);
+    return { ...whose, outcome: "given" };
+  }
+
   async #list(asker: Asker, named: string): Promise<MeshResponse> {
     const workspace = await this.#workspace(named);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
@@ -296,6 +409,7 @@ export class MeshSessions {
       if (existing.owner !== asker.person || await this.#current(existing.workspace) !== workspace.id) throw new MeshError(409, "This host has a session with that ID already");
       return { type: "session", status: 200, body: { session: this.#summary(existing, workspace.id) } };
     }
+    if (await lstat(join(this.#served.directory, "sessions", request.session)).then(() => true, () => false)) throw new MeshError(409, "This host has a session with that ID already");
     if (!(await runtime.models()).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
     const user = await this.logs.store.user(asker.person);
     const host = await this.logs.me();
