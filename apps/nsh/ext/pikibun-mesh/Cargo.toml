@@ -1,0 +1,14 @@
+[package]
+name = "pikibun-mesh"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+description = "iroh for the Native Shell app: the part of it Pikibun's mesh endpoint uses, as a Rust module (nshm)"
+license = "MIT"
+publish = false
+keywords = ["nshm"]
+
+[dependencies]
+iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }
+nsh-core = "=0.7.2"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }
