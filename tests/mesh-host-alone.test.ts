@@ -236,7 +236,7 @@ test("a host starts with no pairing and no Pikibun server, and serves the mesh's
   assert.equal(again.mesh!.person, mesh.person, "it is the same person's device when it starts again");
   assert.deepEqual((await again.mesh!.sessions.hosted(ws)).map(session => session.id), [id]);
 
-  const elsewhere = createConnector({ dataDir: await temporary(t), server: "https://pikibun.example", localModels: models, acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: loopback });
+  const elsewhere = createConnector({ dataDir: await temporary(t), server: "https://pikibun.example", localModels: models, unsandboxed: true, acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: loopback });
   await assert.rejects(elsewhere.start(), (error: unknown) => error instanceof ConnectorSetupError && /requires --server and --pairing-id/.test(error.message), "a Pikibun server without a pairing is neither");
 });
 
