@@ -1,6 +1,6 @@
 # Pikibun as a mesh, without a server
 
-Status: being built: steps 1 to 4 of seven, on hosts ([What is built](#what-is-built)). The direction is the project owner's, from a
+Status: being built: steps 1 to 4 of seven, on hosts, and the first part of step 5 ([What is built](#what-is-built)). The direction is the project owner's, from a
 design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
 They also decided how Pikibun gets there: in full and once, with nothing kept compatible with the server it has today
 ([The cut-over](#the-cut-over)). The transport was chosen after measuring three libraries between real hosts
@@ -288,10 +288,11 @@ Step 5 is the largest, and two of its three ways onto the network were never tri
 | 5d | The app asks hosts and its own logs what it asked the Pikibun server: enrolment in place of signing in, workspaces and members from the logs, sessions from their hosts |
 | 5e | A host starts with no Pikibun server; the sessions a Pikibun server made are given to the people their owners became; the relay, its tickets, the authorization callback, pairing codes and invitations are deleted |
 
-There is one endpoint and one set of rules, and each platform supplies only the part of iroh that
-`apps/runner/src/mesh/endpoint.ts` uses: an endpoint from a secret key and relays, its address, connecting to an
-address, and streams in both directions that are written, finished, read and stopped. 5a, 5b and 5c don't depend on
-each other; 5d needs 5a and one backing, and 5e needs 5d.
+There is one endpoint and one set of rules, and each platform supplies only the part of iroh that the endpoint
+uses (`MeshTransport`, in `packages/shared/src/mesh-transport.ts`): an endpoint from a secret key and relays, its
+address, connecting to an address, and streams in both directions that are written, finished, read and stopped
+([its contract](mesh-apps.md#what-a-platform-supplies-of-iroh)). 5a, 5b and 5c don't depend on each other; 5d needs
+5a and one backing, and 5e needs 5d.
 
 ### Moving an existing workspace
 
@@ -310,7 +311,7 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Step 1, on hosts, is below. Steps 2 to 4 are on the cut-over's branch and have notes of their own:
+Step 1, on hosts, is below. Steps 2 to 4 and part 5a are on the cut-over's branch and have notes of their own:
 
 - **Step 2**: signed operations, the rules that turn a person's log into their devices, and the rules that turn a
   workspace's log into its members, their roles, its owners' order, its name and its settings
@@ -325,6 +326,13 @@ Step 1, on hosts, is below. Steps 2 to 4 are on the cut-over's branch and have n
   whoever may read it, and lists what it allowed that its logs refuse once they are merged
   ([How a host answers its peers' session requests](mesh-sessions.md)). What it replaces on the server (the relay,
   its tickets, the authorization callback) stays until step 5, since the apps reach hosts through it.
+- **Step 5, part 5a**: the endpoint, the log store and the keeping and syncing of logs are in `packages/shared`,
+  written against what a platform supplies of iroh, of storage and of a device key's signing, with a host's Node.js
+  as the first of three. On them stands an app's side, `MeshClient`: a device that makes its key, is enrolled by a
+  code or founds a person, keeps and syncs its person's and its workspaces' logs, signs what a person changes, and
+  lists, starts, messages and watches sessions on a workspace's hosts
+  ([The mesh's shared code, and an app's side of it](mesh-apps.md)). Nothing uses it but its tests: the browser's
+  and Native Shell's backings are parts 5b and 5c, and the app's screens part 5d.
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 
@@ -336,7 +344,7 @@ The apps aren't peers yet, so every session people use is still the Pikibun serv
 - **Whose device it is.** The host's person's log says so ([step 3](mesh-hosts.md#whose-device-a-host-is)). Step 1
   had the identity key sign each device key; that statement is gone.
 - **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key before they pair or
-  connect (`apps/runner/src/mesh/endpoint.ts` and `host.ts`), and stop if they can't. The host that a Pikibun on
+  connect (`packages/shared/src/mesh-endpoint.ts`, and `host.ts` in `apps/runner/src/mesh`), and stop if they can't. The host that a Pikibun on
   this computer runs for itself (`pikibun serve`) opens none: it goes with the server. An endpoint uses iroh's public
   relays, or the ones `--relay` or `PIKIBUN_MESH_RELAYS` name (`none` for no relay),
   and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its

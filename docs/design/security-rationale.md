@@ -734,6 +734,28 @@ A host answers its peers' requests for the sessions it keeps for the mesh, with 
   often a member asks; the host's own person reads every session on it; and a modified host skips all of this for
   what it runs.
 
+## An app's side of the mesh
+
+`MeshClient` is the mesh as an app has it: a device of kind `app` on the endpoint, the log store and the rules a
+host uses ([design](mesh-apps.md)). No app runs it yet. What keeps it safe:
+
+- **One implementation, not three.** The endpoint's bounds, the strict parsing, what is kept of a log and who is
+  given one are a host's own code, moved to `packages/shared`. A platform supplies only what differs: bytes on
+  iroh's streams, storage for texts, and a signature.
+- **Nothing a platform supplies is taken on trust where it can be checked.** An operation read from storage is
+  kept only if its ID is the hash of its content, and one a signer signed only if the signature fits the key the
+  operation names. The peer's key is iroh's word on every platform.
+- **An app decides nothing.** It computes a workspace's state to show what a person may do. A host allows a request
+  from its own logs, whatever the app believes.
+- **It answers about logs what a host answers, and nothing about sessions**: a person's log to whoever names it, a
+  workspace's to its members' devices, the workspaces it keeps to its own person's devices, and a code it showed,
+  once, for 15 minutes.
+- **It is nobody's device until its person says**: it makes no identity by being opened.
+- **Not covered:** whoever reads an app's storage is the device, as whoever reads a host's state directory is, and
+  Native Shell has no Keychain or Keystore storage yet; an app signs where it is reached into its person's log, so
+  the people its person shares a workspace with read which relay it uses; and hosts wait, when they sync, for an
+  app that isn't open.
+
 ## Single instance
 
 The server holds a database lock while it runs ([One server per database](../self-hosting.md#one-server-per-database)): live state (connected hosts, requests in flight, live updates, the password hashing queue) is in memory, and a second server would split it. On Postgres the lock lives on a connection of its own, which the server keeps watching (`apps/server/src/db/instance-lock.ts`): if that connection drops it takes the lock again, and if another server got it first, or the database stays unreachable for a minute, it stops rather than run beside it.

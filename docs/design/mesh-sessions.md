@@ -297,7 +297,8 @@ Six choices of this step were the owner's to make, and they agreed to each as bu
 ## Not built
 
 - **The apps as askers** (step 5). Nothing but another host's `pikibun mesh sessions --host` and the tests asks a
-  host for a session; no command starts or messages one.
+  host for a session; no command starts or messages one. An app's side asks all four requests
+  ([what it asks](mesh-apps.md#what-it-asks)), in its tests only: no app calls it yet.
 - **Reaching the sessions a Pikibun server made**, and saying which person each one's owner became: with step 5,
   which is when they leave that server.
 - **A host that starts with no Pikibun server.** `pikibun connect` still needs its pairing.

@@ -16,8 +16,8 @@ const bounded = { timeout: 60_000 };
 setTimeout(() => { process.stderr.write("tests/mesh-transport.test.ts: still running after 180s\n"); process.exit(1); }, 180_000).unref();
 after(() => { setTimeout(() => { process.stderr.write("tests/mesh-transport.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
 
-async function opened(t: TestContext, secret: Uint8Array = randomBytes(32)): Promise<MeshTransportEndpoint> {
-  const endpoint = await irohTransport().open({ secret, alpn: ALPN, relays: "none", bind: "127.0.0.1:0" });
+async function opened(t: TestContext, secret: Uint8Array = randomBytes(32), alpn = ALPN): Promise<MeshTransportEndpoint> {
+  const endpoint = await irohTransport().open({ secret, alpn, relays: "none", bind: "127.0.0.1:0" });
   t.after(() => endpoint.close());
   return endpoint;
 }
@@ -27,6 +27,10 @@ function soon<T>(work: Promise<T>, what: string, milliseconds = 10_000): Promise
     const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${what}`)), milliseconds);
     work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
+}
+
+async function fails(work: Promise<unknown>, what: string): Promise<void> {
+  await assert.rejects(soon(work, what), (error: unknown) => !(error instanceof Error && error.message.startsWith("Timed out waiting")), `${what}: by itself, and in time`);
 }
 
 async function connected(left: MeshTransportEndpoint, right: MeshTransportEndpoint): Promise<{ dialed: MeshConnection; accepted: MeshConnection }> {
@@ -74,8 +78,8 @@ test("an endpoint of iroh's Node.js binding is addressed by its key, and reaches
   await soon(dialed.closed(), "the closed connection saying so");
   await soon(accepted.closed(), "the other side learning of it");
   assert.equal(closed, true);
-  await assert.rejects(soon(accepted.accept(), "a closed connection refusing a stream"));
-  await assert.rejects(soon(dialed.open(), "a closed connection opening no stream"));
+  await fails(accepted.accept(), "a closed connection giving no stream");
+  await fails(dialed.open(), "a closed connection opening no stream");
 });
 
 test("a stream is written, finished, read to its end, reset and stopped as the interface says", bounded, async t => {
@@ -103,7 +107,7 @@ test("a stream is written, finished, read to its end, reset and stopped as the i
 
   const abandoned = await exchange();
   await abandoned.asker.send.reset(1);
-  await assert.rejects(soon(all(abandoned.answerer.recv), "a reset reaching the reader"), "a reader is told that the writer gave up");
+  await fails(all(abandoned.answerer.recv), "a reader being told that the writer gave up");
 
   const unwanted = await exchange();
   let stopped = false;
@@ -112,24 +116,31 @@ test("a stream is written, finished, read to its end, reset and stopped as the i
   assert.equal(stopped, false, "a writer isn't told anything while the reader is still there");
   await unwanted.answerer.recv.stop(1);
   await soon(unwanted.asker.send.stopped(), "the writer learning that the reader stopped");
-  await assert.rejects(soon((async () => { for (;;) await unwanted.asker.send.write(new Uint8Array(64 * 1024)); })(), "writing to a reader that stopped failing"));
+  await fails((async () => { for (;;) await unwanted.asker.send.write(new Uint8Array(64 * 1024)); })(), "writing to a reader that stopped");
 
   const cut = await exchange();
   const reading = cut.answerer.recv.read(10);
   void reading.catch(() => {});
   accepted.close();
-  await assert.rejects(soon(reading, "a read in flight ending with its connection"));
-  await assert.rejects(soon(cut.asker.send.write(new Uint8Array(64 * 1024)).then(() => cut.asker.send.finish()).then(() => all(cut.asker.recv)), "a stream of a closed connection failing"));
+  await fails(reading, "a read in flight ending with its connection");
+  await fails(cut.asker.send.write(new Uint8Array(64 * 1024)).then(() => cut.asker.send.finish()).then(() => all(cut.asker.recv)), "a stream of a closed connection");
 });
 
-test("an endpoint turns a connection away, and accepts nothing once it is closed", bounded, async t => {
-  const [left, right] = await Promise.all([opened(t), opened(t)]);
+test("an endpoint turns a connection away, finishes no handshake of another protocol, and accepts nothing once it is closed", bounded, async t => {
+  const [left, right, other] = await Promise.all([opened(t), opened(t), opened(t, randomBytes(32), "pikibun/another/1")]);
   const arriving = right.accept();
   const dialing = left.connect({ key: right.key, direct: right.address().direct });
   void dialing.catch(() => {});
   const incoming: MeshIncoming | undefined = await soon(arriving, "a connection arriving");
   incoming!.refuse();
-  await assert.rejects(soon(dialing, "the refusal reaching the dialler"), "a refused connection never opens");
+  await fails(soon(dialing, "the refusal reaching the dialler", 5_000), "a refused connection never opening");
+
+  const stray = other.connect({ key: right.key, direct: right.address().direct });
+  void stray.catch(() => {});
+  const misdialled = await soon(right.accept(), "another protocol's dial arriving");
+  await fails(misdialled!.accept(), "another protocol's handshake");
+  await other.close();
+  await fails(stray, "a dial ending with its endpoint");
 
   const later = right.accept();
   await right.close();
