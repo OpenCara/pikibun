@@ -133,7 +133,7 @@ async function exported(directory: string, members: readonly (Former & { role: s
 
 const team = [{ ...fay, role: "owner" }, { ...bo, role: "collaborator" }, { ...cy, role: "member" }, { ...di, role: "admin" }];
 const workspaceId = (output: string): string => /\n {2}([A-Za-z0-9_-]{43})\n/.exec(output)![1]!;
-const code = (output: string): string => /^(mesh-join1\.[A-Za-z0-9_-]+)\n/.exec(output)![1]!;
+const code = (output: string): string => /^(mesh-join1\.[A-Za-z0-9_-]+)$/m.exec(output)![1]!;
 
 async function joins(member: Host, shown: string): Promise<void> {
   const decoded = decodeMeshCode(code(shown));
@@ -359,9 +359,26 @@ test("a host gives the sessions a Pikibun server made to the people their owners
   await assert.rejects(c.sessions.actAt(to, ids.bo, "view", {}), refused(403, /doesn't list this device/), "someone outside the workspace reaches nothing of it");
   assert.equal((await b.sessions.actAt(to, ids.fay, "view", {})).status, 200, "a member reads the workspace's sessions, as on the Pikibun server");
   await assert.rejects(b.sessions.actAt(to, ids.cy, "view", {}), refused(404, /no such session for you/), "a session that wasn't given isn't reached over the mesh");
+  await a.sessions.share(ws, true);
+  await assert.rejects(b.sessions.startAt(to, { workspace: ws, session: ids.cy, title: "In its place", model: faux }), refused(409, /a session with that ID already/),
+    "nor is its ID taken by a new session, which would keep it from ever being given");
 
   assert.match(await run(a.directory, "adopt", "Team", "--give"), /\nGave 0 sessions to the people their owners became\. 3 stay as that Pikibun server left them/, "giving again gives nothing twice");
-  await joins(c, await run(a.directory, "invite", "Team", "--member", "cy"));
+  await a.logs.setRole(ws, b.person, "owner");
+  await until(async () => (await b.logs.store.workspace(ws))?.roles[b.person], role => role === "owner", "the second owner's host learning of it");
+  await assert.rejects(run(b.directory, "invite", "Team", "--member", "password:cy"), /doesn't keep the file that workspace was imported from, so say which role to invite them with/);
+  const elsewhere = await run(b.directory, "invite", "Team", "--member", "password:cy", "--role", "member");
+  assert.match(elsewhere, /^This host doesn't keep the file that workspace was imported from, so "password:cy" is taken as the member's exact ID on that Pikibun server\.\n[^]*\nIt admits them as member, and whoever uses it is recorded as who password:cy was/,
+    "another owner's host has the log and not the file");
+  await joins(c, elsewhere);
+  const known = await run(b.directory, "imported", "Team");
+  assert.ok(known.includes("This host doesn't keep the file it was imported from, so only the members someone became are listed, by their ID there.\n")
+    && known.includes(`             password:cy\n             password:cy\n             is person ${c.person}, a member here\n`), known);
+  await until(async () => importedMember((await a.logs.store.workspace(ws))!.settings, cy.id), person => person === c.person, "the record another owner's host signed reaching the host that gives");
+  assert.equal(await a.logs.store.user(c.person), undefined, "the host that gives wasn't the one that admitted them");
+  assert.ok((await run(a.directory, "adopt", "Team")).includes(`owned there by password:cy\n    stays: this host doesn't hold the log of the person its owner there became yet ("pikibun mesh sync" fetches it)\n`),
+    "a session isn't given to someone whose devices its host couldn't yet tell from a stranger's");
+  await a.sync();
   await rm(join(a.directory, "runner", "sessions", ids.busy, WORK_MARKER));
   await mkdir(join(a.directory, "mesh", "runner", "sessions"), { recursive: true });
   await rename(join(a.directory, "runner", "sessions", ids.cy), join(a.directory, "mesh", "runner", "sessions", ids.cy));
@@ -402,6 +419,38 @@ test("a host that isn't running lists what it would give and gives nothing, and 
   assert.match(await run(left.directory, "adopt", ws), /\n0 would be given and 5 stay as they are\.\n/);
   await assert.rejects(run(left.directory, "import", await exported(left.directory, team), "--as", "nobody-there"), /No member in that file matches "nobody-there"/);
   assert.equal((await run(left.directory, "workspaces")).split("\n").filter(line => line.startsWith("Team: ")).length, 1, "a member the file doesn't list founds nothing");
+
+  const shown = Promise.withResolvers<string>();
+  let output = "";
+  const waiting = meshMain(["invite", ws, "--member", "bo", "--state-dir", left.directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => {
+    output += text;
+    if (/^mesh-join1\./m.test(output)) shown.resolve(output);
+  }, 30_000);
+  const peer = await host(t, "Bo");
+  await joins(peer, await shown.promise);
+  await waiting;
+  assert.match(output, /No host is running here[^]*The code was used\.\nIt admits them as collaborator, and whoever uses it is recorded as who Bo \(bo\) was on that Pikibun server\.\n$/);
+  assert.ok((await run(left.directory, "imported", ws)).includes(`collaborator Bo (bo)\n             github:2\n             is person ${peer.person}, a collaborator here\n`),
+    "the command that answers for a host that isn't running records who used its code");
+});
+
+test("a session stays, with the reason said, where another connection of the computer may have it or its host can't run it", sessions, async t => {
+  const directory = await temporary(t);
+  const ids = { portable: randomUUID(), model: randomUUID(), plain: randomUUID() };
+  const service = serverRunner(directory);
+  await service.initialize();
+  await serverMakes(service, serverBinding(ids.portable, TEAM, fay, "Portable", { portable: true }));
+  const other = serverBinding(ids.model, TEAM, fay, "On a model that went");
+  await serverMakes(service, { ...other, model: { ...other.model, modelId: "faux-2" } });
+  await serverMakes(service, serverBinding(ids.plain, TEAM, fay, "Plain"));
+  await service.close();
+  const a = await host(t, "Fay's host", { directory, serves: true });
+  const ws = workspaceId(await run(directory, "import", await exported(directory, team)));
+  const given = await run(directory, "adopt", ws, "--give");
+  assert.ok(given.includes(`owned there by github:1\n    stays: it is a portable session, which another connection of this computer may have open\n`), given);
+  assert.ok(given.includes(`owned there by github:1\n    stays: this host doesn't offer its model now (faux/faux-2)\n`), given);
+  assert.match(given, /\nGave 1 session to the people their owners became\. 2 stay as that Pikibun server left them/);
+  assert.deepEqual((await a.sessions.hosted(ws)).map(session => session.id), [ids.plain]);
 });
 
 class WelcomedSocket extends EventTarget implements ConnectorSocket {

@@ -1,4 +1,4 @@
-import { mkdir, readFile, unlink } from "node:fs/promises";
+import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
@@ -363,6 +363,7 @@ export class MeshSessions {
     const whose = { ...item, person, ...(name ? { name } : {}) };
     const stays = (reason: string): AdoptedSession => ({ ...whose, outcome: "stays", reason });
     if (!workspace.state.roles[person]) return stays("the person its owner there became has no role in the workspace now");
+    if (!user) return stays("this host doesn't hold the log of the person its owner there became yet (\"pikibun mesh sync\" fetches it)");
     if (session.portable === true) return stays("it is a portable session, which another connection of this computer may have open");
     if (session.hostEnvironment === true && person !== host) return stays("it runs directly on this computer, which only its host's own person's sessions do");
     if (models && !models.some(offered => offered.provider === model.provider && offered.modelId === model.modelId)) return stays(`this host doesn't offer its model now (${plain(`${model.provider}/${model.modelId}`, 120, "unknown")})`);
@@ -408,6 +409,7 @@ export class MeshSessions {
       if (existing.owner !== asker.person || await this.#current(existing.workspace) !== workspace.id) throw new MeshError(409, "This host has a session with that ID already");
       return { type: "session", status: 200, body: { session: this.#summary(existing, workspace.id) } };
     }
+    if (await lstat(join(this.#served.directory, "sessions", request.session)).then(() => true, () => false)) throw new MeshError(409, "This host has a session with that ID already");
     if (!(await runtime.models()).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
     const user = await this.logs.store.user(asker.person);
     const host = await this.logs.me();

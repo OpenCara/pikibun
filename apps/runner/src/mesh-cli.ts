@@ -58,10 +58,11 @@ Workspaces:
   create NAME             Found a workspace, with you as its first owner
   members WORKSPACE       Its members and their roles
   invite WORKSPACE        Show a code that lets one person join it, as --role
-                          (member unless given). With --member WHO, for a workspace
-                          imported from a Pikibun server: the code is for WHO of that
-                          server's members, with the role they had there, and whoever
-                          uses it is recorded as who WHO became. Only an owner's is
+                          (member unless given). With --member WHO, as an owner of a
+                          workspace imported from a Pikibun server: the code is for
+                          WHO of that server's members, with the role they had there
+                          unless --role is given, and whoever uses it is recorded as
+                          who WHO became
   role WORKSPACE MEMBER ROLE
                           Give a member a role: owner, admin, collaborator, member or
                           viewer; "none" removes them. Nobody changes an equal or a senior
@@ -303,10 +304,12 @@ interface Former { id: string; name?: string; login?: string }
 
 const formerLabel = (member: Former): string => `${member.name ?? member.id}${member.login ? ` (${member.login})` : ""}`;
 
-async function formerMember(logs: HostLogs, workspace: string, who: string): Promise<Former> {
+async function formerMember(context: Context, logs: HostLogs, workspace: string, who: string): Promise<Former> {
   const { source } = await refusing(() => importedFrom(logs, workspace));
   const file = await importFile(logs, workspace, source);
-  return file ? match(file.members, who, item => [item.id, item.login, item.name], "member of that Pikibun server's workspace") : { id: who };
+  if (file) return match(file.members, who, item => [item.id, item.login, item.name], "member of that Pikibun server's workspace");
+  context.write(`This host doesn't keep the file that workspace was imported from, so "${who}" is taken as the member's exact ID on that Pikibun server.\n`);
+  return { id: who };
 }
 
 const counted = (count: number, what: string): string => `${count} ${what}${count === 1 ? "" : "s"}`;
@@ -465,7 +468,7 @@ export async function meshMain(given: string[], write: Write = text => { process
   }
   if (command === "invite" && takes(1)) {
     const { logs, workspace } = await workspaceOf(context, rest[0]!);
-    const former = values.member === undefined ? undefined : await formerMember(logs, workspace, values.member);
+    const former = values.member === undefined ? undefined : await formerMember(context, logs, workspace, values.member);
     const made = await act<{ code: string; role?: string; shown?: boolean }>(context,
       { type: "invite", workspace, ...(former ? { member: former.id, ...(values.role === undefined ? {} : { role: values.role }) } : { role: values.role ?? "member" }) }, "listen");
     if (!made.shown) write(`${made.code}\n\nOn their host, within 15 minutes: pikibun mesh join <that code>\nIt works once.\n`);
@@ -486,7 +489,7 @@ export async function meshMain(given: string[], write: Write = text => { process
       if (!listing.members.length) write("Nobody is recorded yet.\n");
       return;
     }
-    const former = await formerMember(logs, workspace, rest[1]!);
+    const former = await formerMember(context, logs, workspace, rest[1]!);
     const member = rest[2] === "none" ? null : match(await logs.members(workspace), rest[2]!, item => [item.person, item.name], "member").person;
     const announced = await act<Announced>(context, { type: "imported", workspace, member: former.id, person: member }, "dial");
     write(`${member === null ? `Nobody is recorded as who ${formerLabel(former)} became any more` : `Recorded that ${member} is who ${formerLabel(former)} was on that Pikibun server`}.\n${reached(announced)}\n`);
