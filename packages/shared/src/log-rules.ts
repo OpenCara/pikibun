@@ -86,6 +86,7 @@ export interface Standing { role: string; level: Level; granted: string; by: num
 
 export interface RankJudgement {
   counts(node: number): boolean;
+  idle(node: number): boolean;
   reasons: Map<number, Refusal>;
   revisions: number;
   revised: number[];
@@ -262,6 +263,11 @@ export function judgeRanks(graph: LogGraph<unknown>, rules: RankRules): RankJudg
   const everywhere = () => true;
   return {
     counts: node => counted[node] === 1,
+    idle: node => {
+      const change = rules.changes[node];
+      return change !== undefined && change.subject === actors[node] && counted[node] === 1
+        && standing(node).own.kind === 3 && granted(change.subject, everywhere).role === rules.out;
+    },
     reasons,
     revisions,
     revised: [...revised].sort((left, right) => left - right),

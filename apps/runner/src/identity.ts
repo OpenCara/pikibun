@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   base64url, fromBase64url, IDENTITY_KEY, parseSettings, parseSigned, publicKeyOf, signStatement, verifyStatement,
-  type DelegationStatement, type DeviceStatement, type PortableSettings, type RotationStatement, type SessionMarkStatement, type SettingsStatement, type Signed,
+  type DelegationStatement, type PortableSettings, type RotationStatement, type SessionMarkStatement, type SettingsStatement, type Signed,
 } from "../../../packages/shared/src/identity.js";
 import { beatLock, beatOf, LOCK_BEAT, LOCK_BEAT_MS, processAlive, readLock, takeAway, type LockTiming } from "./lock-file.js";
 import { assertId, RunnerError } from "./protocol.js";
@@ -168,20 +168,6 @@ export class IdentityStore {
     return signed;
   }
 
-  async device(device: string, signer?: IdentityKey): Promise<Signed<DeviceStatement>> {
-    if (!IDENTITY_KEY.test(device)) throw new RunnerError(400, "Invalid device key");
-    const key = signer ?? await this.key();
-    const directory = await this.directory("devices");
-    const path = join(directory, `${device}.json`);
-    try {
-      const saved = parseSigned(await readJson(path), "device");
-      if (saved.statement.key === key.publicKey && saved.statement.device === device && await verifyStatement(saved)) return saved;
-    } catch { }
-    const signed = await signStatement(key.privateKey, { kind: "device", key: key.publicKey, device, issuedAt: now() });
-    await writePrivate(path, JSON.stringify(signed), "replace");
-    return signed;
-  }
-
   async mark(sessionId: string, sessionDirectory: string): Promise<PortableEntry> {
     assertId(sessionId);
     if (!isAbsolute(sessionDirectory) || await realpath(sessionDirectory) !== sessionDirectory) throw new RunnerError(403, "Invalid session storage");
@@ -315,7 +301,6 @@ export class IdentityStore {
     await writePrivate(join(root, KEY_FILE), JSON.stringify(file), "replace");
     this.#key = undefined;
     await rm(join(root, "delegations"), { recursive: true, force: true });
-    await rm(join(root, "devices"), { recursive: true, force: true });
     const settings = await this.settings();
     if (settings) await this.signSettings(settings.statement.version + 1, settings.statement.settings);
     for (const entry of await this.entries()) {

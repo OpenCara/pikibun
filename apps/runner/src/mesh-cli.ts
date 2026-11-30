@@ -1,42 +1,84 @@
 import { randomBytes } from "node:crypto";
+import { readFile, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { decodeMeshAddress, encodeMeshAddress, type MeshAddress } from "../../../packages/shared/src/mesh.js";
+import { decodeMeshAddress, decodeMeshCode, encodeMeshAddress, type MeshAddress } from "../../../packages/shared/src/mesh.js";
+import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import { defaultStateDir } from "./connect-setup.js";
-import { identityDirectory, IdentityStore } from "./identity.js";
 import { processAlive } from "./lock-file.js";
-import { savedDeviceKey } from "./mesh/device-key.js";
+import { askHost, runMeshCommand, type MeshCommand } from "./mesh/control.js";
+import { deviceKey, savedDeviceKey, signingKey } from "./mesh/device-key.js";
 import { MeshEndpoint, MeshError, type MeshPath } from "./mesh/endpoint.js";
-import { readMeshStatus } from "./mesh/host.js";
+import { HostMesh, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
 import { loadIroh } from "./mesh/iroh.js";
+import { MeshLogs, type Announced } from "./mesh/logs.js";
 import { ConnectorSetupError } from "./protocol.js";
 
 const HELP = `Usage: pikibun mesh <command> [options]
 
 Every Pikibun host is a peer of one network, carried by iroh (https://www.iroh.computer).
-A host is addressed by its device key, which is its own and which your identity signs
-(see "pikibun identity --help"). Two peers talk directly where their networks allow,
-and through a relay otherwise; a relay sees who talks to whom, never what.
+In it you are your devices: each host has a key of its own, and a log that your devices
+sign says which keys are yours. A workspace is a log too, which its members' devices sign
+and every member's host keeps. Two peers talk directly where their networks allow, and
+through a relay otherwise; a relay sees who talks to whom, never what.
 
-Commands:
-  status          This host's device key, the identity that signs it and, while the
-                  host runs, the address other peers reach it at
-  ping ADDRESS    Reach another host at the address its "pikibun mesh status" shows,
-                  and say whether that went directly or through a relay
+This host:
+  status                  Its device key, whose device it is and, while it runs, the
+                          address other peers reach it at
+  ping ADDRESS            Reach another host at the address its "pikibun mesh status"
+                          shows, and say whether that went directly or through a relay
+  sync                    Fetch what its peers have that it lacks, now
+
+You and your devices:
+  devices                 Your devices, oldest first: an older one outranks a newer one
+  name NAME               The name others see for you
+  enrol                   Show a code that makes another host one of your devices
+  join CODE               Use a code: from "enrol", this host becomes a device of the
+                          person who showed it; from "invite", you join that workspace
+  remove DEVICE           Remove a device of yours that was enrolled after this one, or
+                          this one. With --recovery-code, any of them
+  recovery                Show the recovery code this host saved when it made your
+                          identity. With --forget, delete the saved copy
+  recover PERSON ADDRESS  Make this host a device of PERSON with --recovery-code, from
+                          the log a host at ADDRESS keeps (any host of a workspace they
+                          are in)
+
+Workspaces:
+  workspaces              The workspaces this host keeps
+  create NAME             Found a workspace, with you as its first owner
+  members WORKSPACE       Its members and their roles
+  invite WORKSPACE        Show a code that lets one person join it, as --role
+                          (member unless given)
+  role WORKSPACE MEMBER ROLE
+                          Give a member a role: owner, admin, collaborator, member or
+                          viewer; "none" removes them. Nobody changes an equal or a senior
+  leave WORKSPACE         Leave it
+  rename WORKSPACE NAME   Give it another name
+
+A workspace, member or device is named by its ID, the start of it, or its name.
 
 Options:
-  --state-dir PATH      The host's private state (default ~/.local/share/pikibun/connector)
-  --identity-dir PATH   Where your identity is kept (default ~/.local/share/pikibun/identity)
-  --count N             With ping: how many times to ask, a second apart (default 4)
-  --timeout SECONDS     With ping: how long to wait for each answer (default 10)
-  --help                Show this help
+  --state-dir PATH        The host's private state (default ~/.local/share/pikibun/connector)
+  --relay URL             Relays to use where this command opens the endpoint itself
+  --role ROLE             With invite: admin, collaborator, member or viewer
+  --recovery-code CODE    With remove and recover: your recovery code
+  --forget                With recovery: delete the saved copy
+  --count N               With ping: how many times to ask, a second apart (default 4)
+  --timeout SECONDS       With ping: how long to wait for each answer (default 10)
+  --help                  Show this help
+
+A code works once, for 15 minutes, and only while the host that showed it is running:
+where no host runs, "enrol" and "invite" wait for it to be used.
 
 A host uses iroh's public relays unless PIKIBUN_MESH_RELAYS, or "pikibun connect --relay",
 names others: https:// addresses, or http:// for a relay without a certificate ("none"
 for no relay: peers that can reach one of the host's own addresses still find it).
 `;
+
+const WAIT_FOR_CODE_MS = 15 * 60_000;
+type Write = (text: string) => void;
 
 export function reachedLine(index: number, milliseconds: number, path: MeshPath): string {
   const how = path.kind === "direct" ? "directly" : path.kind === "relay" ? "through a relay" : "by a path iroh didn't name";
@@ -48,7 +90,22 @@ function stateDirectory(given: string | undefined): string {
   return resolve(given.startsWith("~/") ? join(homedir(), given.slice(2)) : given);
 }
 
-async function status(directory: string, identityDir: string | undefined, write: (text: string) => void): Promise<void> {
+async function runningHost(directory: string) {
+  const [running, key] = [await readMeshStatus(directory), await savedDeviceKey(directory).catch(() => undefined)];
+  return running && key && running.address.device === key.publicKey && processAlive(running.pid) ? running : undefined;
+}
+
+async function reader(directory: string): Promise<{ logs: MeshLogs; person: string } | undefined> {
+  const key = await savedDeviceKey(directory);
+  if (!key) return undefined;
+  const logs = new MeshLogs(meshDirectory(directory), meshLogStore(directory), { device: key.publicKey, key: await signingKey(key.secret) }, undefined);
+  const person = await logs.savedPerson();
+  return person ? { logs, person } : undefined;
+}
+
+const NOT_STARTED = "This host is nobody's device yet. It makes you an identity when it first starts (\"pikibun connect\", or the app's host) or founds a workspace (\"pikibun mesh create\"), and joins one you have with \"pikibun mesh join\".";
+
+async function status(directory: string, write: Write): Promise<void> {
   let key;
   try { key = await savedDeviceKey(directory); }
   catch (error) { throw new ConnectorSetupError(`This host's device key in ${directory} can't be used: ${error instanceof Error ? error.message : String(error)}.`); }
@@ -57,18 +114,23 @@ async function status(directory: string, identityDir: string | undefined, write:
     return;
   }
   write(`Device ${key.publicKey}\nKept in ${directory} since ${key.createdAt}\n`);
-  const statement = await new IdentityStore(identityDirectory(identityDir)).device(key.publicKey);
-  write(`Signed by your identity ${statement.statement.key} on ${statement.statement.issuedAt}\n`);
-  const running = await readMeshStatus(directory);
-  if (!running || running.address.device !== key.publicKey || !processAlive(running.pid)) {
+  const mine = await reader(directory);
+  if (mine) {
+    const { state } = await mine.logs.me();
+    const place = state.devices.findIndex(device => device.key === key.publicKey);
+    const name = state.settings.name;
+    write(`One of the devices of ${typeof name === "string" ? `${name}, ` : ""}person ${mine.person}\n`);
+    write(place < 0 ? "  which no longer lists it: it was removed\n" : `  device ${place + 1} of ${state.devices.length}, oldest first\n`);
+  } else write("It is nobody's device yet.\n");
+  const address = await runningHost(directory);
+  if (!address) {
     write("The host isn't running, so it has no address now.\n");
     return;
   }
-  const { address } = running;
-  write(`Address ${encodeMeshAddress(address)}\n`);
-  write(address.relay ? `  through the relay ${address.relay}\n` : "  through no relay: only peers that reach one of the addresses below find it\n");
-  if (address.direct?.length) write(`  directly at ${address.direct.join(", ")}\n`);
-  write(`Running as process ${running.pid}; its address was last recorded on ${running.updatedAt}\n`);
+  write(`Address ${encodeMeshAddress(address.address)}\n`);
+  write(address.address.relay ? `  through the relay ${address.address.relay}\n` : "  through no relay: only peers that reach one of the addresses below find it\n");
+  if (address.address.direct?.length) write(`  directly at ${address.address.direct.join(", ")}\n`);
+  write(`Running as process ${address.pid}; its address was last recorded on ${address.updatedAt}\n`);
 }
 
 function whole(value: string | undefined, fallback: number, name: string, maximum: number): number {
@@ -77,7 +139,7 @@ function whole(value: string | undefined, fallback: number, name: string, maximu
   return number;
 }
 
-async function ping(target: MeshAddress, count: number, timeoutMs: number, write: (text: string) => void): Promise<void> {
+async function ping(target: MeshAddress, count: number, timeoutMs: number, write: Write): Promise<void> {
   if (!target.relay && !target.direct?.length) throw new ConnectorSetupError("That address names a device but neither a relay nor an address of its own, so there is nowhere to reach it.");
   const mesh = await MeshEndpoint.open({ iroh: loadIroh(), secret: randomBytes(32), relays: target.relay ? [target.relay] : "none" });
   try {
@@ -102,17 +164,200 @@ async function ping(target: MeshAddress, count: number, timeoutMs: number, write
   }
 }
 
-export async function meshMain(args: string[], write: (text: string) => void = text => { process.stdout.write(text); }): Promise<void> {
+interface Context {
+  directory: string;
+  relays: readonly string[] | undefined;
+  write: Write;
+  waitMs: number;
+}
+
+async function act<T>(context: Context, command: MeshCommand, network: "none" | "dial" | "listen"): Promise<T> {
+  try {
+    if (await runningHost(context.directory)) return await askHost(meshDirectory(context.directory), command) as T;
+    if (network === "none") {
+      const key = await deviceKey(context.directory);
+      const logs = new MeshLogs(meshDirectory(context.directory), meshLogStore(context.directory), { device: key.publicKey, key: await signingKey(key.secret) }, undefined);
+      await logs.person();
+      return await runMeshCommand(logs, command) as T;
+    }
+    const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), background: false });
+    try {
+      const value = await runMeshCommand(mesh.logs, command) as T;
+      const code = (value as { code?: unknown } | null)?.code;
+      if (network === "listen" && typeof code === "string") {
+        context.write(`${code}\n\nNo host is running here, so this command answers for it: leave it open until the code is used (15 minutes at most).\n`);
+        const secret = decodeMeshCode(code)!.secret;
+        const deadline = Date.now() + context.waitMs;
+        while (Date.now() < deadline && await mesh.logs.offered(secret)) await delay(250);
+        const used = !await mesh.logs.offered(secret);
+        if (used) await delay(Math.min(3000, context.waitMs));
+        context.write(used ? "The code was used.\n" : "Nobody used the code.\n");
+        return { ...(value as object), shown: true } as T;
+      }
+      return value;
+    } finally {
+      await mesh.close();
+    }
+  } catch (error) {
+    if (error instanceof MeshError) throw new ConnectorSetupError(`${error.message}.`.replace(/\.\.$/, "."));
+    throw error;
+  }
+}
+
+function match<T>(items: readonly T[], text: string, keys: (item: T) => readonly (string | undefined)[], what: string): T {
+  const exact = items.filter(item => keys(item).includes(text));
+  const found = exact.length ? exact : text.length >= 4 ? items.filter(item => keys(item)[0]?.startsWith(text)) : [];
+  if (found.length === 1) return found[0]!;
+  throw new ConnectorSetupError(found.length ? `More than one ${what} matches "${text}": give more of its ID.` : `No ${what} matches "${text}".`);
+}
+
+async function mine(context: Context): Promise<{ logs: MeshLogs; person: string }> {
+  const found = await reader(context.directory);
+  if (!found) throw new ConnectorSetupError(NOT_STARTED);
+  return found;
+}
+
+async function workspaceOf(context: Context, text: string): Promise<{ logs: MeshLogs; person: string; workspace: string }> {
+  const found = await mine(context);
+  const workspace = match(await found.logs.workspaces(), text, item => [item.id, item.name], "workspace").id;
+  return { ...found, workspace };
+}
+
+function reached(announced: Announced | null | undefined): string {
+  if (!announced || !announced.peers) return "No other host is known to tell yet: they learn of it when they next sync.";
+  return `Told ${announced.reached} of ${announced.peers} other hosts now; the rest learn of it when they next sync.`;
+}
+
+async function devices(context: Context): Promise<void> {
+  const { logs, person } = await mine(context);
+  const { state } = await logs.me();
+  const name = state.settings.name;
+  context.write(`${typeof name === "string" ? `${name}, ` : ""}person ${person}\n`);
+  state.devices.forEach((device, index) => {
+    const where = device.address?.relay ? `through ${device.address.relay}` : device.address?.direct?.length ? `at ${device.address.direct.join(", ")}` : "no address yet";
+    context.write(`  ${index + 1}. ${device.name} (${device.kind})${device.key === logs.device ? ", this host" : ""}\n     ${device.key}\n     ${where}${device.until ? `, until ${device.until}` : ""}\n`);
+  });
+  if (!state.devices.some(device => device.key === logs.device)) context.write("This host is no longer one of them: it was removed.\n");
+  for (const device of state.leaving) context.write(`  ${device} removed itself; an older device confirms that when it next syncs.\n`);
+  context.write(state.recovery ? "A recovery code outranks them all. " : "There is no recovery code: nobody can remove the oldest device.\n");
+  if (state.recovery) {
+    const saved = await readFile(logs.recoveryPath(person), "utf8").then(() => true, () => false);
+    context.write(saved ? "This host still keeps a copy: \"pikibun mesh recovery\" shows it, to write down and then forget.\n" : "This host keeps no copy of it.\n");
+  }
+}
+
+async function recovery(context: Context, forget: boolean): Promise<void> {
+  const { logs, person } = await mine(context);
+  const path = logs.recoveryPath(person);
+  const code = await readFile(path, "utf8").then(text => text.trim(), () => undefined);
+  if (!code) {
+    context.write("This host keeps no recovery code: it was forgotten here, or another device made your identity.\n");
+    return;
+  }
+  if (forget) {
+    await unlink(path);
+    context.write("Deleted. Whoever has the code can remove any of your devices and enrol new ones; nothing can show it again.\n");
+    return;
+  }
+  context.write(`${code}\n\nWrite it down somewhere that isn't this computer, then run "pikibun mesh recovery --forget".\n`
+    + "It outranks every device: with it you remove a lost or stolen one and enrol a new one. It can't be changed.\n");
+}
+
+export async function meshMain(args: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS): Promise<void> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {
-    help: { type: "boolean" }, "state-dir": { type: "string" }, "identity-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
+    help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
+    relay: { type: "string", multiple: true }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
   } });
   const [command, ...rest] = positionals;
   if (values.help || command === undefined) { write(HELP); return; }
-  if (command === "status" && !rest.length) return status(stateDirectory(values["state-dir"]), values["identity-dir"], write);
-  if (command === "ping" && rest.length === 1) {
+  const context: Context = { directory: stateDirectory(values["state-dir"]), relays: values.relay, write, waitMs };
+  const takes = (count: number) => rest.length === count;
+  if (command === "status" && takes(0)) return status(context.directory, write);
+  if (command === "ping" && takes(1)) {
     const target = decodeMeshAddress(rest[0]);
     if (!target) throw new ConnectorSetupError("That isn't a mesh address. Copy the Address line that \"pikibun mesh status\" shows on the host to reach; it starts with mesh1.");
     return ping(target, whole(values.count, 4, "count", 100), whole(values.timeout, 10, "timeout", 120) * 1000, write);
+  }
+  if (command === "devices" && takes(0)) return devices(context);
+  if (command === "recovery" && takes(0)) return recovery(context, values.forget === true);
+  if (command === "sync" && takes(0)) {
+    const synced = await act<{ peers: number; reached: number; added: number }>(context, { type: "sync" }, "dial");
+    write(synced.peers ? `Reached ${synced.reached} of ${synced.peers} hosts, and took ${synced.added} operations this host lacked.\n` : "This host knows no other host to sync with yet.\n");
+    return;
+  }
+  if (command === "name" && takes(1)) {
+    await act(context, { type: "name", name: rest[0]! }, "none");
+    write(`Others now see you as ${rest[0]}.\n`);
+    return;
+  }
+  if (command === "enrol" && takes(0)) {
+    const made = await act<{ code: string; shown?: boolean }>(context, { type: "enrol-code" }, "listen");
+    if (!made.shown) write(`${made.code}\n\nOn the other host, within 15 minutes: pikibun mesh join <that code>\nIt becomes one of your devices, below this one.\n`);
+    return;
+  }
+  if (command === "join" && takes(1)) {
+    const code = decodeMeshCode(rest[0]);
+    if (!code) throw new ConnectorSetupError("That isn't a code from \"pikibun mesh enrol\" or \"pikibun mesh invite\".");
+    const joined = await act<{ person?: string; workspace?: string; role?: string }>(context, { type: "join", code: rest[0]! }, "dial");
+    write(joined.person ? `This host is now a device of person ${joined.person}. "pikibun mesh devices" lists them.\n` : `You joined workspace ${joined.workspace} as ${joined.role}.\n`);
+    return;
+  }
+  if (command === "remove" && takes(1)) {
+    const { logs } = await mine(context);
+    const { state } = await logs.me();
+    const device = match(state.devices, rest[0]!, item => [item.key, item.name], "device").key;
+    const announced = await act<Announced>(context, { type: "remove-device", device, ...(values["recovery-code"] === undefined ? {} : { recovery: values["recovery-code"] }) }, "dial");
+    write(`Removed device ${device}. What it signed in your workspaces counts up to what this host had seen.\n${reached(announced)}\n`);
+    return;
+  }
+  if (command === "recover" && takes(2)) {
+    if (!OPERATION_ID.test(rest[0]!) || !decodeMeshAddress(rest[1])) throw new ConnectorSetupError("recover takes the person's ID and a mesh address (it starts with mesh1.) of a host that keeps their log.");
+    if (values["recovery-code"] === undefined) throw new ConnectorSetupError("recover needs --recovery-code.");
+    const recovered = await act<{ person: string }>(context, { type: "recover", code: values["recovery-code"], person: rest[0]!, from: rest[1]! }, "dial");
+    write(`This host is now a device of person ${recovered.person}.\n`);
+    return;
+  }
+  if (command === "workspaces" && takes(0)) {
+    const { logs } = await mine(context);
+    const found = await logs.workspaces();
+    if (!found.length) write("This host keeps no workspace. \"pikibun mesh create NAME\" founds one; \"pikibun mesh join CODE\" joins one.\n");
+    for (const item of found) {
+      write(`${item.name}: ${item.role ? `you are ${item.role === "owner" || item.role === "admin" ? "an" : "a"} ${item.role}` : "you are no longer a member"}, ${item.members} member${item.members === 1 ? "" : "s"}\n  ${item.id}\n`);
+      if (item.successors.length) write(`  It continues as ${item.successors.join(" and as ")}\n`);
+    }
+    return;
+  }
+  if (command === "create" && takes(1)) {
+    const made = await act<{ workspace: string }>(context, { type: "create", name: rest[0]! }, "none");
+    write(`Founded workspace ${rest[0]}, with you as its first owner.\n  ${made.workspace}\n`);
+    return;
+  }
+  if (command === "members" && takes(1)) {
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    for (const member of await logs.members(workspace)) {
+      write(`${member.role.padEnd(12)} ${member.name ?? "(no name)"}${member.you ? " (you)" : ""}${member.unconfirmed ? `, was ${member.unconfirmed} and stepped down` : ""}\n             ${member.person}\n`);
+    }
+    return;
+  }
+  if (command === "invite" && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const made = await act<{ code: string; shown?: boolean }>(context, { type: "invite", workspace, role: values.role ?? "member" }, "listen");
+    if (!made.shown) write(`${made.code}\n\nOn their host, within 15 minutes: pikibun mesh join <that code>\nIt works once.\n`);
+    return;
+  }
+  if ((command === "role" && takes(3)) || (command === "leave" && takes(1))) {
+    const { logs, person, workspace } = await workspaceOf(context, rest[0]!);
+    const member = command === "leave" ? person : match(await logs.members(workspace), rest[1]!, item => [item.person, item.name], "member").person;
+    const role = command === "leave" ? "none" : rest[2]!;
+    const announced = await act<Announced>(context, { type: "role", workspace, member, role }, "dial");
+    write(`${command === "leave" ? "You left the workspace" : role === "none" ? `Removed ${member}` : `${member} is now ${role}`}.\n${reached(announced)}\n`);
+    return;
+  }
+  if (command === "rename" && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    await act(context, { type: "rename", workspace, name: rest[1]! }, "none");
+    write(`The workspace is now named ${rest[1]}.\n`);
+    return;
   }
   throw new ConnectorSetupError(`Unknown mesh command: ${[command, ...rest].join(" ")}. Run "pikibun mesh --help".`);
 }

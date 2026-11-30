@@ -1,16 +1,24 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { DeviceStatement, Signed } from "../../../../packages/shared/src/identity.js";
 import { parseMeshAddress, validRelayUrl, type MeshAddress } from "../../../../packages/shared/src/mesh.js";
-import type { LogLine } from "../failure-log.js";
-import { writePrivate, type IdentityStore } from "../identity.js";
+import { FailureLog, type LogLine } from "../failure-log.js";
+import { writePrivate } from "../identity.js";
 import { ConnectorSetupError } from "../protocol.js";
-import { deviceKey } from "./device-key.js";
-import { MeshEndpoint, type MeshRelays } from "./endpoint.js";
+import { MeshControl } from "./control.js";
+import { deviceKey, signingKey } from "./device-key.js";
+import { MeshEndpoint, MeshError, type MeshRelays } from "./endpoint.js";
 import { loadIroh, type Iroh } from "./iroh.js";
+import { LogStore } from "./log-store.js";
+import { MeshLogs } from "./logs.js";
 
 const STATUS_FILE = "mesh.json";
 const STATUS_LIMIT = 8192;
+const MESH_DIRECTORY = "mesh";
+const FIRST_SYNC_MS = 3_000;
+const SYNC_MS = 5 * 60_000;
+
+export const meshDirectory = (directory: string): string => join(directory, MESH_DIRECTORY);
+export const meshLogStore = (directory: string): LogStore => new LogStore(join(directory, MESH_DIRECTORY, "logs"));
 
 export const MESH_RELAYS_ENV = "PIKIBUN_MESH_RELAYS";
 
@@ -18,6 +26,9 @@ export interface HostMeshOptions {
   relays?: MeshRelays;
   bind?: string;
   iroh?: Iroh;
+  name?: string;
+  syncMs?: number;
+  background?: boolean;
 }
 
 export interface HostMeshHooks {
@@ -67,47 +78,85 @@ export async function readMeshStatus(directory: string): Promise<MeshStatus | un
 }
 
 export class HostMesh {
+  readonly #failures: FailureLog;
   #recording: Promise<void> = Promise.resolve();
   #closed = false;
+  #control?: MeshControl;
+  #timers: NodeJS.Timeout[] = [];
+  #syncing?: Promise<unknown>;
 
-  private constructor(readonly endpoint: MeshEndpoint, private readonly identity: IdentityStore, private readonly statusPath: string, private readonly hooks: HostMeshHooks) {}
+  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, readonly person: string, private readonly statusPath: string, private readonly hooks: HostMeshHooks) {
+    this.#failures = new FailureLog(hooks.log);
+  }
 
-  static async start(directory: string, identity: IdentityStore, options: HostMeshOptions = {}, hooks: HostMeshHooks = {}): Promise<HostMesh> {
+  static async start(directory: string, options: HostMeshOptions = {}, hooks: HostMeshHooks = {}): Promise<HostMesh> {
     const key = await deviceKey(directory);
-    await identity.device(key.publicKey);
     const pending: MeshAddress[] = [];
     let started: HostMesh | undefined;
+    let logs: MeshLogs | undefined;
     const endpoint = await MeshEndpoint.open({
       iroh: options.iroh ?? loadIroh(), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
       ...(hooks.log ? { log: hooks.log } : {}),
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
+      handle: (request, peer) => {
+        if (!logs) throw new MeshError(503, "This host is still starting");
+        return logs.answer(request, peer);
+      },
     });
-    const mesh = new HostMesh(endpoint, identity, join(directory, STATUS_FILE), hooks);
-    started = mesh;
-    mesh.#record(pending.at(-1) ?? endpoint.address());
-    await mesh.#recording;
-    return mesh;
+    try {
+      logs = new MeshLogs(meshDirectory(directory), meshLogStore(directory), { device: key.publicKey, key: await signingKey(key.secret) }, endpoint,
+        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}) });
+      const mesh = new HostMesh(endpoint, logs, await logs.person(), join(directory, STATUS_FILE), hooks);
+      started = mesh;
+      mesh.#record(pending.at(-1) ?? endpoint.address());
+      await mesh.#recording;
+      if (options.background !== false) mesh.#background(directory, options.syncMs ?? SYNC_MS);
+      return mesh;
+    } catch (error) {
+      await endpoint.close();
+      throw error;
+    }
   }
 
   get device(): string { return this.endpoint.device; }
 
   address(): MeshAddress { return this.endpoint.address(); }
 
-  statement(): Promise<Signed<DeviceStatement>> { return this.identity.device(this.endpoint.device); }
+  #background(directory: string, every: number): void {
+    this.#control = new MeshControl(meshDirectory(directory), this.logs, this.hooks.log);
+    this.#control.start();
+    const first = setTimeout(() => { void this.sync(); }, Math.min(FIRST_SYNC_MS, every));
+    const repeated = setInterval(() => { void this.sync(); }, every);
+    first.unref();
+    repeated.unref();
+    this.#timers.push(first, repeated);
+  }
+
+  sync(): Promise<unknown> {
+    if (this.#closed) return Promise.resolve();
+    this.#syncing ??= this.logs.sync().catch(error => this.#failures.report("Syncing the mesh's logs failed", error)).finally(() => { this.#syncing = undefined; });
+    return this.#syncing;
+  }
 
   #record(address: MeshAddress): void {
     if (this.#closed) return;
     const status = JSON.stringify({ version: 1, pid: process.pid, address, updatedAt: new Date().toISOString() });
     this.#recording = this.#recording.then(async () => {
-      if (!this.#closed) await writePrivate(this.statusPath, status, "replace");
+      if (this.#closed) return;
+      await writePrivate(this.statusPath, status, "replace");
+      await this.logs.publish(address).catch(error => this.#failures.report("Recording this host's address in its person's log failed", error));
     }).catch(() => {});
     try { this.hooks.onAddress?.(address); } catch { }
   }
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.#control?.stop();
+    for (const timer of this.#timers) clearTimeout(timer);
+    this.logs.close();
     await this.endpoint.close();
     await this.#recording;
+    await this.#syncing;
     await rm(this.statusPath, { force: true });
   }
 }

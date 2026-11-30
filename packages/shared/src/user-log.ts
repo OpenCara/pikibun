@@ -58,6 +58,7 @@ export interface UserLogState {
 export interface UserJudgement {
   state: UserLogState;
   counted: Set<string>;
+  idle: Set<string>;
   revisions: number;
   revised: string[];
 }
@@ -223,6 +224,7 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
       refused: [...judged.reasons.keys()].sort((left, right) => left - right).map(node => ({ id: ids[node]!, reason: judged.reasons.get(node)! })),
     },
     counted: new Set(ids.filter((_, node) => judged.counts(node))),
+    idle: new Set(ids.filter((_, node) => judged.idle(node))),
     revisions: judged.revisions,
     revised: judged.revised.map(node => ids[node]!),
   };

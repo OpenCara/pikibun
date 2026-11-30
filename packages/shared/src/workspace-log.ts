@@ -59,6 +59,7 @@ export interface WorkspaceLogState {
 export interface WorkspaceJudgement {
   state: WorkspaceLogState;
   counted: Set<string>;
+  idle: Set<string>;
   revisions: number;
   revised: string[];
 }
@@ -210,6 +211,7 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
       refused: [...judged.reasons.keys()].sort((left, right) => left - right).map(node => ({ id: ids[node]!, reason: judged.reasons.get(node)! })),
     },
     counted: new Set(ids.filter((_, node) => judged.counts(node))),
+    idle: new Set(ids.filter((_, node) => judged.idle(node))),
     revisions: judged.revisions,
     revised: judged.revised.map(node => ids[node]!),
   };

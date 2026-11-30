@@ -45,10 +45,14 @@ npx pikibun@latest identity rotate                    # a new key, signed over b
 
 ### The mesh
 
-Every host is a peer of one network, carried by iroh, which Pikibun is moving to in place of its server ([design](https://github.com/OpenCara/pikibun/blob/main/docs/design/mesh.md)). When it starts, the connector opens its endpoint there: a UDP socket, and a connection to a relay that peers reach it through where there is no direct path. The endpoint's key is the host's own (`device.json` in the state directory), signed by your identity. A host that can't open its endpoint doesn't start. Nothing reaches a session through it yet: it answers a ping.
+Every host is a peer of one network, carried by iroh, which Pikibun is moving to in place of its server ([design](https://github.com/OpenCara/pikibun/blob/main/docs/design/mesh.md)). When it starts, the connector opens its endpoint there: a UDP socket, and a connection to a relay that peers reach it through where there is no direct path. The endpoint's key is the host's own (`device.json` in the state directory). In that network you are your devices: a log they sign says which keys are yours, and a workspace is a log its members' devices sign. A host that can't open its endpoint doesn't start. Nothing reaches a session through it yet.
 
 ```sh
-npx pikibun@latest mesh status          # this host's device key, its signer and, while it runs, its address
+npx pikibun@latest mesh status          # this host's device key, whose device it is and, while it runs, its address
+npx pikibun@latest mesh devices         # your devices, oldest first
+npx pikibun@latest mesh enrol           # a code that makes another host yours: there, "mesh join CODE"
+npx pikibun@latest mesh recovery        # the recovery code this host saved: write it down, then --forget
+npx pikibun@latest mesh create NAME     # found a workspace; then invite, join, members, role, leave
 npx pikibun@latest mesh ping ADDRESS    # reach another host by the address its status shows: directly, or through a relay
 ```
 

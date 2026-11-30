@@ -4,6 +4,10 @@ export const MESH_ALPN = "pikibun/mesh/1";
 
 export const meshLimits = {
   messageBytes: 64 * 1024,
+  answerBytes: 1024 * 1024,
+  logs: 256,
+  logIds: 1024,
+  logOperations: 256,
   addressBytes: 2048,
   relayUrl: 300,
   directAddresses: 16,
@@ -17,16 +21,41 @@ export interface MeshAddress {
   direct?: string[];
 }
 
-export type MeshRequest = { type: "ping"; nonce: string };
+export const logKinds = ["user", "workspace"] as const;
+export type LogKindName = (typeof logKinds)[number];
+export const enrolledKinds = ["host", "app", "browser"] as const;
+export const invitedRoles = ["admin", "collaborator", "member", "viewer"] as const;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = ["ping"];
+export interface LogSummary { kind: LogKindName; count: number; digest: string }
+
+export type MeshRequest =
+  | { type: "ping"; nonce: string }
+  | { type: "logs"; logs: string[] }
+  | { type: "log-ids"; log: string; after?: string }
+  | { type: "log-ops"; log: string; ids: string[] }
+  | { type: "log-changed"; logs: string[]; address: MeshAddress }
+  | { type: "kept" }
+  | { type: "enrol"; secret: string; kind: (typeof enrolledKinds)[number]; name: string }
+  | { type: "join"; secret: string; person: string; address: MeshAddress };
+
+export const meshRequestTypes: readonly MeshRequest["type"][] = ["ping", "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join"];
 
 export type MeshResponse =
   | { type: "pong"; nonce: string }
+  | { type: "logs"; summaries: Record<string, LogSummary> }
+  | { type: "log-ids"; ids: string[]; more: boolean }
+  | { type: "log-ops"; entries: unknown[] }
+  | { type: "ok" }
+  | { type: "kept"; logs: string[] }
+  | { type: "enrolled"; person: string }
+  | { type: "joined"; workspace: string; role: (typeof invitedRoles)[number] }
   | { type: "error"; status: number; error: string };
 
 const ADDRESS_PREFIX = "mesh1.";
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
+const LOG_ID = /^[A-Za-z0-9_-]{43}$/;
+const DIGEST = /^[A-Za-z0-9_-]{43}$/;
+const DEVICE_NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 const ERROR_TEXT = /^[\x20-\x7e\u00a0-\uffff]{1,300}$/;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/;
 const IPV6 = /^\[([0-9A-Fa-f:]{2,39}|[0-9A-Fa-f:]{2,30}:(?:\d{1,3}\.){3}\d{1,3})\]:(\d{1,5})$/;
@@ -96,6 +125,34 @@ export function decodeMeshAddress(text: unknown): MeshAddress | null {
   }
 }
 
+export type MeshCode =
+  | { kind: "enrol"; address: MeshAddress; secret: string; person: string }
+  | { kind: "join"; address: MeshAddress; secret: string; workspace: string };
+
+const CODE_PREFIX = { enrol: "mesh-enrol1.", join: "mesh-join1." } as const;
+
+export function encodeMeshCode(code: MeshCode): string {
+  const address = parseMeshAddress(code.address);
+  const log = code.kind === "enrol" ? code.person : code.workspace;
+  if (!address || !NONCE.test(code.secret) || !LOG_ID.test(log)) throw new Error("Invalid mesh code");
+  return `${CODE_PREFIX[code.kind]}${base64url(encoder.encode(canonicalJson({ address, log, secret: code.secret })))}`;
+}
+
+export function decodeMeshCode(text: unknown): MeshCode | null {
+  if (typeof text !== "string") return null;
+  const kind = text.startsWith(CODE_PREFIX.enrol) ? "enrol" : text.startsWith(CODE_PREFIX.join) ? "join" : undefined;
+  if (!kind || text.length > CODE_PREFIX[kind].length + Math.ceil((meshLimits.addressBytes + 256) * 4 / 3)) return null;
+  try {
+    const input = record(JSON.parse(decoder.decode(fromBase64url(text.slice(CODE_PREFIX[kind].length)))));
+    if (!input || !only(input, ["address", "log", "secret"]) || typeof input.secret !== "string" || !NONCE.test(input.secret) || typeof input.log !== "string" || !LOG_ID.test(input.log)) return null;
+    const address = parseMeshAddress(input.address);
+    if (!address) return null;
+    return kind === "enrol" ? { kind, address, secret: input.secret, person: input.log } : { kind, address, secret: input.secret, workspace: input.log };
+  } catch {
+    return null;
+  }
+}
+
 export function sameMeshAddress(left: MeshAddress | undefined, right: MeshAddress | undefined): boolean {
   if (!left || !right) return left === right;
   return left.device === right.device && left.relay === right.relay
@@ -107,10 +164,34 @@ export function meshRequestType(value: unknown): string | null {
   return typeof type === "string" && /^[a-z][a-z-]{0,31}$/.test(type) ? type : null;
 }
 
+function logIds(value: unknown, most: number, sorted = false): value is string[] {
+  return Array.isArray(value) && value.length <= most && value.every((id, index) => typeof id === "string" && LOG_ID.test(id) && (!sorted || index === 0 || (value[index - 1] as string) < id))
+    && new Set(value).size === value.length;
+}
+
 export function parseMeshRequest(value: unknown): MeshRequest | null {
   const input = record(value);
   if (!input) return null;
-  if (input.type === "ping" && only(input, ["type", "nonce"]) && typeof input.nonce === "string" && NONCE.test(input.nonce)) return { type: "ping", nonce: input.nonce };
+  const text = (field: unknown, pattern: RegExp): field is string => typeof field === "string" && pattern.test(field);
+  if (input.type === "ping" && only(input, ["type", "nonce"]) && text(input.nonce, NONCE)) return { type: "ping", nonce: input.nonce };
+  if (input.type === "logs" && only(input, ["type", "logs"]) && logIds(input.logs, meshLimits.logs) && input.logs.length) return { type: "logs", logs: [...input.logs] };
+  if (input.type === "log-ids" && only(input, ["type", "log"], ["after"]) && text(input.log, LOG_ID) && (input.after === undefined || text(input.after, LOG_ID))) {
+    return { type: "log-ids", log: input.log, ...(input.after === undefined ? {} : { after: input.after }) };
+  }
+  if (input.type === "log-ops" && only(input, ["type", "log", "ids"]) && text(input.log, LOG_ID) && logIds(input.ids, meshLimits.logOperations) && input.ids.length) {
+    return { type: "log-ops", log: input.log, ids: [...input.ids] };
+  }
+  if (input.type === "log-changed" && only(input, ["type", "logs", "address"]) && logIds(input.logs, meshLimits.logs) && input.logs.length) {
+    const address = parseMeshAddress(input.address);
+    if (address) return { type: "log-changed", logs: [...input.logs], address };
+  }
+  if (input.type === "kept" && only(input, ["type"])) return { type: "kept" };
+  if (input.type === "enrol" && only(input, ["type", "secret", "kind", "name"]) && text(input.secret, NONCE) && (enrolledKinds as readonly unknown[]).includes(input.kind)
+    && text(input.name, DEVICE_NAME) && input.name.trim().length > 0) return { type: "enrol", secret: input.secret, kind: input.kind as (typeof enrolledKinds)[number], name: input.name };
+  if (input.type === "join" && only(input, ["type", "secret", "person", "address"]) && text(input.secret, NONCE) && text(input.person, LOG_ID)) {
+    const address = parseMeshAddress(input.address);
+    if (address) return { type: "join", secret: input.secret, person: input.person, address };
+  }
   return null;
 }
 
@@ -118,7 +199,36 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
   const input = record(value);
   if (!input) return null;
   if (input.type === "pong" && only(input, ["type", "nonce"]) && typeof input.nonce === "string" && NONCE.test(input.nonce)) return { type: "pong", nonce: input.nonce };
+  if (input.type === "ok" && only(input, ["type"])) return { type: "ok" };
+  if (input.type === "kept" && only(input, ["type", "logs"]) && logIds(input.logs, meshLimits.logs, true)) return { type: "kept", logs: [...input.logs] };
+  if (input.type === "logs" && only(input, ["type", "summaries"])) {
+    const given = record(input.summaries);
+    if (!given || Object.keys(given).length > meshLimits.logs) return null;
+    const summaries: Record<string, LogSummary> = {};
+    for (const [log, item] of Object.entries(given)) {
+      const summary = record(item);
+      if (!LOG_ID.test(log) || !summary || !only(summary, ["kind", "count", "digest"]) || !(logKinds as readonly unknown[]).includes(summary.kind)
+        || !Number.isSafeInteger(summary.count) || (summary.count as number) < 1 || typeof summary.digest !== "string" || !DIGEST.test(summary.digest)) return null;
+      summaries[log] = { kind: summary.kind as LogKindName, count: summary.count as number, digest: summary.digest };
+    }
+    return { type: "logs", summaries };
+  }
+  if (input.type === "log-ids" && only(input, ["type", "ids", "more"]) && logIds(input.ids, meshLimits.logIds, true) && typeof input.more === "boolean") return { type: "log-ids", ids: [...input.ids], more: input.more };
+  if (input.type === "log-ops" && only(input, ["type", "entries"]) && Array.isArray(input.entries) && input.entries.length <= meshLimits.logOperations && input.entries.every(entry => record(entry) !== null)) {
+    return { type: "log-ops", entries: [...input.entries] as unknown[] };
+  }
+  if (input.type === "enrolled" && only(input, ["type", "person"]) && typeof input.person === "string" && LOG_ID.test(input.person)) return { type: "enrolled", person: input.person };
+  if (input.type === "joined" && only(input, ["type", "workspace", "role"]) && typeof input.workspace === "string" && LOG_ID.test(input.workspace) && (invitedRoles as readonly unknown[]).includes(input.role)) {
+    return { type: "joined", workspace: input.workspace, role: input.role as (typeof invitedRoles)[number] };
+  }
   if (input.type === "error" && only(input, ["type", "status", "error"]) && Number.isInteger(input.status) && (input.status as number) >= 400 && (input.status as number) <= 599
     && typeof input.error === "string" && ERROR_TEXT.test(input.error)) return { type: "error", status: input.status as number, error: input.error };
   return null;
+}
+
+export async function logDigest(ids: Iterable<string>): Promise<string> {
+  const bytes = encoder.encode([...ids].sort().join("\n"));
+  const copy = new Uint8Array(new ArrayBuffer(bytes.length));
+  copy.set(bytes);
+  return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", copy)));
 }

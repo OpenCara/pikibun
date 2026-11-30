@@ -85,8 +85,8 @@ An operation in a workspace's log counts only if the device that signed it is on
 - **A removed device is vouched for only in what its removal kept.** Two logs have no order between them, so a
   removal can't say "before this" by itself. It lists, for each other log, operations of that log: the removed
   device's operations count there if they are among those or came before them, and all others are dropped. A removal
-  that lists nothing for a workspace drops everything the device did there. Hosts are to list the open ends of every
-  log they hold when they sign a removal; that isn't built. This is the rule of decision 3 again, with "what the
+  that lists nothing for a workspace drops everything the device did there. A host that signs a removal lists what it has seen of
+  every workspace it keeps. This is the rule of decision 3 again, with "what the
   senior hadn't seen" said in so many words: a stolen phone's key can sign as if long ago, and what its removal
   didn't keep is dropped however it is dated.
 - **A workspace's founding operation is the exception**: whoever signs it gets nothing by signing, so its device is
@@ -236,8 +236,8 @@ What follows from it:
   device confirms the first. As for a member who steps down, hosts should confirm at once.
 - **The oldest device's key is the person**, where there is no recovery key, as the founder's key is the workspace.
 - **Anyone can sign an operation for any log, and a log stops at 8,192 operations.** One by a stranger changes nothing,
-  but hosts that kept and named every operation they were sent would let a stranger fill a log. A host is to keep
-  only operations that count when it gets them, and the ones those name; that is the hosts' side, and isn't built.
+  but hosts that kept and named every operation they were sent would let a stranger fill a log. So a host keeps
+  only operations that count when it gets them, and the ones those name ([What a host keeps](mesh-hosts.md#what-a-host-keeps)).
   A member with a role can still fill a workspace's log, and then its founder hands it to a successor. A person's
   log has no successor.
 
@@ -250,8 +250,5 @@ What follows from it:
 - **A person's claims**, such as a GitHub login attached to the identity (decision 5).
 - **A successor for a person's log.** A workspace is handed to a new log; a person can't be yet, so their log can't
   start again shorter or move to newer rules.
-- **The hosts' side**, which is step 3: storing a log, sending it to another host, what a host refuses to keep,
-  confirming a step-down or a device that removed itself, listing what a removal keeps, and following a successor.
-
-Step 1's `device` statement, by which an identity key signs a host's device key, is not used by these rules: a
-device belongs to a person because their log says so. It goes when hosts keep logs.
+- **Following a successor** on hosts. The rest of the hosts' side is built:
+  [How a host keeps and syncs the logs](mesh-hosts.md).

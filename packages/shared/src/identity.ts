@@ -16,8 +16,7 @@ export interface DelegationStatement { kind: "delegation"; key: string; server: 
 export interface SessionMarkStatement { kind: "session"; key: string; session: string; issuedAt: string }
 export interface RotationStatement { kind: "rotation"; key: string; next: string; issuedAt: string }
 export interface SettingsStatement { kind: "settings"; key: string; version: number; settings: PortableSettings; issuedAt: string }
-export interface DeviceStatement { kind: "device"; key: string; device: string; issuedAt: string }
-export type IdentityStatement = DelegationStatement | SessionMarkStatement | RotationStatement | SettingsStatement | DeviceStatement;
+export type IdentityStatement = DelegationStatement | SessionMarkStatement | RotationStatement | SettingsStatement;
 export type IdentityStatementKind = IdentityStatement["kind"];
 export type StatementOf<K extends IdentityStatementKind> = Extract<IdentityStatement, { kind: K }>;
 
@@ -115,8 +114,6 @@ export function parseStatement<K extends IdentityStatementKind>(value: unknown, 
     if (!exactKeys(input, ["kind", "key", "session", "issuedAt"]) || !text(input.session, IDENTIFIER)) throw new Error("Invalid identity statement");
   } else if (kind === "rotation") {
     if (!exactKeys(input, ["kind", "key", "next", "issuedAt"]) || !text(input.next, IDENTITY_KEY) || input.next === input.key) throw new Error("Invalid identity statement");
-  } else if (kind === "device") {
-    if (!exactKeys(input, ["kind", "key", "device", "issuedAt"]) || !text(input.device, IDENTITY_KEY) || input.device === input.key) throw new Error("Invalid identity statement");
   } else if (kind === "settings") {
     if (!exactKeys(input, ["kind", "key", "version", "settings", "issuedAt"]) || !Number.isSafeInteger(input.version) || (input.version as number) < 1) {
       throw new Error("Invalid identity statement");

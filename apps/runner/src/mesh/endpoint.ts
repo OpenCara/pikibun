@@ -26,6 +26,7 @@ export interface MeshEndpointOptions {
   relays?: MeshRelays;
   bind?: string;
   onAddress?(address: MeshAddress): void;
+  handle?(request: Exclude<MeshRequest, { type: "ping" }>, peer: string): Promise<MeshResponse> | MeshResponse;
   log?: LogLine;
 }
 
@@ -148,12 +149,13 @@ export class MeshEndpoint {
     if (this.#closing) return end(connection);
     this.#accepted.add(connection);
     try {
+      const peer = base64url(Uint8Array.from(connection.remoteId().toBytes()));
       connection.setMaxConcurrentBiStreams(BigInt(meshLimits.streams));
       connection.setMaxConcurrentUniStreams(0n);
       for (;;) {
         let stream: BiStream;
         try { stream = await connection.acceptBi(); } catch { break; }
-        void this.#answer(stream);
+        void this.#answer(stream, peer);
       }
     } catch (error) {
       this.#failures.report("Serving a mesh connection failed", error);
@@ -163,25 +165,33 @@ export class MeshEndpoint {
     }
   }
 
-  async #answer(stream: BiStream): Promise<void> {
+  async #answer(stream: BiStream, peer: string): Promise<void> {
     try {
       const bytes = await within(stream.recv.readToEnd(meshLimits.messageBytes), SERVE_TIMEOUT);
-      const reply = Array.from(encoder.encode(JSON.stringify(this.#respond(Uint8Array.from(bytes)))));
-      await within(stream.send.writeAll(reply).then(() => stream.send.finish()), SERVE_TIMEOUT);
+      let answer = encoder.encode(JSON.stringify(await within(this.#respond(Uint8Array.from(bytes), peer), SERVE_TIMEOUT)));
+      if (answer.length > meshLimits.answerBytes) answer = encoder.encode(JSON.stringify(refusal(500, "The answer was too large to send")));
+      await within(stream.send.writeAll(Array.from(answer)).then(() => stream.send.finish()), SERVE_TIMEOUT);
     } catch {
       void stream.send.reset(REFUSED).catch(() => {});
       void stream.recv.stop(REFUSED).catch(() => {});
     }
   }
 
-  #respond(bytes: Uint8Array): MeshResponse {
+  async #respond(bytes: Uint8Array, peer: string): Promise<MeshResponse> {
     let value: unknown;
     try { value = JSON.parse(decoder.decode(bytes)); } catch { return refusal(400, "That isn't a mesh request"); }
     const type = meshRequestType(value);
     if (!type) return refusal(400, "That isn't a mesh request");
     const request = parseMeshRequest(value);
     if (!request) return (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, "Invalid mesh request") : refusal(404, "This host doesn't answer that request");
-    return { type: "pong", nonce: request.nonce };
+    if (request.type === "ping") return { type: "pong", nonce: request.nonce };
+    if (!this.options.handle) return refusal(404, "This host doesn't answer that request");
+    try { return await this.options.handle(request, peer); }
+    catch (error) {
+      if (error instanceof MeshError) return refusal(error.status, error.message.slice(0, 300));
+      this.#failures.report(`Answering a mesh request (${request.type}) failed`, error);
+      return refusal(500, "This host couldn't answer");
+    }
   }
 
   #forget(device: string, dialing: Promise<Connection>): void {
@@ -234,7 +244,7 @@ export class MeshEndpoint {
     }
     try {
       await within(stream.send.writeAll(payload).then(() => stream.send.finish()), left());
-      const bytes = await within(stream.recv.readToEnd(meshLimits.messageBytes), left());
+      const bytes = await within(stream.recv.readToEnd(meshLimits.answerBytes), left());
       let response: MeshResponse | null;
       try { response = parseMeshResponse(JSON.parse(decoder.decode(Uint8Array.from(bytes)))); } catch { response = null; }
       if (!response) throw new MeshError(502, "The peer's answer wasn't understood");
@@ -246,12 +256,19 @@ export class MeshEndpoint {
     }
   }
 
+  async ask<K extends MeshResponse["type"]>(to: MeshAddress, request: MeshRequest, expected: K, options: { timeoutMs?: number } = {}): Promise<Extract<MeshResponse, { type: K }>> {
+    const { response } = await this.request(to, request, options);
+    if (response.type === "error") throw new MeshError(response.status, response.error);
+    if (response.type !== expected) throw new MeshError(502, "The peer's answer wasn't understood");
+    return response as Extract<MeshResponse, { type: K }>;
+  }
+
   async ping(to: MeshAddress, options: { timeoutMs?: number } = {}): Promise<{ milliseconds: number; path: MeshPath }> {
     const nonce = randomBytes(16).toString("base64url");
     const started = performance.now();
     const { response, path } = await this.request(to, { type: "ping", nonce }, options);
     if (response.type === "error") throw new MeshError(response.status, response.error);
-    if (response.nonce !== nonce) throw new MeshError(502, "The peer answered another ping");
+    if (response.type !== "pong" || response.nonce !== nonce) throw new MeshError(502, "The peer answered another ping");
     return { milliseconds: Math.round(performance.now() - started), path };
   }
 

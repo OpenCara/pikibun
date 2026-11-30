@@ -1,6 +1,6 @@
 # Pikibun as a mesh, without a server
 
-Status: being built: its first step on hosts, and its second, the logs and their rules ([What is built](#what-is-built)). The direction is the project owner's, from a
+Status: being built: steps 1 to 3 of seven, on hosts ([What is built](#what-is-built)). The direction is the project owner's, from a
 design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
 They also decided how Pikibun gets there: in full and once, with nothing kept compatible with the server it has today
 ([The cut-over](#the-cut-over)). The transport was chosen after measuring three libraries between real hosts
@@ -268,21 +268,24 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Step 1, on hosts, is below. Step 2 is on the cut-over's branch: signed operations, the rules that turn a person's log
-into their devices, and the rules that turn a workspace's log into its members, their roles, its owners' order, its
-name and its settings ([The logs and their rules](mesh-log.md)). No host keeps a log yet, so nothing below uses
-them, and the `device` statement below is what they replace once hosts do.
+Step 1, on hosts, is below. Steps 2 and 3 are on the cut-over's branch and have notes of their own:
+
+- **Step 2**: signed operations, the rules that turn a person's log into their devices, and the rules that turn a
+  workspace's log into its members, their roles, its owners' order, its name and its settings
+  ([The logs and their rules](mesh-log.md)).
+- **Step 3**: a host makes or joins a person, keeps their log and its workspaces' logs, syncs them with its peers,
+  enrols a device and admits a member by a code, and is driven by `pikibun mesh`
+  ([How a host keeps and syncs the logs](mesh-hosts.md), which says what of step 3 is left).
+
+Nothing decides a session's request from a log yet, and the Pikibun server still does all it did.
 
 - **The device key.** A host makes an Ed25519 key of its own the first time it starts: `device.json` in its state
   directory (`apps/runner/src/mesh/device-key.ts`), `0600` and linked into place, as the identity key is. It is the
   host's and not the person's: an exported identity doesn't carry it, and two hosts on one computer have one each.
   Its 32-byte seed is the endpoint's secret key, so the public key Pikibun writes (base64url) and the endpoint ID
   iroh writes (hex) are the same bytes.
-- **The `device` statement.** The identity signs "device key `D` is one of mine" (`packages/shared/src/identity.ts`),
-  in the form of its other statements, and refuses its own key as a device. The host keeps the statement in the
-  identity's directory (`devices/<key>.json`) and signs it again once the identity key is rotated, reset or replaced.
-  The device doesn't sign back. iroh already proves that an endpoint holds its key, so an identity that names
-  someone else's device hands that device its own authority and takes none.
+- **Whose device it is.** The host's person's log says so ([step 3](mesh-hosts.md#whose-device-a-host-is)). Step 1
+  had the identity key sign each device key; that statement is gone.
 - **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key before they pair or
   connect (`apps/runner/src/mesh/endpoint.ts` and `host.ts`), and stop if they can't. The host that a Pikibun on
   this computer runs for itself (`pikibun serve`) opens none: it goes with the server. An endpoint uses iroh's public
@@ -291,10 +294,10 @@ them, and the `device` statement below is what they replace once hosts do.
   direct addresses (`MeshAddress` in `packages/shared/src/mesh.ts`).
 - **Requests.** One protocol, `pikibun/mesh/1`. A request is one JSON message on a stream of its own and its answer
   is one JSON message back, each at most 64 KiB. An endpoint takes 64 connections, 16 open streams on each, and waits
-  30 seconds for a request to arrive whole. The only request so far is `ping`; one an endpoint doesn't know is
-  answered with an error, not dropped. The bindings take and return bytes as arrays of numbers, which is the cost
+  30 seconds for a request to arrive whole. Step 1 had `ping` alone, and step 3 added the logs' requests, whose
+  answers may be 1 MiB; one an endpoint doesn't know is answered with an error, not dropped. The bindings take and return bytes as arrays of numbers, which is the cost
   [What iroh costs](#what-iroh-costs) gives for bulk transfer.
-- **`pikibun mesh`.** `status` shows a host's device key, the identity that signs it and, while the host runs, its
+- **`pikibun mesh`.** `status` shows a host's device key, whose device it is and, while the host runs, its
   address (the host records it in `mesh.json` in its state directory as it changes). `ping` reaches another host by
   that address, from an endpoint with a key made for the one run, and says for each answer whether it came directly
   or through a relay. Between two endpoints on one computer, one addressed by iroh's public relay alone, the first
@@ -312,8 +315,8 @@ them, and the `device` statement below is what they replace once hosts do.
   test's clean-up never returns: it then says which endpoint or connector was being closed and what Node.js knows to
   be active, so a second time would say more than the first did.
 
-Nothing uses the endpoint for a session yet, and no host checks a peer's identity: an endpoint answers a ping from
-anyone who knows its address ([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
+Nothing uses the endpoint for a session yet. An endpoint answers a ping from anyone who knows its address, and gives
+a workspace's log only to its members' devices ([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
 `tests/mesh.test.ts` runs all of it between endpoints on one computer with no relay, on Linux and, in CI's
 `platforms` job, on macOS and Windows with iroh's builds for those. It was not run between two computers: the
 measurements above are what is known about that.

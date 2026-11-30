@@ -1,0 +1,135 @@
+# How a host keeps and syncs the logs
+
+Status: built on hosts, on the branch of [the cut-over](mesh.md#the-cut-over), as most of its step 3
+(`apps/runner/src/mesh/log-store.ts`, `logs.ts`, `control.ts` and `host.ts`, with `tests/mesh-logs.test.ts`).
+[Not built](#not-built) says what is left of it. Nothing decides a session's request from a log yet: that is step 4.
+The logs themselves, and the rules, are in [The logs and their rules](mesh-log.md).
+
+## Whose device a host is
+
+- **A host makes a person the first time it starts**, where it is nobody's device: it founds a log with itself as the
+  first device (`mesh/person.json` in its state directory names the log). So a host works with no question asked.
+- **It makes a recovery code with it**, since [one can't be added later](mesh-log.md#a-persons-log): 32 letters and
+  digits, whose hash is the seed of the recovery key the founding operation names. The code is saved beside the
+  device key (`mesh/recovery-<person>.txt`, `0600`). `pikibun mesh recovery` shows it and `--forget` deletes it.
+  Until its owner has done both, it protects nothing the device key doesn't: whoever reads the disk has both. That
+  default is proposed here, not the owner's decision.
+- **A host joins a person it didn't make by a code** ([Codes](#codes)), and then drops the one it made.
+- **The identity key of [portable sessions](portable-sessions.md#the-identity) signs nothing here.** Step 1's `device`
+  statement is gone: a device is a person's because their log says so. The identity key still marks portable
+  sessions, until the step that moves them.
+
+## Where the logs are
+
+`mesh/logs/<log>/<operation>.json` in the host's state directory: one file for each operation, named by its ID, made
+whole and linked into place. So two processes (the host, and a `pikibun mesh` command while no host runs) write the
+same directory without a lock: a file is there in full or not at all, and the same operation written twice is one
+file. A reader lists a log's directory again when its modification time changed, and checks each file's name against
+the hash of what is in it. Signatures are checked when an operation arrives, not again when it is read from the
+host's own disk.
+
+## What a host keeps
+
+Anyone can sign an operation for any log, and [a log stops at 8,192 operations](mesh-log.md#what-it-doesnt-protect-against).
+So a host keeps an operation only if, judged with everything it holds, the operation **counts**; and, with it, the
+operations it names, since it can't be judged without them.
+
+- **A stranger's operations are never kept**, whatever they are. The one operation the rules count from anybody is
+  leaving, so that one is kept only from someone the log gave a role.
+- **What waits isn't written.** An operation whose past is missing is held in memory, 1,024 for a log, until what it
+  names arrives.
+- **A host names only operations that count** in what it signs, so one host that kept something it shouldn't have
+  doesn't make the others keep it.
+- **A workspace's operation needs its actor's log.** A host fetches that person's log from the peer that sent the
+  operation before it judges.
+- **Hosts may differ in the refused operations they keep, never in the state**: an operation that counted when one
+  host got it and was dropped by a senior's change before another did is kept by the first only.
+
+A member with a role can still fill a workspace's log with operations that count. Its founder then
+[hands it to a successor](mesh-log.md#handing-a-workspace-over), which hosts don't follow yet.
+
+## Sync
+
+Over the endpoint's one protocol ([requests](mesh.md#what-is-built)), with answers up to 1 MiB:
+
+| Request | Answer |
+|---|---|
+| `logs` | For each log named that the host keeps and gives the asker: its kind, how many operations, and a hash of their IDs |
+| `log-ids` | A page of a log's operation IDs, sorted |
+| `log-ops` | The operations asked for, as many as fit |
+| `log-changed` | Nothing: the asker says which logs changed and where it is reached, and the host fetches from it |
+| `kept` | The workspaces the host keeps, for a device of the same person only |
+
+A host that fetches compares the hash, lists the IDs it lacks, asks for those and judges them. That costs one page
+of IDs for every 1,024 operations when two hosts differ at all, which is simple and enough for logs this size.
+
+- **When.** Three seconds after a host starts and every five minutes, with up to eight of each log's hosts; at once
+  from a host that says a log changed; and `pikibun mesh sync`.
+- **With whom.** For a person's log, their other devices. For a workspace's, its members' devices. Where each is
+  reached is in its person's log, which each device signs when its relay changes (its own addresses only where it has
+  no relay).
+- **A change is told to every host that is up** ([decision 4](mesh.md#decisions)): the host that signs it sends
+  `log-changed` to each device it knows, the removed member's or device's included, and says how many answered.
+
+## Who is given a log
+
+iroh proves which device key is asking. A host gives:
+
+- **A person's log to whoever names it.** Its ID is a hash that only people who share a workspace with that person
+  have, and an inviter needs it before the person is a member of anything. It holds device keys and names, relay
+  addresses and settings: so a person's settings are read by everyone they share a workspace with, and nothing
+  private goes in them.
+- **A workspace's log to the devices of people it gave a role**, those it later removed included, so that a removed
+  member's hosts learn of it. The cost: a removed member can keep reading who is in the workspace.
+- **The list of workspaces it keeps** to its own person's devices only.
+
+## Codes
+
+A device is enrolled, and a workspace joined, by a code that an enrolled device or an owner's or admin's host shows
+(`pikibun mesh enrol`, `pikibun mesh invite`). A code holds the host's address, the log's ID and a secret.
+
+- **Once, for 15 minutes.** The host keeps the secret's hash as a file and deletes it before it acts, so a second use
+  finds nothing.
+- **The address carries the host's key**, so the host that answers is the one that showed the code.
+- **Enrolling**: the new host asks with the secret; the old one signs its enrolment, with the key iroh saw; the new
+  one fetches the log and takes that person as its own.
+- **Joining**: the invited host asks with the secret, its person and its address; the inviting host fetches that
+  person's log from it, checks that the asking device is one of theirs, and signs the role.
+- **Only while the showing host runs.** Where none does, the command that shows a code answers for it until the code
+  is used.
+- **With the recovery code**, a host enrols itself (`pikibun mesh recover`), from the log any host of one of the
+  person's workspaces keeps.
+
+## What hosts do by themselves
+
+- **Confirm.** A member who stepped down, and a device that removed itself,
+  [stand for the others only once someone above confirms](mesh-log.md#who-may-change-whom). The founder's host signs
+  that for a workspace, and a person's oldest device for their devices, when it next syncs. Only those, so that
+  fifty hosts don't each sign it.
+- **Say what a removal keeps.** A host that removes a device lists, for each workspace it keeps, the operations that
+  count and that nothing has named yet: so everything that host had seen of the device stands, and
+  [nothing else](mesh-log.md#devices-in-a-workspace).
+
+## The command line and a running host
+
+`pikibun mesh` acts as the host's device, and two endpoints can't share a key. So where the host runs, a command
+writes what it asks into `mesh/control` in the state directory and the host answers there, within half a second;
+where none runs, the command does it itself, and opens the endpoint only for what needs the network. The directory is
+the host's own (`0700`), like the device key beside it. A request older than two minutes is dropped unread, so a
+host that was stopped doesn't act on what was asked before.
+
+## What it doesn't protect against
+
+- **Whoever reads the state directory is the device**, and holds the recovery code until its owner forgets it there.
+- **A code is a bearer secret** for 15 minutes: whoever gets it first becomes the device, or the member.
+- **An inviting host that is offline invites nobody**, and a change reaches a host that was down only when it syncs.
+- **A host tells its address to every member of its workspaces**, through its person's log.
+
+## Not built
+
+- **Following a successor**, and handing a workspace over from the command line.
+- **Apps and browsers** as devices (step 5): a browser's enrolment gets seven days, and nothing removes it then.
+- **Listing what a host allowed that the merged log would have refused** (decision 4): it comes with step 4, when
+  hosts allow anything.
+- **Moving a workspace from a Pikibun server**: the export on `main` and the import here.
+- **Deleting what sign-in, pairing codes and invitations were on the server**: the apps still use them until step 5.
