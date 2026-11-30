@@ -106,8 +106,8 @@ in which people of every role, and a stranger, change each other and themselves,
 For each it checks that the state is the same in any order of arrival, that the second judgement changes nothing,
 that the founder stays first, and that no two people's roles were each decided by the other without either having
 seen the other's change. `WORKSPACE_LOG_SEEDS=6000 WORKSPACE_LOG_SIZE=120` runs more and longer ones, which is worth
-the four minutes after any change to the rules: one such run found the case behind the step-down rule above, at its
-3,456th log.
+its five minutes after any change to the rules: a run of 4,000 found the case behind the step-down rule above, at
+its 3,456th log.
 
 **The name.** Owners and admins name the workspace, by the same order: of two names given without knowledge of each
 other, the more senior author's stands.
