@@ -6,7 +6,7 @@ import {
 } from "../../shared/src/mesh";
 import { askSession, listSessions, newSessionId, startSession, watchSession, type SessionWatch, type WatchedFrame } from "../../shared/src/mesh-asks";
 import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport } from "../../shared/src/mesh-endpoint";
-import { publicKeyOfSecret, randomBytes, recoverySigner, secretSigner } from "../../shared/src/mesh-keys";
+import { keySigner, newDeviceKey, recoverySigner, signingKey, signsAsItsDevice, type MeshKeys } from "../../shared/src/mesh-keys";
 import { LogStore } from "../../shared/src/mesh-log-store";
 import { MeshLogs, type Announced, type KeptWorkspace, type Member } from "../../shared/src/mesh-logs";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
@@ -29,6 +29,7 @@ export interface MeshClientOptions {
   name: string;
   kind?: Exclude<DeviceKind, "host">;
   secret?: Uint8Array;
+  keys?: MeshKeys;
   relays?: MeshRelays;
   bind?: string;
   syncMs?: number;
@@ -81,7 +82,7 @@ export interface FollowedView {
   revision: string;
 }
 
-async function deviceSecret(keep: MeshKeep): Promise<Uint8Array> {
+async function deviceKey(keep: MeshKeep): Promise<{ secret: Uint8Array; publicKey: string }> {
   for (let attempt = 0; attempt < KEY_ATTEMPTS; attempt++) {
     const text = await keep.read(DEVICE_FILE);
     if (text !== undefined) {
@@ -90,12 +91,10 @@ async function deviceSecret(keep: MeshKeep): Promise<Uint8Array> {
       if (saved?.version !== 1 || typeof saved.publicKey !== "string" || !IDENTITY_KEY.test(saved.publicKey) || typeof saved.secret !== "string" || !IDENTITY_KEY.test(saved.secret)) {
         throw new Error("This device's key can't be read from what it keeps");
       }
-      const secret = fromBase64url(saved.secret);
-      if (await publicKeyOfSecret(secret) !== saved.publicKey) throw new Error("This device's private key doesn't match its public key");
-      return secret;
+      return { secret: fromBase64url(saved.secret), publicKey: saved.publicKey };
     }
-    const secret = randomBytes(32);
-    await keep.create(DEVICE_FILE, JSON.stringify({ version: 1, publicKey: await publicKeyOfSecret(secret), secret: base64url(secret), createdAt: new Date().toISOString() }));
+    const made = await newDeviceKey();
+    await keep.create(DEVICE_FILE, JSON.stringify({ version: 1, publicKey: made.publicKey, secret: base64url(made.secret), createdAt: new Date().toISOString() }));
   }
   throw new Error("The device key could not be made");
 }
@@ -114,13 +113,13 @@ export class MeshClient {
   #version = -1;
   #closed = false;
 
-  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, options: MeshClientOptions) {
+  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, private readonly options: MeshClientOptions) {
     this.#report = options.report ?? (() => {});
   }
 
   static async open(options: MeshClientOptions): Promise<MeshClient> {
-    const secret = options.secret ?? await deviceSecret(options.storage.keep);
-    const signer = await secretSigner(secret);
+    const kept = options.secret ? undefined : await deviceKey(options.storage.keep);
+    const secret = options.secret ?? kept!.secret;
     const pending: MeshAddress[] = [];
     let started: MeshClient | undefined;
     let logs: MeshLogs | undefined;
@@ -135,8 +134,12 @@ export class MeshClient {
       },
     });
     try {
+      if (kept && kept.publicKey !== endpoint.device) throw new Error("This device's private key doesn't match its public key");
+      const signer = keySigner(endpoint.device, await signingKey(secret));
+      if (!await signsAsItsDevice(signer)) throw new Error("This device's key doesn't sign for the key its endpoint is addressed by");
       logs = new MeshLogs(options.storage.keep, new LogStore(options.storage.logs), signer, endpoint, {
-        kind: options.kind ?? "app", name: options.name, ...(options.report ? { report: options.report } : {}), ...(options.now ? { now: options.now } : {}),
+        kind: options.kind ?? "app", name: options.name, ...(options.keys ? { keys: options.keys } : {}),
+        ...(options.report ? { report: options.report } : {}), ...(options.now ? { now: options.now } : {}),
         pulled: () => { if (started) started.#changed(); },
       });
       const opened = new MeshClient(endpoint, logs, options);
@@ -239,7 +242,7 @@ export class MeshClient {
   setName(name: string): Promise<void> { return this.#done(this.logs.set("name", name)); }
 
   async removeDevice(device: string, recoveryCode?: string): Promise<Announced> {
-    return this.#done(this.logs.removeDevice(device, recoveryCode === undefined ? undefined : await recoverySigner(recoveryCode)));
+    return this.#done(this.logs.removeDevice(device, recoveryCode === undefined ? undefined : await recoverySigner(recoveryCode, this.options.keys)));
   }
 
   sync(): Promise<{ peers: number; reached: number; added: number }> {

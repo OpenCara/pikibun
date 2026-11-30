@@ -177,6 +177,7 @@ export class MeshEndpoint {
     if (typeof relays !== "string" && !relays.every(validRelayUrl)) throw new Error("Invalid relay address");
     const mesh = new MeshEndpoint(await options.transport.open({
       secret: options.secret, alpn: MESH_ALPN, relays: typeof relays === "string" ? relays : relays.length ? [...relays] : "none", ...(options.bind ? { bind: options.bind } : {}),
+      streams: meshLimits.streams,
     }), options);
     if (options.onAddress) mesh.#watch = mesh.endpoint.watchAddress(() => mesh.#publish());
     return mesh;
@@ -226,13 +227,25 @@ export class MeshEndpoint {
     if (this.#closing) return end(connection);
     this.#accepted.add(connection);
     const held = { watches: 0, gone: new AbortController() };
+    let answering = 0;
+    let freed = () => {};
+    const answered = () => {
+      answering--;
+      freed();
+    };
+    const closed = connection.closed().then(() => true as const, () => true as const);
     try {
       const peer = base64url(connection.peer);
       connection.limitStreams(meshLimits.streams);
       for (;;) {
+        if (answering >= meshLimits.streams) {
+          if (await Promise.race([new Promise<false>(resolve => { freed = () => resolve(false); }), closed])) break;
+          continue;
+        }
         let stream: MeshStream;
         try { stream = await connection.accept(); } catch { break; }
-        void this.#answer(stream, peer, held);
+        answering++;
+        void this.#answer(stream, peer, held).then(answered, answered);
       }
     } catch (error) {
       this.#report("Serving a mesh connection failed", error);

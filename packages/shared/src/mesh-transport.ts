@@ -19,6 +19,7 @@ export interface MeshTransportOptions {
   alpn: string;
   relays: MeshRelays;
   bind?: string;
+  streams?: number;
 }
 
 export interface MeshTransport {

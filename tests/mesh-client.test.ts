@@ -14,7 +14,7 @@ import { runnerModels } from "../apps/runner/src/provider.js";
 import { MeshClient, type FollowedView, type MeshClientOptions } from "../packages/client/src/mesh-client.js";
 import { decodeMeshCode, encodeMeshAddress, type MeshModel } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { keySigner, recoverySigner, secretSigner, signingKey } from "../packages/shared/src/mesh-keys.js";
+import { keySigner, publicKeyOfSecret, recoverySigner, secretSigner, signingKey, webKeys, type MeshKeys } from "../packages/shared/src/mesh-keys.js";
 import { LogStore } from "../packages/shared/src/mesh-log-store.js";
 import { MemoryKeep, MemoryLogStorage, memoryStorage, type MeshKeep, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import { toolGroupKey } from "../packages/shared/src/mesh-sessions.js";
@@ -240,6 +240,43 @@ test("a browser's key is enrolled for seven days, signs for its person and enrol
   await assert.rejects(tab.removeDevice(laptop.device), refused(403), "a browser removes no device");
 });
 
+test("an app's own key is never worked out through WebCrypto, and a recovery key's only by what the platform supplies", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const refusing: MeshKeys = { publicKey: () => Promise.reject(new Error("This engine works out no public key")) };
+  const storage = memoryStorage();
+  const phone = await app(t, "Phone", storage, { keys: refusing });
+  assert.equal(await phone.enrol(await laptop.logs.enrolCode()), laptop.person);
+  await phone.setName("Fay");
+  await until(async () => (await laptop.logs.me()).state.settings.name, name => name === "Fay", "what the app signed with a key nothing derived");
+
+  const fresh = await app(t, "Fresh", memoryStorage(), { keys: refusing });
+  await assert.rejects(fresh.found(), /works out no public key/);
+  assert.equal(await fresh.identity(), undefined, "and nothing is left of a person that couldn't be founded");
+
+  const asked: number[] = [];
+  const counting: MeshKeys = { publicKey: secret => { asked.push(secret.length); return webKeys.publicKey(secret); } };
+  const [tablet, spare] = await Promise.all([app(t, "Tablet", memoryStorage(), { keys: counting }), app(t, "Spare", memoryStorage(), { keys: refusing })]);
+  const made = await tablet.found();
+  assert.deepEqual(asked, [32], "the platform is asked once, for the recovery key");
+  await spare.enrol(await tablet.enrolCode());
+  assert.equal((await tablet.identity())?.devices.length, 2);
+  await tablet.removeDevice(spare.device, made.recoveryCode);
+  assert.deepEqual([asked.length, (await tablet.identity())?.devices.length], [2, 1], "and again to sign with it");
+
+  const given = crypto.getRandomValues(new Uint8Array(32));
+  const keeping = memoryStorage();
+  const fixed = await app(t, "Kept elsewhere", keeping, { secret: given, keys: refusing });
+  assert.equal(fixed.device, await publicKeyOfSecret(given), "a key the platform keeps itself is the endpoint's");
+  assert.equal(await keeping.keep.read("device.json"), undefined);
+
+  await phone.close();
+  const kept = JSON.parse((await storage.keep.read("device.json"))!) as Record<string, string>;
+  await storage.keep.write("device.json", JSON.stringify({ ...kept, publicKey: tablet.device }));
+  await assert.rejects(MeshClient.open({ transport: irohTransport(), storage, name: "Phone", ...loopback, background: false }), /doesn't match its public key/);
+  await storage.keep.write("device.json", "not a key");
+  await assert.rejects(MeshClient.open({ transport: irohTransport(), storage, name: "Phone", ...loopback, background: false }), /can't be read/);
+});
+
 test("an app joins a workspace by a host's code, and leaves it", bounded, async t => {
   const [owner, laptop] = await Promise.all([host(t, "Owner's host"), host(t, "Laptop")]);
   const phone = await app(t, "Phone");
@@ -395,8 +432,13 @@ test("what a device keeps is the same in memory and in files, and two log stores
     assert.equal((await first.workspace(ws.id))?.name, "Team");
     await second.sign(signer, "workspace", { log: ws.id, actor: person.id }, { type: "name", name: "Renamed" });
     assert.equal((await first.workspace(ws.id))?.name, "Renamed", "a store reads again what another wrote");
+    for (let turn = 0; turn < 40; turn++) {
+      const [writer, reader] = turn % 2 ? [first, second] : [second, first];
+      await writer.sign(signer, "workspace", { log: ws.id, actor: person.id }, { type: "name", name: `Name ${turn}` });
+      assert.equal((await reader.workspace(ws.id))?.name, `Name ${turn}`, "however soon after the last one it was written");
+    }
     assert.deepEqual((await first.logs()).map(log => log.kind).sort(), ["user", "workspace"]);
-    assert.equal((await first.summary(ws.id))?.count, 2);
+    assert.equal((await first.summary(ws.id))?.count, 42);
     assert.deepEqual(await first.summary(ws.id), await second.summary(ws.id));
     await first.forget(ws.id);
     assert.equal(await second.workspace(ws.id), undefined);

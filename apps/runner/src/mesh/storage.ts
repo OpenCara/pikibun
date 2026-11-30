@@ -6,6 +6,7 @@ import type { LogStorage, MeshKeep } from "../../../../packages/shared/src/mesh-
 import { createFilled, writePrivate } from "../identity.js";
 
 const ENTRY_FILE_LIMIT = 2 * logLimits.operationBytes;
+const FRESH_NS = 2_000_000_000n;
 const LOG_NAME = /^[A-Za-z0-9_-]{1,128}$/;
 const KEPT_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}(\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127})?$/;
 
@@ -31,8 +32,12 @@ export class FileLogStorage implements LogStorage {
 
   async stamp(log: string): Promise<string | undefined> {
     try {
-      const stat = await lstat(this.#path(log), { bigint: true });
-      return stat.isDirectory() ? `${stat.ino}:${stat.mtimeNs}` : undefined;
+      const path = this.#path(log);
+      const stat = await lstat(path, { bigint: true });
+      if (!stat.isDirectory()) return undefined;
+      const changed = `${stat.ino}:${stat.mtimeNs}`;
+      if (BigInt(Date.now()) * 1_000_000n - stat.mtimeNs > FRESH_NS) return changed;
+      return `${changed}:${(await readdir(path)).filter(name => name.endsWith(".json")).length}`;
     } catch {
       return undefined;
     }

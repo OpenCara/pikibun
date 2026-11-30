@@ -1,9 +1,13 @@
-import { base64url } from "./identity.js";
+import { base64url, fromBase64url, IDENTITY_KEY } from "./identity.js";
 import { MeshError } from "./mesh-endpoint.js";
 
 export interface DeviceSigner {
   readonly device: string;
   sign(message: Uint8Array): Promise<Uint8Array>;
+}
+
+export interface MeshKeys {
+  publicKey(secret: Uint8Array): Promise<string>;
 }
 
 const PKCS8_SEED = Uint8Array.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]);
@@ -43,12 +47,31 @@ export async function publicKeyOfSecret(secret: Uint8Array): Promise<string> {
   return jwk.x;
 }
 
+export const webKeys: MeshKeys = { publicKey: publicKeyOfSecret };
+
+export async function newDeviceKey(): Promise<{ secret: Uint8Array<ArrayBuffer>; publicKey: string }> {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as unknown as CryptoKeyPair;
+  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  if (typeof jwk.d !== "string" || typeof jwk.x !== "string" || !IDENTITY_KEY.test(jwk.d) || !IDENTITY_KEY.test(jwk.x)) throw new Error("The key that was made has no secret or no public part");
+  return { secret: fromBase64url(jwk.d), publicKey: jwk.x };
+}
+
 export function keySigner(device: string, key: CryptoKey): DeviceSigner {
   return { device, sign: async message => new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, owned(message))) };
 }
 
-export async function secretSigner(secret: Uint8Array): Promise<DeviceSigner> {
-  return keySigner(await publicKeyOfSecret(secret), await signingKey(secret));
+export async function secretSigner(secret: Uint8Array, keys: MeshKeys = webKeys): Promise<DeviceSigner> {
+  return keySigner(await keys.publicKey(secret), await signingKey(secret));
+}
+
+export async function signsAsItsDevice(signer: DeviceSigner): Promise<boolean> {
+  try {
+    const probe = randomBytes(32);
+    const key = await crypto.subtle.importKey("raw", fromBase64url(signer.device), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, owned(await signer.sign(probe)), probe);
+  } catch {
+    return false;
+  }
 }
 
 export function newRecoveryCode(): string {
@@ -61,8 +84,8 @@ export function normalRecoveryCode(text: string): string | undefined {
   return characters.length === RECOVERY_CHARACTERS && [...characters].every(character => CROCKFORD.includes(character)) ? characters : undefined;
 }
 
-export async function recoverySigner(code: string): Promise<DeviceSigner> {
+export async function recoverySigner(code: string, keys: MeshKeys = webKeys): Promise<DeviceSigner> {
   const normal = normalRecoveryCode(code);
   if (!normal) throw new MeshError(400, "That isn't a recovery code: it is 32 letters and digits, in groups of four");
-  return secretSigner(await sha256(`pikibun recovery v1\n${normal}`));
+  return secretSigner(await sha256(`pikibun recovery v1\n${normal}`), keys);
 }

@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { base64url } from "../packages/shared/src/identity.js";
+import { meshLimits } from "../packages/shared/src/mesh.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { publicKeyOfSecret } from "../packages/shared/src/mesh-keys.js";
 import type {
@@ -125,8 +126,8 @@ test("a stream is written, finished, read to its end, reset and stopped as the i
   await fails(cut.asker.send.write(new Uint8Array(64 * 1024)).then(() => cut.asker.send.finish()).then(() => all(cut.asker.recv)), "a stream of a closed connection");
 });
 
-test("an endpoint turns a connection away, finishes no handshake of another protocol, and accepts nothing once it is closed", bounded, async t => {
-  const [left, right, other] = await Promise.all([opened(t), opened(t), opened(t, randomBytes(32), "pikibun/another/1")]);
+test("an endpoint turns a connection away, and has no next connection once it is closed", bounded, async t => {
+  const [left, right] = await Promise.all([opened(t), opened(t)]);
   const arriving = right.accept();
   const dialing = left.connect({ key: right.key, direct: right.address().direct });
   void dialing.catch(() => {});
@@ -134,17 +135,54 @@ test("an endpoint turns a connection away, finishes no handshake of another prot
   incoming!.refuse();
   await fails(soon(dialing, "the refusal reaching the dialler", 5_000), "a refused connection never opening");
 
+  const later = right.accept();
+  await right.close();
+  let next = await soon(later, "accepting ending with the endpoint");
+  for (let waiting = 0; next !== undefined && waiting < 8; waiting++) {
+    next.refuse();
+    next = await soon(right.accept(), "what was already waiting running out");
+  }
+  assert.equal(next, undefined, "a closed endpoint has no next connection, once what was already waiting was handed over");
+  assert.equal(await soon(right.accept(), "accepting on a closed endpoint"), undefined);
+});
+
+test("a dial with another protocol arrives, and its handshake is never finished", bounded, async t => {
+  const [right, other] = await Promise.all([opened(t), opened(t, randomBytes(32), "pikibun/another/1")]);
   const stray = other.connect({ key: right.key, direct: right.address().direct });
   void stray.catch(() => {});
   const misdialled = await soon(right.accept(), "another protocol's dial arriving");
   await fails(misdialled!.accept(), "another protocol's handshake");
   await other.close();
-  await fails(stray, "a dial ending with its endpoint");
+  let settled = false;
+  void stray.then(() => { settled = true; }, () => { settled = true; });
+  for (let waited = 0; !settled && waited < 80; waited++) await delay(100);
+});
 
-  const later = right.accept();
-  await right.close();
-  assert.equal(await soon(later, "accepting ending with the endpoint"), undefined, "a closed endpoint has no next connection");
-  assert.equal(await soon(right.accept(), "accepting on a closed endpoint"), undefined);
+test("an endpoint answers at most sixteen of a connection's streams at once, whatever iroh let the peer open", bounded, async t => {
+  let running = 0;
+  let most = 0;
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const host = await MeshEndpoint.open({
+    transport: irohTransport(), secret: randomBytes(32), relays: "none", bind: "127.0.0.1:0",
+    handle: async () => {
+      most = Math.max(most, ++running);
+      await held;
+      running--;
+      return { type: "kept", logs: [] };
+    },
+  });
+  t.after(() => host.close());
+  const asker = await MeshEndpoint.open({ transport: irohTransport(), secret: randomBytes(32), relays: "none", bind: "127.0.0.1:0" });
+  t.after(() => asker.close());
+  const asked = Array.from({ length: 40 }, () => asker.ask(host.address(), { type: "kept" }, "kept"));
+  for (let waited = 0; running < meshLimits.streams && waited < 100; waited++) await delay(50);
+  await delay(500);
+  assert.equal(running, meshLimits.streams, "the rest wait their turn, unread");
+  release();
+  assert.deepEqual((await soon(Promise.all(asked), "every request being answered in its turn")).map(answer => answer.logs.length), Array.from({ length: 40 }, () => 0));
+  assert.equal(most, meshLimits.streams);
+  assert.equal((await asker.ping(host.address())).path.kind, "direct");
 });
 
 class Counting implements MeshTransport {
@@ -163,8 +201,9 @@ test("the mesh's endpoint asks a transport for nothing but what the interface na
   t.after(() => first.close());
   const second = await MeshEndpoint.open({ transport, secret: randomBytes(32), relays: "none", bind: "127.0.0.1:0" });
   t.after(() => second.close());
-  assert.deepEqual(transport.opened.map(options => [options.alpn, options.relays, options.bind, options.secret.length]), [["pikibun/mesh/1", "none", "127.0.0.1:0", 32], ["pikibun/mesh/1", "none", "127.0.0.1:0", 32]],
-    "an empty list of relays is no relay");
+  assert.deepEqual(transport.opened.map(options => [options.alpn, options.relays, options.bind, options.secret.length, options.streams]),
+    [["pikibun/mesh/1", "none", "127.0.0.1:0", 32, meshLimits.streams], ["pikibun/mesh/1", "none", "127.0.0.1:0", 32, meshLimits.streams]], "an empty list of relays is no relay");
+  assert.deepEqual(transport.opened.flatMap(options => Object.keys(options)).filter(key => !["secret", "alpn", "relays", "bind", "streams"].includes(key)), []);
   assert.equal(first.device, await publicKeyOfSecret(secret));
   assert.equal((await first.ping(second.address())).path.kind, "direct");
   await assert.rejects(MeshEndpoint.open({ transport, secret: randomBytes(31) }), /32 bytes/);

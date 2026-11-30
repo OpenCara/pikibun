@@ -5,7 +5,7 @@ import {
   type LogSummary, type MeshAddress, type MeshCode, type MeshLogRequest, type MeshRequest, type MeshResponse,
 } from "./mesh.js";
 import { MeshError, type MeshEndpoint, type MeshReport } from "./mesh-endpoint.js";
-import { newRecoveryCode, randomToken, recoverySigner, sha256, type DeviceSigner } from "./mesh-keys.js";
+import { newRecoveryCode, randomToken, recoverySigner, sha256, type DeviceSigner, type MeshKeys } from "./mesh-keys.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
@@ -55,6 +55,7 @@ export interface KeptWorkspace {
 export interface MeshLogsOptions {
   kind: DeviceKind;
   name: string;
+  keys?: MeshKeys;
   report?: MeshReport;
   pulled?: () => void;
   now?: () => number;
@@ -135,7 +136,7 @@ export class MeshLogs {
   async found(): Promise<string> {
     const kind = this.#full("A browser founds no person: one of its person's devices enrols it, by a code");
     const code = newRecoveryCode();
-    const recovery = await recoverySigner(code);
+    const recovery = await recoverySigner(code, this.options.keys);
     const founding = await this.store.sign(this.signer, "user", {}, {
       type: "found", kind: "user", rules: USER_RULES, nonce: randomToken(18),
       device: { kind, name: this.#deviceName() }, recovery: recovery.device,
@@ -511,7 +512,7 @@ export class MeshLogs {
 
   async recover(code: string, person: string, from: MeshAddress): Promise<string> {
     const kind = this.#full("A browser is enrolled by a code from one of its person's devices, not by their recovery code");
-    const recovery = await recoverySigner(code);
+    const recovery = await recoverySigner(code, this.options.keys);
     await this.pull(from, [person]);
     const state = await this.store.user(person);
     if (!state) throw new MeshError(404, "That host doesn't keep that person's log");
