@@ -111,7 +111,7 @@ same answer.
   workspace's role gives.
 - **Which hosts take whose sessions is the host's person's choice.** A host takes sessions from its own person in
   every workspace they have a role in, and from other members only in the workspaces it was shared with
-  (`pikibun mesh share`), which it keeps beside its logs (`mesh/shared.json`). **Proposed**: the Pikibun server kept
+  (`pikibun mesh share`), which it keeps beside its logs (`mesh/shared.json`). The owner agreed to this until step 6: the Pikibun server kept
   this as a row anyone in the workspace could read; here a member learns it by asking the host. The owner decided
   that what members offer a workspace goes in that workspace's log ([decision 1](mesh.md#decisions)); a shared host
   is such an offer, and becomes one in the log with the step that builds offers (6), so that members' apps can list
@@ -134,7 +134,7 @@ the workspace's log:
 - **Only an owner limits an admin or an owner.** The Pikibun server let admins make groups and refused them a group
   with an admin in it. A log's settings have one rule, that a key starting with `reserved.` is an owner's, so the
   same is said with two sets of keys: `tools.member.` counts only for members below admin, and
-  `reserved.tools.member.` with `reserved.tools.group.` for admins and owners. **Proposed**, since it is a rule
+  `reserved.tools.member.` with `reserved.tools.group.` for admins and owners. The owner agreed to it, as a rule
   about what people may do. `pikibun mesh setting` sets them, as any setting.
 
 ### What moved into the log, and what waits
@@ -145,7 +145,7 @@ the workspace's log:
 | Membership and role | The workspace's log |
 | A session's owner and its session roles | The session's record and grants on its host |
 | Tool groups | The workspace's log |
-| Which hosts a workspace's members may use | The host's own list (proposed, above) |
+| Which hosts a workspace's members may use | The host's own list, until step 6 (above) |
 | Tickets: one action, one body, sixty seconds | Nothing replaces them: the request arrives on a connection iroh authenticated, and is decided as it arrives |
 | The authorization callback, before and during a run | The host's own decision, from its logs, at every tool call |
 | A message's admission, and the hour it lasts | Waits for step 6: it bounds calls that use a credential, and the mesh's sessions have none yet. The host gives each message an ID of its own in its place, which nothing checks |
@@ -216,7 +216,8 @@ goes on allowing what the removal ends. That can't be prevented. It is recorded:
   clock, and the request is in no log. The time an operation carries is its author's word. The list uses it, for
   this one purpose and never to decide anything: an allowance counts as after a change if this host made it no more
   than five minutes before the time the change carries. A change that says it was made later than it arrived says
-  nothing, and then everything the ledger holds for it is listed. **Proposed**: the alternative is to list all seven
+  nothing, and then everything the ledger holds for it is listed. The owner agreed to reading a clock here, for display
+  only: the alternative is to list all seven
   days, which buries the minutes that matter under a removed member's ordinary work.
 
 No freshness rule stops work: a host that reaches nobody goes on answering from the logs it has.
@@ -280,6 +281,18 @@ answer and a 700 KiB body cross whole. Each of six checks was removed in turn to
 
 Not checked: two computers, a relay, and a large answer over a real link. The measurements in
 [the mesh](mesh.md#what-was-measured) are what is known about those.
+
+## What the owner confirmed
+
+Six choices of this step were the owner's to make, and they agreed to each as built:
+
+1. A shared host is a list on the host until step 6 makes it an offer in the workspace's log.
+2. Tool groups are workspace settings, and only an owner limits an admin's or an owner's tools.
+3. The list of what a host allowed reads a clock, for display only, with five minutes' margin.
+4. A session whose owner is no longer a member answers nobody.
+5. A message a removed device had already sent runs on while its person may still write; only the device's new
+   requests are refused. Its owner stops that work from another device.
+6. A browser's key is limited only by the time its enrolment says, until step 5 says what else limits it.
 
 ## Not built
 
