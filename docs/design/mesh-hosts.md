@@ -1,7 +1,9 @@
 # How a host keeps and syncs the logs
 
 Status: built on hosts, on the branch of [the cut-over](mesh.md#the-cut-over), as its step 3
-(`apps/runner/src/mesh/log-store.ts`, `logs.ts`, `control.ts` and `host.ts`, with `tests/mesh-logs.test.ts`).
+(`mesh-log-store.ts` and `mesh-logs.ts` in `packages/shared/src`, which an app's side uses too
+([how they are shared](mesh-apps.md)), and `storage.ts`, `logs.ts`, `control.ts` and `host.ts` in
+`apps/runner/src/mesh`, with `tests/mesh-logs.test.ts`).
 [Not built](#not-built) says what waits for other steps. What a host decides from these logs is step 4's:
 [How a host answers its peers' session requests](mesh-sessions.md).
 The logs themselves, and the rules, are in [The logs and their rules](mesh-log.md).
@@ -171,7 +173,9 @@ starts with a single dash is taken as an ID or a name, never as an option.
 - **A person's private preferences**, which go between their own devices and into no log.
 - **A person's backup** (decision 13, step 7): one encrypted file with their ID, recovery code, log and preferences,
   and restoring from it. Until then, recovering needs the code, the person's ID and a host that keeps their log.
-- **Apps and browsers** as devices (step 5): a browser's enrolment gets seven days, and nothing removes it then.
+- **Apps and browsers** as devices (step 5). An app's side of all of this is built and tested, and no app uses it
+  yet ([An app's side](mesh-apps.md#an-apps-side)); a browser's enrolment gets seven days, and nothing removes it
+  then.
 - **A link in place of a code.** A code is text to paste into `pikibun mesh join`; a link that opens the app comes
   with the apps, in step 5.
 - **Deleting what pairing codes and invitations were on the server**: the apps still use them until step 5, so

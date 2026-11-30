@@ -1,27 +1,28 @@
-import { randomBytes } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
-import type { BiStream, Connection, Endpoint, Incoming, RecvStream, SendStream, WatchHandle } from "@number0/iroh";
-import { base64url, fromBase64url } from "../../../../packages/shared/src/identity.js";
+import { base64url, fromBase64url } from "./identity.js";
 import {
   MESH_ALPN, meshLimits, meshRequestType, meshRequestTypes, meshStreamRequestTypes, parseMeshAddress, parseMeshFrame, parseMeshRequest, parseMeshResponse, sameMeshAddress,
   validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshFrame, type MeshRequest, type MeshResponse,
-} from "../../../../packages/shared/src/mesh.js";
-import { FailureLog, type LogLine } from "../failure-log.js";
-import type { Iroh } from "./iroh.js";
+} from "./mesh.js";
+import type {
+  MeshConnection, MeshIncoming, MeshPath, MeshRecvStream, MeshRelays, MeshSendStream, MeshStream, MeshTransport, MeshTransportEndpoint, MeshWatch,
+} from "./mesh-transport.js";
+
+export type { MeshPath, MeshRelays } from "./mesh-transport.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const ALPN = Array.from(encoder.encode(MESH_ALPN));
 const REQUEST_TIMEOUT = 15_000;
 const SERVE_TIMEOUT = 30_000;
 const CLOSE_TIMEOUT = 10_000;
+const PATH_TIMEOUT = 2_000;
 const WATCH_IDLE_TIMEOUT = 45_000;
-const CLOSED = 0n;
-const REFUSED = 1n;
+const ACCEPT_RETRY_MS = 1_000;
+const CLOSED = 0;
+const REFUSED = 1;
 const NEWLINE = 10;
 
-export type MeshRelays = "default" | "none" | readonly string[];
+export type MeshReport = (context: string, error: unknown) => void;
 
 export interface MeshAsked {
   readonly signal: AbortSignal;
@@ -32,23 +33,23 @@ export interface MeshAsked {
 export type MeshEnd = Extract<MeshFrame, { type: "end" }>;
 
 export interface MeshEndpointOptions {
-  iroh: Iroh;
+  transport: MeshTransport;
   secret: Uint8Array;
   relays?: MeshRelays;
   bind?: string;
   onAddress?(address: MeshAddress): void;
   handle?(request: Exclude<MeshRequest, { type: "ping" }>, peer: string, asked: MeshAsked): Promise<MeshResponse | void> | MeshResponse | void;
-  log?: LogLine;
-}
-
-export interface MeshPath {
-  kind: "direct" | "relay" | "unknown";
-  rttMs?: number;
+  report?: MeshReport;
+  called?: "host" | "device";
 }
 
 export class MeshError extends Error {
   constructor(readonly status: number, message: string, options?: ErrorOptions) { super(message, options); }
 }
+
+const clock = (): number => (typeof performance === "undefined" ? Date.now() : performance.now());
+
+const sleep = (milliseconds: number): Promise<void> => new Promise(resolve => { setTimeout(resolve, milliseconds); });
 
 function within<T>(work: Promise<T>, milliseconds: number, late?: (value: T) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -68,8 +69,8 @@ function refusal(status: number, error: string): MeshResponse {
   return { type: "error", status, error };
 }
 
-function end(connection: Connection): void {
-  try { connection.close(CLOSED, []); } catch { }
+function end(connection: MeshConnection): void {
+  try { connection.close(); } catch { }
 }
 
 class ByteReader {
@@ -77,12 +78,12 @@ class ByteReader {
   #size = 0;
   #ended = false;
 
-  constructor(private readonly recv: RecvStream) {}
+  constructor(private readonly recv: MeshRecvStream) {}
 
   async #fill(): Promise<Uint8Array | undefined> {
     if (this.#ended) return undefined;
-    const chunk = Uint8Array.from(await this.recv.read(meshLimits.chunkBytes));
-    if (!chunk.length) {
+    const chunk = await this.recv.read(meshLimits.chunkBytes);
+    if (!chunk?.length) {
       this.#ended = true;
       return undefined;
     }
@@ -129,22 +130,22 @@ class ByteReader {
   }
 }
 
-async function writeBytes(send: SendStream, bytes: Uint8Array, milliseconds: () => number): Promise<void> {
+async function writeBytes(send: MeshSendStream, bytes: Uint8Array, milliseconds: () => number): Promise<void> {
   for (let offset = 0; offset < bytes.length; offset += meshLimits.chunkBytes) {
-    await within(send.writeAll(Array.from(bytes.subarray(offset, offset + meshLimits.chunkBytes))), milliseconds());
+    await within(send.write(bytes.subarray(offset, offset + meshLimits.chunkBytes)), milliseconds());
   }
 }
 
-function drop(stream: BiStream): void {
+function drop(stream: MeshStream): void {
   void stream.send.reset(REFUSED).catch(() => {});
   void stream.recv.stop(REFUSED).catch(() => {});
 }
 
-function pathOf(connection: Connection): MeshPath {
+async function pathOf(connection: MeshConnection): Promise<MeshPath> {
   try {
-    const selected = connection.paths().find(path => path.isSelected);
-    if (!selected) return { kind: "unknown" };
-    return { kind: selected.isRelay ? "relay" : selected.isIp ? "direct" : "unknown", rttMs: Math.round(selected.rttMs) };
+    const path = await within(connection.path(), PATH_TIMEOUT);
+    const kind = path.kind === "direct" || path.kind === "relay" ? path.kind : "unknown";
+    return { kind, ...(typeof path.rttMs === "number" && Number.isFinite(path.rttMs) ? { rttMs: Math.round(path.rttMs) } : {}) };
   } catch {
     return { kind: "unknown" };
   }
@@ -152,42 +153,40 @@ function pathOf(connection: Connection): MeshPath {
 
 export class MeshEndpoint {
   readonly device: string;
-  readonly #accepted = new Set<Connection>();
-  readonly #dialed = new Map<string, Promise<Connection>>();
-  readonly #failures: FailureLog;
+  readonly #accepted = new Set<MeshConnection>();
+  readonly #dialed = new Map<string, Promise<MeshConnection>>();
+  readonly #gone = new WeakSet<MeshConnection>();
+  readonly #report: MeshReport;
+  readonly #called: string;
   readonly #serving: Promise<void>;
   #handshakes = 0;
-  #watch?: WatchHandle;
+  #watch?: MeshWatch;
   #published?: MeshAddress;
   #closing?: Promise<void>;
 
-  private constructor(private readonly iroh: Iroh, private readonly endpoint: Endpoint, private readonly options: MeshEndpointOptions) {
-    this.device = base64url(Uint8Array.from(endpoint.id().toBytes()));
-    this.#failures = new FailureLog(options.log);
+  private constructor(private readonly endpoint: MeshTransportEndpoint, private readonly options: MeshEndpointOptions) {
+    this.device = base64url(endpoint.key);
+    this.#report = options.report ?? (() => {});
+    this.#called = options.called ?? "host";
     this.#serving = this.#acceptLoop();
   }
 
   static async open(options: MeshEndpointOptions): Promise<MeshEndpoint> {
     if (options.secret.length !== 32) throw new Error("A device key's secret is 32 bytes");
-    const { Endpoint, RelayMode, presetMinimal } = options.iroh;
     const relays = options.relays ?? "default";
     if (typeof relays !== "string" && !relays.every(validRelayUrl)) throw new Error("Invalid relay address");
-    const builder = Endpoint.builder();
-    presetMinimal(builder);
-    builder.relayMode(relays === "default" ? RelayMode.defaultMode() : relays === "none" || !relays.length ? RelayMode.disabled() : RelayMode.customFromUrls([...relays]));
-    if (options.bind) builder.bindAddr(options.bind);
-    builder.alpns([ALPN]);
-    builder.secretKey(Array.from(options.secret));
-    const mesh = new MeshEndpoint(options.iroh, await builder.bind(), options);
-    if (options.onAddress) mesh.#watch = mesh.endpoint.watchAddr(() => mesh.#publish());
+    const mesh = new MeshEndpoint(await options.transport.open({
+      secret: options.secret, alpn: MESH_ALPN, relays: typeof relays === "string" ? relays : relays.length ? [...relays] : "none", ...(options.bind ? { bind: options.bind } : {}),
+      streams: meshLimits.streams,
+    }), options);
+    if (options.onAddress) mesh.#watch = mesh.endpoint.watchAddress(() => mesh.#publish());
     return mesh;
   }
 
   address(): MeshAddress {
-    const address = this.endpoint.addr();
-    const relay = address.relayUrl();
-    const direct = [...new Set(address.directAddresses())].filter(item => validDirectAddress(item) && !/^(?:0\.0\.0\.0|\[::\]):/.test(item)).slice(0, meshLimits.directAddresses);
-    return { device: this.device, ...(relay && validRelayUrl(relay) ? { relay } : {}), ...(direct.length ? { direct } : {}) };
+    const reach = this.endpoint.address();
+    const direct = [...new Set(reach.direct)].filter(item => validDirectAddress(item) && !/^(?:0\.0\.0\.0|\[::\]):/.test(item)).slice(0, meshLimits.directAddresses);
+    return { device: this.device, ...(reach.relay && validRelayUrl(reach.relay) ? { relay: reach.relay } : {}), ...(direct.length ? { direct } : {}) };
   }
 
   #publish(): void {
@@ -197,22 +196,22 @@ export class MeshEndpoint {
     if (sameMeshAddress(address, this.#published)) return;
     this.#published = address;
     try { this.options.onAddress?.(address); }
-    catch (error) { this.#failures.report("Publishing the mesh address failed", error); }
+    catch (error) { this.#report("Publishing the mesh address failed", error); }
   }
 
   async #acceptLoop(): Promise<void> {
     while (!this.#closing) {
-      let incoming: Incoming | null;
-      try { incoming = await this.endpoint.acceptNext(); }
+      let incoming: MeshIncoming | undefined;
+      try { incoming = await this.endpoint.accept(); }
       catch (error) {
-        if (this.#closing || this.endpoint.isClosed()) return;
-        this.#failures.report("Accepting a mesh connection failed", error);
-        await delay(1000);
+        if (this.#closing) return;
+        this.#report("Accepting a mesh connection failed", error);
+        await sleep(ACCEPT_RETRY_MS);
         continue;
       }
       if (!incoming) return;
       if (this.#closing || this.#accepted.size + this.#handshakes >= meshLimits.connections) {
-        void incoming.refuse().catch(() => {});
+        try { incoming.refuse(); } catch { }
         continue;
       }
       this.#handshakes++;
@@ -220,25 +219,36 @@ export class MeshEndpoint {
     }
   }
 
-  async #accept(incoming: Incoming): Promise<void> {
-    let connection: Connection;
-    try { connection = await (await incoming.accept()).connect(); }
+  async #accept(incoming: MeshIncoming): Promise<void> {
+    let connection: MeshConnection;
+    try { connection = await incoming.accept(); }
     catch { return; }
     finally { this.#handshakes--; }
     if (this.#closing) return end(connection);
     this.#accepted.add(connection);
     const held = { watches: 0, gone: new AbortController() };
+    let answering = 0;
+    let freed = () => {};
+    const answered = () => {
+      answering--;
+      freed();
+    };
+    const closed = connection.closed().then(() => true as const, () => true as const);
     try {
-      const peer = base64url(Uint8Array.from(connection.remoteId().toBytes()));
-      connection.setMaxConcurrentBiStreams(BigInt(meshLimits.streams));
-      connection.setMaxConcurrentUniStreams(0n);
+      const peer = base64url(connection.peer);
+      connection.limitStreams(meshLimits.streams);
       for (;;) {
-        let stream: BiStream;
-        try { stream = await connection.acceptBi(); } catch { break; }
-        void this.#answer(stream, peer, held);
+        if (answering >= meshLimits.streams) {
+          if (await Promise.race([new Promise<false>(resolve => { freed = () => resolve(false); }), closed])) break;
+          continue;
+        }
+        let stream: MeshStream;
+        try { stream = await connection.accept(); } catch { break; }
+        answering++;
+        void this.#answer(stream, peer, held).then(answered, answered);
       }
     } catch (error) {
-      this.#failures.report("Serving a mesh connection failed", error);
+      this.#report("Serving a mesh connection failed", error);
       end(connection);
     } finally {
       held.gone.abort();
@@ -246,7 +256,7 @@ export class MeshEndpoint {
     }
   }
 
-  async #answer(stream: BiStream, peer: string, held: { watches: number; gone: AbortController }): Promise<void> {
+  async #answer(stream: MeshStream, peer: string, held: { watches: number; gone: AbortController }): Promise<void> {
     const reader = new ByteReader(stream.recv);
     const stopped = new AbortController();
     const stop = () => stopped.abort();
@@ -275,7 +285,7 @@ export class MeshEndpoint {
         },
       };
       if (parsed.streamed) {
-        const refused = "refusal" in parsed ? parsed.refusal : misplaced ?? (held.watches >= meshLimits.watches ? refusal(429, "This host holds no more watches for one connection") : undefined);
+        const refused = "refusal" in parsed ? parsed.refusal : misplaced ?? (held.watches >= meshLimits.watches ? refusal(429, `This ${this.#called} holds no more watches for one connection`) : undefined);
         if (refused?.type === "error") await send({ type: "end", status: refused.status, reason: refused.error });
         else if ("request" in parsed) {
           held.watches++;
@@ -287,7 +297,7 @@ export class MeshEndpoint {
         }
       } else {
         const answer = "refusal" in parsed ? parsed.refusal
-          : misplaced ?? await within(this.#respond(parsed.request, peer, exchange), SERVE_TIMEOUT) ?? refusal(500, "This host gave no answer");
+          : misplaced ?? await within(this.#respond(parsed.request, peer, exchange), SERVE_TIMEOUT) ?? refusal(500, `This ${this.#called} gave no answer`);
         const limit = answer.type === "session" ? meshLimits.sessionAnswerBytes : meshLimits.answerBytes;
         let bytes = encoder.encode(JSON.stringify(answer));
         if (bytes.length > limit) bytes = encoder.encode(JSON.stringify(refusal(500, "The answer was too large to send")));
@@ -312,39 +322,41 @@ export class MeshEndpoint {
     const streamed = (meshStreamRequestTypes as readonly string[]).includes(type);
     const request = parseMeshRequest(value);
     if (request) return { request, streamed };
-    return { refusal: (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, "Invalid mesh request") : refusal(404, "This host doesn't answer that request"), streamed };
+    return { refusal: (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, "Invalid mesh request") : refusal(404, `This ${this.#called} doesn't answer that request`), streamed };
   }
 
   async #respond(request: MeshRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
     if (request.type === "ping") return { type: "pong", nonce: request.nonce };
-    if (!this.options.handle) return refusal(404, "This host doesn't answer that request");
+    if (!this.options.handle) return refusal(404, `This ${this.#called} doesn't answer that request`);
     try { return await this.options.handle(request, peer, asked); }
     catch (error) {
       if (error instanceof MeshError) return refusal(error.status, error.message.slice(0, 300));
-      this.#failures.report(`Answering a mesh request (${request.type}) failed`, error);
-      return refusal(500, "This host couldn't answer");
+      this.#report(`Answering a mesh request (${request.type}) failed`, error);
+      return refusal(500, `This ${this.#called} couldn't answer`);
     }
   }
 
-  #forget(device: string, dialing: Promise<Connection>): void {
+  #forget(device: string, dialing: Promise<MeshConnection>): void {
     if (this.#dialed.get(device) === dialing) this.#dialed.delete(device);
   }
 
-  async #connection(to: MeshAddress, left: () => number): Promise<{ connection: Connection; dialing: Promise<Connection>; reused: boolean }> {
+  async #connection(to: MeshAddress, left: () => number): Promise<{ connection: MeshConnection; dialing: Promise<MeshConnection>; reused: boolean }> {
     const pooled = this.#dialed.get(to.device);
     if (pooled) {
       const connection = await within(pooled, left()).catch((error: unknown) => {
         if (error instanceof MeshError) throw error;
         return undefined;
       });
-      if (connection && connection.closeReason() === null) return { connection, dialing: pooled, reused: true };
+      if (connection && !this.#gone.has(connection)) return { connection, dialing: pooled, reused: true };
       this.#forget(to.device, pooled);
     }
-    const { EndpointAddr, EndpointId } = this.iroh;
-    const dialing = this.endpoint.connect(new EndpointAddr(EndpointId.fromBytes(Array.from(fromBase64url(to.device))), to.relay ?? null, to.direct ?? []), ALPN);
+    const dialing = this.endpoint.connect({ key: fromBase64url(to.device), ...(to.relay ? { relay: to.relay } : {}), direct: to.direct ?? [] });
     this.#dialed.set(to.device, dialing);
     const forget = () => this.#forget(to.device, dialing);
-    void dialing.then(connection => connection.closed().then(forget, forget), forget);
+    void dialing.then(connection => {
+      const gone = () => { this.#gone.add(connection); forget(); };
+      void connection.closed().then(gone, gone);
+    }, forget);
     try { return { connection: await within(dialing, left(), end), dialing, reused: false }; }
     catch (error) {
       forget();
@@ -352,7 +364,7 @@ export class MeshEndpoint {
     }
   }
 
-  async #open(to: MeshAddress, request: MeshRequest, body: unknown, left: () => number): Promise<{ stream: BiStream; connection: Connection; payload: Uint8Array }> {
+  async #open(to: MeshAddress, request: MeshRequest, body: unknown, left: () => number): Promise<{ stream: MeshStream; connection: MeshConnection; payload: Uint8Array }> {
     const address = parseMeshAddress(to);
     if (!address) throw new MeshError(400, "Invalid mesh address");
     if (address.device === this.device) throw new MeshError(400, "That address is this endpoint's own");
@@ -368,12 +380,12 @@ export class MeshEndpoint {
       payload.set(carried, head.length + 1);
     }
     let dialed = await this.#connection(address, left);
-    try { return { stream: await within(dialed.connection.openBi(), left()), connection: dialed.connection, payload }; }
+    try { return { stream: await within(dialed.connection.open(), left()), connection: dialed.connection, payload }; }
     catch (error) {
       this.#forget(address.device, dialed.dialing);
       if (!dialed.reused || left() <= 0) throw failure(error);
       dialed = await this.#connection(address, left);
-      try { return { stream: await within(dialed.connection.openBi(), left()), connection: dialed.connection, payload }; }
+      try { return { stream: await within(dialed.connection.open(), left()), connection: dialed.connection, payload }; }
       catch (again) {
         this.#forget(address.device, dialed.dialing);
         throw failure(again);
@@ -382,8 +394,8 @@ export class MeshEndpoint {
   }
 
   async request(to: MeshAddress, request: MeshRequest, { timeoutMs = REQUEST_TIMEOUT, body }: { timeoutMs?: number; body?: unknown } = {}): Promise<{ response: MeshResponse; path: MeshPath }> {
-    const deadline = performance.now() + timeoutMs;
-    const left = () => deadline - performance.now();
+    const deadline = clock() + timeoutMs;
+    const left = () => deadline - clock();
     const { stream, connection, payload } = await this.#open(to, request, body, left);
     try {
       const sent = writeBytes(stream.send, payload, left).then(() => within(stream.send.finish(), left()));
@@ -393,7 +405,7 @@ export class MeshEndpoint {
       let response: MeshResponse | null;
       try { response = parseMeshResponse(JSON.parse(decoder.decode(bytes))); } catch { response = null; }
       if (!response) throw new MeshError(502, "The peer's answer wasn't understood");
-      return { response, path: pathOf(connection) };
+      return { response, path: await pathOf(connection) };
     } catch (error) {
       drop(stream);
       throw failure(error);
@@ -402,11 +414,11 @@ export class MeshEndpoint {
 
   async watch(to: MeshAddress, request: Extract<MeshRequest, { type: "session-watch" }>, frame: (frame: Exclude<MeshFrame, MeshEnd>) => void | Promise<void>,
     { timeoutMs = REQUEST_TIMEOUT, idleMs = WATCH_IDLE_TIMEOUT, signal }: { timeoutMs?: number; idleMs?: number; signal?: AbortSignal } = {}): Promise<MeshEnd> {
-    const deadline = performance.now() + timeoutMs;
-    const left = () => deadline - performance.now();
+    const deadline = clock() + timeoutMs;
+    const left = () => deadline - clock();
     const { stream, payload } = await this.#open(to, request, undefined, left);
-    const stopped = Promise.withResolvers<undefined>();
-    const stop = () => stopped.resolve(undefined);
+    let stop = () => {};
+    const stopped = new Promise<"stopped">(resolve => { stop = () => resolve("stopped"); });
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) stop();
     try {
@@ -416,7 +428,7 @@ export class MeshEndpoint {
       for (;;) {
         const reading = within(reader.line(meshLimits.sessionAnswerBytes), idleMs);
         void reading.catch(() => {});
-        const line = await Promise.race([reading, stopped.promise.then(() => "stopped" as const)]);
+        const line = await Promise.race([reading, stopped]);
         if (line === "stopped") {
           drop(stream);
           return { type: "end", status: 499, reason: "The asker stopped watching" };
@@ -447,12 +459,12 @@ export class MeshEndpoint {
   }
 
   async ping(to: MeshAddress, options: { timeoutMs?: number } = {}): Promise<{ milliseconds: number; path: MeshPath }> {
-    const nonce = randomBytes(16).toString("base64url");
-    const started = performance.now();
+    const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
+    const started = clock();
     const { response, path } = await this.request(to, { type: "ping", nonce }, options);
     if (response.type === "error") throw new MeshError(response.status, response.error);
     if (response.type !== "pong" || response.nonce !== nonce) throw new MeshError(502, "The peer answered another ping");
-    return { milliseconds: Math.round(performance.now() - started), path };
+    return { milliseconds: Math.round(clock() - started), path };
   }
 
   close(): Promise<void> {
@@ -460,7 +472,7 @@ export class MeshEndpoint {
       const settled = async (what: string, work: Promise<unknown> | undefined) => {
         if (!work) return;
         try { await within(work, CLOSE_TIMEOUT); }
-        catch (error) { if (error instanceof MeshError) this.#failures.report(`Closing the mesh endpoint: ${what} didn't finish within ${CLOSE_TIMEOUT / 1000}s`, error); }
+        catch (error) { if (error instanceof MeshError) this.#report(`Closing the mesh endpoint: ${what} didn't finish within ${CLOSE_TIMEOUT / 1000}s`, error); }
       };
       await settled("stopping its address watch", this.#watch?.stop());
       for (const connection of this.#accepted) end(connection);

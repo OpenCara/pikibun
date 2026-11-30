@@ -47,22 +47,6 @@ async function read(path: string): Promise<DeviceFile | undefined> {
   } finally { await file.close(); }
 }
 
-const PKCS8_SEED = Uint8Array.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]);
-
-export async function signingKey(secret: Uint8Array): Promise<CryptoKey> {
-  if (secret.length !== 32) throw new Error("A device key's secret is 32 bytes");
-  const encoded = new Uint8Array(new ArrayBuffer(PKCS8_SEED.length + 32));
-  encoded.set(PKCS8_SEED);
-  encoded.set(secret, PKCS8_SEED.length);
-  return crypto.subtle.importKey("pkcs8", encoded, { name: "Ed25519" }, true, ["sign"]);
-}
-
-export async function publicKeyOfSecret(secret: Uint8Array): Promise<string> {
-  const jwk = await crypto.subtle.exportKey("jwk", await signingKey(secret));
-  if (typeof jwk.x !== "string") throw new Error("The key has no public part");
-  return jwk.x;
-}
-
 export async function savedDeviceKey(directory: string): Promise<DeviceKey | undefined> {
   if (!isAbsolute(directory)) throw new Error("The device key's directory must be an absolute path");
   const file = await read(join(directory, DEVICE_FILE));

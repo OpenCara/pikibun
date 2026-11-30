@@ -3,9 +3,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import {
-  meshLimits, parseMeshSessionSummary, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary,
+  meshLimits, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary,
 } from "../../../../packages/shared/src/mesh.js";
+import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
+import { MeshError, type MeshAsked, type MeshEnd, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
+import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
 import {
   decideSession, deviceStanding, grantRefusal, isSessionRole, memberSessionPermissions, memberToolGroups, ownerSessionActions, sessionActionPermissions, startsSessions,
   type SessionDecision, type SessionStanding,
@@ -19,8 +22,6 @@ import { writePrivate } from "../identity.js";
 import { RunnerError } from "../protocol.js";
 import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
 import { shapedAnswer } from "./answers.js";
-import { MeshError, type MeshAsked, type MeshEnd, type MeshEndpoint } from "./endpoint.js";
-import type { MeshLogs } from "./logs.js";
 import type { HostedSession, RuntimeAction, SessionAuthority, SessionRuntime } from "./runtime.js";
 import { MeshViews } from "./views.js";
 
@@ -33,7 +34,6 @@ const PING_MS = 15_000;
 const RAW_VIEW_MS = 400;
 const FOLLOWED_MS = 2_000;
 const ENTRIES_MOST = 200;
-const SESSION_TIMEOUT = 60_000;
 const NO_SESSION = "This host has no such session for you";
 const NO_WORKSPACE = "This host keeps no such workspace for you";
 const WATCHED = "watch";
@@ -109,26 +109,21 @@ export class MeshSessions {
     return this.endpoint;
   }
 
-  async listAt(host: MeshAddress, workspace: string, options: { timeoutMs?: number } = {}): Promise<Extract<MeshResponse, { type: "sessions" }>> {
-    return this.#reach().ask(host, { type: "sessions", person: (await this.logs.me()).person, workspace }, "sessions", options);
+  async listAt(host: MeshAddress, workspace: string, options: { timeoutMs?: number } = {}): Promise<SessionListing> {
+    return listSessions(this.#reach(), (await this.logs.me()).person, host, workspace, options);
   }
 
-  async startAt(host: MeshAddress, start: { workspace: string; session: string; title: string; model: { provider: string; modelId: string } }, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
-    const answer = await this.#reach().ask(host, { type: "session-create", person: (await this.logs.me()).person, ...start }, "session", { timeoutMs: SESSION_TIMEOUT, ...options });
-    const session = parseMeshSessionSummary((answer.body as { session?: unknown } | null)?.session);
-    if (!session) throw new MeshError(502, "The peer's answer wasn't understood");
-    return session;
+  async startAt(host: MeshAddress, start: SessionStart, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
+    return startSession(this.#reach(), (await this.logs.me()).person, host, start, options);
   }
 
   async actAt(host: MeshAddress, session: string, action: MeshSessionAction, body?: unknown, options: { timeoutMs?: number } = {}): Promise<{ status: number; body: unknown }> {
-    const answer = await this.#reach().ask(host, { type: "session", person: (await this.logs.me()).person, session, action, ...(body === undefined ? {} : { body: true as const }) }, "session",
-      { timeoutMs: SESSION_TIMEOUT, ...options, ...(body === undefined ? {} : { body }) });
-    return { status: answer.status, body: answer.body };
+    return askSession(this.#reach(), (await this.logs.me()).person, host, session, action, body, options);
   }
 
-  async watchAt(host: MeshAddress, watch: { session: string; since?: string; brief?: true }, frame: (frame: Exclude<MeshFrame, MeshEnd>) => void | Promise<void>,
+  async watchAt(host: MeshAddress, watch: SessionWatch, frame: (frame: WatchedFrame) => void | Promise<void>,
     options: { timeoutMs?: number; idleMs?: number; signal?: AbortSignal } = {}): Promise<MeshEnd> {
-    return this.#reach().watch(host, { type: "session-watch", person: (await this.logs.me()).person, ...watch }, frame, options);
+    return watchSession(this.#reach(), (await this.logs.me()).person, host, watch, frame, options);
   }
 
   authority(): SessionAuthority {

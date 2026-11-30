@@ -7,10 +7,9 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
 import { AllowedLedger } from "../apps/runner/src/mesh/allowed.js";
-import { savedDeviceKey, signingKey } from "../apps/runner/src/mesh/device-key.js";
-import { MeshEndpoint, MeshError, type MeshAsked } from "../apps/runner/src/mesh/endpoint.js";
+import { savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
-import { loadIroh } from "../apps/runner/src/mesh/iroh.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { hostedSession, meshBinding, RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { validateBinding } from "../apps/runner/src/protocol.js";
@@ -18,6 +17,8 @@ import { runnerModels } from "../apps/runner/src/provider.js";
 import {
   decodeMeshCode, meshLimits, parseMeshFrame, parseMeshRequest, parseMeshResponse, type MeshAddress, type MeshFrame, type MeshModel, type MeshRequest, type MeshResponse,
 } from "../packages/shared/src/mesh.js";
+import { MeshEndpoint, MeshError, type MeshAsked } from "../packages/shared/src/mesh-endpoint.js";
+import { keySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
 import {
   decideSession, deviceStanding, grantRefusal, memberSessionPermissions, memberToolGroups, memberTools, personSettingName, sessionActionPermissions, startsSessions, toolGroupKey, toolMemberKey,
 } from "../packages/shared/src/mesh-sessions.js";
@@ -268,7 +269,7 @@ test("a host's ledger of what it allowed keeps hours, and lists what a change re
 });
 
 async function endpoint(t: TestContext, handle?: (request: MeshRequest, peer: string, asked: MeshAsked) => Promise<MeshResponse | void>): Promise<MeshEndpoint> {
-  const mesh = await MeshEndpoint.open({ iroh: loadIroh(), secret: randomBytes(32), relays: "none", bind: "127.0.0.1:0", ...(handle ? { handle } : {}) });
+  const mesh = await MeshEndpoint.open({ transport: irohTransport(), secret: randomBytes(32), relays: "none", bind: "127.0.0.1:0", ...(handle ? { handle } : {}) });
   t.after(() => mesh.close());
   return mesh;
 }
@@ -475,7 +476,7 @@ test("work goes on until a removal reaches the host, which then ends the watches
 
   clock = Date.now();
   const key = await signingKey((await savedDeviceKey(o.directory))!.secret);
-  const removal = await o.logs.store.sign({ device: o.device, key }, "workspace", { log: ws, actor: o.person }, { type: "role", member: b.person, role: "none" });
+  const removal = await o.logs.store.sign(keySigner(o.device, key), "workspace", { log: ws, actor: o.person }, { type: "role", member: b.person, role: "none" });
   assert.equal((await o.logs.store.workspace(ws))?.roles[b.person], undefined, "the owner's host has removed them");
   clock = Date.now() + 2_000;
 

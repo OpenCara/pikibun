@@ -667,9 +667,9 @@ Every host started by `pikibun connect` or by the app opens an iroh endpoint ([d
 - **A host is found only by an address it gave out.** An endpoint doesn't publish itself to iroh's lookup service, so its key alone doesn't lead to it: a peer needs its relay or one of its own addresses too, which the host writes to `mesh.json` in its state directory (`0600`), shows to its own user (`pikibun mesh status`) and signs into its person's log, which the members of its workspaces read.
 - **The device key is the host's alone.** `device.json` is `0600` in the connector's `0700` state directory, linked into place so that two starts make one key, and refused if it is readable by anyone else or doesn't match its public half. It never leaves the computer: an exported identity doesn't carry it. The recovery code a host makes with its person is saved beside it, as private, until its owner forgets it there, and the host says at each start that it still keeps it.
 - **One key, one endpoint.** `pikibun mesh` acts through the running host (files in the host's own `0700` directory) and never opens a second endpoint with its key.
-- **Bounded.** A request's first line is at most 64 KiB, and is all a host reads before it decides; a session's request may then carry a body of 1 MiB, which is read only once the request was allowed. An answer for a session may be 24 MiB, sent in pieces and only to someone the log allows, and a connection holds at most 8 watches. An endpoint holds 64 connections with 16 open streams each and gives a peer 30 seconds to send a request whole, so a peer that opens streams and sends nothing holds a bounded number of them. iroh's bindings take a connection's stream limit only once the connection is accepted, not when the endpoint is made, so iroh's own default holds for the moment before; the limit is set in the turn the connection arrives, before its first stream is taken. A relay never sees a message: iroh encrypts between the two endpoints.
+- **Bounded.** A request's first line is at most 64 KiB, and is all a host reads before it decides; a session's request may then carry a body of 1 MiB, which is read only once the request was allowed. An answer for a session may be 24 MiB, sent in pieces and only to someone the log allows, and a connection holds at most 8 watches. An endpoint holds 64 connections, answers 16 of a connection's streams at a time and gives a peer 30 seconds to send a request whole, so a peer that opens streams and sends nothing holds a bounded number of them. The endpoint counts those 16 itself. iroh's bindings take a connection's stream limit only once the connection is accepted, not when the endpoint is made, and by then iroh's handshake has allowed the peer a hundred streams, which a limit set afterwards doesn't take back: against a limit of 2, a peer opened a hundred at once ([measured](mesh-apps.md#how-many-streams-a-peer-holds)). A stream beyond the 16 waits unread, and holds what iroh's flow control lets a peer send before anyone reads, which wasn't measured. A relay never sees a message: iroh encrypts between the two endpoints.
 - **A relay learns who talks to whom.** The relays are iroh's public ones until the project runs its own; a host's owner names others, or none, with `--relay` or `PIKIBUN_MESH_RELAYS`. A relay may be addressed by plain `http://`, for one on a machine without a certificate ([decision 9](mesh.md#decisions)): the network between then sees what the relay sees, and still nothing of what the peers say.
-- **Not covered:** whoever has a host's address learns that it is online; whoever names a person's log reads their devices' names and addresses, which is why nothing private goes in it.
+- **Not covered:** whoever has a host's address learns that it is online; whoever names a person's log reads their devices' names and addresses, which is why nothing private goes in it; and a peer may open streams the endpoint doesn't read, up to what iroh's handshake allows (a hundred two-way ones, measured; as many one-way ones by iroh's source), since iroh's Node.js binding can't set that before a handshake.
 
 ## The logs of the mesh
 
@@ -733,6 +733,28 @@ A host answers its peers' requests for the sessions it keeps for the mesh, with 
   device already sent runs on while its person may write; a browser's key is limited only in time; nothing limits how
   often a member asks; the host's own person reads every session on it; and a modified host skips all of this for
   what it runs.
+
+## An app's side of the mesh
+
+`MeshClient` is the mesh as an app has it: a device of kind `app` on the endpoint, the log store and the rules a
+host uses ([design](mesh-apps.md)). No app runs it yet. What keeps it safe:
+
+- **One implementation, not three.** The endpoint's bounds, the strict parsing, what is kept of a log and who is
+  given one are a host's own code, moved to `packages/shared`. A platform supplies only what differs: bytes on
+  iroh's streams, storage for texts, and a signature.
+- **Nothing a platform supplies is taken on trust where it can be checked.** An operation read from storage is
+  kept only if its ID is the hash of its content, and one a signer signed only if the signature fits the key the
+  operation names. The peer's key is iroh's word on every platform.
+- **An app decides nothing.** It computes a workspace's state to show what a person may do. A host allows a request
+  from its own logs, whatever the app believes.
+- **It answers about logs what a host answers, and nothing about sessions**: a person's log to whoever names it, a
+  workspace's to its members' devices, the workspaces it keeps to its own person's devices, and a code it showed,
+  once, for 15 minutes.
+- **It is nobody's device until its person says**: it makes no identity by being opened.
+- **Not covered:** whoever reads an app's storage is the device, as whoever reads a host's state directory is, and
+  Native Shell has no Keychain or Keystore storage yet; an app signs where it is reached into its person's log, so
+  the people its person shares a workspace with read which relay it uses; and hosts wait, when they sync, for an
+  app that isn't open.
 
 ## Single instance
 

@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { decodeMeshAddress, decodeMeshCode, invitedRoles } from "../../../../packages/shared/src/mesh.js";
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
+import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
+import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
 import type { MemberRole } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { createFilled } from "../identity.js";
-import { MeshError } from "./endpoint.js";
-import { recoverySigner, type MeshLogs } from "./logs.js";
+import type { HostLogs } from "./logs.js";
 import { MeshSessions } from "./sessions.js";
 
 const CONTROL_DIRECTORY = "control";
@@ -41,7 +42,7 @@ export type MeshCommandAnswer = { ok: true; value: unknown } | { ok: false; stat
 
 const ROLES: readonly string[] = ["owner", "admin", "collaborator", "member", "viewer", "none"];
 
-async function hosted(logs: MeshLogs, sessions: MeshSessions, workspace: string, host: string | undefined): Promise<unknown> {
+async function hosted(logs: HostLogs, sessions: MeshSessions, workspace: string, host: string | undefined): Promise<unknown> {
   if (host === undefined) {
     if (!sessions.serving) throw new MeshError(409, "This host lists its sessions while it runs (\"pikibun connect\", or the app's host)");
     return { sessions: await sessions.hosted(workspace), device: logs.device };
@@ -52,7 +53,7 @@ async function hosted(logs: MeshLogs, sessions: MeshSessions, workspace: string,
   return { sessions: listed.sessions, creates: listed.creates, models: listed.models, device: found[0]!.device };
 }
 
-export async function runMeshCommand(logs: MeshLogs, command: MeshCommand, given?: MeshSessions): Promise<unknown> {
+export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given?: MeshSessions): Promise<unknown> {
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
   if (command.type === "share" || command.type === "hosted" || command.type === "allowed") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
@@ -135,7 +136,7 @@ export class MeshControl {
   #timer?: NodeJS.Timeout;
   #working = false;
 
-  constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly sessions: MeshSessions, log?: LogLine) {
+  constructor(private readonly directory: string, private readonly logs: HostLogs, private readonly sessions: MeshSessions, log?: LogLine) {
     this.#failures = new FailureLog(log);
   }
 
