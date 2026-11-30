@@ -22,7 +22,7 @@ import type { LoadedSource } from "./extensions/load.js";
 import { messageHash, parseChatImages, type ChatImage } from "../../../packages/shared/src/chat-images.js";
 import { parseUploadChunk, type UploadResult } from "../../../packages/shared/src/file-uploads.js";
 import type { MediaRange, MediaRangeRequest } from "../../../packages/shared/src/media.js";
-import { requestKey, RunnerError, stableJson } from "./protocol.js";
+import { controlPlane, requestKey, RunnerError, stableJson } from "./protocol.js";
 import type { IdentityStore } from "./identity.js";
 import { localChangesRequest, type LocalChanges, type LocalChangesRequest } from "../../../packages/shared/src/local-changes.js";
 import { LOCAL_CHANGES_SECONDS, localChangesCommand, NotARepository, parseLocalChanges } from "./local-changes.js";
@@ -146,7 +146,7 @@ interface RunnerBackup {
 const MAX_QUEUED_IMAGE_BYTES = 16 * 1024 * 1024;
 const readOnlyTools = ["identity", "read", "ls", "grep", "find", "show_image"];
 export type RunnerConfig = {
-  dataDir: string; controlPlaneUrl: string; sharedSecret: string; allowFaux: boolean; allowTestShell?: boolean; fetch?: typeof fetch;
+  dataDir: string; controlPlaneUrl?: string; sharedSecret?: string; allowFaux: boolean; allowTestShell?: boolean; fetch?: typeof fetch;
   connectorId?: string;
   privateEnvironment?: readonly string[];
   authorize?: (request: AuthorizationRequest) => Promise<AuthorizationResult>;
@@ -537,9 +537,10 @@ export class RunnerSession {
     try {
       const direct = await this.#direct?.forward(request);
       if (direct) return direct;
-      return await (this.config.gitRelay ? this.config.gitRelay(sessionId, request)
-        : relayGitRequest(this.config.fetch ?? fetch, `${this.config.controlPlaneUrl}${relayPath("/api/internal", sessionId, request)}`,
-          { authorization: `Bearer ${this.config.sharedSecret}` }, request, AbortSignal.timeout(60 * 60 * 1000)));
+      if (this.config.gitRelay) return await this.config.gitRelay(sessionId, request);
+      const control = controlPlane(this.config);
+      return await relayGitRequest(this.config.fetch ?? fetch, `${control.url}${relayPath("/api/internal", sessionId, request)}`,
+        { authorization: `Bearer ${control.secret}` }, request, AbortSignal.timeout(60 * 60 * 1000));
     } catch (error) {
       if (egressReadServices.includes(request.service) && refused(error)) this.#mirrors?.forget(request.bindingId);
       throw error;
@@ -581,8 +582,9 @@ export class RunnerSession {
     try {
       if (this.config.authorize) result = await this.config.authorize(body);
       else {
-        const response = await (this.config.fetch ?? fetch)(`${this.config.controlPlaneUrl}/api/internal/authorize`, {
-          method: "POST", headers: { authorization: `Bearer ${this.config.sharedSecret}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(1500), redirect: "error",
+        const control = controlPlane(this.config);
+        const response = await (this.config.fetch ?? fetch)(`${control.url}/api/internal/authorize`, {
+          method: "POST", headers: { authorization: `Bearer ${control.secret}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(1500), redirect: "error",
         });
         if (!response.ok) throw new RunnerError(403, "Authorization denied");
         result = await response.json() as AuthorizationResult;
@@ -1883,8 +1885,9 @@ export class RunnerSession {
   }
 
   private async controlPlane<T>(path: string, body: unknown): Promise<T> {
-    const response = await (this.config.fetch ?? fetch)(`${this.config.controlPlaneUrl}${path}`, {
-      method: "POST", headers: { authorization: `Bearer ${this.config.sharedSecret}`, "content-type": "application/json" },
+    const control = controlPlane(this.config);
+    const response = await (this.config.fetch ?? fetch)(`${control.url}${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${control.secret}`, "content-type": "application/json" },
       body: JSON.stringify(body), signal: AbortSignal.timeout(30_000), redirect: "error",
     });
     const text = await response.text();

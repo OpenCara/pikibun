@@ -653,9 +653,9 @@ test('fake WebSocket readiness requires welcome and acknowledged manifest; stop 
   assert.equal(config.allowFaux, false);
   assert.equal(config.allowTestShell, false);
   assert.equal(config.compaction, undefined, 'without Pi settings, sessions compact by pi-durable\'s defaults');
-  assert.ok(config.sharedSecret.length >= 32);
+  assert.ok(config.sharedSecret!.length >= 32);
   assert.notEqual(config.sharedSecret, credentials.token);
-  assertWorkerBoundary(fixture.allCalls, fixture.allSockets, [config.sharedSecret]);
+  assertWorkerBoundary(fixture.allCalls, fixture.allSockets, [config.sharedSecret!]);
   await fixture.connector.stop();
   await fixture.connector.stop();
   assert.equal(socket.readyState, 3);
@@ -1231,7 +1231,7 @@ test('reconnect keeps the runner: an ambiguous in-flight effect drains without r
   assert.ok(localAuthorization?.startsWith('Bearer '));
   assert.ok(localAuthorization);
   const localTicket = localAuthorization.slice('Bearer '.length);
-  assert.deepEqual(await verifyRunnerTicket(localTicket, config.sharedSecret, 'submit', 'session', request.body), request.ticket);
+  assert.deepEqual(await verifyRunnerTicket(localTicket, config.sharedSecret!, 'submit', 'session', request.body), request.ticket);
   assert.equal(localRequest.headers.get('x-connection-token'), null);
 
   const queued = await rpc('submit', '{"requestId":"queued-effect","text":"never execute"}', 'queued-effect');
@@ -1300,7 +1300,7 @@ test('reconnect keeps the runner: an ambiguous in-flight effect drains without r
   }
   assert.equal(fixture.runtimes.length, 1);
   assert.equal(runtime.resumes, 1);
-  assertWorkerBoundary(fixture.allCalls, fixture.allSockets, [config.sharedSecret, localTicket]);
+  assertWorkerBoundary(fixture.allCalls, fixture.allSockets, [config.sharedSecret!, localTicket]);
   await fixture.connector.stop();
   assert.equal(runtime.closed, true, 'the runner closes when the connector stops');
   assert.deepEqual(fixture.leases, { acquired: 1, released: 1 });

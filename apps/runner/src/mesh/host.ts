@@ -1,6 +1,6 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { parseMeshAddress, validRelayUrl, type MeshAddress } from "../../../../packages/shared/src/mesh.js";
+import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress } from "../../../../packages/shared/src/mesh.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../identity.js";
 import { ConnectorSetupError } from "../protocol.js";
@@ -10,6 +10,8 @@ import { MeshEndpoint, MeshError, type MeshRelays } from "./endpoint.js";
 import { loadIroh, type Iroh } from "./iroh.js";
 import { LogStore } from "./log-store.js";
 import { MeshLogs } from "./logs.js";
+import type { SessionAuthority, SessionRuntime } from "./runtime.js";
+import { MeshSessions } from "./sessions.js";
 
 const STATUS_FILE = "mesh.json";
 const STATUS_LIMIT = 8192;
@@ -29,6 +31,8 @@ export interface HostMeshOptions {
   name?: string;
   syncMs?: number;
   background?: boolean;
+  sessions?(authority: SessionAuthority, device: string): SessionRuntime | Promise<SessionRuntime>;
+  now?(): number;
 }
 
 export interface HostMeshHooks {
@@ -84,8 +88,10 @@ export class HostMesh {
   #control?: MeshControl;
   #timers: NodeJS.Timeout[] = [];
   #syncing?: Promise<unknown>;
+  #runtime?: SessionRuntime;
 
-  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, readonly person: string, private readonly statusPath: string, private readonly hooks: HostMeshHooks) {
+  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
+    private readonly hooks: HostMeshHooks) {
     this.#failures = new FailureLog(hooks.log);
   }
 
@@ -94,26 +100,39 @@ export class HostMesh {
     const pending: MeshAddress[] = [];
     let started: HostMesh | undefined;
     let logs: MeshLogs | undefined;
+    let sessions: MeshSessions | undefined;
     const endpoint = await MeshEndpoint.open({
       iroh: options.iroh ?? loadIroh(), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
       ...(hooks.log ? { log: hooks.log } : {}),
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
-      handle: (request, peer) => {
-        if (!logs) throw new MeshError(503, "This host is still starting");
-        return logs.answer(request, peer);
+      handle: (request, peer, asked) => {
+        if (!logs || !sessions || !started) throw new MeshError(503, "This host is still starting");
+        return isMeshSessionRequest(request) ? sessions.answer(request, peer, asked) : logs.answer(request, peer);
       },
     });
+    let runtime: SessionRuntime | undefined;
     try {
+      const reviewing: { sessions?: MeshSessions } = {};
       logs = new MeshLogs(meshDirectory(directory), meshLogStore(directory), { device: key.publicKey, key: await signingKey(key.secret) }, endpoint,
-        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}) });
-      const mesh = new HostMesh(endpoint, logs, await logs.person(), join(directory, STATUS_FILE), hooks);
+        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), pulled: () => { void reviewing.sessions?.review(); } });
+      const person = await logs.person();
+      sessions = new MeshSessions(meshDirectory(directory), logs, endpoint, { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}) });
+      reviewing.sessions = sessions;
+      if (options.sessions) {
+        runtime = await options.sessions(sessions.authority(), key.publicKey);
+        await sessions.serve(runtime);
+      }
+      const mesh = new HostMesh(endpoint, logs, sessions, person, join(directory, STATUS_FILE), hooks);
+      mesh.#runtime = runtime;
       started = mesh;
+      if (options.background !== false) void runtime?.resume?.().catch(error => mesh.#failures.report("Resuming the mesh's sessions failed", error));
       mesh.#record(pending.at(-1) ?? endpoint.address());
       await mesh.#recording;
       if (options.background !== false) mesh.#background(directory, options.syncMs ?? SYNC_MS);
       return mesh;
     } catch (error) {
       await endpoint.close();
+      await runtime?.close().catch(() => {});
       throw error;
     }
   }
@@ -123,7 +142,7 @@ export class HostMesh {
   address(): MeshAddress { return this.endpoint.address(); }
 
   #background(directory: string, every: number): void {
-    this.#control = new MeshControl(meshDirectory(directory), this.logs, this.hooks.log);
+    this.#control = new MeshControl(meshDirectory(directory), this.logs, this.sessions, this.hooks.log);
     this.#control.start();
     const first = setTimeout(() => { void this.sync(); }, Math.min(FIRST_SYNC_MS, every));
     const repeated = setInterval(() => { void this.sync(); }, every);
@@ -134,7 +153,8 @@ export class HostMesh {
 
   sync(): Promise<unknown> {
     if (this.#closed) return Promise.resolve();
-    this.#syncing ??= this.logs.sync().catch(error => this.#failures.report("Syncing the mesh's logs failed", error)).finally(() => { this.#syncing = undefined; });
+    this.#syncing ??= this.logs.sync().catch(error => this.#failures.report("Syncing the mesh's logs failed", error)).then(() => this.sessions.review())
+      .finally(() => { this.#syncing = undefined; });
     return this.#syncing;
   }
 
@@ -154,9 +174,11 @@ export class HostMesh {
     this.#control?.stop();
     for (const timer of this.#timers) clearTimeout(timer);
     this.logs.close();
+    await this.sessions.close();
     await this.endpoint.close();
     await this.#recording;
     await this.#syncing;
+    await this.#runtime?.close().catch(error => this.#failures.report("Closing the mesh's sessions failed", error));
     await rm(this.statusPath, { force: true });
   }
 }

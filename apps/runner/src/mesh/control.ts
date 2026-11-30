@@ -3,17 +3,19 @@ import { chmod, lstat, mkdir, readdir, readFile, stat, unlink } from "node:fs/pr
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { decodeMeshAddress, decodeMeshCode, invitedRoles } from "../../../../packages/shared/src/mesh.js";
+import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import type { MemberRole } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { createFilled } from "../identity.js";
 import { MeshError } from "./endpoint.js";
 import { recoverySigner, type MeshLogs } from "./logs.js";
+import { MeshSessions } from "./sessions.js";
 
 const CONTROL_DIRECTORY = "control";
 const POLL_MS = 400;
 const STALE_MS = 10 * 60_000;
 const ASK_STALE_MS = 2 * 60_000;
-const FILE_LIMIT = 64 * 1024;
+const FILE_LIMIT = 2 * 1024 * 1024;
 const ASK = /^([A-Za-z0-9_-]{22})\.ask\.json$/;
 
 export type MeshCommand =
@@ -29,13 +31,35 @@ export type MeshCommand =
   | { type: "hand-over"; workspace: string; member: string; former: string }
   | { type: "follow"; workspace: string; successor: string }
   | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string } }
+  | { type: "setting"; workspace: string; key: string; value: Json }
+  | { type: "share"; workspace: string; shared: boolean }
+  | { type: "hosted"; workspace: string; host?: string }
+  | { type: "allowed"; forget?: boolean }
   | { type: "sync" };
 
 export type MeshCommandAnswer = { ok: true; value: unknown } | { ok: false; status: number; error: string };
 
 const ROLES: readonly string[] = ["owner", "admin", "collaborator", "member", "viewer", "none"];
 
-export async function runMeshCommand(logs: MeshLogs, command: MeshCommand): Promise<unknown> {
+async function hosted(logs: MeshLogs, sessions: MeshSessions, workspace: string, host: string | undefined): Promise<unknown> {
+  if (host === undefined) {
+    if (!sessions.serving) throw new MeshError(409, "This host lists its sessions while it runs (\"pikibun connect\", or the app's host)");
+    return { sessions: await sessions.hosted(workspace), device: logs.device };
+  }
+  const found = (await logs.peers([workspace])).filter(address => address.device === host || (host.length >= 4 && address.device.startsWith(host)));
+  if (found.length !== 1) throw new MeshError(404, found.length ? "More than one host of that workspace's members matches: give more of its device key" : "No host of that workspace's members matches that device key, or it has signed no address yet");
+  const listed = await sessions.listAt(found[0]!, workspace);
+  return { sessions: listed.sessions, creates: listed.creates, models: listed.models, device: found[0]!.device };
+}
+
+export async function runMeshCommand(logs: MeshLogs, command: MeshCommand, given?: MeshSessions): Promise<unknown> {
+  if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
+  if (command.type === "share" || command.type === "hosted" || command.type === "allowed") {
+    const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
+    if (command.type === "share") return { shared: await sessions.share(command.workspace, command.shared) };
+    if (command.type === "hosted") return hosted(logs, sessions, command.workspace, command.host);
+    return command.forget ? { forgotten: await sessions.forgetAllowed() } : { allowed: await sessions.allowed() };
+  }
   if (command.type === "enrol-code") return { code: await logs.enrolCode() };
   if (command.type === "join") {
     const code = decodeMeshCode(command.code);
@@ -111,7 +135,7 @@ export class MeshControl {
   #timer?: NodeJS.Timeout;
   #working = false;
 
-  constructor(private readonly directory: string, private readonly logs: MeshLogs, log?: LogLine) {
+  constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly sessions: MeshSessions, log?: LogLine) {
     this.#failures = new FailureLog(log);
   }
 
@@ -146,7 +170,7 @@ export class MeshControl {
           continue;
         }
         let answer: MeshCommandAnswer;
-        try { answer = { ok: true, value: await runMeshCommand(this.logs, await readSmall(join(folder, name)) as MeshCommand) ?? null }; }
+        try { answer = { ok: true, value: await runMeshCommand(this.logs, await readSmall(join(folder, name)) as MeshCommand, this.sessions) ?? null }; }
         catch (error) {
           if (!(error instanceof MeshError)) this.#failures.report("A mesh command failed", error);
           answer = error instanceof MeshError ? { ok: false, status: error.status, error: error.message } : { ok: false, status: 500, error: "The host couldn't do that" };

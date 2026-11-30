@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { BiStream, Connection, Endpoint, Incoming, WatchHandle } from "@number0/iroh";
+import type { BiStream, Connection, Endpoint, Incoming, RecvStream, SendStream, WatchHandle } from "@number0/iroh";
 import { base64url, fromBase64url } from "../../../../packages/shared/src/identity.js";
 import {
-  MESH_ALPN, meshLimits, meshRequestType, meshRequestTypes, parseMeshAddress, parseMeshRequest, parseMeshResponse, sameMeshAddress, validDirectAddress, validRelayUrl,
-  type MeshAddress, type MeshRequest, type MeshResponse,
+  MESH_ALPN, meshLimits, meshRequestType, meshRequestTypes, meshStreamRequestTypes, parseMeshAddress, parseMeshFrame, parseMeshRequest, parseMeshResponse, sameMeshAddress,
+  validDirectAddress, validRelayUrl,
+  type MeshAddress, type MeshFrame, type MeshRequest, type MeshResponse,
 } from "../../../../packages/shared/src/mesh.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import type { Iroh } from "./iroh.js";
@@ -15,10 +16,20 @@ const ALPN = Array.from(encoder.encode(MESH_ALPN));
 const REQUEST_TIMEOUT = 15_000;
 const SERVE_TIMEOUT = 30_000;
 const CLOSE_TIMEOUT = 10_000;
+const WATCH_IDLE_TIMEOUT = 45_000;
 const CLOSED = 0n;
 const REFUSED = 1n;
+const NEWLINE = 10;
 
 export type MeshRelays = "default" | "none" | readonly string[];
+
+export interface MeshAsked {
+  readonly signal: AbortSignal;
+  body(): Promise<unknown>;
+  send(frame: MeshFrame): Promise<void>;
+}
+
+export type MeshEnd = Extract<MeshFrame, { type: "end" }>;
 
 export interface MeshEndpointOptions {
   iroh: Iroh;
@@ -26,7 +37,7 @@ export interface MeshEndpointOptions {
   relays?: MeshRelays;
   bind?: string;
   onAddress?(address: MeshAddress): void;
-  handle?(request: Exclude<MeshRequest, { type: "ping" }>, peer: string): Promise<MeshResponse> | MeshResponse;
+  handle?(request: Exclude<MeshRequest, { type: "ping" }>, peer: string, asked: MeshAsked): Promise<MeshResponse | void> | MeshResponse | void;
   log?: LogLine;
 }
 
@@ -59,6 +70,74 @@ function refusal(status: number, error: string): MeshResponse {
 
 function end(connection: Connection): void {
   try { connection.close(CLOSED, []); } catch { }
+}
+
+class ByteReader {
+  readonly #chunks: Uint8Array[] = [];
+  #size = 0;
+  #ended = false;
+
+  constructor(private readonly recv: RecvStream) {}
+
+  async #fill(): Promise<Uint8Array | undefined> {
+    if (this.#ended) return undefined;
+    const chunk = Uint8Array.from(await this.recv.read(meshLimits.chunkBytes));
+    if (!chunk.length) {
+      this.#ended = true;
+      return undefined;
+    }
+    this.#chunks.push(chunk);
+    this.#size += chunk.length;
+    return chunk;
+  }
+
+  #take(count: number, skip = 0): Uint8Array {
+    const taken = new Uint8Array(count);
+    let filled = 0;
+    let left = count + skip;
+    while (left > 0) {
+      const first = this.#chunks[0]!;
+      const used = Math.min(first.length, left);
+      const kept = Math.min(used, count - filled);
+      taken.set(first.subarray(0, kept), filled);
+      filled += kept;
+      left -= used;
+      if (used === first.length) this.#chunks.shift(); else this.#chunks[0] = first.subarray(used);
+    }
+    this.#size -= count + skip;
+    return taken;
+  }
+
+  async line(limit: number): Promise<{ bytes: Uint8Array; more: boolean } | undefined> {
+    let scanned = 0;
+    for (let index = 0; ; index++) {
+      if (index === this.#chunks.length && !await this.#fill()) return this.#size ? { bytes: this.#take(this.#size), more: false } : undefined;
+      const at = this.#chunks[index]!.indexOf(NEWLINE);
+      if (at >= 0) {
+        if (scanned + at > limit) throw new MeshError(413, "The message is too large");
+        return { bytes: this.#take(scanned + at, 1), more: true };
+      }
+      scanned += this.#chunks[index]!.length;
+      if (scanned > limit) throw new MeshError(413, "The message is too large");
+    }
+  }
+
+  async rest(limit: number): Promise<Uint8Array> {
+    if (this.#size > limit) throw new MeshError(413, "The message is too large");
+    while (await this.#fill()) if (this.#size > limit) throw new MeshError(413, "The message is too large");
+    return this.#take(this.#size);
+  }
+}
+
+async function writeBytes(send: SendStream, bytes: Uint8Array, milliseconds: () => number): Promise<void> {
+  for (let offset = 0; offset < bytes.length; offset += meshLimits.chunkBytes) {
+    await within(send.writeAll(Array.from(bytes.subarray(offset, offset + meshLimits.chunkBytes))), milliseconds());
+  }
+}
+
+function drop(stream: BiStream): void {
+  void stream.send.reset(REFUSED).catch(() => {});
+  void stream.recv.stop(REFUSED).catch(() => {});
 }
 
 function pathOf(connection: Connection): MeshPath {
@@ -148,6 +227,7 @@ export class MeshEndpoint {
     finally { this.#handshakes--; }
     if (this.#closing) return end(connection);
     this.#accepted.add(connection);
+    const held = { watches: 0, gone: new AbortController() };
     try {
       const peer = base64url(Uint8Array.from(connection.remoteId().toBytes()));
       connection.setMaxConcurrentBiStreams(BigInt(meshLimits.streams));
@@ -155,38 +235,90 @@ export class MeshEndpoint {
       for (;;) {
         let stream: BiStream;
         try { stream = await connection.acceptBi(); } catch { break; }
-        void this.#answer(stream, peer);
+        void this.#answer(stream, peer, held);
       }
     } catch (error) {
       this.#failures.report("Serving a mesh connection failed", error);
       end(connection);
     } finally {
+      held.gone.abort();
       this.#accepted.delete(connection);
     }
   }
 
-  async #answer(stream: BiStream, peer: string): Promise<void> {
+  async #answer(stream: BiStream, peer: string, held: { watches: number; gone: AbortController }): Promise<void> {
+    const reader = new ByteReader(stream.recv);
+    const stopped = new AbortController();
+    const stop = () => stopped.abort();
+    held.gone.signal.addEventListener("abort", stop, { once: true });
+    let watching = false;
     try {
-      const bytes = await within(stream.recv.readToEnd(meshLimits.messageBytes), SERVE_TIMEOUT);
-      let answer = encoder.encode(JSON.stringify(await within(this.#respond(Uint8Array.from(bytes), peer), SERVE_TIMEOUT)));
-      if (answer.length > meshLimits.answerBytes) answer = encoder.encode(JSON.stringify(refusal(500, "The answer was too large to send")));
-      await within(stream.send.writeAll(Array.from(answer)).then(() => stream.send.finish()), SERVE_TIMEOUT);
+      const head = await within(reader.line(meshLimits.messageBytes), SERVE_TIMEOUT);
+      const parsed = this.#parse(head?.bytes ?? new Uint8Array());
+      const carries = "request" in parsed && parsed.request.type === "session" && parsed.request.body === true;
+      const misplaced = "request" in parsed && (head?.more ?? false) !== carries ? refusal(400, carries ? "The request's body is missing" : "That request takes no body") : undefined;
+      let ended = false;
+      const send = async (frame: MeshFrame) => {
+        if (ended) return;
+        ended = frame.type === "end";
+        const line = encoder.encode(`${JSON.stringify(frame)}\n`);
+        if (line.length > meshLimits.sessionAnswerBytes) throw new MeshError(500, "The frame was too large to send");
+        await writeBytes(stream.send, line, () => SERVE_TIMEOUT);
+      };
+      const exchange: MeshAsked = {
+        signal: stopped.signal,
+        send,
+        body: async () => {
+          if (!carries) throw new MeshError(400, "That request has no body");
+          const bytes = await within(reader.rest(meshLimits.bodyBytes), SERVE_TIMEOUT);
+          try { return JSON.parse(decoder.decode(bytes)) as unknown; } catch { throw new MeshError(400, "The request's body isn't JSON"); }
+        },
+      };
+      if (parsed.streamed) {
+        const refused = "refusal" in parsed ? parsed.refusal : misplaced ?? (held.watches >= meshLimits.watches ? refusal(429, "This host holds no more watches for one connection") : undefined);
+        if (refused?.type === "error") await send({ type: "end", status: refused.status, reason: refused.error });
+        else if ("request" in parsed) {
+          held.watches++;
+          watching = true;
+          void stream.send.stopped().then(stop, stop);
+          const answer = await this.#respond(parsed.request, peer, exchange);
+          if (answer?.type === "error") await send({ type: "end", status: answer.status, reason: answer.error });
+          else await send({ type: "end", status: 200, reason: "The host ended the stream" });
+        }
+      } else {
+        const answer = "refusal" in parsed ? parsed.refusal
+          : misplaced ?? await within(this.#respond(parsed.request, peer, exchange), SERVE_TIMEOUT) ?? refusal(500, "This host gave no answer");
+        const limit = answer.type === "session" ? meshLimits.sessionAnswerBytes : meshLimits.answerBytes;
+        let bytes = encoder.encode(JSON.stringify(answer));
+        if (bytes.length > limit) bytes = encoder.encode(JSON.stringify(refusal(500, "The answer was too large to send")));
+        await writeBytes(stream.send, bytes, () => SERVE_TIMEOUT);
+      }
+      await within(stream.send.finish(), SERVE_TIMEOUT);
+      void stream.recv.stop(CLOSED).catch(() => {});
     } catch {
-      void stream.send.reset(REFUSED).catch(() => {});
-      void stream.recv.stop(REFUSED).catch(() => {});
+      drop(stream);
+    } finally {
+      if (watching) held.watches--;
+      held.gone.signal.removeEventListener("abort", stop);
+      stopped.abort();
     }
   }
 
-  async #respond(bytes: Uint8Array, peer: string): Promise<MeshResponse> {
+  #parse(bytes: Uint8Array): { request: MeshRequest; streamed: boolean } | { refusal: MeshResponse; streamed: boolean } {
     let value: unknown;
-    try { value = JSON.parse(decoder.decode(bytes)); } catch { return refusal(400, "That isn't a mesh request"); }
+    try { value = JSON.parse(decoder.decode(bytes)); } catch { return { refusal: refusal(400, "That isn't a mesh request"), streamed: false }; }
     const type = meshRequestType(value);
-    if (!type) return refusal(400, "That isn't a mesh request");
+    if (!type) return { refusal: refusal(400, "That isn't a mesh request"), streamed: false };
+    const streamed = (meshStreamRequestTypes as readonly string[]).includes(type);
     const request = parseMeshRequest(value);
-    if (!request) return (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, "Invalid mesh request") : refusal(404, "This host doesn't answer that request");
+    if (request) return { request, streamed };
+    return { refusal: (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, "Invalid mesh request") : refusal(404, "This host doesn't answer that request"), streamed };
+  }
+
+  async #respond(request: MeshRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
     if (request.type === "ping") return { type: "pong", nonce: request.nonce };
     if (!this.options.handle) return refusal(404, "This host doesn't answer that request");
-    try { return await this.options.handle(request, peer); }
+    try { return await this.options.handle(request, peer, asked); }
     catch (error) {
       if (error instanceof MeshError) return refusal(error.status, error.message.slice(0, 300));
       this.#failures.report(`Answering a mesh request (${request.type}) failed`, error);
@@ -220,43 +352,94 @@ export class MeshEndpoint {
     }
   }
 
-  async request(to: MeshAddress, request: MeshRequest, { timeoutMs = REQUEST_TIMEOUT }: { timeoutMs?: number } = {}): Promise<{ response: MeshResponse; path: MeshPath }> {
+  async #open(to: MeshAddress, request: MeshRequest, body: unknown, left: () => number): Promise<{ stream: BiStream; connection: Connection; payload: Uint8Array }> {
     const address = parseMeshAddress(to);
     if (!address) throw new MeshError(400, "Invalid mesh address");
     if (address.device === this.device) throw new MeshError(400, "That address is this endpoint's own");
     if (this.#closing) throw new MeshError(503, "The mesh endpoint is closed");
-    const payload = Array.from(encoder.encode(JSON.stringify(request)));
-    if (payload.length > meshLimits.messageBytes) throw new MeshError(413, "The request is too large");
-    const deadline = performance.now() + timeoutMs;
-    const left = () => deadline - performance.now();
+    const head = encoder.encode(JSON.stringify(request));
+    if (head.length > meshLimits.messageBytes) throw new MeshError(413, "The request is too large");
+    const carried = body === undefined ? undefined : encoder.encode(JSON.stringify(body));
+    if (carried && carried.length > meshLimits.bodyBytes) throw new MeshError(413, "The request's body is too large");
+    const payload = new Uint8Array(head.length + (carried ? carried.length + 1 : 0));
+    payload.set(head);
+    if (carried) {
+      payload[head.length] = NEWLINE;
+      payload.set(carried, head.length + 1);
+    }
     let dialed = await this.#connection(address, left);
-    let stream: BiStream;
-    try { stream = await within(dialed.connection.openBi(), left()); }
+    try { return { stream: await within(dialed.connection.openBi(), left()), connection: dialed.connection, payload }; }
     catch (error) {
       this.#forget(address.device, dialed.dialing);
       if (!dialed.reused || left() <= 0) throw failure(error);
       dialed = await this.#connection(address, left);
-      try { stream = await within(dialed.connection.openBi(), left()); }
+      try { return { stream: await within(dialed.connection.openBi(), left()), connection: dialed.connection, payload }; }
       catch (again) {
         this.#forget(address.device, dialed.dialing);
         throw failure(again);
       }
     }
+  }
+
+  async request(to: MeshAddress, request: MeshRequest, { timeoutMs = REQUEST_TIMEOUT, body }: { timeoutMs?: number; body?: unknown } = {}): Promise<{ response: MeshResponse; path: MeshPath }> {
+    const deadline = performance.now() + timeoutMs;
+    const left = () => deadline - performance.now();
+    const { stream, connection, payload } = await this.#open(to, request, body, left);
     try {
-      await within(stream.send.writeAll(payload).then(() => stream.send.finish()), left());
-      const bytes = await within(stream.recv.readToEnd(meshLimits.answerBytes), left());
+      const sent = writeBytes(stream.send, payload, left).then(() => within(stream.send.finish(), left()));
+      if (body === undefined) await sent; else await sent.catch(() => {});
+      const limit = request.type === "session" || request.type === "session-create" ? meshLimits.sessionAnswerBytes : meshLimits.answerBytes;
+      const bytes = await within(new ByteReader(stream.recv).rest(limit), left());
       let response: MeshResponse | null;
-      try { response = parseMeshResponse(JSON.parse(decoder.decode(Uint8Array.from(bytes)))); } catch { response = null; }
+      try { response = parseMeshResponse(JSON.parse(decoder.decode(bytes))); } catch { response = null; }
       if (!response) throw new MeshError(502, "The peer's answer wasn't understood");
-      return { response, path: pathOf(dialed.connection) };
+      return { response, path: pathOf(connection) };
     } catch (error) {
-      void stream.send.reset(REFUSED).catch(() => {});
-      void stream.recv.stop(REFUSED).catch(() => {});
+      drop(stream);
       throw failure(error);
     }
   }
 
-  async ask<K extends MeshResponse["type"]>(to: MeshAddress, request: MeshRequest, expected: K, options: { timeoutMs?: number } = {}): Promise<Extract<MeshResponse, { type: K }>> {
+  async watch(to: MeshAddress, request: Extract<MeshRequest, { type: "session-watch" }>, frame: (frame: Exclude<MeshFrame, MeshEnd>) => void | Promise<void>,
+    { timeoutMs = REQUEST_TIMEOUT, idleMs = WATCH_IDLE_TIMEOUT, signal }: { timeoutMs?: number; idleMs?: number; signal?: AbortSignal } = {}): Promise<MeshEnd> {
+    const deadline = performance.now() + timeoutMs;
+    const left = () => deadline - performance.now();
+    const { stream, payload } = await this.#open(to, request, undefined, left);
+    const stopped = Promise.withResolvers<undefined>();
+    const stop = () => stopped.resolve(undefined);
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
+    try {
+      await writeBytes(stream.send, payload, left);
+      await within(stream.send.finish(), left());
+      const reader = new ByteReader(stream.recv);
+      for (;;) {
+        const reading = within(reader.line(meshLimits.sessionAnswerBytes), idleMs);
+        void reading.catch(() => {});
+        const line = await Promise.race([reading, stopped.promise.then(() => "stopped" as const)]);
+        if (line === "stopped") {
+          drop(stream);
+          return { type: "end", status: 499, reason: "The asker stopped watching" };
+        }
+        if (!line) throw new MeshError(502, "The peer closed the stream without saying why");
+        let parsed: MeshFrame | null;
+        try { parsed = parseMeshFrame(JSON.parse(decoder.decode(line.bytes))); } catch { parsed = null; }
+        if (!parsed) throw new MeshError(502, "The peer's answer wasn't understood");
+        if (parsed.type === "end") {
+          void stream.recv.stop(CLOSED).catch(() => {});
+          return parsed;
+        }
+        await frame(parsed);
+      }
+    } catch (error) {
+      drop(stream);
+      throw failure(error);
+    } finally {
+      signal?.removeEventListener("abort", stop);
+    }
+  }
+
+  async ask<K extends MeshResponse["type"]>(to: MeshAddress, request: MeshRequest, expected: K, options: { timeoutMs?: number; body?: unknown } = {}): Promise<Extract<MeshResponse, { type: K }>> {
     const { response } = await this.request(to, request, options);
     if (response.type === "error") throw new MeshError(response.status, response.error);
     if (response.type !== expected) throw new MeshError(502, "The peer's answer wasn't understood");

@@ -9,7 +9,7 @@ import type { RunnerAction, RunnerBinding, RunnerTicket, SessionRecord, SubmitIn
 import type { SessionMarkStatement, Signed } from "../../../packages/shared/src/identity.js";
 import type { RestoreDescriptor, RestoreInput } from "../../../packages/shared/src/connector.js";
 import { ViewRevisions } from "../../../packages/shared/src/view-patch.js";
-import { assertId, permissionFor, RunnerError, stableJson, validateBinding, verifyRunnerTicket } from "./protocol.js";
+import { assertId, controlPlane, permissionFor, RunnerError, stableJson, validateBinding, verifyRunnerTicket } from "./protocol.js";
 import { mediaRangeRequest } from "../../../packages/shared/src/media.js";
 import { RunnerSession, WORK_MARKER, type RunnerConfig } from "./session.js";
 import { restoreSession } from "./restore.js";
@@ -93,9 +93,11 @@ export class RunnerService {
   readonly dataDir: string;
   constructor(readonly config: RunnerConfig, log?: LogLine) {
     this.failures = new FailureLog(log);
-    if (config.sharedSecret.length < 32) throw new Error("RUNNER_SHARED_SECRET must have at least 32 characters");
-    const control = new URL(config.controlPlaneUrl);
-    if (control.protocol !== "https:" && !(control.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(control.hostname))) throw new Error("Control plane must use HTTPS except loopback development");
+    if ((config.controlPlaneUrl === undefined) !== (config.sharedSecret === undefined)) throw new Error("A runner has a control plane and its shared secret, or neither");
+    if (config.controlPlaneUrl === undefined && !config.authorize) throw new Error("A runner without a control plane decides who may do what itself");
+    if (config.sharedSecret !== undefined && config.sharedSecret.length < 32) throw new Error("RUNNER_SHARED_SECRET must have at least 32 characters");
+    const control = config.controlPlaneUrl === undefined ? undefined : new URL(config.controlPlaneUrl);
+    if (control && control.protocol !== "https:" && !(control.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(control.hostname))) throw new Error("Control plane must use HTTPS except loopback development");
     this.dataDir = resolve(config.dataDir);
   }
 
@@ -523,8 +525,9 @@ export class RunnerService {
   private async pullBackup(restore: RestoreDescriptor, targetSessionId: string): Promise<Uint8Array> {
     if (this.config.readBackup) return this.config.readBackup(restore, targetSessionId);
     if (this.config.connectorId) throw new RunnerError(503, "Connected restore requires its scoped download callback");
-    const response = await (this.config.fetch ?? fetch)(`${this.config.controlPlaneUrl}/api/internal/restores/${assertId(restore.id)}/download`, {
-      method: "POST", headers: { authorization: `Bearer ${this.config.sharedSecret}`, "content-type": "application/json" },
+    const control = controlPlane(this.config);
+    const response = await (this.config.fetch ?? fetch)(`${control.url}/api/internal/restores/${assertId(restore.id)}/download`, {
+      method: "POST", headers: { authorization: `Bearer ${control.secret}`, "content-type": "application/json" },
       body: JSON.stringify({ targetSessionId, sourceSessionId: restore.sourceSessionId, backupId: restore.backupId, downloadToken: restore.downloadToken }),
       signal: AbortSignal.timeout(30_000), redirect: "error",
     });
@@ -626,7 +629,7 @@ export function createRunnerApp(service: RunnerService): Hono {
     const input = JSON.parse(body) as RunnerBinding;
     const id = assertId(input?.session?.id ?? "");
     const token = c.req.header("authorization")?.match(/^Bearer ([^ ]+)$/)?.[1] ?? "";
-    const ticket = await verifyRunnerTicket(token, service.config.sharedSecret, "create", id, body);
+    const ticket = await verifyRunnerTicket(token, controlPlane(service.config).secret, "create", id, body);
     service.assertConnector(ticket);
     const session = await service.provision(input, ticket);
     return c.json({ session: session.binding.session }, 201);
@@ -644,7 +647,7 @@ export function createRunnerApp(service: RunnerService): Hono {
     if (c.req.method !== (action === "view" || action === "events" ? "GET" : "POST")) throw new RunnerError(405, "Method not allowed");
     const body = await c.req.text();
     const token = c.req.header("authorization")?.match(/^Bearer ([^ ]+)$/)?.[1] ?? "";
-    const ticket = await verifyRunnerTicket(token, service.config.sharedSecret, action, id, body);
+    const ticket = await verifyRunnerTicket(token, controlPlane(service.config).secret, action, id, body);
     service.assertConnector(ticket);
     if (action === "restore") {
       const input = JSON.parse(body) as RestoreInput;
@@ -659,10 +662,9 @@ export function createRunnerApp(service: RunnerService): Hono {
       return c.json(action === "pack" ? await service.pack(id, ticket) : await service.unpack(id, ticket));
     }
     const session = await service.get(id);
+    if (action !== "view" && action !== "events") return c.json(await actOnSession(service, session, action as SessionAction, ticket, () => (body ? JSON.parse(body) : {})));
     if (ticket.ownerId !== session.binding.owner.id) throw new RunnerError(403, "Ticket owner mismatch");
-    if (session.packed && action !== "view" && action !== "events" && action !== "artifacts" && action !== "resources") throw new RunnerError(409, "This session's files are packed. Unarchive it to use them");
     await session.authorize(ticket.actorId, permissionFor(action), ticket.policyVersion);
-    if (action === "restart" || action === "backup" || action === "upload") await session.consumeTicket(ticket);
     if (action === "view") {
       let views = revisions.get(session);
       if (!views) revisions.set(session, views = new ViewRevisions());
@@ -691,40 +693,49 @@ export function createRunnerApp(service: RunnerService): Hono {
         }
       } finally { clearInterval(monitor); clearTimeout(expiry); }
     });
-    const input = body ? JSON.parse(body) : {};
-    if (action === "submit" || action === "ask") return c.json(await session.submit(ticket, input as SubmitInput, action === "ask" ? "ask" : "write"));
-    if (action === "stop") return c.json(await session.stop(ticket));
-    if (action === "withdraw") return c.json(await session.withdraw(ticket, input));
-    if (action === "tunnel") return c.json(await session.tunnelAction(ticket, input));
-    if (action === "sudo") return c.json(await session.sudoAction(ticket, input));
-    if (action === "title") return c.json(await session.title(ticket, input));
-    if (action === "portable") return c.json(await service.keep(session, ticket, input));
-    if (action === "revert") return c.json(await session.revert(ticket, input));
-    if (action === "fork") return c.json(await service.fork(session, ticket, input));
-    if (action === "files" && input && typeof input === "object" && !Array.isArray(input) && "offset" in input) {
-      const request = mediaRangeRequest(input);
-      if (!request) throw new RunnerError(400, "Invalid file range request");
-      return c.json({ range: await session.readRange(ticket, request) });
-    }
-    if (action === "files") {
-      if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "path")
-        || typeof input.path !== "string" || !input.path || input.path.length > 1024) throw new RunnerError(400, "Invalid file browser request");
-      return c.json({ files: await session.browse(ticket, input.path) });
-    }
-    if (action === "changes") return c.json({ changes: await session.changes(ticket, input) });
-    if (action === "upload") return c.json(await session.upload(ticket, input));
-    if (action === "image") return c.json(await session.entryImage(ticket, input));
-    if (action === "artifacts") return c.json(await session.artifacts(ticket, input));
-    if (action === "resources") return c.json({ resources: await session.resources() });
-    if (action === "restart") {
-      if (ticket.actorId !== session.binding.owner.id) throw new RunnerError(403, "Only the owner can restart a session");
-      await session.restart();
-      return c.json({ ok: true, sessionId: id });
-    }
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "conversationOnly")
-      || (input.conversationOnly !== undefined && typeof input.conversationOnly !== "boolean")) throw new RunnerError(400, "Invalid backup request");
-    return c.json(await session.backup(ticket, { conversationOnly: input.conversationOnly === true }));
   });
   app.notFound(c => c.json({ error: "Not found" }, 404));
   return app;
+}
+
+export type SessionAction = Exclude<RunnerAction, "create" | "view" | "events" | "restore" | "attach" | "pack" | "unpack" | "private" | "directories">;
+
+export async function actOnSession(service: RunnerService, session: RunnerSession, action: SessionAction, ticket: RunnerTicket, body: () => unknown): Promise<unknown> {
+  if (ticket.ownerId !== session.binding.owner.id) throw new RunnerError(403, "Ticket owner mismatch");
+  if (session.packed && action !== "artifacts" && action !== "resources") throw new RunnerError(409, "This session's files are packed. Unarchive it to use them");
+  await session.authorize(ticket.actorId, permissionFor(action), ticket.policyVersion);
+  if (action === "restart" || action === "backup" || action === "upload") await session.consumeTicket(ticket);
+  const input = body() as Record<string, unknown> | null;
+  if (action === "submit" || action === "ask") return session.submit(ticket, input as unknown as SubmitInput, action === "ask" ? "ask" : "write");
+  if (action === "stop") return session.stop(ticket);
+  if (action === "withdraw") return session.withdraw(ticket, input);
+  if (action === "tunnel") return session.tunnelAction(ticket, input);
+  if (action === "sudo") return session.sudoAction(ticket, input);
+  if (action === "title") return session.title(ticket, input);
+  if (action === "portable") return service.keep(session, ticket, input);
+  if (action === "revert") return session.revert(ticket, input);
+  if (action === "fork") return service.fork(session, ticket, input);
+  if (action === "files" && input && typeof input === "object" && !Array.isArray(input) && "offset" in input) {
+    const request = mediaRangeRequest(input);
+    if (!request) throw new RunnerError(400, "Invalid file range request");
+    return { range: await session.readRange(ticket, request) };
+  }
+  if (action === "files") {
+    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "path")
+      || typeof input.path !== "string" || !input.path || input.path.length > 1024) throw new RunnerError(400, "Invalid file browser request");
+    return { files: await session.browse(ticket, input.path) };
+  }
+  if (action === "changes") return { changes: await session.changes(ticket, input) };
+  if (action === "upload") return session.upload(ticket, input);
+  if (action === "image") return session.entryImage(ticket, input);
+  if (action === "artifacts") return session.artifacts(ticket, input);
+  if (action === "resources") return { resources: await session.resources() };
+  if (action === "restart") {
+    if (ticket.actorId !== session.binding.owner.id) throw new RunnerError(403, "Only the owner can restart a session");
+    await session.restart();
+    return { ok: true, sessionId: session.binding.session.id };
+  }
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "conversationOnly")
+    || (input.conversationOnly !== undefined && typeof input.conversationOnly !== "boolean")) throw new RunnerError(400, "Invalid backup request");
+  return session.backup(ticket, { conversationOnly: input.conversationOnly === true });
 }

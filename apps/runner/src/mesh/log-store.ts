@@ -192,6 +192,8 @@ export class LogStore {
     return held ? [...new Set([...held.entries.values()].flatMap(entry => entry.operation.actor ?? []))].sort() : [];
   }
 
+  async counted(log: string): Promise<Set<string>> { return new Set((await this.#judged(log))?.judged.counted); }
+
   async heads(log: string): Promise<string[]> {
     const found = await this.#judged(log);
     if (!found) return [];
