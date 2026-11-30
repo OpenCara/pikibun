@@ -1,0 +1,267 @@
+export type MeshFate = "logs" | "host" | "device" | "gone" | "waits";
+export type MeshStep = "5" | "6" | "7" | "open";
+
+export interface MeshMapRow {
+  method: string;
+  path: string;
+  fate: MeshFate;
+  step?: MeshStep;
+  added?: true;
+  what: string;
+  instead?: string;
+}
+
+export const meshSteps: Record<MeshStep, string> = {
+  "5": "the rest of step 5: a host has no action for it yet",
+  "6": "step 6: credentials, repositories, extensions and what members offer a workspace",
+  "7": "step 7: relays of our own, backups and notifications",
+  open: "an open question of the design",
+};
+
+const rows: MeshMapRow[] = [];
+
+function add(fate: MeshFate, methods: string, path: string, what: string, more: { step?: MeshStep; added?: true; instead?: string } = {}): void {
+  for (const method of methods.split(" ")) rows.push({ method, path, fate, what, ...more });
+}
+
+const logs = (methods: string, path: string, what: string, added?: true) => add("logs", methods, path, what, added ? { added } : {});
+const host = (methods: string, path: string, what: string) => add("host", methods, path, what);
+const device = (methods: string, path: string, what: string) => add("device", methods, path, what);
+const gone = (methods: string, path: string, what: string, instead: string) => add("gone", methods, path, what, { instead });
+const waits = (step: MeshStep, methods: string, path: string, what: string) => add("waits", methods, path, what, { step });
+
+const W = "/api/workspaces/:workspace";
+const S = "/api/sessions/:session";
+const C = "/api/connectors/:host";
+
+logs("GET", "/api/me", "Who this device is: its person's name and ID, from their log");
+logs("PATCH", "/api/me", "The person's name, a setting in their log");
+logs("GET", "/api/me/devices", "The person's devices, from their log");
+logs("DELETE", "/api/me/devices/:device", "Removing a device, signed into the person's log");
+logs("POST", "/api/me/devices/codes", "A code that enrols another device, which this device answers for", true);
+logs("POST", "/api/codes/open", "Whether a code this device showed is still unused", true);
+logs("GET DELETE", "/api/me/recovery", "The recovery code, on the device that made the person, until it is forgotten there", true);
+logs("POST", "/api/sync", "Fetching the logs from the peers that are up, now", true);
+logs("GET POST", "/api/workspaces", "The workspaces this device keeps, and founding one");
+logs("POST", "/api/workspaces/join", "Joining a workspace by a code an owner or admin of it shows", true);
+logs("PATCH", W, "A workspace's name");
+logs("GET", `${W}/members`, "A workspace's members and their roles");
+logs("PATCH DELETE", `${W}/members/:person`, "A member's role, their removal, and leaving");
+logs("POST", `${W}/invitations`, "A code that admits one person with a role, which this device answers for", true);
+logs("POST", `${W}/hand-over`, "Handing a workspace to another member, by founding its successor", true);
+logs("PUT", `${W}/follow`, "Choosing which successor to follow where a workspace's first owner named two", true);
+logs("GET POST", `${W}/tool-groups`, "A workspace's tool groups, settings in its log");
+logs("PATCH DELETE", `${W}/tool-groups/:group`, "A workspace's tool groups, settings in its log");
+logs("PUT", `${W}/members/:person/tool-group`, "The tool group a member is in, a setting in the workspace's log");
+logs("GET", "/api/connectors", "The hosts of this person and of their workspaces' members: the devices of kind host in their logs");
+logs("DELETE", C, "Removing a host of one's own: a device removed in its person's log");
+
+host("GET", `${W}/connectors`, "A workspace's hosts, named by its members' logs and each asked what it offers");
+host("GET", `${W}/models`, "The models a workspace's hosts offer the asking person");
+host("GET POST", "/api/sessions", "The sessions each host of each workspace keeps, and starting one on a host");
+host("GET", S, "A session's record, from its host's list, with what this person may do in it");
+host("GET", `${S}/view`, "A session's view");
+host("GET", `${S}/entries`, "Earlier entries of a conversation");
+host("GET", `${S}/events`, "A session's watch: its view, then what changed");
+host("POST", `${S}/submit`, "A message to a session");
+host("POST", `${S}/ask`, "A side ask");
+host("POST", `${S}/stop`, "Stopping a session's work");
+host("POST", `${S}/withdraw`, "Taking a queued message back");
+host("POST", `${S}/revert`, "Rewinding a conversation to a message");
+host("POST", `${S}/restart`, "Restarting a session, by its owner");
+host("GET", `${S}/files`, "A session's files");
+host("GET", `${S}/changes`, "What Git sees in a session's worktree");
+host("GET", `${S}/images`, "An image of a message");
+host("GET", `${S}/artifacts`, "A session's artifacts");
+host("GET", `${S}/resources`, "What a session uses of its host");
+host("POST", `${S}/uploads`, "A file attached to a message");
+host("GET POST", `${S}/grants`, "A session's roles, kept on its host");
+host("DELETE", `${S}/grants/:person`, "Taking a session role away");
+
+device("PUT", "/api/workspaces/order", "The order of the workspaces in the list, kept on this device until a person's private preferences go between their devices");
+device("PUT", `${W}/hidden`, "Hiding a workspace from the list, kept on this device until a person's private preferences go between their devices");
+
+const enrolled = "a device is enrolled by a code from one of its person's devices, or founds a person";
+gone("GET", "/api/health", "What a Pikibun server offers for signing in", "the app asks no Pikibun server what it is");
+gone("GET", "/api/auth/github", "Signing in with GitHub", enrolled);
+gone("POST", "/api/auth/github/start", "Signing in with GitHub for an invitation", enrolled);
+gone("POST", "/api/auth/password/login", "Signing in with a password", enrolled);
+gone("POST", "/api/auth/password/signup", "Making an account with a password", enrolled);
+gone("POST", "/api/auth/native/code", "Signing an app in with a code from a Pikibun server", enrolled);
+gone("POST", "/api/auth/native/local", "Signing in to a Pikibun server on this computer", enrolled);
+gone("GET", "/api/auth/local", "The sign-in link of a Pikibun server on this computer", enrolled);
+gone("GET", "/api/auth/csrf", "A browser session's request token", "a request is signed by the device's key, or arrives on a connection iroh authenticated");
+gone("POST", "/api/auth/logout", "Signing out", "a device leaves by being removed in its person's log");
+gone("POST", "/api/me/username", "Choosing a username", "a person has a name in their log, and no account");
+gone("POST DELETE", "/api/me/password", "An account's password", "a person has no account");
+gone("POST", "/api/me/app-codes", "A code that signs an app in to a Pikibun server", "a code that enrols a device (/api/me/devices/codes)");
+gone("GET DELETE", "/api/me/app-codes/:code", "A code that signs an app in to a Pikibun server", "a code that enrols a device (/api/me/devices/codes)");
+const administration = "nobody administers a mesh: a workspace's owners remove its members, and a person removes their own devices";
+gone("GET", "/api/admin/overview", "A Pikibun server's administration", administration);
+gone("GET", "/api/admin/users", "A Pikibun server's accounts", administration);
+gone("GET", "/api/admin/workspaces", "A Pikibun server's workspaces", administration);
+gone("GET", "/api/admin/hosts", "A Pikibun server's hosts", administration);
+gone("POST", "/api/admin/users/:user/suspend", "Suspending an account", administration);
+gone("POST", "/api/admin/users/:user/unsuspend", "Suspending an account", administration);
+gone("POST", "/api/connectors/pairings", "Pairing a host by a code from a Pikibun server", "a host is enrolled into its person's devices by a code (pikibun mesh enrol)");
+gone("DELETE", `${C}/permanent`, "Deleting a host from a Pikibun server", "a host is a device, removed in its person's log");
+const invited = "an owner or admin shows a code that admits one person with a role (/api/workspaces/:workspace/invitations)";
+gone("GET PUT DELETE", `${W}/invite-link`, "A workspace's invite link", invited);
+gone("GET", `${W}/join-requests`, "Requests to join a workspace", invited);
+gone("POST", `${W}/join-requests/:person/accept`, "Requests to join a workspace", invited);
+gone("DELETE", `${W}/join-requests/:person`, "Requests to join a workspace", invited);
+gone("GET", "/api/join-requests", "One's own requests to join", invited);
+gone("DELETE", "/api/join-requests/:workspace", "One's own requests to join", invited);
+gone("GET POST DELETE", "/api/invite", "Joining by an invite link", "joining by a code (/api/workspaces/join)");
+gone("POST", `${W}/members`, "Adding a member by their account's ID", invited);
+const deleted = "nobody deletes a workspace's log: a member leaves it, and its first owner hands it over";
+gone("DELETE", W, "Deleting a workspace", deleted);
+gone("GET", "/api/deleted-workspaces", "Deleted workspaces", deleted);
+gone("POST", "/api/deleted-workspaces/:workspace/restore", "Restoring a deleted workspace", deleted);
+gone("DELETE", "/api/deleted-workspaces/:workspace", "Deleting a workspace for good", deleted);
+
+const git = "A person's Git accounts";
+waits("6", "GET POST", "/api/git/accounts", git);
+waits("6", "PUT DELETE", "/api/git/accounts/github", git);
+waits("6", "POST", "/api/git/accounts/github/device", git);
+waits("6", "POST", "/api/git/accounts/github/device/:code", git);
+waits("6", "DELETE", "/api/git/accounts/:account", git);
+waits("6", "GET", "/api/git/accounts/:account/repositories", git);
+const documents = "A person's document accounts";
+waits("6", "GET", "/api/source-accounts", documents);
+waits("6", "PUT DELETE", "/api/source-accounts/:provider", documents);
+waits("6", "GET", "/api/source-accounts/:provider/oauth/start", documents);
+const mcp = "A person's remote MCP servers and their sign-ins";
+waits("6", "GET POST", "/api/mcp-connections", mcp);
+waits("6", "POST", "/api/mcp-servers/oauth/app/finish", mcp);
+waits("6", "GET POST PUT PATCH DELETE", "/api/mcp-connections/*", mcp);
+waits("6", "GET", "/api/trusted-hosts", "The hosts a person trusts with their accounts");
+waits("6", "PUT DELETE", "/api/trusted-hosts/:host", "The hosts a person trusts with their accounts");
+
+const repositories = "A workspace's repositories";
+waits("6", "GET POST", `${W}/repositories`, repositories);
+waits("6", "DELETE", `${W}/repositories/:repository`, repositories);
+waits("6", "PUT", `${W}/repositories/:repository/:setting`, repositories);
+const sources = "A workspace's sources";
+waits("6", "GET POST", `${W}/sources`, sources);
+waits("6", "DELETE", `${W}/sources/:source`, sources);
+waits("6", "PUT", `${W}/sources/:source/read-as`, sources);
+const connections = "The accounts members bring to a workspace";
+waits("6", "GET POST", `${W}/connections`, connections);
+waits("6", "DELETE", `${W}/connections/:connection`, connections);
+waits("6", "GET", `${W}/connections/:connection/repositories`, connections);
+const pushing = "A workspace's push identities";
+waits("6", "GET POST", `${W}/push-identities`, pushing);
+waits("6", "DELETE", `${W}/push-identities/:identity`, pushing);
+waits("6", "POST", `${W}/push-identities/:identity/authorize`, pushing);
+const servers = "A workspace's MCP servers";
+waits("6", "GET POST", `${W}/mcp-servers`, servers);
+waits("6", "GET POST PATCH DELETE", `${W}/mcp-servers/*`, servers);
+waits("6", "GET PUT DELETE", `${W}/extensions`, "A workspace's extensions");
+waits("6", "GET PUT", `${W}/network-policy`, "A workspace's network policy");
+waits("6", "GET PUT", `${W}/github-reach`, "Which GitHub repositories a workspace's sessions reach");
+const database = "A workspace's database";
+waits("6", "GET PUT DELETE", `${W}/database`, database);
+waits("6", "POST", `${W}/database/import`, database);
+waits("7", "PUT", `${W}/database/automatic-backups`, database);
+waits("6", "PUT DELETE", `${W}/database/consent`, database);
+waits("6", "GET", `${W}/build-caches`, "A workspace's build caches");
+waits("6", "PUT DELETE", `${W}/build-caches/:cache`, "A workspace's build caches");
+waits("6", "GET PUT", `${W}/memory`, "A workspace's memory");
+waits("6", "POST", `${W}/memory/notes`, "A workspace's memory");
+const schedules = "Schedules";
+waits("6", "GET POST", `${W}/schedules`, schedules);
+waits("6", "PATCH DELETE", `${W}/schedules/:schedule`, schedules);
+waits("6", "POST", `${W}/schedules/:schedule/run`, schedules);
+waits("6", "GET", `${W}/auto-mode`, "Choosing a host and a model automatically");
+waits("6", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model automatically");
+const setting = "which no host reads from the workspace's log yet";
+waits("5", "GET PUT", `${W}/transcripts`, `A workspace's transcript settings, ${setting}`);
+waits("5", "GET PUT", `${W}/child-sessions`, `A workspace's settings for sessions that sessions start, ${setting}`);
+waits("5", "GET PUT", `${W}/cache-warming`, `A workspace's cache warming, ${setting}`);
+waits("5", "GET PUT", `${W}/packing`, `A workspace's automatic packing, ${setting}`);
+waits("5", "GET PUT", `${W}/attachments`, `A workspace's limit for attached files, ${setting}`);
+waits("6", "POST", `${W}/preset`, "A workspace's presets");
+waits("7", "GET", `${W}/export`, "A workspace's export");
+
+const hostSettings = "A host's settings, which its person changes on the host itself";
+waits("open", "PATCH", C, "Renaming a host: no operation of a person's log renames a device");
+waits("5", "PATCH", `${C}/config`, hostSettings);
+waits("5", "PATCH", `${C}/models`, hostSettings);
+waits("5", "PUT DELETE", `${C}/admins/:person`, hostSettings);
+waits("5", "PUT DELETE", `${C}/host-grants/:workspace`, "Host commands for members a host's person grants them to");
+waits("6", "PUT DELETE", `${C}/shares/:workspace`, "Sharing a host with a workspace, which is its person's own command until it is an offer in the workspace's log (pikibun mesh share)");
+waits("6", "GET PATCH", `${C}/extensions`, "A host's extensions");
+waits("6", "POST", `${C}/extensions/requests`, "A host's extensions");
+waits("5", "GET", `${C}/directories`, "Browsing a host's directories");
+
+const record = "which a host's record of a session doesn't hold yet";
+waits("5", "PATCH", S, `A session's title, and brief tool output for everyone, ${record}`);
+waits("5", "POST", `${S}/archive`, `Archiving a session, ${record}`);
+waits("5", "POST", `${S}/unarchive`, `Archiving a session, ${record}`);
+waits("5", "POST", `${S}/pack`, `Packing a session's files, ${record}`);
+waits("5", "POST", `${S}/fork`, "Forking a session");
+waits("5", "POST", `${S}/tunnel/stop`, "A session's tunnel");
+waits("5", "POST", `${S}/sudo`, "A session's sudo prompt");
+waits("5", "POST", `${S}/media`, "Playing a video or a sound from a session's files");
+waits("5", "POST", `${S}/migrate`, "Moving a session to another host");
+waits("5", "GET", `${S}/migrations`, "Moving a session to another host");
+waits("5", "POST", `${S}/migrations/:migration/cancel`, "Moving a session to another host");
+waits("5", "GET", `${S}/audit`, "A session's activity, which is its host's record of what it ran");
+const backups = "A session's backups";
+waits("7", "POST", `${S}/backup`, backups);
+waits("7", "GET", `${S}/backups`, backups);
+waits("7", "GET", `${S}/backups/:backup/download`, backups);
+waits("7", "POST", `${S}/backups/:backup/restore`, backups);
+waits("7", "GET", `${S}/export`, "A session's export");
+waits("6", "GET", `${S}/connections`, "Messages between sessions");
+waits("6", "GET POST", `${S}/schedules`, schedules);
+waits("6", "PATCH DELETE", `${S}/schedules/:schedule`, schedules);
+waits("6", "POST", `${S}/schedules/:schedule/run`, schedules);
+waits("6", "GET", `${S}/pull-request`, "A session's pull request");
+const shared = "A page for someone who is no member";
+waits("open", "PUT", `${S}/audience-sharing`, shared);
+waits("open", "GET PUT DELETE", `${S}/link`, shared);
+waits("open", "GET", "/api/shared", shared);
+waits("open", "GET", "/api/shared/view", shared);
+waits("open", "GET", "/api/shared/artifacts", shared);
+const notifications = "Notifications";
+waits("7", "GET", "/api/notifications/config", notifications);
+waits("7", "PUT", "/api/notifications/preferences", notifications);
+waits("7", "POST", "/api/notifications/devices", notifications);
+waits("7", "DELETE", "/api/notifications/devices/:device", notifications);
+waits("7", "POST", "/api/notifications/test", notifications);
+waits("7", "POST", "/api/notifications/handled", notifications);
+waits("7", "GET", "/api/notifications/feed", notifications);
+
+export const meshMap: readonly MeshMapRow[] = rows;
+
+function matches(pattern: string, path: string): boolean {
+  const wanted = pattern.split("/");
+  const given = path.split("/");
+  for (let index = 0; index < wanted.length; index++) {
+    const part = wanted[index]!;
+    if (part === "*") return given.length > index;
+    const segment = given[index];
+    if (segment === undefined || (part.startsWith(":") ? segment === "" : segment !== part)) return false;
+  }
+  return given.length === wanted.length;
+}
+
+export function findMeshRow(method: string, path: string): MeshMapRow | undefined {
+  const at = path.search(/[?#]/);
+  const plain = at < 0 ? path : path.slice(0, at);
+  const named = meshMap.filter(row => row.method === method && matches(row.path, plain));
+  return named.find(row => !row.path.includes(":") && !row.path.includes("*")) ?? named.find(row => !row.path.includes("*")) ?? named[0];
+}
+
+export function meshMapCounts(): Record<MeshFate, number> {
+  const counts: Record<MeshFate, number> = { logs: 0, host: 0, device: 0, gone: 0, waits: 0 };
+  for (const row of meshMap) counts[row.fate]++;
+  return counts;
+}
+
+export function meshRefusal(row: MeshMapRow): string {
+  if (row.fate === "gone") return `${row.what} went with the Pikibun server: ${row.instead ?? "nothing takes its place"}.`;
+  return `${row.what}: not on the mesh yet (${meshSteps[row.step ?? "open"]}).`;
+}

@@ -337,6 +337,9 @@ Step 1, on hosts, is below. Steps 2 to 4 and parts 5a and 5b are on the cut-over
   in Chromium that is a peer of a host through a relay, enrolled by a code, judging the logs with the same rules;
   and a browser's key that can't be exported, with what a host has to accept for it designed and not built
   ([A browser as a peer of the mesh](mesh-browser.md)). Nothing uses it yet.
+- **Step 5, part 5d, the app**: the map of what each of the app's calls and screens becomes: read from the logs,
+  asked of a host, gone with the Pikibun server, or waiting for a later step
+  ([The app on the mesh](mesh-app-screens.md)). Its note says how much of the map is built.
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 
