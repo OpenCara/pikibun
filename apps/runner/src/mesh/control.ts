@@ -21,7 +21,7 @@ const FILE_LIMIT = 2 * 1024 * 1024;
 const ASK = /^([A-Za-z0-9_-]{22})\.ask\.json$/;
 
 export type MeshCommand =
-  | { type: "enrol-code" }
+  | { type: "enrol-code"; browser?: boolean }
   | { type: "join"; code: string }
   | { type: "recover"; code: string; person: string; from: string }
   | { type: "remove-device"; device: string; recovery?: string }
@@ -65,7 +65,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     if (command.type === "hosted") return hosted(logs, sessions, command.workspace, command.host);
     return command.forget ? { forgotten: await sessions.forgetAllowed() } : { allowed: await sessions.allowed() };
   }
-  if (command.type === "enrol-code") return { code: await logs.enrolCode() };
+  if (command.type === "enrol-code") return { code: await logs.enrolCode(command.browser === true ? "browser" : "device") };
   if (command.type === "join") {
     const code = decodeMeshCode(command.code);
     if (!code) throw new MeshError(400, "That isn't a code from \"pikibun mesh enrol\" or \"pikibun mesh invite\"");

@@ -35,7 +35,8 @@ export async function sharedProof(input: SharedInput, backing: SharedBacking, sa
     const identity = await client.identity();
     const own = identity?.devices.find(device => device.you);
     if (!identity?.enrolled || own?.kind !== "app") throw new Error("The shared client's log doesn't list this device as an app");
-    if (!own.address) throw new Error("The shared client didn't sign where this device is reached");
+    if (own.address) throw new Error("The shared client signed where this device is reached, which only a host does");
+    await client.setName("Proof");
     let agreed = false;
     for (let attempt = 0; attempt < 60 && !agreed; attempt++) {
       if (attempt) await pause(200);
@@ -45,7 +46,7 @@ export async function sharedProof(input: SharedInput, backing: SharedBacking, sa
       agreed = kept !== undefined && response.type === "logs" && response.summaries[person]?.digest === kept.digest;
     }
     if (!agreed) throw new Error("The host never held the person's log as the shared client does, with the operation this device signed");
-    say("shared", `the mesh's own client and endpoint, over the module: the host answered a ping in ${Math.round(pinged.milliseconds)} ms, ${pinged.path.kind}; device ${short(client.device)} is an app of person ${short(person)}, one of ${identity.devices.length} devices, and the host took the operation in which it signed where it is reached`);
+    say("shared", `the mesh's own client and endpoint, over the module: the host answered a ping in ${Math.round(pinged.milliseconds)} ms, ${pinged.path.kind}; device ${short(client.device)} is an app of person ${short(person)}, one of ${identity.devices.length} devices, and the host took the operation it signed`);
 
     const synced = await client.sync();
     const workspaces = await client.workspaces();

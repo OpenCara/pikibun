@@ -10,7 +10,7 @@ use std::{
 
 use iroh::{
     EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
-    endpoint::{self, VarInt, presets},
+    endpoint::{self, QuicTransportConfig, VarInt, presets},
 };
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use n0_future::{StreamExt, task};
@@ -88,6 +88,7 @@ impl WasmEndpoint {
         alpn: Vec<u8>,
         relays: Vec<String>,
         default_relays: bool,
+        streams: Option<u32>,
     ) -> Result<WasmEndpoint, JsValue> {
         let key: Result<[u8; 32], _> = secret.as_slice().try_into();
         secret.fill(0);
@@ -105,13 +106,19 @@ impl WasmEndpoint {
                     .map_err(fail)?,
             )
         };
-        let inner = endpoint::Builder::new(presets::Minimal)
+        let mut builder = endpoint::Builder::new(presets::Minimal)
             .secret_key(SecretKey::from_bytes(&key))
             .alpns(vec![alpn.clone()])
-            .relay_mode(mode)
-            .bind()
-            .await
-            .map_err(fail)?;
+            .relay_mode(mode);
+        if let Some(most) = streams {
+            builder = builder.transport_config(
+                QuicTransportConfig::builder()
+                    .max_concurrent_bidi_streams(code(most))
+                    .max_concurrent_uni_streams(code(0))
+                    .build(),
+            );
+        }
+        let inner = builder.bind().await.map_err(fail)?;
         Ok(WasmEndpoint { inner, alpn })
     }
 

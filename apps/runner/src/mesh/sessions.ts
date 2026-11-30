@@ -7,7 +7,7 @@ import {
   type ImportSource, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
-import { MeshError, type MeshAsked, type MeshEnd, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
+import { MeshError, PROVE_AGAIN, type MeshAsked, type MeshEnd, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
 import {
@@ -81,7 +81,11 @@ export interface ServerMadeWorkspace {
 interface Asker {
   person: string;
   device?: string;
+  proven?(): boolean;
 }
+
+const UNPROVEN = "A browser's key is answered only on a connection that proved it";
+const MISPROVEN = "This connection proved a key that isn't a browser's: only a browser connects with a key it proves";
 
 interface Followed {
   id: string;
@@ -102,6 +106,7 @@ function plain(value: unknown, most: number, fallback: string): string {
 function refusalText(decision: SessionDecision, action: string): string {
   if (decision.refusal === "device") return "This host's copy of that person's log no longer lists this device";
   if (decision.refusal === "expired") return "This browser's key has expired: enrol it again from one of your devices";
+  if (decision.refusal === "unproven") return UNPROVEN;
   if (decision.refusal === "owner-left") return "This session's owner is no longer a member of its workspace, so it answers nobody";
   if (decision.refusal === "owner") return `Only a session's owner may ${action} it`;
   return `Your role in this session's workspace (${decision.role ?? "none"}) doesn't let you ${action} it`;
@@ -221,7 +226,7 @@ export class MeshSessions {
     const standing: SessionStanding = { owner: hosted.owner, grants: await this.#sessionGrants(hosted.id) };
     const workspace = await this.#workspace(hosted.workspace);
     if (!workspace) return { decision: { allowed: false, refusal: "member", permissions: [] }, workspace, standing };
-    const device = asker.device === undefined ? undefined : deviceStanding(await this.logs.store.user(asker.person), asker.device, this.#now());
+    const device = asker.device === undefined ? undefined : deviceStanding(await this.logs.store.user(asker.person), asker.device, this.#now(), asker.proven?.());
     return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, ...(device ? { device } : {}) }), workspace, standing };
   }
 
@@ -285,10 +290,12 @@ export class MeshSessions {
   async answer(request: MeshSessionRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
     this.#serving();
     await this.review();
-    const standing = deviceStanding(await this.logs.store.user(request.person), peer, this.#now());
+    const proven = asked.proven();
+    const standing = deviceStanding(await this.logs.store.user(request.person), peer, this.#now(), proven);
     if (standing === "unknown") throw new MeshError(403, "This host's copy of that person's log doesn't list this device. If it was enrolled a moment ago, try again shortly");
+    if (standing === "unproven") throw new MeshError(403, proven ? MISPROVEN : UNPROVEN);
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
-    const asker: Asker = { person: request.person, device: peer };
+    const asker: Asker = { person: request.person, device: peer, proven: () => asked.proven() };
     if (request.type === "sessions") return this.#list(asker, request.workspace);
     if (request.type === "session-create") return this.#start(asker, request);
     if (request.type === "session") return this.#act(asker, request, asked);
@@ -500,7 +507,9 @@ export class MeshSessions {
     const end = (status: number, reason: string): Promise<void> => asked.send({ type: "end", status, reason }).catch(() => {});
     let revision = request.since;
     let sent = 0;
+    const proven = asked.proven();
     for (let round = 0; !gone.aborted; round++) {
+      if (proven && !asked.proven()) return end(401, PROVE_AGAIN);
       const hosted = await this.#serving().session(request.session);
       const judged = hosted && await this.#judge(asker, hosted, "read");
       if (!hosted || !judged?.workspace || judged.decision.refusal === "member") return end(404, NO_SESSION);

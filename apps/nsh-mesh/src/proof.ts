@@ -117,9 +117,9 @@ export async function meshProof(input: ProofInput, backing: ProofBacking, say: S
     say("log", `${person.entries.length} operations of the person's log verified, ${state.devices.length} devices, this one an app`);
 
     const held = new Map(person.entries.map(entry => [entry.id, entry]));
-    const served = serve(endpoint, answers(held, code.person));
-    const reached: UserAction = { type: "address", ...(own.relay ? { relay: own.relay } : own.direct?.length ? { direct: [...own.direct].sort() } : {}) };
-    const operation: LogOperation<UserAction> = { log: code.person, device: key.publicKey, seen: [...state.heads].sort(), at: new Date().toISOString(), action: reached };
+    const served = serve(endpoint, answers(held, code.person), client.dialled());
+    const noted: UserAction = { type: "setting", key: "proof.signed", value: nonce };
+    const operation: LogOperation<UserAction> = { log: code.person, device: key.publicKey, seen: [...state.heads].sort(), at: new Date().toISOString(), action: noted };
     const signed = await signOperation(key.signing, operation, userLog);
     held.set(signed.id, signed);
     await client.ask(host, { type: "log-changed", logs: [code.person], address: own }, "ok");
@@ -132,9 +132,9 @@ export async function meshProof(input: ProofInput, backing: ProofBacking, say: S
     if (!taken) throw new Error(`The host never took the operation this device signed (it asked this device: ${served.requests.join(", ") || "nothing"})`);
     const after = await pull(client, host, code.person, userLog);
     const settled: UserLogState = resolveUser(code.person, after.entries);
-    const mine = settled.devices.find(device => device.key === key.publicKey);
-    if (!mine?.address) throw new Error("The host took the operation, but its log doesn't say where this device is reached");
-    say("signed", `the host dialled this device ${own.relay ? "at the relay it named" : "at its own addresses"}, asked it ${served.requests.join(", ")}, and took the operation it signed`);
+    if (settled.settings["proof.signed"] !== nonce) throw new Error("The host took the operation, but its log doesn't hold what this device signed");
+    if (settled.devices.find(device => device.key === key.publicKey)?.address) throw new Error("The person's log says where an app is reached, which only a host signs");
+    say("signed", `the host asked this device ${served.requests.join(", ")} on the connection it had opened, and took the operation it signed`);
 
     const kept = await client.ask(host, { type: "kept" }, "kept");
     if (!kept.logs.length) {

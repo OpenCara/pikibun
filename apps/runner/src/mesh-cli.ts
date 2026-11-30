@@ -42,7 +42,8 @@ This host:
 You and your devices:
   devices                 Your devices, oldest first: an older one outranks a newer one
   name NAME               The name others see for you
-  enrol                   Show a code that makes another host one of your devices
+  enrol                   Show a code that makes another host one of your devices. With
+                          --browser, one that enrols a browser, for seven days
   join CODE               Use a code: from "enrol", this host becomes a device of the
                           person who showed it; from "invite", you join that workspace
   remove DEVICE           Remove a device of yours that was enrolled after this one, or
@@ -122,6 +123,7 @@ Options:
   --give                  With adopt: give the sessions that can be given
   --recovery-code CODE    With remove and recover: your recovery code
   --forget                With recovery: delete the saved copy. With allowed: empty the list
+  --browser               With enrol: the code enrols a browser, and nothing else
   --host DEVICE           With sessions: the device key, or its start, of a member's host
   --count N               With ping: how many times to ask, a second apart (default 4)
   --timeout SECONDS       With ping: how long to wait for each answer (default 10)
@@ -387,7 +389,7 @@ export async function meshMain(given: string[], write: Write = text => { process
   const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
-    host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" },
+    host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -416,8 +418,11 @@ export async function meshMain(given: string[], write: Write = text => { process
     return;
   }
   if (command === "enrol" && takes(0)) {
-    const made = await act<{ code: string; shown?: boolean }>(context, { type: "enrol-code" }, "listen");
-    if (!made.shown) write(`${made.code}\n\nOn the other host, within 15 minutes: pikibun mesh join <that code>\nIt becomes one of your devices, below this one.\n`);
+    const made = await act<{ code: string; shown?: boolean }>(context, { type: "enrol-code", ...(values.browser ? { browser: true } : {}) }, "listen");
+    if (!made.shown) {
+      write(values.browser ? `${made.code}\n\nGive it to the page within 15 minutes. The browser becomes one of your devices for seven days, with a key its page can't export.\n`
+        : `${made.code}\n\nOn the other host, within 15 minutes: pikibun mesh join <that code>\nIt becomes one of your devices, below this one.\n`);
+    }
     return;
   }
   if (command === "join" && takes(1)) {

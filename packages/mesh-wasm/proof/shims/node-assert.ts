@@ -52,6 +52,10 @@ function equal(actual: unknown, expected: unknown, message?: string): void {
   if (!Object.is(actual, expected)) fail(message, `${shown(actual)} isn't ${shown(expected)}`);
 }
 
+function notEqual(actual: unknown, expected: unknown, message?: string): void {
+  if (Object.is(actual, expected)) fail(message, `${shown(actual)} is ${shown(expected)}`);
+}
+
 function deepEqual(actual: unknown, expected: unknown, message?: string): void {
   if (!same(actual, expected)) fail(message, `${shown(actual)} doesn't equal ${shown(expected)}`);
 }
@@ -80,12 +84,13 @@ interface Assert {
   (value: unknown, message?: string): asserts value;
   ok(value: unknown, message?: string): asserts value;
   equal(actual: unknown, expected: unknown, message?: string): void;
+  notEqual(actual: unknown, expected: unknown, message?: string): void;
   deepEqual(actual: unknown, expected: unknown, message?: string): void;
   match(actual: string, expected: RegExp, message?: string): void;
   throws(work: () => unknown, expected?: Expected | string, message?: string): void;
   rejects(work: Promise<unknown> | (() => Promise<unknown>), expected?: Expected | string, message?: string): Promise<void>;
 }
 
-const assert: Assert = Object.assign(ok, { ok, equal, deepEqual, match, throws, rejects });
+const assert: Assert = Object.assign(ok, { ok, equal, notEqual, deepEqual, match, throws, rejects });
 
 export default assert;

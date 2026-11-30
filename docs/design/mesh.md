@@ -361,6 +361,15 @@ the cut-over's branch and have notes of their own:
   sessions that server made to those people, as sessions of the mesh
   ([A host with no Pikibun server, and the sessions a Pikibun server made](mesh-host-alone.md)). A paired host
   still serves its Pikibun server as well: deleting that is the other half, which waits for the apps.
+- **Step 5, part 5d, the browser as a proper peer** (its first half, **not settled**): the mesh's own client in a
+  page, over iroh in WebAssembly held to the contract the Node.js binding is, with its logs in IndexedDB; the
+  host's half of a browser's key, proven for each connection; a browser's key counting as an admin's at most in a
+  workspace's log, and removed by a host once its time is up; and only hosts signing where they are reached, with
+  a host telling the devices connected to it of changes
+  ([A browser as a peer of the mesh](mesh-browser.md), [who signs where they are reached](mesh-apps.md#where-it-is-reached)).
+  Each of those is a proposal for the owner to confirm, and the last, with requests going both ways on a
+  connection, breaks part 5c's proof and one test of the app's door
+  ([what it breaks](mesh-browser.md#what-it-breaks)).
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did, until
 its host gives it to the mesh.

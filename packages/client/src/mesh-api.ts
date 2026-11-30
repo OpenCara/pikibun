@@ -325,13 +325,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const own = mine.devices.findIndex(device => device.you);
       const full = own >= 0 && mine.devices[own]!.kind !== "browser";
       const devices: MeshDeviceRow[] = mine.devices.map((device, place) => ({
-        id: device.key, name: device.name, kind: device.kind, you: device.you, reached: device.address !== undefined,
+        id: device.key, name: device.name, kind: device.kind, you: device.you, reached: device.kind !== "host" || device.address !== undefined,
         removable: device.you || (full && (place > own || device.kind === "browser")), ...(device.until ? { expiresAt: device.until } : {}),
       }));
       return { devices, enrolled: mine.enrolled, enrols: full && mine.enrolled, recovery: mine.recovery, leaving: mine.leaving };
     },
     "DELETE /api/me/devices/:device": async ({ params, body }) => ({ told: await client.removeDevice(key(params.device, "A device"), typeof body.recoveryCode === "string" ? body.recoveryCode : undefined) }),
-    "POST /api/me/devices/codes": async () => ({ code: await client.enrolCode(), expiresAt: new Date(now() + CODE_MINUTES * 60_000).toISOString() }),
+    "POST /api/me/devices/codes": async ({ body }) => ({ code: await client.enrolCode(body.enrols === "browser" ? "browser" : "device"), expiresAt: new Date(now() + CODE_MINUTES * 60_000).toISOString() }),
     "POST /api/codes/open": async ({ body }) => ({ open: await client.codeOpen(text(body.code, "A code", 8192)) }),
     "GET /api/me/recovery": async ({ query }) => {
       const mine = await identity();

@@ -42,7 +42,8 @@ export interface Admission {
 export class RefusedOperation extends Error {
   constructor(readonly reason: Refusal | "invalid" | "waiting") {
     super(reason === "unauthorised" || reason === "founder" || reason === "overridden" ? "This device, or the person it acts for, may not make that change"
-      : reason === "device" ? "This device isn't one its person's log vouches for" : "That change can't be made");
+      : reason === "device" ? "This device isn't one its person's log vouches for"
+        : reason === "browser" ? "A browser's key doesn't make that change: use one of your other devices" : "That change can't be made");
   }
 }
 

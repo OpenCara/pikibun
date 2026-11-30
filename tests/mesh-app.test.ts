@@ -115,7 +115,10 @@ test("a device is nobody's until it founds a person or is enrolled, and then its
   assert.equal((await phone.api<{ user: UserProfile }>("/api/me")).user.displayName, "Ana");
   await assert.rejects(phone.api(`/api/me/devices/${tablet.client.device}`, { method: "DELETE" }), refused(403, "refused"));
 
-  await until(() => tablet.api<{ devices: MeshDeviceRow[] }>("/api/me/devices"), found => found.devices.every(device => device.reached), "the enrolled device signing where it is reached");
+  assert.ok(listed.devices.every(device => device.reached), "only a host says where it is reached: an app is asked on the connection it opened");
+  const browsers = await post<{ code: string }>(tablet.api, "/api/me/devices/codes", { enrols: "browser" });
+  assert.equal(decodeMeshCode(browsers.code)?.kind, "enrol");
+  assert.notEqual(browsers.code, offered.code);
   const removed = await tablet.api<{ told: { peers: number; reached: number } }>(`/api/me/devices/${phone.client.device}`, { method: "DELETE" });
   assert.deepEqual(removed.told, { peers: 1, reached: 1 }, "a removal says how many of the devices it was told to it reached");
   await until(() => phone.client.identity(), found => found?.enrolled === false, "the removed device hearing of it");

@@ -1,11 +1,9 @@
-import { base64url } from "../../shared/src/identity.js";
-import { vouching } from "../../shared/src/user-log.js";
-import { decodeMeshAddress, decodeMeshCode, MESH_ALPN, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../shared/src/mesh.js";
-import { verifyOperation, type LogEntry } from "../../shared/src/mesh-log.js";
-import { resolveUser, userLog, type UserAction, type UserLogState } from "../../shared/src/user-log.js";
-import { resolveWorkspace, workspaceLog, type WorkspaceAction } from "../../shared/src/workspace-log.js";
-import { browserTransport, loadMeshWasm, type MeshConnection, type MeshPath, type MeshTransportEndpoint } from "../src/transport.js";
-import { ask, bench, dial, serve, watch, within, writeAll } from "./client.js";
+import type { HostSessions } from "../../client/src/mesh-client.js";
+import { decodeMeshCode, type MeshAddress, type MeshSessionSummary } from "../../shared/src/mesh.js";
+import { MeshError, type MeshPath } from "../../shared/src/mesh-endpoint.js";
+import type { SessionView } from "../../shared/src/types.js";
+import { openBrowserPeer } from "../src/browser-peer.js";
+import { loadMeshWasm } from "../src/transport.js";
 
 interface Step { name: string; ms: number; atMs: number }
 
@@ -14,37 +12,39 @@ interface Report {
   origin: string;
   secureContext: boolean;
   relays: string;
+  mode: "enrol" | "again" | "expired";
   steps: Step[];
+  waiting?: string;
   wasmBytes?: number;
-  key?: string;
+  scriptBytes?: number;
+  device?: { key: string; created: boolean; extractable: boolean; exports: Record<string, string> };
+  connection?: string;
   address?: MeshAddress;
-  host?: MeshAddress;
-  firstPong?: { sinceNavigationMs: number; path: MeshPath };
+  kept?: { person?: string; workspaces: string[]; operations: number };
+  firstPong?: { sinceNavigationMs: number; ms: number; path: MeshPath };
   pings?: { ms: number[]; medianMs: number; path: MeshPath };
   person?: string;
-  devices?: { key: string; kind: string; name: string; until?: string; me: boolean }[];
-  personOperations?: number;
-  workspaces?: { id: string; name: string; role?: string; operations: number }[];
-  sessions?: { before: number; creates: boolean; models: MeshModel[]; created?: MeshSessionSummary; after: MeshSessionSummary[] };
-  view?: { status: number; title?: string; entries?: number };
-  watched?: { frames: string[] };
-  contract?: {
-    stopped: { settledInMs: number; writeAfter: string };
-    stopWhileReading: { read: string; settledInMs: number };
-    resetWhileWriting: { acceptedBytes: number; write: string; settledInMs: number };
-    peerReset: { read: string };
-    refusals: Record<string, string>;
-  };
-  betweenTwoInThisPage?: { bytes: number; thereMiBs: number; backMiBs: number; path: MeshPath };
-  served: { pings: number; bench?: { bytes: number; downMs: number; upMs: number } };
+  enrolled?: boolean;
+  devices?: { key: string; kind: string; name: string; until?: string; address: boolean; you: boolean }[];
+  workspaces?: { id: string; name: string; role?: string; members: number }[];
+  sync?: { peers: number; reached: number; added: number; attending: string[] };
+  sessions?: { host: string; state: string; error?: string; before: number; creates: boolean; models: number; created?: MeshSessionSummary; after: MeshSessionSummary[] };
+  view?: { status: number; entries?: number };
+  followed?: { shown: number; entries: number; text: string; ms: number };
+  refused?: Record<string, string>;
+  renamed?: string;
+  heard?: { name: string; ms: number };
+  forgotten?: boolean;
   done: boolean;
   error?: string;
 }
 
 const params = new URLSearchParams(location.search);
 const relayParam = params.get("relay") ?? "default";
+const code = decodeMeshCode(decodeURIComponent(location.hash.slice(1)));
 const report: Report = {
-  userAgent: navigator.userAgent, origin: location.origin, secureContext: globalThis.isSecureContext, relays: relayParam, steps: [], served: { pings: 0 }, done: false,
+  userAgent: navigator.userAgent, origin: location.origin, secureContext: globalThis.isSecureContext, relays: relayParam,
+  mode: code ? "enrol" : params.get("expired") ? "expired" : "again", steps: [], done: false,
 };
 const shown = document.getElementById("report")!;
 const state = document.getElementById("state")!;
@@ -65,236 +65,169 @@ async function step<T>(name: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
-async function fetchLog<A>(connection: MeshConnection, log: string, kind: typeof userLog | typeof workspaceLog): Promise<LogEntry<A>[]> {
-  const ids: string[] = [];
-  for (let after: string | undefined; ;) {
-    const page = await ask(connection, { type: "log-ids", log, ...(after === undefined ? {} : { after }) }, "log-ids");
-    ids.push(...page.ids);
-    if (!page.more || !page.ids.length) break;
-    after = page.ids.at(-1);
-  }
-  const entries: LogEntry<A>[] = [];
-  const wanted = new Set(ids);
-  while (wanted.size) {
-    const answer = await ask(connection, { type: "log-ops", log, ids: [...wanted].slice(0, 256) }, "log-ops");
-    if (!answer.entries.length) throw new Error("The host sent none of the operations it listed");
-    for (const entry of answer.entries) {
-      const verified = await verifyOperation(entry, kind as never) as LogEntry<A>;
-      wanted.delete(verified.id);
-      entries.push(verified);
-    }
-  }
-  return entries;
-}
+const delay = (milliseconds: number) => new Promise<void>(resolve => { setTimeout(resolve, milliseconds); });
+const said = (error: unknown) => error instanceof MeshError ? `${error.status}: ${error.message}` : error instanceof Error ? error.message : String(error);
+const outcome = (work: Promise<unknown>) => work.then(() => "done", said);
 
-function sessionId(): string {
-  return `s${[...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("")}`;
+async function until<T>(read: () => Promise<T> | T, done: (value: T) => boolean, what: string, milliseconds = 30_000): Promise<T> {
+  const deadline = performance.now() + milliseconds;
+  for (;;) {
+    const value = await read();
+    if (done(value)) return value;
+    if (performance.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await delay(20);
+  }
 }
 
 function median(values: number[]): number {
-  const sorted = [...values].sort((left, right) => left - right);
-  return sorted[Math.floor(sorted.length / 2)]!;
+  return [...values].sort((left, right) => left - right)[Math.floor(values.length / 2)]!;
 }
 
-async function ping(connection: MeshConnection): Promise<number> {
-  const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
-  const started = performance.now();
-  const answer = await ask(connection, { type: "ping", nonce }, "pong");
-  if (answer.nonce !== nonce) throw new Error("The host answered another ping");
-  return Math.round((performance.now() - started) * 10) / 10;
-}
-
-const outcome = (work: Promise<unknown>) => work.then(() => "resolved", (error: unknown) => `rejected, ${error instanceof Error ? error.message : String(error)}`.slice(0, 160));
-
-async function contract(endpoint: MeshTransportEndpoint, standIn: MeshAddress, secret: Uint8Array): Promise<NonNullable<Report["contract"]>> {
-  const other = await dial(endpoint, standIn, 30_000);
-  const piece = new Uint8Array(64 * 1024).fill(120);
-  const head = (type: string) => new TextEncoder().encode(`${JSON.stringify({ type })}\n`);
-
-  const stopping = await other.open();
-  const stopped = stopping.send.stopped();
-  await writeAll(stopping, head("stopper"));
-  let began = performance.now();
-  await within(stopped, 5_000, "Learning that the peer stopped reading");
-  const settledInMs = Math.round(performance.now() - began);
-  const writeAfter = await outcome(stopping.send.write(piece));
-
-  const sinking = await other.open();
-  await writeAll(sinking, head("sink"));
-  let acceptedBytes = 0;
-  let resetWhileWriting: NonNullable<Report["contract"]>["resetWhileWriting"] | undefined;
-  while (!resetWhileWriting) {
-    const writing = sinking.send.write(piece);
-    const taken = await Promise.race([writing.then(() => true), new Promise<false>(resolve => setTimeout(() => resolve(false), 500))]);
-    if (taken) {
-      acceptedBytes += piece.length;
-      if (acceptedBytes > 256 * 1024 * 1024) throw new Error("A peer that reads nothing never made a write wait");
-      continue;
-    }
-    began = performance.now();
-    void sinking.send.reset(1);
-    const write = await within(outcome(writing), 5_000, "A waiting write that was reset");
-    resetWhileWriting = { acceptedBytes, write, settledInMs: Math.round(performance.now() - began) };
-  }
-
-  const quiet = await other.open();
-  await writeAll(quiet, head("sink"));
-  const reading = outcome(quiet.recv.read(64 * 1024));
-  if (await Promise.race([reading, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 500))]) !== undefined) throw new Error("A read settled on a stream nobody wrote to");
-  began = performance.now();
-  void quiet.recv.stop(1);
-  const stopWhileReading = { read: await within(reading, 5_000, "A waiting read that was stopped"), settledInMs: Math.round(performance.now() - began) };
-  void quiet.send.reset(1);
-
-  const resetting = await other.open();
-  await writeAll(resetting, head("resetter"));
-  await resetting.send.finish();
-  let read = "ended";
-  for (let reads = 0; reads < 64 && read === "ended"; reads++) {
-    const chunk = await within(resetting.recv.read(64 * 1024).then(bytes => bytes ?? null, (error: unknown) => error instanceof Error ? error : new Error(String(error))), 5_000, "Reading a stream the peer reset");
-    if (chunk instanceof Error) read = `rejected, ${chunk.message}`.slice(0, 160);
-    else if (chunk === null) break;
-  }
-  other.close();
-
-  const transport = browserTransport(loadMeshWasm({ module: new URL("./pkg/mesh_wasm.js", location.href) }));
-  const options = { secret, alpn: MESH_ALPN };
-  return {
-    stopped: { settledInMs, writeAfter }, stopWhileReading, resetWhileWriting, peerReset: { read },
-    refusals: {
-      noRelay: await outcome(transport.open({ ...options, relays: "none" })),
-      bind: await outcome(transport.open({ ...options, relays: "default", bind: "127.0.0.1:0" })),
-      shortSecret: await outcome(transport.open({ ...options, secret: secret.subarray(0, 31), relays: "default" })),
-      plainRelayFromHttps: await outcome(browserTransport(loadMeshWasm({ module: new URL("./pkg/mesh_wasm.js", location.href) }), { protocol: "https:" }).open({ ...options, relays: ["http://relay.example"] })),
-    },
-  };
-}
+const texts = (view: SessionView) => view.entries.map(entry => entry.text).join("\n");
 
 async function run(): Promise<void> {
-  const code = decodeMeshCode(decodeURIComponent(location.hash.slice(1)));
-  if (code?.kind !== "enrol") throw new Error("Open this page with an enrolment code after #: \"pikibun mesh enrol\" on a host shows one");
-  report.host = code.address;
+  if (location.hash.length > 1 && code?.kind !== "enrol") throw new Error("Open this page with a browser's enrolment code after #: \"pikibun mesh enrol --browser\" on a host shows one");
+  const enrolment = code?.kind === "enrol" ? code : undefined;
 
   const wasm = await step("Loading iroh's WebAssembly", async () => {
     const module = await loadMeshWasm({ module: new URL("./pkg/mesh_wasm.js", location.href) });
-    const entry = performance.getEntriesByType("resource").find(item => item.name.endsWith(".wasm")) as PerformanceResourceTiming | undefined;
-    if (entry) report.wasmBytes = entry.decodedBodySize;
+    const sizes = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+    report.wasmBytes = sizes.find(item => item.name.endsWith(".wasm"))?.decodedBodySize;
+    report.scriptBytes = sizes.filter(item => item.name.endsWith(".js")).reduce((sum, item) => sum + item.decodedBodySize, 0);
     return module;
   });
 
-  const secret = crypto.getRandomValues(new Uint8Array(32));
-  const relays = relayParam === "default" ? "default" as const : relayParam === "host" ? [code.address.relay ?? ""] : relayParam.split(",");
-  const endpoint: MeshTransportEndpoint = await step("Opening the endpoint", () => browserTransport(wasm).open({ secret, alpn: MESH_ALPN, relays }));
-  report.key = base64url(endpoint.key);
-  void serve(endpoint, report.served);
+  const relays = relayParam === "default" ? "default" as const : relayParam.split(",");
+  const peer = await step("Opening this browser's key, what it keeps and its endpoint", () => openBrowserPeer({ wasm, name: "Proof page", relays, background: false }));
+  const { client, device } = peer;
+  const exports: Record<string, string> = {};
+  for (const format of ["pkcs8", "jwk", "raw"] as const) exports[format] = await crypto.subtle.exportKey(format, device.signingKey).then(() => "exported", error => `refused, ${said(error)}`);
+  report.device = { key: device.publicKey, created: device.created, extractable: device.signingKey.extractable, exports };
+  report.connection = client.address().device;
+  const before = await client.identity();
+  report.kept = {
+    ...(before ? { person: before.person } : {}), workspaces: before ? (await client.workspaces()).map(item => item.id) : [],
+    operations: (await Promise.all((await peer.storage.logs.logs()).map(log => peer.storage.logs.ids(log)))).reduce((sum, ids) => sum + ids.length, 0),
+  };
+  show();
 
-  await step("Reaching a relay", () => within(new Promise<void>(resolve => {
-    const reached = () => {
-      const { relay } = endpoint.address();
-      if (!relay) return false;
-      report.address = { device: report.key!, relay };
-      resolve();
-      return true;
-    };
-    if (reached()) return;
-    const watching = endpoint.watchAddress(() => { if (reached()) void watching.stop(); });
-  }), 30_000, "Reaching a relay"));
+  await step("Reaching a relay", async () => { report.address = await until(() => client.address(), address => address.relay !== undefined, "a relay"); });
 
-  const connection = await step("Connecting to the host", () => dial(endpoint, code.address, 30_000));
-  if (base64url(connection.peer) !== code.address.device) throw new Error("iroh connected to another key than the code names");
-
-  await step("The first ping", async () => {
-    await ping(connection);
-    report.firstPong = { sinceNavigationMs: Math.round(performance.now()), path: await connection.path() };
-  });
-  await step("Twenty more pings", async () => {
-    const ms: number[] = [];
-    for (let index = 0; index < 20; index++) ms.push(await ping(connection));
-    report.pings = { ms, medianMs: median(ms), path: await connection.path() };
-  });
-
-  const person = await step("Enrolling as a browser", async () => {
-    const answer = await ask(connection, { type: "enrol", secret: code.secret, kind: "browser", name: "Proof page" }, "enrolled");
-    if (answer.person !== code.person) throw new Error("The host enrolled this browser for another person than the code names");
-    return answer.person;
-  });
-  report.person = person;
-
-  const people = new Map<string, UserLogState>();
-  await step("Fetching and judging the person's log", async () => {
-    const entries = await fetchLog<UserAction>(connection, person, userLog);
-    const judged = resolveUser(person, entries);
-    people.set(person, judged);
-    report.personOperations = entries.length;
-    report.devices = judged.devices.map(device => ({ key: device.key, kind: device.kind, name: device.name, ...(device.until === undefined ? {} : { until: device.until }), me: device.key === report.key }));
-    const mine = judged.devices.find(device => device.key === report.key);
-    if (mine?.kind !== "browser" || !mine.until) throw new Error("The person's log doesn't list this page's key as a browser with an expiry");
-  });
-
-  const workspaces = await step("Fetching and judging the workspaces' logs", async () => {
-    const kept = await ask(connection, { type: "kept" }, "kept");
-    const found: NonNullable<Report["workspaces"]> = [];
-    for (const log of kept.logs) {
-      const entries = await fetchLog<WorkspaceAction>(connection, log, workspaceLog);
-      for (const actor of new Set(entries.map(entry => entry.operation.actor!))) {
-        if (!people.has(actor)) people.set(actor, resolveUser(actor, await fetchLog<UserAction>(connection, actor, userLog)));
+  if (enrolment) {
+    await step("The first answer from the host, on a connection that proved this browser's key", async () => {
+      const answer = await client.endpoint.ping(enrolment.address, { timeoutMs: 30_000 });
+      report.firstPong = { sinceNavigationMs: Math.round(performance.now()), ms: answer.milliseconds, path: answer.path };
+    });
+    await step("Twenty more pings", async () => {
+      const ms: number[] = [];
+      let path: MeshPath = { kind: "unknown" };
+      for (let index = 0; index < 20; index++) {
+        const began = performance.now();
+        ({ path } = await client.endpoint.ping(enrolment.address));
+        ms.push(Math.round((performance.now() - began) * 10) / 10);
       }
-      const judged = resolveWorkspace(log, entries, vouching(actor => people.get(actor), log));
-      found.push({ id: log, name: judged.name, ...(judged.roles[person] ? { role: judged.roles[person] } : {}), operations: entries.length });
-    }
-    report.workspaces = found;
+      report.pings = { ms, medianMs: median(ms), path };
+    });
+    await step("Enrolling as a browser, and fetching its person's log and workspaces", () => client.enrol(decodeURIComponent(location.hash.slice(1))));
+  } else if (!before) {
+    throw new Error("This browser keeps nobody's log: open the page with an enrolment code first");
+  }
+
+  const synced = await step("Syncing with its hosts", () => client.sync());
+  report.sync = { ...synced, attending: await client.attending() };
+
+  const identity = await step("Judging its person's log and its workspaces' logs", async () => {
+    const found = await client.identity();
+    if (!found) throw new Error("This browser is nobody's device after all");
+    report.person = found.person;
+    report.enrolled = found.enrolled;
+    report.devices = found.devices.map(item => ({ key: item.key, kind: item.kind, name: item.name, ...(item.until === undefined ? {} : { until: item.until }), address: item.address !== undefined, you: item.you }));
+    report.workspaces = (await client.workspaces()).map(item => ({ id: item.id, name: item.name, ...(item.role ? { role: item.role } : {}), members: item.members }));
     return found;
   });
 
-  const workspace = workspaces.find(item => item.role);
-  if (!workspace) throw new Error("The host keeps no workspace this person has a role in");
-  await step("Listing, starting and listing the workspace's sessions", async () => {
-    const before = await ask(connection, { type: "sessions", person, workspace: workspace.id }, "sessions");
-    report.sessions = { before: before.sessions.length, creates: before.creates, models: before.models, after: before.sessions };
-    const model = before.models[0];
-    if (!before.creates || !model) return;
-    const made = await ask(connection, { type: "session-create", person, workspace: workspace.id, session: sessionId(), title: "Started from a browser", model: { provider: model.provider, modelId: model.modelId } },
-      "session", { timeoutMs: 60_000 });
-    const created = (made.body as { session?: MeshSessionSummary } | null)?.session;
-    if (made.status > 201 || !created) throw new Error(`The host didn't start a session (${made.status})`);
-    const after = await ask(connection, { type: "sessions", person, workspace: workspace.id }, "sessions");
-    report.sessions = { ...report.sessions, created, after: after.sessions };
+  const workspace = report.workspaces?.find(item => item.role);
+  if (!workspace) throw new Error("This browser keeps no workspace its person has a role in");
+  const listed = await step("Listing the workspace's hosts and their sessions", () => client.sessions(workspace.id));
+  const hosted: HostSessions | undefined = listed.find(item => item.state === "listed") ?? listed[0];
+  if (!hosted?.host.address) throw new Error("The workspace has no host that signed where it is reached");
+  report.sessions = {
+    host: hosted.host.device, state: hosted.state, ...(hosted.error ? { error: `${hosted.error.status}: ${hosted.error.message}` } : {}),
+    before: hosted.sessions.length, creates: hosted.creates, models: hosted.models.length, after: hosted.sessions,
+  };
+  const to = hosted.host.address;
+
+  if (report.mode === "expired") {
+    if (identity.enrolled) throw new Error("The host's log still lists this browser, whose time is up");
+    report.refused = { sessions: hosted.state === "listed" ? "listed" : report.sessions.error ?? hosted.state, rename: await outcome(client.rename(workspace.id, "Signed by a removed browser")) };
+    await step("Forgetting this browser's key and what it kept", () => peer.forget());
+    report.forgotten = true;
+    report.done = true;
+    return;
+  }
+  if (hosted.state !== "listed") throw new Error(`The host didn't list its sessions: ${report.sessions.error ?? hosted.state}`);
+
+  let session = hosted.sessions[0];
+  if (enrolment) {
+    const model = hosted.models[0];
+    if (!hosted.creates || !model) throw new Error("The host takes no session from this browser's person");
+    session = await step("Starting a session", () => client.start(to, { workspace: workspace.id, title: "Started from a browser", model: { provider: model.provider, modelId: model.modelId } }));
+    report.sessions.created = session;
+    report.sessions.after = (await client.sessions(workspace.id)).find(item => item.host.device === hosted.host.device)?.sessions ?? [];
+  }
+  if (!session) throw new Error("The host keeps no session to read");
+  const watched = session;
+
+  await step("Reading the session's view", async () => {
+    const answer = await client.act(to, watched.id, "view", {});
+    const view = (answer.body as { view?: { entries?: unknown[] } } | null)?.view;
+    report.view = { status: answer.status, ...(view?.entries ? { entries: view.entries.length } : {}) };
   });
 
-  const session = report.sessions?.created;
-  if (session) {
-    await step("Reading the session's view", async () => {
-      const answer = await ask(connection, { type: "session", person, session: session.id, action: "view", body: true }, "session", { body: {}, timeoutMs: 30_000 });
-      const view = (answer.body as { view?: { title?: string; entries?: unknown[] } } | null)?.view;
-      report.view = { status: answer.status, ...(view?.title === undefined ? {} : { title: view.title }), ...(view?.entries ? { entries: view.entries.length } : {}) };
-    });
-    await step("Watching the session", async () => {
-      const frames: string[] = [];
-      await watch(connection, { type: "session-watch", person, session: session.id }, frame => { frames.push(frame.type); return frame.type === "view"; });
-      report.watched = { frames };
-    });
-  }
-
-  const standIn = decodeMeshAddress(params.get("standin"));
-  if (standIn) await step("The transport's contract, against iroh's Node.js binding", async () => { report.contract = await contract(endpoint, standIn, secret); });
-
-  const own = Number(params.get("own") ?? 0);
-  if (own > 0) {
-    await step("Moving bytes between two endpoints of this page", async () => {
-      const second = await browserTransport(wasm).open({ secret: crypto.getRandomValues(new Uint8Array(32)), alpn: MESH_ALPN, relays });
+  if (enrolment) {
+    await step("Sending the session a message, and following its view until the answer is there", async () => {
+      const began = performance.now();
+      const sent = await client.act(to, watched.id, "submit", { content: "TEST_WRITE notes.txt\nwritten from a browser", requestId: "from-a-browser" });
+      if (sent.status !== 200) throw new Error(`The host didn't take the message (${sent.status})`);
+      const stop = new AbortController();
+      const giveUp = setTimeout(() => stop.abort(), 60_000);
+      let last: SessionView | undefined;
+      let frames = 0;
       try {
-        const between = await dial(second, report.address!, 30_000);
-        report.betweenTwoInThisPage = { ...await bench(between, own), path: await between.path() };
-        between.close();
+        await client.view(to, watched.id, followed => {
+          last = followed.view;
+          frames++;
+          if (!followed.view.busy && /Deterministic test provider result/.test(texts(followed.view))) stop.abort();
+        }, { signal: stop.signal });
       } finally {
-        await second.close();
+        clearTimeout(giveUp);
       }
+      if (!last || last.busy || !/Deterministic test provider result/.test(texts(last))) throw new Error("The session's answer never showed in the view this browser followed");
+      report.followed = { shown: frames, entries: last.entries.length, text: texts(last).slice(0, 400), ms: Math.round(performance.now() - began) };
+    });
+
+    await step("What a browser's key may not sign, and what it may", async () => {
+      const someone = "A".repeat(43);
+      report.refused = {
+        admin: await outcome(client.setRole(workspace.id, someone, "admin")), reserved: await outcome(client.setSetting(workspace.id, "reserved.plan", "mine")),
+        handOver: await outcome(client.handOver(workspace.id, identity.person)), invite: await outcome(client.invite(workspace.id, "member")), enrolCode: await outcome(client.enrolCode()),
+      };
+      await client.rename(workspace.id, "Renamed from a browser");
+      report.renamed = (await client.workspaces()).find(item => item.id === workspace.id)?.name;
+    });
+
+    await step("Hearing of a change the host makes, on the connection this browser opened", async () => {
+      report.waiting = "host";
+      show();
+      const heard = await until(async () => (await client.workspaces()).find(item => item.id === workspace.id)?.name, name => /^Renamed by the host \d+$/.test(name ?? ""), "the host's change", 60_000);
+      report.waiting = undefined;
+      report.heard = { name: heard!, ms: Date.now() - Number(/\d+$/.exec(heard!)![0]) };
     });
   }
   report.done = true;
 }
 
-run().catch((error: unknown) => { report.error = error instanceof Error ? `${error.message}` : String(error); }).finally(() => {
+run().catch((error: unknown) => { report.error = said(error); }).finally(() => {
   state.textContent = report.error ? `Failed: ${report.error}` : "Done";
   document.title = report.error ? "failed" : "done";
   show();

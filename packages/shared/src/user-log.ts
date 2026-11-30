@@ -49,6 +49,7 @@ export interface UserLogState {
   devices: UserDevice[];
   leaving: string[];
   removed: Record<string, Record<string, string[]>>;
+  removedBrowsers: string[];
   settings: Record<string, Json>;
   heads: string[];
   waiting: string[];
@@ -177,6 +178,7 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
   const enrolled: { device: UserDevice; level: Level }[] = [];
   const leaving: string[] = [];
   const removed: Record<string, Record<string, string[]>> = {};
+  const removedBrowsers: string[] = [];
   for (const key of judged.subjects) {
     if (key === recovery) continue;
     const now = judged.acting(key);
@@ -187,7 +189,7 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
         : { key, ...founding.device, enrolled: log };
       const reached = judged.replay(addressed.get(key) ?? []).at(-1);
       const address = reached === undefined ? undefined : actions[reached]!;
-      if (address?.type === "address" && (address.relay !== undefined || address.direct !== undefined)) {
+      if (device.kind === "host" && address?.type === "address" && (address.relay !== undefined || address.direct !== undefined)) {
         device.address = { device: key, ...(address.relay === undefined ? {} : { relay: address.relay }), ...(address.direct === undefined ? {} : { direct: address.direct }) };
       }
       enrolled.push({ device, level: now.level });
@@ -195,6 +197,8 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     }
     if (!start.has(key) && !changes.some(node => actions[node]!.type === "enrol")) continue;
     if (now.granted !== "none") leaving.push(key);
+    const enrolments = changes.map(node => actions[node]!).filter(action => action.type === "enrol");
+    if (enrolments.at(-1)?.kind === "browser") removedBrowsers.push(key);
     const kept = new Map<string, Set<string>>();
     const keep = (node: number) => {
       const action = actions[node]!;
@@ -215,7 +219,7 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
       log, rules: founding.rules,
       ...(recovery ? { recovery } : {}),
       devices: enrolled.sort((left, right) => seniority(left.level, right.level) || (left.device.key < right.device.key ? -1 : 1)).map(item => item.device),
-      leaving, removed,
+      leaving, removed, removedBrowsers: removedBrowsers.sort(),
       settings: latestSettings(graph, judged, founding.settings, node => {
         const action = actions[node]!;
         return action.type === "setting" ? action : undefined;
@@ -236,9 +240,10 @@ export function resolveUser(log: string, entries: Iterable<LogEntry<UserAction>>
 
 export function vouchFor(state: UserLogState | undefined, device: string, log: string): Vouch {
   if (!state) return "unknown";
-  if (state.devices.some(enrolled => enrolled.key === device)) return "device";
+  const enrolled = state.devices.find(item => item.key === device);
+  if (enrolled) return enrolled.kind === "browser" ? "browser" : "device";
   const removed = state.removed[device];
-  return removed ? { kept: removed[log] ?? [] } : "unknown";
+  return removed ? { kept: removed[log] ?? [], ...(state.removedBrowsers.includes(device) ? { browser: true } : {}) } : "unknown";
 }
 
 export function vouching(people: (person: string) => UserLogState | undefined, log: string): Vouching {

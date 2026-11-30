@@ -25,9 +25,9 @@ export interface SessionStanding {
   grants: Readonly<Record<string, SessionRole>>;
 }
 
-export type DeviceStanding = "enrolled" | "expired" | "unknown";
+export type DeviceStanding = "enrolled" | "expired" | "unknown" | "unproven";
 
-export type SessionRefusal = "device" | "expired" | "member" | "owner-left" | "permission" | "owner";
+export type SessionRefusal = "device" | "expired" | "unproven" | "member" | "owner-left" | "permission" | "owner";
 
 export interface SessionDecision {
   allowed: boolean;
@@ -36,9 +36,10 @@ export interface SessionDecision {
   permissions: Permission[];
 }
 
-export function deviceStanding(user: UserLogState | undefined, device: string, now: number): DeviceStanding {
+export function deviceStanding(user: UserLogState | undefined, device: string, now: number, proven?: boolean): DeviceStanding {
   const enrolled = user?.devices.find(item => item.key === device);
   if (!enrolled) return "unknown";
+  if (proven !== undefined && (enrolled.kind === "browser") !== proven) return "unproven";
   if (enrolled.until === undefined) return "enrolled";
   const until = Date.parse(enrolled.until);
   return Number.isFinite(until) && until > now ? "enrolled" : "expired";
@@ -70,6 +71,7 @@ export function decideSession(input: {
   const { workspace, person, session } = input;
   if (input.device === "unknown") return { allowed: false, refusal: "device", permissions: [] };
   if (input.device === "expired") return { allowed: false, refusal: "expired", permissions: [] };
+  if (input.device === "unproven") return { allowed: false, refusal: "unproven", permissions: [] };
   const role = workspace.roles[person];
   if (!role) return { allowed: false, refusal: "member", permissions: [] };
   if (!workspace.roles[session.owner]) return { allowed: false, refusal: "owner-left", role, permissions: [] };

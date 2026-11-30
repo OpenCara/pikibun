@@ -64,18 +64,28 @@ Over the endpoint's one protocol ([requests](mesh.md#what-is-built)), with answe
 | `log-ids` | A page of a log's operation IDs, sorted |
 | `log-ops` | The operations asked for, as many as fit |
 | `log-changed` | Nothing: the asker says which logs changed and where it is reached, and the host fetches from it |
-| `kept` | The workspaces the host keeps, for a device of the same person only |
+| `kept` | The workspaces the host keeps: all of them for a device of the same person, and for any other device those whose log the host would give it. **Proposed**: until the first half of part 5d, for a device of the same person only ([why](mesh-apps.md#whose-device-it-is)) |
 
 A host that fetches compares the hash, lists the IDs it lacks, asks for those and judges them. That costs one page
 of IDs for every 1,024 operations when two hosts differ at all, which is simple and enough for logs this size.
 
 - **When.** Three seconds after a host starts and every five minutes, with up to eight of each log's hosts; at once
   from a host that says a log changed; and `pikibun mesh sync`.
-- **With whom.** For a person's log, their other devices. For a workspace's, its members' devices. Where each is
-  reached is in its person's log, which each device signs when its relay changes (its own addresses only where it has
-  no relay).
+- **With whom.** For a person's log, their hosts. For a workspace's, its members' hosts. Where each is reached is
+  in its person's log, which a host signs when its relay changes (its own addresses only where it has no relay).
+  **Proposed**, and built in the first half of part 5d: an app and a browser sign no address, so a host dials
+  neither ([who signs where they are reached](mesh-apps.md#where-it-is-reached)). Until then it was every device.
 - **A change is told to every host that is up** ([decision 4](mesh.md#decisions)): the host that signs it sends
-  `log-changed` to each device it knows, the removed member's or device's included, and says how many answered.
+  `log-changed` to each host it knows, the removed member's or device's included, and says how many answered.
+- **And to the devices connected to it.** A host notes, for each connection someone opened to it, the logs it
+  answered for there, 1,024 a connection. It sends `log-changed` on that connection when it signs a change to one
+  of them, and when it fetched one from somebody else. That is how an open app, and a page, hear
+  ([how changes travel](mesh-apps.md#where-it-is-reached)).
+- **A host fetches on the connection it was told on**, where the device that told it holds one open, and dials the
+  address the request carried otherwise ([which connection carries a request](mesh-apps.md#which-connection-carries-a-request),
+  proposed). From a browser it takes no address at all.
+- **Told by one of its own person's devices, a host fetches a log it doesn't keep** (proposed); told by anyone
+  else, only logs it keeps already.
 
 ## Who is given a log
 
@@ -90,7 +100,11 @@ iroh proves which device key is asking. A host gives:
   member's hosts learn of it, which is what decision 4 needs, and read nothing of the workspace from then on. Someone
   added again is given all of it. Giving a person's log to fewer people was considered and gains nothing: a removed
   member's host needs the remover's log to check the removal.
-- **The list of workspaces it keeps** to its own person's devices only.
+- **The list of workspaces it keeps** to its own person's devices, and to any other device those of them whose log
+  it would give that device (proposed).
+- **A workspace's log and that list to a browser only on a connection that proved its key**, and neither to a full
+  device's key on a connection that proved it as a browser would
+  ([what a host accepts](mesh-browser.md#what-a-host-accepts), proposed).
 
 ## Codes
 
@@ -98,7 +112,12 @@ A device is enrolled, and a workspace joined, by a code that an enrolled device 
 (`pikibun mesh enrol`, `pikibun mesh invite`). A code holds the host's address, the log's ID and a secret.
 
 - **Once, for 15 minutes.** The host keeps the secret's hash as a file and deletes it before it acts, so a second use
-  finds nothing.
+  finds nothing. On Windows that was seen to fail for takers that arrive together
+  ([a host's files](mesh-apps.md#what-a-platform-supplies-of-storage)).
+- **A code says what it enrols** (proposed): `pikibun mesh enrol --browser` shows one that enrols a browser and
+  nothing else, for seven days, and without `--browser` one that enrols a host or an app and no browser
+  ([why](mesh-browser.md#what-a-host-accepts)). What the host kept with the secret says which; the code's text
+  doesn't.
 - **The address carries the host's key**, so the host that answers is the one that showed the code.
 - **Enrolling**: the new host asks with the secret; the old one signs its enrolment, with the key iroh saw; the new
   one fetches the log and takes that person as its own.
@@ -118,6 +137,23 @@ A device is enrolled, and a workspace joined, by a code that an enrolled device 
 - **Say what a removal keeps.** A host that removes a device lists, for each workspace it keeps, the operations that
   count and that nothing has named yet: so everything that host had seen of the device stands, and
   [nothing else](mesh-log.md#devices-in-a-workspace).
+
+### A browser whose time is up
+
+**Proposed**, and built in the first half of part 5d. A browser's enrolment says when it ends, and the rules read
+no clock, so until then nothing ended it in the log: hosts stopped answering it, and what it signed went on
+counting ([why that matters](mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
+
+- **A host removes it**, when it syncs and finds the time past by its own clock, with a removal that keeps what the
+  host had seen of it, as above.
+- **One host, not all.** The person's hosts in their log's order, then their apps: the first removes it at once,
+  the second an hour after its time, the third two hours, and so on. So with the first host up, one removal is
+  signed; with it away, the next signs an hour later. An app does only while it is open, and a browser never does.
+- **Two may still sign**, a host that was away and comes back before it has heard. The rules then take both, and
+  what the second kept is added to what the first did: read from the rules, and no test has two hosts sign.
+- **Nothing shortens the hour.** It was chosen, not measured, and is longer than the five minutes between syncs.
+- **A person with no device running has nobody to do it**, and between the time and the removal what the browser
+  signs still counts.
 
 ## Handing a workspace over
 
@@ -178,9 +214,9 @@ starts with a single dash is taken as an ID or a name, never as an option.
 - **A person's private preferences**, which go between their own devices and into no log.
 - **A person's backup** (decision 13, step 7): one encrypted file with their ID, recovery code, log and preferences,
   and restoring from it. Until then, recovering needs the code, the person's ID and a host that keeps their log.
-- **Apps and browsers** as devices (step 5). An app's side of all of this is built and tested, and no app uses it
-  yet ([An app's side](mesh-apps.md#an-apps-side)); a browser's enrolment gets seven days, and nothing removes it
-  then.
+- **Apps and browsers** as devices (step 5). An app's and a browser's side of all of this is built and tested, and
+  no app uses it yet ([An app's side](mesh-apps.md#an-apps-side),
+  [A browser as a peer of the mesh](mesh-browser.md)).
 - **A link in place of a code.** A code is text to paste into `pikibun mesh join`; a link that opens the app comes
   with the apps, in step 5.
 - **Deleting what pairing codes and invitations were on the server**: the apps still use them until step 5, so

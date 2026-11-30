@@ -6,7 +6,7 @@ import {
 } from "../../shared/src/mesh";
 import { askSession, listSessions, newSessionId, startSession, watchSession, type SessionWatch, type WatchedFrame } from "../../shared/src/mesh-asks";
 import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport } from "../../shared/src/mesh-endpoint";
-import { keySigner, newDeviceKey, recoverySigner, signingKey, signsAsItsDevice, type MeshKeys } from "../../shared/src/mesh-keys";
+import { keySigner, newDeviceKey, randomBytes, recoverySigner, signingKey, signsAsItsDevice, type DeviceProver, type DeviceSigner, type MeshKeys } from "../../shared/src/mesh-keys";
 import { LogStore } from "../../shared/src/mesh-log-store";
 import { MeshLogs, type Announced, type KeptWorkspace, type Member } from "../../shared/src/mesh-logs";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
@@ -19,6 +19,9 @@ import type { MemberRole } from "../../shared/src/workspace-log";
 const DEVICE_FILE = "device.json";
 const FIRST_SYNC_MS = 3_000;
 const SYNC_MS = 5 * 60_000;
+const ATTEND_MS = 30_000;
+const SOON_MS = 2_000;
+const RECOVERED_WAIT_MS = 3_000;
 const LIST_TIMEOUT = 8_000;
 const KEY_ATTEMPTS = 4;
 const FOLLOW_RESTARTS = 3;
@@ -29,10 +32,12 @@ export interface MeshClientOptions {
   name: string;
   kind?: Exclude<DeviceKind, "host">;
   secret?: Uint8Array;
+  device?: DeviceProver;
   keys?: MeshKeys;
   relays?: MeshRelays;
   bind?: string;
   syncMs?: number;
+  attendMs?: number;
   background?: boolean;
   report?: MeshReport;
   now?: () => number;
@@ -108,9 +113,11 @@ export class MeshClient {
   readonly #listeners = new Set<() => void>();
   readonly #timers: ReturnType<typeof setTimeout>[] = [];
   readonly #report: MeshReport;
-  #recording: Promise<void> = Promise.resolve();
+  #attended = new Set<string>();
+  #soonest?: ReturnType<typeof setTimeout>;
   #syncing?: Promise<{ peers: number; reached: number; added: number }>;
   #version = -1;
+  #background = false;
   #closed = false;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, private readonly options: MeshClientOptions) {
@@ -118,25 +125,27 @@ export class MeshClient {
   }
 
   static async open(options: MeshClientOptions): Promise<MeshClient> {
-    const kept = options.secret ? undefined : await deviceKey(options.storage.keep);
-    const secret = options.secret ?? kept!.secret;
-    const pending: MeshAddress[] = [];
+    const browser = options.kind === "browser";
+    if (browser && !options.device) throw new Error("A browser's device key is one its page can't export: it is given as the key that signs and proves, never as a secret");
+    if (options.device && (!browser || options.secret)) throw new Error("Only a browser connects with a key it proves, and its endpoint's key is made for each time it is opened");
+    const kept = options.secret || options.device ? undefined : await deviceKey(options.storage.keep);
+    const secret = options.device ? randomBytes(32) : options.secret ?? kept!.secret;
     let started: MeshClient | undefined;
     let logs: MeshLogs | undefined;
     const endpoint = await MeshEndpoint.open({
       transport: options.transport, secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
-      ...(options.report ? { report: options.report } : {}), called: "device",
-      onAddress: address => { if (started) started.#record(address); else pending.push(address); },
-      handle: (request, peer) => {
+      ...(options.report ? { report: options.report } : {}), ...(options.device ? { prover: options.device } : {}), called: "device",
+      onAddress: () => { if (started) started.#soon(); },
+      handle: (request, peer, asked) => {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
-        return logs.answer(request, peer);
+        return logs.answer(request, peer, asked);
       },
     });
     try {
       if (kept && kept.publicKey !== endpoint.device) throw new Error("This device's private key doesn't match its public key");
-      const signer = keySigner(endpoint.device, await signingKey(secret));
-      if (!await signsAsItsDevice(signer)) throw new Error("This device's key doesn't sign for the key its endpoint is addressed by");
+      const signer: DeviceSigner = options.device ?? keySigner(endpoint.device, await signingKey(secret));
+      if (!await signsAsItsDevice(signer)) throw new Error("This device's key doesn't sign for the key it names");
       logs = new MeshLogs(options.storage.keep, new LogStore(options.storage.logs), signer, endpoint, {
         kind: options.kind ?? "app", name: options.name, ...(options.keys ? { keys: options.keys } : {}),
         ...(options.report ? { report: options.report } : {}), ...(options.now ? { now: options.now } : {}),
@@ -145,9 +154,7 @@ export class MeshClient {
       const opened = new MeshClient(endpoint, logs, options);
       started = opened;
       opened.#version = logs.store.version;
-      opened.#record(pending.at(-1) ?? endpoint.address());
-      await opened.#recording;
-      if (options.background !== false) opened.#background(options.syncMs ?? SYNC_MS);
+      if (options.background !== false) opened.#start(options.syncMs ?? SYNC_MS, options.attendMs ?? ATTEND_MS);
       return opened;
     } catch (error) {
       await endpoint.close();
@@ -155,7 +162,7 @@ export class MeshClient {
     }
   }
 
-  get device(): string { return this.endpoint.device; }
+  get device(): string { return this.logs.device; }
 
   address(): MeshAddress { return this.endpoint.address(); }
 
@@ -177,18 +184,29 @@ export class MeshClient {
     try { return await work; } finally { this.#changed(); }
   }
 
-  #background(every: number): void {
+  #start(every: number, attend: number): void {
+    this.#background = true;
     const sync = () => { void this.sync().catch(() => {}); };
-    this.#timers.push(unreferenced(setTimeout(sync, Math.min(FIRST_SYNC_MS, every))), unreferenced(setInterval(sync, every)));
+    const attended = () => {
+      if (this.#syncing || !this.#attended.size || [...this.#attended].some(host => this.endpoint.reaches(host))) return;
+      sync();
+    };
+    this.#timers.push(unreferenced(setTimeout(sync, Math.min(FIRST_SYNC_MS, every))), unreferenced(setInterval(sync, every)), unreferenced(setInterval(attended, attend)));
   }
 
-  #record(address: MeshAddress): void {
-    if (this.#closed) return;
-    this.#recording = this.#recording.then(async () => {
-      if (this.#closed || !await this.logs.known()) return;
-      await this.logs.publish(address);
-      this.#changed();
-    }).catch(error => this.#report("Recording this device's address in its person's log failed", error));
+  #soon(): void {
+    if (this.#closed || !this.#background || this.#soonest) return;
+    this.#soonest = unreferenced(setTimeout(() => {
+      this.#soonest = undefined;
+      void this.sync().catch(() => {});
+    }, SOON_MS));
+  }
+
+  async attending(): Promise<string[]> {
+    const person = await this.logs.known();
+    if (!person) return [];
+    const workspaces = (await this.logs.store.logs()).filter(log => log.kind === "workspace").map(log => log.id);
+    return (await this.logs.peers([person, ...workspaces])).map(address => address.device).filter(host => this.endpoint.reaches(host));
   }
 
   async identity(): Promise<MeshIdentity | undefined> {
@@ -222,7 +240,6 @@ export class MeshClient {
       const person = await this.logs.found();
       const recoveryCode = await this.logs.savedRecovery(person);
       if (!recoveryCode) throw new MeshError(409, "This device became a person's while it was making one");
-      await this.logs.publish(this.endpoint.address()).catch(error => this.#report("Recording this device's address in its person's log failed", error));
       return { person, recoveryCode };
     })());
   }
@@ -230,14 +247,18 @@ export class MeshClient {
   async recover(recoveryCode: string, person: string, from: string | MeshAddress): Promise<string> {
     const address = typeof from === "string" ? decodeMeshAddress(from) : from;
     if (!address) throw new MeshError(400, "That isn't a mesh address");
-    return this.#done(this.logs.recover(recoveryCode, person, address));
+    return this.#done((async () => {
+      const recovered = await this.logs.recover(recoveryCode, person, address);
+      await this.logs.syncWith(address, RECOVERED_WAIT_MS).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
+      return recovered;
+    })());
   }
 
   recoveryCode(): Promise<string | undefined> { return this.logs.savedRecovery(); }
 
   forgetRecoveryCode(): Promise<boolean> { return this.logs.forgetRecovery(); }
 
-  enrolCode(): Promise<string> { return this.logs.enrolCode(); }
+  enrolCode(enrols: "device" | "browser" = "device"): Promise<string> { return this.logs.enrolCode(enrols); }
 
   setName(name: string): Promise<void> { return this.#done(this.logs.set("name", name)); }
 
@@ -250,7 +271,9 @@ export class MeshClient {
     this.#syncing ??= (async () => {
       try {
         if (!await this.logs.known()) return { peers: 0, reached: 0, added: 0 };
-        return await this.logs.sync();
+        const synced = await this.logs.sync();
+        this.#attended = new Set(await this.attending().catch(() => []));
+        return synced;
       } finally {
         this.#syncing = undefined;
         this.#changed();
@@ -267,7 +290,11 @@ export class MeshClient {
     return (await this.logs.store.workspace(await this.logs.current(workspace)))?.settings[key];
   }
 
-  foundWorkspace(name: string): Promise<string> { return this.#done(this.logs.foundWorkspace(name)); }
+  async foundWorkspace(name: string): Promise<string> {
+    const workspace = await this.#done(this.logs.foundWorkspace(name));
+    this.#soon();
+    return workspace;
+  }
 
   async invite(workspace: string, role: WorkspaceRole = "member"): Promise<string> {
     if (!(invitedRoles as readonly string[]).includes(role)) throw new MeshError(400, `A role to invite to is one of ${invitedRoles.join(", ")}`);
@@ -282,7 +309,9 @@ export class MeshClient {
   async join(code: string): Promise<{ workspace: string; role: WorkspaceRole }> {
     const decoded = decodeMeshCode(code);
     if (decoded?.kind !== "join") throw new MeshError(400, "That isn't an invitation to a workspace: an owner or admin of it shows one");
-    return this.#done(this.logs.join(decoded));
+    const joined = await this.#done(this.logs.join(decoded));
+    this.#soon();
+    return joined;
   }
 
   setRole(workspace: string, member: string, role: MemberRole): Promise<Announced> { return this.#done(this.logs.setRole(workspace, member, role)); }
@@ -375,9 +404,10 @@ export class MeshClient {
           try { held = { view: applyViewPatch(held.view, patch), revision: patch.revision }; } catch { return restart(); }
           shown(held);
         }, { signal: lost.signal, ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}), ...(options.idleMs !== undefined ? { idleMs: options.idleMs } : {}) });
-        if (!stale || options.signal?.aborted) return end;
+        const lapsed = end.status === 401 && !stale && restarts + 1 < FOLLOW_RESTARTS;
+        if ((!stale && !lapsed) || options.signal?.aborted) return end;
         if (restarts + 1 >= FOLLOW_RESTARTS) throw new MeshError(502, "The host's changes didn't fit the view this device holds");
-        held = undefined;
+        if (stale) held = undefined;
       } finally {
         options.signal?.removeEventListener("abort", stop);
       }
@@ -387,9 +417,9 @@ export class MeshClient {
   async close(): Promise<void> {
     this.#closed = true;
     for (const timer of this.#timers) clearTimeout(timer);
+    clearTimeout(this.#soonest);
     this.logs.close();
     await this.endpoint.close();
-    await this.#recording;
     await this.#syncing?.catch(() => {});
     this.#listeners.clear();
   }

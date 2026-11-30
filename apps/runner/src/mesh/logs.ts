@@ -22,9 +22,11 @@ export async function recoverySaved(directory: string): Promise<boolean> {
 export class HostLogs extends MeshLogs {
   readonly #files: FileKeep;
 
-  constructor(readonly directory: string, store: LogStore, signer: DeviceSigner, endpoint: MeshEndpoint | undefined, options: { name?: string; log?: LogLine; pulled?: () => void } = {}) {
+  constructor(readonly directory: string, store: LogStore, signer: DeviceSigner, endpoint: MeshEndpoint | undefined, options: { name?: string; log?: LogLine; pulled?: () => void; now?: () => number } = {}) {
     const files = new FileKeep(directory);
-    super(files, store, signer, endpoint, { kind: "host", name: options.name ?? hostname(), report: meshReporter(options.log), ...(options.pulled ? { pulled: options.pulled } : {}) });
+    super(files, store, signer, endpoint, {
+      kind: "host", name: options.name ?? hostname(), report: meshReporter(options.log), ...(options.pulled ? { pulled: options.pulled } : {}), ...(options.now ? { now: options.now } : {}),
+    });
     this.#files = files;
   }
 

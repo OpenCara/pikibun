@@ -167,12 +167,13 @@ try {
     const { state } = await host.logs.me();
     const devices = state.devices.filter(item => item.kind === "app");
     if (devices.length !== 2) throw new Error(`The host's own log lists ${devices.length} app devices after the proof, where the app enrolled two`);
-    if (devices.some(device => !device.address)) throw new Error("The host's log doesn't say where an app is reached: it never took the operation the app signed");
+    if (devices.some(device => device.address)) throw new Error("The host's log says where an app is reached, which only a host signs");
+    if (state.settings["proof.signed"] === undefined || state.settings.name !== "Proof") throw new Error("The host's log lacks an operation the app signed: it never took it");
     const hosted = await host.sessions.hosted(workspace);
     for (const title of starts ? [SESSION, `${SESSION}, by the shared client`] : []) {
       if (!hosted.some(session => session.title === title)) throw new Error(`The host keeps no session "${title}", which the app started`);
     }
-    console.log(`The host's log lists the app's two devices, ${devices.map(device => `${device.key} ("${device.name}") reached at ${JSON.stringify(device.address)}`).join(" and ")}, and the host keeps ${hosted.length} sessions of that workspace.`);
+    console.log(`The host's log lists the app's two devices, ${devices.map(device => `${device.key} ("${device.name}") `).join(" and ")}, with what each signed, and the host keeps ${hosted.length} sessions of that workspace.`);
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

@@ -47,7 +47,7 @@ class Person {
 test("a person's log starts from their first device, and from a recovery key above it where they made one", async () => {
   const fay = await Person.found();
   assert.deepEqual(fay.state(), {
-    log: fay.log, rules: 1, devices: [{ key: laptop, kind: "host", name: "Laptop", enrolled: fay.log }], leaving: [], removed: {}, settings: {},
+    log: fay.log, rules: 1, devices: [{ key: laptop, kind: "host", name: "Laptop", enrolled: fay.log }], leaving: [], removed: {}, removedBrowsers: [], settings: {},
     heads: [fay.log], waiting: [], refused: [],
   });
   const careful = await Person.found({ recovery: phrase, settings: { name: "Fay" } });
@@ -79,12 +79,17 @@ test("any device enrols another, which ranks below it, and a browser enrols noth
   await fay.enrol(laptop, phone, "browser");
   assert.equal(fay.state().devices.find(device => device.key === phone)?.kind, "browser", "an older device changes what a newer one is");
   assert.equal(fay.reason(await fay.enrol(phone, tablet)), "unauthorised");
+  assert.equal(vouchFor(fay.state(), phone, padded("team")), "browser");
+  assert.equal(vouchFor(fay.state(), desktop, padded("team")), "device");
   await fay.remove(laptop, phone, { [padded("team")]: [padded("kept")] });
-  assert.deepEqual(vouchFor(fay.state(), phone, padded("team")), { kept: [padded("kept")] });
+  assert.deepEqual(vouchFor(fay.state(), phone, padded("team")), { kept: [padded("kept")], browser: true }, "a removed browser's key is a browser's still, in what its removal kept");
+  assert.deepEqual(fay.state().removedBrowsers, [phone]);
   await fay.enrol(desktop, phone, "app");
   assert.deepEqual(fay.devices(), [laptop, desktop, phone, browser], "a removed key can be enrolled again, by a device older than it was");
   assert.equal(vouchFor(fay.state(), phone, padded("team")), "device", "which trusts all that key ever signed: a host that comes back makes a new key instead");
-  assert.deepEqual(fay.state().removed, {});
+  assert.deepEqual([fay.state().removed, fay.state().removedBrowsers], [{}, []]);
+  await fay.remove(laptop, phone, { [padded("team")]: [padded("kept")] });
+  assert.deepEqual(vouchFor(fay.state(), phone, padded("team")), { kept: [padded("kept")] }, "a key is what its last enrolment that stands made it");
 
   const twice = await Person.found();
   await twice.enrol(laptop, desktop);
@@ -182,18 +187,25 @@ test("any device keeps its person's settings, a reserved key needs a full device
   assert.deepEqual(fay.state().settings, { "reserved.trusted": [laptop] });
 });
 
-test("each device says where it is reached, and only for itself", async () => {
+test("a host says where it is reached, and only for itself: an app and a browser are listed with no address, whatever they sign", async () => {
   const fay = await Person.found();
+  await fay.enrol(laptop, desktop);
   await fay.enrol(laptop, phone, "app");
+  await fay.enrol(laptop, browser, "browser");
   const start = fay.heads();
   await fay.act(laptop, { type: "address", relay: "https://relay.example/", direct: ["203.0.113.7:4433"] }, start);
+  await fay.act(desktop, { type: "address", relay: "https://relay.example/" }, start);
   await fay.act(phone, { type: "address", relay: "https://relay.example/" }, start);
+  await fay.act(browser, { type: "address", relay: "https://elsewhere.example/" }, start);
   assert.deepEqual(fay.state().devices.map(device => device.address), [
-    { device: laptop, relay: "https://relay.example/", direct: ["203.0.113.7:4433"] }, { device: phone, relay: "https://relay.example/" },
-  ]);
+    { device: laptop, relay: "https://relay.example/", direct: ["203.0.113.7:4433"] }, { device: desktop, relay: "https://relay.example/" }, undefined, undefined,
+  ], "so nobody dials an app that is closed, or a page");
   await fay.act(laptop, { type: "address", relay: "https://other.example/" });
-  await fay.act(phone, { type: "address" });
-  assert.deepEqual(fay.state().devices.map(device => device.address), [{ device: laptop, relay: "https://other.example/" }, undefined], "the last one a device signed stands, and one with nothing in it takes the address away");
+  await fay.act(desktop, { type: "address" });
+  assert.deepEqual(fay.state().devices.map(device => device.address), [{ device: laptop, relay: "https://other.example/" }, undefined, undefined, undefined],
+    "the last one a host signed stands, and one with nothing in it takes the address away");
+  await fay.enrol(laptop, phone, "host");
+  assert.deepEqual(fay.state().devices.find(device => device.key === phone)?.address, { device: phone, relay: "https://relay.example/" }, "a key that is made a host is reached where it said");
   assert.equal(fay.reason(await fay.act(stranger, { type: "address", relay: "https://evil.example/" })), "unauthorised");
   assert.deepEqual(resolveUser(fay.log, [...fay.entries].reverse()), fay.state());
 });
@@ -231,6 +243,29 @@ test("in a workspace, an operation counts only from a device its person's log vo
   people.set(fay.log, strict);
   assert.deepEqual([reason(fromPhone), reason(fromOlga)], ["device", "unauthorised"], "a removal that keeps nothing drops all the device did there, and what stood on it");
   assert.deepEqual(state().roles, { [fay.log]: "owner" });
+});
+
+test("in a workspace, what a person's browser signs is a browser's, enrolled or removed, until its key is made a full device", async () => {
+  const fay = await Person.found();
+  await fay.enrol(laptop, browser, "browser");
+  const people = new Map([[fay.log, fay]]);
+  const team = new UnsignedLog<WorkspaceAction>();
+  await team.add({ actor: fay.log, device: laptop }, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce, name: "Team", founder: fay.log }, []);
+  const state = () => resolveWorkspace(team.log, team.entries, vouching(person => people.get(person)?.state(), team.log));
+  const reason = (id: string) => state().refused.find(refusal => refusal.id === id)?.reason;
+  const start = team.heads();
+  const admin = await team.add({ actor: fay.log, device: browser }, { type: "role", member: padded("ada"), role: "admin" }, start);
+  const added = await team.add({ actor: fay.log, device: browser }, { type: "role", member: padded("max"), role: "member" }, start);
+  assert.deepEqual([reason(admin), reason(added)], ["browser", undefined], "the workspace's judgement learns the device's kind from its person's log");
+  assert.deepEqual(state().roles, { [fay.log]: "owner", [padded("max")]: "member" });
+
+  await fay.remove(laptop, browser, { [team.log]: team.heads() });
+  const late = await team.add({ actor: fay.log, device: browser }, { type: "role", member: padded("mia"), role: "member" }, team.heads());
+  assert.deepEqual([reason(admin), reason(added), reason(late)], ["browser", undefined, "device"], "its removal keeps what it had seen, as a browser's, and drops what it signs after");
+
+  await fay.enrol(laptop, browser, "host");
+  assert.deepEqual([reason(admin), reason(added), reason(late)], [undefined, undefined, undefined],
+    "a key enrolled again as a full device is one in all it ever signed: a browser that comes back makes a new key instead");
 });
 
 async function randomPerson(seed: number, size: number): Promise<Person> {

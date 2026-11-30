@@ -66,6 +66,8 @@ export class LittleClient {
     this.device = base64url(endpoint.key);
   }
 
+  dialled(): Promise<MeshConnection>[] { return [...this.#dialed.values()]; }
+
   address(): MeshAddress {
     const { relay, direct } = this.endpoint.address();
     const own = [...new Set(direct)].filter(item => validDirectAddress(item) && !/^(?:0\.0\.0\.0|\[::\]):/.test(item)).slice(0, meshLimits.directAddresses);
@@ -182,7 +184,7 @@ export interface Served {
   stop(): void;
 }
 
-export function serve(endpoint: MeshTransportEndpoint, answer: (request: MeshRequest, peer: string) => Promise<MeshResponse> | MeshResponse): Served {
+export function serve(endpoint: MeshTransportEndpoint, answer: (request: MeshRequest, peer: string) => Promise<MeshResponse> | MeshResponse, dialled: Promise<MeshConnection>[] = []): Served {
   const served: Served = { requests: [], stop() { serving = false; } };
   let serving = true;
   const answerStream = async (stream: MeshStream, peer: string) => {
@@ -208,12 +210,13 @@ export function serve(endpoint: MeshTransportEndpoint, answer: (request: MeshReq
   const serveConnection = async (connection: MeshConnection) => {
     const peer = base64url(connection.peer);
     connection.limitStreams(meshLimits.streams);
-    for (;;) {
+    while (serving) {
       let stream: MeshStream;
       try { stream = await connection.accept(); } catch { return; }
       void answerStream(stream, peer);
     }
   };
+  for (const dialling of dialled) void dialling.then(serveConnection, () => {});
   void (async () => {
     while (serving) {
       const incoming = await endpoint.accept().catch(() => undefined);
