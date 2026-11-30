@@ -10,16 +10,17 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+console_error_panic_hook = "=0.1.7"
 iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }
-js-sys = "0.3"
-n0-future = "0.3"
-tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
+js-sys = "=0.3.107"
+n0-future = "=0.3.2"
+tokio = { version = "=1.54.1", default-features = false, features = ["sync", "macros"] }
 wasm-bindgen = "=0.2.130"
-wasm-bindgen-futures = "0.4"
+wasm-bindgen-futures = "=0.4.80"
 
 [profile.release]
 opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
-strip = true
+strip = "debuginfo"

@@ -1,0 +1,210 @@
+import { base64url } from "../../shared/src/identity.js";
+import { vouching } from "../../shared/src/user-log.js";
+import { decodeMeshCode, MESH_ALPN, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../shared/src/mesh.js";
+import { verifyOperation, type LogEntry } from "../../shared/src/mesh-log.js";
+import { resolveUser, userLog, type UserAction, type UserLogState } from "../../shared/src/user-log.js";
+import { resolveWorkspace, workspaceLog, type WorkspaceAction } from "../../shared/src/workspace-log.js";
+import { browserTransport, loadMeshWasm, type MeshConnection, type MeshPath, type MeshTransportEndpoint } from "../src/transport.js";
+import { ask, dial, serve, watch, within } from "./client.js";
+
+interface Step { name: string; ms: number; atMs: number }
+
+interface Report {
+  userAgent: string;
+  origin: string;
+  secureContext: boolean;
+  relays: string;
+  steps: Step[];
+  wasmBytes?: number;
+  key?: string;
+  address?: MeshAddress;
+  host?: MeshAddress;
+  firstPong?: { sinceNavigationMs: number; path: MeshPath };
+  pings?: { ms: number[]; medianMs: number; path: MeshPath };
+  person?: string;
+  devices?: { key: string; kind: string; name: string; until?: string; me: boolean }[];
+  personOperations?: number;
+  workspaces?: { id: string; name: string; role?: string; operations: number }[];
+  sessions?: { before: number; creates: boolean; models: MeshModel[]; created?: MeshSessionSummary; after: MeshSessionSummary[] };
+  view?: { status: number; title?: string; entries?: number };
+  watched?: { frames: string[]; stoppedInMs: number };
+  served: { pings: number; bench?: { bytes: number; downMs: number; upMs: number } };
+  done: boolean;
+  error?: string;
+}
+
+const params = new URLSearchParams(location.search);
+const relayParam = params.get("relay") ?? "default";
+const report: Report = {
+  userAgent: navigator.userAgent, origin: location.origin, secureContext: globalThis.isSecureContext, relays: relayParam, steps: [], served: { pings: 0 }, done: false,
+};
+const shown = document.getElementById("report")!;
+const state = document.getElementById("state")!;
+
+Object.assign(globalThis, { proof: report });
+
+function show(): void {
+  shown.textContent = JSON.stringify(report, null, 2);
+}
+
+async function step<T>(name: string, work: () => Promise<T>): Promise<T> {
+  state.textContent = name;
+  const started = performance.now();
+  try { return await work(); }
+  finally {
+    report.steps.push({ name, ms: Math.round(performance.now() - started), atMs: Math.round(performance.now()) });
+    show();
+  }
+}
+
+async function fetchLog<A>(connection: MeshConnection, log: string, kind: typeof userLog | typeof workspaceLog): Promise<LogEntry<A>[]> {
+  const ids: string[] = [];
+  for (let after: string | undefined; ;) {
+    const page = await ask(connection, { type: "log-ids", log, ...(after === undefined ? {} : { after }) }, "log-ids");
+    ids.push(...page.ids);
+    if (!page.more || !page.ids.length) break;
+    after = page.ids.at(-1);
+  }
+  const entries: LogEntry<A>[] = [];
+  const wanted = new Set(ids);
+  while (wanted.size) {
+    const answer = await ask(connection, { type: "log-ops", log, ids: [...wanted].slice(0, 256) }, "log-ops");
+    if (!answer.entries.length) throw new Error("The host sent none of the operations it listed");
+    for (const entry of answer.entries) {
+      const verified = await verifyOperation(entry, kind as never) as LogEntry<A>;
+      wanted.delete(verified.id);
+      entries.push(verified);
+    }
+  }
+  return entries;
+}
+
+function sessionId(): string {
+  return `s${[...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((left, right) => left - right);
+  return sorted[Math.floor(sorted.length / 2)]!;
+}
+
+async function ping(connection: MeshConnection): Promise<number> {
+  const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
+  const started = performance.now();
+  const answer = await ask(connection, { type: "ping", nonce }, "pong");
+  if (answer.nonce !== nonce) throw new Error("The host answered another ping");
+  return Math.round((performance.now() - started) * 10) / 10;
+}
+
+async function run(): Promise<void> {
+  const code = decodeMeshCode(decodeURIComponent(location.hash.slice(1)));
+  if (code?.kind !== "enrol") throw new Error("Open this page with an enrolment code after #: \"pikibun mesh enrol\" on a host shows one");
+  report.host = code.address;
+
+  const wasm = await step("Loading iroh's WebAssembly", async () => {
+    const module = await loadMeshWasm({ module: new URL("./pkg/mesh_wasm.js", location.href) });
+    const entry = performance.getEntriesByType("resource").find(item => item.name.endsWith(".wasm")) as PerformanceResourceTiming | undefined;
+    if (entry) report.wasmBytes = entry.decodedBodySize;
+    return module;
+  });
+
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const relays = relayParam === "default" ? "default" as const : relayParam === "host" ? [code.address.relay ?? ""] : relayParam.split(",");
+  const endpoint: MeshTransportEndpoint = await step("Opening the endpoint", () => browserTransport(wasm).open({ secret, alpn: MESH_ALPN, relays }));
+  report.key = base64url(endpoint.key);
+  void serve(endpoint, report.served);
+
+  await step("Reaching a relay", () => within(new Promise<void>(resolve => {
+    const reached = () => {
+      const { relay } = endpoint.address();
+      if (!relay) return false;
+      report.address = { device: report.key!, relay };
+      resolve();
+      return true;
+    };
+    if (reached()) return;
+    const watching = endpoint.watchAddress(() => { if (reached()) void watching.stop(); });
+  }), 30_000, "Reaching a relay"));
+
+  const connection = await step("Connecting to the host", () => dial(endpoint, code.address, 30_000));
+  if (base64url(connection.peer) !== code.address.device) throw new Error("iroh connected to another key than the code names");
+
+  await step("The first ping", async () => {
+    await ping(connection);
+    report.firstPong = { sinceNavigationMs: Math.round(performance.now()), path: await connection.path() };
+  });
+  await step("Twenty more pings", async () => {
+    const ms: number[] = [];
+    for (let index = 0; index < 20; index++) ms.push(await ping(connection));
+    report.pings = { ms, medianMs: median(ms), path: await connection.path() };
+  });
+
+  const person = await step("Enrolling as a browser", async () => {
+    const answer = await ask(connection, { type: "enrol", secret: code.secret, kind: "browser", name: "Proof page" }, "enrolled");
+    if (answer.person !== code.person) throw new Error("The host enrolled this browser for another person than the code names");
+    return answer.person;
+  });
+  report.person = person;
+
+  const people = new Map<string, UserLogState>();
+  await step("Fetching and judging the person's log", async () => {
+    const entries = await fetchLog<UserAction>(connection, person, userLog);
+    const judged = resolveUser(person, entries);
+    people.set(person, judged);
+    report.personOperations = entries.length;
+    report.devices = judged.devices.map(device => ({ key: device.key, kind: device.kind, name: device.name, ...(device.until === undefined ? {} : { until: device.until }), me: device.key === report.key }));
+    const mine = judged.devices.find(device => device.key === report.key);
+    if (mine?.kind !== "browser" || !mine.until) throw new Error("The person's log doesn't list this page's key as a browser with an expiry");
+  });
+
+  const workspaces = await step("Fetching and judging the workspaces' logs", async () => {
+    const kept = await ask(connection, { type: "kept" }, "kept");
+    const found: NonNullable<Report["workspaces"]> = [];
+    for (const log of kept.logs) {
+      const entries = await fetchLog<WorkspaceAction>(connection, log, workspaceLog);
+      for (const actor of new Set(entries.map(entry => entry.operation.actor!))) {
+        if (!people.has(actor)) people.set(actor, resolveUser(actor, await fetchLog<UserAction>(connection, actor, userLog)));
+      }
+      const judged = resolveWorkspace(log, entries, vouching(actor => people.get(actor), log));
+      found.push({ id: log, name: judged.name, ...(judged.roles[person] ? { role: judged.roles[person] } : {}), operations: entries.length });
+    }
+    report.workspaces = found;
+    return found;
+  });
+
+  const workspace = workspaces.find(item => item.role);
+  if (!workspace) throw new Error("The host keeps no workspace this person has a role in");
+  await step("Listing, starting and listing the workspace's sessions", async () => {
+    const before = await ask(connection, { type: "sessions", person, workspace: workspace.id }, "sessions");
+    report.sessions = { before: before.sessions.length, creates: before.creates, models: before.models, after: before.sessions };
+    const model = before.models[0];
+    if (!before.creates || !model) return;
+    const made = await ask(connection, { type: "session-create", person, workspace: workspace.id, session: sessionId(), title: "Started from a browser", model: { provider: model.provider, modelId: model.modelId } },
+      "session", { timeoutMs: 60_000 });
+    const created = (made.body as { session?: MeshSessionSummary } | null)?.session;
+    if (made.status > 201 || !created) throw new Error(`The host didn't start a session (${made.status})`);
+    const after = await ask(connection, { type: "sessions", person, workspace: workspace.id }, "sessions");
+    report.sessions = { ...report.sessions, created, after: after.sessions };
+  });
+
+  const session = report.sessions?.created;
+  if (session) {
+    await step("Reading the session's view", async () => {
+      const answer = await ask(connection, { type: "session", person, session: session.id, action: "view", body: true }, "session", { body: {}, timeoutMs: 30_000 });
+      const view = (answer.body as { view?: { title?: string; entries?: unknown[] } } | null)?.view;
+      report.view = { status: answer.status, ...(view?.title === undefined ? {} : { title: view.title }), ...(view?.entries ? { entries: view.entries.length } : {}) };
+    });
+    await step("Watching the session, then stopping while a read waits", async () => {
+      const frames: string[] = [];
+      const { stoppedInMs } = await watch(connection, { type: "session-watch", person, session: session.id }, frame => { frames.push(frame.type); return frame.type === "view"; });
+      report.watched = { frames, stoppedInMs };
+    });
+  }
+  report.done = true;
+}
+
+run().catch((error: unknown) => { report.error = error instanceof Error ? `${error.message}` : String(error); }).finally(() => {
+  state.textContent = report.error ? `Failed: ${report.error}` : "Done";
+  document.title = report.error ? "failed" : "done";
+  show();
+});
