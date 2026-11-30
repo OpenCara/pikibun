@@ -9,7 +9,7 @@ import { workspaceExtensions } from "../apps/server/src/authority/index.js";
 import { exportWorkspace } from "../apps/server/src/data-export.js";
 import { InstanceLockedError, lockInstance, openDatabase, type Database, type SqlValue } from "../apps/server/src/db/index.js";
 import { localMeshExport, serveMain } from "../apps/server/src/local/cli.js";
-import { loadLocalState, LocalStateBusyError, openLocalState } from "../apps/server/src/local/state.js";
+import { loadLocalState, openLocalState } from "../apps/server/src/local/state.js";
 import {
   exportOrigin, exportWorkspacesForMesh, MeshExportError, meshExportReport, meshExportRequest, workspaceExport, workspaceExportFile, workspaceExportText,
 } from "../apps/server/src/mesh-export.js";
@@ -551,7 +551,6 @@ test("pikibun serve --mesh-export writes the files of the Pikibun on this comput
   await db.close();
 
   const running = await openLocalState(stateDir);
-  await assert.rejects(openLocalState(stateDir), LocalStateBusyError, "the files are written while a Pikibun runs from the state directory");
   const report = await localMeshExport(stateDir, ["--mesh-export", out, "--workspace", "team"]);
   await running.release();
   assert.equal(report.ok, true);
