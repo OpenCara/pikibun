@@ -95,10 +95,10 @@ not benchmarks.
 
 | | iroh's relay on the same computer | iroh's public relays |
 |---|---|---|
-| Reaching a relay | 216 to 220 ms | 1.7 to 1.9 s |
+| Reaching a relay | 216 to 220 ms | 1.7 to 2.1 s |
 | Connecting to the host | 33 to 38 ms | 1.4 to 2.1 s |
-| First answer, from when the page began to load | 0.31 to 0.33 s | 4.8 to 5.1 s |
-| A ping after that, median of twenty | 1.7 to 1.9 ms | 0.34 s with host and page on one relay, 0.60 s on two |
+| First answer, from when the page began to load | 0.31 to 0.33 s | 4.8 to 5.2 s |
+| A ping after that, median of twenty | 1.7 to 1.9 ms | 0.34 s with host and page on one relay, 0.58 to 0.60 s on two |
 | Enrolling | 17 ms | 0.3 to 0.6 s |
 | Fetching and judging the person's log, then the workspace's | 9 ms each | 0.7 to 1.3 s, and 1.0 to 1.8 s |
 | The host dialling the page: first answer, then later ones | 6 to 12 ms, then 1 to 2 ms | 1.3 s, then 0.6 s |
@@ -114,8 +114,8 @@ not benchmarks.
   11 to 20 MiB/s and received at 7 to 9.
 - **It runs on the page's own thread.** All of iroh, its encryption included, runs where the page draws. Nothing
   here moved it to a worker.
-- **The rules are cheap.** Signing with Ed25519 takes 0.03 ms and verifying 0.04 to 0.05 ms in Chromium; signing an
-  operation whole (parsing, hashing, signing and checking it) 0.13 to 0.26 ms.
+- **The rules are cheap.** Signing with Ed25519 takes 0.03 to 0.04 ms and verifying 0.04 to 0.05 ms in Chromium;
+  signing an operation whole (parsing, hashing, signing and checking it) 0.13 to 0.26 ms.
 
 ## Relays a browser can use
 
@@ -133,9 +133,11 @@ A browser opens no UDP socket, so each of its paths is a WebSocket to a relay.
   `http://127.0.0.1`. It is for tests: such a page is nothing a person should be served.
 - **The page's policy has to name the relays.** The Pikibun server's page policy allows connections to its own
   origin and nowhere else on the network (`connect-src 'self' blob: data:`). A page that is a peer needs each
-  relay twice, as `https://` (iroh times a request to each to choose the nearest) and as `wss://`. iroh writes its public relays' names with a final dot,
-  and so must the policy: `connect-src 'self' https://*.relay.n0.iroh.link. wss://*.relay.n0.iroh.link.` is what
-  the proof's page is served with, beside `script-src 'self' 'wasm-unsafe-eval'`, which the app's page already has.
+  relay twice, as `https://` (iroh times a request to each to choose the nearest) and as `wss://`. iroh writes its
+  public relays' names with a final dot, and so must the policy: Chromium blocked the one where the other was
+  allowed, either way round. `connect-src 'self' https://*.relay.n0.iroh.link. wss://*.relay.n0.iroh.link.` is
+  what the proof's page is served with, beside `script-src 'self' 'wasm-unsafe-eval'`, which the app's page
+  already has.
 - **A host with no relay can't be reached from a browser**, whatever addresses of its own it has.
 - **iroh's public relays are for development**, and limited in rate ([decision 9](mesh.md#decisions)). A team whose
   members use browsers sets up a relay with a real certificate.
@@ -145,8 +147,8 @@ A browser opens no UDP socket, so each of its paths is a WebSocket to a relay.
 The logs' rules (`mesh-log.ts`, `log-rules.ts`, `user-log.ts` and `workspace-log.ts` in `packages/shared`) had only
 run in Node.js. In Chromium, all 26 tests of `tests/user-log.test.ts` and `tests/workspace-log.test.ts` pass, the
 files themselves and not a copy: signing and verifying, strict parsing, and the 300 random logs of each kind, judged
-reversed and shuffled. They take 3.4 to 4.0 seconds there, and 6.9 in Firefox. The proof bundles the two files with small stand-ins for
-`node:test` and `node:assert` (`proof/shims`) and runs them in the page.
+reversed and shuffled. They take 3.4 to 4.0 seconds there, and 6.9 to 7.2 in Firefox. The proof bundles the two
+files with small stand-ins for `node:test` and `node:assert` (`proof/shims`) and runs them in the page.
 
 **A browser without Ed25519 in WebCrypto** (Chrome before 137, Firefox before 129, Safari before 17) can't be a
 peer, and nothing falls back for it: an Ed25519 written in JavaScript would hold the key where any script reads it,
@@ -206,7 +208,7 @@ sign for it.
 | Clocks | The browser's must agree with each host's | None: the host measures its own fifteen minutes |
 | A script that ran in the page once | Acts as the browser until the enrolment ends | Acts as the browser while the page stays open, and at most fifteen minutes after |
 
-The round trip was measured: 4 to 6 ms through a relay on the same computer, 1.3 to 1.4 s through two distant
+The round trip was measured: 4 to 6 ms through a relay on the same computer, 1.0 to 1.4 s through two distant
 public relays, once for each host a page connects to.
 
 ### How long it lasts (proposed)
@@ -366,10 +368,11 @@ with nothing cached, took under six minutes, most of them compiling the two tool
 public relays the proof was run by hand, four times, and once more with the page served from an `https://` address
 through a tunnel.
 
-In Firefox the three pages were opened by hand, once, with a script that isn't in the repository: Firefox 159 as
-Playwright ships it, headless, with the relay on the same computer. Everything above held there: the first
-answer came 0.64 seconds after the page began to load, the key couldn't be exported and outlived the page, and
-the 26 tests passed. Playwright's WebKit didn't start on that computer, so nothing is known of it.
+In Firefox the proof's pages were opened by hand, twice, with a script that isn't in the repository: Firefox 159
+as Playwright ships it, headless, with the relay on the same computer. Everything above held there: the first
+answer came 0.62 to 0.64 seconds after the page began to load, the transport kept its contract, the key couldn't
+be exported and outlived the page, and the 26 tests passed. Playwright's WebKit didn't start on that computer, so
+nothing is known of it.
 
 ## Not checked, not built
 
