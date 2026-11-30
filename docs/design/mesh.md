@@ -327,6 +327,10 @@ Step 1, on hosts, is below. Steps 2 to 4 are on the cut-over's branch and have n
   whoever may read it, and lists what it allowed that its logs refuse once they are merged
   ([How a host answers its peers' session requests](mesh-sessions.md)). What it replaces on the server (the relay,
   its tickets, the authorization callback) stays until step 5, since the apps reach hosts through it.
+- **Step 5, part 5b**: iroh compiled to WebAssembly behind the interface the mesh's endpoint is written to; a page
+  in Chromium that is a peer of a host through a relay, enrolled by a code, judging the logs with the same rules;
+  and a browser's key that can't be exported, with what a host has to accept for it designed and not built
+  ([A browser as a peer of the mesh](mesh-browser.md)). Nothing uses it yet.
 
 - **Step 5, part 5c**: iroh as a Rust module of the Native Shell app, and a cut-down app that proves it against a
   host: it is enrolled by a code, reads and verifies its person's log, signs an operation the host takes, and lists,
