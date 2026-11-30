@@ -108,6 +108,9 @@ function auditEntry(value: unknown, sessionId: string | null): ImportedAuditEntr
 
 export function dumpWorkspaceId(document: unknown): string {
   const dump = object(document, 'contents');
+  if (dump.format === workspaceExportFormat && dump.server !== undefined && dump.settings !== undefined) {
+    invalid('This is a workspace\'s export for the mesh (--mesh-export), not a dump: a dump comes from --dump-workspace or the workspace\'s Data export.');
+  }
   if (dump.format === workspaceExportFormat) return identifier(object(dump.workspace, 'workspace').id, 'workspace id');
   if (dump.format === sessionExportFormat) return identifier(object(dump.session, 'session').workspaceId, 'session workspace');
   return invalid(`This is not a Pikibun dump: its format is neither ${sessionExportFormat} nor ${workspaceExportFormat}.`);

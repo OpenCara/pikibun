@@ -1,11 +1,15 @@
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { assertConnectorPlatform, assertPrerequisites, checkPrerequisites, loadConnectorModels } from '../../../runner/src/connect-setup.js';
 import { confirmUnsandboxed, KEPT_IN_SANDBOX, LEAVING_SANDBOX, promptHidden, resourceConfig } from '../../../runner/src/connect-cli.js';
 import { ConnectorSetupError } from '../../../runner/src/protocol.js';
 import { identityDirectory } from '../../../runner/src/identity.js';
 import { ConfigurationError } from '../config.js';
+import { openDatabase } from '../db/index.js';
+import { exportWorkspacesForMesh, MeshExportError, meshExportReport, meshExportRequest } from '../mesh-export.js';
 import { startLocalHost, type LocalHost, type LocalHostOptions } from './host.js';
-import { githubOAuthAppInstructions, LocalServerError, startLocalServer } from './launch.js';
+import { githubOAuthAppInstructions, LOCAL_ORIGIN_HOST, LocalServerError, startLocalServer } from './launch.js';
 import { readNewPassword } from '../password-accounts-cli.js';
 import { defaultLocalStateDir, LocalStateError, peekLocalState, sharedOrigin, validGitHubApp, type GitHubOAuthApp, type SharedConfig } from './state.js';
 import { openLocalStateTakingOver } from './discovery.js';
@@ -66,6 +70,15 @@ Share it with others (a full multi-user server, from the same data):
                            (remembered); its secret is asked at a hidden
                            prompt, or read from PIKIBUN_GITHUB_CLIENT_SECRET
 
+Move to the mesh (docs/design/mesh.md):
+  --mesh-export DIRECTORY  Write one file for each workspace this Pikibun keeps,
+                           with its members, their roles and its settings but
+                           no credential, into DIRECTORY, and stop: it starts
+                           nothing, and reads while Pikibun runs too. Takes
+                           only --workspace and --state-dir besides
+  --workspace ID           With --mesh-export: that workspace alone, also one
+                           that was deleted
+
 This computer as the host, as with \`pikibun connect\`:
   --pi-agent-dir PATH      Pi config/auth directory (default: Pi's own)
   --model PROVIDER/MODEL   Offer this configured Pi model (repeatable)
@@ -124,6 +137,26 @@ export function listenChoice(values: readonly string[]): string[] {
   return listen;
 }
 
+export async function localMeshExport(stateDir: string, argv: readonly string[]): Promise<{ text: string; ok: boolean }> {
+  try {
+    const request = meshExportRequest(argv);
+    if (!request) throw new MeshExportError('--mesh-export DIRECTORY names the directory to write into.');
+    const database = join(resolve(stateDir), 'pikibun.sqlite');
+    const state = existsSync(database) ? await peekLocalState(stateDir) : undefined;
+    if (!state) throw new MeshExportError(`No Pikibun keeps its data in ${resolve(stateDir)}: name the state directory of the one to export with --state-dir.`);
+    const db = await openDatabase(`sqlite://${database}`);
+    try {
+      await db.migrate();
+      return meshExportReport(await exportWorkspacesForMesh(db, state.shared?.origin ?? `http://${LOCAL_ORIGIN_HOST}:${state.port}`, request), '');
+    } finally {
+      await db.close();
+    }
+  } catch (error) {
+    if (error instanceof MeshExportError || error instanceof LocalStateError) throw new ConnectorSetupError(error.message.replace(/^./, first => first.toUpperCase()));
+    throw error;
+  }
+}
+
 export function sharedSettings(saved: SharedConfig | undefined, values: {
   'public-origin'?: string; admin?: string[]; 'trust-proxy'?: boolean; signup?: string; 'password-auth'?: boolean;
 }): Omit<SharedConfig, 'github'> {
@@ -153,8 +186,19 @@ export async function serveMain(args = process.argv.slice(2)): Promise<void> {
     'allow-faux': { type: 'boolean' }, 'allow-test-shell': { type: 'boolean' }, 'test-mode': { type: 'boolean' },
     share: { type: 'boolean' }, 'public-origin': { type: 'string' }, admin: { type: 'string', multiple: true }, listen: { type: 'string', multiple: true },
     'trust-proxy': { type: 'boolean' }, signup: { type: 'string' }, 'password-auth': { type: 'boolean' }, 'create-admin': { type: 'string' },
+    'mesh-export': { type: 'string' }, workspace: { type: 'string' },
   } });
   if (values.help) { process.stdout.write(HELP); return; }
+  if (values['mesh-export'] !== undefined || values.workspace !== undefined) {
+    const other = Object.keys(values).find(name => !['mesh-export', 'workspace', 'state-dir'].includes(name));
+    if (other) throw new ConnectorSetupError(`--mesh-export writes the workspaces' files and stops: it takes only --workspace and --state-dir, not --${other}.`);
+    const report = await localMeshExport(values['state-dir'] ?? defaultLocalStateDir(), [
+      ...(values['mesh-export'] !== undefined ? ['--mesh-export', values['mesh-export']] : []), ...(values.workspace !== undefined ? ['--workspace', values.workspace] : []),
+    ]);
+    if (!report.ok) throw new ConnectorSetupError(report.text.trimEnd());
+    process.stdout.write(report.text);
+    return;
+  }
   const share = values.share === true;
   const shareOnly = ['public-origin', 'admin', 'trust-proxy', 'signup', 'password-auth', 'create-admin', 'github-client-id'] as const;
   const misplaced = shareOnly.find(name => values[name] !== undefined);

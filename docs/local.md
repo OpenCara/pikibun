@@ -26,3 +26,14 @@ The same Pikibun, from the same data, can also serve a team: `pikibun serve --sh
 - **Sign-in and sign-up**: usernames and passwords (`--password-auth`), GitHub through an OAuth app whose callback is `<public address>/api/auth/github/callback` (`--github-client-id`, with its secret asked at a hidden prompt or read from `PIKIBUN_GITHUB_CLIENT_SECRET`), or both; `--signup` is `invite` (the default), `open` or `off`, as [Who can create an account](accounts.md#who-can-create-an-account) describes. `--create-admin USERNAME` makes a listed password administrator's account, or gives the owner who signed in without one its first password.
 
 The settings are kept with the state, so later runs need only `--share`; without it, the same data serves you alone again.
+
+## Exporting its workspaces for the mesh
+
+Pikibun is moving to a [mesh of peers](design/mesh.md#moving-an-existing-workspace), and a workspace moves there through a file. `pikibun serve --mesh-export DIRECTORY` writes one for each workspace this Pikibun keeps, your private workspace included, and stops:
+
+```sh
+npx pikibun@latest serve --mesh-export ./mesh-export
+npx pikibun@latest serve --mesh-export ./mesh-export --workspace WORKSPACE_ID
+```
+
+It starts nothing, so it also runs while this Pikibun does, for you or shared, and takes only `--workspace` and `--state-dir` besides. Each file names the Pikibun it came from: the public address it was shared at if it ever was, otherwise `http://127.0.0.1:<port>`. The files are the ones the [Pikibun server's own command](self-hosting.md#exporting-workspaces-for-the-mesh) writes, with no credential in them; [what a file holds](design/workspace-export.md) lists every part.

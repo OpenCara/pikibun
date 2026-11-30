@@ -230,6 +230,17 @@ The order of the steps is proposed here, not the owner's. Each stands on the one
 Between step 2 and step 5 the apps have no server to talk to and no hosts that answer them yet, so those steps
 can't be released one at a time: see [Open questions](#open-questions) for how they land.
 
+### Moving an existing workspace
+
+The owner decided that what a Pikibun server holds today moves over, and that no code of the server stays to do it.
+Workspaces, members, roles, settings and credentials move; sessions are already on their hosts.
+
+- The last release of the Pikibun server, from `main`, gets an export command: one file for each workspace, with
+  its members, their roles and its settings.
+  It is built: `--mesh-export` ([what a file holds, and what it leaves out](workspace-export.md)). No credential is
+  in a file, so how each one moves is still to design.
+- The mesh reads that file and nothing else of the server. That side isn't on `main`.
+
 ## What is built
 
 Step 1, on hosts.
