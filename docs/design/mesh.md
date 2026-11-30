@@ -276,6 +276,23 @@ The order of the steps is proposed here, not the owner's. Each stands on the one
 | 6 | Credentials, skills, extensions and plugins on their owner's trusted hosts, offered to workspaces and lent through the lender's host (decisions 6 and 7) | The vault, the GitHub broker and push identities |
 | 7 | Relays of our own with address records in the logs (decision 9); a person's encrypted backup, kept by themselves or in an optional account (decision 13); and whatever the [open questions](#open-questions) settle on | What is left of the server, but for the sign-in the account uses |
 
+### Step 5 in parts
+
+Step 5 is the largest, and two of its three ways onto the network were never tried. Its parts, proposed here:
+
+| Part | What |
+|---|---|
+| 5a | The mesh's code that isn't a host's alone moves to `packages/shared`, written against what it needs of iroh, of storage and of keys, with Node.js as the first of three backings. On it, an app's side: a device that is enrolled by a code, keeps its person's and workspaces' logs, and lists, starts, messages and watches sessions on hosts |
+| 5b | The browser's backing: iroh compiled to WebAssembly, through a relay, and how a browser's key that can't be exported signs the key a page connects with (decision 10) |
+| 5c | Native Shell's backing: iroh in a Rust module of the app, for the terminal first, then desktops and phones (decision 11) |
+| 5d | The app asks hosts and its own logs what it asked the Pikibun server: enrolment in place of signing in, workspaces and members from the logs, sessions from their hosts |
+| 5e | A host starts with no Pikibun server; the sessions a Pikibun server made are given to the people their owners became; the relay, its tickets, the authorization callback, pairing codes and invitations are deleted |
+
+There is one endpoint and one set of rules, and each platform supplies only the part of iroh that
+`apps/runner/src/mesh/endpoint.ts` uses: an endpoint from a secret key and relays, its address, connecting to an
+address, and streams in both directions that are written, finished, read and stopped. 5a, 5b and 5c don't depend on
+each other; 5d needs 5a and one backing, and 5e needs 5d.
+
 ### Moving an existing workspace
 
 The owner decided that what a Pikibun server holds today moves over, and that no code of the server stays to do it.
