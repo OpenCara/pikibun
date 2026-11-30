@@ -17,7 +17,9 @@ what trying it found.
 - **It works.** A Rust module gives TSX an iroh endpoint, its connections and their streams as promises, with bytes as
   `Uint8Array`. A cut-down app with it reached a host that runs iroh's Node.js binding 1.2.0, pinged it, was enrolled
   by its code as an `app`, fetched and verified its person's log, signed an operation the host then came and took,
-  and listed, started and watched a session
+  and listed, started and watched a session: on Native Shell's engine alone, in a terminal, in desktop windows and
+  in an iPhone simulator, on Linux, macOS and Windows, each time with the host on the same computer. It was
+  packaged for all five native targets, Android among them, and ran on no phone
   ([What was run, and where](#what-was-run-and-where)).
 - **Native Shell's engine has the cryptography the rules need.** Ed25519 and SHA-256 are in its WebCrypto, and random
   logs settle there to the states Node.js computes. The module signs, verifies and hashes nothing; it derives a public
@@ -172,26 +174,52 @@ which opens the app headless on the engine, or with `--target` in a terminal, a 
 6. **The host is asked what it holds**: its person's log must list an `app` device with the address the app signed,
    and its sessions the one the app started.
 
-With `--relays default` the host and the app use iroh's public relays, and the code names the host by its relay
-alone. `--package <target>` packages the app for a target instead, to see that it builds and how large it is.
-`--update-locks` takes the lock files a build wrote as the pinned ones.
+With `--relays default` the host and the app use iroh's public relays: the code names the host by its relay alone,
+and the app waits for a relay of its own and names itself by that alone, in the operation it signs and to the host
+that is to dial it. `--package <target>` packages the app for a target instead, to see that it builds and how large
+it is. `--update-locks` takes the lock files a build wrote as the pinned ones.
+
+`.github/workflows/mesh-native.yml` runs these as eight jobs, for the pull requests that change the module, the
+proof, or the mesh's code in `packages/shared` and `apps/runner` that the proof speaks to, and by hand. It is a
+workflow of its own and not a job of `ci.yml`, so a pull request's `verify` doesn't wait for it: every job compiles
+Native Shell and iroh from nothing, and the slowest takes fifty minutes.
 
 ### What was run, and where
 
 Nothing that opens a socket ran on the computer this was written on (an Apple silicon Mac, macOS 26.6): its session
 sandbox refuses to bind one. There the module and the app were built and type-checked, the tests that need no network
 ran, and packages were built to be weighed. Everything between two endpoints ran on GitHub's runners, each a host and
-an app on one computer over loopback.
+an app on one computer over loopback, with no relay.
 
-| Where | Headless, on Native Shell's engine | In a terminal (`--target tui`) | In a window of the desktop |
+| Where | On Native Shell's engine alone (headless) | In a terminal (`--target tui`) | In a window |
 |---|---|---|---|
-| Linux x64 (`ubuntu-latest`) | All of it | All of it | Not run yet |
-| macOS arm64 (`macos-latest`) | All of it | All of it | Not run yet: the app asked for a window of its own, which it isn't granted |
-| Windows x64 (`windows-latest`) | The rules, the transport's contract, and against a host as far as the operation the host took; the host of that run answered no session request | Not run yet | Not run yet |
+| Linux x64 (`ubuntu-latest`) | All of it | All of it | All of it, in a GTK window on a virtual display (`--target linux` under Xvfb) |
+| macOS arm64 (`macos-latest`) | All of it | All of it | The rules in an AppKit window (`--target macos`). The transport's nine checks passed there too, but the test never saw the app's last line, which was below the window's edge: the app now shows its lines as one text |
+| Windows x64 (`windows-latest`) | All of it but starting a session | All of it but starting a session | All of it but starting a session (`--target windows`) |
+| An iPhone simulator, on `macos-latest` | | | All of it (`--target ios`) |
 
-"All of it" is the six steps above, with a session started and watched. On Windows the app lists sessions and
-starts none: a host starts a session without its sandbox only on a POSIX computer
-(`tests/mesh-sessions.test.ts` skips there for the same reason).
+"All of it" is the six steps above: the rules' random logs, the transport's contract, and against a host a ping, the
+streams, the enrolment, the person's log, the signed operation the host came for, the workspace's log, and a session
+listed, started and watched. On Windows the app lists the workspace's sessions and starts none: a host starts a
+session without its sandbox only on a POSIX computer (`tests/mesh-sessions.test.ts` skips there for the same reason).
+
+What the runs measured of a host:
+
+- **A ping** was answered in 4 to 10 ms on Linux and Windows and in 33 to 79 ms on the macOS runners, on a direct path.
+- **The host let the app hold 48 streams open at once**, each time, though it limits a connection to 16 once it has
+  accepted it ([A peer's streams](#a-peers-streams)).
+- **Stopping a watch** ended the read in flight at once: 0 or 1 ms later, and once 11 ms.
+
+**Through relays** (`--relays default`, on Linux, headless): the host's code named it by its relay alone
+(`use1-1.relay.n0.iroh.link`, one of iroh's public relays), the app reached it, and the proof ran to its end. In that
+run the app signed its address before it had a relay of its own, so the host dialled it at its own addresses; the
+proof now waits for the relay. The path iroh reported at the ping was already direct, 54 ms after the app first dialled:
+on one computer iroh finds the direct path at once, so no run here says how a relayed path carries a session. That job
+may fail without failing the workflow, since the project doesn't run those relays.
+
+**Packaged and not started**: the app for macOS, Windows (with its installer), Linux, Android (two ABIs, signed with
+the debug key) and iPhones (unsigned), each on a runner of that kind and Android on Linux
+([Size](#size)).
 
 ## The rules in Native Shell's engine
 
@@ -201,10 +229,16 @@ run unchanged in Native Shell's engine (QuickJS, with a standard library that ha
 - **Ed25519 and SHA-256 are there**: `generateKey`, `sign`, `verify`, `importKey` of a raw public key, `exportKey`,
   and `digest`. RFC 8032's first three test vectors sign to the same bytes.
 - **300 random logs of people and 300 of workspaces settle to the same states as in Node.js**: 15,150 operations each,
-  every log in three orders, compared by the SHA-256 of the states' canonical JSON. The engine takes 10 and 9 seconds
-  for them where Node.js takes 3 for both (an Apple silicon Mac; 20 and 17 against 8 on CI's Linux runner).
-- **It is fast enough**: 35,000 signatures and 26,000 verifications a second on that Mac, 23,000 of each on CI's
-  Linux runner.
+  every log in three orders, compared by the SHA-256 of the states' canonical JSON, on every platform below.
+- **It is fast enough**, and five to ten times slower than Node.js at settling logs:
+
+  | Where | Signatures a second | Verifications a second | The 600 logs in the engine | In Node.js |
+  |---|---|---|---|---|
+  | The Mac (M3 Max), headless | 35,000 | 26,000 | 19 s | 3 s |
+  | Linux x64, GitHub's runner | 23,000 | 23,000 | 37 s | 7 s |
+  | Windows x64, GitHub's runner | 21,000 | 22,000 | 46 s | 8 s |
+  | macOS arm64, GitHub's runner | 16,000 to 26,000 | 10,000 to 18,000 | 29 to 50 s | 8 to 10 s |
+  | An iPhone simulator on that runner | 20,000 | 17,000 | 46 s | 5 s |
 - **It agrees with Node.js on signatures that implementations disagree on.** Of the twelve cases of
   [ed25519-speccheck](https://github.com/novifinancial/ed25519-speccheck) (small-order keys and points, non-canonical
   encodings), both accept the fourth and refuse the rest. Hosts and apps that verified differently would settle one
@@ -274,8 +308,7 @@ the module shouldn't touch files. The small things beside the logs (which person
 ## What it costs
 
 Measured on an Apple silicon Mac (M3 Max, 14 cores, macOS 26.6) with Rust 1.100.1, which the module pinned until it
-took part 5b's 1.100.0, and on GitHub's runners where said. Times
-are with nothing built yet and the crates already downloaded.
+took part 5b's 1.100.0, and on GitHub's runners with 1.100.0.
 
 ### Building from source
 
@@ -287,8 +320,10 @@ command needs: a small program that describes the module (for the TypeScript dec
 - **791 crates** in the workspace's lock for every target together, and 710 in the terminal host's, which is a
   workspace of its own. The targets built on the Mac (macOS, iOS, the terminal, the web) downloaded 816 crate files,
   130 MB packed. The pinned Rust is 451 MB, and 100 to 160 MB more for each further target's standard library.
-- **7 GB of build output** on a runner after the headless runner and the terminal host, which is why the workflow
-  doesn't cache it: packed it was 1.4 GB for one runner, against the 10 GB a repository's caches may hold.
+- **3 to 9 GB of build output** for a job: 3 to 4 for one package, 5 for the headless runner, 7 to 9 once a terminal's
+  and a desktop's host are built beside it. That is why the workflow doesn't cache it: packed, the output of the
+  headless runner and the terminal's host was 1.4 GB for one runner, against the 10 GB a repository's caches may
+  hold.
 - **Native Shell keeps no lock file for an app's Rust**: `.nsh/rust/Cargo.lock` is written by the build and ignored
   by Git, so two builds may differ in every crate below the pinned three. The proof seeds it from
   `apps/nsh-mesh/locks/` before a build and fails if the build changed it. A release would have to do the same.
@@ -297,25 +332,54 @@ command needs: a small program that describes the module (for the TypeScript dec
 
 ### Time
 
-| What | The Mac | GitHub's runner |
-|---|---|---|
-| The headless runner, for `nsh test` (unoptimized module, optimized dependencies) | 2 min 54 s | 12 min 41 s (Linux), 18 min 30 s (macOS), 23 min 55 s (Windows) |
-| The terminal host, development build, after the above | 1 min 19 s | 5 min 48 s (Linux) |
-| The app's macOS runner, release | 1 min 17 s, and 56 s for the describing program; 1 min 5 s without the module | 8 min 36 s without the module, in the last release |
-| The terminal host, release | 1 min 34 s, and 1 min for the describing program; the same without iroh | |
-| The app's web runtime | 2 min 23 s, and 59 s; 11 s with the prebuilt one | |
-| An iPhone's runner, release (the proof's app) | 1 min 3 s | |
+Each with nothing built yet. The module's describing program comes first in every build and compiles iroh and Native
+Shell's core; what follows it reuses that.
+
+| What | The Mac | Linux runner | macOS runner | Windows runner |
+|---|---|---|---|---|
+| The describing program | 56 s to 1 min 11 s | 4 min to 5 min 39 s | 6 min 28 s to 7 min 47 s | 7 min 44 s to 10 min 39 s |
+| Then the headless runner, for `nsh test` | 1 min 57 s to 2 min 21 s | 7 min 44 s to 10 min 37 s | 13 min 21 s | 13 min 51 s |
+| Then the terminal's development host | 1 min 19 s | 5 min 23 s | 10 min 57 s | 10 min 4 s |
+| Then the desktop's development host | | 5 min 53 s | 9 min 21 s | 10 min 49 s |
+| The describing program and an iPhone simulator's development host | | | 2 min 25 s and 5 min 41 s | |
+| The proof app's release runner, after the describing program | | 7 min 18 s | 10 min 8 s | 12 min 39 s |
+| Its Android library, one ABI | | 5 min 55 s and 5 min 27 s | | |
+| Its iPhone runner, release | 1 min 3 s | | 3 min 22 s, after the simulator's host | |
+| Pikibun's macOS runner, release | 1 min 17 s; 1 min 5 s without the module | | 8 min 36 s without the module, in the last release | |
+| The terminal host, release | 1 min 34 s, with iroh or without | | | |
+| Pikibun's web runtime | 2 min 23 s; 11 s to package the prebuilt one | | | |
+
+So a job that tests or packages with the module spends 12 to 23 minutes building on a GitHub runner: 12 on Linux,
+18 to 20 on macOS, 22 to 23 on Windows. Today a job that tests the app builds nothing, and a release builds for 8 to
+9 minutes for macOS and for Windows and 15 for iPhones; on the Mac the module doubled the macOS build. Caching Cargo's
+output would bring a build down to the few seconds a second step takes here, at 3 to 9 GB for each job.
 
 ### Size
 
-| What | Prebuilt by Native Shell | From source, no module | With the module |
+iroh's own weight, measured on the Mac with Pikibun's app and with a module that does nothing in its place:
+
+| What | Prebuilt by Native Shell | From source, without iroh | With the module |
 |---|---|---|---|
 | Pikibun's macOS runner (arm64) | 53.8 MB | 53.5 MB; 40.6 MB stripped | 64.3 MB; 48.4 MB stripped |
 | The terminal host (macOS arm64) | 50.8 MB | 66.7 MB; 50.3 MB stripped | 77.3 MB; 57.9 MB stripped |
-| Pikibun's web runtime (`nsh.wasm`) | 9.0 MB; 2.1 MB with Brotli | | 9.3 MB; 2.6 MB with Brotli, with the module's stub |
+| Pikibun's web runtime (`nsh.wasm`) | 9.0 MB; 2.1 MB with Brotli | | 9.3 MB; 2.6 MB with Brotli, built from source with the module's stub |
 
 iroh adds 7.6 to 7.8 MB to a stripped binary, about a fifth. `nsh package` doesn't strip the runner it builds, so the
-macOS app a release ships today is the 53.5 MB one.
+macOS app a release ships today is the 53.5 MB one. Why the terminal host built from source is 16 MB larger than the
+prebuilt one, with no module at all, wasn't looked into.
+
+The proof's app as each runner packaged it, with the module. It isn't Pikibun's app: it has one screen and no assets,
+and `nsh package` builds a runner with only the features an app uses, so these say that each target links and
+roughly how large iroh's targets come out, not what Pikibun's packages would weigh. The last release's are beside
+them, where Linux's and Android's runners are the prebuilt ones with every feature:
+
+| Target | The proof's app | Pikibun 0.45.0 as released |
+|---|---|---|
+| macOS arm64 | 55.9 MB, the runner in the `.app` | 24.7 MB, the `.dmg` |
+| Windows x64 | 52.6 MB, the `.exe`; 14.7 MB, its installer | 16.3 MB, the installer |
+| Linux x64 | 70.7 MB, the runner; 22.6 MB, the `.tar.gz` | 26.5 MB, the `.tar.gz` |
+| Android, arm64-v8a and armeabi-v7a | 70.2 MB, the `.apk` | 90.5 MB, the `.apk` |
+| iPhone | 54.8 MB, the runner in the unsigned `.app` | Not among a release's files |
 
 ### What releases and CI would have to change
 
@@ -323,14 +387,14 @@ macOS app a release ships today is the 53.5 MB one.
 
 | Target | Today | With the module |
 |---|---|---|
-| macOS | **Built from source already**: since 0.7, `nsh package` builds an app's own runner wherever `cargo` is on the path, and falls back to the prebuilt one if that fails. 8 min 36 s, with whatever Rust the runner's image has | The same build with iroh's crates in it. It must pin its Rust and its lock file, and can't fall back |
+| macOS | **Built from source already**: Native Shell 0.7's `nsh package` builds an app's own runner wherever `cargo` is on the path, with only the features the app uses, and takes the prebuilt one with a warning if that fails. 8 min 36 s, with whatever Rust the runner's image has | The same build with iroh's crates in it. It must pin its Rust and its lock file, and can't fall back |
 | Windows | Built from source already, the same way: 7 min 59 s | The same. `Pikibun.exe` is then built in this repository's CI, so SignPath may sign it too, which the workflow's comment and `.github/signpath` say it may not |
 | iOS | Built from source already, for `nsh-extra`'s push module: 4 min 36 s for that crate and 10 min 41 s for the runner | The same build, with one crate more |
-| Linux | Prebuilt: the build is tried and fails on a runner without GTK's headers, and `nsh package` warns and takes the prebuilt runner | `libgtk-4-dev` and `libwebkitgtk-6.0-dev` on the runner, and a binary tied to that runner's glibc |
-| Android | Prebuilt, the same way: "building libnsh.so for arm64-v8a failed" on a runner whose Rust has no Android target | Rust's Android targets, one for each ABI the package has (two today), and the NDK the runner has |
+| Linux | Prebuilt: the build is tried and fails on a runner without GTK's headers, and `nsh package` warns and takes the prebuilt runner | `libgtk-4-dev` and `libwebkitgtk-6.0-dev` on the runner, which is all the proof's package needed, and a binary tied to that runner's glibc |
+| Android | Prebuilt, the same way: "building libnsh.so for arm64-v8a failed" on a runner whose Rust has no Android target | Rust's Android targets, one for each ABI the package has (two today), with the NDK the runner has: all the proof's package needed. Two builds of five to six minutes |
 | The terminal app | Six prebuilt hosts, checked against pinned digests and packed in under a minute on one runner | Six builds: Linux x64 and arm64, macOS arm64 and x64, Windows x64 and arm64, each on a runner of its kind or cross-compiled. Native Shell has no command that builds a host without running it: the proof's came out of `nsh test --target tui --release` |
 | The web (pikibun.com, the image, `pikibun serve`) | The prebuilt runtime, packaged in 17 seconds | Untouched, if the web build doesn't list the module. If it did: Rust and its WebAssembly target in CI's `client` and `image` jobs and in the `Dockerfile`, two and a half minutes more on the Mac, and a larger runtime |
-| `pnpm test:client`, `pnpm typecheck` | The prebuilt headless runner | Untouched if the tests stand in for the module, as they do for push. If they link it: Rust in CI's `client` and `checks` jobs, and twelve minutes more each time nothing is cached |
+| `pnpm test:client`, `pnpm typecheck` | The prebuilt headless runner, and `nsh check` with no Rust | Untouched if the tests stand in for the module, as they do for push. If they link it: Rust in CI's `client` and `checks` jobs, twelve minutes more for the tests each time nothing is cached, and one to two for the check |
 
 ## How the module is switched on
 
@@ -354,6 +418,8 @@ seam.
   the proof is beside `apps/nsh` and not inside it, where the app's own tests and checks would have needed Rust.
 - **A component's function runs again when a signal it read changes.** The proof's work is started outside the
   component for that.
+- **In a real window a test reads only the texts on screen.** The proof's lines ran past the edge of the macOS
+  runner's window, so the app shows them as one text, which is on screen as long as its first line is.
 
 ## Proposed, for the owner
 
@@ -361,12 +427,18 @@ seam.
   ([above](#where-an-app-keeps-its-key-and-its-logs)).
 - **That a device key must not travel in a backup**: it decides what a restored phone is.
 - **That an app's endpoint asks for the whole network** (`hosts: ["*"]`), and refuses to open otherwise.
-- **No port mapping in the apps**, where hosts have it.
+- **No port mapping in the apps**, and none of iroh's other optional features.
 - **Which targets ship the module**: all the native ones, and not the web.
 
 ## Not built, not checked
 
-- **A phone.** Nothing ran on an iPhone, an iPad or an Android device.
+- **A phone.** The proof ran in an iPhone simulator, which has its Mac's network. Nothing ran on an iPhone or an
+  iPad, and nothing on Android at all: its package was built and never started, on a device or in an emulator.
+  Native Shell's Android runtime comes for ARM alone (`arm64-v8a`, `armeabi-v7a`), and GitHub's runners emulate
+  Android only for x86, so it would take a phone or an ARM computer with an emulator. What iroh needs of Android
+  to see its networks wasn't looked into.
+- **Other processors.** Linux arm64 and Windows arm64 weren't built. For macOS x64 the terminal host was
+  cross-compiled on the Mac (80.3 MB) and not run.
 - **Two computers, a NAT, a mobile network.** Every run was on one computer. The measurements in
   [the mesh](mesh.md#what-was-measured) are of iroh's Node.js binding, not of this module.
 - **Part 5a's shared endpoint over this module.** The proof speaks the protocol with a client of its own, and checks

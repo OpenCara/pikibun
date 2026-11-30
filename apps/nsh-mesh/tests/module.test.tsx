@@ -4,6 +4,7 @@ import { encodeMeshCode } from "../../../packages/shared/src/mesh";
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 const unhex = (text: string) => Uint8Array.from(text.match(/../g) ?? [], pair => Number.parseInt(pair, 16));
+const shown = (app: { texts(): string[] }) => app.texts().flatMap(text => text.split("\n"));
 
 test("the module is linked, and derives a device's public key from its secret", () => {
   expect(Mesh.available()).toBe(true);
@@ -23,7 +24,7 @@ test("an endpoint takes only a whole key, a protocol and addresses it can read",
 test("an endpoint opens only with the network a test gave the app", async () => {
   const code = encodeMeshCode({ kind: "enrol", address: { device: "A".repeat(43), direct: ["127.0.0.1:9"] }, secret: "A".repeat(24), person: "B".repeat(43) });
   const app = await open("../App.tsx", { storage: { proof: JSON.stringify({ code, seeds: 0, relays: "none", bind: "127.0.0.1:0" }) } });
-  await app.waitUntil(() => app.texts().some(text => text.startsWith("proof: ")), { timeout: 30_000 });
-  expect(app.texts().find(text => text.startsWith("proof: "))).toContain("proof: failed: pikibun-mesh: a test's app reaches the network only with");
-  expect(app.texts().some(text => text.startsWith("ping: "))).toBe(false);
+  await app.waitUntil(() => shown(app).some(text => text.startsWith("proof: ")), { timeout: 30_000 });
+  expect(shown(app).find(text => text.startsWith("proof: "))).toContain("proof: failed: pikibun-mesh: a test's app reaches the network only with");
+  expect(shown(app).some(text => text.startsWith("ping: "))).toBe(false);
 });

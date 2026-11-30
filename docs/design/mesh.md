@@ -137,8 +137,8 @@ proposed here and still to be confirmed.
     chooses; whoever serves the page can use the key while the page is open.
 
 11. **Phones and desktop apps are peers** through iroh in a Rust module of the Native Shell app. Tried as part 5c, in
-    a terminal and in desktop windows, against a host, and never on a phone
-    ([Native Shell's backing](mesh-native.md)). An app that lists a Rust module builds every target from source
+    a terminal, in desktop windows and in an iPhone simulator, against a host on the same computer, and never on a
+    phone ([Native Shell's backing](mesh-native.md)). An app that lists a Rust module builds every target from source
     ([the client's README](../../apps/nsh/README.md)); a release already builds three of them so, and the rest is
     counted in [What it costs](mesh-native.md#what-it-costs).
 
@@ -333,9 +333,9 @@ Step 1, on hosts, is below. Steps 2 to 4 are on the cut-over's branch and have n
   ([A browser as a peer of the mesh](mesh-browser.md)). Nothing uses it yet.
 - **Step 5, part 5c**: iroh as a Rust module of the Native Shell app, and a cut-down app that proves it against a
   host: it is enrolled by a code, reads and verifies its person's log, signs an operation the host takes, and lists,
-  starts and watches a session. With it, the logs' rules checked in Native Shell's engine against Node.js, and what
-  building the module costs ([Native Shell's backing](mesh-native.md)). The app itself doesn't link the module:
-  that is part 5d.
+  starts and watches a session, on Linux, macOS and Windows and in an iPhone simulator, with the host on the same
+  computer. With it, the logs' rules checked in Native Shell's engine against Node.js, and what building the module
+  costs ([Native Shell's backing](mesh-native.md)). The app itself doesn't link the module: that is part 5d.
 
 The apps aren't peers yet, so every session people use is still the Pikibun server's, which does all it did.
 

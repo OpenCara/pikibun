@@ -88,8 +88,11 @@ export async function meshProof(input: ProofInput, backing: ProofBacking, say: S
   try {
     if (base64url(endpoint.key) !== key.publicKey) throw new Error("The endpoint's key isn't the device key it was opened with");
     const client = new LittleClient(endpoint);
-    const own = client.address();
-    say("endpoint", `device ${short(key.publicKey)}, ${own.relay ? `through the relay ${own.relay}` : "with no relay"}, ${own.direct?.length ?? 0} addresses of its own`);
+    const relayed = (input.relays ?? "default") !== "none";
+    for (let waited = 0; relayed && !client.address().relay && waited < 20_000; waited += 250) await pause(250);
+    const found = client.address();
+    const own: MeshAddress = found.relay ? { device: found.device, relay: found.relay } : found;
+    say("endpoint", `device ${short(key.publicKey)}, ${found.relay ? `at the relay ${found.relay}` : relayed ? "which reached no relay in 20 seconds" : "with no relay"}, ${found.direct?.length ?? 0} addresses of its own`);
 
     const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
     const started = performance.now();
@@ -131,7 +134,7 @@ export async function meshProof(input: ProofInput, backing: ProofBacking, say: S
     const settled: UserLogState = resolveUser(code.person, after.entries);
     const mine = settled.devices.find(device => device.key === key.publicKey);
     if (!mine?.address) throw new Error("The host took the operation, but its log doesn't say where this device is reached");
-    say("signed", `the host dialled this device, asked it ${served.requests.join(", ")}, and took the operation it signed`);
+    say("signed", `the host dialled this device ${own.relay ? "at the relay it named" : "at its own addresses"}, asked it ${served.requests.join(", ")}, and took the operation it signed`);
 
     const kept = await client.ask(host, { type: "kept" }, "kept");
     if (!kept.logs.length) {

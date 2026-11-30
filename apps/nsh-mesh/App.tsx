@@ -108,9 +108,7 @@ function App() {
           <Text class="text-primary-foreground">Enrol</Text>
         </Button>
       </View>
-      <View class="gap-1">
-        <Each of={lines()}>{line => <Text class="text-sm">{line()}</Text>}</Each>
-      </View>
+      <Text testID="lines" class="text-sm">{lines().join("\n")}</Text>
     </View>
   );
 }
