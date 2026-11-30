@@ -322,6 +322,9 @@ written for.
   couldn't be reached within eight seconds isn't tried again for thirty: the lists are read every ten to thirty
   seconds, and would otherwise wait eight seconds each time for a host that is switched off. Asking to sync
   forgets what was remembered.
+- **A watch that can't begin is given up on as soon as a list is.** A host is given eight seconds to answer the
+  start of a watch, as it is to list its sessions, so that a session whose host is away says so and is tried again
+  with a growing pause, where iroh alone would take about thirty seconds to give up on the address.
 - **A list doesn't say everything a record did.** A host's list has a session's title, owner, model and when it
   was made. It doesn't say whether the session is working, so the list shows no activity; nor which session roles
   it gave, so a person's permissions in the list are their workspace role's, and a session role shows only once

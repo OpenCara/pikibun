@@ -549,7 +549,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     async follow(session, shown, followOptions = {}) {
       let at: Located;
       try { at = await locate(session); } catch (error) { throw refused(error); }
-      return client.view(at.address, at.session, shown, followOptions);
+      return client.view(at.address, at.session, shown, { ...followOptions, timeoutMs: askMs });
     },
   };
 }

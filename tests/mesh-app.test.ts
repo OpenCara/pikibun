@@ -329,7 +329,7 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
 
   const lost = live(ana, `${name!.session}.${away.device}`);
   t.after(() => lost.live.stop());
-  await until(async () => lost.statuses, found => found.includes("reconnecting"), "a session whose host is away being tried again");
+  await until(async () => lost.statuses, found => found.includes("reconnecting"), "a session whose host is away being tried again", 1200);
   assert.ok(lost.errors.length > 0 && lost.record() === undefined, "and saying why, without forgetting the session");
   lost.live.stop();
 
