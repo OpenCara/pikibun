@@ -279,7 +279,7 @@ export class LogStore {
 
   async sign<A extends AnyAction>(signer: DeviceSigner, kind: LogKindName, target: { log?: string; actor?: string }, action: A): Promise<LogEntry<A>> {
     const seen = target.log ? await this.heads(target.log) : [];
-    if (target.log && !seen.length) throw new Error("This host doesn't hold that log");
+    if (target.log && !seen.length) throw new Error("This device doesn't hold that log");
     const operation: LogOperation<AnyAction> = {
       ...(target.log ? { log: target.log } : {}), ...(target.actor ? { actor: target.actor } : {}),
       device: signer.device, seen, at: new Date().toISOString(), action,

@@ -40,6 +40,7 @@ export interface MeshEndpointOptions {
   onAddress?(address: MeshAddress): void;
   handle?(request: Exclude<MeshRequest, { type: "ping" }>, peer: string, asked: MeshAsked): Promise<MeshResponse | void> | MeshResponse | void;
   report?: MeshReport;
+  called?: "host" | "device";
 }
 
 export class MeshError extends Error {
@@ -156,6 +157,7 @@ export class MeshEndpoint {
   readonly #dialed = new Map<string, Promise<MeshConnection>>();
   readonly #gone = new WeakSet<MeshConnection>();
   readonly #report: MeshReport;
+  readonly #called: string;
   readonly #serving: Promise<void>;
   #handshakes = 0;
   #watch?: MeshWatch;
@@ -165,6 +167,7 @@ export class MeshEndpoint {
   private constructor(private readonly endpoint: MeshTransportEndpoint, private readonly options: MeshEndpointOptions) {
     this.device = base64url(endpoint.key);
     this.#report = options.report ?? (() => {});
+    this.#called = options.called ?? "host";
     this.#serving = this.#acceptLoop();
   }
 
@@ -269,7 +272,7 @@ export class MeshEndpoint {
         },
       };
       if (parsed.streamed) {
-        const refused = "refusal" in parsed ? parsed.refusal : misplaced ?? (held.watches >= meshLimits.watches ? refusal(429, "This host holds no more watches for one connection") : undefined);
+        const refused = "refusal" in parsed ? parsed.refusal : misplaced ?? (held.watches >= meshLimits.watches ? refusal(429, `This ${this.#called} holds no more watches for one connection`) : undefined);
         if (refused?.type === "error") await send({ type: "end", status: refused.status, reason: refused.error });
         else if ("request" in parsed) {
           held.watches++;
@@ -281,7 +284,7 @@ export class MeshEndpoint {
         }
       } else {
         const answer = "refusal" in parsed ? parsed.refusal
-          : misplaced ?? await within(this.#respond(parsed.request, peer, exchange), SERVE_TIMEOUT) ?? refusal(500, "This host gave no answer");
+          : misplaced ?? await within(this.#respond(parsed.request, peer, exchange), SERVE_TIMEOUT) ?? refusal(500, `This ${this.#called} gave no answer`);
         const limit = answer.type === "session" ? meshLimits.sessionAnswerBytes : meshLimits.answerBytes;
         let bytes = encoder.encode(JSON.stringify(answer));
         if (bytes.length > limit) bytes = encoder.encode(JSON.stringify(refusal(500, "The answer was too large to send")));
@@ -306,17 +309,17 @@ export class MeshEndpoint {
     const streamed = (meshStreamRequestTypes as readonly string[]).includes(type);
     const request = parseMeshRequest(value);
     if (request) return { request, streamed };
-    return { refusal: (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, "Invalid mesh request") : refusal(404, "This host doesn't answer that request"), streamed };
+    return { refusal: (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, "Invalid mesh request") : refusal(404, `This ${this.#called} doesn't answer that request`), streamed };
   }
 
   async #respond(request: MeshRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
     if (request.type === "ping") return { type: "pong", nonce: request.nonce };
-    if (!this.options.handle) return refusal(404, "This host doesn't answer that request");
+    if (!this.options.handle) return refusal(404, `This ${this.#called} doesn't answer that request`);
     try { return await this.options.handle(request, peer, asked); }
     catch (error) {
       if (error instanceof MeshError) return refusal(error.status, error.message.slice(0, 300));
       this.#report(`Answering a mesh request (${request.type}) failed`, error);
-      return refusal(500, "This host couldn't answer");
+      return refusal(500, `This ${this.#called} couldn't answer`);
     }
   }
 

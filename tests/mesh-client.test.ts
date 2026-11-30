@@ -4,6 +4,8 @@ import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
@@ -200,6 +202,7 @@ test("an app founds a person and a workspace, admits a host's person by a code i
   await assert.rejects(bo.sessions.listAt(tablet.address(), ws), refused(404, /keeps no sessions/), "and an app keeps none to ask for");
   await assert.rejects(cy.endpoint.ask(tablet.address(), { type: "log-ids", log: ws }, "log-ids"), refused(404, /device doesn't keep that log for you/), "an app gives a workspace's log to its members' devices only");
   await assert.rejects(cy.endpoint.ask(tablet.address(), { type: "kept" }, "kept"), refused(403));
+  assert.deepEqual((await cy.endpoint.request(tablet.address(), { type: "vote" } as never)).response, { type: "error", status: 404, error: "This device doesn't answer that request" });
   assert.deepEqual(Object.keys((await bo.endpoint.ask(tablet.address(), { type: "logs", logs: [ws, made.person] }, "logs")).summaries).sort(), [ws, made.person].sort());
 
   const spare = await app(t, "Spare tablet");
@@ -330,6 +333,11 @@ test("an app lists a workspace's hosts and their sessions, starts one, sends it 
   assert.ok(read.view.entries.length > written.view.entries.length);
   const stale = await follow(phone, view => view.entries.length === read.view.entries.length, { view: written.view, revision: "0".repeat(32) });
   assert.deepEqual(stale.view.entries.map(entry => entry.id), read.view.entries.map(entry => entry.id), "a revision the host no longer has is answered with the whole view");
+  const refit = follow(phone, view => !view.busy && view.entries.length > read.view.entries.length, { view: { ...read.view, entries: [] }, revision: read.revision });
+  await delay(300);
+  assert.equal((await phone.act(to, made.id, "submit", { content: "TEST_READ notes.txt", requestId: "third" })).status, 200);
+  assert.deepEqual((await refit).view.entries.slice(0, read.view.entries.length).map(entry => entry.id), read.view.entries.map(entry => entry.id),
+    "a view that the host's changes don't fit is asked for again, whole");
 
   assert.equal((await follow(reader, view => view.entries.length > 0)).view.sessionId, made.id, "a viewer's app reads it");
   await assert.rejects(reader.act(to, made.id, "submit", { content: "TEST_IDENTITY", requestId: "viewer" }), refused(403, /\(viewer\)/));
@@ -340,6 +348,18 @@ test("an app lists a workspace's hosts and their sessions, starts one, sends it 
   await shared.logs.setRole(ws, (await reader.identity())!.person, "none");
   assert.deepEqual(await ended, { type: "end", status: 404, reason: "This host has no such session for you" }, "a removal ends the watch of whom it removed");
   await assert.rejects(reader.act(to, made.id, "view", {}), refused(404));
+});
+
+test("the app's side, and the shared code it stands on, use nothing of Node.js or of a host", bounded, async () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const bundled = await build({
+    absWorkingDir: root, entryPoints: ["packages/client/src/mesh-client.ts"], bundle: true, platform: "browser", format: "esm", write: false, metafile: true, logLevel: "silent",
+  });
+  const sources = Object.keys(bundled.metafile.inputs).sort();
+  assert.ok(sources.includes("packages/shared/src/mesh-endpoint.ts") && sources.includes("packages/shared/src/mesh-logs.ts") && sources.includes("packages/shared/src/workspace-log.ts"), sources.join(", "));
+  assert.deepEqual(sources.filter(source => !/^packages\/(shared|client)\/src\/[a-z-]+\.ts$/.test(source)), [], "nothing of a host, and no package");
+  const text = bundled.outputFiles[0]!.text;
+  for (const absent of [/\bnode:/, /\bprocess\./, /\bBuffer\b/, /\brequire\(/, /withResolvers/, /AbortSignal\.any/]) assert.doesNotMatch(text, absent);
 });
 
 async function sameKeep(keep: MeshKeep): Promise<void> {

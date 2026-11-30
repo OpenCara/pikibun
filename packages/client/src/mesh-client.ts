@@ -126,7 +126,7 @@ export class MeshClient {
     let logs: MeshLogs | undefined;
     const endpoint = await MeshEndpoint.open({
       transport: options.transport, secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
-      ...(options.report ? { report: options.report } : {}),
+      ...(options.report ? { report: options.report } : {}), called: "device",
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
       handle: (request, peer) => {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
