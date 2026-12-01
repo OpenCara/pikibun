@@ -8,6 +8,7 @@ import test, { after, type TestContext } from "node:test";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
+import { sessionBranchName } from "../packages/shared/src/git-push.js";
 import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
 import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import type { SessionView } from "../packages/shared/src/types.js";
@@ -128,7 +129,7 @@ test("a session of the mesh clones its workspace's repository through its host a
   assert.ok(asked.some(item => item.path.includes("git-upload-pack")) && asked.every(item => item.authorized), "the host reads the repository itself, with its person's credential");
   assert.ok(!cloned.includes(token), "the token never enters the sandbox");
 
-  const branch = `pikibun/${mine}`;
+  const branch = sessionBranchName("Mine", mine);
   const pushed = await said(laptop, mine, `cd app && git switch -q -c ${branch} && echo work > work.txt && git add work.txt && git commit -q -m Work && git push -q origin ${branch} 2>&1; echo pushed=$?`);
   assert.match(pushed, /pushed=0/, pushed);
   assert.equal(git(bare, "log", "--format=%s", "-1", branch), "Work", "the session's branch is on the provider");
@@ -146,7 +147,7 @@ test("a session of the mesh clones its workspace's repository through its host a
   assert.match(lent, /cloned=0/, lent);
   assert.match(lent, /The upstream's first line/, lent);
   assert.ok(asked.length > 0 && asked.every(item => item.authorized), "a credential lent to the workspace reads for another member's session on the lender's host");
-  const theirBranch = `pikibun/${theirs}`;
+  const theirBranch = sessionBranchName("A member's", theirs);
   const unpushed = await said(b, theirs, `cd app && git switch -q -c ${theirBranch} && echo theirs > theirs.txt && git add theirs.txt && git commit -q -m Theirs && git push -q origin ${theirBranch} 2>&1; echo pushed=$?`);
   assert.match(unpushed, /pushed=[1-9]/, unpushed);
   assert.throws(() => git(bare, "rev-parse", "--verify", theirBranch), "one lent to read pushes nothing");

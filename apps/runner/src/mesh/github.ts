@@ -400,6 +400,80 @@ export class GitHubApi {
     return this.#refused(response, result, `GitHub did not merge ${fullName}#${pull}`);
   }
 
+  async defaultBranch(fullName: string): Promise<string> {
+    const branch = record((await this.get(`/repos/${fullName}`, 1024 * 1024)).value).default_branch;
+    if (typeof branch !== "string" || !branch) throw new RunnerError(502, "GitHub returned an unexpected repository");
+    return branch;
+  }
+
+  async branchTip(fullName: string, branch: string): Promise<string | null> {
+    try {
+      const commit = record((await this.get(`/repos/${fullName}/branches/${branch.split("/").map(encodeURIComponent).join("/")}`, 1024 * 1024)).value).commit;
+      const sha = commit && typeof commit === "object" ? (commit as Record<string, unknown>).sha : undefined;
+      return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+    } catch (error) {
+      if (error instanceof RunnerError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  #pull(value: unknown): { url: string; number: number; draft: boolean; node: unknown } {
+    const item = record(value);
+    let url: URL;
+    try { url = new URL(string(item.html_url)); } catch { throw new RunnerError(502, "GitHub returned an unexpected pull request"); }
+    if (url.protocol !== "https:" || url.hostname !== "github.com" || !Number.isSafeInteger(item.number) || (item.number as number) < 1) throw new RunnerError(502, "GitHub returned an unexpected pull request");
+    return { url: url.href, number: item.number as number, draft: item.draft === true, node: item.node_id };
+  }
+
+  async openBranchPullRequest(fullName: string, head: string): Promise<{ url: string; number: number } | null> {
+    const owner = fullName.split("/")[0]!;
+    const { value } = await this.get(`/repos/${fullName}/pulls?state=open&sort=created&direction=desc&per_page=10&head=${encodeURIComponent(`${owner}:${head}`)}`);
+    if (!Array.isArray(value)) return null;
+    for (const item of value) {
+      if (!item || typeof item !== "object") continue;
+      const from = (item as Record<string, unknown>).head;
+      const source = from && typeof from === "object" ? from as Record<string, unknown> : {};
+      const repository = source.repo && typeof source.repo === "object" ? source.repo as Record<string, unknown> : {};
+      if (source.ref !== head || String(repository.full_name ?? "").toLowerCase() !== fullName.toLowerCase()) continue;
+      const { url, number } = this.#pull(item);
+      return { url, number };
+    }
+    return null;
+  }
+
+  async openPullRequest(fullName: string, input: { head: string; base: string; title: string; body: string; draft?: boolean }): Promise<{ url: string; number: number; created: boolean; draft: boolean }> {
+    const unavailable = new RunnerError(502, "GitHub could not open or find the pull request. Look at the repository before asking again");
+    const creation = await this.#send("POST", `/repos/${fullName}/pulls`, { title: input.title, head: input.head, base: input.base, body: input.body, ...(input.draft ? { draft: true } : {}) });
+    if (!creation) throw unavailable;
+    const made = await this.#answer(creation, 1024 * 1024);
+    if (creation.status === 200 || creation.status === 201) {
+      const { node: _node, ...pull } = this.#pull(made);
+      return { ...pull, created: true };
+    }
+    if ([401, 403, 404].includes(creation.status)) this.#refused(creation, made, `GitHub did not open a pull request in ${fullName}`);
+    if (creation.status !== 422) throw unavailable;
+    const refusal = JSON.stringify(made ?? "").toLowerCase();
+    if (input.draft && /draft pull requests? (?:are|is) not supported|draft.*not (?:supported|available|enabled)/.test(refusal)) {
+      throw new RunnerError(422, "GitHub refused a draft pull request for this repository; open it without draft: true");
+    }
+    const owner = fullName.split("/")[0]!;
+    const found = (await this.get(`/repos/${fullName}/pulls?state=open&head=${encodeURIComponent(`${owner}:${input.head}`)}&base=${encodeURIComponent(input.base)}`)).value;
+    if (!Array.isArray(found) || !found[0]) this.#refused(creation, made, `GitHub did not open a pull request in ${fullName}`);
+    const { node, ...open } = this.#pull(found[0]);
+    if (input.draft !== false || !open.draft) return { ...open, created: false };
+    if (typeof node !== "string" || !/^[A-Za-z0-9_=-]{1,200}$/.test(node)) throw unavailable;
+    const patched = await fetch(`${API}/repos/${fullName}/pulls/${open.number}`, { method: "PATCH", redirect: "manual", signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
+      headers: { ...this.#headers(), "Content-Type": "application/json" }, body: JSON.stringify({ title: input.title, body: input.body }) }).catch(() => undefined);
+    await patched?.body?.cancel();
+    if (!patched || patched.status < 200 || patched.status >= 300) throw unavailable;
+    const marked = await this.#send("POST", "/graphql", { query: "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }", variables: { id: node } });
+    const answer = marked ? await this.#answer(marked, 65_536) : null;
+    const data = answer?.data && typeof answer.data === "object" ? (answer.data as Record<string, unknown>).markPullRequestReadyForReview : undefined;
+    const pull = data && typeof data === "object" ? (data as Record<string, unknown>).pullRequest : undefined;
+    if (!pull || typeof pull !== "object" || (pull as Record<string, unknown>).isDraft !== false) throw new RunnerError(409, "GitHub still marks the pull request as a draft; make it ready for review there");
+    return { ...open, created: false, draft: false };
+  }
+
   async #user(): Promise<string | undefined> {
     const known = this.memory.user(this.token);
     if (known) return known;

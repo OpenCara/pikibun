@@ -396,12 +396,12 @@ host's half of 5e and part 6a are on the cut-over's branch and have notes of the
   and a host gives a session what they say: the network it may reach, and its repositories, read without a
   credential ([A workspace's repositories and its network](mesh-repositories.md)).
 - **Step 6, part 6c, a host's store**: a host keeps its person's tokens for Git hosts and uses them for the
-  sessions it runs for that person, to clone, to push a session's branch, for a forge's API and for the GitHub
-  tools; and, lent to a workspace by an offer its owners and admins accept, for the sessions it runs for the
+  sessions it runs for that person, to clone, to push, to open a pull request on github.com, for a forge's API
+  and for the GitHub tools; and, lent to a workspace by an offer its owners and admins accept, for the sessions it runs for the
   workspace's other members
   ([A person's credentials, on their hosts](mesh-credentials.md)).
 
-The web build is a peer; the terminal and native builds aren't yet. A session of the mesh has no tool that opens a pull request
+The web build is a peer; the terminal and native builds aren't yet. A session of the mesh has no extensions, schedules or documents
 until the rest of step 6, so the sessions people use for work are still the Pikibun server's, which does all it
 did, until its host gives them to the mesh.
 

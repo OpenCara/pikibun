@@ -3,9 +3,9 @@
 Status: the first parts of 6c and 6d of [step 6](mesh.md#step-6-in-parts) of [the cut-over](mesh.md#the-cut-over),
 on its branch. A host keeps its person's tokens for Git hosts and uses them for the sessions it runs for that
 person: to clone, to push a session's branch, and for a forge's API. Lent to a workspace, a credential serves the
-sessions that host runs for the workspace's other members too, and the GitHub tools use the same credentials.
-Adding one from the app, syncing them among a person's hosts, a call through a lender's host from a session on
-another, and `git_push` with its pull request are not built. Where a
+sessions that host runs for the workspace's other members too, and the GitHub tools and `git_push` use the same
+credentials. Adding one from the app, syncing them among a person's hosts, a call through a lender's host from a
+session on another, and pull requests on forges other than github.com are not built. Where a
 choice here is the owner's to make, it is marked **Proposed**.
 
 [Decision 6](mesh.md#decisions): secrets never enter a log, a person's credentials live on the hosts they trust,
@@ -101,6 +101,28 @@ GitHub. The Pikibun server did, with the session owner's sign-in; here the sessi
 - **Nothing records these on the host beyond the session's own record.** The Pikibun server's audit log isn't
   rebuilt ([where its work goes](mesh.md#where-the-servers-work-goes)).
 
+## `git_push`
+
+A session of the mesh has a branch of its own, named as the Pikibun server named it: `pikibun/`, its title as a
+slug, and twelve digits of its ID. Git in its sandbox pushes that branch through the proxy
+([above](#what-a-session-gets)). The `git_push` tool pushes a clone from outside the sandbox and can open a pull
+request; the runner asks its host for a credential before, and tells it the outcome after, as it asked a Pikibun
+server.
+
+- **The host's person's own session pushes any branch or tag** of the workspace's repositories its credential
+  serves, as on the Pikibun server, where a workspace could forbid the default branch: that setting
+  [waits](mesh-repositories.md#the-commands-and-the-app).
+- **With a lent credential, a session pushes its own branch only**, and no tag. **Proposed**: it is what lending
+  says ("their sessions' branches"), and what the proxy already holds Git in the sandbox to.
+- **A pull request is opened by the host, on github.com**, for the tip that was pushed: if the branch moved in
+  between, none is opened. Its base is the one asked for, or the repository's default branch. One that is already
+  open for the branch is found and reported, and made ready for review where the push asks for that. A push that
+  asks for none is told of the open one for its branch.
+- **A push is completed once**, by the tool call that asked for its credential. What a host remembers of a push
+  between the two is in memory: a host that restarts in between opens no pull request for it, and the tool says
+  that completion wasn't confirmed.
+- **Other forges**: the branch is pushed, and a pull request is refused before the push, in words.
+
 ## What it doesn't protect against
 
 - **The host's own user**, and anything that runs as them, reads the tokens. A host is a computer its person
@@ -130,7 +152,9 @@ GitHub. The Pikibun server did, with the session owner's sign-in; here the sessi
   answers expected; what is remembered and a rate limit; a comment, an issue opened once, a merge, one GitHub
   refuses and one it doesn't confirm; and, on a host, that the tools reach the workspace's github.com
   repositories only, with its person's credential for their session and a lent one, by what it was lent for,
-  for another member's.
+  for another member's; and what a host answers `git_push`: the credential, what it refuses before a push, a pull
+  request opened for the pushed tip, one found and made ready, one linked, and a lent credential held to the
+  session's branch.
 
 ## Not checked, not built
 
@@ -143,10 +167,13 @@ GitHub. The Pikibun server did, with the session owner's sign-in; here the sessi
 - **A call through a lender's host** from a session on another host (the rest of part 6d): a lent credential
   serves on the hosts that keep it.
 - **Lending from the app**, and a screen that shows what a workspace was lent.
-- **`git_push` with its pull request**: a session of the mesh pushes its branch with Git itself, and opens no
-  pull request by a tool. Pull requests on other forges, and the Pikibun server's push identities, with it.
-- **The GitHub tools against GitHub.** They were run against a stand-in for its API that answers as the Pikibun
-  server's tests have it answer, and never by a session's own call: the model that tests use calls no such tool.
+- **Pull requests on GitLab, Bitbucket, Azure DevOps and Gitea**, which the Pikibun server opened, and its push
+  identities (a GitHub App's short-lived tokens and the like): a host pushes with a token someone gave it.
+- **Whether a workspace forbids pushes to a repository's default branch.**
+- **The GitHub tools and `git_push` against GitHub.** They were run against a stand-in for its API that answers
+  as the Pikibun server's tests have it answer, and never by a session's own call: the model that tests use calls
+  no such tool. The push itself, by the tool, wasn't run on the mesh at all: the runner's own tests cover it with
+  a Pikibun server's answers.
 - **GitHub Enterprise Server**, and reaching a repository outside the workspace.
 - **Tokens that expire or rotate**, sign-in with a provider (OAuth, GitHub's device flow), and a GitHub App's
   short-lived tokens: a credential is a token someone pasted.

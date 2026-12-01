@@ -225,8 +225,10 @@ test("a session of the mesh is bound to its workspace's log, its owner's person 
   const binding = meshBinding({ id, workspace: workspace!, title: "Fix it", model: faux, owner: { person: person!, name: "Cy", email: "cy@example.test" }, host: { device, person: hostPerson! } }, "2026-11-30T10:00:00.000Z");
   assert.deepEqual(validateBinding(JSON.parse(JSON.stringify(binding)), id, true), JSON.parse(JSON.stringify(binding)), "a device key names the host, whatever character it starts with");
   assert.deepEqual([binding.session.workspaceId, binding.session.ownerId, binding.session.connectorId, binding.session.connectorOwnerId], [workspace, person, device, hostPerson]);
-  assert.ok(binding.agent.tools.includes("write") && !binding.agent.tools.includes("git_push") && !binding.agent.tools.includes("sessions"), "no tool that needs a Pikibun server");
-  assert.deepEqual(hostedSession(binding, id), { id, workspace, owner: person, title: "Fix it", createdAt: "2026-11-30T10:00:00.000Z", model: faux });
+  assert.ok(binding.agent.tools.includes("write") && binding.agent.tools.includes("git_push") && binding.agent.tools.includes("github_read")
+    && !binding.agent.tools.includes("sessions") && !binding.agent.tools.includes("schedule"), "every tool but the ones only a Pikibun server serves");
+  assert.deepEqual([binding.session.repositoryMode, binding.session.branch], ["clone", `pikibun/fix-it-${id.replace(/[^0-9a-f]/g, "").slice(0, 12)}`], "it clones what it needs, and has a branch of its own");
+  assert.deepEqual(hostedSession(binding, id), { id, workspace, owner: person, title: "Fix it", createdAt: "2026-11-30T10:00:00.000Z", model: faux, branch: binding.session.branch });
   assert.equal(hostedSession(binding, "other"), undefined);
   assert.equal(hostedSession({ ...binding, session: { ...binding.session, workspaceId: "a-server-row" } }, id), undefined, "a session a Pikibun server made isn't one of the mesh's");
 });

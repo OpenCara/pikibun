@@ -171,13 +171,13 @@ test("a session a Pikibun server made is given a record of the mesh: its log, it
   const to = { workspace: workspace!, owner: { person: person!, name: "Bo of the mesh", email: `${person}@person.pikibun.invalid` }, host: { device, person: hostPerson! } };
   const binding = adoptedBinding(made, to);
   assert.deepEqual(validateBinding(JSON.parse(JSON.stringify(binding)), made.session.id, true), JSON.parse(JSON.stringify(binding)));
-  assert.deepEqual(hostedSession(binding, made.session.id), { id: made.session.id, workspace, owner: person, title: "Fix the parser", createdAt: "2026-10-01T09:00:00.000Z", model: faux });
+  assert.deepEqual(hostedSession(binding, made.session.id), { id: made.session.id, workspace, owner: person, title: "Fix the parser", createdAt: "2026-10-01T09:00:00.000Z", model: faux, branch: "pikibun/fix-the-parser-0b1a3e85e866" });
   assert.equal(serverMade(binding, made.session.id), undefined, "and once given it is no longer a Pikibun server's");
   assert.deepEqual([binding.session.connectorId, binding.session.connectorOwnerId, binding.session.repositoryMode, binding.session.branch, binding.session.hostEnvironment, binding.session.hostDirectory],
     [device, hostPerson, "clone", "pikibun/fix-the-parser-0b1a3e85e866", true, "/srv/work"]);
   assert.deepEqual([binding.owner.id, binding.owner.gitName, binding.owner.gitEmail, binding.owner.env, binding.owner.githubLogin], [person, "Bo of the mesh", `${person}@person.pikibun.invalid`, {}, null],
     "its owner's Git identity, account and environment were its owner's on the Pikibun server, and don't come along");
-  assert.deepEqual(binding.agent.tools, ["identity", "read_file", "write", "ls", "grep", "github_read"], "it keeps the tools it had, but for the ones only a Pikibun server serves");
+  assert.deepEqual(binding.agent.tools, ["identity", "read_file", "write", "ls", "grep", "git_push", "github_read"], "it keeps the tools it had, but for the ones only a Pikibun server serves");
   assert.equal(binding.agent.instructions, "Answer briefly.");
   assert.equal(adoptedBinding({ ...made, session: { ...made.session, createdAt: "not a time", title: " " } }, to).session.createdAt, "1970-01-01T00:00:00.000Z");
   assert.equal(adoptedBinding({ ...made, session: { ...made.session, title: " " } }, to).session.title, "Untitled session");

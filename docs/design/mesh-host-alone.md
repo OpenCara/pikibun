@@ -206,7 +206,7 @@ then the listing counts it. Where the new record can't be written for another re
 |---|---|
 | Its ID, its conversation and its files | Its owner's Git name and address, and their environment variables: they were its owner's on the Pikibun server. It commits as [any session of the mesh](mesh-sessions.md#which-sessions-belong-to-which-workspace) does |
 | The title it was started with, when, and its model | A later title, and whether it was archived: the Pikibun server kept those |
-| Its agent's instructions, and the tools it had | The tools only a Pikibun server serves: `git_push`, sources, schedules, other sessions. The GitHub tools are [its host's](mesh-credentials.md#the-github-tools) |
+| Its agent's instructions, and the tools it had | The tools only a Pikibun server serves: sources, schedules, other sessions. `git_push` and the GitHub tools are [its host's](mesh-credentials.md#the-github-tools) |
 | Where it runs: the sandbox or the host, the folder its owner chose, its clones and its session branch | The network, repositories and extensions, like every session of the mesh until [the steps that bring them](mesh-sessions.md#not-built) |
 | Being packed, if it was: its conversation is read, and nothing in the mesh unpacks it yet | Its session roles |
 

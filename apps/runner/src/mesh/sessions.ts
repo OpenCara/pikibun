@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -36,7 +37,12 @@ import {
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
 import { apiAuthorization, apiHostOf, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { GitHubApi } from "./github.js";
-import type { GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest } from "../../../../packages/shared/src/types.js";
+import type {
+  GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, GitPushOperation,
+  PushCompleteRequest, PushCompletionResult, PushCredential, PushCredentialRequest,
+} from "../../../../packages/shared/src/types.js";
+import { sessionBranch } from "../../../../packages/shared/src/git-push.js";
+import { repositoryPath } from "../../../../packages/shared/src/repositories.js";
 import { MeshViews } from "./views.js";
 
 const ALLOWED_FILE = "allowed.json";
@@ -139,6 +145,7 @@ export class MeshSessions {
   #reviewing?: Promise<void>;
 
   readonly credentials: HostCredentials;
+  readonly #pushes = new Map<string, { session: string; approval: string; repository: MeshRepository; operation: GitPushOperation; at: number }>();
 
   constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, options: MeshSessionsOptions = {}) {
     this.#failures = new FailureLog(options.log);
@@ -181,7 +188,8 @@ export class MeshSessions {
     return { authorize: request => this.authorize(request), workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
       apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach),
       githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
-      githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request) };
+      githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request),
+      pushCredential: (session, request) => this.pushCredential(session, request), pushComplete: (session, request) => this.pushComplete(session, request) };
   }
 
   #serving(): SessionRuntime {
@@ -379,6 +387,55 @@ export class MeshSessions {
   async githubIssue(session: HostedSession, request: GitHubIssueRequest): Promise<GitHubIssueResult> {
     const { api, fullName } = await this.#github(session, request.repository, true);
     return api.openIssue(fullName, request.title, request.body, this.#now);
+  }
+
+  async pushCredential(session: HostedSession, request: PushCredentialRequest): Promise<PushCredential> {
+    const operation = request.operation;
+    const followed = await this.#workspace(session.workspace);
+    const repository = followed ? workspaceRepositories(followed.state.settings).find(item => repositoryPath(item) === operation.repository) : undefined;
+    if (!followed || !repository || operation.directory === undefined) throw new RunnerError(403, "The push does not name a repository of this workspace");
+    const credential = await this.#credentialFor(session, followed.state, repository, true);
+    const own = session.owner === (await this.logs.me()).person;
+    if (!credential) {
+      throw new RunnerError(409, own ? `This host holds no credential for ${repository.host}: its person adds one with "pikibun mesh credential"`
+        : `This host's person lent this workspace no credential for ${repository.host} that writes, and this session is another member's`);
+    }
+    if (!own && (operation.tag !== undefined || operation.branch !== sessionBranch(session))) {
+      throw new RunnerError(403, `With a credential lent to the workspace, a session pushes its own branch only: ${sessionBranch(session)}`);
+    }
+    const pull = operation.pullRequest;
+    if (pull && operation.tag !== undefined) throw new RunnerError(400, "A tag push opens no pull request");
+    if (pull && repository.provider !== "github") throw new RunnerError(422, "A host of the mesh opens pull requests on github.com only so far; push the branch without one");
+    if (pull && (pull.base ?? await new GitHubApi(credential.token).defaultBranch(repository.fullName)) === operation.branch) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
+    const now = this.#now();
+    for (const [id, held] of this.#pushes) if (now - held.at > 2 * 60 * 60_000) this.#pushes.delete(id);
+    if (this.#pushes.size >= 1000) throw new RunnerError(429, "This host has too many pushes it hasn't heard the end of");
+    const credentialId = randomBytes(16).toString("hex");
+    this.#pushes.set(credentialId, { session: session.id, approval: request.approvalId, repository, operation, at: now });
+    return { credentialId, remote: meshRepositoryRemote(repository), authorization: gitAuthorization(credential), expiresAt: new Date(now + 60 * 60_000).toISOString() };
+  }
+
+  async pushComplete(session: HostedSession, request: PushCompleteRequest): Promise<PushCompletionResult> {
+    const held = this.#pushes.get(request.credentialId);
+    if (!held || held.session !== session.id || held.approval !== request.approvalId) throw new RunnerError(403, "This completion does not match a push this host gave a credential for");
+    this.#pushes.delete(request.credentialId);
+    const { repository, operation } = held;
+    if ((request.outcome !== "pushed" && request.outcome !== "up-to-date") || !request.tip || repository.provider !== "github" || operation.tag !== undefined) return {};
+    const followed = await this.#workspace(session.workspace);
+    if (!followed || !workspaceRepositories(followed.state.settings).some(item => item.id === repository.id)) throw new RunnerError(403, "That repository is no longer one of this workspace's; the pull request was not opened");
+    const credential = await this.#credentialFor(session, followed.state, repository, true);
+    if (!credential) throw new RunnerError(409, "This host no longer holds a credential that writes to that repository; the pull request was not opened");
+    const api = new GitHubApi(credential.token);
+    const pull = operation.pullRequest;
+    if (!pull) {
+      const linked = await api.openBranchPullRequest(repository.fullName, operation.branch).catch(() => null);
+      return linked ? { pullRequest: { ...linked, created: false } } : {};
+    }
+    if (await api.branchTip(repository.fullName, operation.branch) !== request.tip) throw new RunnerError(409, "The pushed branch moved; the pull request was not opened");
+    const base = pull.base ?? await api.defaultBranch(repository.fullName);
+    if (base === operation.branch) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
+    const opened = await api.openPullRequest(repository.fullName, { head: operation.branch, base, title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
+    return { pullRequest: { url: opened.url, number: opened.number, created: opened.created, ...(pull.draft === undefined ? {} : { draft: opened.draft }) } };
   }
 
   async authorize(request: AuthorizationRequest): Promise<AuthorizationResult> {

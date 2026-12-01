@@ -204,3 +204,73 @@ test("a host's GitHub tools reach its workspace's github.com repositories only, 
   assert.equal((await authority.githubComment(theirs, { ...effect, repository: "owner/repo", issue: 9, body: "Yes" })).id, 5);
   assert.ok(!JSON.stringify((await a.logs.store.workspace(ws))!.offers).includes(token));
 });
+
+test("git_push gets the credential that serves the session, and its pull request is opened by the session's host", bounded, async t => {
+  const [a, b] = await Promise.all([host(t, "Host"), host(t, "Bo")]);
+  const ws = await a.logs.foundWorkspace("Team");
+  const code = decodeMeshCode(await a.logs.inviteCode(ws, "collaborator"));
+  assert.ok(code?.kind === "join");
+  await b.logs.join(code);
+  for (let attempt = 0; !(await a.logs.members(ws)).some(member => member.person === b.person && member.devices > 0); attempt++) {
+    assert.ok(attempt < 400, "the member joining");
+    await delay(50);
+  }
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "owner/repo" }));
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000bb"), meshRepositoryValue({ provider: "gitlab", host: "gitlab.example.org", fullName: "team/tools" }));
+  const authority = a.sessions.authority();
+  const session = (owner: string, branch: string): HostedSession => ({ id: `s${"4".repeat(32)}`, workspace: ws, owner, title: "Work", createdAt: new Date().toISOString(), model: { provider: "faux", modelId: "faux-1" }, branch });
+  const [mine, theirs] = [session(a.person, "pikibun/work-444444444444"), session(b.person, "pikibun/work-444444444444")];
+  const push = (branch: string, more: Record<string, unknown> = {}) => ({ kind: "git.push" as const, repository: "owner/repo", directory: "repo", branch, commit: headSha, ...more });
+  const ask = (hosted: HostedSession, operation: ReturnType<typeof push>, approvalId = "tool-1") => authority.pushCredential(hosted, { sessionId: hosted.id, approvalId, actorId: hosted.owner, operation, admissionId: "admission" });
+  let pulls: Record<string, unknown>[] = [];
+  let creation: (body: Record<string, unknown>) => Response = body => {
+    const made = { number: 31, html_url: "https://github.com/owner/repo/pull/31", draft: body.draft === true, node_id: "PR_node31", head: { ref: body.head, repo: { full_name: "owner/repo" } } };
+    pulls = [made];
+    return Response.json(made, { status: 201 });
+  };
+  const { calls } = github(t, {
+    [api]: () => Response.json({ id: 7, full_name: "owner/repo", default_branch: "main" }),
+    [`${api}/branches/pikibun/work-444444444444`]: () => Response.json({ name: "pikibun/work-444444444444", commit: { sha: headSha } }),
+    [`${api}/branches/feature`]: () => Response.json({ name: "feature", commit: { sha: "e".repeat(40) } }),
+    [`POST ${api}/pulls`]: init => creation(JSON.parse(String(init?.body)) as Record<string, unknown>),
+    [`PATCH ${api}/pulls/31`]: () => Response.json({}),
+    "POST https://api.github.com/graphql": () => Response.json({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } }),
+  });
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith(`${api}/pulls?state=open`) ? Response.json(pulls) : real(input, init)));
+
+  await assert.rejects(ask(mine, push("feature")), refused(409, /holds no credential for github\.com/));
+  const credential = await a.sessions.credentials.add({ host: "github.com", token, account: "ada" });
+  await assert.rejects(ask(mine, { ...push("feature"), repository: "other/place" }), refused(403, /does not name a repository of this workspace/));
+  await assert.rejects(ask(mine, push("main", { pullRequest: { title: "T", body: "B" } })), refused(400, /base must differ from the pushed branch/));
+  await assert.rejects(ask(mine, push("feature", { tag: "v1", pullRequest: { title: "T", body: "B" } })), refused(400, /A tag push opens no pull request/));
+  await assert.rejects(ask(mine, { ...push("feature", { pullRequest: { title: "T", body: "B" } }), repository: "gitlab.example.org/team/tools" }), refused(409, /holds no credential for gitlab\.example\.org/));
+
+  const given = await ask(mine, push("feature", { pullRequest: { title: "Add it", body: "Because", draft: true } }));
+  assert.deepEqual([given.remote, given.authorization], ["https://github.com/owner/repo.git", `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`], "the host's person pushes any branch of theirs with their own credential");
+  await assert.rejects(authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-other", credentialId: given.credentialId, outcome: "pushed", tip: headSha }), refused(403, /does not match a push/));
+  await assert.rejects(authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-1", credentialId: given.credentialId, outcome: "pushed", tip: headSha }), refused(409, /pushed branch moved/),
+    "a pull request is opened only for the tip that was pushed");
+  await assert.rejects(authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-1", credentialId: given.credentialId, outcome: "pushed", tip: headSha }), refused(403, /does not match a push/), "and a push is completed once");
+
+  const own = await ask(mine, push("pikibun/work-444444444444", { pullRequest: { title: "Add it", body: "Because", draft: true } }), "tool-2");
+  assert.deepEqual(await authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-2", credentialId: own.credentialId, outcome: "pushed", tip: headSha }),
+    { pullRequest: { url: "https://github.com/owner/repo/pull/31", number: 31, created: true, draft: true } });
+  assert.ok(calls.includes(`POST ${api}/pulls`));
+  creation = () => Response.json({ message: "Validation Failed", errors: [{ message: "A pull request already exists for owner:pikibun/work-444444444444." }] }, { status: 422 });
+  const again = await ask(mine, push("pikibun/work-444444444444", { pullRequest: { title: "Add it", body: "Ready now", draft: false } }), "tool-3");
+  assert.deepEqual(await authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-3", credentialId: again.credentialId, outcome: "up-to-date", tip: headSha }),
+    { pullRequest: { url: "https://github.com/owner/repo/pull/31", number: 31, created: false, draft: false } }, "a pull request that is there is found, and made ready for review where the push asks");
+  assert.ok(calls.includes(`PATCH ${api}/pulls/31`) && calls.includes("POST https://api.github.com/graphql"));
+  const plain = await ask(mine, push("pikibun/work-444444444444"), "tool-4");
+  assert.deepEqual(await authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-4", credentialId: plain.credentialId, outcome: "pushed", tip: headSha }),
+    { pullRequest: { url: "https://github.com/owner/repo/pull/31", number: 31, created: false } }, "a push that asks for none is told of the open one for its branch");
+  const failed = await ask(mine, push("pikibun/work-444444444444", { pullRequest: { title: "T", body: "B" } }), "tool-5");
+  assert.deepEqual(await authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-5", credentialId: failed.credentialId, outcome: "failed" }), {}, "a push that failed opens nothing");
+
+  await assert.rejects(ask(theirs, push("pikibun/work-444444444444")), refused(409, /lent this workspace no credential for github\.com that writes/));
+  await a.logs.lendCredential(ws, { id: credential.id, provider: "github", host: "github.com", account: "ada", writes: true }, true);
+  assert.equal((await ask(theirs, push("pikibun/work-444444444444"), "tool-6")).remote, "https://github.com/owner/repo.git");
+  await assert.rejects(ask(theirs, push("feature"), "tool-7"), refused(403, /lent to the workspace, a session pushes its own branch only: pikibun\/work-444444444444/));
+  await assert.rejects(ask(theirs, push("pikibun/work-444444444444", { tag: "v1" }), "tool-8"), refused(403, /its own branch only/));
+});

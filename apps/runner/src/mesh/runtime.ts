@@ -4,11 +4,13 @@ import { join } from "node:path";
 import type { LocalModelSummary } from "../../../../packages/shared/src/connector.js";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
+import { sessionBranchName } from "../../../../packages/shared/src/git-push.js";
 import { meshLimits, type MeshModel } from "../../../../packages/shared/src/mesh.js";
 import type { ApiAccessKind, ApiCredentialGrant, ApiReach, EgressGrant, GitDirectGrant, GitDirectRequest } from "../../../../packages/shared/src/network.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import {
   canonicalToolName, retiredToolNames, toolNames, type GitHubCommentRequest, type GitHubIssueRequest, type GitHubIssueResult, type GitHubIssueView, type GitHubMergeRequest, type GitHubMergeResult, type GitHubReadRequest,
+  type PushCompleteRequest, type PushCompletionResult, type PushCredential, type PushCredentialRequest,
   type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView,
 } from "../../../../packages/shared/src/types.js";
 import type { LogLine } from "../failure-log.js";
@@ -16,7 +18,7 @@ import { RunnerError } from "../protocol.js";
 import { actOnSession, RunnerService, type SessionAction } from "../server.js";
 import type { RunnerConfig } from "../session.js";
 
-const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["git_push", "schedule", "sessions", "source_read"];
+const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["schedule", "sessions", "source_read"];
 const AGENT = "mesh";
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const BINDING_BYTES = 4 * 1024 * 1024;
@@ -43,6 +45,7 @@ export interface HostedSession {
   title: string;
   createdAt: string;
   model: { provider: string; modelId: string };
+  branch?: string;
 }
 
 export interface SessionAuthority {
@@ -55,6 +58,8 @@ export interface SessionAuthority {
   githubComment(session: HostedSession, request: GitHubCommentRequest): Promise<{ id: number; url: string }>;
   githubMerge(session: HostedSession, request: GitHubMergeRequest): Promise<GitHubMergeResult>;
   githubIssue(session: HostedSession, request: GitHubIssueRequest): Promise<GitHubIssueResult>;
+  pushCredential(session: HostedSession, request: PushCredentialRequest): Promise<PushCredential>;
+  pushComplete(session: HostedSession, request: PushCompleteRequest): Promise<PushCompletionResult>;
 }
 
 export interface SessionStart {
@@ -100,7 +105,10 @@ export function hostedSession(value: unknown, id: string): HostedSession | undef
   if (!session || session.id !== id || typeof session.workspaceId !== "string" || !OPERATION_ID.test(session.workspaceId)
     || typeof session.ownerId !== "string" || !OPERATION_ID.test(session.ownerId) || typeof session.title !== "string" || typeof session.createdAt !== "string"
     || !model || typeof model.provider !== "string" || typeof model.modelId !== "string") return undefined;
-  return { id, workspace: session.workspaceId, owner: session.ownerId, title: session.title, createdAt: session.createdAt, model: { provider: model.provider, modelId: model.modelId } };
+  return {
+    id, workspace: session.workspaceId, owner: session.ownerId, title: session.title, createdAt: session.createdAt, model: { provider: model.provider, modelId: model.modelId },
+    ...(typeof session.branch === "string" && session.branch ? { branch: session.branch } : {}),
+  };
 }
 
 export function meshBinding(start: SessionStart, createdAt: string): RunnerBinding {
@@ -109,6 +117,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
     session: {
       id: start.id, workspaceId: start.workspace, ownerId: start.owner.person, ownerName: start.owner.name, agentVersionId: AGENT, title: start.title, policyVersion: 1,
       status: "ready", createdAt, connectorId: start.host.device, connectorOwnerId: start.host.person, repositoryMode: "clone",
+      branch: sessionBranchName(start.title, start.id),
     },
     owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
     agent: {
@@ -153,7 +162,7 @@ export function adoptedBinding(server: RunnerBinding, to: Pick<SessionStart, "wo
   const binding = meshBinding({ id: server.session.id, title, model: { provider: server.model.provider, modelId: server.model.modelId }, ...to },
     new Date(Number.isFinite(made) ? made : 0).toISOString());
   const { repositories, repositoryMode, branch, hostEnvironment, hostDirectory } = server.session;
-  const { repositoryMode: _mesh, ...session } = binding.session;
+  const { repositoryMode: _mode, branch: _branch, ...session } = binding.session;
   return {
     ...binding,
     session: {
@@ -192,7 +201,10 @@ export class RunnerRuntime implements SessionRuntime {
       egressGrant: async session => authority.egress(await this.#hostedBy(session)),
       gitDirect: async (session, request) => authority.gitDirect(await this.#hostedBy(session), request),
       gitRelay: async () => { throw new RunnerError(403, NO_CREDENTIAL); },
-      apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach), readBackup: refuse, pushCredential: refuse, pushComplete: refuse,
+      apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach),
+      readBackup: refuse,
+      pushCredential: async request => authority.pushCredential(await this.#hostedBy(request.sessionId), request),
+      pushComplete: async request => authority.pushComplete(await this.#hostedBy(request.sessionId), request),
       githubRead: async request => authority.githubRead(await this.#hostedBy(request.sessionId), request),
       githubComment: async request => authority.githubComment(await this.#hostedBy(request.sessionId), request),
       githubMerge: async request => authority.githubMerge(await this.#hostedBy(request.sessionId), request),
