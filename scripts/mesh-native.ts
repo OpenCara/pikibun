@@ -63,9 +63,9 @@ async function toolchain(): Promise<string> {
   const pinned = /^iroh = \{ version = "=([0-9.]+)"/m.exec(await readFile(join(crate, "Cargo.toml"), "utf8"))?.[1];
   const named = /^const IROH: &str = "([0-9.]+)";$/m.exec(await readFile(join(crate, "src", "lib.rs"), "utf8"))?.[1];
   if (!pinned || pinned !== named) throw new Error(`apps/nsh/ext/pikibun-mesh pins iroh ${pinned ?? "at no exact version"} in Cargo.toml and names ${named ?? "none"} in src/lib.rs`);
-  const found = spawnSync("cargo", ["--version"], { encoding: "utf8", env: { ...process.env, RUSTUP_TOOLCHAIN: channel } });
+  const found = spawnSync("rustc", ["--version"], { encoding: "utf8", env: { ...process.env, RUSTUP_TOOLCHAIN: channel } });
   if (found.status !== 0 || !found.stdout.includes(` ${channel} `)) {
-    throw new Error(`The mesh's Rust module is built with Rust ${channel} (rustup toolchain install ${channel} --profile minimal, from https://rustup.rs): ${(found.stderr || found.stdout || "no cargo on the PATH").trim().split("\n")[0]}`);
+    throw new Error(`The mesh's Rust module is built with Rust ${channel} (rustup toolchain install ${channel} --profile minimal, from https://rustup.rs): ${(found.stderr || found.stdout || "no rustc on the PATH").trim().split("\n")[0]}`);
   }
   return channel;
 }

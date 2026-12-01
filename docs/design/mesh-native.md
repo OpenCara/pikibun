@@ -193,10 +193,18 @@ and the proof's little client waits for a relay of its own and names itself by t
 and to the host that is to dial it. `--package <target>` packages the app for a target instead, to see that it builds and how large
 it is. `--update-locks` takes the lock files a build wrote as the pinned ones.
 
-`.github/workflows/mesh-native.yml` runs these as eight jobs, for the pull requests that change the module, the
-proof, or the mesh's code in `packages/shared` and `apps/runner` that the proof speaks to, and by hand. It is a
-workflow of its own and not a job of `ci.yml`, so a pull request's `verify` doesn't wait for it: every job compiles
-Native Shell and iroh from nothing, and the slowest took forty to fifty minutes.
+`.github/workflows/mesh-native.yml` runs these as eleven jobs, for the pull requests that change the module, the
+proof, or the mesh's code in `packages/shared` and `apps/runner` that the proof speaks to, once they are ready for
+review (on a draft, by hand), for the same changes on main, and by hand. It is a workflow of its own and not a job of
+`ci.yml`, so a pull request's `verify` doesn't wait for it. A job with nothing built compiles Native Shell and iroh,
+some 700 crates, and the slowest took an hour; so each builds with huacnlee/cargo, the Cargo Native Shell recommends,
+which builds the crates from crates.io once for every build of the job, and keeps them in the job's cache for its next
+run (`.github/actions/cargo`), with no debug info and no incremental state, as Native Shell's own CI builds. main's
+runs save the caches every pull request starts from; a pull request's own go when it closes (`cache-cleanup.yml`).
+Two things follow from that Cargo. Its version is its own, not the Rust's, so `scripts/nsh.mjs` and
+`scripts/mesh-native.ts` check the pinned Rust by `rustc --version`, the rustup proxy that `RUSTUP_TOOLCHAIN` still
+picks. And it keeps builds in its own directories whatever `CARGO_TARGET_DIR` says, so `packages/tui/scripts/host.mjs`
+takes the terminal host from the executable Cargo's JSON messages name rather than from a path in a target directory.
 
 ### What was run, and where
 

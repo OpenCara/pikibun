@@ -19,6 +19,12 @@ inputs:
       A hash of the lockfiles the job builds with (hashFiles(...)). A new one saves a new cache, first restored from the
       newest one of the same name, so a change of a few crates rebuilds only those.
     required: true
+  save:
+    description: >
+      Whether the job saves what it built when no cache had its lockfiles' hash: "false" for runs whose caches no later
+      run could read, such as a release tag's.
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -93,7 +99,18 @@ runs:
     # downloaded .crate archives are left out: Cargo fetches them in seconds, and the repository's 10 GB of cache keeps
     # more of the builds that take minutes. A pull request's caches go when it closes (cache-cleanup.yml).
     - name: Cache the dependencies' builds
+      if: inputs.save != 'false'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          ~/.cargo/registry/index/
+          ~/.cargo/git/db/
+          ~/.cargo/targets/shared-deps/
+        key: ${{ steps.key.outputs.prefix }}${{ inputs.lockfiles }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+    - name: Restore the dependencies' builds
+      if: inputs.save == 'false'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: |
           ~/.cargo/registry/index/
