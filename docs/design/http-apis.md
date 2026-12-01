@@ -1,5 +1,7 @@
 # HTTP APIs as workspace tools
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 A workspace's remote MCP servers ([extension-planes.md](extension-planes.md), "Phase 3 as built") give sessions tools
 whose credentials stay in the Pikibun server's vault. Many services people want to share that way have no MCP server
 Pikibun can use, only an HTTP API with an API key: Tripo's 3D generation API, whose hosted MCP server signs in only with

@@ -1,5 +1,5 @@
 export type MeshFate = "logs" | "host" | "device" | "gone" | "waits";
-export type MeshStep = "5" | "6" | "7" | "open";
+export type MeshStep = "7" | "open" | "later";
 
 export interface MeshMapRow {
   method: string;
@@ -12,10 +12,9 @@ export interface MeshMapRow {
 }
 
 export const meshSteps: Record<MeshStep, string> = {
-  "5": "the rest of step 5: a host has no action for it yet",
-  "6": "step 6: credentials, repositories, extensions and what members offer a workspace",
   "7": "step 7: relays of our own, backups and notifications",
   open: "an open question of the design",
+  later: "it went with the Pikibun server, and no step of the move builds it again",
 };
 
 const rows: MeshMapRow[] = [];
@@ -154,42 +153,42 @@ gone("POST", "/api/deleted-workspaces/:workspace/restore", "Restoring a deleted 
 gone("DELETE", "/api/deleted-workspaces/:workspace", "Deleting a workspace for good", deleted);
 
 const documents = "A person's document accounts";
-waits("6", "GET", "/api/source-accounts", documents);
-waits("6", "PUT DELETE", "/api/source-accounts/:provider", documents);
-waits("6", "GET", "/api/source-accounts/:provider/oauth/start", documents);
+waits("later", "GET", "/api/source-accounts", documents);
+waits("later", "PUT DELETE", "/api/source-accounts/:provider", documents);
+waits("later", "GET", "/api/source-accounts/:provider/oauth/start", documents);
 const mcp = "A person's remote MCP servers and their sign-ins";
-waits("6", "GET POST", "/api/mcp-connections", mcp);
-waits("6", "POST", "/api/mcp-servers/oauth/app/finish", mcp);
-waits("6", "GET POST PUT PATCH DELETE", "/api/mcp-connections/*", mcp);
+waits("later", "GET POST", "/api/mcp-connections", mcp);
+waits("later", "POST", "/api/mcp-servers/oauth/app/finish", mcp);
+waits("later", "GET POST PUT PATCH DELETE", "/api/mcp-connections/*", mcp);
 
 logs("GET POST", `${W}/repositories`, "A workspace's repositories, each a setting in its log");
 logs("DELETE", `${W}/repositories/:repository`, "A workspace's repositories, each a setting in its log");
 logs("PUT", `${W}/repositories/:repository/lfs`, "Git LFS for one of a workspace's repositories, in its setting");
-waits("6", "PUT", `${W}/repositories/:repository/:setting`, "Who pushes to a repository's default branch, and whose account reads it");
+waits("later", "PUT", `${W}/repositories/:repository/:setting`, "Who pushes to a repository's default branch, and whose account reads it");
 const sources = "A workspace's sources";
-waits("6", "GET POST", `${W}/sources`, sources);
-waits("6", "DELETE", `${W}/sources/:source`, sources);
-waits("6", "PUT", `${W}/sources/:source/read-as`, sources);
+waits("later", "GET POST", `${W}/sources`, sources);
+waits("later", "DELETE", `${W}/sources/:source`, sources);
+waits("later", "PUT", `${W}/sources/:source/read-as`, sources);
 const servers = "A workspace's MCP servers";
-waits("6", "GET POST", `${W}/mcp-servers`, servers);
-waits("6", "GET POST PATCH DELETE", `${W}/mcp-servers/*`, servers);
+waits("later", "GET POST", `${W}/mcp-servers`, servers);
+waits("later", "GET POST PATCH DELETE", `${W}/mcp-servers/*`, servers);
 logs("GET PUT", `${W}/network-policy`, "A workspace's network policy, a setting in its log");
 const database = "A workspace's database";
-waits("6", "GET PUT DELETE", `${W}/database`, database);
-waits("6", "POST", `${W}/database/import`, database);
+waits("later", "GET PUT DELETE", `${W}/database`, database);
+waits("later", "POST", `${W}/database/import`, database);
 waits("7", "PUT", `${W}/database/automatic-backups`, database);
-waits("6", "PUT DELETE", `${W}/database/consent`, database);
-waits("6", "GET", `${W}/build-caches`, "A workspace's build caches");
-waits("6", "PUT DELETE", `${W}/build-caches/:cache`, "A workspace's build caches");
-waits("6", "GET PUT", `${W}/memory`, "A workspace's memory");
-waits("6", "POST", `${W}/memory/notes`, "A workspace's memory");
-const schedules = "Schedules";
-waits("6", "GET POST", `${W}/schedules`, schedules);
-waits("6", "PATCH DELETE", `${W}/schedules/:schedule`, schedules);
-waits("6", "POST", `${W}/schedules/:schedule/run`, schedules);
-waits("6", "GET", `${W}/auto-mode`, "Choosing a host and a model automatically");
-waits("6", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model automatically");
-waits("6", "POST", `${W}/preset`, "A workspace's presets");
+waits("later", "PUT DELETE", `${W}/database/consent`, database);
+waits("later", "GET", `${W}/build-caches`, "A workspace's build caches");
+waits("later", "PUT DELETE", `${W}/build-caches/:cache`, "A workspace's build caches");
+waits("later", "GET PUT", `${W}/memory`, "A workspace's memory");
+waits("later", "POST", `${W}/memory/notes`, "A workspace's memory");
+const schedules = "A workspace's schedules across its hosts: each host keeps and runs its own sessions' schedules, which a session's panel lists";
+waits("later", "GET POST", `${W}/schedules`, schedules);
+waits("later", "PATCH DELETE", `${W}/schedules/:schedule`, schedules);
+waits("later", "POST", `${W}/schedules/:schedule/run`, schedules);
+waits("later", "GET", `${W}/auto-mode`, "Choosing a host and a model automatically");
+waits("later", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model automatically");
+waits("later", "POST", `${W}/preset`, "A workspace's presets");
 waits("7", "GET", `${W}/export`, "A workspace's export");
 
 const hostSettings = "Other people who manage a host: a host answers for its settings to its own person's devices alone";
@@ -198,15 +197,15 @@ host("PATCH", `${C}/config`, "A host's own settings, which the host keeps and ch
 host("PATCH", `${C}/models`, "Which of its models a host offers, which it keeps and changes for its own person's devices");
 waits("open", "PUT DELETE", `${C}/admins/:person`, hostSettings);
 host("PUT DELETE", `${C}/host-grants/:workspace`, "Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it");
-waits("6", "GET PATCH", `${C}/extensions`, "A host's extensions");
-waits("6", "POST", `${C}/extensions/requests`, "A host's extensions");
+waits("later", "GET PATCH", `${C}/extensions`, "A host's extensions");
+waits("later", "POST", `${C}/extensions/requests`, "A host's extensions");
 host("GET", `${C}/directories`, "Browsing the directories of one of the person's own hosts");
 
 host("POST", `${S}/fork`, "A session started on the same host with another's conversation up to an entry");
-waits("5", "POST", `${S}/media`, "Playing a video or a sound from a session's files");
-waits("5", "POST", `${S}/migrate`, "Moving a session to another host");
-waits("5", "GET", `${S}/migrations`, "Moving a session to another host");
-waits("5", "POST", `${S}/migrations/:migration/cancel`, "Moving a session to another host");
+waits("later", "POST", `${S}/media`, "Playing a video or a sound from a session's files");
+waits("later", "POST", `${S}/migrate`, "Moving a session to another host");
+waits("later", "GET", `${S}/migrations`, "Moving a session to another host");
+waits("later", "POST", `${S}/migrations/:migration/cancel`, "Moving a session to another host");
 const backups = "A session's backups";
 waits("7", "POST", `${S}/backup`, backups);
 waits("7", "GET", `${S}/backups`, backups);
@@ -217,7 +216,7 @@ host("GET", `${S}/connections`, "The sessions a session started and the messages
 host("GET POST", `${S}/schedules`, "A session's schedules, kept and run by its host");
 host("PATCH DELETE", `${S}/schedules/:schedule`, "A session's schedules, kept and run by its host");
 host("POST", `${S}/schedules/:schedule/run`, "A session's schedules, kept and run by its host");
-waits("6", "GET", `${S}/pull-request`, "A session's pull request");
+waits("later", "GET", `${S}/pull-request`, "A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state");
 const shared = "A page for someone who is no member";
 waits("open", "PUT", `${S}/audience-sharing`, shared);
 waits("open", "GET PUT DELETE", `${S}/link`, shared);

@@ -1,5 +1,7 @@
 # Artifacts
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Status: implemented (#401). The user's view is in [Sessions → Artifacts](../sessions.md#artifacts); this note says why it
 is built the way it is. It follows Pine v2's `pine.artifacts` (`v2/docs/artifacts.md` in `igaryhe/pine`), kept smaller
 and fitted to Pikibun's host, Pikibun server and client.

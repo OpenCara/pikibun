@@ -261,11 +261,11 @@ server.
   identities (a GitHub App's short-lived tokens and the like): a host pushes with a token someone gave it.
 - **Whether a workspace forbids pushes to a repository's default branch.**
 - **The GitHub tools and `git_push` against GitHub.** They were run against a stand-in for its API that answers
-  as the Pikibun server's tests have it answer, and never by a session's own call: the model that tests use calls
-  no such tool. The push itself, by the tool, wasn't run on the mesh at all: the runner's own tests cover it with
-  a Pikibun server's answers.
+  as the Pikibun server's tests had it answer, and never by a session's own call. The push itself, by the tool,
+  wasn't run on the mesh at all: the runner's own tests cover it, through the seam its tests still use
+  ([what it replaced](mesh-sessions.md#what-it-replaced)).
 - **GitHub Enterprise Server**, and reaching a repository outside the workspace.
 - **Tokens that expire or rotate**, sign-in with a provider (OAuth, GitHub's device flow), and a GitHub App's
   short-lived tokens: a credential is a token someone pasted.
-- **Document and MCP credentials.**
+- **Document and MCP credentials**: [not built](mesh.md#what-went-with-the-pikibun-server), with what used them.
 - **Windows**: the files' modes mean nothing there, as for a host's other private files.

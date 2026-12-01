@@ -1,5 +1,7 @@
 # Desktop app user guide
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](../design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](../how-it-works.md), [Hosts](../hosts.md) and [what went with the server](../design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 The Pikibun app for Mac, Windows and Linux can play three roles. Pick the one that matches how you want to use Pikibun, and switch whenever your needs change:
 
 | Mode | Choose it when | What runs on this computer | Guide |

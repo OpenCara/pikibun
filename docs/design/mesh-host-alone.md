@@ -1,43 +1,35 @@
 # A host with no Pikibun server, and the sessions a Pikibun server made
 
-Status: built on hosts, on the branch of [the cut-over](mesh.md#the-cut-over), as the host's half of part 5e of
+Status: built, on the branch of [the cut-over](mesh.md#the-cut-over), as part 5e of
 [step 5](mesh.md#step-5-in-parts) (`connector.ts`, `connect-cli.ts`, `app-host.ts`, `imported-members.ts`,
 `mesh-cli.ts` and `server.ts` in `apps/runner/src`, `runtime.ts`, `sessions.ts` and `host.ts` in
 `apps/runner/src/mesh`, and what a record is in `packages/shared/src/mesh.ts`, with `tests/mesh-host-alone.test.ts`).
-The other half of 5e deletes the relay, its tickets, the authorization callback, pairing codes and invitations, and
-waits until every build of the app is a peer: nothing here deletes them. Where a choice is the owner's to make, it is
-marked **Proposed**. [What is built](#what-is-built) says how each part was checked, and [Not built](#not-built) what
-is left.
+The relay, its tickets, the authorization callback, pairing codes and invitations are deleted with the rest of the
+Pikibun server. Where a choice is the owner's to make, it is marked **Proposed**. [What is built](#what-is-built)
+says how each part was checked, and [Not built](#not-built) what is left.
 
-Two things a host couldn't do after step 4 ([Two sets of sessions](mesh-sessions.md#two-sets-of-sessions-until-step-5)):
-start without a pairing with a Pikibun server, and let anyone in the mesh reach the sessions such a server made, which
-are on their hosts already.
+A host needed two things to do without a Pikibun server: to start without a pairing with one, and to let the mesh
+reach the sessions such a server made, which are on their hosts already.
 
 ## A host that starts alone
 
 A host needs nothing of a Pikibun server to be a peer: its device key, its person's log, its workspaces' logs, its
 endpoint, the directory `pikibun mesh` talks to it through, and the runner that keeps the mesh's sessions are all
-its own ([hosts](mesh-hosts.md), [sessions](mesh-sessions.md)). They hung off the connector that connects to a
-Pikibun server, which refused to start without a pairing. Now:
+its own ([hosts](mesh-hosts.md), [sessions](mesh-sessions.md)). So:
 
-- **A host with no pairing serves the mesh alone.** It takes its state directory's lease, opens its endpoint, makes or
-  finds its person, and answers its peers and `pikibun mesh`, with the models Pi offers on that computer. It opens no
-  connection to a Pikibun server and asks none anything.
-- **Which of the two a host is follows from its state directory.** One with a saved pairing (`connector.json`) is
-  paired, as before. One without, started without `--server` and `--pairing-id`, is alone. Nothing chooses per start.
-- **The paired path is what gets deleted next.** A paired host does all it did, and serves the mesh beside it, because
-  the apps still reach hosts through their Pikibun server until they are peers. This is the one place on the branch
-  where the two live side by side, and it is no option that stays: the rest of 5e removes the pairing, and every host
-  is then what a host alone is now.
+- **A host pairs with nothing.** It takes its state directory's lease, opens its endpoint, makes or finds its
+  person, and answers its peers and `pikibun mesh`, with the models Pi offers on that computer. It opens no
+  connection to a Pikibun server and asks none anything. There is no other kind of host.
+- **A pairing a state directory still holds is ignored.** `connector.json` and the identity key of a host that
+  served a Pikibun server are neither read nor deleted.
 
 ### `pikibun connect`
 
-With no saved pairing and neither `--server` nor `--pairing-id`, it asks nothing (but the confirmation
-`--unsafe-no-sandbox` always asked for) and prints, on standard error:
+It asks nothing (but the confirmation `--unsafe-no-sandbox` always asked for) and prints, on standard error:
 
 ```
 Sandbox verified: a test step ran isolated from this machine's files, network, processes and environment. …
-This host is paired with no Pikibun server: it serves Pikibun's peer-to-peer network alone ("pikibun mesh --help").
+This host serves Pikibun's peer-to-peer network ("pikibun mesh --help"), and asks no Pikibun server anything.
 Mesh endpoint: device 3f…, through the relay https://…. "pikibun mesh status" shows its address.
 This computer still keeps your identity's recovery code. Write it down ("pikibun mesh recovery"), then delete it here ("pikibun mesh recovery --forget").
 It is a device of Fay, person Zx…, and keeps 0 workspaces you are in. "pikibun mesh create NAME" founds one; "pikibun mesh join CODE" joins one, or makes this host a device of an identity you already have.
@@ -47,34 +39,35 @@ It is a device of Fay, person Zx…, and keeps 0 workspaces you are in. "pikibun
   ([step 1](mesh.md#what-is-built), [the recovery code](mesh-hosts.md#whose-device-a-host-is)).
 - The last line names the person and counts the workspaces they have a role in; the hint follows only while there is
   none.
-- `--server` without a pairing is refused, and says that leaving it out starts the host alone. With a saved pairing
-  nothing changed: the same command connects to that Pikibun server.
+- `--server`, `--pairing-id` and `--force` are refused, and say that a host pairs with nothing now. The options
+  that set what a Pikibun server kept for a host (`--repo-cache`, `--git-credentials`, `--build-caches`) are named
+  as gone the same way: [a host's settings](mesh-host-settings.md) are its own.
 - It needs what a host always needed: the sandbox's prerequisites and at least one model Pi can use.
 
 ### The app's host
 
-The app starts a host by a `start` request over standard input (`packages/shared/src/app-host-protocol.ts`).
-A `start` that names no `server` starts the host alone, where the state directory has no saved pairing; with one, the
-host is paired with that server, as `pikibun connect` with no options is. It answers the request, then reports
-`starting` and `connected` with no server named, and logs the same lines `pikibun connect` prints. `not-paired` is
-still the answer to a `start` that names a server the computer isn't paired with.
+The app starts a host by a `start` request over standard input (`packages/shared/src/app-host-protocol.ts`). The
+host answers the request, then reports `starting` and `connected`, and logs the lines `pikibun connect` prints.
 
-No build of the app sends such a request yet: it signs in to a Pikibun server and names it. The shared type still
-says a `start` names a server (`StartRequest` in `packages/shared`, which this part doesn't change); the host accepts
-one without.
+- **A host the app starts is one of the app's person's devices.** A `start` may carry a code that enrols it
+  (`enrol`), which the app makes for its own person as it would for any device, and a name. A host that is nobody's
+  device yet is enrolled by it; one that is already that person's starts as it is.
+- **A host that is another identity's device isn't started** (`another-person`): a host someone ran from a
+  terminal on the same computer, under an identity of its own, keeps it. The app says so, and that
+  `pikibun mesh join` on the host makes it a device of the app's person.
+- What the host says of itself to the app (`inspect`) names its device key and whose device it is, where it is
+  anyone's.
 
-### What a host alone doesn't have
+**Proposed**: that the app's own host is enrolled without asking, since it is the same person's computer and app;
+and that the app never takes over a host that is someone else's device.
 
-Everything a paired host is told by its Pikibun server, none of which the mesh's sessions use yet
-([what waits](mesh-sessions.md#what-moved-into-the-log-and-what-waits)):
+### What a host has of its own
 
-| A paired host | A host alone |
-|---|---|
-| Its configuration, set in Pikibun: command time limit, GPU, Git credentials, repository cache, browser, tunnels, required extensions, models from extensions | None: the defaults, until a step moves a host's settings |
-| Extensions, build caches | Not loaded |
-| The computer's own Pikibun, started headless for [private sessions](local-private-sessions.md) | Not started: no Pikibun server shows them through this host |
-| The identity key that marks [portable sessions](portable-sessions.md) | Not read, and not made |
-| Reading a session for the app on the same computer (`view`, `entries`) | Answered `not-running`: those requests read a Pikibun server's sessions, and it serves none |
+What a Pikibun server kept for a host and told it every half minute is the host's now: its configuration, its
+models and its grants of host commands ([A host's own settings](mesh-host-settings.md)); the extensions its
+workspaces offer ([extensions](mesh-extensions.md)); its repository cache. It has no build caches, starts no
+Pikibun of the computer's own, and neither reads nor makes the identity key that marked
+[portable sessions](portable-sessions.md): [they went with the Pikibun server](mesh.md#what-went-with-the-pikibun-server).
 
 ## Who a member of the Pikibun server became
 
@@ -191,9 +184,6 @@ Pikibun server made on that host, so that a member can't keep one from being giv
   own database, with the Git identity it commits with pinned again (`adoptedBinding`, and `adopt` in
   `apps/runner/src/server.ts`, which uses what moving a [portable session](portable-sessions.md) between servers
   already did).
-- **The Pikibun server's runner lets go of it first**, on a paired host that is running: it closes the session if
-  it has it open, refuses to open it while it is being given, and refuses to let go of one that is working. Once
-  given, the folder is gone from where that runner looks, so the Pikibun server is told the host has no such session.
 - **One at a time, fifty a command.** The command asks again until none is left to give, so that a host with many
   sessions still answers other commands in between.
 
@@ -206,9 +196,9 @@ then the listing counts it. Where the new record can't be written for another re
 |---|---|
 | Its ID, its conversation and its files | Its owner's Git name and address, and their environment variables: they were its owner's on the Pikibun server. It commits as [any session of the mesh](mesh-sessions.md#which-sessions-belong-to-which-workspace) does |
 | The title it was started with, when, and its model | A later title, and whether it was archived: the Pikibun server kept those |
-| Its agent's instructions, and the tools it had | The tools only a Pikibun server serves: sources, schedules, other sessions. `git_push` and the GitHub tools are [its host's](mesh-credentials.md#the-github-tools) |
-| Where it runs: the sandbox or the host, the folder its owner chose, its clones and its session branch | The network, repositories and extensions, like every session of the mesh until [the steps that bring them](mesh-sessions.md#not-built) |
-| Being packed, if it was: its conversation is read, and nothing in the mesh unpacks it yet | Its session roles |
+| Its agent's instructions, and the tools it had | The tool only a Pikibun server served: reading sources. `git_push`, the GitHub tools, other sessions and schedules are [its host's](mesh-between-sessions.md) |
+| Where it runs: the sandbox or the host, the folder its owner chose, its clones and its session branch | The network policy, repositories and extensions it had: it has its workspace's, from the log, like every session of the mesh |
+| Being packed, if it was: it is unpacked when it is unarchived | Its session roles, and the schedules a Pikibun server kept for it |
 
 ### Session roles, private workspaces, and workspaces nobody imported
 
@@ -252,29 +242,26 @@ then the listing counts it. Where the new record can't be written for another re
   `import.source` before the hand-over would be believed there.
 - **A record is read by every member**, as all of a log is: who was which account on the Pikibun server, by its ID.
   The members of that workspace saw each other there.
-- **The Pikibun server keeps its row for a given session**, and its host now answers that it has none. What the app
-  then shows wasn't looked at.
 
 ## What is built
 
-- **A host alone**: `LocalConnector` without a pairing, `pikibun connect` and the app's host without one, and their
+- **A host alone**: `LocalConnector`, which only starts the mesh; `pikibun connect` and the app's host, and their
   messages.
 - **The records**: their form, `import` and `import --as`, `invite --member`, and `imported` to list and set.
-- **Giving**: `adopt` to count, to list and, with `--give`, to give; the runner's `release` and `adopt`; and a
-  paired host's runner withholding a session while it is given.
+- **Giving**: `adopt` to count, to list and, with `--give`, to give, and the runner's `adopt`.
 
 Checked by `tests/mesh-host-alone.test.ts`, between hosts on one computer with no relay, on Linux, and by
 `tests/host-cli.test.ts` for the app's host. CI's `platforms` job runs the first on macOS too; on Windows only its
 two tests of a record's form and of a given session's record run, as
 [the tests that start a session are skipped there](mesh-sessions.md#what-is-built). What was checked:
 
-- A connector with no pairing starts, makes no pairing and no identity key, opens no connection and asks no
-  Pikibun server anything; `pikibun mesh` founds a workspace through it, a peer joins, starts a session on it and
-  gets an answer; started again, it is the same person's device with the same session. A server without a pairing is
-  refused.
-- `pikibun connect`, run as a process with no pairing, prints the lines above, asks for no pairing code, starts no
-  Pikibun of the computer's own, is found running by `pikibun mesh status`, and ends when told to. The app's host,
-  run as a process, starts with no server, reports `connected` with none, and stops.
+- A connector starts, makes no pairing and no identity key, opens no connection and asks no Pikibun server
+  anything; `pikibun mesh` founds a workspace through it, a peer joins, starts a session on it and gets an answer;
+  started again, it is the same person's device with the same session.
+- `pikibun connect`, run as a process, prints the lines above, asks for nothing, is found running by
+  `pikibun mesh status`, and ends when told to; with `--server` or `--pairing-id` it is refused, and says a host
+  pairs with nothing. The app's host, run as a process (`tests/host-cli.test.ts`), is enrolled by a code, reports
+  `connected`, says whose device it is, refuses to start as another identity's device, and stops.
 - A runner's state as a Pikibun server's sessions leave it (made by the runner itself, with that server's kind of
   record: its workspace's row, its users' IDs, its connector) is listed by workspace; importing records the
   importer; an owner's invitation with `--member` admits with the file's role and the record is in the log the new
@@ -294,19 +281,14 @@ two tests of a record's form and of a given session's record run, as
   records who used the code; a workspace founded in the mesh has no such sessions; and two workspaces imported
   from one are both named for its sessions, with the warning.
 - A portable session and one on a model its host no longer offers stay, each with its reason.
-- A paired connector that is connected to a server (a socket that welcomes it, a runner of the real kind) gives a
-  session that server's runner has open, and that runner then has no such session; one that is working stays, and
-  stays open there. The runner lets go of an idle session, of none in the middle of a run, and opens none that is
-  withheld.
 - In the Linux sandbox: a session is given with its files and works on; a packed one is given packed, its
   conversation is read and its files are refused as packed; a session that runs on the host in a folder its owner
   chose is given to the host's own person and works on there; another member's stays.
 
-Each of eighteen checks was removed in turn to see a test fail for it: that the record's key is an owner's, that the
+Each of these checks was removed in turn to see a test fail for it: that the record's key is an owner's, that the
 command refuses anyone else, each of the six reasons a session stays, the founding operation as where a workspace
-came from, the runner's two refusals and the connector asking it to let go, the one record a member, the ID a new
-session may not take, the record signed when a code is used, the tools left out, and that a host alone starts no
-Pikibun of the computer's own and makes no identity key.
+came from, the one record a member, the ID a new session may not take, the record signed when a code is used, the
+tool left out, and that a host starts no Pikibun of the computer's own and makes no identity key.
 
 Not checked: two computers, a relay; a session with clones from the host's repository cache, one of the legacy kind
 with pinned repositories, the macOS and Windows sandboxes; a state directory a real Pikibun server filled, or one
@@ -322,25 +304,22 @@ answered with a reason and not copied; and what the app or the Pikibun server sh
 4. A session that was given isn't given back or to someone else when its record changes.
 5. A session keeps the tools it had but for the ones a Pikibun server served, and loses its owner's Git identity
    and environment variables.
-6. A host alone starts neither the computer's own Pikibun nor reads the identity key.
+6. A host starts neither the computer's own Pikibun nor reads the identity key: both went with the Pikibun
+   server.
 7. Where a workspace was imported from is what its first log's founding operation says: no setting changes it, an
    owner's included.
 
 ## Not built
 
-- **Deleting the paired path**: the relay, its tickets, the authorization callback, pairing codes and invitations
-  (the other half of 5e). Until then nothing unpairs a host: one whose Pikibun server is gone goes on trying to
-  reach it, serves the mesh meanwhile, and gives its sessions all the same.
-- **The app**: no build sends a `start` without a server, shows who became whom, or gives sessions; an app's
-  invitation can't name a member, since the code's record is `packages/shared`'s; `StartRequest` still says a
-  server is named.
+- **The app**: no screen shows who became whom, or gives sessions; an app's invitation can't name a member of the
+  file. Both are `pikibun mesh` commands on a host.
 - **Sessions in another state directory**: the private sessions of the computer's own Pikibun
-  (`~/.local/share/pikibun/server`), and portable sessions. `adopt` reads the host's own state directory only.
-- **Session roles**, which need the Pikibun server's export to carry them.
+  (`~/.local/share/pikibun/server`), and portable sessions. `adopt` reads the host's own state directory only, and
+  [nothing else reads them](mesh.md#what-went-with-the-pikibun-server).
+- **Session roles and schedules**, which need the Pikibun server's export to carry them.
 - **A session whose model its host no longer offers** stays, as it couldn't be opened before either. Nothing
   gives it another model.
-- **Unpacking, archiving, a new title, a session's owner**: what [the mesh's sessions lack](mesh-sessions.md#not-built)
-  altogether.
+- **A session's owner** can't be changed, for these or for any session of the mesh.
 - **A workspace with many records can't be handed over**: a successor's founding operation carries at most 256
   settings ([the logs' rules](mesh-log.md#settings)), and each record is one. Taking records away once their
   sessions were given is by hand, and nothing says when every host has given.

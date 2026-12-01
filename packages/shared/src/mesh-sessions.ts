@@ -7,6 +7,18 @@ import { canonicalToolName, permissions, sessionRoles, type Permission, type Ses
 import type { UserLogState } from "./user-log.js";
 import type { WorkspaceLogState } from "./workspace-log.js";
 
+export const GIT_NAME_SETTING = "git.name";
+export const GIT_EMAIL_SETTING = "git.email";
+
+export function gitIdentity(settings: Readonly<Record<string, unknown>> | undefined): { name?: string; email?: string } {
+  const name = settings?.[GIT_NAME_SETTING];
+  const email = settings?.[GIT_EMAIL_SETTING];
+  return {
+    ...(typeof name === "string" && name.trim() && name.length <= 100 && !/[\x00-\x1f\x7f<>]/.test(name) ? { name: name.trim() } : {}),
+    ...(typeof email === "string" && /^[^\s<>@\x00-\x1f\x7f]{1,64}@[^\s<>@\x00-\x1f\x7f]{1,190}$/.test(email) ? { email } : {}),
+  };
+}
+
 export const sessionActionPermissions: Readonly<Record<MeshSessionAction, Permission>> = {
   view: "read", entries: "read", artifacts: "read", resources: "read",
   ask: "ask", withdraw: "ask",

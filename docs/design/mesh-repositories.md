@@ -70,9 +70,7 @@ started it in.
 
 - **A clone with no credential that succeeds**, and one outside the Linux sandbox. A clone and a push with a
   credential were run in it ([what was checked](mesh-credentials.md#what-was-checked)).
-- **Adding a repository from the app**, and choosing repositories for a new session, which says it starts with an
-  empty worktree.
-- **Pull requests and the GitHub tools** ([what part 6c lacks](mesh-credentials.md#not-checked-not-built)).
-- **A repository cache** on the host, and Git LFS through one.
-- **What the export of a Pikibun server's workspace carries** of its repositories and its policy isn't read into
-  these settings yet ([the file](workspace-export.md)).
+- **Choosing repositories for a new session**, pinned to a commit: a session starts with an empty worktree and
+  clones what it needs.
+- **A repository cache** on the host is [a setting of the host](mesh-host-settings.md#what-they-are), which the
+  host then builds as it did. No session of the mesh was run with one, and Git LFS through one wasn't either.

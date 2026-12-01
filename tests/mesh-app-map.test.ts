@@ -27,7 +27,7 @@ function written(): string {
   const lines = [
     `The table has ${total} names. ${before.length} are ones the app asked a Pikibun server: ${of("logs")} are now read from or signed into the logs, ${of("host")} are asked of a host, `
       + `${of("device")} are kept on the device, ${of("gone")} are gone, and ${of("waits")} wait `
-      + `(${waiting("5")} for the rest of step 5, ${waiting("6")} for step 6, ${waiting("7")} for step 7, ${waiting("open")} for an open question). `
+      + `(${waiting("7")} for step 7, ${waiting("open")} for an open question, and ${waiting("later")} for nothing that is planned: they went with the Pikibun server). `
       + `${total - before.length} are new, and all of those are the logs'.`,
     "",
   ];
@@ -46,7 +46,7 @@ function written(): string {
       for (const row of group) paths.set(row.path, [...(paths.get(row.path) ?? []), row.method]);
       const names = [...paths].map(([path, methods]) => `\`${methods.join(", ")} ${path}\``).join("<br>");
       const first = group[0]!;
-      const last = fate === "gone" ? ` ${first.instead ?? ""} |` : fate === "waits" ? ` ${first.step === "open" ? "An open question" : `Step ${first.step}`} |` : "";
+      const last = fate === "gone" ? ` ${first.instead ?? ""} |` : fate === "waits" ? ` ${first.step === "open" ? "An open question" : first.step === "later" ? "Nothing planned" : `Step ${first.step}`} |` : "";
       lines.push(`| ${names} | ${first.what}${first.added ? " (new)" : ""} |${last}`);
     }
     lines.push("");
@@ -131,12 +131,12 @@ test("a name is found by its method and path, the plainest row first", () => {
   assert.equal(findMeshRow("DELETE", "/api/git/accounts/a1")?.path, "/api/git/accounts/:account");
   assert.equal(findMeshRow("PUT", "/api/workspaces/order")?.fate, "device");
   assert.equal(findMeshRow("POST", "/api/workspaces/join")?.fate, "logs");
-  assert.equal(findMeshRow("PATCH", "/api/workspaces/w1/mcp-servers/m1")?.step, "6");
+  assert.equal(findMeshRow("PATCH", "/api/workspaces/w1/mcp-servers/m1")?.step, "later");
   assert.equal(findMeshRow("POST", "/api/mcp-connections/c1/oauth/device/d1")?.fate, "waits");
   assert.equal(findMeshRow("GET", "/api/sessions/s1/nothing"), undefined);
   assert.equal(findMeshRow("GET", "/api/sessions"), meshMap.find(row => row.method === "GET" && row.path === "/api/sessions"));
   assert.equal(findMeshRow("DELETE", "/api/sessions"), undefined, "a name is a method too");
-  assert.equal(meshRefusal(findMeshRow("GET", "/api/workspaces/w1/memory")!), `A workspace's memory: not on the mesh yet (${meshSteps["6"]}).`);
+  assert.equal(meshRefusal(findMeshRow("GET", "/api/workspaces/w1/memory")!), `A workspace's memory: not on the mesh yet (${meshSteps.later}).`);
   assert.match(meshRefusal(findMeshRow("POST", "/api/auth/password/login")!), /^Signing in with a password went with the Pikibun server: a device is enrolled by a code/);
 });
 

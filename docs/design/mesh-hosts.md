@@ -4,7 +4,7 @@ Status: built on hosts, on the branch of [the cut-over](mesh.md#the-cut-over), a
 (`mesh-log-store.ts` and `mesh-logs.ts` in `packages/shared/src`, which an app's side uses too
 ([how they are shared](mesh-apps.md)), and `storage.ts`, `logs.ts`, `control.ts` and `host.ts` in
 `apps/runner/src/mesh`, with `tests/mesh-logs.test.ts`).
-[Not built](#not-built) says what waits for other steps. What a host decides from these logs is step 4's:
+[Not built](#not-built) says what isn't. What a host decides from these logs is step 4's:
 [How a host answers its peers' session requests](mesh-sessions.md).
 The logs themselves, and the rules, are in [The logs and their rules](mesh-log.md).
 
@@ -214,11 +214,5 @@ starts with a single dash is taken as an ID or a name, never as an option.
 - **A person's private preferences**, which go between their own devices and into no log.
 - **A person's backup** (decision 13, step 7): one encrypted file with their ID, recovery code, log and preferences,
   and restoring from it. Until then, recovering needs the code, the person's ID and a host that keeps their log.
-- **Apps and browsers** as devices (step 5). An app's and a browser's side of all of this is built and tested, and
-  no app uses it yet ([An app's side](mesh-apps.md#an-apps-side),
-  [A browser as a peer of the mesh](mesh-browser.md)).
-- **A link in place of a code.** A code is text to paste into `pikibun mesh join`; a link that opens the app comes
-  with the apps, in step 5.
-- **Deleting what pairing codes and invitations were on the server**: the apps still use them until step 5, so
-  step 3 replaces them for hosts only. Signing in with GitHub or a password isn't deleted then: the optional account
-  of decision 13 uses it.
+- **A link that opens a host's command.** A code is text to paste into `pikibun mesh join`; the apps take a code
+  as a link too ([in place of signing in](mesh-app-screens.md#in-place-of-signing-in)).

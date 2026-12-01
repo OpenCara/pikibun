@@ -391,8 +391,9 @@ A screen learns of any of it through `onChange`, as before.
 | To change something | It signs the operation itself and tells the peers that are up: a name, a workspace, an invitation, a role, a setting, a hand-over, a device's removal |
 
 - **A workspace's hosts are asked one by one**, eight seconds each at most and all at once, and each is listed as
-  `listed`, `refused` (with what it said), `unreachable` or `unaddressed`. Which hosts take whose sessions isn't in
-  a log until [step 6](mesh-sessions.md#how-a-host-decides), so there is nothing else to read it from.
+  `listed`, `refused` (with what it said), `unreachable` or `unaddressed`. Which hosts take whose sessions is
+  [an offer in the workspace's log](mesh-offers.md#a-shared-host), which the app reads too; what a host offers
+  (its models, whether it is up) is only the host's to say.
 - **The app chooses a session's ID**, from 128 random bits, so that asking twice starts one session
   ([what a request names](mesh-sessions.md#what-a-request-names)).
 - **`view()` keeps a session's view current**: it applies what the host says changed, and where that doesn't fit
@@ -473,14 +474,10 @@ the sync that repeats, a host at its sixty-four connections, and a person with t
 - **Two processes taking one kept file** at once, which two `pikibun mesh` commands over one state directory are
   while no host runs: a process takes its own turns ([above](#what-a-platform-supplies-of-storage)), and across
   processes the file system is relied on, which is what failed within one on Windows and macOS.
-- **The app itself** (5d). No screen calls `MeshClient`, and `packages/client/src/index.ts` doesn't export it, so
-  that the app's bundle is what it was. The app still signs in to a Pikibun server and asks its HTTP API.
 - **Staying connected**: connecting a watch again after a failure, and reading while a host is away. `view()`
   takes the view it is to start from, so the screen's cache can hand it one.
-- **A link in place of a code**, which opens the app. A code is text.
 - **Leaving a device**: a device removes itself in its person's log (`removeDevice`), but nothing forgets its key
   and its logs afterwards, and nothing makes a removed device a new key before it is enrolled again
   ([why it should](mesh-log.md#what-it-doesnt-protect-against)).
 - **A person's private preferences**, and their backup ([not built](mesh-hosts.md#not-built)).
-- **What a session's record holds beyond its actions**, and everything a session needs a credential for
-  ([not built](mesh-sessions.md#not-built)).
+- What the app's own note lists ([not checked, not built](mesh-app-screens.md#not-checked-not-built)).

@@ -1,5 +1,7 @@
 # Self host: run your own Pikibun on this computer
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](../design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](../how-it-works.md), [Hosts](../hosts.md) and [what went with the server](../design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 When you self host, all of Pikibun runs on this computer: the server, its data, and this computer as the host that runs your sessions. The app starts it, stops it and signs you in to it. You don't need an account at any Pikibun service, nor a GitHub account, and nothing is deployed anywhere.
 
 Choose this mode when:
@@ -61,16 +63,16 @@ Every other Git provider, GitHub Enterprise Server included, connects with its o
 - **It runs while the app is open.** Quitting the app stops it. If it was running when you quit, it starts again at the next launch, and the app signs back in to it.
 - **Stop** on the Self host page stops it. It won't start again at the next launch until you start it.
 - **Switch to another server:** the server button at the bottom of the sidebar and **Settings → Profile → Servers** list the servers this app is signed in to: **Switch** changes to one, and **Add a server** signs in to another, without signing out of your Pikibun (see [Switching between servers](client.md#switching-between-servers)). Your Pikibun keeps running, and keeps its data, until you stop it.
-- **Sign in another app on this computer:** **Settings → Profile → Signed-in apps → Sign in an app** makes a [sign-in code](../accounts.md#signing-in-an-app-with-a-code), with nothing to type. Your Pikibun answers as `http://127.0.0.1:7878`, so the code works for apps here, not on your phone; for other devices, [share it](#sharing-it-with-your-team).
+- **Sign in another app on this computer:** **Settings → Profile → Signed-in apps → Sign in an app** makes a [sign-in code](../accounts.md#more-devices), with nothing to type. Your Pikibun answers as `http://127.0.0.1:7878`, so the code works for apps here, not on your phone; for other devices, [share it](#sharing-it-with-your-team).
 - **Your data** (the database, session backups, the server's secrets and this computer's pairing with it) is in `~/.local/share/pikibun/server`, shown under **State directory**. It is the same state `pikibun serve` uses in a terminal, so a Pikibun you set up there carries over. Only one of the two runs at a time.
 - **Recent activity** at the bottom of the page shows what the server did, and why it couldn't start.
 
 ## Sharing it with your team
 
-The app runs your Pikibun for you alone. The same server, with the same data, can serve others too, from a terminal: stop it in the app, then run `npx pikibun@latest serve --share`. It needs a public HTTPS address served by a TLS proxy or tunnel you run (Tailscale Serve or Funnel, Cloudflare Tunnel, Caddy), administrators (list yourself, `password:ada`, and give yourself a password with `--create-admin ada`), and a way for others to sign in: usernames and passwords, or a GitHub OAuth app whose callback is on that address. See [Sharing it with others](../local.md#sharing-it-with-others).
+The app runs your Pikibun for you alone. The same server, with the same data, can serve others too, from a terminal: stop it in the app, then run `npx pikibun@latest serve --share`. It needs a public HTTPS address served by a TLS proxy or tunnel you run (Tailscale Serve or Funnel, Cloudflare Tunnel, Caddy), administrators (list yourself, `password:ada`, and give yourself a password with `--create-admin ada`), and a way for others to sign in: usernames and passwords, or a GitHub OAuth app whose callback is on that address. See [Sharing it with others](../local.md).
 
 Your teammates then use the app as [clients](client.md) of your server's public address, and can make their own computers [hosts](host.md) for it.
 
 ## Exporting its workspaces for the mesh
 
-Pikibun is moving to a mesh of peers, and a workspace moves there through a file. From a terminal, `npx pikibun@latest serve --mesh-export DIRECTORY` writes one for each workspace your Pikibun keeps, your private workspace included, from the same state directory; the app can keep running it meanwhile. See [Exporting its workspaces for the mesh](../local.md#exporting-its-workspaces-for-the-mesh).
+Pikibun is moving to a mesh of peers, and a workspace moves there through a file. From a terminal, `npx pikibun@latest serve --mesh-export DIRECTORY` writes one for each workspace your Pikibun keeps, your private workspace included, from the same state directory; the app can keep running it meanwhile. See [Exporting its workspaces for the mesh](../local.md#before-you-update).

@@ -1,5 +1,7 @@
 # sudo's password, asked per use
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 A session of the host's owner that runs on the host itself, in their private workspace, can run commands as root with
 `sudo -A`. sudo then asks the owner for their password in Pikibun, in a password box of its own beside the chat box, and
 the call waits for the answer. Nothing keeps the password: it goes to that one `sudo` and nowhere else.

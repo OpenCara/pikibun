@@ -1,5 +1,7 @@
 # Host: run sessions on this computer
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](../design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](../how-it-works.md), [Hosts](../hosts.md) and [what went with the server](../design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 As a host, this computer runs Pikibun sessions with the models Pi is signed in to here. You keep using the app as a [client](client.md) at the same time. The app makes this computer one of your hosts on a Pikibun server you're signed in to, and does what `pikibun connect` does in a terminal.
 
 One computer can run several hosts: one for each server you use, or more than one for the same server with different settings. On Windows, for example, one host can run its sessions in Windows' own sandbox and another in WSL2, both for `pikibun.com`. Each host has its own pairing, sandbox and models, and appears as a host of its own on its server.
@@ -80,7 +82,7 @@ On Windows, a host with the **WSL2** sandbox runs `pikibun host` inside a WSL di
 
 ## Good to know
 
-- **Hosting lasts while the app is open.** Quitting the app stops its hosts. Sessions that were working on them wait, and carry on when they start again. Each host that was running when you quit starts again at the next launch, with the consent you gave before. For a host that runs while you're signed out of your computer, use `pikibun connect` under a service manager instead (see [Hosts](../hosts.md#pairing)).
+- **Hosting lasts while the app is open.** Quitting the app stops its hosts. Sessions that were working on them wait, and carry on when they start again. Each host that was running when you quit starts again at the next launch, with the consent you gave before. For a host that runs while you're signed out of your computer, use `pikibun connect` under a service manager instead (see [Hosts](../hosts.md#starting-one-and-whose-it-is)).
 - **Sessions on this computer open from it.** The app reads a session that runs on one of this computer's hosts straight from that host, rather than through the server, and keeps showing it, read-only, while the server can't be reached. The server still checks every 30 seconds that you may read it, and sending a message still needs the server. See [the design](../design/local-views.md).
 - **One pairing shared with the command line.** The first host on this computer uses the same state directory as `pikibun connect` (`~/.local/share/pikibun/connector`), so a computer you paired from a terminal shows up as a host here. Only one of the two runs at a time. Every other host has a folder of its own, `~/.local/share/pikibun/hosts/<id>` (hosts added for a second server before this version keep `~/.local/share/pikibun/servers/<server>`).
 - **A private session whose host is offline** says so at the top. If it ran on one of this computer's hosts, **Start host** starts it. Otherwise **Connect This Mac** opens Local hosts to add one for that server; where this computer has several hosts for that server and the app can't tell which, **Local hosts** opens the list.

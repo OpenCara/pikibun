@@ -1,5 +1,7 @@
 # Workspace skills (proposed)
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Skills reach a session from two places today ([skills](skills.md)): the repositories cloned into its worktree
 (`.pi/skills`, `.agents/skills`, `.claude/skills`, listed for the model where `piki:skills` is on), and the workspace's
 extensions (`pi.skills` or `resources_discover`, copied to `.pikibun/skills/<extension>/` and listed whenever the

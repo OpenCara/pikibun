@@ -1,5 +1,7 @@
 # Prompt cache warming
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 A host refreshes a session's prompt cache shortly before it expires by sending the session's last model request again
 with a cap of one output token (#399, after Pine's `pine.cache-warming` and pi's own warming). The user-facing rules are
 in [Models and tools](../models-and-tools.md#prompt-cache-warming); this note says where the pieces are and why.

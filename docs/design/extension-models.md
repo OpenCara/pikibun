@@ -1,5 +1,7 @@
 # Models that a host's extensions provide (#147)
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Many Pi extensions register model providers (`pi.registerProvider`): proxies such as LiteLLM, subscription bridges,
 providers Pi doesn't ship. Pikibun loads extensions for sessions ([host extensions](host-extensions.md)) and reports
 `registerProvider` as ignored, so a host offers only what Pi's own `auth.json` and `models.json` give it

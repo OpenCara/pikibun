@@ -1,5 +1,7 @@
 # Design: host build caches
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Status: phases 1, 2 and 3 built (#472). Phase 1: the workspace's caches, the host setting, the role rule and the
 connector endpoint on the Pikibun server (`packages/shared/src/build-caches.ts`, `apps/server/src/build-caches.ts`).
 Phase 2: the Linux and macOS connectors (`apps/runner/src/build-caches.ts`, `build-cache-janitor.ts`, the mounts in

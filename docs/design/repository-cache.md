@@ -1,5 +1,7 @@
 # Design: host repository cache
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Status: implemented, behind the host's **Repository cache** setting (HostConfig.repositoryCache, set by its owner in
 Pikibun; connectors 0.9.0 and older use `--repo-cache`). The cache holds one Git mirror per repository, which
 clone sessions borrow objects from, and the Git LFS files sessions downloaded. How clone sessions use it is in

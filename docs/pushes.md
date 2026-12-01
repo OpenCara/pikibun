@@ -1,5 +1,7 @@
 # Commits, pushes and pull requests
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](./design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](./how-it-works.md), [Hosts](./hosts.md) and [what went with the server](./design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 Agents commit with Git itself, as the session owner's Git identity, and push committed work to a branch:
 
 - The agent pushes the session's own branch (`pikibun/<title-slug>-<short id>`) with plain `git push`: Pikibun checks, as for `git_push`, that the session owner may push to the repository, and pushes with the workspace's push identity (its own Git credentials on the host can't serve here). For any other branch, `git_push {directory, branch}` pushes a clone's checked-out commit as it is to the workspace repository the clone's `origin` names; if the branch moved, the agent fetches and merges or rebases first. To open a pull request from the session branch, the agent calls `git_push` with that branch and a pull request.

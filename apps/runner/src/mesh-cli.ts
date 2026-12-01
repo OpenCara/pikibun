@@ -151,6 +151,22 @@ Credentials:
                           times); --provider says what the host is where it isn't
                           one of the four known forges
   credential ID --remove  Forget one, and withdraw it from the workspaces it was lent to
+  trust [HOST]            Trust one of your hosts, this one unless named, with your
+                          credentials: the hosts you trust pass them to each other, so
+                          a token kept by one is kept by all of them. With --untrust,
+                          stop: a host you no longer trust forgets the ones another
+                          gave it, the next time it hears of the change
+  trusted                 The hosts you trust with your credentials
+  lend WORKSPACE CREDENTIAL
+                          Offer a credential this host keeps to a workspace: once an
+                          owner or admin accepts, which this does as well where you
+                          are one, this host uses it in the sessions it runs for the
+                          workspace's other members too, to clone and to push their
+                          sessions' branches. With --read-only, to clone only. The
+                          token stays on this host. With --withdraw, take the offer
+                          back. CREDENTIAL is its ID, the start of it, or its host
+
+Extensions:
   extensions WORKSPACE    The extensions its members offer it, and what its owners and
                           admins answered
   extension WORKSPACE SOURCE
@@ -163,6 +179,8 @@ Credentials:
                           themselves. With --withdraw, take
                           the offer back. "accept", "disable" and "disallow" answer
                           another member's
+
+This host's own settings:
   host                    This host's own settings: how long its commands may run,
                           its browser and tunnels, its repository cache, the
                           extensions every session on it runs, and which of its
@@ -179,20 +197,6 @@ Credentials:
                           user, outside the sandbox. With --sessions, they may also
                           start sessions directly on it. With --days N, for that
                           long. With --remove, take it back
-  trust [HOST]            Trust one of your hosts, this one unless named, with your
-                          credentials: the hosts you trust pass them to each other, so
-                          a token kept by one is kept by all of them. With --untrust,
-                          stop: a host you no longer trust forgets the ones another
-                          gave it, the next time it hears of the change
-  trusted                 The hosts you trust with your credentials
-  lend WORKSPACE CREDENTIAL
-                          Offer a credential this host keeps to a workspace: once an
-                          owner or admin accepts, which this does as well where you
-                          are one, this host uses it in the sessions it runs for the
-                          workspace's other members too, to clone and to push their
-                          sessions' branches. With --read-only, to clone only. The
-                          token stays on this host. With --withdraw, take the offer
-                          back. CREDENTIAL is its ID, the start of it, or its host
 
 A workspace, member or device is named by its ID, the start of it, or its name.
 

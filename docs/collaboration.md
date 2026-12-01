@@ -1,5 +1,7 @@
 # Collaborating on a session
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](./design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](./how-it-works.md), [Hosts](./hosts.md) and [what went with the server](./design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 A session is a chat that can be shared. Teammates watch it live, ask side questions, and send messages that drive the work. Each person gets only what their session role, given by the session's owner, and their workspace role allow. Everything still runs as the session owner, whoever sends the message.
 
 A typical day, with Alice's shared host from [Sharing a host](hosts.md#sharing-a-host):

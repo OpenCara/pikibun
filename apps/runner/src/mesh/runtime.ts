@@ -77,7 +77,7 @@ export interface SessionStart {
   workspace: string;
   title: string;
   model: { provider: string; modelId: string };
-  owner: { person: string; name: string; email: string };
+  owner: { person: string; name: string; email: string; gitName?: string };
   host: { device: string; person: string };
   onHost?: true;
   directory?: string;
@@ -140,7 +140,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
       branch: sessionBranchName(start.title, start.id),
       ...(start.onHost ? { hostEnvironment: true as const } : {}), ...(start.onHost && start.directory ? { hostDirectory: start.directory } : {}),
     },
-    owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
+    owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.gitName ?? start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
     agent: {
       id: AGENT, agentId: AGENT, authorId: start.owner.person, workspaceId: start.workspace, version: 1, name: start.title, description: "", instructions: "",
       tools: toolNames.filter(tool => !(retiredToolNames as readonly string[]).includes(tool) && !SERVED_BY_A_PIKIBUN_SERVER.includes(tool)), modelId: model, createdAt,

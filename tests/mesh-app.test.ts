@@ -99,7 +99,12 @@ test("a device is nobody's until it founds a person or is enrolled, and then its
   const me = await tablet.api<{ user: UserProfile }>("/api/me");
   assert.deepEqual(me.user, { id: made.person, username: null, githubId: null, githubLogin: null, displayName: "", gitName: "", gitEmail: `${made.person}@person.pikibun.invalid`, env: {}, githubConnected: false });
   assert.equal((await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { displayName: " Ana ", gitName: "Ana", gitEmail: me.user.gitEmail, env: {} } })).user.displayName, "Ana");
-  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { gitEmail: "ana@example.com" } }), refused(501, "waits", /step 6/));
+  const committing = (await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { gitName: "Ana B.", gitEmail: "ana@example.com" } })).user;
+  assert.deepEqual([committing.displayName, committing.gitName, committing.gitEmail], ["Ana", "Ana B.", "ana@example.com"], "the name and address a person commits with are settings of their log");
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { gitEmail: "not an address" } }), refused(400, "invalid_input"));
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { gitName: "Ana <a@b.c>" } }), refused(400, "invalid_input"));
+  assert.deepEqual((await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { gitName: "Ana", gitEmail: "" } })).user.gitEmail, `${made.person}@person.pikibun.invalid`, "and without them a person commits by their name, at an address that is nobody's");
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { env: { TOKEN: "x" } } }), refused(501, "waits", /environment variables/));
 
   assert.deepEqual(await tablet.api("/api/me/recovery"), { made: true, kept: true }, "the recovery code is shown only when it is asked for");
   assert.deepEqual(await tablet.api("/api/me/recovery?show=1"), { made: true, kept: true, code: made.recoveryCode });
@@ -275,7 +280,7 @@ test("a workspace's repositories and its network policy are settings of its log,
 
   const lfs = await owner.api<{ repository: { lfs: boolean } }>(`/api/workspaces/${ws}/repositories/${added.repository.id}/lfs`, { method: "PUT", body: { enabled: true } });
   assert.equal(lfs.repository.lfs, true);
-  await assert.rejects(owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}/push-policy`, { method: "PUT", body: { forbidDefaultBranch: true } }), refused(501, "waits", /step 6/));
+  await assert.rejects(owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}/push-policy`, { method: "PUT", body: { forbidDefaultBranch: true } }), refused(501, "waits", /no step of the move builds it again/));
   await owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}`, { method: "DELETE" });
   await assert.rejects(owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}`, { method: "DELETE" }), refused(404, "refused"));
   assert.deepEqual((await repositories(owner)).repositories.map(item => item.fullName), ["team/tools/cli"]);
@@ -980,7 +985,7 @@ test("what waits and what is gone are refused in words, nothing is asked of a Pi
   const tablet = await app(t, "Tablet");
   await tablet.client.found();
   const ws = (await post<{ workspace: MeshWorkspace }>(tablet.api, "/api/workspaces", { name: "Studio" })).workspace.id;
-  await assert.rejects(tablet.api(`/api/workspaces/${ws}/memory`), refused(501, "waits", /^A workspace's memory: not on the mesh yet \(step 6/));
+  await assert.rejects(tablet.api(`/api/workspaces/${ws}/memory`), refused(501, "waits", /^A workspace's memory: not on the mesh yet \(it went with the Pikibun server/));
   await assert.rejects(post(tablet.api, "/api/auth/password/login", { username: "ana", password: "secret" }), refused(410, "gone", /went with the Pikibun server: a device is enrolled by a code/));
   await assert.rejects(tablet.api(`/api/workspaces/${ws}`, { method: "DELETE" }), refused(410, "gone", /a member leaves it/));
   await assert.rejects(tablet.api("/api/notifications/feed?after=n1"), refused(501, "waits", /step 7/));

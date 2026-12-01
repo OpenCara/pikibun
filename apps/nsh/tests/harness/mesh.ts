@@ -64,7 +64,7 @@ export function standInMesh(options: StandIn = {}): MeshOpener {
       }
     };
     const identity = (): MeshIdentity => ({
-      person: user.id, name: user.displayName, device: DEVICE, enrolled, leaving: [], recovery: true, recoverySaved: saved,
+      person: user.id, name: user.displayName, git: {}, device: DEVICE, enrolled, leaving: [], recovery: true, recoverySaved: saved,
       devices: [{ key: DEVICE, kind: options.kind ?? "app", name: "This device", you: true }, { key: OTHER_DEVICE, kind: "host", name: "ada-mac", you: false }],
       ...options.identity,
     });

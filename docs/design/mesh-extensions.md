@@ -53,12 +53,11 @@ host. The host answers from its copy of the log (`workspaceExtensions`), and the
 own tools go on and off with their entries, a package the host has is loaded, one it lacks is fetched where the
 host fetches, or is listed as missing in the session's panel.
 
-A host that starts with no Pikibun server now sets up what a paired one did before it serves sessions: its own
-extensions (the ones installed there, and its cache), and its tunnels. Until this, a host alone had neither, and
-a session there ran no extension.
+A host sets up, before it serves sessions, what one paired with a Pikibun server did: its own extensions (the
+ones installed there, and its cache), and its tunnels.
 
-Not carried over: an extension a host's owner requires of every session, a host's own choice to fetch or not, and
-an extension's models. Those were a host's settings on the Pikibun server, and a host has none in the mesh yet.
+The extensions a host's person requires of every session, the files it shares with extensions, and the
+extensions whose model providers it loads are [the host's own settings](mesh-host-settings.md#what-they-are).
 
 ## From the app and the command line
 
@@ -96,7 +95,7 @@ schedules, memory, build caches and the models chosen for auto mode.
   `piki:node` is disabled and has it again once accepted.
 - `tests/mesh-app.test.ts`: the app's list, an owner's offer accepted and turned off, a member's offer waiting
   and then accepted from the owner's app, an offer withdrawn by its member and one disallowed by an owner.
-- `tests/mesh-export.test.ts`: a file a Pikibun server wrote, imported: the network policy, the repositories and
+- `tests/mesh-import.test.ts`: a file a Pikibun server wrote, imported: the network policy, the repositories and
   the extensions in the new log are the ones the server had, and the command names what it left.
 - `tests/mesh-host-alone.test.ts`: a host with no Pikibun server serves a session of a workspace that has the
   starter set.
@@ -109,7 +108,10 @@ schedules, memory, build caches and the models chosen for auto mode.
   one from host to host, so a workspace whose hosts can't reach npm installs by hand.
 - **No session loaded a third-party package in a test**: the checks are of what a host tells the runner, and of
   Pikibun's own tools going on and off. The runner's own tests cover loading, with a Pikibun server's answers.
-- **A host's extension settings**: required extensions, fetching, files shared with extensions, models an
-  extension provides, and the host's page that lists what is installed.
-- **Extensions that need what the mesh lacks**: `piki:schedule`, `piki:sessions` and the document sources are in
-  the starter set and their tools are still refused by a session of the mesh.
+- **A host's page that lists what is installed**, and asking a host to install or remove an extension:
+  `pikibun extensions` on the host does both. A host's settings for extensions are kept and told
+  ([its settings](mesh-host-settings.md)); that a session ran a required extension, or a model from one, wasn't
+  checked.
+- **Extensions that need what the mesh lacks**: the document sources are in the starter set, and their tool is
+  refused by a session of the mesh. `piki:schedule` and `piki:sessions` are
+  [answered by the session's host](mesh-between-sessions.md).

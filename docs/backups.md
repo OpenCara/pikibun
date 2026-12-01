@@ -1,8 +1,10 @@
 # Backups, restores and moving sessions
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](./design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](./how-it-works.md), [Hosts](./hosts.md) and [what went with the server](./design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 ## Backups, restores and exports
 
-A session's conversation and files live on its host. A backup copies them to the server's backup storage (`STORAGE_URL`) or, when the workspace owner has connected one, to the workspace's [session database](self-hosting.md#workspace-session-databases). A server with neither keeps no backups.
+A session's conversation and files live on its host. A backup copies them to the server's backup storage (`STORAGE_URL`) or, when the workspace owner has connected one, to the workspace's [session database](self-hosting.md). A server with neither keeps no backups.
 
 - Only the session owner can create, download or restore backups, from **Details → Backups** or the session menu (**Create backup**), and only while the session is idle. Listing and downloading work while the host is offline.
 - A backup holds the session's conversation, its files and the owner's personal environment values, so whoever can read the backup store can read them. It leaves out package managers' caches and temporary files in the session's home folder (`.cache`, `.npm`, `.pnpm-store`, `.yarn`, `.bun`, `.local/share/pnpm`, `.cargo/registry` and `.cargo/git`, `go/pkg/mod`, `.m2/repository`, `.gradle/caches`, `.nuget/packages` and `.tmp`): a restored or moved session downloads them again when it next installs. Hosts with an older connector keep them. When backups go to a database another member connected, you confirm that database before each backup.

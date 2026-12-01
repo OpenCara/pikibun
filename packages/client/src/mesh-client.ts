@@ -1,6 +1,7 @@
 import type { WorkspaceExtension } from "../../shared/src/host-extensions";
 import { hostOffer, workspaceExtensions, type LentCredential } from "../../shared/src/mesh-offers";
 import { trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
+import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity } from "../../shared/src/mesh-sessions";
 import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
 } from "../../shared/src/mesh-workspace";
 import type { NetworkPolicy } from "../../shared/src/network";
@@ -62,6 +63,7 @@ export interface MeshDevice {
 export interface MeshIdentity {
   person: string;
   name?: string;
+  git: { name?: string; email?: string };
   device: string;
   devices: MeshDevice[];
   enrolled: boolean;
@@ -233,7 +235,7 @@ export class MeshClient {
     const { state } = await this.logs.me();
     const name = state.settings.name;
     return {
-      person, ...(typeof name === "string" ? { name } : {}), device: this.device,
+      person, ...(typeof name === "string" ? { name } : {}), git: gitIdentity(state.settings), device: this.device,
       devices: state.devices.map(device => ({
         key: device.key, kind: device.kind, name: device.name, ...(device.until ? { until: device.until } : {}), ...(device.address ? { address: device.address } : {}), you: device.key === this.device,
       })),
@@ -279,6 +281,13 @@ export class MeshClient {
   enrolCode(enrols: "device" | "browser" = "device"): Promise<string> { return this.logs.enrolCode(enrols); }
 
   setName(name: string): Promise<void> { return this.#done(this.logs.set("name", name)); }
+
+  setGitIdentity(change: { name?: string | null; email?: string | null }): Promise<void> {
+    return this.#done((async () => {
+      if (change.name !== undefined) await this.logs.set(GIT_NAME_SETTING, change.name);
+      if (change.email !== undefined) await this.logs.set(GIT_EMAIL_SETTING, change.email);
+    })());
+  }
 
   async removeDevice(device: string, recoveryCode?: string): Promise<Announced> {
     return this.#done(this.logs.removeDevice(device, recoveryCode === undefined ? undefined : await recoverySigner(recoveryCode, this.options.keys)));

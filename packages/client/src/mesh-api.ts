@@ -2,7 +2,7 @@ import { entryImageRequest } from "../../shared/src/entry-images";
 import { decodeMeshCode, type MeshAddress, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { listSessions } from "../../shared/src/mesh-asks";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
-import { memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
+import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
 import type { MeshKeep } from "../../shared/src/mesh-storage";
 import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
@@ -123,7 +123,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   function profile(found: MeshIdentity): UserProfile {
     const name = found.name ?? "";
-    return { id: found.person, username: null, githubId: null, githubLogin: null, displayName: name, gitName: name, gitEmail: `${found.person}@person.pikibun.invalid`, env: {}, githubConnected: false };
+    return { id: found.person, username: null, githubId: null, githubLogin: null, displayName: name, gitName: found.git.name ?? name, gitEmail: found.git.email ?? `${found.person}@person.pikibun.invalid`, env: {}, githubConnected: false };
   }
 
   async function preferences(): Promise<{ order: string[]; hidden: string[] }> {
@@ -587,14 +587,25 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "PATCH /api/me": async ({ body }) => {
       const before = profile(await identity());
       for (const field of Object.keys(body)) {
-        if (field === "displayName") continue;
-        const key = field;
-        const named = (value: unknown) => (typeof value === "string" ? value.trim() : value);
-        const same = key === "gitName" ? body.gitName === before.gitName || named(body.gitName) === named(body.displayName) : key === "gitEmail" ? body.gitEmail === before.gitEmail
-          : key === "env" && JSON.stringify(body.env) === "{}";
-        if (!same) throw new ApiError(501, "waits", meshRefusal({ method: "PATCH", path: "/api/me", fate: "waits", step: "6", what: "The name and address a person commits with, and their environment" }));
+        if (field === "displayName" || field === "gitName" || field === "gitEmail") continue;
+        if (field !== "env" || JSON.stringify(body.env) !== "{}") {
+          throw new ApiError(501, "waits", meshRefusal({ method: "PATCH", path: "/api/me", fate: "waits", step: "later", what: "A person's environment variables for their sessions" }));
+        }
       }
-      if (typeof body.displayName === "string") await client.setName(text(body.displayName, "A name", 100).trim());
+      const display = typeof body.displayName === "string" ? text(body.displayName, "A name", 100).trim() : before.displayName;
+      const git: { name?: string | null; email?: string | null } = {};
+      if (body.gitName !== undefined && body.gitName !== before.gitName) {
+        const name = typeof body.gitName === "string" ? body.gitName.trim() : "";
+        if (name && !gitIdentity({ [GIT_NAME_SETTING]: name }).name) throw invalid("The name commits are made with is one line of at most 100 characters, without < or >.");
+        git.name = name && name !== display ? name : null;
+      }
+      if (body.gitEmail !== undefined && body.gitEmail !== before.gitEmail) {
+        const email = typeof body.gitEmail === "string" ? body.gitEmail.trim() : "";
+        if (email && !gitIdentity({ [GIT_EMAIL_SETTING]: email }).email) throw invalid("The address commits are made with is an email address.");
+        git.email = email || null;
+      }
+      if (typeof body.displayName === "string") await client.setName(display);
+      if (Object.keys(git).length) await client.setGitIdentity(git);
       return { user: profile(await identity()) };
     },
     "GET /api/me/devices": async () => {

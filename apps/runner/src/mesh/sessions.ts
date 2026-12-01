@@ -13,7 +13,7 @@ import { askSession, listSessions, startSession, watchSession, type SessionListi
 import { MeshError, PROVE_AGAIN, type MeshAsked, type MeshEnd, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
-import { memberTools,
+import { gitIdentity, memberTools,
   archivedSessionRefuses, decideSession, deviceStanding, grantRefusal, isSessionRole, managerSessionActions, memberSessionPermissions, memberToolGroups, ownerSessionActions, sessionActionPermissions,
   startsSessions, type SessionDecision, type SessionStanding,
 } from "../../../../packages/shared/src/mesh-sessions.js";
@@ -317,6 +317,11 @@ export class MeshSessions {
     };
   }
 
+  #owner(person: string, settings: Readonly<Record<string, unknown>> | undefined): { person: string; name: string; email: string; gitName?: string } {
+    const git = gitIdentity(settings);
+    return { person, name: plain(settings?.name, 100, "Pikibun member"), email: git.email ?? `${person}@person.pikibun.invalid`, ...(git.name ? { gitName: git.name } : {}) };
+  }
+
   async #startChild(origin: HostedSession, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession> {
     const runtime = this.#serving();
     const workspace = await this.#workspace(origin.workspace);
@@ -325,7 +330,7 @@ export class MeshSessions {
     const host = await this.logs.me();
     const hosted = await runtime.start({
       id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
-      owner: { person, name: plain(user?.settings.name, 100, "Pikibun member"), email: `${person}@person.pikibun.invalid` }, host: { device: this.logs.device, person: host.person },
+      owner: this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
     });
     this.#allow({ person }, workspace.id, STARTED, hosted);
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
@@ -1038,7 +1043,7 @@ export class MeshSessions {
     try {
       const hosted = await runtime.start({
         id: request.session, workspace: workspace.id, title: request.title, model: request.model,
-        owner: { person: asker.person, name: plain(user?.settings.name, 100, "Pikibun member"), email: `${asker.person}@person.pikibun.invalid` },
+        owner: this.#owner(asker.person, user?.settings),
         host: { device: this.logs.device, person: host.person },
         ...(request.onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
       });

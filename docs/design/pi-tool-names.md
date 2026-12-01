@@ -1,5 +1,7 @@
 # Pi's names and contracts for the file tools
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Status: phases 1 to 3 are built (see [Phase 1 as built](#phase-1-as-built), [Phase 2 as built](#phase-2-as-built) and [Phase 3 as built](#phase-3-as-built)); phase 4 is not scheduled. The phases at the end say what lands in which order.
 
 ## Why

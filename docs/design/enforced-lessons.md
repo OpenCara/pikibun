@@ -1,5 +1,7 @@
 # Lessons enforced in code
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 `docs/LESSONS.md` collects what sessions learned the hard way. A lesson is text an agent must remember to read and
 follow; where a check, a tool or a hook can do the same, it is cheaper and surer to have it done. This note maps the
 lessons that moved into code to what now enforces them, and why each took the form it did. The lessons file keeps a

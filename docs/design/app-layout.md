@@ -1,5 +1,7 @@
 # The sidebar, the main toolbar and Settings
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 On wider windows the app is a sidebar beside a main pane. The sidebar used to open with four rows before any
 session: **New session**, **Sessions**, **Open by ID** and **Commands**. They pushed the list down, and three of them
 were ways to reach things the command palette already reaches. This note says where they went and why, and how
