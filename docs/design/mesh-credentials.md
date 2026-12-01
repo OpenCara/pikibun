@@ -3,9 +3,9 @@
 Status: the first parts of 6c and 6d of [step 6](mesh.md#step-6-in-parts) of [the cut-over](mesh.md#the-cut-over),
 on its branch. A host keeps its person's tokens for Git hosts and uses them for the sessions it runs for that
 person: to clone, to push a session's branch, and for a forge's API. Lent to a workspace, a credential serves the
-sessions that host runs for the workspace's other members too. Adding one from the app, syncing them among a
-person's hosts, a call through a lender's host from a session on another, and the tools that open pull requests
-and write to GitHub are not built. Where a
+sessions that host runs for the workspace's other members too, and the GitHub tools use the same credentials.
+Adding one from the app, syncing them among a person's hosts, a call through a lender's host from a session on
+another, and `git_push` with its pull request are not built. Where a
 choice here is the owner's to make, it is marked **Proposed**.
 
 [Decision 6](mesh.md#decisions): secrets never enter a log, a person's credentials live on the hosts they trust,
@@ -79,6 +79,28 @@ copy of the workspace's log:
 
 A removed credential serves nothing from the next asking; a grant the proxy already holds lasts at most a minute.
 
+## The GitHub tools
+
+`github_read`, `github_comment`, `github_issue` and `github_merge` are the runner's as they were: who may call
+them, the approval each effect needs and the record of it are the session's own. What changed is who talks to
+GitHub. The Pikibun server did, with the session owner's sign-in; here the session's host does
+(`apps/runner/src/mesh/github.ts`), with the credential that serves the session for that repository.
+
+- **Only the workspace's github.com repositories.** A repository is named without regard to case and reached by
+  the name the workspace's setting gives it. Another repository is refused before GitHub is asked anything: the
+  Pikibun server's setting that let a session owner's own messages reach any repository they can isn't carried
+  over.
+- **Reading needs a credential that reads; a comment, an issue and a merge need one that writes**: the host's
+  person's own for their sessions, a lent one for another member's.
+- **What a read holds** is what the Pikibun server's held, built by the same steps: the newest hundred comments,
+  reviews and review comments, the checks that didn't pass first, bodies cut at 16,000 characters, and the whole
+  held to 96 KiB by dropping the oldest. A host remembers what GitHub says didn't change, and asks GitHub
+  nothing while a credential's rate limit is used up.
+- **An outcome GitHub didn't confirm is read back**: a merge that did happen is reported as one, and an issue is
+  opened once for a title within a quarter of an hour, counted by the account the credential is.
+- **Nothing records these on the host beyond the session's own record.** The Pikibun server's audit log isn't
+  rebuilt ([where its work goes](mesh.md#where-the-servers-work-goes)).
+
 ## What it doesn't protect against
 
 - **The host's own user**, and anything that runs as them, reads the tokens. A host is a computer its person
@@ -104,6 +126,11 @@ A removed credential serves nothing from the next asking; a grant the proxy alre
   keep serves nothing here, and the commands. Four of the checks were removed in turn to see a test fail for each:
   that an offer is accepted, that one lent to read doesn't write, that a lent credential opens no other of the
   host's, and the tool group's.
+- `tests/mesh-github.test.ts`: a read of the pull request the Pikibun server's own test reads, with the same
+  answers expected; what is remembered and a rate limit; a comment, an issue opened once, a merge, one GitHub
+  refuses and one it doesn't confirm; and, on a host, that the tools reach the workspace's github.com
+  repositories only, with its person's credential for their session and a lent one, by what it was lent for,
+  for another member's.
 
 ## Not checked, not built
 
@@ -116,8 +143,11 @@ A removed credential serves nothing from the next asking; a grant the proxy alre
 - **A call through a lender's host** from a session on another host (the rest of part 6d): a lent credential
   serves on the hosts that keep it.
 - **Lending from the app**, and a screen that shows what a workspace was lent.
-- **`git_push` with its pull request, and the GitHub tools** (`github_read`, `github_comment`, `github_issue`,
-  `github_merge`): a session of the mesh pushes with Git itself.
+- **`git_push` with its pull request**: a session of the mesh pushes its branch with Git itself, and opens no
+  pull request by a tool. Pull requests on other forges, and the Pikibun server's push identities, with it.
+- **The GitHub tools against GitHub.** They were run against a stand-in for its API that answers as the Pikibun
+  server's tests have it answer, and never by a session's own call: the model that tests use calls no such tool.
+- **GitHub Enterprise Server**, and reaching a repository outside the workspace.
 - **Tokens that expire or rotate**, sign-in with a provider (OAuth, GitHub's device flow), and a GitHub App's
   short-lived tokens: a credential is a token someone pasted.
 - **Document and MCP credentials.**

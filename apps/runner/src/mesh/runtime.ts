@@ -8,14 +8,15 @@ import { meshLimits, type MeshModel } from "../../../../packages/shared/src/mesh
 import type { ApiAccessKind, ApiCredentialGrant, ApiReach, EgressGrant, GitDirectGrant, GitDirectRequest } from "../../../../packages/shared/src/network.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import {
-  canonicalToolName, retiredToolNames, toolNames, type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView,
+  canonicalToolName, retiredToolNames, toolNames, type GitHubCommentRequest, type GitHubIssueRequest, type GitHubIssueResult, type GitHubIssueView, type GitHubMergeRequest, type GitHubMergeResult, type GitHubReadRequest,
+  type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView,
 } from "../../../../packages/shared/src/types.js";
 import type { LogLine } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { actOnSession, RunnerService, type SessionAction } from "../server.js";
 import type { RunnerConfig } from "../session.js";
 
-const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["github_read", "github_comment", "github_merge", "github_issue", "git_push", "schedule", "sessions", "source_read"];
+const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["git_push", "schedule", "sessions", "source_read"];
 const AGENT = "mesh";
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const BINDING_BYTES = 4 * 1024 * 1024;
@@ -50,6 +51,10 @@ export interface SessionAuthority {
   egress(session: HostedSession): Promise<EgressGrant>;
   gitDirect(session: HostedSession, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant>;
   apiCredential(session: HostedSession, host: string, access: ApiAccessKind, reach?: ApiReach): Promise<ApiCredentialGrant>;
+  githubRead(session: HostedSession, request: GitHubReadRequest): Promise<GitHubIssueView>;
+  githubComment(session: HostedSession, request: GitHubCommentRequest): Promise<{ id: number; url: string }>;
+  githubMerge(session: HostedSession, request: GitHubMergeRequest): Promise<GitHubMergeResult>;
+  githubIssue(session: HostedSession, request: GitHubIssueRequest): Promise<GitHubIssueResult>;
 }
 
 export interface SessionStart {
@@ -188,7 +193,11 @@ export class RunnerRuntime implements SessionRuntime {
       gitDirect: async (session, request) => authority.gitDirect(await this.#hostedBy(session), request),
       gitRelay: async () => { throw new RunnerError(403, NO_CREDENTIAL); },
       apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach), readBackup: refuse, pushCredential: refuse, pushComplete: refuse,
-      githubComment: refuse, githubRead: refuse, githubMerge: refuse, githubIssue: refuse, schedules: refuse, crossSessions: refuse, brokered: refuse,
+      githubRead: async request => authority.githubRead(await this.#hostedBy(request.sessionId), request),
+      githubComment: async request => authority.githubComment(await this.#hostedBy(request.sessionId), request),
+      githubMerge: async request => authority.githubMerge(await this.#hostedBy(request.sessionId), request),
+      githubIssue: async request => authority.githubIssue(await this.#hostedBy(request.sessionId), request),
+      schedules: refuse, crossSessions: refuse, brokered: refuse,
     };
     this.#service = new RunnerService(config, options.log);
   }

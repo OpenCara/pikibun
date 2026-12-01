@@ -35,6 +35,8 @@ import {
 } from "../../../../packages/shared/src/network.js";
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
 import { apiAuthorization, apiHostOf, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
+import { GitHubApi } from "./github.js";
+import type { GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest } from "../../../../packages/shared/src/types.js";
 import { MeshViews } from "./views.js";
 
 const ALLOWED_FILE = "allowed.json";
@@ -177,7 +179,9 @@ export class MeshSessions {
 
   authority(): SessionAuthority {
     return { authorize: request => this.authorize(request), workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
-      apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach) };
+      apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach),
+      githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
+      githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request) };
   }
 
   #serving(): SessionRuntime {
@@ -343,6 +347,38 @@ export class MeshSessions {
       authorization: apiAuthorization(credential, provider), repositories: provider === "github" ? repositories.map(repository => repository.fullName) : [], expiresAt,
     }));
     return { available: true, credentials, cacheSeconds: API_CREDENTIAL_CACHE_SECONDS };
+  }
+
+  async #github(session: HostedSession, name: string, writes: boolean): Promise<{ api: GitHubApi; fullName: string }> {
+    const followed = await this.#workspace(session.workspace);
+    const repository = followed ? workspaceRepositories(followed.state.settings).find(item => item.provider === "github" && item.fullName.toLowerCase() === name.toLowerCase()) : undefined;
+    if (!followed || !repository) throw new RunnerError(403, `${name.slice(0, 200)} is not a github.com repository of this workspace: an owner or admin adds it first`);
+    const credential = await this.#credentialFor(session, followed.state, repository, writes);
+    if (!credential) {
+      throw new RunnerError(409, session.owner === (await this.logs.me()).person ? "This host holds no credential for github.com: its person adds one with \"pikibun mesh credential\""
+        : `This host's person lent this workspace no credential for github.com${writes ? " that writes" : ""}, and this session is another member's`);
+    }
+    return { api: new GitHubApi(credential.token), fullName: repository.fullName };
+  }
+
+  async githubRead(session: HostedSession, request: GitHubReadRequest): Promise<GitHubIssueView> {
+    const { api, fullName } = await this.#github(session, request.repository, false);
+    return api.readIssue(fullName, request.issue);
+  }
+
+  async githubComment(session: HostedSession, request: GitHubCommentRequest): Promise<{ id: number; url: string }> {
+    const { api, fullName } = await this.#github(session, request.repository, true);
+    return api.comment(fullName, request.issue, request.body);
+  }
+
+  async githubMerge(session: HostedSession, request: GitHubMergeRequest): Promise<GitHubMergeResult> {
+    const { api, fullName } = await this.#github(session, request.repository, true);
+    return api.merge(fullName, request.pull, request.sha, request.method);
+  }
+
+  async githubIssue(session: HostedSession, request: GitHubIssueRequest): Promise<GitHubIssueResult> {
+    const { api, fullName } = await this.#github(session, request.repository, true);
+    return api.openIssue(fullName, request.title, request.body, this.#now);
   }
 
   async authorize(request: AuthorizationRequest): Promise<AuthorizationResult> {
