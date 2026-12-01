@@ -109,15 +109,18 @@ export async function hostIdentity(directory: string): Promise<{ device: string;
   return { device: key.publicKey, person, ...(typeof name === "string" && name.trim() ? { name: name.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 100) } : {}) };
 }
 
-async function enrolled(logs: HostLogs, given: string, report: (context: string, error: unknown) => void): Promise<MeshAddress> {
+async function enrolled(logs: HostLogs, given: string, report: (context: string, error: unknown) => void): Promise<void> {
   const code = decodeMeshCode(given);
   if (code?.kind !== "enrol") throw new ConnectorSetupError("That isn't a code that enrols a device.");
   const known = await logs.known();
-  if (known === code.person) return code.address;
-  if (known !== undefined) throw new AnotherPerson("This host is a device of another identity already: it has its own logs and may run sessions for it. Start it as it is, or give it a state directory of its own.");
-  await logs.enrolWith(code);
-  await logs.syncWith(code.address).catch(error => { if (!(error instanceof MeshError)) report("Fetching this person's workspaces failed", error); });
-  return code.address;
+  if (known !== undefined && known !== code.person) {
+    throw new AnotherPerson("This host is a device of another identity already: it has its own logs and may run sessions for it. Start it as it is, or give it a state directory of its own.");
+  }
+  if (known === undefined) {
+    await logs.enrolWith(code);
+    await logs.syncWith(code.address).catch(error => { if (!(error instanceof MeshError)) report("Fetching this person's workspaces failed", error); });
+  }
+  await logs.enrolledBy(code.address);
 }
 
 export class HostMesh {
@@ -127,6 +130,8 @@ export class HostMesh {
   #control?: MeshControl;
   #timers: NodeJS.Timeout[] = [];
   #syncing?: Promise<unknown>;
+  #introducing?: Promise<unknown>;
+  #warnUnintroduced = false;
   #runtime?: SessionRuntime;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: HostLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
@@ -164,7 +169,7 @@ export class HostMesh {
       logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
         { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); } });
       const failures = new FailureLog(hooks.log);
-      const enroller = options.enrol !== undefined ? await enrolled(logs, options.enrol, (context, error) => failures.report(context, error)) : undefined;
+      if (options.enrol !== undefined) await enrolled(logs, options.enrol, (context, error) => failures.report(context, error));
       const person = await logs.person();
       imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));
       sessions = new MeshSessions(meshDirectory(directory), logs, endpoint,
@@ -178,12 +183,9 @@ export class HostMesh {
       mesh.#runtime = runtime;
       started = mesh;
       if (options.background !== false) void runtime?.resume?.().catch(error => mesh.#failures.report("Resuming the mesh's sessions failed", error));
+      mesh.#warnUnintroduced = options.enrol !== undefined;
       mesh.#record(pending.at(-1) ?? endpoint.address());
       await mesh.#recording;
-      if (enroller) {
-        void logs.introduce(enroller).then(told => { if (!told) (hooks.log ?? stderrLine)("The device whose code enrolled this host didn't take the address it is reached at, so it may show this host offline: keep that device open, or run pikibun mesh join with a new code from it."); },
-          error => mesh.#failures.report("Telling the device that enrolled this host where it is reached failed", error));
-      }
       if (options.background !== false) mesh.#background(directory, options.syncMs ?? SYNC_MS);
       return mesh;
     } catch (error) {
@@ -221,8 +223,18 @@ export class HostMesh {
       if (this.#closed) return;
       await writePrivate(this.statusPath, status, "replace");
       await this.logs.publish(address).catch(error => this.#failures.report("Recording this host's address in its person's log failed", error));
+      this.#introduce();
     }).catch(() => {});
     try { this.hooks.onAddress?.(address); } catch { }
+  }
+
+  #introduce(): void {
+    if (this.#closed || this.#introducing) return;
+    const warn = this.#warnUnintroduced;
+    this.#warnUnintroduced = false;
+    this.#introducing = this.logs.introduce().then(told => {
+      if (!told && warn && !this.#closed) (this.hooks.log ?? stderrLine)("The device whose code enrolled this host didn't take the address it is reached at, so it may show this host offline: keep that device open, or run pikibun mesh join with a new code from it.");
+    }, error => this.#failures.report("Telling the device that enrolled this host where it is reached failed", error)).finally(() => { this.#introducing = undefined; });
   }
 
   async close(): Promise<void> {
@@ -234,6 +246,7 @@ export class HostMesh {
     await this.endpoint.close();
     await this.#recording;
     await this.#syncing;
+    await this.#introducing;
     await this.#runtime?.close().catch(error => this.#failures.report("Closing the mesh's sessions failed", error));
     await rm(this.statusPath, { force: true });
   }

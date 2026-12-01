@@ -1,6 +1,6 @@
 import { settingKey, settingValue, type Json } from "./log-rules.js";
 import {
-  encodeMeshCode, invitedRoles, logDigest, meshLimits,
+  encodeMeshCode, invitedRoles, logDigest, meshLimits, parseMeshAddress,
   type LogSummary, type MeshAddress, type MeshCode, type MeshLogRequest, type MeshRequest, type MeshResponse,
 } from "./mesh.js";
 import { MeshError, type MeshAsked, type MeshEndpoint, type MeshReport } from "./mesh-endpoint.js";
@@ -29,6 +29,7 @@ import type { WorkspaceRole } from "./types.js";
 
 const PERSON_FILE = "person.json";
 const FOLLOW_FILE = "follow.json";
+const ENROLLER_FILE = "enroller.json";
 const OFFER_MINUTES = 15;
 const BROWSER_DAYS = 7;
 const ANNOUNCE_TIMEOUT = 8_000;
@@ -643,7 +644,23 @@ export class MeshLogs {
     return code.person;
   }
 
-  async introduce(to: MeshAddress, timeoutMs = INTRODUCE_MS): Promise<boolean> {
+  async enrolledBy(address: MeshAddress): Promise<void> {
+    await this.keep.write(ENROLLER_FILE, JSON.stringify({ version: 1, address }));
+  }
+
+  async #enroller(): Promise<MeshAddress | undefined> {
+    try {
+      const value = JSON.parse(await this.keep.read(ENROLLER_FILE) ?? "null") as { version?: unknown; address?: unknown } | null;
+      return value?.version === 1 ? parseMeshAddress(value.address) ?? undefined : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async introduce(given?: MeshAddress, timeoutMs = INTRODUCE_MS): Promise<boolean> {
+    if (given) await this.enrolledBy(given);
+    const to = given ?? await this.#enroller();
+    if (!to) return true;
     const { person } = await this.me();
     const deadline = Date.now() + timeoutMs;
     for (;;) {
