@@ -987,7 +987,7 @@ test("a person's devices keep tokens on their hosts, and the hosts that person t
   assert.deepEqual(await kept(a), [], "a host that is no longer trusted forgets what another gave it");
   assert.deepEqual(await kept(b), [["gitlab.com", own, "second"]], "and the host it was given to keeps it");
   assert.equal(second.length, 16);
-  assert.equal((await stat(join(b.directory, "mesh", "credentials", `${second}.json`))).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal((await stat(join(b.directory, "mesh", "credentials", `${second}.json`))).mode & 0o777, 0o600);
 });
 
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {

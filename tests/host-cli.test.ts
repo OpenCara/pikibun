@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { unsandboxedWarning } from "../apps/runner/src/connect-setup.js";
+import { appUnsandboxedWarning } from "../apps/runner/src/connect-setup.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { STDIO_FRAME, type HostEvent } from "../packages/shared/src/app-host-protocol.js";
 import { acquireRunnerLease } from "../apps/runner/src/lease.js";
@@ -106,9 +106,14 @@ test("the host refuses malformed requests and reports what this machine would ru
     const inspection = inspected.inspection;
     assert.equal(inspection.stateDir, stateDir);
     assert.equal(inspection.identity, undefined);
-    assert.deepEqual(inspection.models.map(model => `${model.provider}/${model.modelId}`), ["faux/fixture"]);
+    if (process.platform === "win32") {
+      assert.match(inspection.unsupported ?? "", /^Native Windows has no sandbox by default\./);
+      assert.deepEqual([inspection.models, inspection.unsandboxedWarning], [[], undefined], "and nothing is said of a host that can't run");
+      return;
+    }
+    assert.deepEqual([inspection.unsupported, inspection.modelsError, inspection.models.map(model => `${model.provider}/${model.modelId}`)], [undefined, undefined, ["faux/fixture"]]);
     if (process.platform === "darwin") assert.equal(inspection.mode, "unsandboxed");
-    assert.equal(inspection.unsandboxedWarning, inspection.mode === "unsandboxed" ? unsandboxedWarning() : undefined);
+    assert.equal(inspection.unsandboxedWarning, inspection.mode === "unsandboxed" ? appUnsandboxedWarning() : undefined);
   } finally {
     await host.close();
   }

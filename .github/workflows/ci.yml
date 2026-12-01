@@ -356,8 +356,9 @@ jobs:
           curl -fsS http://127.0.0.1:8787/api/health | grep -q '"passwordAuth":true'
           curl -fsS http://127.0.0.1:8787/api/health | grep -q '"githubSignup":"off"'
           curl -fsS http://127.0.0.1:8787/api/health | grep -q '"passwordSignup":"off"'
-          # What is left of the Pikibun server answers for no workspace, session or host.
-          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/workspaces)" = 401 ]
+          # At an origin that isn't HTTPS, as this one, what is left of the Pikibun server refuses everything behind
+          # a sign-in before it looks for one (tests/password-auth.test.ts has what it answers at one that is).
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/workspaces)" = 503 ]
           # The image's only client, NSH, at the server's own origin with its runtime policy, and at a preview origin too.
           curl -fsS http://127.0.0.1:8787/ | grep -qi '<!doctype html'
           curl -fsSI http://127.0.0.1:8787/ | grep -qi "content-security-policy:.*'wasm-unsafe-eval'"

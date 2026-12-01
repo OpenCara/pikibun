@@ -29,16 +29,7 @@ async function fixture(t: TestContext, overrides: Partial<Env> = {}) {
     const csrf = await (await request("GET", "/api/auth/csrf", { headers: { Cookie: cookie } })).json() as { csrfToken: string };
     return { Cookie: cookie, Origin: origin, "X-CSRF-Token": csrf.csrfToken };
   }
-  async function invitingWorkspace() {
-    const login = await request("POST", "/api/auth/test", { headers: { Authorization: `Bearer ${env.TEST_AUTH_SECRET}`, Origin: origin }, body: { id: "inviter" } });
-    const owner = cookieOf(login);
-    const created = await request("POST", "/api/workspaces", { headers: await browser(owner), body: { name: "Team" } });
-    const { workspace: { id } } = await created.json() as { workspace: { id: string } };
-    const link = await request("PUT", `/api/workspaces/${id}/invite-link`, { headers: await browser(owner) });
-    const { link: { url } } = await link.json() as { link: { url: string } };
-    return { id, owner, token: url.split("#/join/")[1]! };
-  }
-  return { env, sqlite, request, cookieOf, signUp, signIn, browser, invitingWorkspace, setBeforeQuery };
+  return { env, sqlite, request, cookieOf, signUp, signIn, browser, setBeforeQuery };
 }
 
 async function errorCode(response: Response): Promise<string> {
@@ -339,6 +330,18 @@ test("password rules judge the password as it is hashed: a fullwidth username or
   const longest = "e\u0301".repeat(256);
   assert.equal((await f.signUp({ username: "longest", password: longest })).status, 201);
   assert.equal((await f.signIn("longest", longest)).status, 200);
+});
+
+test("what is left of the Pikibun server answers for no workspace, session or host, signed in or not", async t => {
+  const f = await fixture(t);
+  const cookie = f.cookieOf(await f.signUp({ username: "alice", password }));
+  for (const path of ["/api/workspaces", "/api/sessions", "/api/connectors", "/api/workspaces/w1/sessions"]) {
+    assert.equal((await f.request("GET", path)).status, 401, `${path} asks who is asking first`);
+    const answered = await f.request("GET", path, { headers: { Cookie: cookie } });
+    assert.deepEqual([answered.status, await errorCode(answered)], [404, "not_found"], path);
+  }
+  const plain = await fixture(t, { APP_ORIGIN: "http://127.0.0.1:8787", TEST_AUTH_ENABLED: "false" });
+  assert.equal((await plain.request("GET", "/api/workspaces")).status, 503, "and at an origin that isn't HTTPS it asks nobody who they are: this computer's own is taken only in test mode");
 });
 
 test("a cached value that failed to be made is made again next time", async () => {
