@@ -1,3 +1,4 @@
+import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -52,6 +53,7 @@ export interface SessionAuthority {
   authorize(request: AuthorizationRequest): Promise<AuthorizationResult>;
   workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
   egress(session: HostedSession): Promise<EgressGrant>;
+  cacheWarming(session: HostedSession): Promise<SessionCacheWarming>;
   gitDirect(session: HostedSession, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant>;
   apiCredential(session: HostedSession, host: string, access: ApiAccessKind, reach?: ApiReach): Promise<ApiCredentialGrant>;
   githubRead(session: HostedSession, request: GitHubReadRequest): Promise<GitHubIssueView>;
@@ -200,6 +202,7 @@ export class RunnerRuntime implements SessionRuntime {
       extensions: { installed: () => [], workspace: log => authority.workspace(log) },
       requiredExtensions: () => Promise.resolve([]),
       egressGrant: async session => authority.egress(await this.#hostedBy(session)),
+      cacheWarming: async session => authority.cacheWarming(await this.#hostedBy(session)),
       gitDirect: async (session, request) => authority.gitDirect(await this.#hostedBy(session), request),
       gitRelay: async () => { throw new RunnerError(403, NO_CREDENTIAL); },
       apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach),

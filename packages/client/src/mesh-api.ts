@@ -14,7 +14,8 @@ import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
 import { managesOffers, offeredCredential, offeredHost } from "../../shared/src/mesh-offers";
-import { repositoryFromAddress, type MeshRepository } from "../../shared/src/mesh-workspace";
+import { fileUploadLimits } from "../../shared/src/file-uploads";
+import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
 import { gitProviders, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
 
@@ -498,6 +499,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const set = await client.setNetwork(held.id, body);
       return { policy: set.policy, packageRegistryDomains };
     },
+    ...Object.fromEntries(sessionSettingNames.flatMap(name => {
+      const limits = name === "attachments" ? { limits: { min: fileUploadLimits.minBytes, max: fileUploadLimits.maxBytes } } : {};
+      return [
+        [`GET /api/workspaces/:workspace/${name}`, async ({ params }: Asked) => ({ settings: await client.sessionSetting((await state(params.workspace!)).id, name), ...limits })],
+        [`PUT /api/workspaces/:workspace/${name}`, async ({ params, body }: Asked) => ({ settings: (await client.setSessionSetting((await state(params.workspace!)).id, name, body)).settings, ...limits })],
+      ];
+    })),
     "GET /api/workspaces/:workspace/offers": async ({ params }) => {
       const held = await state(params.workspace!);
       const { person } = await identity();

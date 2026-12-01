@@ -1,7 +1,7 @@
 import { parseApiCredentialGrant } from "../apps/runner/src/api-access.js";
 import { CredentialRefused, credentialSummary } from "../apps/runner/src/mesh/credentials.js";
 import type { HostedSession } from "../apps/runner/src/mesh/runtime.js";
-import { meshRepositoryValue, NETWORK_SETTING, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
+import { meshRepositoryValue, NETWORK_SETTING, repositorySettingKey, sessionSettingChange, sessionSettingKey, sessionSettingNames, workspaceSessionSetting } from "../packages/shared/src/mesh-workspace.js";
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
@@ -28,6 +28,7 @@ import { keySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
 import {
   decideSession, deviceStanding, grantRefusal, memberSessionPermissions, memberToolGroups, memberTools, personSettingName, sessionActionPermissions, startsSessions, toolGroupKey, toolMemberKey,
 } from "../packages/shared/src/mesh-sessions.js";
+import type { Json } from "../packages/shared/src/log-rules.js";
 import type { SessionView, WorkspaceRole } from "../packages/shared/src/types.js";
 import type { UserLogState } from "../packages/shared/src/user-log.js";
 import { applyViewPatch, type SessionViewPatch } from "../packages/shared/src/view-patch.js";
@@ -216,6 +217,35 @@ test("tool groups come from the log: by role, or by a group an owner or admin ma
     const state = workspaceState(roles, { [toolGroupKey("readers")]: broken as never, [toolMemberKey(member!)]: "readers" });
     assert.equal(memberTools(state, member!)?.name, "Members", `a group that isn't one leaves the role's tools: ${JSON.stringify(broken)}`);
   }
+});
+
+test("a workspace's settings for its sessions are read from its log with a default for each, and an unreadable one is the default", () => {
+  const defaults = {
+    transcripts: { paging: true, toolOutput: "full" }, "child-sessions": { childModels: true }, "cache-warming": { mode: "idle" }, packing: { automatic: true }, attachments: { maxFileBytes: 10 * 1024 * 1024 },
+  };
+  for (const name of sessionSettingNames) {
+    assert.deepEqual(workspaceSessionSetting({}, name), defaults[name], name);
+    const unreadables: Json[] = [null, 7, "brief", [], { other: 1 }, { toolOutput: "short", childModels: "no", mode: "always", automatic: 0, maxFileBytes: 12 }];
+    for (const unreadable of unreadables) {
+      assert.deepEqual(workspaceSessionSetting({ [sessionSettingKey(name)]: unreadable }, name), defaults[name], `${name}: ${JSON.stringify(unreadable)}`);
+    }
+    for (const refused of [undefined, null, {}, [], "x", { other: true }]) assert.throws(() => sessionSettingChange({}, name, refused), /^Error: Set /, `${name}: ${JSON.stringify(refused)}`);
+  }
+  const set = <Name extends (typeof sessionSettingNames)[number]>(name: Name, change: unknown, before: Record<string, never> | Record<string, unknown> = {}) => {
+    const made = sessionSettingChange(before as never, name, change);
+    assert.deepEqual(workspaceSessionSetting({ [sessionSettingKey(name)]: made.value }, name), made.settings, "what is written reads back as what was answered");
+    return made.settings;
+  };
+  assert.deepEqual(set("transcripts", { toolOutput: "brief" }), { paging: true, toolOutput: "brief" });
+  assert.deepEqual(set("transcripts", { paging: true }, { [sessionSettingKey("transcripts")]: { toolOutput: "brief" } }), { paging: true, toolOutput: "brief" }, "a change of one leaves the other");
+  assert.throws(() => sessionSettingChange({}, "transcripts", { paging: false }), /always sent with its latest entries first/);
+  assert.throws(() => sessionSettingChange({}, "transcripts", { toolOutput: "short" }), /full or brief/);
+  assert.deepEqual(set("child-sessions", { childModels: false }), { childModels: false });
+  assert.deepEqual(set("cache-warming", { mode: "off" }), { mode: "off" });
+  assert.throws(() => sessionSettingChange({}, "cache-warming", { mode: "always" }), /idle, streaming or off/);
+  assert.deepEqual(set("packing", { automatic: false }), { automatic: false });
+  assert.deepEqual(set("attachments", { maxFileBytes: 2 * 1024 * 1024 }), { maxFileBytes: 2 * 1024 * 1024 });
+  for (const size of [1024, 51 * 1024 * 1024, 1.5 * 1024 * 1024 + 0.5, "2000000"]) assert.throws(() => sessionSettingChange({}, "attachments", { maxFileBytes: size }), /whole number of bytes from 1048576 to 52428800/);
 });
 
 test("a session of the mesh is bound to its workspace's log, its owner's person and its host's device", () => {
@@ -544,6 +574,20 @@ test("a session's host keeps its title, how it shows tool output, whether it is 
     ["session.archived", "owner", {}], ["session.unarchived", "admin", {}],
   ], "its host recorded who changed it, newest first, and every member reads that");
   assert.ok(events.every(event => /^[A-Za-z0-9_-]{16}$/.test(event.id) && Number.isFinite(Date.parse(event.createdAt))));
+
+  await a.logs.setSessionSetting(ws, "transcripts", { toolOutput: "brief" });
+  await a.logs.setSessionSetting(ws, "attachments", { maxFileBytes: 1024 * 1024 });
+  await a.logs.setSessionSetting(ws, "cache-warming", { mode: "streaming" });
+  await until(async () => (await b.logs.store.workspace(ws))?.settings[sessionSettingKey("cache-warming")], set => set !== undefined, "the settings reaching the other host");
+  const second = await b.sessions.startAt(to, { workspace: ws, session: sessionId(), title: "Started brief", model: faux });
+  assert.equal(second.brief, true, "a session started where its workspace's log says brief shows brief tool output from the start");
+  assert.equal((await listed()).find(item => item.id === id)!.brief, undefined, "and one started before isn't changed");
+  const chunk = { uploadId: "u".repeat(16), name: "big.bin", offset: 0, data: "" };
+  assert.deepEqual(await said(b, "upload", { ...chunk, size: 1024 * 1024 + 1 }), [413, { error: "A file may be at most 1 MB in this workspace" }]);
+  assert.notEqual((await said(b, "upload", { ...chunk, size: 1024 * 1024 }))[0], 413, "a file of the size the workspace allows isn't refused for its size");
+  const bound = hostedSession(JSON.parse(await readFile(join(a.directory, "mesh", "runner", "sessions", id, "binding.json"), "utf8")), id)!;
+  assert.deepEqual(await a.sessions.cacheWarming(bound), { mode: "streaming", child: false }, "a session keeps its models' caches warm as its workspace's log says");
+  assert.deepEqual(await a.sessions.cacheWarming({ ...bound, workspace: identity("z") }), { mode: "off", child: false });
 
   const kept = JSON.parse(await readFile(join(a.directory, "mesh", "sessions", `${id}.json`), "utf8")) as { version: number; title: string; grants: Record<string, string>; events: unknown[] };
   assert.deepEqual([kept.version, kept.title, kept.grants, kept.events.length], [1, "As the admin has it", { [c.person]: "admin" }, 8]);

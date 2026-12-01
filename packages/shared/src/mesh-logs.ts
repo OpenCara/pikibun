@@ -13,6 +13,7 @@ import { base64url, canonicalJson, fromBase64url } from "./identity.js";
 import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential } from "./mesh-offers.js";
 import {
   meshRepositoryValue, meshWorkspaceLimits, NETWORK_SETTING, networkSettingValue, parseMeshRepository, repositorySettingKey, sameRepository, workspaceRepositories, type MeshRepository,
+  sessionSettingChange, sessionSettingKey, type SessionSettingName, type SessionSettings,
 } from "./mesh-workspace.js";
 import { parseNetworkPolicy, type NetworkPolicy } from "./network.js";
 import { successorFounding, WORKSPACE_RULES, type MemberRole, type OfferAnswer, type WorkspaceLogState, type WorkspaceOffer } from "./workspace-log.js";
@@ -903,6 +904,14 @@ export class MeshLogs {
   async removeRepository(workspace: string, id: string): Promise<Announced> {
     if (!workspaceRepositories((await this.#workspace(workspace)).settings).some(item => item.id === id)) throw new MeshError(404, "That workspace has no such repository");
     return this.setWorkspace(workspace, repositorySettingKey(id), null);
+  }
+
+  async setSessionSetting<Name extends SessionSettingName>(workspace: string, name: Name, change: unknown): Promise<Announced & { settings: SessionSettings[Name] }> {
+    const state = await this.#workspace(workspace);
+    let next;
+    try { next = sessionSettingChange(state.settings, name, change); }
+    catch (error) { throw new MeshError(400, error instanceof Error ? error.message : "Invalid setting"); }
+    return { ...await this.setWorkspace(workspace, sessionSettingKey(name), next.value), settings: next.settings as SessionSettings[Name] };
   }
 
   async setNetwork(workspace: string, policy: unknown): Promise<Announced & { policy: NetworkPolicy }> {

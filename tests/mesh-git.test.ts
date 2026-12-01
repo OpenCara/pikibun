@@ -26,11 +26,11 @@ after(() => { setTimeout(() => { process.stderr.write("tests/mesh-git.test.ts: s
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, serves: boolean): Promise<Host> {
+async function host(t: TestContext, name: string, serves: boolean, now?: () => number): Promise<Host> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-git-host-")));
   await chmod(directory, 0o700);
   const mesh = await HostMesh.start(directory, {
-    ...loopback, syncMs: 3_600_000, name,
+    ...loopback, syncMs: 3_600_000, name, ...(now ? { now } : {}),
     ...(serves ? {
       sessions: (authority, device) => new RunnerRuntime({
         directory: join(directory, "mesh", "runner"), device,
@@ -162,8 +162,9 @@ test("a session of the mesh clones its workspace's repository through its host a
   assert.ok(!hidden.includes(token), hidden);
 });
 
-test("an archived session's files are packed by its owner, and unpacked when it is unarchived", sandboxed, async t => {
-  const [a, laptop] = await Promise.all([host(t, "Host", true), host(t, "The host's person's laptop", false)]);
+test("an archived session's files are packed by its owner, or by its host a week later, and unpacked when it is unarchived", sandboxed, async t => {
+  let later = 0;
+  const [a, laptop] = await Promise.all([host(t, "Host", true, () => Date.now() + later), host(t, "The host's person's laptop", false)]);
   const enrolment = decodeMeshCode(await a.logs.enrolCode());
   assert.ok(enrolment?.kind === "enrol");
   assert.equal(await laptop.logs.enrolWith(enrolment), a.person);
@@ -199,4 +200,19 @@ test("an archived session's files are packed by its owner, and unpacked when it 
   assert.deepEqual(events.map(event => event.action).reverse(), ["session.created", "session.archived", "session.packed", "session.unpacked", "session.unarchived"]);
   const counted = events.find(event => event.action === "session.packed")!.detail;
   assert.ok(Number.isSafeInteger(counted.bytes) && (counted.bytes as number) > 0, `what was packed is recorded: ${JSON.stringify(counted)}`);
+
+  await until(view, shown => !shown.view.busy, "the session to be idle");
+  assert.equal((await said("archive", {}))[0], 200);
+  assert.deepEqual(await a.sessions.packDue(), [], "a session archived just now isn't packed yet");
+  later = 6 * 86_400_000;
+  assert.deepEqual(await a.sessions.packDue(), [], "nor six days later");
+  later = 8 * 86_400_000;
+  await a.logs.setSessionSetting(ws, "packing", { automatic: false });
+  assert.deepEqual(await a.sessions.packDue(), [], "nor ever, where its workspace's log says its hosts don't");
+  await a.logs.setSessionSetting(ws, "packing", { automatic: true });
+  assert.deepEqual(await a.sessions.packDue(), [id], "a week after it was archived, its host packs it");
+  assert.deepEqual(await a.sessions.packDue(), [], "once");
+  assert.deepEqual(await a.sessions.hosted(ws), [{ ...made, archived: true, packed: true }]);
+  const last = ((await said("activity", {}))[1] as { events: { action: string; actorId: string; detail: Record<string, unknown> }[] }).events[0]!;
+  assert.deepEqual([last.action, last.actorId, last.detail.automatic], ["session.packed", a.person, true], "recorded as its owner's, and as automatic");
 });

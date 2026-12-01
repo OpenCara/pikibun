@@ -1,3 +1,5 @@
+import { cacheWarmingModes, defaultCacheWarmingMode, isCacheWarmingMode, type CacheWarmingMode } from "./cache-warming.js";
+import { fileUploadLimits } from "./file-uploads.js";
 import type { Json } from "./log-rules.js";
 import { defaultNetworkPolicy, parseNetworkPolicy, type EgressRepository, type NetworkPolicy } from "./network.js";
 import { bindingRemote, gitProviderHosts, gitProviders, repositoryFullName, repositoryUrlHost, validGitHost, validRepositoryName, type GitProvider } from "./repositories.js";
@@ -5,7 +7,74 @@ import { bindingRemote, gitProviderHosts, gitProviders, repositoryFullName, repo
 export const NETWORK_SETTING = "network";
 export const REPOSITORY_SETTING = "repository.";
 
+export const SESSION_SETTING = "sessions.";
+
 export const meshWorkspaceLimits = { repositories: 100, ref: 255 } as const;
+
+export const sessionSettingNames = ["transcripts", "child-sessions", "cache-warming", "packing", "attachments"] as const;
+export type SessionSettingName = (typeof sessionSettingNames)[number];
+
+export interface SessionSettings {
+  transcripts: { paging: true; toolOutput: "full" | "brief" };
+  "child-sessions": { childModels: boolean };
+  "cache-warming": { mode: CacheWarmingMode };
+  packing: { automatic: boolean };
+  attachments: { maxFileBytes: number };
+}
+
+export const sessionSettingKey = (name: SessionSettingName): string => `${SESSION_SETTING}${name}`;
+
+const ALWAYS_PAGED = "A session of the mesh is always sent with its latest entries first: a whole transcript may not fit an answer";
+
+function fields(value: unknown, known: readonly string[]): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return Object.keys(value).every(key => known.includes(key)) ? value as Record<string, unknown> : undefined;
+}
+
+const uploadBytes = (value: unknown): number | undefined =>
+  (Number.isSafeInteger(value) && (value as number) >= fileUploadLimits.minBytes && (value as number) <= fileUploadLimits.maxBytes ? value as number : undefined);
+
+export function workspaceSessionSetting<Name extends SessionSettingName>(settings: Readonly<Record<string, Json>>, name: Name): SessionSettings[Name];
+export function workspaceSessionSetting(settings: Readonly<Record<string, Json>>, name: SessionSettingName): SessionSettings[SessionSettingName] {
+  const set = settings[sessionSettingKey(name)];
+  if (name === "transcripts") return { paging: true, toolOutput: fields(set, ["toolOutput"])?.toolOutput === "brief" ? "brief" : "full" };
+  if (name === "child-sessions") return { childModels: fields(set, ["childModels"])?.childModels !== false };
+  if (name === "cache-warming") {
+    const mode = fields(set, ["mode"])?.mode;
+    return { mode: isCacheWarmingMode(mode) ? mode : defaultCacheWarmingMode };
+  }
+  if (name === "packing") return { automatic: fields(set, ["automatic"])?.automatic !== false };
+  return { maxFileBytes: uploadBytes(fields(set, ["maxFileBytes"])?.maxFileBytes) ?? fileUploadLimits.defaultBytes };
+}
+
+export function sessionSettingChange(settings: Readonly<Record<string, Json>>, name: SessionSettingName, change: unknown): { value: Json; settings: SessionSettings[SessionSettingName] } {
+  const input = change && typeof change === "object" && !Array.isArray(change) ? change as Record<string, unknown> : {};
+  const keys = Object.keys(input);
+  const only = (...known: string[]) => keys.length > 0 && keys.every(key => known.includes(key));
+  if (name === "transcripts") {
+    if (!only("paging", "toolOutput") || (input.paging !== undefined && typeof input.paging !== "boolean") || (input.toolOutput !== undefined && input.toolOutput !== "full" && input.toolOutput !== "brief")) {
+      throw new Error("Set paging to true or false, toolOutput to full or brief, or both.");
+    }
+    if (input.paging === false) throw new Error(`${ALWAYS_PAGED}.`);
+    const toolOutput = (input.toolOutput as "full" | "brief" | undefined) ?? workspaceSessionSetting(settings, name).toolOutput;
+    return { value: { toolOutput }, settings: { paging: true, toolOutput } };
+  }
+  if (name === "child-sessions") {
+    if (!only("childModels") || typeof input.childModels !== "boolean") throw new Error("Set childModels to true or false.");
+    return { value: { childModels: input.childModels }, settings: { childModels: input.childModels } };
+  }
+  if (name === "cache-warming") {
+    if (!only("mode") || !isCacheWarmingMode(input.mode)) throw new Error(`Set mode to ${cacheWarmingModes.slice(0, -1).join(", ")} or ${cacheWarmingModes.at(-1)}.`);
+    return { value: { mode: input.mode }, settings: { mode: input.mode } };
+  }
+  if (name === "packing") {
+    if (!only("automatic") || typeof input.automatic !== "boolean") throw new Error("Set automatic to true or false.");
+    return { value: { automatic: input.automatic }, settings: { automatic: input.automatic } };
+  }
+  const maxFileBytes = only("maxFileBytes") ? uploadBytes(input.maxFileBytes) : undefined;
+  if (maxFileBytes === undefined) throw new Error(`Set maxFileBytes to a whole number of bytes from ${fileUploadLimits.minBytes} to ${fileUploadLimits.maxBytes}.`);
+  return { value: { maxFileBytes }, settings: { maxFileBytes } };
+}
 
 const REPOSITORY_ID = /^[0-9a-f]{16}$/;
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;

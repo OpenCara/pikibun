@@ -56,6 +56,11 @@ logs("PUT", `${W}/follow`, "Choosing which successor to follow where a workspace
 logs("GET POST", `${W}/tool-groups`, "A workspace's tool groups, settings in its log");
 logs("PATCH DELETE", `${W}/tool-groups/:group`, "A workspace's tool groups, settings in its log");
 logs("PUT", `${W}/members/:person/tool-group`, "The tool group a member is in, a setting in the workspace's log");
+logs("GET PUT", `${W}/transcripts`, "Whether a workspace's new sessions show brief tool output, a setting in its log. A session is always sent with its latest entries first");
+logs("GET PUT", `${W}/child-sessions`, "Whether the sessions that sessions start choose their models, a setting in the workspace's log");
+logs("GET PUT", `${W}/cache-warming`, "How a workspace's sessions keep their models' prompt caches warm, a setting in its log");
+logs("GET PUT", `${W}/packing`, "Whether a workspace's archived sessions are packed by their hosts after a week, a setting in its log");
+logs("GET PUT", `${W}/attachments`, "How large a file attached in a workspace may be, a setting in its log");
 logs("GET", "/api/connectors", "The hosts of this person and of their workspaces' members: the devices of kind host in their logs");
 logs("DELETE", C, "Removing a host of one's own: a device removed in its person's log");
 
@@ -185,12 +190,6 @@ waits("6", "PATCH DELETE", `${W}/schedules/:schedule`, schedules);
 waits("6", "POST", `${W}/schedules/:schedule/run`, schedules);
 waits("6", "GET", `${W}/auto-mode`, "Choosing a host and a model automatically");
 waits("6", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model automatically");
-const setting = "which no host reads from the workspace's log yet";
-waits("5", "GET PUT", `${W}/transcripts`, `A workspace's transcript settings, ${setting}`);
-waits("5", "GET PUT", `${W}/child-sessions`, `A workspace's settings for sessions that sessions start, ${setting}`);
-waits("5", "GET PUT", `${W}/cache-warming`, `A workspace's cache warming, ${setting}`);
-waits("5", "GET PUT", `${W}/packing`, `A workspace's automatic packing, ${setting}`);
-waits("5", "GET PUT", `${W}/attachments`, `A workspace's limit for attached files, ${setting}`);
 waits("6", "POST", `${W}/preset`, "A workspace's presets");
 waits("7", "GET", `${W}/export`, "A workspace's export");
 

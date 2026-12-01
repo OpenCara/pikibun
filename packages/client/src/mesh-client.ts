@@ -1,5 +1,6 @@
 import { hostOffer } from "../../shared/src/mesh-offers";
-import { workspaceNetwork, workspaceRepositories, type MeshRepository } from "../../shared/src/mesh-workspace";
+import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
+} from "../../shared/src/mesh-workspace";
 import type { NetworkPolicy } from "../../shared/src/network";
 import type { OfferAnswer, WorkspaceOffer } from "../../shared/src/workspace-log";
 import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
@@ -385,6 +386,16 @@ export class MeshClient {
 
   async removeRepository(workspace: string, id: string): Promise<Announced> {
     return this.#done(this.logs.removeRepository(await this.logs.current(workspace), id));
+  }
+
+  async sessionSetting<Name extends SessionSettingName>(workspace: string, name: Name): Promise<SessionSettings[Name]> {
+    const state = await this.logs.store.workspace(await this.logs.current(workspace));
+    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    return workspaceSessionSetting(state.settings, name);
+  }
+
+  async setSessionSetting<Name extends SessionSettingName>(workspace: string, name: Name, change: unknown): Promise<Announced & { settings: SessionSettings[Name] }> {
+    return this.#done(this.logs.setSessionSetting(await this.logs.current(workspace), name, change));
   }
 
   async network(workspace: string): Promise<NetworkPolicy> {

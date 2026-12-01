@@ -326,6 +326,37 @@ function live(door: MeshDoor, session: string, options: { hidden?: () => boolean
   return { live: started, record: () => record, view: () => view, statuses, errors };
 }
 
+test("a workspace's settings for its sessions are settings of its log, which its owners and admins write from the app", bounded, async t => {
+  const [ana, cy] = await Promise.all([app(t, "Ana's phone"), app(t, "Cy's phone")]);
+  await ana.client.found();
+  await cy.client.found();
+  const ws = (await post<{ workspace: MeshWorkspace }>(ana.api, "/api/workspaces", { name: "Team" })).workspace.id;
+  await cy.client.join((await post<{ code: string }>(ana.api, `/api/workspaces/${ws}/invitations`, { role: "collaborator" })).code);
+  const at = (name: string) => `/api/workspaces/${ws}/${name}`;
+  const put = <T>(api: typeof ana.api, name: string, body: unknown) => api<T>(at(name), { method: "PUT", body });
+  assert.deepEqual(await ana.api(at("transcripts")), { settings: { paging: true, toolOutput: "full" } });
+  assert.deepEqual(await ana.api(at("child-sessions")), { settings: { childModels: true } });
+  assert.deepEqual(await ana.api(at("cache-warming")), { settings: { mode: "idle" } });
+  assert.deepEqual(await ana.api(at("packing")), { settings: { automatic: true } });
+  assert.deepEqual(await ana.api(at("attachments")), { settings: { maxFileBytes: 10 * 1024 * 1024 }, limits: { min: 1024 * 1024, max: 50 * 1024 * 1024 } });
+
+  assert.deepEqual(await put(ana.api, "transcripts", { toolOutput: "brief" }), { settings: { paging: true, toolOutput: "brief" } });
+  await assert.rejects(put(ana.api, "transcripts", { paging: false }), refused(400, "refused", /always sent with its latest entries first/));
+  assert.deepEqual(await put(ana.api, "child-sessions", { childModels: false }), { settings: { childModels: false } });
+  assert.deepEqual(await put(ana.api, "cache-warming", { mode: "off" }), { settings: { mode: "off" } });
+  await assert.rejects(put(ana.api, "cache-warming", { mode: "always" }), refused(400, "refused", /idle, streaming or off/));
+  assert.deepEqual(await put(ana.api, "packing", { automatic: false }), { settings: { automatic: false } });
+  assert.deepEqual(await put(ana.api, "attachments", { maxFileBytes: 2 * 1024 * 1024 }), { settings: { maxFileBytes: 2 * 1024 * 1024 }, limits: { min: 1024 * 1024, max: 50 * 1024 * 1024 } });
+  await assert.rejects(put(ana.api, "attachments", { maxFileBytes: 12 }), refused(400, "refused"));
+
+  await until(async () => { await cy.client.sync(); return cy.api<{ settings: { automatic: boolean } }>(at("packing")); }, read => read.settings.automatic === false, "the other member's app reading the settings");
+  assert.deepEqual(await cy.api(at("transcripts")), { settings: { paging: true, toolOutput: "brief" } }, "every member reads them");
+  await put(cy.api, "packing", { automatic: true }).catch(() => undefined);
+  await cy.client.sync();
+  await ana.client.sync();
+  assert.deepEqual(await ana.api(at("packing")), { settings: { automatic: false } }, "and what a collaborator signs changes nothing");
+});
+
 test("sessions are listed from a workspace's hosts, started on one, and acted on and followed there", sessions, async t => {
   const [shared, away] = await Promise.all([host(t, "Shared host", { serves: true }), host(t, "Away host")]);
   const [ana, reader] = await Promise.all([app(t, "Ana's phone"), app(t, "Reader's phone")]);

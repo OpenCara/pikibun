@@ -30,7 +30,10 @@ import {
   adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
 import { hostShared, lentBy } from "../../../../packages/shared/src/mesh-offers.js";
-import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
+import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, workspaceSessionSetting, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
+import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
+import { formatBytes } from "../../../../packages/shared/src/file-uploads.js";
+import { automaticPackingDays } from "../../../../packages/shared/src/packing.js";
 import {
   API_CREDENTIAL_CACHE_SECONDS, credentialedApiHosts, credentialedApiProviders, GIT_DIRECT_CACHE_SECONDS,
   type ApiAccessKind, type ApiCredentialGrant, type ApiReach, type EgressApi, type EgressGrant, type GitDirectGrant, type GitDirectRequest,
@@ -65,6 +68,9 @@ const EVENTS_KEPT = 200;
 const EVENT_ACTION = /^[a-z][a-z_.]{0,63}$/;
 const EVENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const ARCHIVED = "This session is archived: unarchive it first";
+const PACK_SWEEP_MS = 3_600_000;
+const PACKED_AT_ONCE = 10;
+const DAY_MS = 86_400_000;
 
 export interface SessionEvent {
   id: string;
@@ -196,6 +202,9 @@ export class MeshSessions {
   #reviewed = -1;
   #reviewing?: Promise<void>;
 
+  readonly #unpackable = new Set<string>();
+  #sweeping?: ReturnType<typeof setInterval>;
+
   readonly credentials: HostCredentials;
   readonly #pushes = new Map<string, { session: string; approval: string; repository: MeshRepository; operation: GitPushOperation; at: number }>();
 
@@ -210,6 +219,8 @@ export class MeshSessions {
   async serve(runtime: SessionRuntime): Promise<void> {
     await this.#ledger.load();
     this.#runtime = runtime;
+    this.#sweeping = setInterval(() => { void this.packDue().catch(error => this.#failures.report("Packing the sessions archived a week ago failed", error)); }, PACK_SWEEP_MS);
+    this.#sweeping.unref();
   }
 
   get serving(): boolean { return this.#runtime !== undefined; }
@@ -238,6 +249,7 @@ export class MeshSessions {
 
   authority(): SessionAuthority {
     return { authorize: request => this.authorize(request), workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
+      cacheWarming: session => this.cacheWarming(session),
       apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach),
       githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
       githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request),
@@ -351,6 +363,41 @@ export class MeshSessions {
     if (session.owner === person) return this.credentials.for(repository);
     const lent = lentBy(state, person, writes);
     return lent.length ? this.credentials.for(repository, new Set(lent.map(credential => credential.id))) : undefined;
+  }
+
+  async cacheWarming(session: HostedSession): Promise<SessionCacheWarming> {
+    const workspace = await this.#workspace(session.workspace);
+    return { mode: workspace ? workspaceSessionSetting(workspace.state.settings, "cache-warming").mode : "off", child: false };
+  }
+
+  async packDue(): Promise<string[]> {
+    const runtime = this.#runtime;
+    if (!runtime) return [];
+    const packed: string[] = [];
+    const before = this.#now() - automaticPackingDays * DAY_MS;
+    for (const hosted of await runtime.sessions()) {
+      if (packed.length >= PACKED_AT_ONCE || this.#stopping.signal.aborted) break;
+      const kept = await this.#record(hosted.id);
+      if (!kept.archivedAt || kept.packedAt || this.#unpackable.has(hosted.id) || Date.parse(kept.archivedAt) > before) continue;
+      const workspace = await this.#workspace(hosted.workspace);
+      if (!workspace?.state.roles[hosted.owner] || !workspaceSessionSetting(workspace.state.settings, "packing").automatic) continue;
+      await this.#oneAtATime(hosted.id, async () => {
+        const now = await this.#record(hosted.id);
+        if (!now.archivedAt || now.packedAt) return;
+        try {
+          const answer = await runtime.act(hosted.id, "pack", hosted.owner, {}) as { packed?: unknown; files?: unknown; clones?: unknown; bytes?: unknown } | null;
+          if (answer?.packed !== true) throw new RunnerError(502, "The session gave an invalid pack result");
+          const counted = Object.fromEntries((["files", "clones", "bytes"] as const).flatMap(key => (Number.isSafeInteger(answer[key]) && (answer[key] as number) >= 0 ? [[key, answer[key]]] : [])));
+          this.#raw.delete(hosted.id);
+          await this.#saveRecord(hosted.id, this.#noted({ ...now, packedAt: new Date(this.#now()).toISOString() }, hosted.owner, "session.packed", { ...counted, automatic: true }));
+          packed.push(hosted.id);
+        } catch (error) {
+          this.#unpackable.add(hosted.id);
+          if (!(error instanceof RunnerError) || error.status >= 500) this.#failures.report(`Session ${hosted.id}: packing it a week after it was archived failed`, error);
+        }
+      });
+    }
+    return packed;
   }
 
   async egress(session: HostedSession): Promise<EgressGrant> {
@@ -655,7 +702,8 @@ export class MeshSessions {
         host: { device: this.logs.device, person: host.person },
       });
       this.#allow(asker, workspace.id, STARTED, hosted);
-      await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted(await this.#record(hosted.id), asker.person, "session.created")));
+      const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
+      await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(brief ? { brief: true as const } : {}) }, asker.person, "session.created")));
       return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id) } };
     } catch (error) {
       if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));
@@ -738,6 +786,10 @@ export class MeshSessions {
       return this.#oneAtATime(hosted.id, () => this.#changeRecord(asker, hosted, judged, action, input));
     }
     if (action === "sudo") return this.#sudo(asker, hosted, judged, body);
+    if (action === "upload") {
+      const most = workspaceSessionSetting(judged.workspace!.state.settings, "attachments").maxFileBytes;
+      if (typeof input?.size === "number" && input.size > most) throw new RunnerError(413, `A file may be at most ${formatBytes(most)} in this workspace`);
+    }
     if (action === "tunnel") {
       if (!input || !only("action") || (input.action !== undefined && input.action !== "stop")) throw new RunnerError(400, "A session's tunnel is only stopped from here");
       const answer = await this.#serving().act(hosted.id, "tunnel", asker.person, { action: "stop" }) as { stopped?: unknown } | null;
@@ -919,6 +971,7 @@ export class MeshSessions {
 
   async close(): Promise<void> {
     this.#stopping.abort();
+    if (this.#sweeping) clearInterval(this.#sweeping);
     await this.#ledger.flush();
   }
 }

@@ -151,14 +151,18 @@ the workspace's log:
 | Membership and role | The workspace's log |
 | A session's owner and its session roles | The session's record and grants on its host |
 | Tool groups | The workspace's log |
-| Which hosts a workspace's members may use | The host's own list, until step 6 (above) |
+| Which hosts a workspace's members may use | [An offer in the workspace's log](mesh-offers.md#a-shared-host) |
 | Tickets: one action, one body, sixty seconds | Nothing replaces them: the request arrives on a connection iroh authenticated, and is decided as it arrives |
 | The authorization callback, before and during a run | The host's own decision, from its logs, at every tool call |
 | A message's admission, and the hour it lasts | Waits for step 6: it bounds calls that use a credential, and the mesh's sessions have none yet. The host gives each message an ID of its own in its place, which nothing checks |
-| Archived, packed, frozen and migrating sessions | Wait for step 5, with the session's record the apps manage |
+| Archived and packed sessions | [The session's record on its host](#what-a-host-keeps-of-a-session) |
+| Frozen and migrating sessions | Wait for step 5 |
+| A workspace's settings for transcripts, attached files, cache warming, automatic packing and the sessions that sessions start | [The workspace's log](#what-a-workspaces-log-sets-for-its-sessions) |
 | Suspended accounts, test accounts | Gone: removing a member is the log's |
 | Host commands granted to members, sessions on the host | Wait for step 5, with a host's settings |
-| Network policy, repositories, pushes, GitHub, sources, schedules, other sessions, workspace extensions | Wait for steps 5 and 6. A session of the mesh has the file tools and no network until then |
+| Network policy and repositories | [The workspace's log](mesh-repositories.md) |
+| Pushes and GitHub | [The host's own credentials, and ones lent to the workspace](mesh-credentials.md) |
+| Sources, schedules, other sessions, workspace extensions | Wait for step 6 |
 
 ## What a host sends
 
@@ -200,6 +204,27 @@ have.
 
 What a host records is its own and nobody else's: it isn't signed, isn't in any log, and goes with the host. A
 member reads it to see what happened; nothing decides by it.
+
+## What a workspace's log sets for its sessions
+
+Five settings a Pikibun server kept for a workspace are settings of its log (`sessions.<name>`,
+`packages/shared/src/mesh-workspace.ts`), which its owners and admins write and every member reads. One that is
+missing, or that a host can't read, is its default:
+
+| Setting | Default | What a host does with it |
+|---|---|---|
+| `transcripts` | Full tool output | A session started where it says `brief` shows brief tool output from the start; its owner changes that for the session. A session started before isn't changed |
+| `attachments` | 10 MB a file, from 1 MB to 50 MB | Refuses an attached file that says it is larger |
+| `cache-warming` | `idle` | Tells the session's runner how to keep its models' prompt caches warm: `idle`, `streaming` or `off` |
+| `packing` | On | Packs a session a week after it was archived, as its owner, unless this is off. It looks once an hour, at ten sessions at most, and tries a session that can't be packed once until it starts again |
+| `child-sessions` | Their own models | Nothing yet: a session of the mesh starts no sessions |
+
+**Proposed, for the owner**: a Pikibun server could send a whole transcript, with **Load latest messages first**
+off. A host of the mesh always sends the latest entries of each conversation and the rest in pages, since a whole
+transcript may not fit an answer, so that setting can't be turned off and says why.
+
+A host has no settings of its own in the mesh yet, so nothing on a host turns cache warming off for it, as a Pikibun
+server's host could.
 
 ## Requests with a body, large answers and streams
 
@@ -310,6 +335,13 @@ host's own decision. On the branch:
   message; that brief output is what everyone is sent; and, in the Linux sandbox (`tests/mesh-git.test.ts`), that
   a packed session's files aren't read until it is unarchived, after which they are. Not checked: a sudo prompt
   answered (no test raises one), and a tunnel that was online when it was stopped.
+- **A workspace's settings for its sessions**
+  ([What a workspace's log sets for its sessions](#what-a-workspaces-log-sets-for-its-sessions)). Checked: each
+  default and each unreadable value; that a collaborator's change changes nothing; a session started brief; a file
+  refused for its size; what a host tells a runner of cache warming; and, in the Linux sandbox with the host's clock
+  moved, a session packed by its host eight days after it was archived and not after six, nor where the log says
+  no. Not checked: that a runner told `streaming` or `off` warms differently, which is the runner's own and has its
+  own tests.
 - **`pikibun mesh`**: `share` and `unshare`, `sessions` (this host's, or with `--host` a member's, asked over iroh),
   `allowed`, and `setting` for a workspace's settings.
 
@@ -345,9 +377,9 @@ Six choices of this step were the owner's to make, and they agreed to each as bu
 
 ## Not built
 
-- **The rest of a session's record.** Forking a session, moving one to another host, playing a video or a sound from
-  its files, and a workspace's settings for transcripts, sessions that sessions start, cache warming, automatic
-  packing and attachments.
+- **The rest of a session's record.** Forking a session, moving one to another host, and playing a video or a sound
+  from its files.
+- **A host's own settings**: its models, compaction, its admins and host commands for members.
 
 - **The apps as askers** (step 5). Nothing but another host's `pikibun mesh sessions --host` and the tests asks a
   host for a session; no command starts or messages one. An app's side asks all four requests

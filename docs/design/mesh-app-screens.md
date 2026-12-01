@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now read from or signed into the logs, 30 are asked of a host, 2 are kept on the device, 40 are gone, and 122 wait (22 for the rest of step 5, 78 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
+The table has 230 names. 219 are ones the app asked a Pikibun server: 35 are now read from or signed into the logs, 30 are asked of a host, 2 are kept on the device, 40 are gone, and 112 wait (12 for the rest of step 5, 78 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
 
-### Asked of the logs this device keeps (36)
+### Asked of the logs this device keeps (46)
 
 | The app asks | What it is |
 |---|---|
@@ -65,6 +65,11 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | `PUT /api/workspaces/:workspace/follow` | Choosing which successor to follow where a workspace's first owner named two (new) |
 | `GET, POST /api/workspaces/:workspace/tool-groups`<br>`PATCH, DELETE /api/workspaces/:workspace/tool-groups/:group` | A workspace's tool groups, settings in its log |
 | `PUT /api/workspaces/:workspace/members/:person/tool-group` | The tool group a member is in, a setting in the workspace's log |
+| `GET, PUT /api/workspaces/:workspace/transcripts` | Whether a workspace's new sessions show brief tool output, a setting in its log. A session is always sent with its latest entries first |
+| `GET, PUT /api/workspaces/:workspace/child-sessions` | Whether the sessions that sessions start choose their models, a setting in the workspace's log |
+| `GET, PUT /api/workspaces/:workspace/cache-warming` | How a workspace's sessions keep their models' prompt caches warm, a setting in its log |
+| `GET, PUT /api/workspaces/:workspace/packing` | Whether a workspace's archived sessions are packed by their hosts after a week, a setting in its log |
+| `GET, PUT /api/workspaces/:workspace/attachments` | How large a file attached in a workspace may be, a setting in its log |
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
 | `GET, POST /api/workspaces/:workspace/repositories`<br>`DELETE /api/workspaces/:workspace/repositories/:repository` | A workspace's repositories, each a setting in its log |
@@ -144,7 +149,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 
-### Waiting (122)
+### Waiting (112)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -165,11 +170,6 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | `GET, PUT /api/workspaces/:workspace/memory`<br>`POST /api/workspaces/:workspace/memory/notes` | A workspace's memory | Step 6 |
 | `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run`<br>`GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | Schedules | Step 6 |
 | `GET /api/workspaces/:workspace/auto-mode`<br>`GET, PUT /api/workspaces/:workspace/auto-mode/models` | Choosing a host and a model automatically | Step 6 |
-| `GET, PUT /api/workspaces/:workspace/transcripts` | A workspace's transcript settings, which no host reads from the workspace's log yet | Step 5 |
-| `GET, PUT /api/workspaces/:workspace/child-sessions` | A workspace's settings for sessions that sessions start, which no host reads from the workspace's log yet | Step 5 |
-| `GET, PUT /api/workspaces/:workspace/cache-warming` | A workspace's cache warming, which no host reads from the workspace's log yet | Step 5 |
-| `GET, PUT /api/workspaces/:workspace/packing` | A workspace's automatic packing, which no host reads from the workspace's log yet | Step 5 |
-| `GET, PUT /api/workspaces/:workspace/attachments` | A workspace's limit for attached files, which no host reads from the workspace's log yet | Step 5 |
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Step 6 |
 | `GET /api/workspaces/:workspace/export` | A workspace's export | Step 7 |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
@@ -207,7 +207,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | Settings › Password | Gone |
 | Settings › Notifications, and showing them | Wait for step 7 |
 | Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. A host's other pages (models, compaction, admins, host commands, extensions, trusting it with accounts): wait |
-| Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups: the logs. Deleting and restoring, the invite link, requests to join and adding a member by an ID: gone. Repositories, sources, accounts brought to it, push identities, MCP servers, extensions, the network policy, the database, build caches, memory, schedules, presets, the export, and the settings no host reads from the log yet: wait |
+| Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups, its repositories, its network policy, what its members offer it, and its settings for transcripts, attached files, cache warming, automatic packing and the sessions that sessions start: the logs. Deleting and restoring, the invite link, requests to join and adding a member by an ID: gone. Sources, accounts brought to it, push identities, MCP servers, extensions, the database, build caches, memory, schedules, presets and the export: wait |
 | Settings › Sharing MCP servers | Waits for step 6 |
 | Settings › Administration | Gone: nobody administers a mesh |
 | Settings › Local hosts (the desktop builds) | A host this app starts was paired with a Pikibun server by a code the app made there: gone. Starting one that needs no Pikibun server: the host is built, and starts alone on a `start` that names no server ([its note](mesh-host-alone.md#the-apps-host)); the screen that asks it so waits |
