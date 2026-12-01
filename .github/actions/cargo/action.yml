@@ -1,0 +1,103 @@
+name: Cargo
+description: >
+  huacnlee/cargo in place of rustup's cargo, and the dependency builds it shares, restored from the Actions cache and
+  saved to it. Native Shell recommends this Cargo (https://nsh.dev/docs/cli, "nsh check") and builds its own CI with it
+  (longbridge/nsh, .github/actions/cargo). It builds each crate from crates.io once into ~/.cargo/targets/shared-deps,
+  and every build on the runner reuses it: the headless runner, the hosts and the packages of apps/nsh-mesh and
+  apps/nsh, whatever their target directories. Restoring those builds turns the 700 crates a job compiles from scratch
+  into the few that changed. Runs after the Rust toolchain the mesh's module pins is installed. huacnlee/cargo has no
+  build for Windows on Arm, which stays on rustup's cargo and has no cache.
+
+inputs:
+  cache:
+    description: >
+      The cache's name, one per job (and matrix entry) that builds a different set of crates, so jobs never overwrite
+      each other's caches. Letters, digits and dashes.
+    required: true
+  lockfiles:
+    description: >
+      A hash of the lockfiles the job builds with (hashFiles(...)). A new one saves a new cache, first restored from the
+      newest one of the same name, so a change of a few crates rebuilds only those.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Pinned, with each archive's SHA-256 from the release's assets; raise them with the fork's releases. It replaces
+    # rustup's proxy in Cargo's bin directory, removed first: the proxies are hard links of one file, which writing
+    # over would change for every one of them. rustc stays rustup's, so RUSTUP_TOOLCHAIN still picks the Rust that
+    # builds. The bin directory goes first on the PATH: the macOS runners put Homebrew's before it.
+    - name: Install huacnlee/cargo
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        VERSION: 0.102.0-9
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) asset=x86_64-unknown-linux-gnu; sha=dc45535da4830f416949fdf739bcb655ef799bd2206e7813757261477f96bb20 ;;
+          Linux-ARM64) asset=aarch64-unknown-linux-gnu; sha=d521070d114d03d483f53b68c3fb8845e457c91776a164cebdee799b887f6703 ;;
+          macOS-X64) asset=x86_64-apple-darwin; sha=4c0e87b3258c5d76a9a0fa89f43b3736b9f6e50adb4bae90474721c0afa71e57 ;;
+          macOS-ARM64) asset=aarch64-apple-darwin; sha=6a6371f2c8988b8ee2965867145a03f0481881c702c05fb429a5f67d1e0998bb ;;
+          *) echo "::error::huacnlee/cargo has no build for $RUNNER_OS on $RUNNER_ARCH."; exit 1 ;;
+        esac
+        archive="$RUNNER_TEMP/cargo-$VERSION-$asset.tar.gz"
+        curl --proto '=https' --tlsv1.2 -fsSL -o "$archive" "https://github.com/huacnlee/cargo/releases/download/v$VERSION/cargo-$VERSION-$asset.tar.gz"
+        echo "$sha  $archive" | shasum -a 256 -c -
+        mkdir -p "$RUNNER_TEMP/huacnlee-cargo"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/huacnlee-cargo"
+        bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+        mkdir -p "$bin"
+        rm -f "$bin/cargo"
+        cp "$RUNNER_TEMP/huacnlee-cargo/cargo" "$bin/cargo"
+        chmod 755 "$bin/cargo"
+        echo "$bin" >> "$GITHUB_PATH"
+    - name: Install huacnlee/cargo
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        VERSION: 0.102.0-9
+        SHA: 79fce48a68e86857b04c45b77157215da006d0333dc16234891aa10e930bd42c
+      run: |
+        if ($env:RUNNER_ARCH -ne 'X64') { Write-Output "::error::huacnlee/cargo has no build for Windows on $env:RUNNER_ARCH."; exit 1 }
+        $archive = Join-Path $env:RUNNER_TEMP "cargo-$env:VERSION-x86_64-pc-windows-msvc.zip"
+        Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$env:VERSION/cargo-$env:VERSION-x86_64-pc-windows-msvc.zip" -OutFile $archive
+        $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $env:SHA) { Write-Output "::error::$archive has SHA-256 $actual, not $env:SHA."; exit 1 }
+        $unpacked = Join-Path $env:RUNNER_TEMP 'huacnlee-cargo'
+        Expand-Archive -Path $archive -DestinationPath $unpacked -Force
+        $exe = Get-ChildItem -Path $unpacked -Recurse -Filter cargo.exe | Select-Object -First 1
+        if (-not $exe) { Write-Output "::error::$archive holds no cargo.exe."; exit 1 }
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+        $bin = Join-Path $cargoHome 'bin'
+        New-Item -ItemType Directory -Force -Path $bin | Out-Null
+        Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin 'cargo.exe')
+        Copy-Item -Path $exe.FullName -Destination (Join-Path $bin 'cargo.exe')
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+    # The dependencies' builds are rustc's: another Rust starts another cache.
+    - name: Check cargo and name the cache
+      id: key
+      shell: bash
+      env:
+        CACHE: ${{ inputs.cache }}
+      run: |
+        version=$(cargo -V)
+        echo "$version"
+        case "$version" in *huacnlee/cargo*) ;; *) echo "::error::cargo is $version, not huacnlee/cargo."; exit 1 ;; esac
+        channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+        if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+        rustc=$(RUSTUP_TOOLCHAIN="$channel" rustc -vV | "${sum[@]}")
+        echo "prefix=cargo-v1-$RUNNER_OS-$RUNNER_ARCH-$CACHE-${rustc:0:12}-" >> "$GITHUB_OUTPUT"
+
+    # The registry's index and the fork's builds of the dependencies, shared by every build on the runner. The
+    # downloaded .crate archives are left out: Cargo fetches them in seconds, and the repository's 10 GB of cache keeps
+    # more of the builds that take minutes. A pull request's caches go when it closes (cache-cleanup.yml).
+    - name: Cache the dependencies' builds
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          ~/.cargo/registry/index/
+          ~/.cargo/git/db/
+          ~/.cargo/targets/shared-deps/
+        key: ${{ steps.key.outputs.prefix }}${{ inputs.lockfiles }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
