@@ -65,7 +65,7 @@ export interface MeshMember {
   displayName: string;
   name?: string;
   username: null;
-  githubLogin: null;
+  githubLogin: string | null;
   devices: number;
   you: boolean;
   unconfirmed?: WorkspaceRole;

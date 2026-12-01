@@ -53,6 +53,8 @@ export type MeshCommand =
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
   | { type: "extension"; workspace: string; extension: Json; offered: boolean }
   | { type: "bundle"; workspace: string; kind: BundleKind; name: string; files?: BundleFile[]; offered: boolean }
+  | { type: "claim"; gist?: string; remove?: boolean }
+  | { type: "claims"; people: string[] }
   | { type: "storage"; storage?: Json }
   | { type: "backups" }
   | { type: "trust"; device?: string; trusted: boolean }
@@ -128,6 +130,16 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
   if (command.type === "extension") return logs.offerExtension(command.workspace, command.extension, command.offered);
   if (command.type === "bundle") return (given ?? new MeshSessions(logs.directory, logs, undefined)).offerBundle(command.workspace, command.kind, command.name, command.files, command.offered);
+  if (command.type === "claim" || command.type === "claims") {
+    const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
+    try {
+      if (command.type === "claims") return { claims: await sessions.claims.check(command.people) };
+      return await sessions.claims.claim({ ...(command.gist === undefined ? {} : { gist: command.gist }), ...(command.remove ? { remove: true } : {}) });
+    } catch (error) {
+      if (error instanceof RunnerError) throw new MeshError(error.status, error.message);
+      throw error;
+    }
+  }
   if (command.type === "storage" || command.type === "backups") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "backups") return { backups: await sessions.backups.list(), storage: await sessions.backups.storage() };

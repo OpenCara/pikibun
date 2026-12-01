@@ -12,6 +12,7 @@ import { GitHubApi } from "./github.js";
 import type { HostFacet } from "./host-settings.js";
 import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import type { HostBundles } from "./bundles.js";
+import type { HostClaims } from "./claims.js";
 
 const SYNC_TIMEOUT = 20_000;
 const NOT_YOURS = "This host is another person's: a host answers that for its own person's devices only";
@@ -28,7 +29,8 @@ export class OwnRequests {
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
-    private readonly backups?: (action: "backups" | "backup-take" | "backup-hand" | "backup-remove" | "host-storage", body: unknown) => Promise<unknown>) {}
+    private readonly backups?: (action: "backups" | "backup-take" | "backup-hand" | "backup-remove" | "host-storage", body: unknown) => Promise<unknown>,
+    private readonly claims?: HostClaims) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     const me = await this.logs.me();
@@ -80,6 +82,17 @@ export class OwnRequests {
     if (action === "backups" || action === "backup-take" || action === "backup-hand" || action === "backup-remove" || action === "host-storage") {
       if (!this.backups) throw new RunnerError(501, "This host keeps no backups");
       return this.backups(action, body);
+    }
+    if (action === "claim-github" || action === "claims-check") {
+      if (!this.claims) throw new RunnerError(501, "This host checks no claims");
+      if (action === "claim-github") {
+        const input = fields(body, ["gist", "credential", "remove"]);
+        if (!input) throw new RunnerError(400, "A claim is made with the token this host keeps, or with a gist's ID");
+        return this.claims.claim(input);
+      }
+      const people = fields(body, ["people"])?.people;
+      if (!Array.isArray(people)) throw new RunnerError(400, "Name the people whose claims to check");
+      return { claims: await this.claims.check(people) };
     }
     if (action === "bundle-put") {
       const input = fields(body, ["kind", "name", "files", "description"]);

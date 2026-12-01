@@ -37,6 +37,7 @@ const AWAY_MS = 30_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
 const MOVE_MS = 5 * 60_000;
+const CLAIMS_MS = 10 * 60_000;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
 
 export interface MeshDoorOptions {
@@ -124,7 +125,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   function profile(found: MeshIdentity): UserProfile {
     const name = found.name ?? "";
-    return { id: found.person, username: null, githubId: null, githubLogin: null, displayName: name, gitName: found.git.name ?? name, gitEmail: found.git.email ?? `${found.person}@person.pikibun.invalid`, env: {}, githubConnected: false };
+    return { id: found.person, username: null, githubId: found.github ? String(found.github.id) : null, githubLogin: found.github?.login ?? null, displayName: name, gitName: found.git.name ?? name, gitEmail: found.git.email ?? `${found.person}@person.pikibun.invalid`, env: {}, githubConnected: false };
   }
 
   async function preferences(): Promise<{ order: string[]; hidden: string[] }> {
@@ -162,9 +163,30 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return shown.sort((left, right) => place(left.id) - place(right.id) || left.name.localeCompare(right.name) || (left.id < right.id ? -1 : 1));
   }
 
+  const claims = new Map<string, { at: number; login: string | null }>();
+  let claiming: Promise<void> | undefined;
+
+  function checkClaims(people: readonly string[]): void {
+    const due = people.filter(person => { const known = claims.get(person); return !known || now() - known.at > CLAIMS_MS; });
+    if (!due.length || claiming) return;
+    claiming = (async () => {
+      const claimed = await client.claimedGithub(due);
+      for (const person of due) if (!claimed.includes(person)) claims.set(person, { at: now(), login: null });
+      const host = claimed.length ? (await client.ownHosts()).find(item => item.address) : undefined;
+      if (!host) return;
+      const said = (await ownAsk(host, "claims-check", { people: claimed }, DESCRIBE_MS)).claims as Record<string, { login?: unknown; verified?: unknown } | null> | undefined;
+      for (const person of claimed) {
+        const found = said?.[person];
+        claims.set(person, { at: now(), login: found && found.verified === true && typeof found.login === "string" ? found.login : null });
+      }
+    })().catch(() => undefined).finally(() => { claiming = undefined; });
+  }
+
   async function members(workspace: string): Promise<MeshMember[]> {
-    return (await client.members((await state(workspace)).id)).map(member => ({
-      userId: member.person, role: member.role, displayName: member.name ?? shortId(member.person), ...(member.name ? { name: member.name } : {}), username: null, githubLogin: null,
+    const found = await client.members((await state(workspace)).id);
+    checkClaims(found.map(member => member.person));
+    return found.map(member => ({
+      userId: member.person, role: member.role, displayName: member.name ?? shortId(member.person), ...(member.name ? { name: member.name } : {}), username: null, githubLogin: claims.get(member.person)?.login ?? null,
       devices: member.devices, you: member.you, ...(member.unconfirmed ? { unconfirmed: member.unconfirmed } : {}),
     }));
   }
@@ -560,6 +582,21 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
     "GET /api/git/accounts/:account/repositories": async ({ params }) => accountRepositories(params.account!),
+    "PUT /api/me/claims/github": async ({ body }) => {
+      if (Object.keys(body).some(key => key !== "gist" && key !== "connectorId") || (body.gist !== undefined && typeof body.gist !== "string")) throw invalid("A claim is made with a token one of your hosts keeps for github.com, or with a gist's ID.");
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "no_host", "A claim is published and checked by one of your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      const said = await ownAsk(chosen, "claim-github", body.gist === undefined ? {} : { gist: body.gist }, DESCRIBE_MS * 6);
+      await client.sync().catch(() => undefined);
+      claims.clear();
+      return { claim: said.claim ?? null, proof: said.proof };
+    },
+    "DELETE /api/me/claims/github": async () => {
+      await client.removeGithubClaim();
+      claims.clear();
+      return { ok: true };
+    },
     "GET /api/trusted-hosts": async () => ({ hosts: (await client.ownHosts()).filter(host => host.trusted).map(host => ({ connectorId: host.device, trustedAt: "" })) }),
     "PUT /api/trusted-hosts/:host": async ({ params }) => {
       await client.trustHost(key(params.host, "A host"), true);

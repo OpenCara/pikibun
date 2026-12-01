@@ -15,6 +15,7 @@ import { offeredBundle, offeredCredential, offeredExtension, offeredHost, type O
 import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
 import { readBundleDirectory } from "./mesh/bundles.js";
 import { trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
+import { githubClaim, type GithubClaim } from "../../../packages/shared/src/mesh-claims.js";
 import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
 import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
 import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/network.js";
@@ -59,6 +60,13 @@ You and your devices:
                           this one. With --recovery-code, any of them
   recovery                Show the recovery code this host saved when it made your
                           identity. With --forget, delete the saved copy
+  claim github            Say which GitHub account is yours. This host publishes a
+                          public gist that names your identity, with the token it
+                          keeps for github.com, and signs the gist's name into your
+                          log: the people you share a workspace with read it there,
+                          and their hosts check the gist. --gist ID names a gist you
+                          made yourself, holding the line this command prints. With
+                          --remove, take the claim back
   recover PERSON ADDRESS  Make this host a device of PERSON with --recovery-code, from
                           the log a host at ADDRESS keeps (any host of a workspace they
                           are in)
@@ -520,7 +528,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
     "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
-    region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" },
+    region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -597,9 +605,23 @@ export async function meshMain(given: string[], write: Write = text => { process
   }
   if (command === "members" && takes(1)) {
     const { logs, workspace } = await workspaceOf(context, rest[0]!);
-    for (const member of await logs.members(workspace)) {
+    const members = await logs.members(workspace);
+    const claiming: string[] = [];
+    for (const member of members) if (githubClaim((await logs.store.user(member.person))?.settings)) claiming.push(member.person);
+    const none: Record<string, { login: string; verified: boolean } | null> = {};
+    const claims = claiming.length ? (await act<{ claims: typeof none }>(context, { type: "claims", people: claiming }, "none").catch(() => ({ claims: none }))).claims : none;
+    for (const member of members) {
+      const claim = claims[member.person];
       write(`${member.role.padEnd(12)} ${member.name ?? "(no name)"}${member.you ? " (you)" : ""}${member.unconfirmed ? `, was ${member.unconfirmed} and stepped down` : ""}\n             ${member.person}\n`);
+      if (claim) write(`             ${claim.verified ? `${claim.login} on GitHub, as a gist of theirs says` : `says they are ${claim.login} on GitHub, which this host couldn't confirm`}\n`);
     }
+    return;
+  }
+  if (command === "claim" && takes(1) && rest[0] === "github") {
+    await mine(context);
+    const made = await refusing(() => act<{ claim: GithubClaim | null; proof: string }>(context, { type: "claim", ...(values.gist === undefined ? {} : { gist: values.gist }), ...(values.remove ? { remove: true } : {}) }, "dial"));
+    write(made.claim ? `Your log now says you are ${made.claim.login} on GitHub, with https://gist.github.com/${made.claim.login}/${made.claim.gist} to show for it. Deleting that gist takes the proof away.\n`
+      : "Your log no longer names a GitHub account. The gist, if you made one, is still on GitHub: delete it there.\n");
     return;
   }
   if (command === "invite" && takes(1)) {

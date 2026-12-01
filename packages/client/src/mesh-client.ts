@@ -1,6 +1,7 @@
 import type { WorkspaceExtension } from "../../shared/src/host-extensions";
 import { hostOffer, workspaceExtensions, type LentCredential, type OfferedBundle } from "../../shared/src/mesh-offers";
 import type { BundleKind } from "../../shared/src/mesh-bundles";
+import { GITHUB_CLAIM_SETTING, githubClaim, type GithubClaim } from "../../shared/src/mesh-claims";
 import { trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity } from "../../shared/src/mesh-sessions";
 import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
@@ -64,6 +65,7 @@ export interface MeshDevice {
 export interface MeshIdentity {
   person: string;
   name?: string;
+  github?: GithubClaim;
   git: { name?: string; email?: string };
   device: string;
   devices: MeshDevice[];
@@ -237,7 +239,7 @@ export class MeshClient {
     const { state } = await this.logs.me();
     const name = state.settings.name;
     return {
-      person, ...(typeof name === "string" ? { name } : {}), git: gitIdentity(state.settings), device: this.device,
+      person, ...(typeof name === "string" ? { name } : {}), ...(githubClaim(state.settings) ? { github: githubClaim(state.settings)! } : {}), git: gitIdentity(state.settings), device: this.device,
       devices: state.devices.map(device => ({
         key: device.key, kind: device.kind, name: device.name, ...(device.until ? { until: device.until } : {}), ...(device.address ? { address: device.address } : {}), you: device.key === this.device,
       })),
@@ -289,6 +291,16 @@ export class MeshClient {
       if (change.name !== undefined) await this.logs.set(GIT_NAME_SETTING, change.name);
       if (change.email !== undefined) await this.logs.set(GIT_EMAIL_SETTING, change.email);
     })());
+  }
+
+  removeGithubClaim(): Promise<void> {
+    return this.#done(this.logs.set(GITHUB_CLAIM_SETTING, null));
+  }
+
+  async claimedGithub(people: readonly string[]): Promise<string[]> {
+    const found: string[] = [];
+    for (const person of people) if (githubClaim((await this.logs.store.user(person).catch(() => undefined))?.settings)) found.push(person);
+    return found;
   }
 
   async removeDevice(device: string, recoveryCode?: string): Promise<Announced> {

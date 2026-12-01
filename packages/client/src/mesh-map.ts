@@ -37,6 +37,7 @@ logs("GET", "/api/me", "Who this device is: its person's name and ID, from their
 logs("PATCH", "/api/me", "The person's name, a setting in their log");
 logs("GET", "/api/me/devices", "The person's devices, from their log");
 logs("DELETE", "/api/me/devices/:device", "Removing a device, signed into the person's log");
+logs("PUT DELETE", "/api/me/claims/github", "Which GitHub account a person says is theirs: a setting in their log that names a public gist of that account, which names their identity. One of their hosts publishes the gist, and a host checks another person's", true);
 logs("POST", "/api/me/devices/codes", "A code that enrols another device, which this device answers for", true);
 logs("POST", "/api/codes/open", "Whether a code this device showed is still unused", true);
 logs("GET DELETE", "/api/me/recovery", "The recovery code, on the device that made the person, until it is forgotten there", true);

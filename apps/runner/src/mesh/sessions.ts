@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { WorkspaceExtensionsAnswer, WorkspaceSkill, WorkspaceSkills } from "../../../../packages/shared/src/host-extensions.js";
 import { BUNDLE_FORMAT, bundledSkills, bundleKinds, BundleRefused, parseBundle, type Bundle, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import { HostBundles } from "./bundles.js";
+import { HostClaims } from "./claims.js";
 import { backupDigest, HostBackups, HostParcels } from "./backups.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
@@ -261,6 +262,7 @@ export class MeshSessions {
   readonly credentials: HostCredentials;
   readonly bundles: HostBundles;
   readonly backups: HostBackups;
+  readonly claims: HostClaims;
   readonly #parcels: HostParcels;
   readonly #bundleMisses = new Map<string, number>();
   readonly #bundleFetches = new Map<string, Promise<Bundle | undefined>>();
@@ -277,8 +279,9 @@ export class MeshSessions {
     this.bundles = new HostBundles(directory);
     this.backups = new HostBackups(directory);
     this.#parcels = new HostParcels(directory, this.#now);
+    this.claims = new HostClaims(logs, this.credentials, this.#now);
     this.host = options.host;
-    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, (action, body) => this.#ownBackups(action, body));
+    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, (action, body) => this.#ownBackups(action, body), this.claims);
     const between = this.#betweenHost();
     this.#between = new SessionsBetween(directory, between);
     this.#schedules = new HostSchedules(directory, between);

@@ -70,7 +70,7 @@ export interface MeshBody {
 }
 
 export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "bundle-put",
-  "backups", "backup-take", "backup-hand", "backup-remove", "host-storage"] as const;
+  "backups", "backup-take", "backup-hand", "backup-remove", "host-storage", "claim-github", "claims-check"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
 export interface MeshModel { provider: string; modelId: string; name: string }
