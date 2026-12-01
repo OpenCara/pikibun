@@ -6,7 +6,7 @@ import { memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, to
 import type { MeshKeep } from "../../shared/src/mesh-storage";
 import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
-import { permissions, workspaceRoles, type ModelDefinition, type Permission, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
+import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
@@ -23,6 +23,7 @@ import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
 import type { HostConfig } from "../../shared/src/host-config";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
+import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
 import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
 
@@ -217,6 +218,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       policyVersion: 1, status: summary.archived ? "archived" : "ready", createdAt: summary.createdAt, permissions: memberSessionPermissions(held, person, { owner: summary.owner, grants: {} }),
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
       ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
+      ...(summary.parent ? { parentSessionId: meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
     };
     records.set(name, made);
     return made;
@@ -356,6 +358,21 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       .then(answer => (answer.status === 200 && answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : undefined), () => undefined);
     described.set(host.device, { at: now(), found });
     return found;
+  }
+
+  function namedSchedule(schedule: Schedule, device: string): Schedule {
+    const named = (id: string) => meshSessionName(id, device);
+    return {
+      ...schedule, sessionId: schedule.sessionId === null ? null : named(schedule.sessionId), ...(schedule.originSessionId ? { originSessionId: named(schedule.originSessionId) } : {}),
+      ...(schedule.lastSessionId ? { lastSessionId: named(schedule.lastSessionId) } : {}), ...(schedule.modelId ? { modelId: `${device}/${schedule.modelId}` } : {}),
+    };
+  }
+
+  function scheduleFields(body: Record<string, unknown>, device: string): Record<string, unknown> {
+    const { trustedConnectorId: _trusted, ...fields } = body;
+    if (typeof fields.modelId !== "string") return fields;
+    if (!fields.modelId.startsWith(`${device}/`)) throw invalid("A schedule's runs start on its session's host: choose one of that host's models.");
+    return { ...fields, modelId: fields.modelId.slice(device.length + 1) };
   }
 
   async function withSettings(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
@@ -866,6 +883,39 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return { session: record(summary, { host: at.host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names) };
       }
       throw new ApiError(404, "not_found", "This host has no such session for you to fork.");
+    },
+    "GET /api/sessions/:session/schedules": async ({ params }) => {
+      const at = await locate(params.session!);
+      const said = await act(params.session!, "schedules");
+      return {
+        schedules: (Array.isArray(said.schedules) ? said.schedules as Schedule[] : []).map(schedule => namedSchedule(schedule, at.host.device)), canManage: said.canManage === true, canCreate: said.canCreate === true,
+        models: (Array.isArray(said.models) ? said.models as ScheduleModelChoice[] : []).map(model => ({ ...model, id: `${at.host.device}/${model.id}`, host: at.host.device })), childModels: said.childModels === true,
+      };
+    },
+    "POST /api/sessions/:session/schedules": async ({ params, body }) => {
+      const at = await locate(params.session!);
+      return { schedule: namedSchedule((await act(params.session!, "schedule", { op: "create", fields: scheduleFields(body, at.host.device) })).schedule as Schedule, at.host.device) };
+    },
+    "PATCH /api/sessions/:session/schedules/:schedule": async ({ params, body }) => {
+      const at = await locate(params.session!);
+      return { schedule: namedSchedule((await act(params.session!, "schedule", { op: "update", id: params.schedule, fields: scheduleFields(body, at.host.device) })).schedule as Schedule, at.host.device) };
+    },
+    "DELETE /api/sessions/:session/schedules/:schedule": async ({ params }) => ({ deleted: (await act(params.session!, "schedule", { op: "delete", id: params.schedule })).deleted }),
+    "POST /api/sessions/:session/schedules/:schedule/run": async ({ params }) => {
+      const at = await locate(params.session!);
+      const said = await act(params.session!, "schedule", { op: "run", id: params.schedule });
+      forget();
+      return { submissionId: said.submissionId, ...(typeof said.startedSessionId === "string" ? { startedSessionId: meshSessionName(said.startedSessionId, at.host.device) } : {}) };
+    },
+    "GET /api/sessions/:session/connections": async ({ params }) => {
+      const at = await locate(params.session!);
+      const said = await act(params.session!, "connections") as unknown as SessionConnections;
+      const named = (id: string) => meshSessionName(id, at.host.device);
+      const summary = (item: CrossSessionSummary): CrossSessionSummary => ({ ...item, id: named(item.id), ...(item.parentSessionId ? { parentSessionId: named(item.parentSessionId) } : {}) });
+      return {
+        ...(said.parent ? { parent: summary(said.parent) } : {}), children: (Array.isArray(said.children) ? said.children : []).map(summary),
+        messages: (Array.isArray(said.messages) ? said.messages : []).map(message => ({ ...message, originSessionId: named(message.originSessionId), targetSessionId: named(message.targetSessionId) })),
+      };
     },
     "GET /api/sessions/:session": async ({ params }) => ({ session: await found(params.session!) }),
     "GET /api/sessions/:session/view": async ({ params, query }) => act(params.session!, "view", { ...(query.get("since") ? { since: query.get("since") } : {}), ...(query.get("brief") === "1" ? { brief: true } : {}) }),

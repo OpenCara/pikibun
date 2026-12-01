@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now read from or signed into the logs, 43 are asked of a host, 2 are kept on the device, 48 are gone, and 82 wait (4 for the rest of step 5, 54 for step 6, 14 for step 7, 10 for an open question). 11 are new, and all of those are the logs'.
+The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now read from or signed into the logs, 49 are asked of a host, 2 are kept on the device, 48 are gone, and 76 wait (4 for the rest of step 5, 48 for step 6, 14 for step 7, 10 for an open question). 11 are new, and all of those are the logs'.
 
 ### Asked of the logs this device keeps (55)
 
@@ -80,7 +80,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `PUT /api/workspaces/:workspace/repositories/:repository/lfs` | Git LFS for one of a workspace's repositories, in its setting |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
-### Asked of a host (43)
+### Asked of a host (49)
 
 | The app asks | What it is |
 |---|---|
@@ -121,6 +121,8 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it |
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 | `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
+| `GET /api/sessions/:session/connections` | The sessions a session started and the messages between it and others, on its host |
+| `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |
 
 ### Kept on this device (2)
 
@@ -166,7 +168,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 
-### Waiting (82)
+### Waiting (76)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -179,7 +181,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `PUT /api/workspaces/:workspace/database/automatic-backups` | A workspace's database | Step 7 |
 | `GET /api/workspaces/:workspace/build-caches`<br>`PUT, DELETE /api/workspaces/:workspace/build-caches/:cache` | A workspace's build caches | Step 6 |
 | `GET, PUT /api/workspaces/:workspace/memory`<br>`POST /api/workspaces/:workspace/memory/notes` | A workspace's memory | Step 6 |
-| `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run`<br>`GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | Schedules | Step 6 |
+| `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run` | Schedules | Step 6 |
 | `GET /api/workspaces/:workspace/auto-mode`<br>`GET, PUT /api/workspaces/:workspace/auto-mode/models` | Choosing a host and a model automatically | Step 6 |
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Step 6 |
 | `GET /api/workspaces/:workspace/export` | A workspace's export | Step 7 |
@@ -190,7 +192,6 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `POST /api/sessions/:session/migrate`<br>`GET /api/sessions/:session/migrations`<br>`POST /api/sessions/:session/migrations/:migration/cancel` | Moving a session to another host | Step 5 |
 | `POST /api/sessions/:session/backup`<br>`GET /api/sessions/:session/backups`<br>`GET /api/sessions/:session/backups/:backup/download`<br>`POST /api/sessions/:session/backups/:backup/restore` | A session's backups | Step 7 |
 | `GET /api/sessions/:session/export` | A session's export | Step 7 |
-| `GET /api/sessions/:session/connections` | Messages between sessions | Step 6 |
 | `GET /api/sessions/:session/pull-request` | A session's pull request | Step 6 |
 | `PUT /api/sessions/:session/audience-sharing`<br>`GET, PUT, DELETE /api/sessions/:session/link`<br>`GET /api/shared`<br>`GET /api/shared/view`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
 | `GET /api/notifications/config`<br>`PUT /api/notifications/preferences`<br>`POST /api/notifications/devices`<br>`DELETE /api/notifications/devices/:device`<br>`POST /api/notifications/test`<br>`POST /api/notifications/handled`<br>`GET /api/notifications/feed` | Notifications | Step 7 |

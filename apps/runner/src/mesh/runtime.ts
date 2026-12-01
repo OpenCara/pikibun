@@ -7,6 +7,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LocalModelSummary } from "../../../../packages/shared/src/connector.js";
+import type { SessionsToolRequest, SessionsToolResult } from "../../../../packages/shared/src/cross-session.js";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import { sessionBranchName } from "../../../../packages/shared/src/git-push.js";
@@ -16,14 +17,14 @@ import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import {
   canonicalToolName, retiredToolNames, toolNames, type GitHubCommentRequest, type GitHubIssueRequest, type GitHubIssueResult, type GitHubIssueView, type GitHubMergeRequest, type GitHubMergeResult, type GitHubReadRequest,
   type PushCompleteRequest, type PushCompletionResult, type PushCredential, type PushCredentialRequest,
-  type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView,
+  type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type ScheduleToolRequest, type ScheduleToolResult, type SessionView,
 } from "../../../../packages/shared/src/types.js";
 import type { LogLine } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { actOnSession, RunnerService, type SessionAction } from "../server.js";
 import type { RunnerConfig } from "../session.js";
 
-const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["schedule", "sessions", "source_read"];
+const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["source_read"];
 const AGENT = "mesh";
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const BINDING_BYTES = 4 * 1024 * 1024;
@@ -55,6 +56,8 @@ export interface HostedSession {
 
 export interface SessionAuthority {
   authorize(request: AuthorizationRequest): Promise<AuthorizationResult>;
+  crossSessions(session: HostedSession, request: SessionsToolRequest): Promise<SessionsToolResult>;
+  schedules(session: HostedSession, request: ScheduleToolRequest): Promise<ScheduleToolResult>;
   workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
   egress(session: HostedSession): Promise<EgressGrant>;
   cacheWarming(session: HostedSession): Promise<SessionCacheWarming>;
@@ -107,7 +110,7 @@ export interface RunnerRuntimeOptions {
   log?: LogLine;
 }
 
-function admission(session: string, person: string, requestId: unknown): string {
+export function admission(session: string, person: string, requestId: unknown): string {
   return typeof requestId === "string" && requestId ? createHash("sha256").update(`pikibun mesh admission\n${session}\n${person}\n${requestId}`).digest("base64url") : randomBytes(32).toString("base64url");
 }
 
@@ -235,7 +238,7 @@ export class RunnerRuntime implements SessionRuntime {
       githubComment: async request => authority.githubComment(await this.#hostedBy(request.sessionId), request),
       githubMerge: async request => authority.githubMerge(await this.#hostedBy(request.sessionId), request),
       githubIssue: async request => authority.githubIssue(await this.#hostedBy(request.sessionId), request),
-      schedules: refuse, crossSessions: refuse, brokered: refuse,
+      schedules: async request => authority.schedules(await this.#hostedBy(request.sessionId), request), crossSessions: async request => authority.crossSessions(await this.#hostedBy(request.sessionId), request), brokered: refuse,
     };
     this.#service = new RunnerService(config, options.log);
   }

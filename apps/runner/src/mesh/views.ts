@@ -31,6 +31,10 @@ export class MeshViews {
     return patch ? { patch } : { view: current.view, revision: current.revision };
   }
 
+  whole(raw: SessionView, shown: Shown): SessionView {
+    return this.#shape(raw, shown);
+  }
+
   entries(raw: SessionView, page: { conversation: string; before: string; limit: number }, shown: Shown): { entries: EntryView[]; older: number } | null {
     return entriesBefore(this.#shape(raw, shown), page.conversation, page.before, page.limit);
   }

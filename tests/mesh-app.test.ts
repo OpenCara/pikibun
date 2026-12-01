@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createConnector } from "../apps/runner/src/connector.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
-import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
+import { admission, RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { ApiError, type Api } from "../packages/client/src/api.js";
 import { createViewCache, startLiveSession, type LiveSession, type StreamStatus } from "../packages/client/src/live-session.js";
@@ -21,7 +21,7 @@ import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/sr
 import { memberTools } from "../packages/shared/src/mesh-sessions.js";
 import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import type { ToolGroupSettings } from "../packages/shared/src/tool-groups.js";
-import type { ModelDefinition, SessionRecord, SessionView, UserProfile } from "../packages/shared/src/types.js";
+import type { ModelDefinition, Schedule, SessionRecord, SessionView, UserProfile } from "../packages/shared/src/types.js";
 import { bash, git, linuxSandboxMissing } from "./helpers/workspaces.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
@@ -528,6 +528,166 @@ test("the pull request a session opened is kept by its host, shown with the sess
   assert.equal(asked.filter(call => call === `GET ${repo}/pulls/31`).length, looks, "one that was merged or closed isn't asked about again");
   const events = (await ana.api<{ events: { action: string }[] }>(`/api/sessions/${made.id}/audit`)).events.map(event => event.action).reverse();
   assert.deepEqual(events, ["session.created", "session.pull_request.opened", "session.pull_request.open", "session.pull_request.merged"]);
+});
+
+test("a session's agent works with its host's other sessions: it lists them, starts one, messages it, reads its answer and is told when it ends", sessions, async t => {
+  const shared = await host(t, "Shared host", { serves: true });
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await shared.logs.enrolCode());
+  const person = shared.person;
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "The parent" })).session;
+  const origin = parseMeshSessionName(made.id)!.session;
+  let asked = 0;
+  const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const content = `TEST_CALL sessions ${JSON.stringify({ ...args, _: ++asked })}`;
+    await post(ana.api, `/api/sessions/${made.id}/submit`, { content, requestId: `call-${asked}` });
+    const answered = (view: SessionView) => {
+      const from = view.entries.findIndex(entry => entry.role === "user" && entry.text === content);
+      return from < 0 ? undefined : view.entries.slice(from + 1).find(entry => entry.role === "assistant" && /^(Deterministic test provider result:|Denied:)/.test(entry.text))?.text;
+    };
+    const said = answered(await shown(ana, made.id, found => answered(found) !== undefined))!;
+    const body = said.slice(said.indexOf("\n") + 1);
+    try { return JSON.parse(body) as Record<string, unknown>; } catch { return { said: body }; }
+  };
+
+  const listed = await call({ action: "list" });
+  assert.deepEqual((listed.sessions as { id: string; self?: boolean; title: string }[]).map(item => [item.id, item.self, item.title]), [[origin, true, "The parent"]], String(listed.said ?? ""));
+  assert.deepEqual([(listed.models as { id: string; host: string }[]).map(item => [item.id, item.host]), listed.childModels, (listed.hosts as { id: string; yours?: boolean }[]).map(item => [item.id, item.yours])],
+    [[["faux/faux-1", shared.device]], true, [[shared.device, true]]]);
+
+  const created = await call({ action: "create", title: "The sub-task", message: "Look into the widget", notify: true });
+  const child = (created.session as { id: string; parentSessionId?: string; ownerId: string });
+  const sent = created.message as { id: string; kind: string; hops: number; notify?: string; targetSessionId: string };
+  assert.deepEqual([child.parentSessionId, child.ownerId, sent.kind, sent.hops, sent.notify, sent.targetSessionId], [origin, person, "create", 1, "pending", child.id], String(created.said ?? ""));
+  const childName = `${child.id}.${shared.device}`;
+  const opening = await shown(ana, childName, found => !found.busy && found.entries.some(entry => entry.role === "assistant"));
+  assert.match(opening.entries.find(entry => entry.role === "user")!.text, new RegExp(`^\\[Pikibun cross-session opening message xs:${sent.id} · from session "The parent" \\(${origin}\\) · sent by @Ana's phone|^\\[Pikibun cross-session opening message xs:${sent.id} · from session "The parent" \\(${origin}\\) · sent by `));
+  assert.match(opening.entries.find(entry => entry.role === "user")!.text, /\n\nLook into the widget$/);
+  const told = await shown(ana, made.id, found => found.entries.some(entry => entry.role === "user" && entry.text.includes(`finished message xs:${sent.id}`)));
+  assert.match(told.entries.find(entry => entry.role === "user" && entry.text.includes("Pikibun notification"))!.text,
+    new RegExp(`^\\[Pikibun notification xs:${sent.id}-n · session "The sub-task" \\(${child.id}\\) finished message xs:${sent.id} · for [^\\]]+ · hop 2\\]\\n\\nIts message ended: [a-z ]+\\.\\n\\nIts reply:\\n\\nDeterministic test provider only accepts`));
+  await shown(ana, made.id, found => !found.busy);
+
+  const records = (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
+  assert.deepEqual(records.map(item => [item.title, item.parentSessionId]).sort(), [["The parent", undefined], ["The sub-task", made.id]], "the app is told which session started which");
+  const connections = await ana.api<{ parent?: unknown; children: { id: string; title: string }[]; messages: { kind: string; otherTitle: string; notify?: string; replyTo?: string }[] }>(`/api/sessions/${made.id}/connections`);
+  assert.deepEqual([connections.parent, connections.children.map(item => [item.id, item.title]), connections.messages.map(item => [item.kind, item.otherTitle, item.notify, item.replyTo])],
+    [undefined, [[childName, "The sub-task"]], [["notify", "The sub-task", undefined, sent.id], ["create", "The sub-task", "delivered", undefined]]]);
+  assert.equal((await ana.api<{ parent?: { id: string } }>(`/api/sessions/${childName}/connections`)).parent?.id, made.id);
+
+  const outcome = await call({ action: "read", session: child.id, message_id: sent.id, limit: 5 });
+  assert.deepEqual([(outcome.outcome as { done: boolean }).done, typeof (outcome.outcome as { reply?: string }).reply, (outcome.entries as unknown[]).length > 0, outcome.busy], [true, "string", true, false], String(outcome.said ?? ""));
+  const found = await call({ action: "search", query: "widget" });
+  assert.deepEqual([(found.results as { session: { id: string }; matches: { role: string }[] }[]).map(item => [item.session.id, item.matches.length > 0]), found.searched], [[[child.id, true]], 1], String(found.said ?? ""));
+  const again = await call({ action: "send", session: child.id, message: "And the gadget", access: "read" });
+  assert.deepEqual([(again.message as { kind: string; access?: string }).kind, (again.message as { access?: string }).access], ["send", "read"], String(again.said ?? ""));
+  await shown(ana, childName, seen => !seen.busy && seen.entries.filter(entry => entry.role === "user").length === 2);
+  assert.match(String((await call({ action: "read", session: `s${"0".repeat(32)}` })).said), /has no such session of this workspace/);
+  assert.match(String((await call({ action: "send", session: origin, message: "to myself" })).said), /That is this session itself/);
+  assert.match(String((await call({ action: "create", host_environment: true })).said), /runs in its host's sandbox/);
+  assert.match(String((await call({ action: "create", placement: { hosts: ["elsewhere"] } })).said), /on its own session's host only/);
+
+  const authority = shared.sessions.authority();
+  const hosted = (id: string) => ({ id, workspace: ws, owner: person, title: "x", createdAt: new Date().toISOString(), model: faux });
+  const through = (session: string, message: string | undefined, request: Record<string, unknown>) => authority.crossSessions(hosted(session),
+    { sessionId: session, actorId: person, admissionId: message ? admission(session, person, `xs:${message}`) : "a person's message", callId: `c${++asked}`, ...request } as never);
+  const refusal = (status: number, said: RegExp) => (error: unknown) => (error as { status?: number }).status === status && said.test((error as Error).message);
+  await assert.rejects(through(child.id, sent.id, { action: "send", targetSessionId: origin, message: "back to where it came from" }), refusal(409, /came from that session/));
+  await assert.rejects(through(child.id, (again.message as { id: string }).id, { action: "create", title: "From a Read-only message" }), refusal(403, /Read-only message changes no other session/));
+  const second = await through(child.id, sent.id, { action: "create", title: "Third", message: "onward" }) as { session: { id: string }; message: { id: string; hops: number } };
+  const third = await through(second.session.id, second.message.id, { action: "create", title: "Fourth", message: "onward" }) as { session: { id: string }; message: { id: string; hops: number } };
+  assert.deepEqual([second.message.hops, third.message.hops], [2, 3]);
+  await assert.rejects(through(third.session.id, third.message.id, { action: "create", title: "Fifth", message: "onward" }), refusal(403, /came through 3 sessions already/));
+  await assert.rejects(through(origin, undefined, { action: "list", actorId: "x".repeat(43) }), refusal(403, /can no longer write/));
+
+  await ana.api(`/api/workspaces/${ws}/child-sessions`, { method: "PUT", body: { childModels: false } });
+  await until(async () => (await call({ action: "list" })).childModels, value => value === false, "the host following the workspace's setting for the sessions that sessions start", 20);
+  assert.match(String((await call({ action: "create", model: "faux/faux-1" })).said), /on their parent's model and reasoning level/);
+  const archived = await call({ action: "archive", session: child.id });
+  assert.equal(archived.archived, child.id, String(archived.said ?? ""));
+  assert.equal((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === childName)?.status, "archived");
+  assert.match(String((await call({ action: "send", session: child.id, message: "after it was archived" })).said), /archived/);
+});
+
+test("a session's schedules are kept and run by its host: a message to the session, or a new session each time, when its time comes", sessions, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-schedules-")));
+  await chmod(directory, 0o700);
+  let ahead = 0;
+  const setClock = (time: string) => { ahead = Date.parse(time) - Date.now(); };
+  const mesh = await HostMesh.start(directory, {
+    ...loopback, syncMs: 3_600_000, name: "Host", now: () => Date.now() + ahead,
+    sessions: (authority, device) => new RunnerRuntime({
+      directory: join(directory, "mesh", "runner"), device,
+      models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+      runner: { allowFaux: true, unsandboxed: true },
+    }, authority),
+  });
+  t.after(async () => { await mesh.close(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  const [ana, reader] = await Promise.all([app(t, "Ana's phone"), app(t, "A viewer's phone")]);
+  await ana.client.enrol(await mesh.logs.enrolCode());
+  await reader.client.found();
+  const ws = await mesh.logs.foundWorkspace("Team");
+  await reader.client.join(await mesh.logs.inviteCode(ws, "viewer"));
+  await mesh.sessions.share(ws, true);
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  await until(() => reader.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`).catch(() => undefined), found => found !== undefined, "the viewer's app reaching the host");
+  setClock("2031-03-03T10:02:00.000Z");
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "The nightly" })).session;
+  const base = `/api/sessions/${made.id}/schedules`;
+  type Listing = { schedules: Schedule[]; canManage: boolean; canCreate: boolean; models: { id: string }[]; childModels: boolean };
+  assert.deepEqual(await ana.api<Listing>(base), { schedules: [], canManage: true, canCreate: true, models: [{ id: `${mesh.device}/faux/faux-1`, name: fauxModel.name, provider: "faux", modelId: "faux-1", host: mesh.device }], childModels: true });
+  const seen = await until(() => reader.api<Listing>(base).catch(() => undefined), found => found !== undefined, "the viewer's app reaching the session's host");
+  assert.deepEqual([seen!.canCreate, seen!.canManage, seen!.models], [false, false, []]);
+  await assert.rejects(post(reader.api, base, { cron: "*/5 * * * *", content: "Theirs" }), refused(403, "refused"));
+  await assert.rejects(post(ana.api, base, { cron: "every day", content: "TEST_IDENTITY" }), refused(400, "refused"));
+  await assert.rejects(post(ana.api, base, { cron: "*/5 * * * *" }), refused(400, "refused", /cron expression and the message/));
+  await assert.rejects(post(ana.api, base, { cron: "*/5 * * * *", content: "TEST_IDENTITY", modelId: `${mesh.device}/faux/faux-1` }), refused(400, "refused", /run it in a new session/));
+  await assert.rejects(post(ana.api, base, { cron: "*/5 * * * *", content: "TEST_IDENTITY", runIn: "child", modelId: "elsewhere/faux/faux-1" }), refused(400, "invalid_input", /its session's host/));
+
+  const wake = (await post<{ schedule: Schedule }>(ana.api, base, { cron: "*/5 * * * *", content: "TEST_IDENTITY", name: "Check" })).schedule;
+  assert.deepEqual([wake.runIn, wake.sessionId, wake.enabled, wake.nextRunAt, wake.access, wake.ownerId, wake.lastRunAt], ["session", made.id, true, "2031-03-03T10:05:00.000Z", "auto", mesh.person, null]);
+  const record = async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id)!;
+  assert.equal((await record()).nextScheduledAt, "2031-03-03T10:05:00.000Z", "a session is listed with when it is next woken");
+  assert.deepEqual(await mesh.sessions.runSchedules(), { ran: 0, archived: 0 }, "nothing runs before its time");
+  setClock("2031-03-03T10:05:20.000Z");
+  assert.deepEqual(await mesh.sessions.runSchedules(), { ran: 1, archived: 0 });
+  const woken = await shown(ana, made.id, found => !found.busy && found.entries.some(entry => entry.role === "assistant" && /Deterministic test provider result/.test(entry.text)));
+  assert.equal(woken.entries.find(entry => entry.role === "user")!.text, "TEST_IDENTITY", "the session is sent the schedule's message, as its owner");
+  const after = (await ana.api<Listing>(base)).schedules[0]!;
+  assert.deepEqual([after.nextRunAt, after.lastRunAt?.slice(0, 17), typeof after.lastSubmissionId, after.lastError], ["2031-03-03T10:10:00.000Z", "2031-03-03T10:05:", "string", null]);
+  assert.deepEqual(await mesh.sessions.runSchedules(), { ran: 0, archived: 0 }, "and once for each time");
+
+  await post(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_HOLD 3000", requestId: "held" });
+  await shown(ana, made.id, found => found.busy);
+  setClock("2031-03-03T10:10:05.000Z");
+  assert.deepEqual(await mesh.sessions.runSchedules(), { ran: 0, archived: 0 });
+  assert.deepEqual([(await ana.api<Listing>(base)).schedules[0]!.lastError, (await ana.api<Listing>(base)).schedules[0]!.nextRunAt], ["session_busy", "2031-03-03T10:15:00.000Z"], "a run that comes while the session works is skipped, not queued");
+  await shown(ana, made.id, found => !found.busy);
+  await assert.rejects(reader.api(`${base}/${wake.id}`, { method: "PATCH", body: { enabled: false } }), refused(403, "refused"));
+  const paused = (await ana.api<{ schedule: Schedule }>(`${base}/${wake.id}`, { method: "PATCH", body: { enabled: false } })).schedule;
+  assert.deepEqual([paused.enabled, paused.nextRunAt, (await record()).nextScheduledAt], [false, null, undefined]);
+
+  await post(ana.api, `/api/sessions/${made.id}/submit`, { content: `TEST_CALL schedule ${JSON.stringify({ action: "create", cron: "0 9 * * *", time_zone: "Europe/Berlin", message: "Write the morning report", run_in: "child", name: "Morning" })}`, requestId: "tool" });
+  const byTool = await shown(ana, made.id, found => !found.busy && found.entries.filter(entry => entry.role === "assistant" && /^Deterministic test provider result:\n\{/.test(entry.text)).length >= 2);
+  const said = JSON.parse(byTool.entries.filter(entry => entry.role === "assistant").at(-1)!.text.split("\n").slice(1).join("\n")) as { schedule: Schedule };
+  assert.deepEqual([said.schedule.runIn, said.schedule.sessionId, said.schedule.name, said.schedule.nextRunAt, said.schedule.timeZone], ["child", null, "Morning", "2031-03-04T08:00:00.000Z", "Europe/Berlin"]);
+  const both = (await ana.api<Listing>(base)).schedules;
+  assert.deepEqual(both.map(item => [item.name, item.runIn, item.originSessionId]), [["Check", "session", undefined], ["Morning", "child", made.id]], "a session lists what wakes it and what was made in it");
+  const ranNow = await post<{ submissionId: string; startedSessionId: string }>(ana.api, `${base}/${said.schedule.id}/run`);
+  const started = await until(async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === ranNow.startedSessionId), found => found !== undefined, "the session a run started being listed");
+  assert.deepEqual([started!.title, started!.parentSessionId, started!.ownerId], ["Morning · 2031-03-03 11:10", made.id, mesh.person], "a run in a new session starts one under the session it was made in, named for its time there");
+  const report = await shown(ana, ranNow.startedSessionId, found => !found.busy && found.entries.some(entry => entry.role === "assistant"));
+  assert.equal(report.entries.find(entry => entry.role === "user")!.text, "Write the morning report");
+  assert.deepEqual(await mesh.sessions.runSchedules(), { ran: 0, archived: 1 }, "and it is archived once its run ended");
+  await until(async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === ranNow.startedSessionId)?.status, status => status === "archived", "the app being told that it was archived");
+  assert.deepEqual(await ana.api(`${base}/${said.schedule.id}`, { method: "DELETE" }), { deleted: said.schedule.id });
+  assert.deepEqual((await ana.api<Listing>(base)).schedules.map(item => item.name), ["Check"]);
+  const kept = JSON.parse(await readFile(join(directory, "mesh", "schedules.json"), "utf8")) as { schedules: { name: string; owner: string }[] };
+  assert.deepEqual(kept.schedules.map(item => [item.name, item.owner]), [["Check", mesh.person]], "the host keeps them in a file of its own");
 });
 
 test("a person keeps tokens on their hosts from an app, trusts hosts with them, and lends one to a workspace", bounded, async t => {

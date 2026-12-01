@@ -1,4 +1,4 @@
-import type { AccessMode, EntryView, Permission, SessionActivity, SessionRecord, ThinkingLevel } from "./types.js";
+import type { AccessMode, EntryView, Permission, SessionActivity, SessionRecord, SessionView, ThinkingLevel } from "./types.js";
 import { type GpuVendor, type PlacementRequirements } from "./hardware.js";
 
 export const sessionsToolActions = ["list", "read", "search", "ask", "send", "wait", "create", "stop", "archive"] as const;
@@ -154,6 +154,61 @@ export function audienceTarget(target: { id: string; title: string }): string {
 
 function oneLine(value: string): string {
   return value.replace(/[\r\n\u2028\u2029]+/g, " ").replace(/[[\]]/g, "").slice(0, 120);
+}
+
+export function crossSessionHeader(message: { id: string; kind: CrossSessionMessage["kind"]; hops: number },
+  origin: { id: string; title: string }, actor: { id: string; login?: string | null }, replyTo?: { id: string }): string {
+  const by = actor.login ? `@${actor.login}` : actor.id;
+  if (message.kind === "notify") {
+    return `[Pikibun notification xs:${message.id} · session "${oneLine(origin.title)}" (${origin.id}) finished message xs:${replyTo?.id ?? "?"} · for ${by} · hop ${message.hops}]`;
+  }
+  const what = message.kind === "ask" ? "side ask" : message.kind === "create" ? "opening message" : "message";
+  return `[Pikibun cross-session ${what} xs:${message.id} · from session "${oneLine(origin.title)}" (${origin.id}) · sent by ${by} through its agent · hop ${message.hops}]`;
+}
+
+const doneStatuses = new Set(["settled", "interrupted", "stopped", "images lost", "refused", "command"]);
+
+export function messageOutcome(view: Pick<SessionView, "entries" | "queue">, message: Pick<CrossSessionMessage, "id" | "submissionId" | "conversationId">): CrossSessionOutcome {
+  const queued = view.queue?.find(item => item.submissionId === message.submissionId);
+  const status = queued?.status ?? "unknown";
+  const entries = view.entries.filter(entry => entry.conversationId === message.conversationId);
+  const marker = `xs:${message.id} `;
+  const start = entries.findIndex(entry => entry.role === "user" && entry.text.includes(marker));
+  const after: EntryView[] = [];
+  if (start >= 0) {
+    for (const entry of entries.slice(start + 1)) {
+      if (entry.role === "user") break;
+      after.push(entry);
+    }
+  }
+  const answers = after.filter(entry => entry.role === "assistant" && !entry.error && entry.text.trim());
+  const failed = after.some(entry => entry.error !== undefined);
+  const done = doneStatuses.has(status)
+    || (status === "unknown" && answers.length > 0 && after.at(-1) === answers.at(-1));
+  const last = answers.at(-1)?.text;
+  return { status, done, ...(failed ? { failed: true as const } : {}),
+    ...(last !== undefined ? { reply: cut(last, crossSessionLimits.replyChars) } : {}) };
+}
+
+export function searchTerms(query: string): string[] {
+  const quoted = [...query.matchAll(/"([^"]+)"/g)].map(match => match[1]!.trim().toLowerCase()).filter(Boolean);
+  const rest = query.replace(/"[^"]*"/g, " ").toLowerCase().split(/\s+/).filter(Boolean);
+  return [...new Set([...quoted, ...rest])].slice(0, 16);
+}
+
+export function matchesTerms(text: string, terms: readonly string[]): boolean {
+  if (!terms.length) return false;
+  const lower = text.toLowerCase();
+  return terms.every(term => lower.includes(term));
+}
+
+export function searchSnippet(text: string, terms: readonly string[], max: number = crossSessionLimits.snippetChars): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const lower = flat.toLowerCase();
+  const at = Math.min(...terms.map(term => lower.indexOf(term)).filter(index => index >= 0), flat.length);
+  const start = Math.max(0, Math.min(at - Math.floor(max / 4), flat.length - max));
+  return `${start > 0 ? "…" : ""}${flat.slice(start, start + max)}${start + max < flat.length ? "…" : ""}`;
 }
 
 export function cut(value: string, max: number): string {

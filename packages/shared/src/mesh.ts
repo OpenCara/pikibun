@@ -40,7 +40,7 @@ export interface LogSummary { kind: LogKindName; count: number; digest: string }
 
 export const meshSessionActions = [
   "view", "entries", "artifacts", "resources", "ask", "withdraw", "submit", "stop", "files", "changes", "revert", "upload", "image", "restart", "grants", "grant",
-  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity",
+  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity", "connections", "schedules", "schedule",
 ] as const;
 export type MeshSessionAction = (typeof meshSessionActions)[number];
 
@@ -83,6 +83,8 @@ export interface MeshSessionSummary {
   packed?: true;
   brief?: true;
   pull?: MeshSessionPull;
+  parent?: string;
+  scheduled?: string;
 }
 
 export const meshPullStates = ["draft", "open", "merged", "closed"] as const;
@@ -377,7 +379,9 @@ function parseModelChoice(value: unknown): { provider: string; modelId: string }
 
 export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | null {
   const input = record(value);
-  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks, "pull"]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
+  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks, "pull", "parent", "scheduled"]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
+    || (input.parent !== undefined && (typeof input.parent !== "string" || !HOSTED_SESSION_ID.test(input.parent)))
+    || (input.scheduled !== undefined && (typeof input.scheduled !== "string" || !TIMESTAMP.test(input.scheduled)))
     || typeof input.id !== "string" || !HOSTED_SESSION_ID.test(input.id)
     || typeof input.workspace !== "string" || !LOG_ID.test(input.workspace) || typeof input.owner !== "string" || !LOG_ID.test(input.owner)
     || typeof input.title !== "string" || !SESSION_TITLE.test(input.title) || typeof input.createdAt !== "string" || !TIMESTAMP.test(input.createdAt)) return null;
@@ -387,6 +391,7 @@ export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | nu
   return {
     id: input.id, workspace: input.workspace, owner: input.owner, title: input.title, createdAt: input.createdAt, model,
     ...Object.fromEntries(meshSessionMarks.filter(mark => input[mark] === true).map(mark => [mark, true as const])), ...(pull ? { pull } : {}),
+    ...(typeof input.parent === "string" ? { parent: input.parent } : {}), ...(typeof input.scheduled === "string" ? { scheduled: input.scheduled } : {}),
   };
 }
 

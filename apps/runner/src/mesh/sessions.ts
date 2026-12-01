@@ -24,13 +24,16 @@ import { isRevision } from "../../../../packages/shared/src/view-patch.js";
 import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { cleanTitle, namesSession, sessionTitleRequest } from "../../../../packages/shared/src/session-titles.js";
+import type { SessionsToolRequest, SessionsToolResult } from "../../../../packages/shared/src/cross-session.js";
+import { SessionsBetween, type BetweenHost } from "./between.js";
+import { HostSchedules, type ScheduleFields } from "./schedules.js";
 import { writePrivate } from "../private-file.js";
 import { importOrigin } from "../imported-members.js";
 import { RunnerError } from "../protocol.js";
 import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
 import { shapedAnswer } from "./answers.js";
 import {
-  adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
+  admission, adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
 import { hostShared, lentBy, workspaceExtensions } from "../../../../packages/shared/src/mesh-offers.js";
 import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, workspaceSessionSetting, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
@@ -46,7 +49,7 @@ import { apiAuthorization, apiHostOf, gitAuthorization, HostCredentials, type Ho
 import { GitHubApi } from "./github.js";
 import type {
   GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, GitPushOperation,
-  PushCompleteRequest, PushCompletionResult, PushCredential, PushCredentialRequest,
+  PushCompleteRequest, PushCompletionResult, PushCredential, PushCredentialRequest, SubmitResult,
 } from "../../../../packages/shared/src/types.js";
 import { sessionBranch } from "../../../../packages/shared/src/git-push.js";
 import { repositoryPath } from "../../../../packages/shared/src/repositories.js";
@@ -96,6 +99,7 @@ interface KeptSession {
   grants: Record<string, SessionRole>;
   title?: string;
   naming?: true;
+  parent?: string;
   pull?: KeptPull;
   brief?: true;
   archivedAt?: string;
@@ -131,6 +135,7 @@ function keptSession(value: unknown): KeptSession {
   if (input.naming === true && !title) kept.naming = true;
   const pull = keptPull(input.pull);
   if (pull) kept.pull = pull;
+  if (typeof input.parent === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.parent)) kept.parent = input.parent;
   if (input.brief === true) kept.brief = true;
   for (const key of ["archivedAt", "packedAt"] as const) {
     const at = input[key];
@@ -227,6 +232,8 @@ export class MeshSessions {
   readonly #stopping = new AbortController();
   readonly #namings = new Set<Promise<void>>();
   readonly #pullChecks = new Set<string>();
+  readonly #between: SessionsBetween;
+  readonly #schedules: HostSchedules;
   readonly #now: () => number;
   readonly #served: ServerSessions;
   #adopting: Promise<unknown> = Promise.resolve();
@@ -251,6 +258,84 @@ export class MeshSessions {
     this.credentials = new HostCredentials(directory);
     this.host = options.host;
     this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host);
+    const between = this.#betweenHost();
+    this.#between = new SessionsBetween(directory, between);
+    this.#schedules = new HostSchedules(directory, between);
+  }
+
+  #betweenHost(): BetweenHost {
+    return {
+      device: this.logs.device,
+      now: () => this.#now(),
+      listed: async workspace => {
+        const listed: HostedSession[] = [];
+        for (const hosted of await this.#serving().sessions()) if (await this.#current(hosted.workspace) === workspace) listed.push(hosted);
+        return listed;
+      },
+      session: id => this.#serving().session(id),
+      workspace: async session => (await this.#workspace(session.workspace))?.id,
+      permissions: async (person, session) => {
+        const judged = await this.#judge({ person }, session, "read");
+        return judged.workspace && judged.decision.allowed ? [...judged.decision.permissions] : [];
+      },
+      kept: async session => {
+        const kept = await this.#record(session.id);
+        return { title: plain(kept.title ?? session.title, 200, "Untitled session"), archived: Boolean(kept.archivedAt), ...(kept.parent ? { parent: kept.parent } : {}) };
+      },
+      view: async (session, writes) => this.#views.whole(await this.#rawView(session.id), { brief: false, writes }),
+      submit: async (session, person, mode, input) => {
+        if ((await this.#record(session.id)).archivedAt) throw new RunnerError(409, ARCHIVED);
+        const answer = await this.#serving().act(session.id, mode, person, input) as SubmitResult;
+        this.#raw.delete(session.id);
+        return answer;
+      },
+      stop: async (session, person) => {
+        const answer = await this.#serving().act(session.id, "stop", person, {}) as { stopped?: unknown } | null;
+        this.#raw.delete(session.id);
+        return typeof answer?.stopped === "number" ? answer.stopped : 0;
+      },
+      archive: (session, person) => this.#oneAtATime(session.id, async () => {
+        const kept = await this.#record(session.id);
+        if (kept.archivedAt) return;
+        await this.#serving().act(session.id, "stop", person, {}).catch(() => undefined);
+        await this.#serving().act(session.id, "tunnel", person, { action: "stop", reason: "archived" }).catch(() => undefined);
+        await this.#saveRecord(session.id, this.#noted({ ...kept, archivedAt: new Date(this.#now()).toISOString() }, person, "session.archived", { by: "a session" }));
+      }),
+      start: (origin, person, input) => this.#startChild(origin, person, input),
+      models: () => this.#serving().models(),
+      childModels: async session => {
+        const followed = await this.#workspace(session.workspace);
+        return followed ? workspaceSessionSetting(followed.state.settings, "child-sessions").childModels : false;
+      },
+      name: async person => plain((await this.logs.store.user(person))?.settings.name, 60, "").replace(/[[\]]/g, "") || undefined,
+      admission: (session, person, requestId) => admission(session, person, requestId),
+      host: async () => {
+        const me = await this.logs.me();
+        return { name: plain(me.state.devices.find(device => device.key === this.logs.device)?.name, 100, "This host"), owner: me.person, sandboxed: this.host?.unsandboxed === false };
+      },
+      report: (context, error) => this.#failures.report(context, error),
+    };
+  }
+
+  async #startChild(origin: HostedSession, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession> {
+    const runtime = this.#serving();
+    const workspace = await this.#workspace(origin.workspace);
+    if (!workspace || !await this.#takes(person, workspace)) throw new RunnerError(403, "This host takes no session of yours in this workspace: its person hasn't shared it with the workspace, or you start none there");
+    const user = await this.logs.store.user(person);
+    const host = await this.logs.me();
+    const hosted = await runtime.start({
+      id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
+      owner: { person, name: plain(user?.settings.name, 100, "Pikibun member"), email: `${person}@person.pikibun.invalid` }, host: { device: this.logs.device, person: host.person },
+    });
+    this.#allow({ person }, workspace.id, STARTED, hosted);
+    const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
+    await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), parent: origin.id, ...(brief ? { brief: true as const } : {}) },
+      person, "session.created", { parent: origin.id })));
+    return hosted;
+  }
+
+  crossSessions(session: HostedSession, request: SessionsToolRequest): Promise<SessionsToolResult> {
+    return this.#between.ask(session, request);
   }
 
   async serve(runtime: SessionRuntime): Promise<void> {
@@ -261,6 +346,8 @@ export class MeshSessions {
       void this.own.sync();
     }, PACK_SWEEP_MS);
     this.#sweeping.unref();
+    await this.#between.start();
+    await this.#schedules.start();
   }
 
   get serving(): boolean { return this.#runtime !== undefined; }
@@ -288,7 +375,8 @@ export class MeshSessions {
   }
 
   authority(): SessionAuthority {
-    return { authorize: request => this.authorize(request), workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
+    return { authorize: request => this.authorize(request), crossSessions: (session, request) => this.crossSessions(session, request), schedules: (session, request) => this.#schedules.tool(session, request),
+      workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
       cacheWarming: session => this.cacheWarming(session), gitRelay: (session, request) => this.gitRelay(session, request),
       apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach),
       githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
@@ -775,11 +863,17 @@ export class MeshSessions {
 
   async #summary(hosted: HostedSession, workspace: string): Promise<MeshSessionSummary> {
     const kept = await this.#record(hosted.id);
+    const scheduled = kept.archivedAt ? undefined : await this.#schedules.nextFor(hosted.id);
     return {
       id: hosted.id, workspace, owner: hosted.owner, title: plain(kept.title ?? hosted.title, 200, "Untitled session"), createdAt: hosted.createdAt, model: hosted.model,
       ...(kept.archivedAt ? { archived: true as const } : {}), ...(kept.packedAt ? { packed: true as const } : {}), ...(kept.brief ? { brief: true as const } : {}),
-      ...(kept.pull ? { pull: { url: kept.pull.url, number: kept.pull.number, state: kept.pull.state } } : {}),
+      ...(kept.pull ? { pull: { url: kept.pull.url, number: kept.pull.number, state: kept.pull.state } } : {}), ...(kept.parent ? { parent: kept.parent } : {}),
+      ...(scheduled ? { scheduled } : {}),
     };
+  }
+
+  runSchedules(): Promise<{ ran: number; archived: number }> {
+    return this.#schedules.runDue();
   }
 
   async #keepPull(session: HostedSession, repository: string, pull: { url: string; number: number; draft?: boolean }, opened: boolean): Promise<void> {
@@ -1034,6 +1128,18 @@ export class MeshSessions {
         return { owner: hosted.owner, grants: Object.entries(grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) };
       });
     }
+    if (action === "connections") return this.#between.connections(hosted, asker.person);
+    if (action === "schedules") return this.#schedules.listing(hosted, asker.person);
+    if (action === "schedule") {
+      const op = input?.op;
+      const fields = input?.fields && typeof input.fields === "object" && !Array.isArray(input.fields) ? input.fields as ScheduleFields : {};
+      if (!input || !only("op", "id", "fields") || (op !== "create" && (typeof input.id !== "string" || input.id.length > 64))) throw new RunnerError(400, "Invalid schedule request");
+      if (op === "create") return { schedule: await this.#schedules.create(hosted, asker.person, fields, false) };
+      if (op === "update") return { schedule: await this.#schedules.update(hosted, asker.person, input.id as string, fields, false) };
+      if (op === "delete") return { deleted: await this.#schedules.remove(hosted, asker.person, input.id as string) };
+      if (op === "run") return this.#schedules.runNow(hosted, asker.person, input.id as string);
+      throw new RunnerError(400, "Invalid schedule request");
+    }
     if (action === "activity") {
       return { events: [...kept.events].reverse().map(event => ({ id: event.id, actorId: event.actor, action: event.action, detail: event.detail ?? {}, createdAt: event.at })) };
     }
@@ -1257,6 +1363,8 @@ export class MeshSessions {
     this.#stopping.abort();
     if (this.#sweeping) clearInterval(this.#sweeping);
     await this.namings();
+    await this.#between.close();
+    await this.#schedules.close();
     await this.#ledger.flush();
   }
 }

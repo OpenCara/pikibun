@@ -12,12 +12,12 @@ export const sessionActionPermissions: Readonly<Record<MeshSessionAction, Permis
   ask: "ask", withdraw: "ask",
   submit: "write", stop: "write", files: "write", changes: "write", revert: "write", upload: "write", image: "write",
   restart: "manage", grants: "manage", grant: "manage",
-  rename: "manage", output: "manage", archive: "manage", unarchive: "read", pack: "read", sudo: "write", tunnel: "write", activity: "read",
+  rename: "manage", output: "manage", archive: "manage", unarchive: "read", pack: "read", sudo: "write", tunnel: "write", activity: "read", connections: "read", schedules: "read", schedule: "write",
 };
 
 export const ownerSessionActions: readonly MeshSessionAction[] = ["restart", "pack", "sudo"];
 export const managerSessionActions: readonly MeshSessionAction[] = ["rename", "output", "archive", "unarchive"];
-export const archivedSessionRefuses: readonly MeshSessionAction[] = ["ask", "submit", "upload", "revert", "restart", "sudo", "tunnel", "rename"];
+export const archivedSessionRefuses: readonly MeshSessionAction[] = ["ask", "submit", "upload", "revert", "restart", "sudo", "tunnel", "rename", "schedule"];
 
 
 export const TOOL_GROUP_SETTING = "tools.group.";
