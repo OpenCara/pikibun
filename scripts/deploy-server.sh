@@ -4,6 +4,9 @@ set -euo pipefail
 image=${1:?image}
 dir=${2:?directory}
 client=${3:-}
+origin=${4:-}
+publish=${5:-}
+compose=${6:-}
 timeout=${DEPLOY_HEALTH_TIMEOUT:-180}
 
 case "$client" in
@@ -14,6 +17,21 @@ case "$client" in
     exit 1
     ;;
 esac
+
+if [ -n "$origin" ]; then
+  [[ "$origin" =~ ^https://[a-z0-9.-]+$ ]] || { echo "The origin must be https:// and a host name, not $origin." >&2; exit 1; }
+  [[ "$publish" =~ ^(127\.0\.0\.1:)?[0-9]{2,5}$ ]] || { echo "Where it listens must be a port, or 127.0.0.1:PORT, not $publish." >&2; exit 1; }
+  mkdir -p "$dir"
+  if [ ! -f "$dir/docker-compose.yml" ]; then
+    [ -n "$compose" ] || { echo "No docker-compose.yml in $dir, and none was given." >&2; exit 1; }
+    printf '%s' "$compose" | base64 -d > "$dir/docker-compose.yml"
+    echo "Wrote $dir/docker-compose.yml"
+  fi
+  if [ ! -f "$dir/.env" ]; then
+    (umask 077 && printf 'APP_ORIGIN=%s\nTRUST_PROXY=true\nPIKIBUN_PUBLISH=%s\n' "$origin" "$publish" > "$dir/.env")
+    echo "Wrote $dir/.env for $origin, listening on $publish"
+  fi
+fi
 
 cd "$dir"
 [ -f .env ] || { echo "No .env in $(pwd): set up the server as docs/self-hosting.md's \"Docker\" says first." >&2; exit 1; }

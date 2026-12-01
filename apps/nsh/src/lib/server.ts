@@ -2,10 +2,6 @@ import { platform } from "nsh";
 
 export const DEFAULT_ORIGIN = "https://pikibun.com";
 
-const movedOrigins: Record<string, string> = { "https://preview.pikibun.com": "https://pikibun.com" };
-
-export const currentOrigin = (origin: string) => movedOrigins[origin] ?? origin;
-
 const localHosts = ["localhost", "127.0.0.1"];
 
 export const usesBrowserSession = platform.os === "web";
