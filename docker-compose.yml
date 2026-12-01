@@ -5,6 +5,8 @@
 #   docker compose exec pikibun node dist/server/main.js --create-admin admin
 # To run a published image instead of building one, set PIKIBUN_IMAGE (such as ghcr.io/opencara/pikibun:latest) in .env
 # and start it with `docker compose up -d --no-build`; the Deploy server workflow sets it on each release.
+# PIKIBUN_PUBLISH in .env says where the host listens for it (8787 on every address by default; 127.0.0.1:8788 on the
+# loopback address only, for a tunnel or a proxy on the same computer).
 # For Postgres, run `docker compose --profile postgres up` and set in .env:
 #   DATABASE_URL=postgres://pikibun:change-me@postgres:5432/pikibun
 services:
@@ -14,7 +16,7 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "8787:8787"
+      - "${PIKIBUN_PUBLISH:-8787}:8787"
     volumes:
       - pikibun-data:/data
 
