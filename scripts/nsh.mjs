@@ -51,13 +51,21 @@ export const NSH_TARGET_MODULES = Object.freeze({
 });
 
 export const NSH_MESH_MODULE = Object.freeze({ name: "pikibun-mesh", version: "0.0.0", path: "ext/pikibun-mesh" });
+export const NSH_TUI_HOST = Object.freeze({ workspace: "tui", crate: "tui/tui-host", package: "nsh-app-pikibun-mesh-tui-host", module: "../../ext/pikibun-mesh" });
+
 export function linksMesh(args, env = process.env) {
-  return env.PIKIBUN_NSH_MESH === "1" && ["package", "test", "run", "build"].includes(args[0] ?? "") && commandTarget(args) !== "web";
+  if (commandTarget(args) === "web") return false;
+  if (args[0] === "package") return true;
+  return env.PIKIBUN_NSH_MESH === "1" && ["test", "run", "build"].includes(args[0] ?? "");
 }
 
 export function meshCargoLock(target) {
-  if (target === "tui") return { kept: "tui.Cargo.lock", used: path.join(".nsh", "rust", "tui", "Cargo.lock") };
-  return { kept: ["ios", "ios-simulator", "catalyst"].includes(target ?? "") ? "ios.Cargo.lock" : "Cargo.lock", used: path.join(".nsh", "rust", "Cargo.lock") };
+  if (target === "tui") return { kept: `${NSH_TUI_HOST.workspace}/Cargo.lock`, used: ".nsh/rust/tui/Cargo.lock" };
+  return { kept: `locks/${NSH_TARGET_MODULES[target ?? ""] ? `${target}.` : ""}Cargo.lock`, used: ".nsh/rust/Cargo.lock" };
+}
+
+export function tuiHostAsKept(manifest) {
+  return manifest.replace(/\r\n/g, "\n").replace(/^(app_pikibun_mesh = \{ package = "pikibun-mesh", path = ")[^"]*(" \})$/m, (_, before, after) => `${before}${NSH_TUI_HOST.module}${after}`);
 }
 
 export function componentAsset(component, host = `${platform()}-${arch()}`) {
@@ -218,7 +226,7 @@ export const loadNativeMesh = (): Promise<{ Mesh?: NativeMesh }> => import("${NS
 
 const sameText = (one, other) => one.replace(/\r\n/g, "\n") === other.replace(/\r\n/g, "\n");
 
-function meshToolchain() {
+export function meshToolchain() {
   const crate = path.join(app, NSH_MESH_MODULE.path);
   const channel = /^channel = "([0-9.]+)"$/m.exec(readFileSync(path.join(crate, "rust-toolchain.toml"), "utf8"))?.[1];
   if (!channel) throw new Error("apps/nsh/ext/pikibun-mesh/rust-toolchain.toml names no version of Rust");
@@ -234,14 +242,21 @@ async function withTargetModules(target, mesh, work) {
   if (!Object.keys(modules).length) return work();
   const cargo = mesh ? meshCargoLock(target) : null;
   const updating = process.env.PIKIBUN_NSH_UPDATE_LOCKS === "1";
+  const linked = path.join(app, ".nsh", "modules.json");
+  const names = JSON.stringify(Object.keys(modules).sort());
+  if (!existsSync(linked) || readFileSync(linked, "utf8") !== names) {
+    rmSync(path.join(app, ".nsh", "rust"), { recursive: true, force: true });
+    mkdirSync(path.dirname(linked), { recursive: true });
+    writeFileSync(linked, names);
+  }
   if (mesh) {
     process.env.RUSTUP_TOOLCHAIN = meshToolchain();
-    const kept = path.join(app, "locks", cargo.kept);
+    const kept = path.join(app, cargo.kept);
     if (existsSync(kept) && !updating) {
       mkdirSync(path.dirname(path.join(app, cargo.used)), { recursive: true });
       cpSync(kept, path.join(app, cargo.used));
     } else if (!updating) {
-      throw new Error(`apps/nsh/locks/${cargo.kept} pins the crates this target is built with, and isn't there. Build once with PIKIBUN_NSH_UPDATE_LOCKS=1 and review what it writes.`);
+      throw new Error(`apps/nsh/${cargo.kept} pins the crates this target is built with, and isn't there. Build once with PIKIBUN_NSH_UPDATE_LOCKS=1 and review what it writes.`);
     }
   }
   for (const [name, module] of Object.entries(modules)) {
@@ -279,14 +294,26 @@ async function withTargetModules(target, mesh, work) {
       return 1;
     }
     if (cargo && existsSync(path.join(app, cargo.used))) {
-      const kept = path.join(app, "locks", cargo.kept);
+      const kept = path.join(app, cargo.kept);
       const resolved = readFileSync(path.join(app, cargo.used), "utf8");
       if (updating) {
         mkdirSync(path.dirname(kept), { recursive: true });
         writeFileSync(kept, resolved.replace(/\r\n/g, "\n"));
       } else if (!sameText(resolved, readFileSync(kept, "utf8"))) {
-        console.error(`Cargo resolved other crates than apps/nsh/locks/${cargo.kept} pins. Build again with PIKIBUN_NSH_UPDATE_LOCKS=1 and review the change.`);
+        console.error(`Cargo resolved other crates than apps/nsh/${cargo.kept} pins. Build again with PIKIBUN_NSH_UPDATE_LOCKS=1 and review the change.`);
         return status || 1;
+      }
+    }
+    const written = path.join(app, ".nsh", "rust", "tui", "tui-host");
+    if (mesh && target === "tui" && existsSync(path.join(written, "main.rs"))) {
+      const files = [["Cargo.toml", tuiHostAsKept(readFileSync(path.join(written, "Cargo.toml"), "utf8"))], ["main.rs", readFileSync(path.join(written, "main.rs"), "utf8").replace(/\r\n/g, "\n")]];
+      for (const [name, text] of files) {
+        const kept = path.join(app, NSH_TUI_HOST.crate, name);
+        if (updating) writeFileSync(kept, text);
+        else if (!existsSync(kept) || !sameText(text, readFileSync(kept, "utf8"))) {
+          console.error(`Native Shell writes another terminal host than apps/nsh/${NSH_TUI_HOST.crate}/${name} holds, which the released hosts are built from. Build again with PIKIBUN_NSH_UPDATE_LOCKS=1 and review the change.`);
+          return status || 1;
+        }
       }
     }
     return status;

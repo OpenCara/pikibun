@@ -367,8 +367,8 @@ host's half of 5e and part 6a are on the cut-over's branch and have notes of the
   and judges its person's log, signs an operation the host takes, and lists, starts and follows a session, on Linux,
   macOS and Windows and in an iPhone simulator, with the host on the same computer. With it, the logs' rules checked
   in Native Shell's engine against Node.js, and what building the module costs
-  ([Native Shell's backing](mesh-native.md)). The app itself links the module where a build is told to
-  ([the app itself](mesh-native.md#the-app-itself)); its releases aren't told to yet.
+  ([Native Shell's backing](mesh-native.md)). The app itself links the module in every package but the web's
+  ([the app itself](mesh-native.md#the-app-itself)).
 - **Step 5, part 5d, the app**: the map of what each of the app's calls and screens becomes (read from the logs,
   asked of a host, gone with the Pikibun server, or waiting for a later step), a door over `MeshClient` that
   answers them, and the app on that door: a first screen in place of signing in, devices, workspaces and people
@@ -403,7 +403,7 @@ host's half of 5e and part 6a are on the cut-over's branch and have notes of the
   ([A person's credentials, on their hosts](mesh-credentials.md)).
 
 The web build is a peer. The terminal and native builds are where they are built with the module
-([the app itself](mesh-native.md#the-app-itself)), which the releases don't do yet. A session of the mesh has no extensions, schedules or documents
+([the app itself](mesh-native.md#the-app-itself)), which every package and the terminal app's hosts are. A session of the mesh has no extensions, schedules or documents
 until the rest of step 6, so the sessions people use for work are still the Pikibun server's, which does all it
 did, until its host gives them to the mesh.
 

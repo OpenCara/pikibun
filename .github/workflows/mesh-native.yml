@@ -2,13 +2,15 @@ name: Mesh in Native Shell
 # The mesh's Rust module of the Native Shell app (apps/nsh/ext/pikibun-mesh: iroh), built from source with the Rust
 # toolchain it pins, and proved by a cut-down app (apps/nsh-mesh) against a Pikibun host that runs iroh's Node.js
 # binding: docs/design/mesh-native.md. Then the app itself (apps/nsh), built with the module, against such a host. The
-# app's other tests and its releases don't link the module yet, so CI's other jobs need no Rust; this workflow runs for
-# the pull requests that change what it builds or what the proof speaks, and by hand.
+# app's other tests stand in for the mesh, so CI's other jobs need no Rust; its packages link the module, which
+# release-app.yml builds. This workflow runs for the pull requests that change what it builds or what the proof speaks,
+# and by hand.
 on:
   pull_request:
     paths:
       - apps/nsh/ext/**
       - apps/nsh/locks/**
+      - apps/nsh/tui/**
       - apps/nsh/nsh.json
       - apps/nsh/src/lib/mesh*.ts
       - apps/nsh/tests/mesh-engine.test.tsx
@@ -130,7 +132,7 @@ jobs:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: mesh-native-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'apps/nsh/locks/**', 'scripts/nsh.mjs') }}
+          key: mesh-native-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
       - name: ${{ matrix.first }}
         run: ${{ matrix.first }}
       - name: ${{ matrix.second || 'Nothing more' }}

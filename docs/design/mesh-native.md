@@ -4,8 +4,8 @@ Status: built on the branch of [the cut-over](mesh.md#the-cut-over), as part 5c 
 [step 5](mesh.md#step-5-in-parts): a Rust module of the Native Shell app that carries iroh
 (`apps/nsh/ext/pikibun-mesh`), a cut-down app that proves it against a Pikibun host (`apps/nsh-mesh`, run by
 `scripts/mesh-native.ts` as `pnpm test:mesh-native`), and a workflow that runs the proof
-(`.github/workflows/mesh-native.yml`). The app itself (`apps/nsh`) links the module where a build is told to, and
-was run so headless and in a terminal; its releases aren't told to yet
+(`.github/workflows/mesh-native.yml`). The app itself (`apps/nsh`) links the module in every package but the web's,
+and was run with it headless and in a terminal
 ([How the module is switched on](#how-the-module-is-switched-on), [The app itself](#the-app-itself)). [What was run, and where](#what-was-run-and-where)
 says what was checked, and [Not built, not checked](#not-built-not-checked) what wasn't.
 
@@ -36,8 +36,8 @@ what trying it found.
   key in the system's keychain, which nothing here builds
   ([Where an app keeps its key and its logs](#where-an-app-keeps-its-key-and-its-logs)).
 - **The app itself reaches the mesh where it is built with the module** (part 5d): its own screens were enrolled by
-  a host's code and started a session, headless and in a terminal, on Linux. Its releases aren't built with it yet
-  ([The app itself](#the-app-itself)).
+  a host's code and started a session, headless and in a terminal, on Linux. Every package of it but the web's is
+  built with it, and so are the terminal app's six hosts ([The app itself](#the-app-itself)).
 
 ## The module
 
@@ -409,7 +409,8 @@ them, where Linux's and Android's runners are the prebuilt ones with every featu
 
 ### What releases and CI would have to change
 
-`release-app.yml` wasn't changed. What its last run (`app-v0.45.0`) did, and what linking the module would change:
+What `release-app.yml`'s last run before the module (`app-v0.45.0`) did, and what linking it changes. Part 5c wrote
+this before anything was changed; [the app itself](#the-app-itself) says what was then built.
 
 | Target | Today | With the module |
 |---|---|---|
@@ -418,29 +419,40 @@ them, where Linux's and Android's runners are the prebuilt ones with every featu
 | iOS | Built from source already, for `nsh-extra`'s push module: 4 min 36 s for that crate and 10 min 41 s for the runner | The same build, with one crate more |
 | Linux | Prebuilt: the build is tried and fails on a runner without GTK's headers, and `nsh package` warns and takes the prebuilt runner | `libgtk-4-dev` and `libwebkitgtk-6.0-dev` on the runner, which is all the proof's package needed, and a binary tied to that runner's glibc |
 | Android | Prebuilt, the same way: "building libnsh.so for arm64-v8a failed" on a runner whose Rust has no Android target | Rust's Android targets, one for each ABI the package has (two today), with the NDK the runner has: all the proof's package needed. Two builds of five to six minutes |
-| The terminal app | Six prebuilt hosts, checked against pinned digests and packed in under a minute on one runner | Six builds: Linux x64 and arm64, macOS arm64 and x64, Windows x64 and arm64, each on a runner of its kind or cross-compiled. Native Shell has no command that builds a host without running it: the proof's came out of `nsh test --target tui --release` |
+| The terminal app | Six prebuilt hosts, checked against pinned digests and packed in under a minute on one runner | Six builds: Linux x64 and arm64, macOS arm64 and x64, Windows x64 and arm64, each on a runner of its kind or cross-compiled. Native Shell has no command that builds a host without running it: the proof's came out of `nsh test --target tui --release`. The releases build what that writes with plain Cargo, from `apps/nsh/tui` |
 | The web (pikibun.com, the image, `pikibun serve`) | The prebuilt runtime, packaged in 17 seconds | Untouched, if the web build doesn't list the module. If it did: Rust and its WebAssembly target in CI's `client` and `image` jobs and in the `Dockerfile`, two and a half minutes more on the Mac, and a larger runtime |
 | `pnpm test:client`, `pnpm typecheck` | The prebuilt headless runner, and `nsh check` with no Rust | Untouched if the tests stand in for the module, as they do for push. If they link it: Rust in CI's `client` and `checks` jobs, twelve minutes more for the tests each time nothing is cached, and one to two for the check |
 
 ## How the module is switched on
 
-`apps/nsh/nsh.json` lists no dependency, so the app builds, tests and releases as before, with no Rust. A build
-that is told to (`PIKIBUN_NSH_MESH=1`) links the module: `scripts/nsh.mjs` then adds it to the manifest for that
-one command, by its path, as it adds `nsh-extra` for iOS
-([`NSH_TARGET_MODULES`](upstream-workarounds.md#native-shell)), and takes it out again. It is never added for the
-web. With it:
+`apps/nsh/nsh.json` lists no dependency: `scripts/nsh.mjs` adds the module to the manifest for one command, by its
+path, as it adds `nsh-extra` for iOS ([`NSH_TARGET_MODULES`](upstream-workarounds.md#native-shell)), and takes it
+out again.
+
+- **Every package links it, but the web's** (`nsh package`, for macOS, Windows, Linux, Android and iPhones): a
+  package without it would reach nothing, and there is no building one. So a package is always built from source,
+  and a build that fails has no prebuilt runner to fall back on.
+- **A test, a run or a bundle links it only where told to** (`PIKIBUN_NSH_MESH=1`). The app's own tests stand in
+  for the mesh at that seam, and need no Rust.
+- **Never the web build**, which reaches the mesh through iroh in WebAssembly ([part 5b](mesh-browser.md)).
+
+With it:
 
 - **The Rust the module pins** (`rust-toolchain.toml`, through `RUSTUP_TOOLCHAIN`), and a build that stops where
   another is on the path.
-- **The crates are pinned**: `apps/nsh/locks/Cargo.lock` is copied to where Cargo reads it, `tui.Cargo.lock` for a
-  terminal host, and a build that resolved anything else fails. `PIKIBUN_NSH_UPDATE_LOCKS=1` writes what it
-  resolved back, to review. An iPhone build, which links `nsh-extra` too, has a lock of its own
-  (`ios.Cargo.lock`) that isn't made yet.
+- **The crates are pinned**: `apps/nsh/locks/Cargo.lock` is copied to where Cargo reads it, and a build that
+  resolved anything else fails. `PIKIBUN_NSH_UPDATE_LOCKS=1` writes what it resolved back, to review. A terminal
+  host has a lock of its own (`apps/nsh/tui/Cargo.lock`, [the terminal app](tui.md#the-host-is-built-with-iroh)),
+  and so does an iPhone build (`locks/ios.Cargo.lock`), which links `nsh-extra` too: Native Shell names an app's
+  programs after its modules, so two modules make other names than one.
 - **One file of the app says whether iroh is there**: `apps/nsh/src/lib/mesh-module.ts`. As it is checked in it
   loads nothing; a linked build's copy, written for that command, imports the module by name.
 - **While such a build runs, the app's folder holds the linked manifest and that file**, so another build of the
   app started meanwhile takes them too, and a build that is killed leaves them: `tests/nsh-download.test.ts`
   fails on a manifest or a file checked in that way.
+- **Native Shell's Rust workspace is written again where the modules changed** since the last build
+  (`.nsh/modules.json`): it keeps the programs of the last set of modules beside the new ones, under other names,
+  and Cargo then finds no package by the name it is asked for.
 
 Two things the first try of this found. Importing the module by a name held in a variable works where it is linked
 and is refused, as a rejection the app can catch, where it isn't, in a test and in an app's bundle alike; but the
@@ -477,9 +489,13 @@ device key under `mesh/keep` there. `apps/nsh/tests/mesh-storage.test.tsx` holds
 asks of storage; a headless test has no data folder, so the files' side ran only in that one start by hand, for
 the key alone.
 
-**Not built**: the releases don't tell their builds to link the module, so no released desktop app, phone app or
-terminal app carries it. That needs, for each target, what [What releases and CI would have to change](#what-releases-and-ci-would-have-to-change)
-lists, and the terminal app's six hosts built from source.
+**The releases** (`release-app.yml`) build every package with the module: each job installs the Rust the module
+pins, Linux's also GTK's and WebKitGTK's headers, Android's also Rust's two Android targets, the iPhone's also its
+own. The terminal app's six hosts are built on runners of their six kinds, packed, and started on each kind before
+anything is published ([the terminal app](tui.md#the-host-is-built-with-iroh)). What those jobs did is in the pull
+request that added them, not here: none of it ran on this computer but the Linux x64 host and its start. No release
+was made from it, so nothing signed, notarized or uploaded was built this way, and the Linux package now needs the C
+library of GitHub's Ubuntu runner or a newer one.
 
 ## What Native Shell does that shaped this
 
@@ -527,5 +543,5 @@ lists, and the terminal app's six hosts built from source.
   be told of a network change where the system doesn't tell it (`Endpoint::network_change`); the module passes that
   on as `networkChanged()`, and nothing calls it.
 - **Bulk transfer.** The largest thing sent was 200 KiB.
-- **The app's releases.** `release-app.yml` and the terminal app's package are as they were: nothing released links
-  the module.
+- **A release.** `release-app.yml` builds every package with the module on a pull request, unsigned. No tag was
+  pushed with it: signing, notarizing, TestFlight, npm and the app's own update from an older version weren't run.

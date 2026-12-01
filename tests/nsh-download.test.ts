@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import {
-  checkAsset, commandTarget, componentAsset, linksMesh, MESH_SHIM, meshCargoLock, NSH_ASSET_SHA256, NSH_COMPONENTS, NSH_MESH_MODULE, NSH_TARGET_MODULES, NSH_TUI_HOSTS, NSH_VERSION, nshComponent,
-  releaseAsset, targetComponent, targetLock, targetManifest,
+  checkAsset, commandTarget, componentAsset, linksMesh, MESH_SHIM, meshCargoLock, NSH_ASSET_SHA256, NSH_COMPONENTS, NSH_MESH_MODULE, NSH_TARGET_MODULES, NSH_TUI_HOST, NSH_TUI_HOSTS, NSH_VERSION,
+  nshComponent, releaseAsset, targetComponent, targetLock, targetManifest, tuiHostAsKept,
 } from "../scripts/nsh.mjs";
 
 const url = `https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz`;
@@ -104,11 +104,14 @@ test("the terminal host is pinned for each platform the TUI package ships, and p
   assert.equal(componentAsset(NSH_COMPONENTS.web!, "freebsd-x64"), "nsh-web.tar.gz", "a single archive serves every machine");
 });
 
-test("the mesh's module is linked only where a build is told to, by its path, and never into the web build", async () => {
+test("the mesh's module is linked into every package but the web's, and into a test, a run or a bundle only where told to", async () => {
   const told = { PIKIBUN_NSH_MESH: "1" };
-  assert.equal(linksMesh(["package", "App.tsx", "--target", "macos"], {}), false, "a build links it only when told");
-  for (const args of [["package", "App.tsx", "--target", "macos"], ["test", "tests/mesh-engine.test.tsx"], ["test", "tests/terminal.test.tsx", "--target", "tui"], ["build", "App.tsx", "--release"]]) assert.equal(linksMesh(args, told), true, args.join(" "));
-  assert.equal(linksMesh(["package", "App.tsx", "--target", "web"], told), false, "a page reaches the mesh through iroh in WebAssembly, not through this module");
+  for (const target of ["macos", "windows", "linux", "android", "ios"]) assert.equal(linksMesh(["package", "App.tsx", "--target", target], {}), true, `a package for ${target} that didn't carry iroh would reach nothing`);
+  for (const args of [["test", "tests/mesh-engine.test.tsx"], ["test", "tests/terminal.test.tsx", "--target", "tui"], ["build", "App.tsx", "--release"], ["run", "--target", "linux"]]) {
+    assert.equal(linksMesh(args, told), true, args.join(" "));
+    assert.equal(linksMesh(args, {}), false, `${args.join(" ")}: the app's own tests stand in for the mesh, and need no Rust`);
+  }
+  for (const env of [told, {}]) assert.equal(linksMesh(["package", "App.tsx", "--target", "web"], env), false, "a page reaches the mesh through iroh in WebAssembly, not through this module");
   assert.equal(linksMesh(["check"], told), false);
   const manifest = readFileSync(new URL("../apps/nsh/nsh.json", import.meta.url), "utf8");
   assert.equal(JSON.parse(manifest).dependencies, undefined, "the app's manifest lists no module: scripts/nsh.mjs adds them");
@@ -117,9 +120,23 @@ test("the mesh's module is linked only where a build is told to, by its path, an
   assert.deepEqual(built.dependencies["pikibun-mesh"], { path: "ext/pikibun-mesh" });
   assert.ok(built.dependencies["nsh-extra"].version.startsWith("="));
   assert.deepEqual(JSON.parse(targetLock({ [NSH_MESH_MODULE.name]: NSH_MESH_MODULE })).packages, [{ name: "pikibun-mesh", version: "0.0.0", path: "ext/pikibun-mesh", module: "pikibun-mesh" }]);
-  assert.deepEqual([meshCargoLock("macos").kept, meshCargoLock(null).kept, meshCargoLock("tui").kept, meshCargoLock("ios").kept], ["Cargo.lock", "Cargo.lock", "tui.Cargo.lock", "ios.Cargo.lock"],
-    "the crates a build resolves are pinned by a lock file of its kind");
-  for (const kept of ["Cargo.lock", "tui.Cargo.lock"]) assert.match(readFileSync(new URL(`../apps/nsh/locks/${kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.5\.0"/);
+  assert.deepEqual(["macos", null, "ios-simulator", "tui", "ios"].map(target => meshCargoLock(target).kept), ["locks/Cargo.lock", "locks/Cargo.lock", "locks/Cargo.lock", "tui/Cargo.lock", "locks/ios.Cargo.lock"],
+    "the crates a build resolves are pinned by a lock file of its kind: a target with a module more has its own");
+  for (const target of ["macos", "tui", "ios"]) assert.match(readFileSync(new URL(`../apps/nsh/${meshCargoLock(target).kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.5\.0"/);
+  assert.match(readFileSync(new URL("../apps/nsh/locks/ios.Cargo.lock", import.meta.url), "utf8"), /name = "nsh-extra"\nversion = "0\.7\.2"/);
   const unlinked = readFileSync(new URL("../apps/nsh/src/lib/mesh-module.ts", import.meta.url), "utf8");
   assert.ok(!unlinked.includes("import(") && MESH_SHIM.includes(`import("pikibun-mesh")`), "the app as it is checked in imports no module; a linked build's does, by name");
+});
+
+test("the terminal host the releases build is the one Native Shell writes for the app, with the module by a path of its own", () => {
+  const kept = readFileSync(new URL(`../apps/nsh/${NSH_TUI_HOST.crate}/Cargo.toml`, import.meta.url), "utf8");
+  assert.match(kept, new RegExp(`^name = "${NSH_TUI_HOST.package}"$`, "m"));
+  assert.ok(kept.includes(`app_pikibun_mesh = { package = "pikibun-mesh", path = "${NSH_TUI_HOST.module}" }`));
+  for (const name of ["nsh-tui-host", "nsh-platform-tui", "nsh-core", "nsh-base"]) assert.match(kept, new RegExp(`^${name} = \\{ version = "=${NSH_VERSION.slice(1).replaceAll(".", "\\.")}"`, "m"), `${name} at the pinned Native Shell`);
+  const written = kept.replace(NSH_TUI_HOST.module, "/home/someone/pikibun/apps/nsh/ext/pikibun-mesh").replaceAll("\n", "\r\n");
+  assert.equal(tuiHostAsKept(written), kept, "what Native Shell writes on any computer compares equal to what is kept");
+  assert.notEqual(tuiHostAsKept(written.replace("nsh-core", "nsh-kernel")), kept);
+  const workspace = readFileSync(new URL(`../apps/nsh/${NSH_TUI_HOST.workspace}/Cargo.toml`, import.meta.url), "utf8");
+  assert.match(workspace, /^members = \["tui-host"\]$/m);
+  assert.match(readFileSync(new URL(`../apps/nsh/${NSH_TUI_HOST.crate}/main.rs`, import.meta.url), "utf8"), /nsh_tui_host::main_with_options/);
 });

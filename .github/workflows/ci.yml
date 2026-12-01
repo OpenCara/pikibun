@@ -234,8 +234,11 @@ jobs:
           retention-days: 14
       # @pikibun/tui for this runner (the app's bundle, the launcher and the linux-x64 host), then the packaged app in a
       # pseudo-terminal: a bundle the host can't load ends the run at once, where a working one keeps drawing until
-      # timeout stops it (124). Its input stays open and silent (sleep), as a terminal nobody types in.
-      - run: pnpm build:tui
+      # timeout stops it (124). Its input stays open and silent (sleep), as a terminal nobody types in. With Native
+      # Shell's own host and a bundle that loads no module (--prebuilt), which need no Rust: this checks the packages
+      # and the launcher, and that app reaches nothing. The released one, built with iroh, is started by
+      # release-app.yml's tui-start.
+      - run: pnpm build:tui --prebuilt
       - name: The terminal app starts in a terminal and keeps running
         env:
           TERM: xterm-256color

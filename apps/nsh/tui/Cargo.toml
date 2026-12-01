@@ -1,0 +1,10 @@
+# The terminal app's host with the mesh's module (iroh), as Native Shell writes it for an app with a Rust module
+# (.nsh/rust/tui), kept here so that each of the six hosts is built with plain Cargo on a computer of its kind:
+# Native Shell's CLI runs on three of them. scripts/nsh.mjs fails a terminal build whose tui-host differs from the
+# one here, and writes it again with PIKIBUN_NSH_UPDATE_LOCKS=1. docs/design/tui.md.
+[workspace]
+resolver = "3"
+members = ["tui-host"]
+
+[profile.release]
+strip = true
