@@ -1,12 +1,13 @@
 name: Cargo
 description: >
-  huacnlee/cargo in place of rustup's cargo, and the dependency builds it shares, restored from the Actions cache and
-  saved to it. Native Shell recommends this Cargo (https://nsh.dev/docs/cli, "nsh check") and builds its own CI with it
-  (longbridge/nsh, .github/actions/cargo). It builds each crate from crates.io once into ~/.cargo/targets/shared-deps,
-  and every build on the runner reuses it: the headless runner, the hosts and the packages of apps/nsh-mesh and
-  apps/nsh, whatever their target directories. Restoring those builds turns the 700 crates a job compiles from scratch
-  into the few that changed. Runs after the Rust toolchain the mesh's module pins is installed. huacnlee/cargo has no
-  build for Windows on Arm, which stays on rustup's cargo and has no cache.
+  huacnlee/cargo in place of rustup's cargo, and the dependency builds it shares, restored from the repository's R2
+  bucket (.github/actions/cargo/save stores them after the build). Native Shell recommends this Cargo
+  (https://nsh.dev/docs/cli, "nsh check") and builds its own CI with it (longbridge/nsh, .github/actions/cargo). It
+  builds each crate from crates.io once into ~/.cargo/targets/shared-deps, and every build on the runner reuses it: the
+  headless runner, the hosts and the packages of apps/nsh-mesh and apps/nsh, whatever their target directories.
+  Restoring those builds turns the 700 crates a job compiles from scratch into the few that changed. Runs after the
+  Rust toolchain the mesh's module pins is installed. huacnlee/cargo has no build for Windows on Arm, which stays on
+  rustup's cargo and has no cache.
 
 inputs:
   cache:
@@ -16,18 +17,23 @@ inputs:
     required: true
   lockfiles:
     description: >
-      A hash of the lockfiles the job builds with (hashFiles(...)). A new one saves a new cache, first restored from the
+      A hash of the lockfiles the job builds with (hashFiles(...)). A new one makes a new cache, first restored from the
       newest one of the same name, so a change of a few crates rebuilds only those.
     required: true
-  save:
-    description: >
-      Whether the job saves what it built when no cache had its lockfiles' hash. The callers save only while the
-      repository variable CARGO_CACHE_SAVE is "true", and never for a release tag, whose caches no later run reads: a
-      job's cache is 0.4 to 1.8 GB compressed, and the 24 jobs' together are some 20 GB, twice the 10 GB GitHub keeps
-      for a repository unless its cache limit is raised (Settings, Actions, Caches), past which saving them evicts
-      every other cache, main's included. Restoring is always on.
+  r2-endpoint:
+    description: The bucket's S3 endpoint, https://<account>.r2.cloudflarestorage.com (the variable R2_ENDPOINT).
     required: false
-    default: "false"
+  r2-bucket:
+    description: The bucket (the variable R2_BUCKET).
+    required: false
+  r2-access-key-id:
+    description: >
+      The bucket's S3 access key (the secret R2_ACCESS_KEY_ID). Without it, as in a fork's pull request, which gets no
+      secrets, the job builds with nothing cached.
+    required: false
+  r2-secret-access-key:
+    description: The bucket's S3 secret key (the secret R2_SECRET_ACCESS_KEY).
+    required: false
 
 runs:
   using: composite
@@ -85,10 +91,10 @@ runs:
 
     # The dependencies' builds are rustc's: another Rust starts another cache.
     - name: Check cargo and name the cache
-      id: key
       shell: bash
       env:
         CACHE: ${{ inputs.cache }}
+        LOCKFILES: ${{ inputs.lockfiles }}
       run: |
         version=$(cargo -V)
         echo "$version"
@@ -96,28 +102,17 @@ runs:
         channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
         if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
         rustc=$(RUSTUP_TOOLCHAIN="$channel" rustc -vV | "${sum[@]}")
-        echo "prefix=cargo-v1-$RUNNER_OS-$RUNNER_ARCH-$CACHE-${rustc:0:12}-" >> "$GITHUB_OUTPUT"
+        prefix="cargo-v1-$RUNNER_OS-$RUNNER_ARCH-$CACHE-${rustc:0:12}-"
+        { echo "CARGO_CACHE_PREFIX=$prefix"; echo "CARGO_CACHE_KEY=$prefix$LOCKFILES"; } >> "$GITHUB_ENV"
 
-    # The registry's index and the fork's builds of the dependencies, shared by every build on the runner. The
-    # downloaded .crate archives are left out: Cargo fetches them in seconds, and the repository's 10 GB of cache keeps
-    # more of the builds that take minutes. A pull request's caches go when it closes (cache-cleanup.yml).
-    - name: Cache the dependencies' builds
-      if: inputs.save != 'false'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-      with:
-        path: |
-          ~/.cargo/registry/index/
-          ~/.cargo/git/db/
-          ~/.cargo/targets/shared-deps/
-        key: ${{ steps.key.outputs.prefix }}${{ inputs.lockfiles }}
-        restore-keys: ${{ steps.key.outputs.prefix }}
+    # The registry's index and the fork's builds of the dependencies, one zstd tarball an object, cargo/<key>.tar.zst:
+    # the job's own key, or else the newest of the job's name. The keys reach this step and the save alone, never the
+    # build's steps, whose build scripts could read them. The bucket deletes an object 14 days after it was written.
     - name: Restore the dependencies' builds
-      if: inputs.save == 'false'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-      with:
-        path: |
-          ~/.cargo/registry/index/
-          ~/.cargo/git/db/
-          ~/.cargo/targets/shared-deps/
-        key: ${{ steps.key.outputs.prefix }}${{ inputs.lockfiles }}
-        restore-keys: ${{ steps.key.outputs.prefix }}
+      shell: bash
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
+        ENDPOINT: ${{ inputs.r2-endpoint }}
+        BUCKET: ${{ inputs.r2-bucket }}
+      run: bash "$GITHUB_ACTION_PATH/r2.sh" restore

@@ -1,0 +1,31 @@
+name: Cargo, save
+description: >
+  Stores the dependency builds that .github/actions/cargo restored and the job added to, as cargo/<key>.tar.zst in the
+  repository's R2 bucket, unless that object was restored as it is or there are no keys. Runs after the job's builds,
+  with the same R2 inputs.
+
+inputs:
+  r2-endpoint:
+    description: The bucket's S3 endpoint (the variable R2_ENDPOINT).
+    required: false
+  r2-bucket:
+    description: The bucket (the variable R2_BUCKET).
+    required: false
+  r2-access-key-id:
+    description: The bucket's S3 access key (the secret R2_ACCESS_KEY_ID).
+    required: false
+  r2-secret-access-key:
+    description: The bucket's S3 secret key (the secret R2_SECRET_ACCESS_KEY).
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - name: Save the dependencies' builds
+      shell: bash
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
+        ENDPOINT: ${{ inputs.r2-endpoint }}
+        BUCKET: ${{ inputs.r2-bucket }}
+      run: bash "$GITHUB_ACTION_PATH/../r2.sh" save
