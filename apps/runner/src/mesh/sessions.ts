@@ -5,7 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import {
   importedMember, meshLimits,
-  type ImportSource, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary,
+  type ImportSource, type MeshAddress, type MeshFrame, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
 import { MeshError, PROVE_AGAIN, type MeshAsked, type MeshEnd, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
@@ -48,6 +49,11 @@ import type {
 import { sessionBranch } from "../../../../packages/shared/src/git-push.js";
 import { repositoryPath } from "../../../../packages/shared/src/repositories.js";
 import { OwnRequests } from "./own.js";
+import { meshBody, pipedHeaders, webBody } from "./through.js";
+import { DirectGit } from "../git-direct.js";
+import type { RelayRequest } from "../egress.js";
+import { servesOn } from "../../../../packages/shared/src/mesh-trust.js";
+import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 
 const ALLOWED_FILE = "allowed.json";
@@ -70,6 +76,9 @@ const EVENT_ACTION = /^[a-z][a-z_.]{0,63}$/;
 const EVENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const ARCHIVED = "This session is archived: unarchive it first";
 const PACK_SWEEP_MS = 3_600_000;
+const THROUGH_MS = 5 * 60_000;
+const THROUGH_TIMEOUT = 20_000;
+const NOT_THROUGH_HERE = "This host uses no credential of its person's for that";
 const PACKED_AT_ONCE = 10;
 const DAY_MS = 86_400_000;
 
@@ -204,6 +213,7 @@ export class MeshSessions {
   #reviewing?: Promise<void>;
 
   readonly #unpackable = new Set<string>();
+  readonly #through = new Map<string, { at: number; address: MeshAddress | null }>();
   #sweeping?: ReturnType<typeof setInterval>;
 
   readonly credentials: HostCredentials;
@@ -255,7 +265,7 @@ export class MeshSessions {
 
   authority(): SessionAuthority {
     return { authorize: request => this.authorize(request), workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
-      cacheWarming: session => this.cacheWarming(session),
+      cacheWarming: session => this.cacheWarming(session), gitRelay: (session, request) => this.gitRelay(session, request),
       apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach),
       githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
       githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request),
@@ -371,6 +381,159 @@ export class MeshSessions {
     return lent.length ? this.credentials.for(repository, new Set(lent.map(credential => credential.id))) : undefined;
   }
 
+  async #hostOf(state: WorkspaceLogState, device: string): Promise<string | undefined> {
+    for (const person of Object.keys(state.roles)) {
+      if ((await this.logs.store.user(person))?.devices.some(item => item.key === device && item.kind === "host")) return person;
+    }
+    return undefined;
+  }
+
+  async #lends(peer: string, asked: MeshThrough, writes: boolean): Promise<{ workspace: Followed; repository: MeshRepository; credential: HostCredential; host: string }> {
+    const workspace = await this.#workspace(asked.workspace);
+    const host = workspace && await this.#hostOf(workspace.state, peer);
+    if (!workspace || !host || asked.person !== host) throw new MeshError(404, NO_WORKSPACE);
+    if (!startsSessions(workspace.state, asked.owner)) throw new MeshError(403, "That session's owner starts no sessions in this workspace");
+    if (asked.owner !== host && !hostShared(workspace.state, host, peer)) throw new MeshError(403, "That host takes sessions in this workspace from its own person only, so it runs none of another member's");
+    const repository = workspaceRepositories(workspace.state.settings).find(item => item.id === asked.repository);
+    if (!repository) throw new MeshError(404, "That repository is not one of this workspace's");
+    const me = await this.logs.me();
+    const lent = lentBy(workspace.state, me.person, writes);
+    const credential = (lent.length ? await this.credentials.for(repository, new Set(lent.map(item => item.id))) : undefined)
+      ?? (asked.owner === me.person && servesOn(me.state, peer) ? await this.credentials.for(repository) : undefined);
+    if (!credential) throw new MeshError(403, NOT_THROUGH_HERE);
+    return { workspace, repository, credential, host };
+  }
+
+  async through(request: MeshThroughRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
+    await this.review();
+    const writes = request.writes === true || request.action === "github-comment" || request.action === "github-merge" || request.action === "github-issue";
+    const lent = await this.#lends(peer, request, writes);
+    this.#allow({ person: lent.host, device: peer }, lent.workspace.id, `through:${request.action}`);
+    if (request.action === "check") return { type: "session", status: 200, body: { serves: true } };
+    if (lent.repository.provider !== "github") throw new MeshError(422, "The GitHub tools reach github.com repositories");
+    const body = request.body ? await asked.body() : {};
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    const api = new GitHubApi(lent.credential.token);
+    const name = lent.repository.fullName;
+    const whole = (value: unknown): number => (Number.isSafeInteger(value) && (value as number) > 0 ? value as number : Number.NaN);
+    try {
+      if (request.action === "github-read") return { type: "session", status: 200, body: await api.readIssue(name, whole(input.issue)) };
+      if (request.action === "github-comment") return { type: "session", status: 200, body: await api.comment(name, whole(input.issue), String(input.body ?? "")) };
+      if (request.action === "github-merge") return { type: "session", status: 200, body: await api.merge(name, whole(input.pull), String(input.sha ?? ""), String(input.method ?? "")) };
+      return { type: "session", status: 200, body: await api.openIssue(name, String(input.title ?? ""), String(input.body ?? ""), this.#now) };
+    } catch (error) {
+      if (!(error instanceof RunnerError)) throw error;
+      return { type: "session", status: error.status, body: { error: plain(error.message, 1000, "GitHub refused that") } };
+    }
+  }
+
+  async relay(request: MeshRelayRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
+    await this.review();
+    const push = request.service === "receive-refs" || request.service === "receive-pack";
+    const lent = await this.#lends(peer, request, push);
+    if ((request.service === "lfs-batch" || request.service === "lfs-object") && !lent.repository.lfs) throw new MeshError(403, "Git LFS is off for that repository in this workspace");
+    if (push) {
+      const branch = request.branch ?? "";
+      const own = `pikibun/`;
+      if (!branch.startsWith(own) || !branch.endsWith(request.session.replace(/[^0-9a-f]/gi, "").slice(0, 12).toLowerCase()) || (request.command && request.command.ref !== `refs/heads/${branch}`)) {
+        throw new MeshError(403, "Through another host's credential, a session pushes its own branch only");
+      }
+    }
+    this.#allow({ person: lent.host, device: peer }, lent.workspace.id, `through:${request.service}`);
+    const expiresAt = new Date(this.#now() + 60 * 60_000).toISOString();
+    const direct = new DirectGit({ grant: () => Promise.resolve({ direct: true, remote: meshRepositoryRemote(lent.repository), authorization: gitAuthorization(lent.credential), kind: "owner-account", expiresAt, cacheSeconds: 0 }) });
+    const carried = asked.raw();
+    const forwarded: RelayRequest = {
+      bindingId: lent.repository.id, service: request.service, ...(request.userAgent ? { userAgent: request.userAgent } : {}), ...(request.gitProtocol ? { gitProtocol: request.gitProtocol } : {}),
+      ...(request.contentType ? { contentType: request.contentType } : {}), ...(request.contentEncoding ? { contentEncoding: request.contentEncoding } : {}),
+      ...(request.command ? { command: request.command } : {}),
+      ...(request.service === "info-refs" || request.service === "receive-refs" ? {} : { body: webBody(carried) }),
+    };
+    let response: Response | undefined;
+    try { response = await direct.forward(forwarded); }
+    catch (error) {
+      carried.cancel();
+      if (error instanceof RunnerError) throw new MeshError(error.status, plain(error.message, 300, "The transfer failed"));
+      throw error;
+    }
+    if (!response) throw new MeshError(502, "That repository's host couldn't be reached with the credential this host keeps for it");
+    await asked.pipe({ status: response.status, headers: pipedHeaders(response.headers) }, meshBody(response.body));
+  }
+
+  async #hostsOf(person: string): Promise<UserDevice[]> {
+    return ((await this.logs.store.user(person))?.devices ?? []).filter(device => device.kind === "host" && device.address && device.key !== this.logs.device);
+  }
+
+  async #via(session: HostedSession, followed: Followed, repository: MeshRepository, writes: boolean): Promise<MeshAddress | undefined> {
+    if (!this.endpoint) return undefined;
+    const me = await this.logs.me();
+    const key = `${this.logs.store.version}\0${followed.id}\0${repository.id}\0${session.owner}\0${writes ? 1 : 0}`;
+    const known = this.#through.get(key);
+    if (known && this.#now() - known.at < THROUGH_MS) return known.address ?? undefined;
+    const asked = new Set<string>();
+    const candidates: UserDevice[] = [];
+    const add = (devices: readonly UserDevice[]) => { for (const device of devices) if (!asked.has(device.key)) { asked.add(device.key); candidates.push(device); } };
+    if (session.owner !== me.person && servesOn(await this.logs.store.user(session.owner), this.logs.device)) add(await this.#hostsOf(session.owner));
+    for (const member of Object.keys(followed.state.roles)) {
+      if (member !== me.person && lentBy(followed.state, member, writes).some(item => item.host === repository.host)) add(await this.#hostsOf(member));
+    }
+    let found: MeshAddress | null = null;
+    for (const device of candidates.slice(0, 16)) {
+      try {
+        const answer = await this.endpoint.ask(device.address!, {
+          type: "through", action: "check", person: me.person, workspace: followed.id, session: session.id, owner: session.owner, repository: repository.id, ...(writes ? { writes: true as const } : {}),
+        }, "session", { timeoutMs: THROUGH_TIMEOUT });
+        if (answer.status === 200) { found = device.address!; break; }
+      } catch (error) {
+        if (!(error instanceof MeshError)) throw error;
+      }
+    }
+    if (this.#through.size > 2000) this.#through.clear();
+    this.#through.set(key, { at: this.#now(), address: found });
+    return found ?? undefined;
+  }
+
+  async gitRelay(session: HostedSession, request: RelayRequest): Promise<Response> {
+    const followed = await this.#workspace(session.workspace);
+    const repository = followed ? workspaceRepositories(followed.state.settings).find(item => item.id === request.bindingId) : undefined;
+    if (!followed || !repository) throw new RunnerError(403, "That repository is not one of this workspace's");
+    const push = request.service === "receive-refs" || request.service === "receive-pack";
+    const address = await this.#via(session, followed, repository, push);
+    if (!address || !this.endpoint) throw new RunnerError(403, `No host that is up keeps a credential this session may use for ${repository.host}`);
+    const me = await this.logs.me();
+    const body = request.body instanceof Uint8Array ? request.body : meshBody(request.body);
+    try {
+      const answer = await this.endpoint.pipe(address, {
+        type: "relay", service: request.service, person: me.person, workspace: followed.id, session: session.id, owner: session.owner, repository: repository.id,
+        ...(push ? { branch: sessionBranch(session) } : {}), ...(request.userAgent ? { userAgent: request.userAgent } : {}), ...(request.gitProtocol ? { gitProtocol: request.gitProtocol } : {}),
+        ...(request.contentType ? { contentType: request.contentType } : {}), ...(request.contentEncoding ? { contentEncoding: request.contentEncoding } : {}),
+        ...(request.command ? { command: request.command } : {}),
+      }, body, { timeoutMs: THROUGH_TIMEOUT });
+      return new Response(answer.status === 204 || answer.status === 304 ? null : webBody(answer.body), { status: answer.status, headers: answer.headers });
+    } catch (error) {
+      if (!(error instanceof MeshError)) throw error;
+      if (error.status === 502 || error.status === 504) this.#through.clear();
+      throw new RunnerError(error.status === 404 ? 403 : error.status, plain(error.message, 300, "The transfer through another host failed"));
+    }
+  }
+
+  async #githubThrough<T>(session: HostedSession, followed: Followed, repository: MeshRepository, action: Exclude<MeshThroughAction, "check">, body: Record<string, unknown>): Promise<T | undefined> {
+    const writes = action !== "github-read";
+    const address = await this.#via(session, followed, repository, writes);
+    if (!address || !this.endpoint) return undefined;
+    const me = await this.logs.me();
+    let answer;
+    try {
+      answer = await this.endpoint.ask(address, { type: "through", action, person: me.person, workspace: followed.id, session: session.id, owner: session.owner, repository: repository.id, body: true },
+        "session", { timeoutMs: 60_000, body });
+    } catch (error) {
+      if (!(error instanceof MeshError)) throw error;
+      throw new RunnerError(error.status === 404 ? 403 : error.status, plain(error.message, 300, "The call through another host failed"));
+    }
+    if (answer.status !== 200) throw new RunnerError(answer.status, plain((answer.body as { error?: unknown } | null)?.error, 1000, "GitHub refused that"));
+    return answer.body as T;
+  }
+
   async cacheWarming(session: HostedSession): Promise<SessionCacheWarming> {
     const workspace = await this.#workspace(session.workspace);
     return { mode: workspace ? workspaceSessionSetting(workspace.state.settings, "cache-warming").mode : "off", child: false };
@@ -433,8 +596,9 @@ export class MeshSessions {
       if (!credential) return { direct: false, reason: "This host holds no credential that pushes to that repository", cacheSeconds: 0 };
       return { direct: true, remote, authorization: gitAuthorization(credential), kind: "owner-account", expiresAt, cacheSeconds: 0 };
     }
-    return credential ? { direct: true, remote, authorization: gitAuthorization(credential), kind: "owner-account", expiresAt, cacheSeconds: GIT_DIRECT_CACHE_SECONDS }
-      : { direct: true, remote, authorization: null, kind: "public", expiresAt, cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
+    if (credential) return { direct: true, remote, authorization: gitAuthorization(credential), kind: "owner-account", expiresAt, cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
+    if (await this.#via(session, followed!, repository, false)) return { direct: false, reason: "A host that keeps a credential for it carries this", cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
+    return { direct: true, remote, authorization: null, kind: "public", expiresAt, cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
   }
 
   async apiCredential(session: HostedSession, host: string, access: ApiAccessKind, _reach?: ApiReach): Promise<ApiCredentialGrant> {
@@ -468,36 +632,33 @@ export class MeshSessions {
     return { available: true, credentials, cacheSeconds: API_CREDENTIAL_CACHE_SECONDS };
   }
 
-  async #github(session: HostedSession, name: string, writes: boolean): Promise<{ api: GitHubApi; fullName: string }> {
+  async #github<T>(session: HostedSession, name: string, action: Exclude<MeshThroughAction, "check">, body: Record<string, unknown>, here: (api: GitHubApi, fullName: string) => Promise<T>): Promise<T> {
+    const writes = action !== "github-read";
     const followed = await this.#workspace(session.workspace);
     const repository = followed ? workspaceRepositories(followed.state.settings).find(item => item.provider === "github" && item.fullName.toLowerCase() === name.toLowerCase()) : undefined;
     if (!followed || !repository) throw new RunnerError(403, `${name.slice(0, 200)} is not a github.com repository of this workspace: an owner or admin adds it first`);
     const credential = await this.#credentialFor(session, followed.state, repository, writes);
-    if (!credential) {
-      throw new RunnerError(409, session.owner === (await this.logs.me()).person ? "This host holds no credential for github.com: its person adds one with \"pikibun mesh credential\""
-        : `This host's person lent this workspace no credential for github.com${writes ? " that writes" : ""}, and this session is another member's`);
-    }
-    return { api: new GitHubApi(credential.token), fullName: repository.fullName };
+    if (credential) return here(new GitHubApi(credential.token), repository.fullName);
+    const elsewhere = await this.#githubThrough<T>(session, followed, repository, action, body);
+    if (elsewhere !== undefined) return elsewhere;
+    throw new RunnerError(409, session.owner === (await this.logs.me()).person ? "This host holds no credential for github.com: its person adds one with \"pikibun mesh credential\""
+      : `Neither this host nor a host that is up keeps a credential for github.com${writes ? " that writes" : ""} that this session may use`);
   }
 
   async githubRead(session: HostedSession, request: GitHubReadRequest): Promise<GitHubIssueView> {
-    const { api, fullName } = await this.#github(session, request.repository, false);
-    return api.readIssue(fullName, request.issue);
+    return this.#github(session, request.repository, "github-read", { issue: request.issue }, (api, fullName) => api.readIssue(fullName, request.issue));
   }
 
   async githubComment(session: HostedSession, request: GitHubCommentRequest): Promise<{ id: number; url: string }> {
-    const { api, fullName } = await this.#github(session, request.repository, true);
-    return api.comment(fullName, request.issue, request.body);
+    return this.#github(session, request.repository, "github-comment", { issue: request.issue, body: request.body }, (api, fullName) => api.comment(fullName, request.issue, request.body));
   }
 
   async githubMerge(session: HostedSession, request: GitHubMergeRequest): Promise<GitHubMergeResult> {
-    const { api, fullName } = await this.#github(session, request.repository, true);
-    return api.merge(fullName, request.pull, request.sha, request.method);
+    return this.#github(session, request.repository, "github-merge", { pull: request.pull, sha: request.sha, method: request.method }, (api, fullName) => api.merge(fullName, request.pull, request.sha, request.method));
   }
 
   async githubIssue(session: HostedSession, request: GitHubIssueRequest): Promise<GitHubIssueResult> {
-    const { api, fullName } = await this.#github(session, request.repository, true);
-    return api.openIssue(fullName, request.title, request.body, this.#now);
+    return this.#github(session, request.repository, "github-issue", { title: request.title, body: request.body }, (api, fullName) => api.openIssue(fullName, request.title, request.body, this.#now));
   }
 
   async pushCredential(session: HostedSession, request: PushCredentialRequest): Promise<PushCredential> {

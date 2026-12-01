@@ -384,6 +384,45 @@ test("an endpoint carries a request's body, a large answer in pieces and a strea
   await assert.rejects(client.watch(to, { type: "session-watch", person, session, brief: true, since: "0".repeat(32) }, () => {}, { idleMs: 300 }), refused(504), "a host that goes quiet is given up on");
 });
 
+test("an endpoint pipes bytes both ways with no bound on their number, under a head that says how it went", bounded, async t => {
+  const through = { person: identity("p"), workspace: identity("w"), session: `s${"4".repeat(32)}`, owner: identity("o"), repository: "00000000000000aa" };
+  const relay = (service: "upload-pack" | "info-refs" | "lfs-batch" | "receive-pack"): Extract<MeshRequest, { type: "relay" }> => ({ type: "relay", service, ...through });
+  const answering = await endpoint(t, async (request, _peer, asked) => {
+    if (request.type !== "relay") throw new MeshError(404, "Not here");
+    if (request.service === "info-refs") throw new MeshError(403, "Not for you");
+    if (request.service === "lfs-batch") return undefined;
+    const taken: Uint8Array[] = [];
+    const body = asked.raw();
+    for (let chunk = await body.read(); chunk; chunk = await body.read()) taken.push(chunk);
+    const all = Buffer.concat(taken);
+    if (request.service === "receive-pack") return asked.pipe({ status: 204, headers: {} });
+    let sent = 0;
+    await asked.pipe({ status: 200, headers: { "content-type": "application/x-git-upload-pack-result" } }, {
+      read: () => Promise.resolve(sent < all.length ? all.subarray(sent, sent += 300_000).map(byte => byte ^ 0xff) : undefined),
+      cancel: () => {},
+    });
+    return undefined;
+  });
+  const asking = await endpoint(t);
+  const sent = randomBytes(5 * 1024 * 1024);
+  let offset = 0;
+  const answer = await asking.pipe(answering.address(), relay("upload-pack"), { read: () => Promise.resolve(offset < sent.length ? sent.subarray(offset, offset += 1_000_000) : undefined), cancel: () => {} });
+  assert.deepEqual([answer.status, answer.headers], [200, { "content-type": "application/x-git-upload-pack-result" }]);
+  const got: Uint8Array[] = [];
+  for (let chunk = await answer.body.read(); chunk; chunk = await answer.body.read()) got.push(chunk);
+  assert.ok(Buffer.concat(got).equals(Buffer.from(sent.map(byte => byte ^ 0xff))), "5 MiB went out and came back whole, which no answer of the other kinds may hold");
+  const empty = await asking.pipe(answering.address(), relay("receive-pack"), new Uint8Array([1, 2, 3]));
+  assert.deepEqual([empty.status, empty.headers, await empty.body.read()], [204, {}, undefined]);
+  await assert.rejects(asking.pipe(answering.address(), relay("info-refs")), refused(403, /Not for you/), "a refusal comes as the head, and no bytes after it");
+  await assert.rejects(asking.pipe(answering.address(), relay("lfs-batch")), refused(500, /gave no answer/));
+  await assert.rejects(asking.pipe(asking.address(), relay("upload-pack")), refused(400), "an endpoint doesn't ask itself");
+  assert.equal(parseMeshRequest({ ...relay("upload-pack"), command: { old: "0".repeat(40), new: "1".repeat(40), ref: "refs/heads/x y" } }), null);
+  assert.equal(parseMeshRequest({ ...relay("upload-pack"), service: "archive" }), null);
+  assert.equal(parseMeshRequest({ ...relay("upload-pack"), repository: "aa" }), null);
+  assert.deepEqual(parseMeshRequest({ type: "through", action: "check", ...through, writes: true }), { type: "through", action: "check", ...through, writes: true });
+  assert.equal(parseMeshRequest({ type: "through", action: "token", ...through }), null);
+});
+
 async function watched(asker: Host, at: Host, session: string, done: (view: SessionView) => boolean, base?: { view: SessionView; revision: string }): Promise<{ view: SessionView; frames: string[] }> {
   let view = base?.view;
   const since = base?.revision;

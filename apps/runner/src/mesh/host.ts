@@ -121,6 +121,8 @@ export class HostMesh {
         if (!logs || !sessions || !imported || !started) throw new MeshError(503, "This host is still starting");
         if (isMeshSessionRequest(request)) return sessions.answer(request, peer, asked);
         if (request.type === "own") return sessions.own.answer(request, peer, asked);
+        if (request.type === "through") return sessions.through(request, peer, asked);
+        if (request.type === "relay") return sessions.relay(request, peer, asked);
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
       },

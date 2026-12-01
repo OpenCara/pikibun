@@ -1,3 +1,4 @@
+import type { RelayRequest } from "../egress.js";
 import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
@@ -54,6 +55,7 @@ export interface SessionAuthority {
   workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
   egress(session: HostedSession): Promise<EgressGrant>;
   cacheWarming(session: HostedSession): Promise<SessionCacheWarming>;
+  gitRelay(session: HostedSession, request: RelayRequest): Promise<Response>;
   gitDirect(session: HostedSession, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant>;
   apiCredential(session: HostedSession, host: string, access: ApiAccessKind, reach?: ApiReach): Promise<ApiCredentialGrant>;
   githubRead(session: HostedSession, request: GitHubReadRequest): Promise<GitHubIssueView>;
@@ -96,7 +98,6 @@ export interface RunnerRuntimeOptions {
   log?: LogLine;
 }
 
-const NO_CREDENTIAL = "This host holds no credential for that repository that this session may use: its person adds one with \"pikibun mesh credential\"";
 const NOT_IN_THE_MESH = "A session of the mesh has no Pikibun server to ask for that, and nothing else gives it yet";
 
 const refuse = async (): Promise<never> => { throw new RunnerError(503, NOT_IN_THE_MESH); };
@@ -204,7 +205,7 @@ export class RunnerRuntime implements SessionRuntime {
       egressGrant: async session => authority.egress(await this.#hostedBy(session)),
       cacheWarming: async session => authority.cacheWarming(await this.#hostedBy(session)),
       gitDirect: async (session, request) => authority.gitDirect(await this.#hostedBy(session), request),
-      gitRelay: async () => { throw new RunnerError(403, NO_CREDENTIAL); },
+      gitRelay: async (session, request) => authority.gitRelay(await this.#hostedBy(session), request),
       apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach),
       readBackup: refuse,
       pushCredential: async request => authority.pushCredential(await this.#hostedBy(request.sessionId), request),

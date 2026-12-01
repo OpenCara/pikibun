@@ -311,9 +311,10 @@ Step 6 is several things that share one way of being offered. Its parts, propose
 | 6f | The vault, the GitHub broker and push identities deleted from the Pikibun server, with what the hosts asked it for them |
 
 6a is built ([What members offer a workspace](mesh-offers.md)); of 6b the settings, what a host gives a session of
-them, and the names the app asks by ([A workspace's repositories and its network](mesh-repositories.md)); of 6c a
-host's own store and its use for Git and the forges' APIs; and of 6d a credential lent to a workspace, used on
-the lender's hosts ([A person's credentials, on their hosts](mesh-credentials.md)). The rest isn't.
+them, and the names the app asks by ([A workspace's repositories and its network](mesh-repositories.md)); 6c and
+6d but for what their note names: a host's own store, tokens kept from the app and passed among the hosts a
+person trusts, a credential lent to a workspace, and Git and the GitHub tools through a lender's host from a
+session on another ([A person's credentials, on their hosts](mesh-credentials.md)). The rest isn't.
 
 ### Moving an existing workspace
 

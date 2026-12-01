@@ -195,11 +195,11 @@ test("a host's GitHub tools reach its workspace's github.com repositories only, 
   await assert.rejects(authority.githubComment(mine, { ...effect, repository: "other/place", issue: 1, body: "x" }), refused(403, /not a github\.com repository/));
   assert.deepEqual(await authority.githubComment(mine, { ...effect, repository: "owner/repo", issue: 9, body: "Done" }), { id: 5, url: "https://github.com/owner/repo/issues/9#issuecomment-5" });
 
-  await assert.rejects(authority.githubRead(theirs, request(9)), refused(409, /lent this workspace no credential for github\.com, and this session is another member's/));
+  await assert.rejects(authority.githubRead(theirs, request(9)), refused(409, /Neither this host nor a host that is up keeps a credential for github\.com that this session may use/));
   const lend = (writes: boolean) => a.logs.lendCredential(ws, { id: credential.id, provider: "github", host: "github.com", account: "ada", writes }, true);
   await lend(false);
   assert.equal((await authority.githubRead(theirs, request(9))).title, "Read", "a credential lent to read reads for another member's session");
-  await assert.rejects(authority.githubComment(theirs, { ...effect, repository: "owner/repo", issue: 9, body: "No" }), refused(409, /no credential for github\.com that writes/));
+  await assert.rejects(authority.githubComment(theirs, { ...effect, repository: "owner/repo", issue: 9, body: "No" }), refused(409, /keeps a credential for github\.com that writes that this session may use/));
   await lend(true);
   assert.equal((await authority.githubComment(theirs, { ...effect, repository: "owner/repo", issue: 9, body: "Yes" })).id, 5);
   assert.ok(!JSON.stringify((await a.logs.store.workspace(ws))!.offers).includes(token));

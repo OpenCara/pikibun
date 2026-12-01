@@ -155,7 +155,7 @@ export class MeshClient {
       handle: (request, peer, asked) => {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
-        if (request.type === "own") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
+        if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
         return logs.answer(request, peer, asked);
       },
     });
