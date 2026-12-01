@@ -47,6 +47,7 @@ import type {
 } from "../../../../packages/shared/src/types.js";
 import { sessionBranch } from "../../../../packages/shared/src/git-push.js";
 import { repositoryPath } from "../../../../packages/shared/src/repositories.js";
+import { OwnRequests } from "./own.js";
 import { MeshViews } from "./views.js";
 
 const ALLOWED_FILE = "allowed.json";
@@ -206,6 +207,7 @@ export class MeshSessions {
   #sweeping?: ReturnType<typeof setInterval>;
 
   readonly credentials: HostCredentials;
+  readonly own: OwnRequests;
   readonly #pushes = new Map<string, { session: string; approval: string; repository: MeshRepository; operation: GitPushOperation; at: number }>();
 
   constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, options: MeshSessionsOptions = {}) {
@@ -214,12 +216,16 @@ export class MeshSessions {
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
     this.credentials = new HostCredentials(directory);
+    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures);
   }
 
   async serve(runtime: SessionRuntime): Promise<void> {
     await this.#ledger.load();
     this.#runtime = runtime;
-    this.#sweeping = setInterval(() => { void this.packDue().catch(error => this.#failures.report("Packing the sessions archived a week ago failed", error)); }, PACK_SWEEP_MS);
+    this.#sweeping = setInterval(() => {
+      void this.packDue().catch(error => this.#failures.report("Packing the sessions archived a week ago failed", error));
+      void this.own.sync();
+    }, PACK_SWEEP_MS);
     this.#sweeping.unref();
   }
 

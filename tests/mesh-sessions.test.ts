@@ -23,7 +23,9 @@ import { runnerModels } from "../apps/runner/src/provider.js";
 import {
   decodeMeshCode, meshLimits, parseMeshFrame, parseMeshRequest, parseMeshResponse, type MeshAddress, type MeshFrame, type MeshModel, type MeshRequest, type MeshResponse,
 } from "../packages/shared/src/mesh.js";
+import { askOwn } from "../packages/shared/src/mesh-asks.js";
 import { MeshEndpoint, MeshError, type MeshAsked } from "../packages/shared/src/mesh-endpoint.js";
+import { trustedHostKey, trustedHosts } from "../packages/shared/src/mesh-trust.js";
 import { keySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
 import {
   decideSession, deviceStanding, grantRefusal, memberSessionPermissions, memberToolGroups, memberTools, personSettingName, sessionActionPermissions, startsSessions, toolGroupKey, toolMemberKey,
@@ -839,6 +841,66 @@ test("a host keeps its person's credentials, and gives them to the sessions it r
   assert.deepEqual((await store.list()).map(item => item.id).sort(), [narrow.id, plain.id].sort(), "a file that isn't a credential, or names another, is none");
 });
 
+test("a person's devices keep tokens on their hosts, and the hosts that person trusts pass them to each other and to no other", bounded, async t => {
+  const [a, b, c, stranger] = await Promise.all([host(t, "First host"), host(t, "Second host"), host(t, "Third host"), host(t, "Someone else's")]);
+  for (const other of [b, c]) {
+    const code = decodeMeshCode(await a.logs.enrolCode());
+    assert.ok(code?.kind === "enrol");
+    assert.equal(await other.logs.enrolWith(code), a.person);
+  }
+  await until(async () => (await a.logs.me()).state.devices.filter(device => device.address).length, count => count === 3, "each host signing where it is reached");
+  await Promise.all([b, c].map(other => other.logs.pull(a.address(), [a.person])));
+  const ask = async (from: Host, to: Host, action: Parameters<typeof askOwn>[3], body?: unknown, person = a.person) => {
+    const answer = await askOwn(from.endpoint, person, to.address(), action, body);
+    return [answer.status, answer.body] as const;
+  };
+  const kept = async (mesh: Host) => (await mesh.sessions.credentials.list()).map(item => [item.host, item.token, item.origin === a.device ? "first" : item.origin === b.device ? "second" : item.origin]);
+  const token = `ghp_${"a".repeat(36)}`;
+
+  assert.deepEqual(await ask(b, a, "credentials"), [200, { credentials: [], trusted: false }]);
+  await assert.rejects(ask(stranger, a, "credentials"), refused(403, /doesn't list this device/), "nobody else's device is answered");
+  await assert.rejects(ask(stranger, a, "credentials", undefined, stranger.person), refused(404, /another person's/));
+  assert.deepEqual(await ask(b, a, "credential-add", { host: "github.com" }), [400, { error: "A credential is a host and a token, with a provider, an account's name, a user name and repositories where they are needed" }]);
+  assert.equal((await ask(b, a, "credential-add", { host: "github.com", token: "with a space" }))[0], 400);
+  const added = await ask(b, a, "credential-add", { host: "github.com", token, account: "ada" });
+  const id = (added[1] as { credential: { id: string } }).credential.id;
+  assert.deepEqual(added, [200, { credential: { id, provider: "github", host: "github.com", account: "ada", createdAt: (added[1] as { credential: { createdAt: string } }).credential.createdAt, origin: a.device } }],
+    "a host answers with what it keeps, and never with the token");
+  assert.ok(!JSON.stringify(await ask(c, a, "credentials")).includes(token));
+  assert.deepEqual(await kept(a), [["github.com", token, "first"]]);
+  await a.sessions.own.sync();
+  assert.deepEqual([await kept(b), await kept(c)], [[], []], "a host its person doesn't trust is passed nothing");
+
+  await a.logs.set(trustedHostKey(a.device), true);
+  await a.logs.set(trustedHostKey(b.device), true);
+  await a.logs.set(trustedHostKey(stranger.device), true);
+  assert.deepEqual(trustedHosts((await a.logs.me()).state).sort(), [a.device, b.device].sort(), "only a person's own hosts are ones they trust");
+  await Promise.all([b, c].map(other => other.logs.pull(a.address(), [a.person])));
+  await a.sessions.own.sync();
+  assert.deepEqual([await kept(b), await kept(c)], [[["github.com", token, "first"]], []], "the hosts a person trusts keep the same tokens");
+  assert.deepEqual(await ask(c, a, "credentials-sync", { credentials: [], removed: {} }), [403, { error: "Credentials go between the hosts their person trusts with them, and this isn't between two of those" }]);
+  assert.equal((await ask(b, a, "credentials-sync", { credentials: [{ id: "zz" }], removed: {} }))[0], 400);
+
+  const own = `glpat-${"b".repeat(20)}`;
+  const second = ((await ask(a, b, "credential-add", { host: "gitlab.com", token: own }))[1] as { credential: { id: string } }).credential.id;
+  await b.sessions.own.sync();
+  assert.deepEqual(await kept(a), [["github.com", token, "first"], ["gitlab.com", own, "second"]], "whichever of them a token was given to");
+
+  assert.deepEqual(await ask(b, a, "credential-remove", { id }), [200, { removed: true, withdrawn: 0 }]);
+  assert.deepEqual(await ask(b, a, "credential-remove", { id }), [404, { error: "This host keeps no credential with that ID" }]);
+  await a.sessions.own.sync();
+  assert.deepEqual(await kept(b), [["gitlab.com", own, "second"]], "a token forgotten on one is forgotten on the others");
+  await b.sessions.own.sync();
+  assert.deepEqual(await kept(a), [["gitlab.com", own, "second"]], "and doesn't come back from one that still had it");
+
+  await a.logs.set(trustedHostKey(a.device), null);
+  await a.sessions.own.sync();
+  assert.deepEqual(await kept(a), [], "a host that is no longer trusted forgets what another gave it");
+  assert.deepEqual(await kept(b), [["gitlab.com", own, "second"]], "and the host it was given to keeps it");
+  assert.equal(second.length, 16);
+  assert.equal((await stat(join(b.directory, "mesh", "credentials", `${second}.json`))).mode & 0o777, 0o600);
+});
+
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {
   const [a, b] = await Promise.all([host(t, "Host", { serves: true }), host(t, "Cy")]);
   const run = async (mesh: Host, ...args: string[]) => {
@@ -910,7 +972,7 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   assert.match(await run(a, "disable", "Team", credentialId.slice(0, 8)), /^Disabled the credential for github\.com as ada\./);
   await assert.rejects(run(a, "lend", "Team", "nowhere.example.org"), /keeps no such credential/);
   assert.match(await run(a, "lend", "Team", "gitlab.example.org", "--withdraw"), /^Withdrew that credential from the workspace/);
-  assert.match(await run(a, "credential", credentialId, "--remove"), /^Forgot that credential\. The sessions this host runs use it no more\. Withdrew it from 1 workspace it was lent to\.\n$/);
+  assert.match(await run(a, "credential", credentialId, "--remove"), /^Forgot that credential\. The sessions this host runs use it no more, and the hosts you trust forget it as they hear of it\. Withdrew it from 1 workspace it was lent to\.\n$/);
   assert.ok(!(await run(a, "offers", "Team")).includes("credential for"), "a credential that was forgotten is offered to nobody");
   await assert.rejects(run(a, "credential", credentialId, "--remove"), /keeps no credential with that ID/);
   assert.equal((await a.sessions.credentials.list()).length, 1);

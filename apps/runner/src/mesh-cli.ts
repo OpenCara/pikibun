@@ -10,7 +10,8 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
-import { credentialOfferName, offeredCredential, offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import { offeredCredential, offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import { trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
 import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
 import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
 import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/network.js";
@@ -149,6 +150,12 @@ Credentials:
                           times); --provider says what the host is where it isn't
                           one of the four known forges
   credential ID --remove  Forget one, and withdraw it from the workspaces it was lent to
+  trust [HOST]            Trust one of your hosts, this one unless named, with your
+                          credentials: the hosts you trust pass them to each other, so
+                          a token kept by one is kept by all of them. With --untrust,
+                          stop: a host you no longer trust forgets the ones another
+                          gave it, the next time it hears of the change
+  trusted                 The hosts you trust with your credentials
   lend WORKSPACE CREDENTIAL
                           Offer a credential this host keeps to a workspace: once an
                           owner or admin accepts, which this does as well where you
@@ -453,7 +460,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
-    "read-only": { type: "boolean" }, withdraw: { type: "boolean" },
+    "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -677,16 +684,9 @@ export async function meshMain(given: string[], write: Write = text => { process
     await mine(context);
     const store = new HostCredentials(meshDirectory(context.directory));
     if (values.remove) {
-      if (!await store.remove(rest[0]!)) throw new ConnectorSetupError("This host keeps no credential with that ID. \"pikibun mesh credentials\" lists them.");
-      const { logs, person } = await mine(context);
-      let withdrawn = 0;
-      for (const workspace of await logs.workspaces()) {
-        const state = workspace.continued ? undefined : await logs.store.workspace(workspace.id).catch(() => undefined);
-        if (!state?.offers.some(offer => offer.member === person && offer.name === credentialOfferName(rest[0]!))) continue;
-        await act(context, { type: "lend", workspace: workspace.id, credential: { id: rest[0]! }, lent: false }, "dial");
-        withdrawn++;
-      }
-      write(`Forgot that credential. The sessions this host runs use it no more.${withdrawn ? ` Withdrew it from ${withdrawn} workspace${withdrawn === 1 ? "" : "s"} it was lent to.` : ""}\n`);
+      if (!(await store.list()).some(item => item.id === rest[0])) throw new ConnectorSetupError("This host keeps no credential with that ID. \"pikibun mesh credentials\" lists them.");
+      const { withdrawn } = await act<{ withdrawn: number }>(context, { type: "forget", credential: rest[0]! }, "dial");
+      write(`Forgot that credential. The sessions this host runs use it no more, and the hosts you trust forget it as they hear of it.${withdrawn ? ` Withdrew it from ${withdrawn} workspace${withdrawn === 1 ? "" : "s"} it was lent to.` : ""}\n`);
       return;
     }
     let token: string;
@@ -698,13 +698,34 @@ export async function meshMain(given: string[], write: Write = text => { process
     let kept;
     try {
       kept = await store.add({ host: rest[0]!, token, ...(values.provider === undefined ? {} : { provider: values.provider }), ...(values.account === undefined ? {} : { account: values.account }),
-        ...(values.username === undefined ? {} : { username: values.username }), ...(values.repository?.length ? { repositories: values.repository } : {}) });
+        ...(values.username === undefined ? {} : { username: values.username }), ...(values.repository?.length ? { repositories: values.repository } : {}) }, Date.now, (await deviceKey(context.directory)).publicKey);
+      await act(context, { type: "credentials-sync" }, "dial").catch(() => undefined);
     } catch (error) {
       if (error instanceof CredentialRefused) throw new ConnectorSetupError(`${error.message}.`);
       throw error;
     }
     write(`Kept a credential for ${kept.host} as ${kept.account}${kept.repositories ? `, for ${kept.repositories.join(", ")}` : ""}.\n  ${kept.id}\n`
       + "This host uses it in the sessions it runs for you. It is a file only this computer's user reads, and it is in no log.\n");
+    return;
+  }
+  if (command === "trust" && (takes(0) || takes(1))) {
+    const { logs } = await mine(context);
+    const { state } = await logs.me();
+    const hosts = state.devices.filter(item => item.kind === "host");
+    const device = rest[0] === undefined ? undefined : match(hosts, rest[0], item => [item.key, item.name], "host of yours").key;
+    const { trusted } = await act<{ trusted: string[] }>(context, { type: "trust", ...(device ? { device } : {}), trusted: values.untrust !== true }, "dial");
+    const named = (key: string) => hosts.find(item => item.key === key)?.name ?? key.slice(0, 8);
+    write(values.untrust
+      ? `You no longer trust ${device ? named(device) : "this host"} with your credentials. It forgets the ones another host gave it when it hears of this.\n`
+      : `You trust ${device ? named(device) : "this host"} with your credentials. ${trusted.length > 1 ? `${trusted.map(named).join(", ")} now pass them to each other.` : "It is the only host you trust, so there is none to pass them to yet."}\n`);
+    return;
+  }
+  if (command === "trusted" && takes(0)) {
+    const { logs } = await mine(context);
+    const { state } = await logs.me();
+    const trusted = trustedHosts(state);
+    if (!trusted.length) write("You trust none of your hosts with your credentials: each keeps the ones it was given, and passes them on to none.\n");
+    for (const device of state.devices) if (trusted.includes(device.key)) write(`${device.name}\n  ${device.key}\n`);
     return;
   }
   if (command === "lend" && takes(2)) {

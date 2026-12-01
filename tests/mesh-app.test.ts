@@ -85,6 +85,7 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, wha
 const refused = (status: number, code: string, said?: RegExp) => (error: unknown) => error instanceof ApiError && error.status === status && error.code === code && (!said || said.test(error.message));
 
 const post = <T>(api: Api, path: string, body: unknown = {}) => api<T>(path, { method: "POST", body });
+const put = <T>(api: Api, path: string, body: unknown = {}) => api<T>(path, { method: "PUT", body });
 
 test("a device is nobody's until it founds a person or is enrolled, and then its door answers for its person and their devices", bounded, async t => {
   const [tablet, phone] = await Promise.all([app(t, "Tablet"), app(t, "Phone")]);
@@ -325,6 +326,68 @@ function live(door: MeshDoor, session: string, options: { hidden?: () => boolean
   });
   return { live: started, record: () => record, view: () => view, statuses, errors };
 }
+
+test("a person keeps tokens on their hosts from an app, trusts hosts with them, and lends one to a workspace", bounded, async t => {
+  const [mine, other] = await Promise.all([host(t, "My host"), host(t, "Their host")]);
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.enrol(await other.logs.enrolCode());
+  await until(async () => { await ana.client.sync(); return ana.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the app knowing where its person's host is reached");
+  const token = `ghp_${"c".repeat(36)}`;
+  const hostRow = (trusted: boolean) => ({ id: mine.device, name: "My host", trusted, reached: true });
+  assert.deepEqual(await ana.api("/api/git/accounts"), { accounts: [], hosts: [hostRow(false)] });
+  await assert.rejects(post(ana.api, "/api/git/accounts", { provider: "github" }), refused(400, "invalid_input", /a host and a token/));
+  await assert.rejects(post(ana.api, "/api/git/accounts", { provider: "svn", host: "example.test", token }), refused(400, "invalid_input"));
+  const made = (await post<{ account: { id: string; provider: string; host: string; login: string; hosts: string[] } }>(ana.api, "/api/git/accounts", { provider: "github", token, account: "ada" })).account;
+  assert.deepEqual([made.provider, made.host, made.login, made.hosts], ["github", "github.com", "ada", [mine.device]]);
+  assert.deepEqual((await mine.sessions.credentials.list()).map(item => [item.id, item.token, item.origin]), [[made.id, token, mine.device]], "the token is on the host, and the app keeps none");
+  const listed = await ana.api<{ accounts: { id: string; login: string; hosts: string[] }[] }>("/api/git/accounts");
+  assert.deepEqual(listed.accounts.map(item => [item.id, item.login, item.hosts]), [[made.id, "ada", [mine.device]]]);
+  assert.ok(!JSON.stringify(listed).includes(token));
+  await assert.rejects(post(bo.api, "/api/git/accounts", { provider: "github", token, connectorId: mine.device }), refused(409, "no_host"), "nobody keeps a token on another person's host");
+
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.host !== "api.github.com") return real(input, init);
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
+    return Response.json(url.pathname === "/user/repos" ? [{ id: 7, full_name: "ada/engine", default_branch: "trunk", private: true }, { id: 8, full_name: "not a name", default_branch: "main" }] : {}, { status: url.pathname === "/user/repos" ? 200 : 404 });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = real; });
+  assert.deepEqual(await ana.api(`/api/git/accounts/${made.id}/repositories`), { repositories: [{ id: "7", fullName: "ada/engine", defaultBranch: "trunk", private: true }], truncated: false },
+    "what a token reaches is asked of GitHub by the host that keeps it");
+
+  assert.deepEqual(await ana.api("/api/trusted-hosts"), { hosts: [] });
+  await assert.rejects(ana.api(`/api/trusted-hosts/${other.device}`, { method: "PUT" }), refused(404, "refused", /isn't one of your hosts/));
+  assert.deepEqual(await ana.api(`/api/trusted-hosts/${mine.device}`, { method: "PUT" }), { ok: true });
+  assert.deepEqual(await ana.api("/api/trusted-hosts"), { hosts: [{ connectorId: mine.device, trustedAt: "" }] });
+  assert.deepEqual((await ana.api<{ hosts: unknown[] }>("/api/git/accounts")).hosts, [hostRow(true)]);
+
+  const ws = await mine.logs.foundWorkspace("Team");
+  await bo.client.join(await mine.logs.inviteCode(ws, "collaborator"));
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const at = `/api/workspaces/${ws}/connections`;
+  assert.deepEqual(await ana.api(at), { connections: [] });
+  await assert.rejects(post(ana.api, at, { accountId: "0".repeat(16) }), refused(404, "not_found"));
+  assert.deepEqual(await post(ana.api, at, { accountId: made.id }), { lent: { workspace: ws, offered: true, accepted: true } });
+  const lent = (await ana.api<{ connections: Record<string, unknown>[] }>(at)).connections;
+  assert.deepEqual(lent.map(item => [item.family, item.provider, item.host, item.name, item.state, item.writes, item.mine]), [["git", "github", "github.com", "ada", "accepted", false, true]],
+    "a lent account is an offer in the workspace's log, read-only unless said otherwise, and holds no token");
+  assert.ok(!JSON.stringify((await mine.logs.store.workspace(ws))!.offers).includes(token));
+  await until(async () => { await bo.client.sync(); return bo.api<{ connections: Record<string, unknown>[] }>(at); }, read => read.connections.length === 1, "the other member reading the offer");
+  const theirs = (await bo.api<{ connections: Record<string, unknown>[] }>(at)).connections[0]!;
+  assert.deepEqual([theirs.name, theirs.mine], ["ada", false]);
+  await assert.rejects(bo.api(`${at}/${String(theirs.id)}`, { method: "DELETE" }), refused(403, "refused", /Only whoever lent an account takes it back/));
+  await assert.rejects(bo.api(`${at}/${String(theirs.id)}/repositories`), refused(403, "refused"));
+  assert.deepEqual(await ana.api(`${at}/${String(lent[0]!.id)}/repositories`), { repositories: [{ id: "7", fullName: "ada/engine", defaultBranch: "trunk", private: true }], truncated: false });
+
+  assert.deepEqual(await ana.api(`/api/git/accounts/${made.id}`, { method: "DELETE" }), { ok: true, removed: 1 });
+  assert.deepEqual(await mine.sessions.credentials.list(), []);
+  await until(async () => { await ana.client.sync(); return ana.api<{ connections: unknown[] }>(at); }, read => read.connections.length === 0, "the offer withdrawn with the token it lent");
+  await assert.rejects(ana.api(`/api/git/accounts/${made.id}`, { method: "DELETE" }), refused(404, "not_found"));
+  assert.deepEqual((await put<{ account: { host: string } }>(ana.api, "/api/git/accounts/github", { token })).account.host, "github.com");
+  assert.deepEqual(await ana.api("/api/git/accounts/github", { method: "DELETE" }), { ok: true, removed: 1 });
+});
 
 test("a workspace's settings for its sessions are settings of its log, which its owners and admins write from the app", bounded, async t => {
   const [ana, cy] = await Promise.all([app(t, "Ana's phone"), app(t, "Cy's phone")]);

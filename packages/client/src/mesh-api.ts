@@ -17,7 +17,9 @@ import { managesOffers, offeredCredential, offeredHost } from "../../shared/src/
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
-import { gitProviders, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
+import { gitProviderHosts, gitProviders, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
+import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
+import type { OwnHost } from "./mesh-client";
 
 export * from "./mesh-names";
 
@@ -320,7 +322,156 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return slug;
   }
 
+  interface KeptAccount extends GitAccount { repositories?: string[]; username?: string; hosts: string[] }
+
+  async function ownAsk(host: OwnHost, action: Parameters<MeshClient["askOwn"]>[1], body?: unknown): Promise<Record<string, unknown>> {
+    let answer;
+    try { answer = await client.askOwn(host.device, action, body, { timeoutMs: askMs }); }
+    catch (error) {
+      if (error instanceof MeshError) throw new ApiError(error.status, error.status === 502 || error.status === 504 ? "host_unreachable" : "refused", error.message);
+      throw error;
+    }
+    const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
+    if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : `${host.name} refused that.`);
+    return said;
+  }
+
+  async function keptAccounts(): Promise<{ accounts: KeptAccount[]; hosts: OwnHost[]; unreachable: string[] }> {
+    const hosts = await client.ownHosts();
+    const accounts = new Map<string, KeptAccount>();
+    const unreachable: string[] = [];
+    await Promise.all(hosts.map(async host => {
+      if (!host.address) { unreachable.push(host.name); return; }
+      let said: Record<string, unknown>;
+      try { said = await ownAsk(host, "credentials"); }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        unreachable.push(host.name);
+        return;
+      }
+      for (const item of Array.isArray(said.credentials) ? said.credentials as Record<string, unknown>[] : []) {
+        if (!item || typeof item.id !== "string" || !/^[0-9a-f]{16}$/.test(item.id) || typeof item.host !== "string" || typeof item.account !== "string"
+          || !(gitProviders as readonly unknown[]).includes(item.provider)) continue;
+        const known = accounts.get(item.id);
+        if (known) { known.hosts.push(host.device); continue; }
+        accounts.set(item.id, {
+          id: item.id, provider: item.provider as GitProvider, host: item.host, organization: "", login: item.account, createdAt: typeof item.createdAt === "string" ? item.createdAt : null,
+          ...(Array.isArray(item.repositories) ? { repositories: item.repositories.filter((name): name is string => typeof name === "string") } : {}),
+          ...(typeof item.username === "string" ? { username: item.username } : {}), hosts: [host.device],
+        });
+      }
+    }));
+    const listed = [...accounts.values()].sort((left, right) => (left.host < right.host ? -1 : left.host > right.host ? 1 : left.id < right.id ? -1 : 1));
+    return { accounts: listed, hosts, unreachable: unreachable.sort() };
+  }
+
+  async function keepAccount(body: Record<string, unknown>): Promise<KeptAccount> {
+    const provider = body.provider === undefined ? undefined : body.provider as GitProvider;
+    if (provider !== undefined && !(gitProviders as readonly unknown[]).includes(provider)) throw invalid(`A provider is one of ${gitProviders.join(", ")}.`);
+    const fixed = provider ? gitProviderHosts[provider].fixed : null;
+    const host = typeof body.host === "string" && body.host.trim() ? body.host.trim() : fixed;
+    if (!host || typeof body.token !== "string" || !body.token.trim()) throw invalid("A Git account is a host and a token made there.");
+    const hosts = (await client.ownHosts()).filter(item => item.address);
+    const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+    if (!chosen) throw new ApiError(409, "no_host", "A token is kept by one of your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+    const organization = typeof body.organization === "string" ? body.organization.trim() : "";
+    const username = typeof body.username === "string" && body.username.trim() ? body.username.trim() : undefined;
+    const said = await ownAsk(chosen, "credential-add", {
+      host, token: body.token, ...(provider ? { provider } : {}), ...(username ? { username } : {}),
+      ...(typeof body.account === "string" && body.account.trim() ? { account: body.account.trim() } : organization ? { account: organization } : username ? { account: username } : {}),
+      ...(organization ? { repositories: [`${organization}/*`] } : Array.isArray(body.repositories) ? { repositories: body.repositories } : {}),
+    });
+    const made = said.credential as Record<string, unknown> | undefined;
+    if (!made || typeof made.id !== "string") throw new ApiError(502, "invalid_answer", `${chosen.name}'s answer wasn't understood.`);
+    return { id: made.id, provider: made.provider as GitProvider, host: String(made.host), organization: "", login: String(made.account), createdAt: typeof made.createdAt === "string" ? made.createdAt : null, hosts: [chosen.device] };
+  }
+
+  async function forgetAccount(id: string): Promise<number> {
+    const { accounts, hosts } = await keptAccounts();
+    const kept = accounts.find(account => account.id === id);
+    if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
+    let removed = 0;
+    for (const device of kept.hosts) {
+      await ownAsk(hosts.find(host => host.device === device)!, "credential-remove", { id });
+      removed++;
+    }
+    return removed;
+  }
+
+  async function accountRepositories(id: string): Promise<Record<string, unknown>> {
+    const { accounts, hosts } = await keptAccounts();
+    const kept = accounts.find(account => account.id === id);
+    if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
+    return ownAsk(hosts.find(host => host.device === kept.hosts[0])!, "credential-repositories", { id });
+  }
+
   const handlers: Record<string, (request: Asked) => Promise<unknown>> = {
+    "GET /api/git/accounts": async () => {
+      const kept = await keptAccounts();
+      return { accounts: kept.accounts, hosts: kept.hosts.map(host => ({ id: host.device, name: host.name, trusted: host.trusted, reached: Boolean(host.address) && !kept.unreachable.includes(host.name) })) };
+    },
+    "POST /api/git/accounts": async ({ body }) => ({ account: await keepAccount(body) }),
+    "PUT /api/git/accounts/github": async ({ body }) => ({ account: await keepAccount({ ...body, provider: "github" }) }),
+    "DELETE /api/git/accounts/github": async () => {
+      let removed = 0;
+      for (const account of (await keptAccounts()).accounts) if (account.provider === "github") removed += await forgetAccount(account.id);
+      return { ok: true, removed };
+    },
+    "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
+    "GET /api/git/accounts/:account/repositories": async ({ params }) => accountRepositories(params.account!),
+    "GET /api/trusted-hosts": async () => ({ hosts: (await client.ownHosts()).filter(host => host.trusted).map(host => ({ connectorId: host.device, trustedAt: "" })) }),
+    "PUT /api/trusted-hosts/:host": async ({ params }) => {
+      await client.trustHost(key(params.host, "A host"), true);
+      return { ok: true };
+    },
+    "DELETE /api/trusted-hosts/:host": async ({ params }) => {
+      await client.trustHost(key(params.host, "A host"), false);
+      return { ok: true };
+    },
+    "GET /api/workspaces/:workspace/connections": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const connections: (WorkspaceConnection & { state: string; writes: boolean; mine: boolean })[] = [];
+      for (const offer of held.state.offers) {
+        const lent = offeredCredential(offer);
+        if (!lent) continue;
+        connections.push({
+          id: offer.id, workspaceId: held.id, family: "git", provider: lent.provider as WorkspaceConnection["provider"], host: lent.host, organization: "", name: lent.account,
+          createdBy: offer.member, createdAt: "", updatedAt: "", sources: 0, state: offer.answer ?? "offered", writes: lent.writes, mine: offer.member === person,
+        });
+      }
+      return { connections };
+    },
+    "POST /api/workspaces/:workspace/connections": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const kept = typeof body.accountId === "string" ? (await keptAccounts()).accounts.find(account => account.id === body.accountId) : await keepAccount(body);
+      if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
+      const lent = await client.lendCredential(held.id, {
+        id: kept.id, provider: kept.provider, host: kept.host, account: kept.login, ...(kept.repositories?.length ? { repositories: kept.repositories } : {}), writes: body.readOnly === false,
+      }, true);
+      forget(held.id);
+      return { lent };
+    },
+    "DELETE /api/workspaces/:workspace/connections/:connection": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const offer = held.state.offers.find(item => item.id === params.connection);
+      const lent = offer && offeredCredential(offer);
+      if (!offer || !lent) throw new ApiError(404, "not_found", "That workspace was lent no such account.");
+      if (offer.member !== person) throw new ApiError(403, "refused", "Only whoever lent an account takes it back. An owner or admin disables or disallows it.");
+      const withdrawn = await client.lendCredential(held.id, { id: lent.id }, false);
+      forget(held.id);
+      return { withdrawn };
+    },
+    "GET /api/workspaces/:workspace/connections/:connection/repositories": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const offer = held.state.offers.find(item => item.id === params.connection);
+      const lent = offer && offeredCredential(offer);
+      if (!offer || !lent) throw new ApiError(404, "not_found", "That workspace was lent no such account.");
+      if (offer.member !== person) throw new ApiError(403, "refused", "Only its lender's hosts read with a lent account, so only its lender lists what it reaches.");
+      return accountRepositories(lent.id);
+    },
     "GET /api/me": async () => ({ user: profile(await identity()) }),
     "PATCH /api/me": async ({ body }) => {
       const before = profile(await identity());

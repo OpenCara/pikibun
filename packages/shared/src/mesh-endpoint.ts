@@ -1,5 +1,6 @@
 import { base64url, fromBase64url } from "./identity.js";
 import {
+  carriesBody,
   MESH_ALPN, meshEndpointRequestTypes, meshLimits, meshRequestType, meshRequestTypes, meshStreamRequestTypes, parseMeshAddress, parseMeshFrame, parseMeshRequest, parseMeshResponse, sameMeshAddress,
   validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshEndpointRequest, type MeshFrame, type MeshHandledRequest, type MeshRequest, type MeshResponse,
@@ -349,7 +350,7 @@ export class MeshEndpoint {
     try {
       const head = await within(reader.line(meshLimits.messageBytes), SERVE_TIMEOUT);
       const parsed = this.#parse(head?.bytes ?? new Uint8Array());
-      const carries = "request" in parsed && parsed.request.type === "session" && parsed.request.body === true;
+      const carries = "request" in parsed && carriesBody(parsed.request);
       const misplaced = "request" in parsed && (head?.more ?? false) !== carries ? refusal(400, carries ? "The request's body is missing" : "That request takes no body") : undefined;
       const lapsed = "request" in parsed && link.proven !== undefined && !this.#proven(link) && !(meshEndpointRequestTypes as readonly string[]).includes(parsed.request.type)
         ? refusal(401, PROVE_AGAIN) : undefined;

@@ -7,6 +7,7 @@ import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
 import type { LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
+import { trustedHostKey, trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import { repositoryFromAddress, sameRepository, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
 import { gitProviders, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { offerAnswers, type MemberRole, type OfferAnswer } from "../../../../packages/shared/src/workspace-log.js";
@@ -43,6 +44,9 @@ export type MeshCommand =
   | { type: "repository"; workspace: string; add?: { address: string; provider?: string; ref?: string; lfs?: boolean }; remove?: string }
   | { type: "network"; workspace: string; policy: Json }
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
+  | { type: "trust"; device?: string; trusted: boolean }
+  | { type: "forget"; credential: string }
+  | { type: "credentials-sync" }
   | { type: "offers"; workspace: string }
   | { type: "answer"; workspace: string; offer: string; answer: string | null }
   | { type: "hosted"; workspace: string; host?: string }
@@ -92,6 +96,18 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   }
   if (command.type === "network") return logs.setNetwork(command.workspace, command.policy);
   if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
+  if (command.type === "trust" || command.type === "forget" || command.type === "credentials-sync") {
+    const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
+    if (command.type === "forget") return sessions.own.forget(command.credential);
+    if (command.type === "trust") {
+      const { state } = await logs.me();
+      const device = command.device ?? logs.device;
+      if (!state.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(404, "That isn't one of your hosts");
+      await logs.set(trustedHostKey(device), command.trusted ? true : null);
+    }
+    await sessions.own.sync();
+    return { trusted: trustedHosts((await logs.me()).state) };
+  }
   if (command.type === "offers") {
     const state = await logs.store.workspace(command.workspace);
     if (!state) throw new MeshError(404, "This host doesn't keep that workspace");

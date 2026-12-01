@@ -120,6 +120,7 @@ export class HostMesh {
       handle: (request, peer, asked) => {
         if (!logs || !sessions || !imported || !started) throw new MeshError(503, "This host is still starting");
         if (isMeshSessionRequest(request)) return sessions.answer(request, peer, asked);
+        if (request.type === "own") return sessions.own.answer(request, peer, asked);
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
       },
@@ -128,7 +129,7 @@ export class HostMesh {
     try {
       const reviewing: { sessions?: MeshSessions } = {};
       logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
-        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); } });
+        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); } });
       const person = await logs.person();
       const failures = new FailureLog(hooks.log);
       imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));

@@ -7,7 +7,10 @@ import { writePrivate } from "../identity.js";
 
 export const CREDENTIALS_DIRECTORY = "credentials";
 
-export const credentialLimits = { credentials: 200, token: 4096, account: 100, patterns: 50, fileBytes: 64 * 1024 } as const;
+export const credentialLimits = { credentials: 200, token: 4096, account: 100, patterns: 50, fileBytes: 64 * 1024, removed: 2000, removedDays: 365 } as const;
+
+const REMOVED_FILE = "removed.json";
+const DEVICE = /^[A-Za-z0-9_-]{43}$/;
 
 const ID = /^[0-9a-f]{16}$/;
 const TOKEN = /^[\x21-\x7e]+$/;
@@ -25,9 +28,12 @@ export interface HostCredential {
   username?: string;
   repositories?: string[];
   createdAt: string;
+  origin?: string;
 }
 
 export type CredentialSummary = Omit<HostCredential, "token">;
+
+export type RemovedCredentials = Record<string, string>;
 
 export interface NewCredential {
   host: string;
@@ -50,13 +56,27 @@ function parsed(id: string, value: unknown): HostCredential | undefined {
     || (gitProviderHosts[provider].fixed !== null && gitProviderHosts[provider].fixed !== input.host)
     || typeof input.account !== "string" || !ACCOUNT.test(input.account) || typeof input.token !== "string" || input.token.length > credentialLimits.token || !TOKEN.test(input.token)
     || (input.username !== undefined && (typeof input.username !== "string" || !USERNAME.test(input.username)))
-    || typeof input.createdAt !== "string" || !Number.isFinite(Date.parse(input.createdAt))) return undefined;
+    || typeof input.createdAt !== "string" || !Number.isFinite(Date.parse(input.createdAt))
+    || (input.origin !== undefined && (typeof input.origin !== "string" || !DEVICE.test(input.origin)))) return undefined;
   const patterns = input.repositories;
   if (patterns !== undefined && (!Array.isArray(patterns) || !patterns.length || patterns.length > credentialLimits.patterns || patterns.some(item => typeof item !== "string" || !PATTERN.test(item)))) return undefined;
   return {
     id, provider, host: input.host, account: input.account, token: input.token, ...(input.username !== undefined ? { username: input.username as string } : {}),
-    ...(patterns ? { repositories: [...patterns as string[]] } : {}), createdAt: input.createdAt,
+    ...(patterns ? { repositories: [...patterns as string[]] } : {}), createdAt: input.createdAt, ...(input.origin !== undefined ? { origin: input.origin as string } : {}),
   };
+}
+
+export function parseCredentials(value: unknown): HostCredential[] | undefined {
+  if (!Array.isArray(value) || value.length > credentialLimits.credentials) return undefined;
+  const found = value.map(item => parsed(typeof (item as { id?: unknown } | null)?.id === "string" ? (item as { id: string }).id : "", { version: 1, ...(item as object) }));
+  return found.every(item => item !== undefined) ? found as HostCredential[] : undefined;
+}
+
+export function parseRemoved(value: unknown): RemovedCredentials | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > credentialLimits.removed || entries.some(([id, at]) => !ID.test(id) || typeof at !== "string" || at.length > 40 || !Number.isFinite(Date.parse(at)))) return undefined;
+  return Object.fromEntries(entries) as RemovedCredentials;
 }
 
 function specificity(credential: HostCredential, fullName: string): number {
@@ -120,7 +140,53 @@ export class HostCredentials {
     return found.sort((left, right) => (left.host < right.host ? -1 : left.host > right.host ? 1 : left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : left.id < right.id ? -1 : 1));
   }
 
-  async add(given: NewCredential, now: () => number = Date.now): Promise<HostCredential> {
+  async removed(now: () => number = Date.now): Promise<RemovedCredentials> {
+    let kept: RemovedCredentials = {};
+    try { kept = parseRemoved((JSON.parse(await readFile(join(this.directory, REMOVED_FILE), "utf8")) as { removed?: unknown } | null)?.removed) ?? {}; } catch { }
+    const oldest = now() - credentialLimits.removedDays * 86_400_000;
+    return Object.fromEntries(Object.entries(kept).filter(([, at]) => Date.parse(at) > oldest));
+  }
+
+  async #forget(ids: RemovedCredentials, now: () => number): Promise<void> {
+    if (!Object.keys(ids).length) return;
+    const all = Object.entries({ ...ids, ...await this.removed(now) }).sort(([, left], [, right]) => (left < right ? 1 : -1)).slice(0, credentialLimits.removed);
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    await writePrivate(join(this.directory, REMOVED_FILE), JSON.stringify({ version: 1, removed: Object.fromEntries(all) }), "replace");
+  }
+
+  async merge(theirs: readonly HostCredential[], removed: RemovedCredentials, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
+    const gone = { ...await this.removed(now), ...removed };
+    const mine = await this.list();
+    const dropped: string[] = [];
+    for (const credential of mine) {
+      if (gone[credential.id] === undefined) continue;
+      await unlink(join(this.directory, `${credential.id}.json`)).catch(() => {});
+      dropped.push(credential.id);
+    }
+    await this.#forget(removed, now);
+    const added: string[] = [];
+    let count = mine.length - dropped.length;
+    for (const credential of theirs) {
+      if (gone[credential.id] !== undefined || mine.some(item => item.id === credential.id) || count >= credentialLimits.credentials) continue;
+      await mkdir(this.directory, { recursive: true, mode: 0o700 });
+      await writePrivate(join(this.directory, `${credential.id}.json`), JSON.stringify({ version: 1, ...credential }), "replace");
+      added.push(credential.id);
+      count++;
+    }
+    return { added, removed: dropped };
+  }
+
+  async keepOnly(origin: string): Promise<string[]> {
+    const dropped: string[] = [];
+    for (const credential of await this.list()) {
+      if (credential.origin === undefined || credential.origin === origin) continue;
+      await unlink(join(this.directory, `${credential.id}.json`)).catch(() => {});
+      dropped.push(credential.id);
+    }
+    return dropped;
+  }
+
+  async add(given: NewCredential, now: () => number = Date.now, origin?: string): Promise<HostCredential> {
     const host = given.host.trim().toLowerCase();
     if (!validGitHost(host)) throw new CredentialRefused("A credential is for a host, such as github.com");
     if (given.provider !== undefined && !(gitProviders as readonly string[]).includes(given.provider)) throw new CredentialRefused(`A provider is one of ${gitProviders.join(", ")}`);
@@ -139,21 +205,22 @@ export class HostCredentials {
     if ((await this.list()).length >= credentialLimits.credentials) throw new CredentialRefused(`A host keeps at most ${credentialLimits.credentials} credentials`);
     const credential: HostCredential = {
       id: randomBytes(8).toString("hex"), provider, host, account, token, ...(given.username !== undefined ? { username: given.username } : {}),
-      ...(patterns?.length ? { repositories: patterns } : {}), createdAt: new Date(now()).toISOString(),
+      ...(patterns?.length ? { repositories: patterns } : {}), createdAt: new Date(now()).toISOString(), ...(origin !== undefined ? { origin } : {}),
     };
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     await writePrivate(join(this.directory, `${credential.id}.json`), JSON.stringify({ version: 1, ...credential }), "create");
     return credential;
   }
 
-  async remove(id: string): Promise<boolean> {
+  async remove(id: string, now: () => number = Date.now): Promise<boolean> {
     if (!ID.test(id)) return false;
     try {
       await unlink(join(this.directory, `${id}.json`));
-      return true;
     } catch {
       return false;
     }
+    await this.#forget({ [id]: new Date(now()).toISOString() }, now);
+    return true;
   }
 
   async for(repository: { provider: GitProvider; host: string; fullName: string }, among?: ReadonlySet<string>): Promise<HostCredential | undefined> {

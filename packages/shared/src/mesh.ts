@@ -41,6 +41,9 @@ export const meshSessionActions = [
 ] as const;
 export type MeshSessionAction = (typeof meshSessionActions)[number];
 
+export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync"] as const;
+export type MeshOwnAction = (typeof meshOwnActions)[number];
+
 export interface MeshModel { provider: string; modelId: string; name: string }
 
 export interface MeshSessionSummary {
@@ -71,16 +74,20 @@ export type MeshRequest =
   | { type: "sessions"; person: string; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string } }
   | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
-  | { type: "session-watch"; person: string; session: string; since?: string; brief?: true };
+  | { type: "session-watch"; person: string; session: string; since?: string; brief?: true }
+  | { type: "own"; person: string; action: MeshOwnAction; body?: true };
 
 export const meshSessionRequestTypes = ["sessions", "session-create", "session", "session-watch"] as const;
 export type MeshSessionRequest = Extract<MeshRequest, { type: (typeof meshSessionRequestTypes)[number] }>;
 export const meshEndpointRequestTypes = ["ping", "challenge", "device"] as const;
 export type MeshEndpointRequest = Extract<MeshRequest, { type: (typeof meshEndpointRequestTypes)[number] }>;
 export type MeshHandledRequest = Exclude<MeshRequest, MeshEndpointRequest>;
-export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest>;
+export type MeshOwnRequest = Extract<MeshRequest, { type: "own" }>;
+export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", ...meshSessionRequestTypes];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", ...meshSessionRequestTypes, "own"];
+
+export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own") && request.body === true;
 
 export const meshStreamRequestTypes: readonly MeshRequest["type"][] = ["session-watch"];
 
@@ -271,6 +278,10 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "session" && only(input, ["type", "person", "session", "action"], ["body"]) && text(input.person, LOG_ID) && text(input.session, HOSTED_SESSION_ID)
     && (meshSessionActions as readonly unknown[]).includes(input.action) && (input.body === undefined || input.body === true)) {
     return { type: "session", person: input.person, session: input.session, action: input.action as MeshSessionAction, ...(input.body === true ? { body: true as const } : {}) };
+  }
+  if (input.type === "own" && only(input, ["type", "person", "action"], ["body"]) && text(input.person, LOG_ID) && (meshOwnActions as readonly unknown[]).includes(input.action)
+    && (input.body === undefined || input.body === true)) {
+    return { type: "own", person: input.person, action: input.action as MeshOwnAction, ...(input.body === true ? { body: true as const } : {}) };
   }
   if (input.type === "session-watch" && only(input, ["type", "person", "session"], ["since", "brief"]) && text(input.person, LOG_ID) && text(input.session, HOSTED_SESSION_ID)
     && (input.since === undefined || text(input.since, REVISION)) && (input.brief === undefined || input.brief === true)) {
