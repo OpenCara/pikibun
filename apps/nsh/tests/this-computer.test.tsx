@@ -72,6 +72,12 @@ describe("starting Pikibun's command", () => {
     expect(installCommand("linux", "/usr/bin/bash", "/home/ada/.local/share/pikibun/cli", "dev").line).toMatch(/ pikibun@latest$/);
   });
 
+  test("a preview app installs the preview pikibun it was released with, never npm's latest", () => {
+    expect(installCommand("linux", "/usr/bin/bash", null, "0.55.0-beta.1").line).toBe("npm install -g pikibun@0.55.0-beta.1");
+    expect(installCommand("windows", undefined, null, "0.55.0-beta.1").line).toBe("npm install -g pikibun@0.55.0-beta.1");
+    expect(installCommand("macos", "/bin/zsh", "/Users/ada/cli", "0.55.0-beta.1").line).toMatch(/ pikibun@0\.55\.0-beta\.1$/);
+  });
+
   test("says why an install failed in a way the owner can act on", () => {
     expect(installFailure(["zsh:1: command not found: npm"], { code: 127 })).toMatch(/^npm isn't installed on this (computer|Mac)\. Install Node\.js 24 or newer/);
     expect(installFailure(["'npm' is not recognized as an internal or external command,"], { code: 1 })).toMatch(/^npm isn't installed/);

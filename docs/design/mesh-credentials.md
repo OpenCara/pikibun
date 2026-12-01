@@ -137,7 +137,8 @@ a host that keeps it to make the call:
 
 **Proposed**: that lending a credential to a workspace lets every member's own host use it through the lender's,
 for that member's own sessions, without an owner or admin accepting each host; and the owner's setting for their
-own sessions on a host someone shared, which nothing in the app sets yet.
+own sessions on a host someone shared (`served.<device>`, written by `pikibun mesh serve HOST` and the app's door),
+which is in their log, so the people they share a workspace with read which hosts they let their tokens serve.
 
 ## What a session gets
 
