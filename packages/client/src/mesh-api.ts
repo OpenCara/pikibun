@@ -13,7 +13,7 @@ import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHos
 import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
-import { extensionOfferName, managesOffers, offeredCredential, offeredExtension, offeredHost } from "../../shared/src/mesh-offers";
+import { bundleOffers, extensionOfferName, managesOffers, offeredBundle, offeredCredential, offeredExtension, offeredHost, type OfferedBundle } from "../../shared/src/mesh-offers";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
@@ -539,6 +539,44 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       forget(held.id);
       return { extensions: await client.extensions(held.id) };
     },
+    "GET /api/workspaces/:workspace/skills": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
+      const skills = bundleOffers(held.state).map(({ offer, bundle }) => ({
+        id: offer.id, kind: bundle.kind, name: bundle.name, description: bundle.description, digest: bundle.digest, bytes: bundle.bytes, skills: bundle.skills,
+        memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member), state: offer.answer ?? "offered",
+        ...(offer.by ? { byName: named.get(offer.by) ?? shortId(offer.by) } : {}), mine: offer.member === person,
+      })).sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : left.id < right.id ? -1 : 1));
+      return { skills, answers: managesOffers(held.state, person) };
+    },
+    "POST /api/workspaces/:workspace/skills": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const kind = body.kind === undefined ? "skill" : body.kind;
+      if (kind !== "skill" && kind !== "plugin") throw invalid("That is a skill or a plugin.");
+      const name = text(body.name, "A skill's name", 64);
+      if (!Array.isArray(body.files) || !body.files.length) throw invalid("A skill is offered with its files: each a path and its text.");
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts[0];
+      if (!chosen) throw new ApiError(409, "no_host", "A skill's files are kept by one of your hosts, which gives them to the other members' hosts, and none of yours has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      const said = await ownAsk(chosen, "bundle-put", { kind, name, files: body.files, ...(typeof body.description === "string" ? { description: body.description } : {}) });
+      const bundle = said.bundle as OfferedBundle | undefined;
+      if (!bundle || typeof bundle.digest !== "string") throw new ApiError(502, "invalid_answer", `${chosen.name}'s answer wasn't understood.`);
+      const offered = await client.offerBundle(held.id, bundle);
+      forget(held.id);
+      return { offered, skill: bundle, host: chosen.device };
+    },
+    "DELETE /api/workspaces/:workspace/skills/:offer": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const found = bundleOffers(held.state).find(item => item.offer.id === params.offer);
+      if (!found) throw new ApiError(404, "not_found", "That workspace has no such skill or plugin.");
+      if (found.offer.member === person) await client.offerBundle(held.id, { kind: found.bundle.kind, name: found.bundle.name }, false);
+      else if (managesOffers(held.state, person)) await client.answerOffer(held.id, found.offer.id, "disallowed");
+      else throw new ApiError(403, "refused", "Only whoever offered a skill withdraws it. An owner or admin disables or disallows it.");
+      forget(held.id);
+      return { ok: true };
+    },
     "GET /api/workspaces/:workspace/connections": async ({ params }) => {
       const held = await state(params.workspace!);
       const { person } = await identity();
@@ -813,7 +851,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { person } = await identity();
       const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
       const hosts = new Map((await client.hosts(held.id)).map(host => [host.device, host]));
-      const offers: MeshOffer[] = held.state.offers.filter(offer => !offeredExtension(offer)).map(offer => {
+      const offers: MeshOffer[] = held.state.offers.filter(offer => !offeredExtension(offer) && !offeredBundle(offer)).map(offer => {
         const device = offeredHost(offer);
         const host = device ? hosts.get(device) : undefined;
         const lent = offeredCredential(offer);

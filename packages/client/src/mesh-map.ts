@@ -70,6 +70,8 @@ host("GET", "/api/git/accounts/:account/repositories", "What a github.com token 
 logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
 logs("PUT DELETE", "/api/trusted-hosts/:host", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
 logs("GET PUT DELETE", `${W}/extensions`, "A workspace's extensions: offers in its log, each a package pinned to a version and a digest or one of Pikibun's own, which its owners and admins accept, disable or disallow");
+logs("GET POST", `${W}/skills`, "The skills and plugins members offer a workspace: offers in its log, each naming its files by their digest, which one of the offering person's hosts keeps and gives to the other members' hosts", true);
+logs("DELETE", `${W}/skills/:offer`, "Taking a skill or a plugin back, by whoever offered it", true);
 logs("GET POST", `${W}/connections`, "The accounts members lend a workspace: offers in its log, each used by its lender's hosts");
 logs("DELETE", `${W}/connections/:connection`, "Taking a lent account back, by whoever lent it");
 host("GET", `${W}/connections/:connection/repositories`, "What a lent github.com account reaches, asked by its lender of a host that keeps it");

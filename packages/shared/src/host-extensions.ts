@@ -359,9 +359,46 @@ export interface ExtensionsSyncAnswer {
   reportAutoCache?: true;
 }
 
+export interface WorkspaceSkill {
+  name: string;
+  description: string;
+  disableModelInvocation: boolean;
+  file: string;
+  files: { path: string; text: string }[];
+}
+
+export interface WorkspaceSkills { source: string; skills: WorkspaceSkill[] }
+
+export const workspaceSkillLimits = Object.freeze({ sources: 64, skills: 20, files: 100, bytes: 1024 * 1024 });
+
+function parseWorkspaceSkills(value: unknown): WorkspaceSkills[] {
+  if (!Array.isArray(value)) throw new Error("Invalid workspace skills");
+  const found: WorkspaceSkills[] = [];
+  for (const item of value.slice(0, workspaceSkillLimits.sources)) {
+    if (!isPlainObject(item) || !text(item.source, 200) || !/^[a-z]+:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(item.source) || !Array.isArray(item.skills)) continue;
+    const skills: WorkspaceSkill[] = [];
+    for (const skill of item.skills.slice(0, workspaceSkillLimits.skills)) {
+      if (!isPlainObject(skill) || !text(skill.name, 64) || !text(skill.description, 1024) || !text(skill.file, 200) || typeof skill.disableModelInvocation !== "boolean"
+        || !Array.isArray(skill.files) || skill.files.length > workspaceSkillLimits.files) continue;
+      let bytes = 0;
+      const files: { path: string; text: string }[] = [];
+      for (const file of skill.files) {
+        if (!isPlainObject(file) || !text(file.path, 200) || typeof file.text !== "string" || file.text.includes("\0")) continue;
+        bytes += file.text.length;
+        if (bytes > workspaceSkillLimits.bytes) break;
+        files.push({ path: file.path, text: file.text });
+      }
+      skills.push({ name: skill.name, description: skill.description, disableModelInvocation: skill.disableModelInvocation, file: skill.file, files });
+    }
+    if (skills.length) found.push({ source: item.source, skills });
+  }
+  return found;
+}
+
 export interface WorkspaceExtensionsAnswer {
   extensions: WorkspaceExtension[];
   automaticTools: boolean;
+  skills?: WorkspaceSkills[];
   autoCache?: boolean;
   toolGroups?: Record<string, MemberToolGroup>;
   ownerPrivate?: true;
@@ -401,6 +438,7 @@ export function parseWorkspaceExtensionsAnswer(value: unknown): WorkspaceExtensi
   return { extensions: parseWorkspaceExtensions(value.extensions), automaticTools: value.automaticTools,
     ...(typeof value.autoCache === "boolean" ? { autoCache: value.autoCache } : {}), ...(Object.keys(toolGroups).length ? { toolGroups } : {}),
     ...(value.ownerPrivate === true ? { ownerPrivate: true as const } : {}),
+    ...(value.skills !== undefined ? { skills: parseWorkspaceSkills(value.skills) } : {}),
     ...(value.remoteTools !== undefined ? { remoteTools: parseRemoteTools(value.remoteTools) } : {}),
     ...(value.remoteServers !== undefined ? { remoteServers: parseRemoteMcpServers(value.remoteServers) } : {}),
     ...(memory ? { memory } : {}) };

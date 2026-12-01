@@ -6,6 +6,7 @@ import { pikiExtensions } from "./piki-extensions.js";
 import { fromBase64url } from "./identity.js";
 import type { Json } from "./log-rules.js";
 import { DEVICE_KEY } from "./mesh-log.js";
+import { BUNDLE_DIGEST, BUNDLE_NAME, bundleKinds, bundleLimits, type BundleKind } from "./mesh-bundles.js";
 import { gitProviderHosts, gitProviders, validGitHost, type GitProvider } from "./repositories.js";
 import type { WorkspaceLogState, WorkspaceOffer } from "./workspace-log.js";
 
@@ -86,12 +87,79 @@ export function lentBy(state: WorkspaceLogState, person: string, writes: boolean
 
 export const EXTENSION_OFFER = "extension.";
 
-export function extensionOfferName(source: string): string {
-  const key = extensionPackageKey(source).toLowerCase();
+function slugged(prefix: string, key: string): string {
   const slug = key.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "x";
   let hash = 0x811c9dc5;
   for (const unit of new TextEncoder().encode(key)) hash = Math.imul(hash ^ unit, 0x01000193) >>> 0;
-  return `${EXTENSION_OFFER}${slug}-${hash.toString(16).padStart(8, "0")}`;
+  return `${prefix}${slug}-${hash.toString(16).padStart(8, "0")}`;
+}
+
+export function extensionOfferName(source: string): string {
+  return slugged(EXTENSION_OFFER, extensionPackageKey(source).toLowerCase());
+}
+
+export interface OfferedBundle {
+  kind: BundleKind;
+  name: string;
+  description: string;
+  digest: string;
+  bytes: number;
+  skills: { name: string; description: string }[];
+}
+
+export function bundleOfferName(kind: BundleKind, name: string): string {
+  if (!BUNDLE_NAME.test(name)) throw new Error("A skill or a plugin is named in letters, digits, dots, dashes and underscores, at most 64");
+  return slugged(`${kind}.`, name.toLowerCase());
+}
+
+const brief = (text: string): string => text.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, bundleLimits.offered);
+
+export function bundleOfferValue(bundle: OfferedBundle): Json {
+  return {
+    kind: bundle.kind, name: bundle.name, description: brief(bundle.description), digest: bundle.digest, bytes: bundle.bytes,
+    skills: bundle.skills.slice(0, bundleLimits.skills).map(skill => ({ name: skill.name, description: brief(skill.description) })),
+  };
+}
+
+export function offeredBundle(offer: Pick<WorkspaceOffer, "name" | "value">): OfferedBundle | undefined {
+  const value = offer.value;
+  if (!value || typeof value !== "object" || Array.isArray(value) || !(bundleKinds as readonly unknown[]).includes(value.kind)) return undefined;
+  if (Object.keys(value).sort().join() !== "bytes,description,digest,kind,name,skills") return undefined;
+  const kind = value.kind as BundleKind;
+  const text = (item: unknown): item is string => typeof item === "string" && item.length <= bundleLimits.offered && !/[\x00-\x1f\x7f]/.test(item);
+  if (typeof value.name !== "string" || !BUNDLE_NAME.test(value.name) || offer.name !== bundleOfferName(kind, value.name) || !text(value.description)
+    || typeof value.digest !== "string" || !BUNDLE_DIGEST.test(value.digest) || !Number.isSafeInteger(value.bytes) || (value.bytes as number) < 1 || (value.bytes as number) > 2 * bundleLimits.bytes
+    || !Array.isArray(value.skills) || !value.skills.length || value.skills.length > bundleLimits.skills) return undefined;
+  const skills: { name: string; description: string }[] = [];
+  for (const item of value.skills) {
+    if (!item || typeof item !== "object" || Array.isArray(item) || Object.keys(item).sort().join() !== "description,name" || typeof item.name !== "string" || !BUNDLE_NAME.test(item.name)
+      || !text(item.description) || skills.some(other => other.name === item.name)) return undefined;
+    skills.push({ name: item.name, description: item.description });
+  }
+  return { kind, name: value.name, description: value.description, digest: value.digest, bytes: value.bytes as number, skills };
+}
+
+export interface BundleOffer { offer: WorkspaceOffer; bundle: OfferedBundle }
+
+export function bundleOffers(state: Pick<WorkspaceLogState, "offers">): BundleOffer[] {
+  return state.offers.flatMap(offer => {
+    const bundle = offeredBundle(offer);
+    return bundle ? [{ offer, bundle }] : [];
+  });
+}
+
+export function workspaceBundles(state: Pick<WorkspaceLogState, "offers" | "roles">): BundleOffer[] {
+  const found = new Map<string, BundleOffer>();
+  for (const item of bundleOffers(state).sort((left, right) => (left.offer.id < right.offer.id ? -1 : 1))) {
+    if (!state.roles[item.offer.member] || item.offer.answer !== "accepted") continue;
+    const key = `${item.bundle.kind}\0${item.bundle.name.toLowerCase()}`;
+    if (!found.has(key)) found.set(key, item);
+  }
+  return [...found.values()];
+}
+
+export function namesBundle(state: Pick<WorkspaceLogState, "offers" | "roles">, digest: string): boolean {
+  return bundleOffers(state).some(item => item.bundle.digest === digest && item.offer.answer !== "disallowed" && state.roles[item.offer.member] !== undefined);
 }
 
 export interface OfferedExtension {

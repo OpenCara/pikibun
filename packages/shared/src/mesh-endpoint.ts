@@ -1,6 +1,6 @@
 import { base64url, fromBase64url } from "./identity.js";
 import {
-  carriesBody, meshPipeRequestTypes, parseMeshPiped, type MeshBody, type MeshPiped, type MeshRelayRequest,
+  carriesBody, meshLargeAnswerTypes, meshPipeRequestTypes, parseMeshPiped, type MeshBody, type MeshPiped, type MeshRelayRequest,
   MESH_ALPN, meshEndpointRequestTypes, meshLimits, meshRequestType, meshRequestTypes, meshStreamRequestTypes, parseMeshAddress, parseMeshFrame, parseMeshRequest, parseMeshResponse, sameMeshAddress,
   validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshEndpointRequest, type MeshFrame, type MeshHandledRequest, type MeshRequest, type MeshResponse,
@@ -613,7 +613,7 @@ export class MeshEndpoint {
     try {
       const sent = writeBytes(stream.send, payload, left).then(() => within(stream.send.finish(), left()));
       if (carries) await sent.catch(() => {}); else await sent;
-      const limit = request.type === "session" || request.type === "session-create" ? meshLimits.sessionAnswerBytes : meshLimits.answerBytes;
+      const limit = meshLargeAnswerTypes.includes(request.type) ? meshLimits.sessionAnswerBytes : meshLimits.answerBytes;
       const bytes = await within(new ByteReader(stream.recv).rest(limit), left());
       let response: MeshResponse | null;
       try { response = parseMeshResponse(JSON.parse(decoder.decode(bytes))); } catch { response = null; }

@@ -11,7 +11,9 @@ import type { MeshKeep } from "./mesh-storage.js";
 import { USER_RULES, userLogLimits, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
 import { base64url, canonicalJson, fromBase64url } from "./identity.js";
 import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential, extensionOfferName, extensionOfferValue, starterExtensionOffers, workspaceExtensions, type OfferedExtension,
+  bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle,
 } from "./mesh-offers.js";
+import { bundleLimits, type BundleKind } from "./mesh-bundles.js";
 import { extensionLimits, parseWorkspaceExtension } from "./host-extensions.js";
 import { pikiExtensions } from "./piki-extensions.js";
 import { importedExtensionOffers, importedSettings } from "./mesh-import.js";
@@ -883,6 +885,22 @@ export class MeshLogs {
     const made: OfferedExtension = { source: parsed.source, tools: parsed.tools, settings: parsed.settings, ...(parsed.integrity ? { integrity: parsed.integrity } : {}) };
     if (!standing && workspaceExtensions(state).length >= extensionLimits.workspace + pikiExtensions.length) throw new MeshError(409, `A workspace has at most ${extensionLimits.workspace} extensions beside Pikibun's own`);
     return { ...await this.#offerOwn(workspace, standing, name, extensionOfferValue(made)), extension: made };
+  }
+
+  async offerBundle(workspace: string, bundle: OfferedBundle | { kind: BundleKind; name: string }, offered = true): Promise<{ workspace: string; offered: boolean; accepted: boolean; bundle?: OfferedBundle }> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    let name: string;
+    try { name = bundleOfferName(bundle.kind, bundle.name); }
+    catch (error) { throw new MeshError(400, error instanceof Error ? error.message : "That isn't a skill or a plugin"); }
+    const standing = state.offers.find(offer => offer.member === person && offer.name === name);
+    if (!offered) return this.#offerOwn(workspace, standing, name, null);
+    if (!("digest" in bundle)) throw new MeshError(400, "A skill or a plugin is offered with the digest of its files");
+    const value = bundleOfferValue(bundle);
+    const made = offeredBundle({ name, value });
+    if (!made) throw new MeshError(400, "That isn't a skill or a plugin a workspace can be offered");
+    if (!standing && bundleOffers(state).filter(item => state.roles[item.offer.member]).length >= 4 * bundleLimits.skills) throw new MeshError(409, `A workspace is offered at most ${4 * bundleLimits.skills} skills and plugins`);
+    return { ...await this.#offerOwn(workspace, standing, name, value), bundle: made };
   }
 
   async lendCredential(workspace: string, credential: LentCredential | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {

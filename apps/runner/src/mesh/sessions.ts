@@ -3,10 +3,12 @@ import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
+import type { WorkspaceExtensionsAnswer, WorkspaceSkill, WorkspaceSkills } from "../../../../packages/shared/src/host-extensions.js";
+import { BUNDLE_FORMAT, bundledSkills, bundleKinds, BundleRefused, parseBundle, type Bundle, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
+import { HostBundles } from "./bundles.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
-  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshFrame, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBundleRequest, type MeshFrame, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
   type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -35,7 +37,7 @@ import { shapedAnswer } from "./answers.js";
 import {
   admission, adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
-import { hostShared, lentBy, workspaceExtensions } from "../../../../packages/shared/src/mesh-offers.js";
+import { hostShared, lentBy, namesBundle, workspaceBundles, workspaceExtensions, type BundleOffer, type OfferedBundle } from "../../../../packages/shared/src/mesh-offers.js";
 import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, workspaceSessionSetting, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
 import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
 import { formatBytes } from "../../../../packages/shared/src/file-uploads.js";
@@ -86,6 +88,12 @@ const THROUGH_TIMEOUT = 20_000;
 const NOT_THROUGH_HERE = "This host uses no credential of its person's for that";
 const PACKED_AT_ONCE = 10;
 const DAY_MS = 86_400_000;
+const BUNDLE_TIMEOUT = 20_000;
+const BUNDLE_RETRY_MS = 60_000;
+const BUNDLE_WAIT_MS = 1_500;
+const BUNDLE_PEERS = 12;
+const WORKSPACE_SKILLS = "workspace:workspace";
+const SKILLS_A_SOURCE = 20;
 
 export interface SessionEvent {
   id: string;
@@ -246,6 +254,9 @@ export class MeshSessions {
   #sweeping?: ReturnType<typeof setInterval>;
 
   readonly credentials: HostCredentials;
+  readonly bundles: HostBundles;
+  readonly #bundleMisses = new Map<string, number>();
+  readonly #bundleFetches = new Map<string, Promise<Bundle | undefined>>();
   readonly own: OwnRequests;
   readonly host: HostFacet | undefined;
   readonly #pushes = new Map<string, { session: string; approval: string; repository: MeshRepository; operation: GitPushOperation; at: number }>();
@@ -256,8 +267,9 @@ export class MeshSessions {
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
     this.credentials = new HostCredentials(directory);
+    this.bundles = new HostBundles(directory);
     this.host = options.host;
-    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host);
+    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles);
     const between = this.#betweenHost();
     this.#between = new SessionsBetween(directory, between);
     this.#schedules = new HostSchedules(directory, between);
@@ -488,7 +500,106 @@ export class MeshSessions {
 
   async workspace(log: string): Promise<WorkspaceExtensionsAnswer> {
     const followed = await this.#workspace(log);
-    return { extensions: followed ? workspaceExtensions(followed.state) : [], automaticTools: false, toolGroups: followed ? memberToolGroups(followed.state) : {} };
+    if (!followed) return { extensions: [], automaticTools: false, toolGroups: {} };
+    const skills = await this.#skills(followed);
+    return { extensions: workspaceExtensions(followed.state), automaticTools: false, toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}) };
+  }
+
+  async #skills(followed: Followed): Promise<WorkspaceSkills[]> {
+    const loose: WorkspaceSkill[] = [];
+    const found: WorkspaceSkills[] = [];
+    for (const item of workspaceBundles(followed.state)) {
+      const bundle = await this.#bundleOf(followed, item);
+      if (!bundle) continue;
+      const skills = bundledSkills(item.bundle.kind, bundle, item.bundle.name);
+      if (item.bundle.kind === "plugin") { if (skills.length) found.push({ source: `plugin:${item.bundle.name}`, skills }); }
+      else for (const skill of skills) if (!loose.some(other => other.name === skill.name)) loose.push(skill);
+    }
+    for (let at = 0; at < loose.length; at += SKILLS_A_SOURCE) {
+      found.push({ source: at ? `${WORKSPACE_SKILLS}-${at / SKILLS_A_SOURCE + 1}` : WORKSPACE_SKILLS, skills: loose.slice(at, at + SKILLS_A_SOURCE) });
+    }
+    return found;
+  }
+
+  async #bundleOf(followed: Followed, item: BundleOffer): Promise<Bundle | undefined> {
+    const digest = item.bundle.digest;
+    const kept = await this.bundles.get(digest);
+    if (kept || !this.endpoint) return kept;
+    const missed = this.#bundleMisses.get(digest);
+    if (missed !== undefined && this.#now() - missed < BUNDLE_RETRY_MS) return undefined;
+    let fetching = this.#bundleFetches.get(digest);
+    if (!fetching) {
+      fetching = this.#fetchBundle(followed, item).catch(error => { this.#failures.report("Fetching a workspace's skill from its members' hosts failed", error); return undefined; })
+        .finally(() => { this.#bundleFetches.delete(digest); });
+      this.#bundleFetches.set(digest, fetching);
+    }
+    return Promise.race([fetching, delay(BUNDLE_WAIT_MS, undefined, { signal: this.#stopping.signal, ref: false }).then(() => undefined, () => undefined)]);
+  }
+
+  async #fetchBundle(followed: Followed, item: BundleOffer): Promise<Bundle | undefined> {
+    const me = await this.logs.me();
+    const asked = new Set<string>([this.logs.device]);
+    const candidates: MeshAddress[] = [];
+    const add = (address: MeshAddress | undefined) => { if (address && !asked.has(address.device)) { asked.add(address.device); candidates.push(address); } };
+    for (const device of await this.#hostsOf(item.offer.member)) add(device.address);
+    for (const address of await this.logs.peers([followed.id]).catch(() => [])) add(address);
+    for (const address of candidates.slice(0, BUNDLE_PEERS)) {
+      if (this.#stopping.signal.aborted) return undefined;
+      try {
+        const answer = await this.endpoint!.ask(address, { type: "bundle", person: me.person, workspace: followed.id, digest: item.bundle.digest }, "session", { timeoutMs: BUNDLE_TIMEOUT });
+        const bundle = answer.status === 200 ? parseBundle(answer.body) : undefined;
+        const kept = bundle ? await this.bundles.put(bundle.files, item.bundle.digest) : undefined;
+        if (kept) return kept.bundle;
+      } catch (error) {
+        if (!(error instanceof MeshError) && !(error instanceof BundleRefused)) throw error;
+      }
+    }
+    if (this.#bundleMisses.size > 2000) this.#bundleMisses.clear();
+    this.#bundleMisses.set(item.bundle.digest, this.#now());
+    return undefined;
+  }
+
+  async bundle(request: MeshBundleRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
+    await this.review();
+    const proven = asked.proven();
+    const standing = deviceStanding(await this.logs.store.user(request.person), peer, this.#now(), proven);
+    if (standing === "unknown") throw new MeshError(403, "This host's copy of that person's log doesn't list this device. If it was enrolled a moment ago, try again shortly");
+    if (standing === "unproven") throw new MeshError(403, proven ? MISPROVEN : UNPROVEN);
+    if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
+    const followed = await this.#workspace(request.workspace);
+    if (!followed?.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
+    if (!namesBundle(followed.state, request.digest)) throw new MeshError(404, "No offer of that workspace names those files");
+    const bundle = await this.bundles.get(request.digest);
+    if (!bundle) throw new MeshError(404, "This host doesn't keep those files");
+    this.#allow({ person: request.person, device: peer }, followed.id, "bundle", undefined, undefined, false);
+    return { type: "session", status: 200, body: { format: BUNDLE_FORMAT, files: bundle.files } };
+  }
+
+  async describeBundle(kind: BundleKind, name: string, files: readonly BundleFile[], description?: string): Promise<OfferedBundle> {
+    if (!(bundleKinds as readonly unknown[]).includes(kind)) throw new MeshError(400, "That is a skill or a plugin");
+    let kept;
+    try { kept = await this.bundles.put(files); }
+    catch (error) {
+      if (error instanceof BundleRefused) throw new MeshError(400, error.message);
+      throw error;
+    }
+    const skills = bundledSkills(kind, kept!.bundle, name);
+    if (!skills.length) {
+      throw new MeshError(400, kind === "skill" ? "A skill is a folder with a SKILL.md, which starts with its name and its description between two lines of ---"
+        : "A plugin is a folder with skills/<name>/SKILL.md files, each starting with its name and its description between two lines of ---");
+    }
+    const said = typeof description === "string" && description.trim() ? description.trim() : kind === "skill" ? skills[0]!.description : `${skills.length} skill${skills.length === 1 ? "" : "s"}: ${skills.map(skill => skill.name).join(", ")}`;
+    return {
+      kind, name: kind === "skill" ? skills[0]!.name : name, description: said, digest: kept!.digest, bytes: kept!.bytes,
+      skills: skills.map(skill => ({ name: skill.name, description: skill.description })),
+    };
+  }
+
+  async offerBundle(workspace: string, kind: BundleKind, name: string, files: readonly BundleFile[] | undefined, offered: boolean, description?: string): Promise<{ workspace: string; offered: boolean; accepted: boolean; bundle?: OfferedBundle }> {
+    const followed = await this.#workspace(workspace);
+    if (!followed) throw new MeshError(404, "This host keeps no such workspace, or you have no role in it");
+    if (!offered || !files) return this.logs.offerBundle(followed.id, { kind, name }, false);
+    return this.logs.offerBundle(followed.id, await this.describeBundle(kind, name, files, description), true);
   }
 
   async #credentialFor(session: HostedSession, state: WorkspaceLogState, repository: MeshRepository, writes: boolean): Promise<HostCredential | undefined> {

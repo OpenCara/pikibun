@@ -1,5 +1,6 @@
 import type { WorkspaceExtension } from "../../shared/src/host-extensions";
-import { hostOffer, workspaceExtensions, type LentCredential } from "../../shared/src/mesh-offers";
+import { hostOffer, workspaceExtensions, type LentCredential, type OfferedBundle } from "../../shared/src/mesh-offers";
+import type { BundleKind } from "../../shared/src/mesh-bundles";
 import { trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity } from "../../shared/src/mesh-sessions";
 import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
@@ -159,6 +160,7 @@ export class MeshClient {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
         if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
+        if (request.type === "bundle") throw new MeshError(404, "This device keeps no skills' files: ask a host of whoever offered them");
         return logs.answer(request, peer, asked);
       },
     });
@@ -462,6 +464,10 @@ export class MeshClient {
 
   async lendCredential(workspace: string, credential: LentCredential | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
     return this.#done(this.logs.lendCredential(await this.logs.current(workspace), credential, lent));
+  }
+
+  async offerBundle(workspace: string, bundle: OfferedBundle | { kind: BundleKind; name: string }, offered = true): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    return this.#done(this.logs.offerBundle(await this.logs.current(workspace), bundle, offered));
   }
 
   async shareHost(workspace: string, device: string, shared: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {

@@ -10,6 +10,8 @@ import { RunnerError } from "../protocol.js";
 import { CredentialRefused, credentialSummary, parseCredentials, parseRemoved, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
 import { GitHubApi } from "./github.js";
 import type { HostFacet } from "./host-settings.js";
+import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
+import type { HostBundles } from "./bundles.js";
 
 const SYNC_TIMEOUT = 20_000;
 const NOT_YOURS = "This host is another person's: a host answers that for its own person's devices only";
@@ -25,7 +27,7 @@ export class OwnRequests {
   #again?: Promise<void>;
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
-    private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet) {}
+    private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     const me = await this.logs.me();
@@ -38,7 +40,7 @@ export class OwnRequests {
     try {
       return { type: "session", status: 200, body: await this.#perform(request.action, peer, body) };
     } catch (error) {
-      if (error instanceof CredentialRefused) return { type: "session", status: 400, body: { error: `${error.message}.` } };
+      if (error instanceof CredentialRefused || error instanceof BundleRefused) return { type: "session", status: 400, body: { error: `${error.message}.` } };
       if (!(error instanceof RunnerError)) throw error;
       return { type: "session", status: error.status, body: { error: error.message } };
     }
@@ -73,6 +75,18 @@ export class OwnRequests {
       if (!credential) throw new RunnerError(404, "This host keeps no credential with that ID");
       if (credential.provider !== "github") throw new RunnerError(501, "An account's repositories are listed for github.com alone: add a repository by its address");
       return new GitHubApi(credential.token).repositories();
+    }
+    if (action === "bundle-put") {
+      const input = fields(body, ["kind", "name", "files", "description"]);
+      if (!this.bundles || !input || !(bundleKinds as readonly unknown[]).includes(input.kind) || typeof input.name !== "string" || !Array.isArray(input.files)
+        || (input.description !== undefined && typeof input.description !== "string")) throw new RunnerError(400, "A skill or a plugin is kept as its kind, its name and its files");
+      const kind = input.kind as BundleKind;
+      const kept = await this.bundles.put(input.files as BundleFile[]);
+      const skills = bundledSkills(kind, kept!.bundle, input.name);
+      if (!skills.length) throw new RunnerError(400, kind === "skill" ? "A skill has a SKILL.md, which starts with its name and its description" : "A plugin has skills/<name>/SKILL.md files, each starting with its name and its description");
+      const description = typeof input.description === "string" && input.description.trim() ? input.description.trim()
+        : kind === "skill" ? skills[0]!.description : `${skills.length} skill${skills.length === 1 ? "" : "s"}: ${skills.map(skill => skill.name).join(", ")}`;
+      return { bundle: { kind, name: kind === "skill" ? skills[0]!.name : input.name, description, digest: kept!.digest, bytes: kept!.bytes, skills: skills.map(skill => ({ name: skill.name, description: skill.description })) } };
     }
     if (action === "host" || action === "host-config" || action === "host-model" || action === "host-directories" || action === "host-grant" || action === "host-grant-remove") {
       const host = this.host;

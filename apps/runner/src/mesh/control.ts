@@ -7,7 +7,8 @@ import { decodeMeshAddress, decodeMeshCode, invitedRoles } from "../../../../pac
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
-import type { LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
+import { offeredBundle, type LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
+import type { BundleFile, BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import { trustedHostKey, trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import { repositoryFromAddress, sameRepository, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
 import { gitProviders, type GitProvider } from "../../../../packages/shared/src/repositories.js";
@@ -50,6 +51,7 @@ export type MeshCommand =
   | { type: "network"; workspace: string; policy: Json }
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
   | { type: "extension"; workspace: string; extension: Json; offered: boolean }
+  | { type: "bundle"; workspace: string; kind: BundleKind; name: string; files?: BundleFile[]; offered: boolean }
   | { type: "trust"; device?: string; trusted: boolean }
   | { type: "forget"; credential: string }
   | { type: "credentials-sync" }
@@ -122,6 +124,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "network") return logs.setNetwork(command.workspace, command.policy);
   if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
   if (command.type === "extension") return logs.offerExtension(command.workspace, command.extension, command.offered);
+  if (command.type === "bundle") return (given ?? new MeshSessions(logs.directory, logs, undefined)).offerBundle(command.workspace, command.kind, command.name, command.files, command.offered);
   if (command.type === "trust" || command.type === "forget" || command.type === "credentials-sync") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "forget") return sessions.own.forget(command.credential);
@@ -144,7 +147,8 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     if (command.answer !== null && !(offerAnswers as readonly string[]).includes(command.answer)) throw new MeshError(400, "An offer is accepted, disabled or disallowed");
     const state = await logs.store.workspace(command.workspace);
     const found = (state?.offers ?? []).filter(offer => offer.id === command.offer || (command.offer.length >= 4 && offer.id.startsWith(command.offer)) || offer.name === command.offer
-      || (command.offer === "host." && offer.name.startsWith("host.")) || (command.offer.length >= 4 && offer.name.startsWith(`credential.${command.offer}`)));
+      || (command.offer === "host." && offer.name.startsWith("host.")) || (command.offer.length >= 4 && offer.name.startsWith(`credential.${command.offer}`))
+      || offeredBundle(offer)?.name === command.offer);
     if (found.length !== 1) throw new MeshError(404, found.length ? "More than one offer matches: give more of its ID" : "That workspace has no such offer");
     return { offer: found[0], ...await logs.answerOffer(command.workspace, found[0]!.id, command.answer as OfferAnswer | null) };
   }

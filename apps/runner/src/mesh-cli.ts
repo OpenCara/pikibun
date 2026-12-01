@@ -2,7 +2,7 @@ import { importedSettings } from "../../../packages/shared/src/mesh-import.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Json } from "../../../packages/shared/src/log-rules.js";
@@ -11,7 +11,9 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
-import { offeredCredential, offeredExtension, offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import { offeredBundle, offeredCredential, offeredExtension, offeredHost, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
+import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
+import { readBundleDirectory } from "./mesh/bundles.js";
 import { trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
 import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
 import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
@@ -179,6 +181,17 @@ Extensions:
                           themselves. With --withdraw, take
                           the offer back. "accept", "disable" and "disallow" answer
                           another member's
+  skills WORKSPACE        The skills and plugins its members offer it, and what its
+                          owners and admins answered
+  skill WORKSPACE FOLDER  Offer a skill to a workspace, which this accepts as well
+                          where you are an owner or admin: a folder with a SKILL.md
+                          that starts with its name and its description. Its files
+                          go from host to host beside the workspace's log, and each
+                          host gives them to the workspace's sessions. With
+                          --withdraw, take the offer back, by the skill's name
+  plugin WORKSPACE FOLDER Offer a plugin likewise: a folder of several skills, each
+                          at skills/<name>/SKILL.md. --name names it where the
+                          folder's own name won't do
 
 This host's own settings:
   host                    This host's own settings: how long its commands may run,
@@ -494,7 +507,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
     "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
-    set: { type: "string", multiple: true }, integrity: { type: "string" },
+    set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -862,8 +875,8 @@ export async function meshMain(given: string[], write: Write = text => { process
   if (command === "offers" && takes(1)) {
     const { workspace } = await workspaceOf(context, rest[0]!);
     const all = (await act<{ offers: (WorkspaceOffer & { memberName: string | null; byName?: string | null })[] }>(context, { type: "offers", workspace }, "none")).offers;
-    const offers = all.filter(offer => !offeredExtension(offer));
-    if (!offers.length) write(`Its members offer it no host and no credential.${all.length ? " \"pikibun mesh extensions\" lists its extensions." : ""}\n`);
+    const offers = all.filter(offer => !offeredExtension(offer) && !offeredBundle(offer));
+    if (!offers.length) write(`Its members offer it no host and no credential.${all.length ? " \"pikibun mesh extensions\" lists its extensions, and \"pikibun mesh skills\" its skills and plugins." : ""}\n`);
     for (const offer of offers) {
       const host = offeredHost(offer);
       const credential = offeredCredential(offer);
@@ -901,6 +914,38 @@ export async function meshMain(given: string[], write: Write = text => { process
         : `${offered.extension?.source ?? rest[1]} is offered to that workspace. Its sessions run it once an owner or admin accepts the offer ("pikibun mesh accept").\n`);
     return;
   }
+  if (command === "skills" && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const { offers } = await act<{ offers: (WorkspaceOffer & { memberName: string | null; byName?: string | null })[] }>(context, { type: "offers", workspace }, "none");
+    const found = offers.flatMap(offer => { const bundle = offeredBundle(offer); return bundle ? [{ offer, bundle }] : []; });
+    if (!found.length) write("Its members offer it no skill and no plugin: its sessions have the skills of their repositories and of the workspace's extensions.\n");
+    for (const { offer, bundle } of found.sort((left, right) => (left.bundle.name < right.bundle.name ? -1 : 1))) {
+      const holds = bundle.kind === "plugin" ? `, with ${bundle.skills.map(skill => skill.name).join(", ")}` : "";
+      write(`${bundle.kind} ${bundle.name}${holds}\n  ${bundle.description}\n  offered by ${offer.memberName ?? offer.member.slice(0, 8)}, ${offer.answer ? `${offer.answer} by ${offer.byName ?? offer.by?.slice(0, 8)}` : "not answered"}\n  ${offer.id}\n`);
+    }
+    return;
+  }
+  if ((command === "skill" || command === "plugin") && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const kind: BundleKind = command;
+    if (values.withdraw) {
+      await act(context, { type: "bundle", workspace, kind, name: rest[1]!, offered: false }, "dial");
+      write(`Withdrew that ${kind} from the workspace. Its sessions lose it as their hosts hear of it.\n`);
+      return;
+    }
+    const folder = resolve(rest[1]!);
+    let files;
+    try { files = await readBundleDirectory(folder); }
+    catch (error) {
+      if (error instanceof BundleRefused) throw new ConnectorSetupError(`${error.message}.`);
+      throw new ConnectorSetupError("That folder couldn't be read.");
+    }
+    const offered = await act<{ accepted: boolean; bundle?: OfferedBundle }>(context, { type: "bundle", workspace, kind, name: values.name ?? basename(folder), files, offered: true }, "dial");
+    const named = offered.bundle?.name ?? values.name ?? basename(folder);
+    write(offered.accepted ? `Sessions of that workspace now have the ${kind} ${named}, on each host once it has fetched its files from this one.\n`
+      : `The ${kind} ${named} is offered to that workspace. Its sessions have it once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} ${named}").\n`);
+    return;
+  }
   if ((command === "accept" || command === "disable" || command === "disallow") && takes(2)) {
     const { workspace } = await workspaceOf(context, rest[0]!);
     const answer = command === "accept" ? "accepted" : command === "disable" ? "disabled" : "disallowed";
@@ -908,7 +953,8 @@ export async function meshMain(given: string[], write: Write = text => { process
     const answered = await act<Announced & { offer: WorkspaceOffer }>(context, { type: "answer", workspace, offer: named, answer }, "dial");
     write(`${answer === "accepted" ? "Accepted" : answer === "disabled" ? "Disabled" : "Disallowed"} ${offeredHost(answered.offer) ? `host ${offeredHost(answered.offer)}`
       : offeredCredential(answered.offer) ? `the credential for ${offeredCredential(answered.offer)!.host} as ${offeredCredential(answered.offer)!.account}`
-        : offeredExtension(answered.offer) ? `the extension ${offeredExtension(answered.offer)!.source}` : answered.offer.name}.\n${reached(answered)}\n`);
+        : offeredExtension(answered.offer) ? `the extension ${offeredExtension(answered.offer)!.source}`
+          : offeredBundle(answered.offer) ? `the ${offeredBundle(answered.offer)!.kind} ${offeredBundle(answered.offer)!.name}` : answered.offer.name}.\n${reached(answered)}\n`);
     return;
   }
   if (command === "sessions" && takes(1)) {
