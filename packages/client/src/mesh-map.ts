@@ -70,6 +70,7 @@ host("DELETE", "/api/git/accounts/:account", "Forgetting a token, on every host 
 host("GET", "/api/git/accounts/:account/repositories", "What a github.com token reaches, asked of GitHub by a host that keeps it");
 logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
 logs("PUT DELETE", "/api/trusted-hosts/:host", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
+logs("GET PUT DELETE", `${W}/extensions`, "A workspace's extensions: offers in its log, each a package pinned to a version and a digest or one of Pikibun's own, which its owners and admins accept, disable or disallow");
 logs("GET POST", `${W}/connections`, "The accounts members lend a workspace: offers in its log, each used by its lender's hosts");
 logs("DELETE", `${W}/connections/:connection`, "Taking a lent account back, by whoever lent it");
 host("GET", `${W}/connections/:connection/repositories`, "What a lent github.com account reaches, asked by its lender of a host that keeps it");
@@ -172,7 +173,6 @@ waits("6", "PUT", `${W}/sources/:source/read-as`, sources);
 const servers = "A workspace's MCP servers";
 waits("6", "GET POST", `${W}/mcp-servers`, servers);
 waits("6", "GET POST PATCH DELETE", `${W}/mcp-servers/*`, servers);
-waits("6", "GET PUT DELETE", `${W}/extensions`, "A workspace's extensions");
 logs("GET PUT", `${W}/network-policy`, "A workspace's network policy, a setting in its log");
 const database = "A workspace's database";
 waits("6", "GET PUT DELETE", `${W}/database`, database);

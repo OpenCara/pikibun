@@ -1,3 +1,8 @@
+import {
+  defaultExtensionIntegrity, defaultWorkspaceExtensions, extensionLimits, extensionPackageKey, parseWorkspaceExtension, starterWorkspaceExtensions,
+  type ExtensionSettings, type ExtensionToolMode, type WorkspaceExtension,
+} from "./host-extensions.js";
+import { pikiExtensions } from "./piki-extensions.js";
 import { fromBase64url } from "./identity.js";
 import type { Json } from "./log-rules.js";
 import { DEVICE_KEY } from "./mesh-log.js";
@@ -77,4 +82,57 @@ export function credentialOffers(state: WorkspaceLogState): CredentialOffer[] {
 
 export function lentBy(state: WorkspaceLogState, person: string, writes: boolean): LentCredential[] {
   return credentialOffers(state).filter(item => item.offer.member === person && item.offer.answer === "accepted" && (!writes || item.credential.writes)).map(item => item.credential);
+}
+
+export const EXTENSION_OFFER = "extension.";
+
+export function extensionOfferName(source: string): string {
+  const key = extensionPackageKey(source).toLowerCase();
+  const slug = key.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "x";
+  let hash = 0x811c9dc5;
+  for (const unit of new TextEncoder().encode(key)) hash = Math.imul(hash ^ unit, 0x01000193) >>> 0;
+  return `${EXTENSION_OFFER}${slug}-${hash.toString(16).padStart(8, "0")}`;
+}
+
+export interface OfferedExtension {
+  source: string;
+  tools: ExtensionToolMode;
+  settings: ExtensionSettings;
+  integrity?: string;
+}
+
+export function extensionOfferValue(extension: OfferedExtension): Json {
+  return { kind: "extension", source: extension.source, tools: extension.tools, settings: extension.settings, ...(extension.integrity ? { integrity: extension.integrity } : {}) };
+}
+
+export function offeredExtension(offer: Pick<WorkspaceOffer, "name" | "value">): OfferedExtension | undefined {
+  const value = offer.value;
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.kind !== "extension") return undefined;
+  const { kind: _kind, ...rest } = value;
+  let parsed;
+  try { parsed = parseWorkspaceExtension({ ...rest, enabled: true }); } catch { return undefined; }
+  if (offer.name !== extensionOfferName(parsed.source)) return undefined;
+  return { source: parsed.source, tools: parsed.tools, settings: parsed.settings, ...(parsed.integrity ? { integrity: parsed.integrity } : {}) };
+}
+
+export function workspaceExtensions(state: Pick<WorkspaceLogState, "offers" | "roles">): WorkspaceExtension[] {
+  const found = new Map<string, WorkspaceExtension>();
+  for (const offer of [...state.offers].sort((left, right) => (left.id < right.id ? -1 : 1))) {
+    if (!state.roles[offer.member] || (offer.answer !== "accepted" && offer.answer !== "disabled")) continue;
+    const extension = offeredExtension(offer);
+    if (!extension) continue;
+    const key = extensionPackageKey(extension.source);
+    const known = found.get(key);
+    if (known && (known.enabled || offer.answer !== "accepted")) continue;
+    found.set(key, { ...extension, enabled: offer.answer === "accepted" });
+  }
+  return [...found.values()].slice(0, extensionLimits.workspace + pikiExtensions.length);
+}
+
+export function starterExtensionOffers(founder: string, id: () => string): WorkspaceOffer[] {
+  return defaultWorkspaceExtensions.map(source => {
+    const integrity = defaultExtensionIntegrity[source];
+    const extension: OfferedExtension = { source, tools: "automatic", settings: {}, ...(integrity ? { integrity } : {}) };
+    return { id: id(), member: founder, name: extensionOfferName(source), value: extensionOfferValue(extension), answer: starterWorkspaceExtensions.includes(source) ? "accepted" as const : "disabled" as const, by: founder };
+  });
 }

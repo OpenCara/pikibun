@@ -95,6 +95,8 @@ export interface RunnerRuntimeOptions {
   device: string;
   models: { manifest(): Promise<LocalModelSummary[]>; resolve: NonNullable<RunnerConfig["resolveModels"]>; compaction?: RunnerConfig["compaction"] };
   runner?: Pick<RunnerConfig, "allowFaux" | "allowTestShell" | "resources" | "unsandboxed" | "sessionsLeaveSandbox" | "privateEnvironment" | "sandboxBackend" | "browser" | "browserStatus">;
+  tunnels?: RunnerConfig["tunnels"];
+  extensions?: Omit<NonNullable<RunnerConfig["extensions"]>, "workspace"> & { cached?(workspace: string, fetch: () => Promise<WorkspaceExtensionsAnswer>): Promise<WorkspaceExtensionsAnswer> };
   log?: LogLine;
 }
 
@@ -197,10 +199,11 @@ export class RunnerRuntime implements SessionRuntime {
       ...(options.runner?.sandboxBackend && !options.runner.unsandboxed ? { sandboxBackend: options.runner.sandboxBackend } : {}),
       ...(options.runner?.browser !== undefined ? { browser: options.runner.browser } : {}),
       ...(options.runner?.browserStatus ? { browserStatus: options.runner.browserStatus } : {}),
+      ...(options.tunnels ? { tunnels: options.tunnels } : {}),
       resolveModels: model => options.models.resolve(model),
       ...(options.models.compaction ? { compaction: options.models.compaction } : {}),
       authorize: request => authority.authorize(request),
-      extensions: { installed: () => [], workspace: log => authority.workspace(log) },
+      extensions: { installed: () => [], ...options.extensions, workspace: log => (options.extensions?.cached ? options.extensions.cached(log, () => authority.workspace(log)) : authority.workspace(log)) },
       requiredExtensions: () => Promise.resolve([]),
       egressGrant: async session => authority.egress(await this.#hostedBy(session)),
       cacheWarming: async session => authority.cacheWarming(await this.#hostedBy(session)),

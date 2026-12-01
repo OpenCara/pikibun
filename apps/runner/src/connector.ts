@@ -47,7 +47,7 @@ import { PRIVATE_REPORT_LIMIT, PRIVATE_SESSIONS_VERSION } from "../../../package
 import { ReportDigest } from "./connector/report-digest.js";
 import type { PrivateHome } from "./private-home.js";
 import { HostMesh, meshDirectory, type HostMeshOptions } from "./mesh/host.js";
-import { meshRunnerDirectory, RunnerRuntime, type ServerSessions, type SessionAuthority } from "./mesh/runtime.js";
+import { meshRunnerDirectory, RunnerRuntime, type RunnerRuntimeOptions, type ServerSessions, type SessionAuthority } from "./mesh/runtime.js";
 import type { MeshAddress } from "../../../packages/shared/src/mesh.js";
 
 const STATE_FILE = "connector.json";
@@ -337,7 +337,7 @@ export class LocalConnector {
       ...this.options.browser, root: browserDownloads(this.directory), signal: this.lifetime.signal });
     const linuxSandboxed = process.platform === "linux" && !this.options.unsandboxed && !this.options.sandboxBackend && !this.options.runtimeFactory;
     const seatbeltSandboxed = process.platform === "darwin" && !this.options.unsandboxed && this.options.sandboxBackend?.kind === "seatbelt" && !this.options.runtimeFactory;
-    if (!this.unpaired) await this.prepareForServer(linuxSandboxed, seatbeltSandboxed);
+    await this.prepareServices(linuxSandboxed, seatbeltSandboxed);
     if (this.options.mesh || this.unpaired) this.hostMesh = await this.startMesh(this.options.mesh ?? {});
     this.lifetime.signal.throwIfAborted();
     if (this.options.resources) {
@@ -359,8 +359,8 @@ export class LocalConnector {
     void this.loop.catch(() => { this.readiness.reject(new Error("Connector stopped before becoming ready")); });
   }
 
-  private async prepareForServer(linuxSandboxed: boolean, seatbeltSandboxed: boolean): Promise<void> {
-    if (this.options.identityDir) {
+  private async prepareServices(linuxSandboxed: boolean, seatbeltSandboxed: boolean): Promise<void> {
+    if (!this.unpaired && this.options.identityDir) {
       const identity = new IdentityStore(resolve(this.options.identityDir));
       try {
         await identity.key();
@@ -410,6 +410,18 @@ export class LocalConnector {
     await this.hostExtensions.load();
   }
 
+  private meshExtensions(extensions: HostExtensions): NonNullable<RunnerRuntimeOptions["extensions"]> {
+    return {
+      installed: () => extensions.loaded,
+      ensureCached: (items, autoCache, signal) => extensions.ensureCached(items, autoCache, signal),
+      peekCached: (items, autoCache) => extensions.peekCached(items, autoCache),
+      lastKnown: workspace => extensions.lastKnown(workspace),
+      cached: (workspace, fetch) => extensions.workspace(workspace, fetch),
+      ...(this.options.localModels.modelRegistry ? { modelRegistry: this.options.localModels.modelRegistry } : {}),
+      ...(this.options.extensionModelCalls === false ? { modelCallsRefused: true as const } : {}),
+    };
+  }
+
   private async startMesh(options: HostMeshOptions): Promise<HostMesh> {
     const { allowFaux, allowTestShell, resources, unsandboxed, sessionsLeaveSandbox, privateEnvironment, sandboxBackend, localModels } = this.options;
     const served: ServerSessions = {
@@ -434,6 +446,8 @@ export class LocalConnector {
         ...(sessionsLeaveSandbox ? { sessionsLeaveSandbox } : {}), ...(privateEnvironment ? { privateEnvironment } : {}), ...(sandboxBackend ? { sandboxBackend } : {}),
         browser: () => this.browser?.current(), browserStatus: () => this.browser?.status(),
       },
+      ...(this.hostExtensions ? { extensions: this.meshExtensions(this.hostExtensions) } : {}),
+      ...(this.tunnels && this.tunnel ? { tunnels: { open: (socket, signal, access) => this.tunnels!.open(socket, signal, access), status: () => this.tunnel?.status() } } : {}),
     }, authority));
     try {
       return await HostMesh.start(this.directory, { served, ...options, sessions }, { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });

@@ -30,7 +30,7 @@ import { shapedAnswer } from "./answers.js";
 import {
   adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
-import { hostShared, lentBy } from "../../../../packages/shared/src/mesh-offers.js";
+import { hostShared, lentBy, workspaceExtensions } from "../../../../packages/shared/src/mesh-offers.js";
 import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, workspaceSessionSetting, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
 import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
 import { formatBytes } from "../../../../packages/shared/src/file-uploads.js";
@@ -371,7 +371,7 @@ export class MeshSessions {
 
   async workspace(log: string): Promise<WorkspaceExtensionsAnswer> {
     const followed = await this.#workspace(log);
-    return { extensions: [], automaticTools: false, toolGroups: followed ? memberToolGroups(followed.state) : {} };
+    return { extensions: followed ? workspaceExtensions(followed.state) : [], automaticTools: false, toolGroups: followed ? memberToolGroups(followed.state) : {} };
   }
 
   async #credentialFor(session: HostedSession, state: WorkspaceLogState, repository: MeshRepository, writes: boolean): Promise<HostCredential | undefined> {

@@ -1,0 +1,115 @@
+# A workspace's extensions, offered
+
+Status: part 6e of [step 6](mesh.md#step-6-in-parts) of [the cut-over](mesh.md#the-cut-over), on its branch. A
+workspace's extensions are offers in its log, a new workspace starts with Pikibun's set, an imported one with the
+set it had, and a host tells a session's runner what the log accepted. Skills and plugins as offers of their own
+are not built. Where a choice here is the owner's to make, it is marked **Proposed**.
+
+[Decision 7](mesh.md#decisions): skills, extensions and plugins are offered as a host or a credential is, and
+they are data, so they travel beside the log. On the Pikibun server a workspace's extensions were rows that its
+owners and admins wrote, and a host asked the server which to run.
+
+## An extension as an offer
+
+An extension is [an offer](mesh-offers.md) named after its package (`extension.<package>-<8 hex>`), so every
+version of a package is one offer of its member's. Its value is what a host needs to run it and nothing else:
+
+| Field | What |
+|---|---|
+| `source` | `npm:<package>@<exact version>`, `git:<https URL>@<commit>` with `#<directory>` where it has one, or one of Pikibun's own (`piki:<name>`), which come with every host |
+| `settings` | The extension's own options: true, false or text, at most 16 KB. Never a secret: the log is every member's to read |
+| `integrity` | For an `npm:` package, the digest npm publishes for that version. A sandboxed host fetches a package by itself only with it, and checks what it fetched against it |
+
+- **Any member offers, and an owner or admin answers**, as for every offer: accepted, it runs; disabled, it is
+  listed and off; disallowed or unanswered, it isn't there. An owner's or admin's own offer is accepted as it is
+  made.
+- **One package runs once.** Where two members' offers of a package are both answered, an accepted one comes before
+  a disabled one, and between two of the same answer the one whose offer's ID sorts first.
+- **Changing its version or its settings is offering it again**, which needs answering again unless an owner or
+  admin offers it.
+- **A workspace has at most 32 beside Pikibun's own**, as before.
+- **The package itself isn't in the log.** A host installs it, or fetches it into its cache on first use where it
+  runs sessions in the sandbox, as it did ([extensions](../extensions.md)); the log pins which bytes those are.
+
+**Proposed**: that a member who isn't an owner or admin may offer an extension at all (on a Pikibun server only
+owners and admins wrote the list; here theirs is the answer); and that the tools' mode isn't in an offer, since
+every extension's tools are automatic now.
+
+## What a new workspace starts with
+
+A workspace's founding operation carries its first offers, as a successor's carries the ones handed over. A
+workspace founded on the mesh starts with the set a Pikibun server gave a new one
+(`defaultWorkspaceExtensions`): the starter set accepted, and `pi-web-search`, `cc-safety-net` and the prompt audit
+listed and disabled, all as its founder's. One imported from a Pikibun server starts with the extensions its file
+lists, on or off as they were ([below](#what-an-import-carries)).
+
+A workspace founded before this had none, and its sessions have Pikibun's own tools as they come: Pikibun's
+session tools are on unless a workspace's list turns one off.
+
+## What a host does with them
+
+A session's runner asks its host which extensions its workspace runs, as it asked a Pikibun server through its
+host. The host answers from its copy of the log (`workspaceExtensions`), and the runner does what it did: Pikibun's
+own tools go on and off with their entries, a package the host has is loaded, one it lacks is fetched where the
+host fetches, or is listed as missing in the session's panel.
+
+A host that starts with no Pikibun server now sets up what a paired one did before it serves sessions: its own
+extensions (the ones installed there, and its cache), and its tunnels. Until this, a host alone had neither, and
+a session there ran no extension.
+
+Not carried over: an extension a host's owner requires of every session, a host's own choice to fetch or not, and
+an extension's models. Those were a host's settings on the Pikibun server, and a host has none in the mesh yet.
+
+## From the app and the command line
+
+- **The app** (Settings › Workspaces › the workspace › Extensions) asks by the names it had: the list, offering
+  one (which an owner's or admin's app also accepts, and then disables where it was turned off), and removing one
+  (its own offer is withdrawn; another member's is disallowed, by an owner or admin). The list also says which
+  offers wait for an answer, and whose they are.
+- **`pikibun mesh extensions WORKSPACE`** lists them with their answers; **`extension WORKSPACE SOURCE`** offers one
+  (`--set name=value`, `--integrity`, `--withdraw`); `accept`, `disable` and `disallow` answer one.
+- **`pikibun mesh offers`** and the app's list of offers show hosts and credentials: extensions have their own.
+
+## What an import carries
+
+`pikibun mesh import FILE` now reads the file's settings (`packages/shared/src/mesh-import.ts`) and founds the
+workspace with what the mesh has a place for:
+
+| Section of the file | Becomes |
+|---|---|
+| `network` | The `network` setting |
+| `repositories` | A `repository.<id>` setting each, at most 100: the provider, the host, the name, the branch or tag, and Git LFS. Whether pushes to its default branch were forbidden, and whose account read it, are not carried |
+| `extensions` | An offer each, the importer's, accepted or disabled as it was on or off |
+| `tool-groups` | The groups, as settings. Who was in which isn't carried: a member is nobody in the new log until they join |
+| `transcript`, `attachments`, `child-sessions`, `packing`, `cache-warming` | [The workspace's settings for its sessions](mesh-sessions.md#what-a-workspaces-log-sets-for-its-sessions). Whether transcripts were paged isn't: the mesh always pages |
+
+The command says which sections it carried and which it left. What it leaves stays in the file, kept beside the
+host's logs as before: documents, connections, push identities, the database, MCP servers and connections,
+schedules, memory, build caches and the models chosen for auto mode.
+
+## What was checked
+
+- `tests/mesh-sessions.test.ts`: the starter set; that an offer nobody answered, a disallowed one and one of
+  someone who left run nowhere; an accepted before a disabled one of the same package; an offer named for another
+  package, one that pins no exact version; and, on a host, that a session's runner is told the accepted ones, that
+  a member's offer isn't among them until it is accepted, and that a session loses the `node` tool while
+  `piki:node` is disabled and has it again once accepted.
+- `tests/mesh-app.test.ts`: the app's list, an owner's offer accepted and turned off, a member's offer waiting
+  and then accepted from the owner's app, an offer withdrawn by its member and one disallowed by an owner.
+- `tests/mesh-export.test.ts`: a file a Pikibun server wrote, imported: the network policy, the repositories and
+  the extensions in the new log are the ones the server had, and the command names what it left.
+- `tests/mesh-host-alone.test.ts`: a host with no Pikibun server serves a session of a workspace that has the
+  starter set.
+
+## Not built, not checked
+
+- **Skills and plugins as offers of their own.** A skill reaches a session inside an extension's package, as it
+  did. Decision 7 names both; neither has a kind of offer here.
+- **A package that travels beside the log.** A host fetches a package from npm or from its Git host. Nothing sends
+  one from host to host, so a workspace whose hosts can't reach npm installs by hand.
+- **No session loaded a third-party package in a test**: the checks are of what a host tells the runner, and of
+  Pikibun's own tools going on and off. The runner's own tests cover loading, with a Pikibun server's answers.
+- **A host's extension settings**: required extensions, fetching, files shared with extensions, models an
+  extension provides, and the host's page that lists what is installed.
+- **Extensions that need what the mesh lacks**: `piki:schedule`, `piki:sessions` and the document sources are in
+  the starter set and their tools are still refused by a session of the mesh.

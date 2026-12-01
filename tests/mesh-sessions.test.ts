@@ -26,6 +26,8 @@ import {
 import { askOwn } from "../packages/shared/src/mesh-asks.js";
 import { MeshEndpoint, MeshError, type MeshAsked } from "../packages/shared/src/mesh-endpoint.js";
 import { trustedHostKey, trustedHosts } from "../packages/shared/src/mesh-trust.js";
+import { extensionOfferName, extensionOfferValue, offeredExtension, starterExtensionOffers, workspaceExtensions } from "../packages/shared/src/mesh-offers.js";
+import { defaultWorkspaceExtensions, starterWorkspaceExtensions } from "../packages/shared/src/host-extensions.js";
 import { keySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
 import {
   decideSession, deviceStanding, grantRefusal, memberSessionPermissions, memberToolGroups, memberTools, personSettingName, sessionActionPermissions, startsSessions, toolGroupKey, toolMemberKey,
@@ -248,6 +250,37 @@ test("a workspace's settings for its sessions are read from its log with a defau
   assert.deepEqual(set("packing", { automatic: false }), { automatic: false });
   assert.deepEqual(set("attachments", { maxFileBytes: 2 * 1024 * 1024 }), { maxFileBytes: 2 * 1024 * 1024 });
   for (const size of [1024, 51 * 1024 * 1024, 1.5 * 1024 * 1024 + 0.5, "2000000"]) assert.throws(() => sessionSettingChange({}, "attachments", { maxFileBytes: size }), /whole number of bytes from 1048576 to 52428800/);
+});
+
+test("a workspace's extensions are what its members offer and its owners and admins accepted, and a new workspace starts with Pikibun's set", () => {
+  const [owner, member, gone] = [identity("o"), identity("m"), identity("g")];
+  let made = 0;
+  const starter = starterExtensionOffers(owner, () => identity(String.fromCharCode(65 + made++)));
+  assert.deepEqual(starter.map(offer => [offeredExtension(offer)?.source, offer.answer, offer.by]), defaultWorkspaceExtensions.map(source => [source, starterWorkspaceExtensions.includes(source) ? "accepted" : "disabled", owner]));
+  const roles = { [owner]: "owner", [member]: "member" } as const;
+  const listed = workspaceExtensions({ offers: starter, roles });
+  assert.deepEqual(listed.filter(item => item.enabled).map(item => item.source).sort(), [...starterWorkspaceExtensions].sort());
+  assert.ok(listed.find(item => item.source === "npm:pi-web-access@0.46.0")?.integrity?.startsWith("sha512-"), "the one a sandboxed host fetches by itself keeps its digest");
+  assert.deepEqual(listed.filter(item => !item.enabled).map(item => item.source).sort(), defaultWorkspaceExtensions.filter(source => !starterWorkspaceExtensions.includes(source)).sort());
+
+  const offer = (id: string, by: string, source: string, answer?: "accepted" | "disabled" | "disallowed", more: Record<string, unknown> = {}) => ({
+    id: identity(id), member: by, name: extensionOfferName(source), value: extensionOfferValue({ source, tools: "automatic", settings: {}, ...more }), ...(answer ? { answer, by: owner } : {}),
+  });
+  const guard = "npm:cc-safety-net@2.7.2";
+  const of = (...offers: ReturnType<typeof offer>[]) => workspaceExtensions({ offers, roles }).map(item => [item.source, item.enabled, item.settings]);
+  assert.deepEqual(of(offer("1", member, guard)), [], "an offer nobody answered runs nowhere");
+  assert.deepEqual(of(offer("1", member, guard, "disallowed")), []);
+  assert.deepEqual(of(offer("1", member, guard, "accepted", { settings: { strict: true } })), [[guard, true, { strict: true }]]);
+  assert.deepEqual(of(offer("1", member, guard, "disabled")), [[guard, false, {}]]);
+  assert.deepEqual(of(offer("1", gone, guard, "accepted")), [], "what someone who left offered goes with them");
+  assert.deepEqual(of(offer("1", member, guard, "disabled"), offer("2", owner, "npm:cc-safety-net@2.8.0", "accepted")), [["npm:cc-safety-net@2.8.0", true, {}]],
+    "one package runs once, and an accepted offer of it comes before a disabled one");
+  assert.deepEqual(of(offer("1", member, guard, "accepted"), offer("2", owner, "npm:cc-safety-net@2.8.0", "accepted")), [[guard, true, {}]]);
+  assert.equal(offeredExtension({ ...offer("1", member, guard), name: "extension.other" }), undefined, "an offer is named after its package");
+  assert.equal(offeredExtension({ name: extensionOfferName(guard), value: { kind: "extension", source: "npm:cc-safety-net@latest", tools: "automatic", settings: {} } }), undefined, "and pins an exact version");
+  assert.equal(offeredExtension({ name: extensionOfferName(guard), value: { kind: "host", device: identity("d") } }), undefined);
+  assert.match(extensionOfferName("npm:@scope/some.package@1.0.0"), /^extension\.npm-scope-some-package-[0-9a-f]{8}$/);
+  assert.equal(extensionOfferName("npm:cc-safety-net@2.7.2"), extensionOfferName("npm:cc-safety-net@2.8.0"), "every version of a package is one offer of its member's");
 });
 
 test("a session of the mesh is bound to its workspace's log, its owner's person and its host's device", () => {
@@ -616,6 +649,20 @@ test("a session's host keeps its title, how it shows tool output, whether it is 
   ], "its host recorded who changed it, newest first, and every member reads that");
   assert.ok(events.every(event => /^[A-Za-z0-9_-]{16}$/.test(event.id) && Number.isFinite(Date.parse(event.createdAt))));
 
+  const running = async () => (await a.sessions.authority().workspace(ws)).extensions.filter(item => item.enabled).map(item => item.source);
+  assert.deepEqual((await running()).sort(), [...starterWorkspaceExtensions].sort(), "a host tells a session's runner the extensions its workspace's log accepted");
+  assert.deepEqual(await b.logs.offerExtension(ws, { source: "npm:cc-safety-net@2.7.2" }), { workspace: ws, offered: true, accepted: false, extension: { source: "npm:cc-safety-net@2.7.2", tools: "automatic", settings: {} } });
+  await until(async () => (await a.logs.store.workspace(ws))?.offers.find(offer => offer.member === b.person && offeredExtension(offer)), found => found !== undefined, "the host hearing of the member's extension");
+  assert.ok(!(await running()).includes("npm:cc-safety-net@2.7.2"), "a member's extension runs nowhere until an owner or admin accepts it");
+  await assert.rejects(b.logs.offerExtension(ws, { source: "npm:cc-safety-net" }), refused(400), "an extension is pinned to an exact version");
+  const node = (await a.logs.store.workspace(ws))!.offers.find(offer => offeredExtension(offer)?.source === "piki:node")!;
+  await a.logs.answerOffer(ws, node.id, "disabled");
+  assert.ok(!(await running()).includes("piki:node"));
+  assert.equal((await said(b, "submit", { content: "TEST_BASH echo hello", requestId: "no node" }))[0], 200);
+  await settled(b, a, id, /Denied: node is not available/);
+  await a.logs.answerOffer(ws, node.id, "accepted");
+  assert.ok((await running()).includes("piki:node"), "and what it disabled, its sessions lose until it is accepted again");
+
   await a.logs.setSessionSetting(ws, "transcripts", { toolOutput: "brief" });
   await a.logs.setSessionSetting(ws, "attachments", { maxFileBytes: 1024 * 1024 });
   await a.logs.setSessionSetting(ws, "cache-warming", { mode: "streaming" });
@@ -646,7 +693,7 @@ test("work goes on until a removal reaches the host, which then ends the watches
   const id = sessionId();
   assert.deepEqual(await a.sessions.share(ws, true), { workspace: ws, offered: true, accepted: false }, "a member offers their host, and doesn't accept it");
   await assert.rejects(b.sessions.startAt(to, { workspace: ws, session: id, title: "Before", model: faux }), refused(403, /no owner or admin accepted/), "an offer nobody accepted shares nothing");
-  const offered = await until(async () => (await o.logs.store.workspace(ws))?.offers ?? [], offers => offers.length === 1, "the owner's host hearing of the offer");
+  const offered = await until(async () => ((await o.logs.store.workspace(ws))?.offers ?? []).filter(offer => offer.name.startsWith("host.")), offers => offers.length === 1, "the owner's host hearing of the offer");
   assert.deepEqual(offered.map(offer => [offer.member, offer.value, offer.answer]), [[a.person, { kind: "host", device: a.device }, undefined]]);
   await assert.rejects(b.logs.answerOffer(ws, offered[0]!.id, "accepted"), refused(403), "a collaborator answers no offer");
   await o.logs.answerOffer(ws, offered[0]!.id, "accepted");
@@ -951,7 +998,7 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   await joins(a, ws, b, "member");
   assert.match(await run(a, "sessions", "Team"), new RegExp(`^Host ${a.device} keeps 0 sessions of that workspace\\.\\n$`));
   assert.match(await run(b, "sessions", "Team", "--host", a.device.slice(0, 8)), /keeps 0 sessions of that workspace\.\nIt takes no session from you/);
-  assert.equal(await run(a, "offers", "Team"), "Its members offer it nothing.\n");
+  assert.equal(await run(a, "offers", "Team"), "Its members offer it no host and no credential. \"pikibun mesh extensions\" lists its extensions.\n");
   assert.match(await run(a, "share", "Team"), /may now start them on this host/);
   assert.deepEqual(await a.sessions.shared(), [ws]);
   await a.logs.set("name", "Ada");

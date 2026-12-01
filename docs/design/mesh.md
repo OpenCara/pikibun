@@ -314,7 +314,10 @@ Step 6 is several things that share one way of being offered. Its parts, propose
 them, and the names the app asks by ([A workspace's repositories and its network](mesh-repositories.md)); 6c and
 6d but for what their note names: a host's own store, tokens kept from the app and passed among the hosts a
 person trusts, a credential lent to a workspace, and Git and the GitHub tools through a lender's host from a
-session on another ([A person's credentials, on their hosts](mesh-credentials.md)). The rest isn't.
+session on another ([A person's credentials, on their hosts](mesh-credentials.md)); and of 6e a workspace's
+extensions as offers, with what an import carries of a Pikibun server's settings
+([A workspace's extensions, offered](mesh-extensions.md)). Skills and plugins as offers of their own, and 6f,
+aren't.
 
 ### Moving an existing workspace
 
@@ -331,8 +334,10 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 - An owner's code says which member of the file it is for, and the log then records who that member became. Each
   host gives the sessions the Pikibun server made for the workspace to those people, when its own person says so
   ([how](mesh-host-alone.md#who-a-member-of-the-pikibun-server-became)).
-- Each later step maps the settings it takes over. How each credential reaches a host its owner trusts belongs to
-  step 6 and isn't designed.
+- The import carries the settings the mesh has a place for: the network policy, the repositories, the extensions,
+  the tool groups and the settings for sessions ([what an import carries](mesh-extensions.md#what-an-import-carries)).
+  No credential is in the file: each person gives their own hosts their tokens again
+  ([from a person's devices](mesh-credentials.md#from-a-persons-devices)).
 
 ## What is built
 

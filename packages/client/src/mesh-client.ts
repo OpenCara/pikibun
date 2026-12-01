@@ -1,4 +1,5 @@
-import { hostOffer, type LentCredential } from "../../shared/src/mesh-offers";
+import type { WorkspaceExtension } from "../../shared/src/host-extensions";
+import { hostOffer, workspaceExtensions, type LentCredential } from "../../shared/src/mesh-offers";
 import { trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
 import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
 } from "../../shared/src/mesh-workspace";
@@ -438,6 +439,16 @@ export class MeshClient {
     const { state } = await this.logs.me();
     if (!state.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(404, "That isn't one of your hosts");
     return this.#done(this.logs.set(trustedHostKey(device), trusted ? true : null));
+  }
+
+  async extensions(workspace: string): Promise<WorkspaceExtension[]> {
+    const state = await this.logs.store.workspace(await this.logs.current(workspace));
+    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    return workspaceExtensions(state);
+  }
+
+  async offerExtension(workspace: string, extension: unknown, offered = true): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    return this.#done(this.logs.offerExtension(await this.logs.current(workspace), extension, offered));
   }
 
   async lendCredential(workspace: string, credential: LentCredential | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {

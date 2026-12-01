@@ -21,6 +21,7 @@ function fields(value: unknown, known: readonly string[]): Record<string, unknow
 export class OwnRequests {
   #trusted?: boolean;
   #syncing?: Promise<void>;
+  #again?: Promise<void>;
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog) {}
@@ -109,7 +110,14 @@ export class OwnRequests {
   }
 
   sync(): Promise<void> {
-    this.#syncing ??= this.#sync().catch(error => this.failures.report("Passing credentials between this person's trusted hosts failed", error)).finally(() => { this.#syncing = undefined; });
+    if (this.#syncing) {
+      this.#again ??= this.#syncing.then(() => {
+        this.#again = undefined;
+        return this.sync();
+      });
+      return this.#again;
+    }
+    this.#syncing = this.#sync().catch(error => this.failures.report("Passing credentials between this person's trusted hosts failed", error)).finally(() => { this.#syncing = undefined; });
     return this.#syncing;
   }
 

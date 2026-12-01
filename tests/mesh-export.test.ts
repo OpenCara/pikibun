@@ -1,3 +1,8 @@
+import { importedSettings } from "../packages/shared/src/mesh-import.js";
+import { workspaceExtensions as loggedExtensions } from "../packages/shared/src/mesh-offers.js";
+import { workspaceNetwork, workspaceRepositories } from "../packages/shared/src/mesh-workspace.js";
+import { parseNetworkPolicy } from "../packages/shared/src/network.js";
+import { meshLogStore } from "../apps/runner/src/mesh/host.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -410,6 +415,18 @@ test("pikibun mesh import founds a workspace from a file the Pikibun server wrot
   const kept = readdirSync(join(state, "mesh", "imports"));
   assert.equal(kept.length, 1);
   assert.equal(readFileSync(join(state, "mesh", "imports", kept[0]!), "utf8"), written, "the file is kept beside the host's logs for the steps that will read its settings");
+
+  const taken = importedSettings(team.settings as never);
+  assert.match(output, new RegExp(`\\nCarried into its log: ${taken.carried.join(", ")}\\.\\nNot carried, and kept beside this host's logs as the file had them: ${taken.left.join(", ")}\\.\\n`));
+  for (const section of ["network", "repositories", "extensions"]) assert.ok(taken.carried.includes(section), `${section} is carried: ${taken.carried.join(", ")}`);
+  for (const section of ["connections", "push-identities", "mcp-servers", "schedules", "memory", "database"]) assert.ok(taken.left.includes(section), `${section} is named as left: ${taken.left.join(", ")}`);
+  const founded = (await meshLogStore(state).workspace(kept[0]!.replace(/\.json$/, "")))!;
+  assert.deepEqual(workspaceNetwork(founded.settings), parseNetworkPolicy(team.settings.network), "its network policy is the one it had");
+  assert.deepEqual(workspaceRepositories(founded.settings).map(item => [item.provider, item.host, item.fullName, item.ref, item.lfs === true]).sort(),
+    (team.settings.repositories as { provider: string; host: string; fullName: string; ref: string; lfs: boolean }[]).map(item => [item.provider, item.host, item.fullName, item.ref || undefined, item.lfs]).sort(), "its repositories are the ones it had");
+  assert.deepEqual(loggedExtensions(founded).map(item => [item.source, item.enabled, item.settings]).sort(),
+    (team.settings.extensions as { source: string; enabled: boolean; settings: unknown }[]).map(item => [item.source, item.enabled, item.settings]).sort(), "and its extensions, on or off as they were");
+  assert.ok(!JSON.stringify(founded).includes("ghp_"), "nothing of a secret is in the log");
 });
 
 test("no secret reaches a file: no column that holds one is read, and none of their values is written", async t => {

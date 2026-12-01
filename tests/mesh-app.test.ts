@@ -389,6 +389,47 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
   assert.deepEqual(await ana.api("/api/git/accounts/github", { method: "DELETE" }), { ok: true, removed: 1 });
 });
 
+test("a workspace's extensions are offers in its log, which the app lists, offers, turns off and withdraws", bounded, async t => {
+  const hub = await host(t, "Hub");
+  const [ana, cy] = await Promise.all([app(t, "Ana's phone"), app(t, "Cy's phone")]);
+  await ana.client.enrol(await hub.logs.enrolCode());
+  const member = (await cy.client.found()).person;
+  const ws = await hub.logs.foundWorkspace("Team");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the owner's app holding the workspace");
+  await cy.client.join(await hub.logs.inviteCode(ws, "collaborator"));
+  const at = `/api/workspaces/${ws}/extensions`;
+  type Listed = { extensions: { source: string; enabled: boolean; tools: string; settings: Record<string, unknown> }[]; admin: boolean; offered: { id: string; source: string; memberId: string; state: string; mine: boolean }[] };
+  const on = (listed: Listed) => listed.extensions.filter(item => item.enabled).map(item => item.source);
+  const first = await ana.api<Listed>(at);
+  assert.equal(first.admin, true);
+  assert.ok(on(first).includes("piki:git") && on(first).includes("npm:pi-web-access@0.46.0") && !on(first).includes("npm:cc-safety-net@2.7.2"), "a new workspace starts with Pikibun's set");
+  assert.deepEqual((await ana.api<{ offers: unknown[] }>(`/api/workspaces/${ws}/offers`)).offers, [], "extensions have a list of their own");
+
+  const guard = "npm:cc-safety-net@2.7.2";
+  const turned = await put<Listed>(ana.api, at, { source: guard, enabled: true, tools: "automatic", settings: { strict: true } });
+  assert.deepEqual(turned.extensions.find(item => item.source === guard), { source: guard, enabled: true, tools: "automatic", settings: { strict: true } }, "an owner's own offer is accepted as it is made");
+  assert.equal((await put<Listed>(ana.api, at, { source: guard, enabled: false, tools: "automatic", settings: { strict: true } })).extensions.find(item => item.source === guard)?.enabled, false);
+  await assert.rejects(put(ana.api, at, { source: "npm:cc-safety-net", enabled: true }), refused(400, "invalid_input", /isn't an extension's source/));
+
+  await until(async () => { await cy.client.sync(); return cy.api<Listed>(at); }, read => read.extensions.some(item => item.source === guard), "the other member reading the extensions");
+  const theirs = await cy.api<Listed>(at);
+  assert.equal(theirs.admin, false);
+  const own = "npm:pi-web-search@1.7.0";
+  await put(cy.api, at, { source: own, enabled: true, tools: "automatic", settings: {} });
+  await until(async () => { await ana.client.sync(); return ana.api<Listed>(at); }, read => read.offered.some(item => item.memberId === member), "the owner's app hearing of the member's offer");
+  const pending = (await ana.api<Listed>(at)).offered.find(item => item.memberId === member)!;
+  assert.deepEqual([pending.source, pending.state, pending.mine], [own, "offered", false]);
+  assert.ok(!on(await ana.api<Listed>(at)).includes(own), "a member's offer runs nowhere until it is accepted");
+  await put(ana.api, `/api/workspaces/${ws}/offers/${pending.id}`, { answer: "accepted" });
+  assert.ok(on(await ana.api<Listed>(at)).includes(own));
+
+  await assert.rejects(ana.api(`${at}?source=${encodeURIComponent("npm:nothing-here@1.0.0")}`, { method: "DELETE" }), refused(404, "not_found"));
+  const removed = await ana.api<Listed>(`${at}?source=${encodeURIComponent(guard)}`, { method: "DELETE" });
+  assert.ok(!removed.extensions.some(item => item.source === guard), "whoever offered an extension withdraws it");
+  const disallowed = await ana.api<Listed>(`${at}?source=${encodeURIComponent(own)}`, { method: "DELETE" });
+  assert.ok(!disallowed.extensions.some(item => item.source === own), "and an owner disallows another member's");
+});
+
 test("a workspace's settings for its sessions are settings of its log, which its owners and admins write from the app", bounded, async t => {
   const [ana, cy] = await Promise.all([app(t, "Ana's phone"), app(t, "Cy's phone")]);
   await ana.client.found();
@@ -559,7 +600,7 @@ test("what waits and what is gone are refused in words, nothing is asked of a Pi
   const tablet = await app(t, "Tablet");
   await tablet.client.found();
   const ws = (await post<{ workspace: MeshWorkspace }>(tablet.api, "/api/workspaces", { name: "Studio" })).workspace.id;
-  await assert.rejects(tablet.api(`/api/workspaces/${ws}/extensions`), refused(501, "waits", /^A workspace's extensions: not on the mesh yet \(step 6/));
+  await assert.rejects(tablet.api(`/api/workspaces/${ws}/memory`), refused(501, "waits", /^A workspace's memory: not on the mesh yet \(step 6/));
   await assert.rejects(post(tablet.api, "/api/auth/password/login", { username: "ana", password: "secret" }), refused(410, "gone", /went with the Pikibun server: a device is enrolled by a code/));
   await assert.rejects(tablet.api(`/api/workspaces/${ws}`, { method: "DELETE" }), refused(410, "gone", /a member leaves it/));
   await assert.rejects(tablet.api("/api/notifications/feed?after=n1"), refused(501, "waits", /step 7/));

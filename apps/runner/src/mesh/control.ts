@@ -38,12 +38,13 @@ export type MeshCommand =
   | { type: "rename"; workspace: string; name: string }
   | { type: "hand-over"; workspace: string; member: string; former: string }
   | { type: "follow"; workspace: string; successor: string }
-  | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string } }
+  | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string }; sections?: Record<string, Json> }
   | { type: "setting"; workspace: string; key: string; value: Json }
   | { type: "share"; workspace: string; shared: boolean }
   | { type: "repository"; workspace: string; add?: { address: string; provider?: string; ref?: string; lfs?: boolean }; remove?: string }
   | { type: "network"; workspace: string; policy: Json }
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
+  | { type: "extension"; workspace: string; extension: Json; offered: boolean }
   | { type: "trust"; device?: string; trusted: boolean }
   | { type: "forget"; credential: string }
   | { type: "credentials-sync" }
@@ -96,6 +97,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   }
   if (command.type === "network") return logs.setNetwork(command.workspace, command.policy);
   if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
+  if (command.type === "extension") return logs.offerExtension(command.workspace, command.extension, command.offered);
   if (command.type === "trust" || command.type === "forget" || command.type === "credentials-sync") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "forget") return sessions.own.forget(command.credential);
@@ -153,7 +155,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     return logs.handOver(command.workspace, command.member, command.former as MemberRole);
   }
   if (command.type === "follow") return logs.follow(command.workspace, command.successor);
-  if (command.type === "import") return { workspace: await logs.importWorkspace(command.name, command.source) };
+  if (command.type === "import") return { workspace: await logs.importWorkspace(command.name, command.source, command.sections ?? {}) };
   return logs.sync();
 }
 

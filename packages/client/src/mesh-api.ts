@@ -13,7 +13,7 @@ import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHos
 import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
-import { managesOffers, offeredCredential, offeredHost } from "../../shared/src/mesh-offers";
+import { extensionOfferName, managesOffers, offeredCredential, offeredExtension, offeredHost } from "../../shared/src/mesh-offers";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
@@ -322,6 +322,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return slug;
   }
 
+  const safeOfferName = (source: string): string => {
+    try { return extensionOfferName(source); } catch { throw invalid("That isn't an extension's source: npm:<package>@<version>, git:<https URL>@<commit>, or one of Pikibun's own."); }
+  };
+
   interface KeptAccount extends GitAccount { repositories?: string[]; username?: string; hosts: string[] }
 
   async function ownAsk(host: OwnHost, action: Parameters<MeshClient["askOwn"]>[1], body?: unknown): Promise<Record<string, unknown>> {
@@ -427,6 +431,46 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "DELETE /api/trusted-hosts/:host": async ({ params }) => {
       await client.trustHost(key(params.host, "A host"), false);
       return { ok: true };
+    },
+    "GET /api/workspaces/:workspace/extensions": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const hosts = (await client.hosts(held.id)).map(host => ({ id: host.device, name: host.name, ownerId: host.person, ownerName: host.owner ?? shortId(host.person) }));
+      const offered = held.state.offers.flatMap(offer => {
+        const extension = offeredExtension(offer);
+        return extension ? [{ id: offer.id, source: extension.source, memberId: offer.member, state: offer.answer ?? "offered", mine: offer.member === person }] : [];
+      });
+      return { extensions: await client.extensions(held.id), hosts, admin: managesOffers(held.state, person), offered };
+    },
+    "PUT /api/workspaces/:workspace/extensions": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const { enabled, ...extension } = body;
+      const source = typeof extension.source === "string" ? extension.source : "";
+      const before = held.state.offers.filter(offer => offeredExtension(offer)?.source === source || (offeredExtension(offer) && offer.name === safeOfferName(source)));
+      const offered = await client.offerExtension(held.id, extension);
+      if (managesOffers(held.state, person)) {
+        const after = await state(held.id);
+        const mine = after.state.offers.find(offer => offer.member === person && offer.name === safeOfferName(source));
+        if (mine && enabled === false) await client.answerOffer(held.id, mine.id, "disabled");
+        for (const other of before) if (other.member !== person && other.answer !== "disallowed" && mine) await client.answerOffer(held.id, other.id, "disallowed");
+      }
+      forget(held.id);
+      return { extensions: await client.extensions(held.id), offered };
+    },
+    "DELETE /api/workspaces/:workspace/extensions": async ({ params, query }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const name = safeOfferName(query.get("source") ?? "");
+      const standing = held.state.offers.filter(offer => offer.name === name && offeredExtension(offer));
+      if (!standing.length) throw new ApiError(404, "not_found", "That workspace has no such extension.");
+      for (const offer of standing) {
+        if (offer.member === person) await client.offerExtension(held.id, offeredExtension(offer), false);
+        else if (managesOffers(held.state, person)) await client.answerOffer(held.id, offer.id, "disallowed");
+        else throw new ApiError(403, "refused", "Only whoever offered an extension withdraws it. An owner or admin disables or disallows it.");
+      }
+      forget(held.id);
+      return { extensions: await client.extensions(held.id) };
     },
     "GET /api/workspaces/:workspace/connections": async ({ params }) => {
       const held = await state(params.workspace!);
@@ -662,7 +706,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { person } = await identity();
       const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
       const hosts = new Map((await client.hosts(held.id)).map(host => [host.device, host]));
-      const offers: MeshOffer[] = held.state.offers.map(offer => {
+      const offers: MeshOffer[] = held.state.offers.filter(offer => !offeredExtension(offer)).map(offer => {
         const device = offeredHost(offer);
         const host = device ? hosts.get(device) : undefined;
         const lent = offeredCredential(offer);

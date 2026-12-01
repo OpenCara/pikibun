@@ -10,7 +10,11 @@ import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
 import { USER_RULES, userLogLimits, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
 import { base64url, canonicalJson, fromBase64url } from "./identity.js";
-import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential } from "./mesh-offers.js";
+import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential, extensionOfferName, extensionOfferValue, starterExtensionOffers, workspaceExtensions, type OfferedExtension,
+} from "./mesh-offers.js";
+import { extensionLimits, parseWorkspaceExtension } from "./host-extensions.js";
+import { pikiExtensions } from "./piki-extensions.js";
+import { importedExtensionOffers, importedSettings } from "./mesh-import.js";
 import {
   meshRepositoryValue, meshWorkspaceLimits, NETWORK_SETTING, networkSettingValue, parseMeshRepository, repositorySettingKey, sameRepository, workspaceRepositories, type MeshRepository,
   sessionSettingChange, sessionSettingKey, type SessionSettingName, type SessionSettings,
@@ -757,12 +761,14 @@ export class MeshLogs {
     await this.keep.write(FOLLOW_FILE, JSON.stringify({ version: 1, chosen: { ...await this.#chosen(), [workspace]: successor } }));
   }
 
-  async importWorkspace(name: string, source: { server: string; workspace: string; exportedAt: string }): Promise<string> {
+  async importWorkspace(name: string, source: { server: string; workspace: string; exportedAt: string }, sections: Readonly<Record<string, unknown>> = {}): Promise<string> {
     const { person } = await this.me();
     if (!NAME.test(name) || !name.trim()) throw new MeshError(400, "A workspace's name is 1 to 100 characters");
+    const imported = importedSettings(sections);
     const founding = await this.store.sign(this.signer, "workspace", { actor: person }, {
       type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: randomToken(18), name, founder: person,
-      settings: { "import.source": source },
+      settings: { ...imported.settings, "import.source": source },
+      offers: imported.extensions.length ? importedExtensionOffers(imported.extensions, person, () => randomToken(32)) : starterExtensionOffers(person, () => randomToken(32)),
     });
     return founding.id;
   }
@@ -771,7 +777,7 @@ export class MeshLogs {
     if (!NAME.test(name) || !name.trim()) throw new MeshError(400, "A workspace's name is 1 to 100 characters");
     const { person } = await this.me();
     const founding = await this.store.sign(this.signer, "workspace", { actor: person }, {
-      type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: randomToken(18), name, founder: person,
+      type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: randomToken(18), name, founder: person, offers: starterExtensionOffers(person, () => randomToken(32)),
     });
     return founding.id;
   }
@@ -862,6 +868,21 @@ export class MeshLogs {
     if (!mine.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(403, "A host is offered to a workspace by its own person: it is one of their devices");
     const state = await this.#workspace(workspace);
     return this.#offerOwn(workspace, hostOffer(state, person, device), hostOfferName(device), shared ? { kind: "host", device } : null);
+  }
+
+  async offerExtension(workspace: string, extension: unknown, offered = true): Promise<{ workspace: string; offered: boolean; accepted: boolean; extension?: OfferedExtension }> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    const input = extension && typeof extension === "object" && !Array.isArray(extension) ? extension as Record<string, unknown> : {};
+    let parsed;
+    try { parsed = parseWorkspaceExtension({ source: input.source, tools: input.tools ?? "automatic", settings: input.settings ?? {}, ...(input.integrity === undefined ? {} : { integrity: input.integrity }), enabled: true }); }
+    catch (error) { throw new MeshError(400, error instanceof Error ? error.message : "That isn't an extension"); }
+    const name = extensionOfferName(parsed.source);
+    const standing = state.offers.find(offer => offer.member === person && offer.name === name);
+    if (!offered) return this.#offerOwn(workspace, standing, name, null);
+    const made: OfferedExtension = { source: parsed.source, tools: parsed.tools, settings: parsed.settings, ...(parsed.integrity ? { integrity: parsed.integrity } : {}) };
+    if (!standing && workspaceExtensions(state).length >= extensionLimits.workspace + pikiExtensions.length) throw new MeshError(409, `A workspace has at most ${extensionLimits.workspace} extensions beside Pikibun's own`);
+    return { ...await this.#offerOwn(workspace, standing, name, extensionOfferValue(made)), extension: made };
   }
 
   async lendCredential(workspace: string, credential: LentCredential | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
