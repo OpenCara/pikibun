@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
 
-export async function writePrivate(path: string, content: string, mode: "create" | "replace"): Promise<boolean> {
+export async function writePrivate(path: string, content: string | Uint8Array, mode: "create" | "replace"): Promise<boolean> {
   const temporary = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try {

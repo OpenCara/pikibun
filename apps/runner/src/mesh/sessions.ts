@@ -6,9 +6,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { WorkspaceExtensionsAnswer, WorkspaceSkill, WorkspaceSkills } from "../../../../packages/shared/src/host-extensions.js";
 import { BUNDLE_FORMAT, bundledSkills, bundleKinds, BundleRefused, parseBundle, type Bundle, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import { HostBundles } from "./bundles.js";
+import { backupDigest, HostBackups, HostParcels } from "./backups.js";
+import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
+import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
-  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBundleRequest, type MeshFrame, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBundleRequest, type MeshFrame, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
   type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -35,7 +38,7 @@ import { RunnerError } from "../protocol.js";
 import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
 import { shapedAnswer } from "./answers.js";
 import {
-  admission, adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
+  admission, adoptedBinding, meshRunnerDirectory, movedBinding, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
 import { hostShared, lentBy, namesBundle, workspaceBundles, workspaceExtensions, type BundleOffer, type OfferedBundle } from "../../../../packages/shared/src/mesh-offers.js";
 import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, workspaceSessionSetting, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
@@ -89,6 +92,8 @@ const NOT_THROUGH_HERE = "This host uses no credential of its person's for that"
 const PACKED_AT_ONCE = 10;
 const DAY_MS = 86_400_000;
 const BUNDLE_TIMEOUT = 20_000;
+const PARCEL_TIMEOUT = 4 * 60_000;
+const NO_PARCEL = "That host has set nothing aside for this one under that name, or it waited longer than fifteen minutes";
 const BUNDLE_RETRY_MS = 60_000;
 const BUNDLE_WAIT_MS = 1_500;
 const BUNDLE_PEERS = 12;
@@ -255,6 +260,8 @@ export class MeshSessions {
 
   readonly credentials: HostCredentials;
   readonly bundles: HostBundles;
+  readonly backups: HostBackups;
+  readonly #parcels: HostParcels;
   readonly #bundleMisses = new Map<string, number>();
   readonly #bundleFetches = new Map<string, Promise<Bundle | undefined>>();
   readonly own: OwnRequests;
@@ -268,8 +275,10 @@ export class MeshSessions {
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
     this.credentials = new HostCredentials(directory);
     this.bundles = new HostBundles(directory);
+    this.backups = new HostBackups(directory);
+    this.#parcels = new HostParcels(directory, this.#now);
     this.host = options.host;
-    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles);
+    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, (action, body) => this.#ownBackups(action, body));
     const between = this.#betweenHost();
     this.#between = new SessionsBetween(directory, between);
     this.#schedules = new HostSchedules(directory, between);
@@ -1149,16 +1158,28 @@ export class MeshSessions {
       if (!source || !judged?.workspace || judged.workspace.id !== workspace.id || !judged.decision.allowed) throw new MeshError(404, "This host has no such session of this workspace to fork, or you may not read it");
       if ((await this.#record(source.id)).packedAt) throw new MeshError(409, "That session's files are packed. Unarchive it to fork it");
     }
+    if (request.from && !(runtime.restore && runtime.restores)) throw new MeshError(409, "This host makes no session from another's files: that takes a Linux host with the sandbox");
+    const received = request.from ? await this.#fetched(request.from) : undefined;
+    if (received && received.binding.owner.id !== asker.person) throw new MeshError(403, "Only a session's owner moves it to another host, or starts one from its backup");
+    if (received && await this.#current(received.binding.session.workspaceId).catch(() => "") !== workspace.id) throw new MeshError(409, "That session is another workspace's");
     const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
     this.#starting.set(request.session, planned);
     try {
-      const hosted = await runtime.start({
-        id: request.session, workspace: workspace.id, title: request.title, model: request.model,
-        owner: this.#owner(asker.person, user?.settings),
-        host: { device: this.logs.device, person: host.person },
-        ...(request.onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
-      });
+      const same = received?.binding.session.connectorId === this.logs.device;
+      const hosted = received
+        ? await runtime.restore!(movedBinding(received.binding, { id: request.session, title: request.title, model: request.model, owner: this.#owner(asker.person, user?.settings),
+          host: { device: this.logs.device, person: host.person }, same }, planned.createdAt),
+        { session: received.binding.session.id, sha256: request.from!.sha256, size: request.from!.size, migration: !same }, received.bytes).catch(error => {
+          throw error instanceof RunnerError ? new MeshError(error.status, plain(error.message, 300, "The session couldn't be made from what the other host sent")) : error;
+        })
+        : await runtime.start({
+          id: request.session, workspace: workspace.id, title: request.title, model: request.model,
+          owner: this.#owner(asker.person, user?.settings),
+          host: { device: this.logs.device, person: host.person },
+          ...(request.onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
+        });
       this.#allow(asker, workspace.id, STARTED, hosted);
+      if (received) await received.done(hosted.id);
       if (request.fork) {
         try { await runtime.act(hosted.id, "fork", asker.person, { sourceSessionId: request.fork.session, entryId: request.fork.entry }); }
         catch (error) {
@@ -1168,7 +1189,8 @@ export class MeshSessions {
       }
       const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
       await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(brief ? { brief: true as const } : {}),
-        ...(request.name ? { naming: true as const } : {}) }, asker.person, request.fork ? "session.forked" : "session.created", request.fork ? { from: request.fork.session } : {})));
+        ...(request.name ? { naming: true as const } : {}) }, asker.person, received ? "session.received" : request.fork ? "session.forked" : "session.created",
+      received ? { from: request.from!.host, session: received.binding.session.id } : request.fork ? { from: request.fork.session } : {})));
       return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id) } };
     } catch (error) {
       if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));
@@ -1244,6 +1266,11 @@ export class MeshSessions {
         return { owner: hosted.owner, grants: Object.entries(grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) };
       });
     }
+    if (action === "handover" || action === "backup") {
+      if (!input || !only("to", "conversationOnly") || (input.conversationOnly !== undefined && typeof input.conversationOnly !== "boolean")
+        || (input.to !== undefined && (typeof input.to !== "string" || !IDENTITY_KEY.test(input.to)))) throw new RunnerError(400, "A session is sent to a host named by its device key, whole or its conversation only");
+      return this.#send(asker, hosted, judged, action, input.to as string | undefined, input.conversationOnly === true);
+    }
     if (action === "connections") return this.#between.connections(hosted, asker.person);
     if (action === "schedules") return this.#schedules.listing(hosted, asker.person);
     if (action === "schedule") {
@@ -1277,6 +1304,131 @@ export class MeshSessions {
     const answer = await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body);
     if ((action === "submit" || action === "ask") && kept.naming && typeof input?.content === "string" && namesSession(input.content)) this.#nameLater(hosted, input.content);
     return shapedAnswer(action, answer);
+  }
+
+  async #send(asker: Asker, hosted: HostedSession, judged: Judged, action: "handover" | "backup", to: string | undefined, conversationOnly: boolean): Promise<unknown> {
+    const me = await this.logs.me();
+    const here = to === undefined || to === this.logs.device;
+    if (action === "handover") {
+      if (here) throw new RunnerError(400, to ? "This session is on that host already" : "A session is handed to a host, named by its device key");
+      if (!await this.#hostOf(judged.workspace!.state, to!)) throw new RunnerError(404, "That isn't a host of a member of this session's workspace");
+    } else if (here) {
+      if (hosted.owner !== me.person) throw new RunnerError(403, "A host keeps backups for its own person: name one of your own hosts to send this session's to");
+    } else if (!(await this.logs.store.user(hosted.owner))?.devices.some(device => device.key === to && device.kind === "host")) {
+      throw new RunnerError(403, "A session's backup goes to a host of its owner's, and to no other");
+    }
+    const made = await this.#serving().act(hosted.id, "backup", asker.person, conversationOnly ? { conversationOnly: true } : {}) as { conversationOnly?: unknown } | null;
+    if (!made || typeof made !== "object") throw new RunnerError(502, "The session gave an invalid backup");
+    const bytes = Buffer.from(JSON.stringify(made));
+    const only = made.conversationOnly === true;
+    const title = (await this.#record(hosted.id)).title ?? hosted.title;
+    if (action === "backup" && here) {
+      const backup = await this.backups.put({ sessionId: hosted.id, workspace: judged.workspace!.id, owner: hosted.owner, title, createdAt: new Date(this.#now()).toISOString(), from: this.logs.device,
+        ...(only ? { conversationOnly: true as const } : {}) }, bytes);
+      await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted(await this.#record(hosted.id), asker.person, "session.backup.created", { backup: backup.id, ...(only ? { conversationOnly: true } : {}) })));
+      return { backup };
+    }
+    const parcel = await this.#parcels.make({ to: to!, kind: action === "handover" ? "move" : "backup", session: hosted.id, workspace: judged.workspace!.id, owner: hosted.owner, title, conversationOnly: only }, bytes);
+    return { parcel: parcel.id, sha256: parcel.sha256, size: parcel.size, host: this.logs.device };
+  }
+
+  async parcel(request: MeshParcelRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
+    const standing = deviceStanding(await this.logs.store.user(request.person), peer, this.#now(), asked.proven());
+    if (standing !== "enrolled") throw new MeshError(403, "This host's copy of that person's log doesn't list this device as one it answers");
+    const parcel = this.#parcels.get(request.id, peer);
+    if (!parcel) throw new MeshError(404, NO_PARCEL);
+    if (!request.done) {
+      const bytes = await this.#parcels.bytes(parcel);
+      this.#allow({ person: request.person, device: peer }, parcel.workspace, `parcel:${parcel.kind}`, undefined, undefined, false);
+      return { type: "session", status: 200, body: JSON.parse(Buffer.from(bytes).toString("utf8")) as unknown };
+    }
+    await this.#parcels.drop(parcel.id);
+    const hosted = parcel.kind === "move" ? await this.#runtime?.session(parcel.session) : undefined;
+    if (hosted) {
+      await this.#runtime!.act(hosted.id, "stop", hosted.owner, {}).catch(() => undefined);
+      await this.#oneAtATime(hosted.id, async () => {
+        const kept = await this.#record(hosted.id);
+        await this.#saveRecord(hosted.id, this.#noted({ ...kept, archivedAt: kept.archivedAt ?? new Date(this.#now()).toISOString() }, hosted.owner, "session.moved", { to: peer, ...(request.session ? { session: request.session } : {}) }));
+      });
+    }
+    return { type: "ok" };
+  }
+
+  async #addressOf(device: string): Promise<MeshAddress | undefined> {
+    const mine = (await this.logs.me()).state.devices.find(item => item.key === device && item.kind === "host");
+    if (mine?.address) return mine.address;
+    for (const workspace of await this.logs.workspaces()) {
+      const found = (await this.logs.peers([workspace.id]).catch(() => [])).find(address => address.device === device);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  async #fetched(from: MeshParcelSource): Promise<{ bytes: Uint8Array; binding: RunnerBinding; conversationOnly: boolean; done(session?: string): Promise<void> }> {
+    let bytes: Uint8Array;
+    let done: (session?: string) => Promise<void>;
+    if (from.host === this.logs.device) {
+      const parcel = this.#parcels.get(from.parcel, this.logs.device);
+      if (!parcel) throw new MeshError(404, NO_PARCEL);
+      bytes = await this.#parcels.bytes(parcel);
+      done = () => this.#parcels.drop(parcel.id);
+    } else {
+      const address = await this.#addressOf(from.host);
+      if (!address || !this.endpoint) throw new MeshError(404, "That isn't a host this one knows where to reach: it is none of your own, and no host of a member of a workspace this host keeps");
+      const person = (await this.logs.me()).person;
+      const endpoint = this.endpoint;
+      const answer = await endpoint.ask(address, { type: "parcel", person, id: from.parcel }, "session", { timeoutMs: PARCEL_TIMEOUT });
+      if (answer.status !== 200) throw new MeshError(502, "The other host didn't give what it had set aside");
+      bytes = Buffer.from(JSON.stringify(answer.body));
+      done = async session => {
+        await endpoint.ask(address, { type: "parcel", person, id: from.parcel, done: true, ...(session ? { session } : {}) }, "ok", { timeoutMs: BUNDLE_TIMEOUT })
+          .then(() => undefined, error => this.#failures.report("Telling a host that what it sent arrived failed", error));
+      };
+    }
+    if (bytes.length !== from.size || backupDigest(bytes) !== from.sha256) throw new MeshError(502, "What the other host sent isn't what it said it had set aside");
+    const value = JSON.parse(Buffer.from(bytes).toString("utf8")) as { binding?: RunnerBinding; conversationOnly?: unknown } | null;
+    const binding = value?.binding;
+    if (!binding?.session || typeof binding.session.id !== "string" || typeof binding.session.workspaceId !== "string" || typeof binding.owner?.id !== "string" || typeof binding.session.title !== "string") {
+      throw new MeshError(502, "What the other host sent isn't a session");
+    }
+    return { bytes, binding, conversationOnly: value?.conversationOnly === true, done };
+  }
+
+  async #ownBackups(action: "backups" | "backup-take" | "backup-hand" | "backup-remove" | "host-storage", body: unknown): Promise<unknown> {
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    const me = await this.logs.me();
+    if (action === "host-storage") return { storage: "storage" in input ? await this.backups.setStorage(input.storage) : await this.backups.storage() };
+    if (action === "backups") return { backups: (await this.backups.list()).filter(backup => backup.owner === me.person), storage: await this.backups.storage() };
+    if (action === "backup-remove") {
+      if (typeof input.id !== "string") throw new RunnerError(400, "A backup is removed by its ID");
+      if (!await this.backups.remove(input.id)) throw new RunnerError(404, "This host keeps no backup with that ID");
+      return { removed: true };
+    }
+    if (action === "backup-hand") {
+      if (typeof input.id !== "string" || typeof input.to !== "string" || !IDENTITY_KEY.test(input.to)) throw new RunnerError(400, "A backup is handed to a host, named by its device key");
+      if (input.to !== this.logs.device && !await this.#addressOf(input.to)) throw new RunnerError(404, "That isn't a host this one knows: it is none of your own, and no host of a member of a workspace this host keeps");
+      const found = await this.backups.read(input.id);
+      if (!found || found.backup.owner !== me.person) throw new RunnerError(404, "This host keeps no backup with that ID");
+      const parcel = await this.#parcels.make({ to: input.to, kind: "restore", session: found.backup.sessionId, workspace: found.backup.workspace, owner: found.backup.owner, title: found.backup.title,
+        conversationOnly: found.backup.conversationOnly === true }, found.bytes);
+      return { parcel: parcel.id, sha256: parcel.sha256, size: parcel.size, host: this.logs.device, session: found.backup.sessionId, title: found.backup.title };
+    }
+    const from = { host: input.host, parcel: input.parcel, sha256: input.sha256, size: input.size } as MeshParcelSource;
+    if (typeof from.host !== "string" || !IDENTITY_KEY.test(from.host) || typeof from.parcel !== "string" || typeof from.sha256 !== "string" || !Number.isSafeInteger(from.size)) {
+      throw new RunnerError(400, "A backup is taken from the host that made it, by the name that host gave it");
+    }
+    let fetched;
+    try { fetched = await this.#fetched(from); }
+    catch (error) {
+      if (error instanceof MeshError) throw new RunnerError(error.status, error.message);
+      throw error;
+    }
+    if (fetched.binding.owner.id !== me.person) throw new RunnerError(403, "A host keeps backups of its own person's sessions");
+    const workspace = await this.#current(fetched.binding.session.workspaceId).catch(() => fetched.binding.session.workspaceId);
+    const backup = await this.backups.put({ sessionId: fetched.binding.session.id, workspace, owner: me.person, title: fetched.binding.session.title.slice(0, 200), createdAt: new Date(this.#now()).toISOString(), from: from.host,
+      ...(fetched.conversationOnly ? { conversationOnly: true as const } : {}) }, fetched.bytes);
+    await fetched.done();
+    return { backup };
   }
 
   #nameLater(hosted: HostedSession, content: string): void {
@@ -1481,6 +1633,7 @@ export class MeshSessions {
     await this.namings();
     await this.#between.close();
     await this.#schedules.close();
+    await this.#parcels.close();
     await this.#ledger.flush();
   }
 }

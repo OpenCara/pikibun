@@ -83,7 +83,7 @@ export interface SessionStart {
   directory?: string;
 }
 
-export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel" | "title" | "fork">
+export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel" | "title" | "fork" | "backup">
   | "pack" | "unpack";
 
 export interface SessionRuntime {
@@ -94,6 +94,8 @@ export interface SessionRuntime {
   act(session: string, action: RuntimeAction, person: string, body: unknown): Promise<unknown>;
   view(session: string): Promise<SessionView>;
   adopt?(made: ServerMade, binding: RunnerBinding): Promise<HostedSession>;
+  readonly restores?: boolean;
+  restore?(binding: RunnerBinding, source: { session: string; sha256: string; size: number; migration: boolean }, bytes: Uint8Array): Promise<HostedSession>;
   resume?(): Promise<void>;
   close(): Promise<void>;
 }
@@ -149,6 +151,18 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
   };
 }
 
+export function movedBinding(source: RunnerBinding, to: Pick<SessionStart, "id" | "title" | "model" | "owner" | "host"> & { same: boolean }, createdAt: string): RunnerBinding {
+  const branch = sessionBranchName(to.title, to.id);
+  if (to.same) return { ...source, session: { ...source.session, id: to.id, title: to.title, createdAt, status: "ready", branch } };
+  const binding = meshBinding({ id: to.id, workspace: source.session.workspaceId, title: to.title, model: to.model, owner: to.owner, host: to.host }, createdAt);
+  const { repositories, repositoryMode } = source.session;
+  return {
+    ...binding,
+    session: { ...binding.session, ...(repositories?.length ? { repositories } : {}), ...(repositoryMode ? { repositoryMode } : {}) },
+    agent: { ...binding.agent, instructions: source.agent.instructions },
+  };
+}
+
 export function serverMade(value: unknown, id: string): RunnerBinding | undefined {
   const binding = value as Partial<RunnerBinding> | null;
   const text = (field: unknown, most: number): field is string => typeof field === "string" && field.length > 0 && field.length <= most && !/[\x00-\x1f\x7f]/.test(field);
@@ -200,6 +214,7 @@ export function adoptedBinding(server: RunnerBinding, to: Pick<SessionStart, "wo
 export class RunnerRuntime implements SessionRuntime {
   readonly #service: RunnerService;
   readonly #hosted = new Map<string, HostedSession>();
+  readonly #restoring = new Map<string, Uint8Array>();
   #ready?: Promise<void>;
 
   constructor(private readonly options: RunnerRuntimeOptions, authority: SessionAuthority) {
@@ -231,7 +246,7 @@ export class RunnerRuntime implements SessionRuntime {
       gitDirect: async (session, request) => authority.gitDirect(await this.#hostedBy(session), request),
       gitRelay: async (session, request) => authority.gitRelay(await this.#hostedBy(session), request),
       apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach),
-      readBackup: refuse,
+      readBackup: async restore => this.#restoring.get(restore.id) ?? refuse(),
       pushCredential: async request => authority.pushCredential(await this.#hostedBy(request.sessionId), request),
       pushComplete: async request => authority.pushComplete(await this.#hostedBy(request.sessionId), request),
       githubRead: async request => authority.githubRead(await this.#hostedBy(request.sessionId), request),
@@ -337,6 +352,26 @@ export class RunnerRuntime implements SessionRuntime {
     if (!planned) throw new RunnerError(400, "Invalid session");
     await this.#service.adopt(made.directory, made.home, binding);
     this.#hosted.set(made.id, planned);
+    return planned;
+  }
+
+  get restores(): boolean {
+    return process.platform === "linux" && this.options.runner?.unsandboxed !== true;
+  }
+
+  async restore(binding: RunnerBinding, source: { session: string; sha256: string; size: number; migration: boolean }, bytes: Uint8Array): Promise<HostedSession> {
+    await this.#started();
+    const planned = hostedSession(binding, binding.session.id);
+    if (!planned) throw new RunnerError(400, "Invalid session");
+    const id = randomBytes(16).toString("hex");
+    this.#restoring.set(id, bytes);
+    try {
+      await this.#service.restore({ binding, restore: { id, sourceSessionId: source.session, backupId: randomBytes(16).toString("hex"), sha256: source.sha256, size: source.size, downloadToken: "mesh",
+        ...(source.migration ? { migration: true as const } : {}) } }, this.#ticket(planned, "restore", binding.owner.id));
+    } finally {
+      this.#restoring.delete(id);
+    }
+    this.#hosted.set(planned.id, planned);
     return planned;
   }
 

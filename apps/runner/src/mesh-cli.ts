@@ -193,6 +193,18 @@ Extensions:
                           at skills/<name>/SKILL.md. --name names it where the
                           folder's own name won't do
 
+Backups:
+  backups                 The backups this host keeps of your sessions. A session is
+                          backed up, moved to another host and restored from the app
+  storage                 Where this host saves the backups it keeps
+  storage folder PATH     Save them in a folder, named by its absolute path
+  storage s3 BUCKET       Save them in an S3 bucket, with --access-key and the secret
+                          key read from standard input or from --token-file.
+                          --region names its region (us-east-1 unless given),
+                          --endpoint the address of a provider that isn't AWS, and
+                          --prefix a folder inside the bucket
+  storage host            Save them in this host's own state again
+
 This host's own settings:
   host                    This host's own settings: how long its commands may run,
                           its browser and tunnels, its repository cache, the
@@ -508,6 +520,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
     "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
+    region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -912,6 +925,41 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(!offered.offered ? "Withdrew that extension from the workspace.\n"
       : offered.accepted ? `Sessions of that workspace now run ${offered.extension?.source ?? rest[1]} on the hosts that have it.\n`
         : `${offered.extension?.source ?? rest[1]} is offered to that workspace. Its sessions run it once an owner or admin accepts the offer ("pikibun mesh accept").\n`);
+    return;
+  }
+  if (command === "backups" && takes(0)) {
+    await mine(context);
+    const { backups } = await act<{ backups: { id: string; sessionId: string; title: string; size: number; createdAt: string; from: string; storage: string; conversationOnly?: true }[] }>(context, { type: "backups" }, "none");
+    if (!backups.length) write("This host keeps no backup. A session's owner backs it up from the app, to a host of their own.\n");
+    for (const backup of backups) {
+      write(`${backup.title}\n  ${backup.conversationOnly ? "its conversation only, " : ""}${Math.ceil(backup.size / 1024)} KB, made ${backup.createdAt} on host ${backup.from.slice(0, 8)}, saved ${backup.storage === "host" ? "in this host's own state" : backup.storage === "s3" ? "in its S3 bucket" : "in its folder"}\n  ${backup.id}\n`);
+    }
+    return;
+  }
+  if (command === "storage" && rest.length <= 2) {
+    await mine(context);
+    const said = (storage: { kind: string; directory?: string; bucket?: string; region?: string; endpoint?: string; prefix?: string }) => (storage.kind === "filesystem" ? `in the folder ${storage.directory}`
+      : storage.kind === "s3" ? `in the S3 bucket ${storage.bucket}${storage.prefix ? `, under ${storage.prefix}` : ""}, ${storage.endpoint ? `at ${storage.endpoint}` : `in ${storage.region}`}` : "in its own state");
+    if (!rest.length) {
+      write(`This host saves the backups it keeps ${said((await act<{ storage: { kind: string } }>(context, { type: "storage" }, "none")).storage)}.\n`);
+      return;
+    }
+    let storage: Json;
+    if (rest[0] === "host" && takes(1)) storage = null;
+    else if (rest[0] === "folder" && takes(2)) storage = { kind: "filesystem", directory: rest[1]! };
+    else if (rest[0] === "s3" && takes(2)) {
+      if (values["access-key"] === undefined) throw new ConnectorSetupError("An S3 bucket is used with an access key: give it with --access-key, and its secret key on standard input or with --token-file.");
+      let secret: string;
+      try { secret = (values["token-file"] === undefined ? await input() : await readFile(resolve(values["token-file"]), "utf8")).trim(); }
+      catch (error) {
+        if (error instanceof ConnectorSetupError) throw new ConnectorSetupError("Give the secret key on standard input, or name a file that holds it with --token-file.");
+        throw new ConnectorSetupError("That file with the secret key couldn't be read.");
+      }
+      storage = { kind: "s3", bucket: rest[1]!, region: values.region ?? "us-east-1", accessKeyId: values["access-key"], secretAccessKey: secret,
+        ...(values.endpoint === undefined ? {} : { endpoint: values.endpoint }), ...(values.prefix === undefined ? {} : { prefix: values.prefix }) };
+    } else throw new ConnectorSetupError("A host saves backups in a folder (storage folder PATH), an S3 bucket (storage s3 BUCKET) or its own state (storage host).");
+    const set = await refusing(() => act<{ storage: { kind: string } }>(context, { type: "storage", storage }, "none"));
+    write(`This host now saves the backups it keeps ${said(set.storage)}. The ones it made before stay where they were saved.\n`);
     return;
   }
   if (command === "skills" && takes(1)) {

@@ -148,6 +148,7 @@ export class HostMesh {
         if (request.type === "through") return sessions.through(request, peer, asked);
         if (request.type === "relay") return sessions.relay(request, peer, asked);
         if (request.type === "bundle") return sessions.bundle(request, peer, asked);
+        if (request.type === "parcel") return sessions.parcel(request, peer, asked);
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
       },

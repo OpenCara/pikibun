@@ -1,5 +1,5 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
-import { decodeMeshCode, type MeshAddress, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
+import { decodeMeshCode, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { listSessions } from "../../shared/src/mesh-asks";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
@@ -36,6 +36,7 @@ const ASK_MS = 8_000;
 const AWAY_MS = 30_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
+const MOVE_MS = 5 * 60_000;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
 
 export interface MeshDoorOptions {
@@ -206,7 +207,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       id: found.host.device, ownerId: found.host.person, ownerName: found.host.owner ?? shortId(found.host.person), name: found.host.name, createdAt: "", revokedAt: null,
       online: found.state === "listed", models: found.models.map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name })),
       workspaceIds: found.host.offer === "accepted" ? [workspace] : [], connectedWorkspaceIds: [workspace],
-      capabilities: { platform: "", sandbox: false, productionShell: false, chatOptions: true, chatImages: true, fileUploads: true, fileBrowser: true, artifacts: true, sessionResources: true },
+      capabilities: { platform: "", sandbox: false, productionShell: false, chatOptions: true, chatImages: true, fileUploads: true, fileBrowser: true, artifacts: true, sessionResources: true, hostMigration: true },
       ...(found.host.yours ? { role: "owner" as const } : {}), mesh,
     };
   }
@@ -256,6 +257,74 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
     if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : "The session's host refused that.");
     return said;
+  }
+
+  async function listed(name: string): Promise<{ at: Located; summary: MeshSessionSummary; workspace: string }> {
+    const at = await locate(name);
+    const { person } = await identity();
+    for (const workspace of await workspaces()) {
+      if (!(await client.hosts(workspace.id)).some(item => item.device === at.host.device)) continue;
+      const answer = await listSessions(client.endpoint, person, at.address, workspace.id, { timeoutMs: askMs }).catch((error: unknown) => {
+        if (error instanceof MeshError && error.status === 404) return undefined;
+        throw error;
+      });
+      const summary = answer?.sessions.find(item => item.id === at.session);
+      if (answer && summary) return { at, summary, workspace: answer.workspace };
+    }
+    throw new ApiError(404, "not_found", "This host has no such session for you.");
+  }
+
+  async function slowly(at: Located, action: MeshSessionAction, body: unknown): Promise<Record<string, unknown>> {
+    const answer = await client.act(at.address, at.session, action, body, { timeoutMs: MOVE_MS });
+    const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
+    if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : "The session's host refused that.");
+    return said;
+  }
+
+  function parcelOf(said: Record<string, unknown>): MeshParcelSource {
+    if (typeof said.host !== "string" || typeof said.parcel !== "string" || typeof said.sha256 !== "string" || !Number.isSafeInteger(said.size)) throw new ApiError(502, "invalid_answer", "The host's answer wasn't understood.");
+    return { host: said.host, parcel: said.parcel, sha256: said.sha256, size: said.size as number };
+  }
+
+  const titled = (value: unknown): string => (typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "");
+
+  async function made(summary: MeshSessionSummary, host: WorkspaceHost, held: { id: string; state: WorkspaceLogState }): Promise<SessionRecord> {
+    forget(held.id);
+    const { person } = await identity();
+    const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
+    return record(summary, { host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names);
+  }
+
+  interface KeptBackup { id: string; sessionId: string; size: number; sha256: string; createdAt: string; from: string; conversationOnly?: true }
+
+  function keptBackup(value: unknown, host: string): KeptBackup {
+    const item = value as Partial<KeptBackup> | null;
+    if (!item || typeof item.id !== "string" || typeof item.sessionId !== "string" || !Number.isSafeInteger(item.size) || typeof item.sha256 !== "string" || typeof item.createdAt !== "string" || typeof item.from !== "string") {
+      throw new ApiError(502, "invalid_answer", `${host}'s answer wasn't understood.`);
+    }
+    return { id: item.id, sessionId: item.sessionId, size: item.size as number, sha256: item.sha256, createdAt: item.createdAt, from: item.from, ...(item.conversationOnly === true ? { conversationOnly: true as const } : {}) };
+  }
+
+  const backupRow = (backup: KeptBackup, session: string, host: OwnHost) => ({
+    id: backup.id, sessionId: session, size: backup.size, sha256: backup.sha256, createdAt: backup.createdAt, ...(backup.conversationOnly ? { conversationOnly: true as const } : {}), connectorId: host.device, connectorName: host.name,
+  });
+
+  async function keptBackups(): Promise<{ found: { host: OwnHost; backup: KeptBackup }[]; reached: number }> {
+    const found: { host: OwnHost; backup: KeptBackup }[] = [];
+    let reached = 0;
+    await Promise.all((await client.ownHosts()).filter(host => host.address).map(async host => {
+      let said: Record<string, unknown>;
+      try { said = await ownAsk(host, "backups"); }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return;
+      }
+      reached++;
+      for (const item of Array.isArray(said.backups) ? said.backups : []) {
+        try { found.push({ host, backup: keptBackup(item, host.name) }); } catch { }
+      }
+    }));
+    return { found, reached };
   }
 
   async function found(name: string): Promise<SessionRecord> {
@@ -337,9 +406,9 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   interface KeptAccount extends GitAccount { repositories?: string[]; username?: string; hosts: string[] }
 
-  async function ownAsk(host: OwnHost, action: Parameters<MeshClient["askOwn"]>[1], body?: unknown): Promise<Record<string, unknown>> {
+  async function ownAsk(host: OwnHost, action: Parameters<MeshClient["askOwn"]>[1], body?: unknown, timeoutMs = askMs): Promise<Record<string, unknown>> {
     let answer;
-    try { answer = await client.askOwn(host.device, action, body, { timeoutMs: askMs }); }
+    try { answer = await client.askOwn(host.device, action, body, { timeoutMs }); }
     catch (error) {
       if (error instanceof MeshError) throw new ApiError(error.status, error.status === 502 || error.status === 504 ? "host_unreachable" : "refused", error.message);
       throw error;
@@ -396,7 +465,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           }] : [])),
         capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
           ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true, hostDirectories: true, hostDirectoryBrowser: true,
-          hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, ...(sandboxed ? { ownerHostSessions: true } : {}) },
+          hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, ...(sandboxed ? { ownerHostSessions: true } : {}),
+          hostMigration: sandboxed && said.platform === "linux" },
       };
     }));
   }
@@ -932,6 +1002,57 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return { session: record(summary, { host: at.host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names) };
       }
       throw new ApiError(404, "not_found", "This host has no such session for you to fork.");
+    },
+    "POST /api/sessions/:session/migrate": async ({ params, body }) => {
+      const model = MODEL_NAME.exec(text(body.modelId, "The model", 400));
+      if (!model) throw invalid("A model is named by its host, its provider and its ID.");
+      const source = await listed(params.session!);
+      const held = await state(source.workspace);
+      const target = (await client.hosts(held.id)).find(item => item.device === model[1]);
+      if (!target?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
+      if (target.device === source.at.host.device) throw invalid("That session is on that host already.");
+      const from = parcelOf(await slowly(source.at, "handover", { to: target.device, ...(body.conversationOnly === true ? { conversationOnly: true } : {}) }));
+      const summary = await client.start(target.address, { workspace: held.id, title: titled(body.title) || source.summary.title, model: { provider: model[2]!, modelId: model[3]! }, from }, { timeoutMs: MOVE_MS });
+      const session = await made(summary, target, held);
+      return { session, migration: { id: from.parcel, status: "completed", sourceSessionId: params.session, targetSessionId: session.id, sourceConnectorId: source.at.host.device, targetConnectorId: target.device } };
+    },
+    "GET /api/sessions/:session/migrations": async ({ params }) => {
+      await locate(params.session!);
+      return { migrations: [] };
+    },
+    "GET /api/sessions/:session/backups": async ({ params }) => {
+      const at = await locate(params.session!);
+      const kept = await keptBackups();
+      const backups = kept.found.filter(item => item.backup.sessionId === at.session && item.backup.from === at.host.device).map(item => backupRow(item.backup, params.session!, item.host))
+        .sort((left, right) => (left.createdAt < right.createdAt ? 1 : left.createdAt > right.createdAt ? -1 : 0));
+      return { backups, enabled: kept.reached > 0, conversationOnlySupported: true };
+    },
+    "POST /api/sessions/:session/backup": async ({ params, body }) => {
+      if (Object.keys(body).some(key => key !== "conversationOnly") || (body.conversationOnly !== undefined && typeof body.conversationOnly !== "boolean")) throw invalid("A backup is whole, or of the conversation only.");
+      const at = await locate(params.session!);
+      const only = body.conversationOnly === true ? { conversationOnly: true } : {};
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      const here = hosts.find(item => item.device === at.host.device);
+      if (here) return { backup: backupRow(keptBackup((await slowly(at, "backup", only)).backup, here.name), params.session!, here) };
+      const chosen = hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "no_host", "A backup is kept by one of your own hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      const from = parcelOf(await slowly(at, "backup", { to: chosen.device, ...only }));
+      return { backup: backupRow(keptBackup((await ownAsk(chosen, "backup-take", from, MOVE_MS)).backup, chosen.name), params.session!, chosen) };
+    },
+    "POST /api/sessions/:session/backups/:backup/restore": async ({ params, body }) => {
+      const source = await listed(params.session!);
+      const kept = (await keptBackups()).found.find(item => item.backup.id === params.backup);
+      if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that backup.");
+      const held = await state(source.workspace);
+      const model = body.modelId === undefined ? undefined : MODEL_NAME.exec(text(body.modelId, "The model", 400));
+      if (body.modelId !== undefined && !model) throw invalid("A model is named by its host, its provider and its ID.");
+      const target = model ? (await client.hosts(held.id)).find(item => item.device === model[1]) : source.at.host;
+      if (!target?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
+      const from = parcelOf(await ownAsk(kept.host, "backup-hand", { id: kept.backup.id, to: target.device }, MOVE_MS));
+      const summary = await client.start(target.address, { workspace: held.id, title: titled(body.title) || source.summary.title, model: model ? { provider: model[2]!, modelId: model[3]! } : source.summary.model, from },
+        { timeoutMs: MOVE_MS });
+      const session = await made(summary, target, held);
+      return { session, restore: { status: "completed", sourceSessionId: params.session, backupId: kept.backup.id, targetSessionId: session.id } };
     },
     "GET /api/sessions/:session/schedules": async ({ params }) => {
       const at = await locate(params.session!);

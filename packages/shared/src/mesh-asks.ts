@@ -1,10 +1,11 @@
 import {
-  parseMeshSessionSummary, type MeshAddress, type MeshFrame, type MeshOwnAction, type MeshResponse, type MeshSessionAction, type MeshSessionSummary,
+  parseMeshSessionSummary, type MeshAddress, type MeshFrame, type MeshOwnAction, type MeshParcelSource, type MeshResponse, type MeshSessionAction, type MeshSessionSummary,
 } from "./mesh.js";
 import { MeshError, type MeshEnd, type MeshEndpoint } from "./mesh-endpoint.js";
 import { randomBytes } from "./mesh-keys.js";
 
 const SESSION_TIMEOUT = 60_000;
+const MOVED_TIMEOUT = 5 * 60_000;
 
 export interface SessionStart {
   workspace: string;
@@ -15,6 +16,7 @@ export interface SessionStart {
   directory?: string;
   name?: true;
   fork?: { session: string; entry: string };
+  from?: MeshParcelSource;
 }
 
 export interface SessionWatch {
@@ -35,7 +37,7 @@ export function listSessions(endpoint: MeshEndpoint, person: string, host: MeshA
 }
 
 export async function startSession(endpoint: MeshEndpoint, person: string, host: MeshAddress, start: SessionStart, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
-  const answer = await endpoint.ask(host, { type: "session-create", person, ...start }, "session", { timeoutMs: SESSION_TIMEOUT, ...options });
+  const answer = await endpoint.ask(host, { type: "session-create", person, ...start }, "session", { timeoutMs: start.from ? MOVED_TIMEOUT : SESSION_TIMEOUT, ...options });
   const session = parseMeshSessionSummary((answer.body as { session?: unknown } | null)?.session);
   if (!session) throw new MeshError(502, "The peer's answer wasn't understood");
   return session;

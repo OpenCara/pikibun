@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HostBundles, readBundleDirectory } from "../apps/runner/src/mesh/bundles.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { ApiError } from "../packages/client/src/api.js";
+import { createMeshDoor, type MeshDoor } from "../packages/client/src/mesh-api.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
@@ -73,6 +78,17 @@ async function joins(owner: Host, workspace: string, member: Host, role: "admin"
 const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
 const identity = (seed: string) => Buffer.alloc(32, seed).toString("base64url");
 const texts = (view: SessionView): string => view.entries.map(entry => entry.text).join("\n");
+
+interface App extends MeshDoor { client: MeshClient }
+
+async function app(t: TestContext, name: string): Promise<App> {
+  const storage = memoryStorage();
+  const client = await MeshClient.open({ transport: irohTransport(), storage, name, relays: "none", bind: "127.0.0.1:0", background: false });
+  t.after(() => client.close());
+  return { client, ...createMeshDoor({ client, keep: storage.keep, askMs: 3_000 }) };
+}
+
+const declined = (status: number, code: string, said?: RegExp) => (error: unknown) => error instanceof ApiError && error.status === status && error.code === code && (!said || said.test(error.message));
 
 const GREET = "---\nname: greet\ndescription: Greets whoever is named, in the team's own words.\n---\n\nSay hello to them by name, then ask what they are working on.\n";
 const REVIEW = "---\nname: review\ndescription: >\n  Reviews a change the way\n  this team does.\ndisable-model-invocation: true\n---\n\nRead the diff first.\n";
@@ -304,4 +320,38 @@ test("a session has its workspace's skills as files in its worktree, a plugin's 
   };
   await shown("TEST_READ .pikibun/skills/workspace/greet/notes/tone.md", /Warm, and short\./);
   await shown("TEST_READ .pikibun/skills/team/review/SKILL.md", /Read the diff first\./);
+});
+
+test("the app offers a workspace a skill through one of its person's hosts, lists what was offered and takes it back", bounded, async t => {
+  const [mine, theirs] = await Promise.all([host(t, "Ana's host"), host(t, "Bo's host")]);
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.enrol(await theirs.logs.enrolCode());
+  await until(async () => { await ana.client.sync(); return ana.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the app knowing where its person's host is reached");
+  await until(async () => { await bo.client.sync(); return bo.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the other app knowing where its person's host is reached");
+  const ws = await mine.logs.foundWorkspace("Team");
+  await joins(mine, ws, theirs, "member");
+  await until(async () => { await ana.client.sync(); await bo.client.sync(); return Promise.all([ana.client.workspaces(), bo.client.workspaces()]); }, found => found.every(list => list.some(item => item.id === ws)), "both apps keeping the workspace");
+  const at = `/api/workspaces/${ws}/skills`;
+  const post = <T>(door: App, path: string, body: unknown = {}) => door.api<T>(path, { method: "POST", body });
+
+  assert.deepEqual(await ana.api(at), { skills: [], answers: true });
+  await assert.rejects(post(bo, at, { name: "greet" }), declined(400, "invalid_input", /with its files/));
+  await assert.rejects(post(bo, at, { kind: "extension", name: "greet", files: [] }), declined(400, "invalid_input"));
+  await assert.rejects(post(bo, at, { name: "greet", files: [{ path: "README.md", text: "none" }] }), declined(400, "refused", /SKILL\.md/));
+  const offered = await post<{ offered: { accepted: boolean }; skill: { name: string; digest: string }; host: string }>(bo, at, { name: "folder", files: [{ path: "SKILL.md", text: GREET }] });
+  assert.deepEqual([offered.offered.accepted, offered.skill.name, offered.host], [false, "greet", theirs.device], "a member's offer waits, and its files are on the member's host");
+  assert.ok(await theirs.sessions.bundles.get(offered.skill.digest));
+
+  const seen = await until(async () => { await ana.client.sync(); return ana.api<{ skills: { id: string; kind: string; name: string; state: string; mine: boolean; memberName: string; skills: { name: string }[] }[] }>(at); }, found => found.skills.length === 1, "the owner's app hearing of the offer");
+  assert.deepEqual(seen.skills.map(item => [item.kind, item.name, item.state, item.mine, item.skills.map(skill => skill.name)]), [["skill", "greet", "offered", false, ["greet"]]]);
+  await ana.api(`/api/workspaces/${ws}/offers/${seen.skills[0]!.id}`, { method: "PUT", body: { answer: "accepted" } });
+  assert.equal((await ana.api<{ skills: { state: string }[] }>(at)).skills[0]!.state, "accepted");
+  const others = await ana.api<{ offers: { name: string }[] }>(`/api/workspaces/${ws}/offers`);
+  assert.ok(others.offers.every(offer => !offer.name.startsWith("skill.")), "skills are listed apart from hosts and credentials");
+
+  await assert.rejects(bo.api(`${at}/${"x".repeat(43)}`, { method: "DELETE" }), declined(404, "not_found"));
+  await until(async () => { await bo.client.sync(); return bo.api<{ skills: { state: string }[] }>(at); }, found => found.skills[0]?.state === "accepted", "the member's app hearing of the answer");
+  assert.deepEqual(await bo.api(`${at}/${seen.skills[0]!.id}`, { method: "DELETE" }), { ok: true });
+  assert.deepEqual((await bo.api<{ skills: unknown[] }>(at)).skills, [], "whoever offered a skill takes it back");
 });

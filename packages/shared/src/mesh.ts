@@ -40,7 +40,7 @@ export interface LogSummary { kind: LogKindName; count: number; digest: string }
 
 export const meshSessionActions = [
   "view", "entries", "artifacts", "resources", "ask", "withdraw", "submit", "stop", "files", "changes", "revert", "upload", "image", "restart", "grants", "grant",
-  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity", "connections", "schedules", "schedule",
+  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity", "connections", "schedules", "schedule", "handover", "backup",
 ] as const;
 export type MeshSessionAction = (typeof meshSessionActions)[number];
 
@@ -57,6 +57,8 @@ export interface MeshThrough {
   repository: string;
 }
 
+export interface MeshParcelSource { host: string; parcel: string; sha256: string; size: number }
+
 export interface MeshPiped {
   status: number;
   headers: Record<string, string>;
@@ -67,7 +69,8 @@ export interface MeshBody {
   cancel(): void;
 }
 
-export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "bundle-put"] as const;
+export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "bundle-put",
+  "backups", "backup-take", "backup-hand", "backup-remove", "host-storage"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
 export interface MeshModel { provider: string; modelId: string; name: string }
@@ -113,7 +116,9 @@ export type MeshRequest =
   | { type: "enrol"; secret: string; kind: (typeof enrolledKinds)[number]; name: string }
   | { type: "join"; secret: string; person: string; address: MeshAddress }
   | { type: "sessions"; person: string; workspace: string }
-  | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string } }
+  | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
+    from?: MeshParcelSource }
+  | { type: "parcel"; person: string; id: string; done?: true; session?: string }
   | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
   | { type: "session-watch"; person: string; session: string; since?: string; brief?: true }
   | { type: "own"; person: string; action: MeshOwnAction; body?: true }
@@ -131,13 +136,21 @@ export type MeshOwnRequest = Extract<MeshRequest, { type: "own" }>;
 export type MeshThroughRequest = Extract<MeshRequest, { type: "through" }>;
 export type MeshRelayRequest = Extract<MeshRequest, { type: "relay" }>;
 export type MeshBundleRequest = Extract<MeshRequest, { type: "bundle" }>;
-export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest>;
+export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
+export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", ...meshSessionRequestTypes, "own", "through", "relay", "bundle"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", ...meshSessionRequestTypes, "own", "through", "relay", "bundle", "parcel"];
 
-export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle"];
+export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel"];
 
 export const meshPipeRequestTypes: readonly MeshRequest["type"][] = ["relay"];
+
+export function meshSlowRequest(request: MeshRequest): boolean {
+  if (request.type === "parcel") return true;
+  if (request.type === "session-create") return request.from !== undefined;
+  if (request.type === "session") return request.action === "handover" || request.action === "backup";
+  return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand");
+}
 
 export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "through") && request.body === true;
 
@@ -176,6 +189,7 @@ const ERROR_TEXT = /^[\x20-\x7e\u00a0-\uffff]{1,300}$/;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{21,127}$/;
 const HOSTED_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const REPOSITORY_ID = /^[0-9a-f]{16}$/;
+const PARCEL_ID = /^[A-Za-z0-9_-]{22}$/;
 const HEADER_VALUE = /^[\x20-\x7e]{1,2000}$/;
 const OBJECT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const GIT_REF = /^refs\/[\x21-\x7e]{1,300}$/;
@@ -326,15 +340,23 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)) {
     return { type: "sessions", person: input.person, workspace: input.workspace };
   }
-  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name", "fork"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+  if (input.type === "parcel" && only(input, ["type", "person", "id"], ["done", "session"]) && text(input.person, LOG_ID) && text(input.id, PARCEL_ID) && (input.done === undefined || input.done === true)
+    && (input.session === undefined || (input.done === true && text(input.session, HOSTED_SESSION_ID)))) {
+    return { type: "parcel", person: input.person, id: input.id, ...(input.done === true ? { done: true as const } : {}), ...(typeof input.session === "string" ? { session: input.session } : {}) };
+  }
+  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name", "fork", "from"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
     && text(input.session, SESSION_ID) && text(input.title, SESSION_TITLE) && input.title.trim().length > 0 && (input.onHost === undefined || input.onHost === true) && (input.name === undefined || input.name === true)
     && (input.directory === undefined || (input.onHost === true && validHostDirectory(input.directory)))) {
     const model = parseModelChoice(input.model);
     const from = input.fork === undefined ? undefined : record(input.fork);
     const fork = from && only(from, ["session", "entry"]) && text(from.session, HOSTED_SESSION_ID) && typeof from.entry === "string" && /^[^\x00-\x1f\x7f]{1,64}$/.test(from.entry)
       ? { session: from.session, entry: from.entry } : undefined;
-    if (model && (input.fork === undefined || fork)) {
-      return { type: "session-create", person: input.person, workspace: input.workspace, session: input.session, title: input.title, model, ...(fork ? { fork } : {}),
+    const sent = input.from === undefined ? undefined : record(input.from);
+    const source = sent && only(sent, ["host", "parcel", "sha256", "size"]) && text(sent.host, IDENTITY_KEY) && text(sent.parcel, PARCEL_ID) && text(sent.sha256, DIGEST)
+      && Number.isSafeInteger(sent.size) && (sent.size as number) > 0 && (sent.size as number) <= meshLimits.sessionAnswerBytes
+      ? { host: sent.host, parcel: sent.parcel, sha256: sent.sha256, size: sent.size as number } : undefined;
+    if (model && (input.fork === undefined || fork) && (input.from === undefined || (source && !fork && input.onHost === undefined))) {
+      return { type: "session-create", person: input.person, workspace: input.workspace, session: input.session, title: input.title, model, ...(fork ? { fork } : {}), ...(source ? { from: source } : {}),
         ...(input.onHost === true ? { onHost: true as const } : {}), ...(typeof input.directory === "string" ? { directory: input.directory } : {}),
         ...(input.name === true ? { name: true as const } : {}) };
     }

@@ -1,6 +1,6 @@
 import { base64url, fromBase64url } from "./identity.js";
 import {
-  carriesBody, meshLargeAnswerTypes, meshPipeRequestTypes, parseMeshPiped, type MeshBody, type MeshPiped, type MeshRelayRequest,
+  carriesBody, meshLargeAnswerTypes, meshPipeRequestTypes, meshSlowRequest, parseMeshPiped, type MeshBody, type MeshPiped, type MeshRelayRequest,
   MESH_ALPN, meshEndpointRequestTypes, meshLimits, meshRequestType, meshRequestTypes, meshStreamRequestTypes, parseMeshAddress, parseMeshFrame, parseMeshRequest, parseMeshResponse, sameMeshAddress,
   validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshEndpointRequest, type MeshFrame, type MeshHandledRequest, type MeshRequest, type MeshResponse,
@@ -16,6 +16,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const REQUEST_TIMEOUT = 15_000;
 const SERVE_TIMEOUT = 30_000;
+const SLOW_SERVE_TIMEOUT = 5 * 60_000;
 const CLOSE_TIMEOUT = 10_000;
 const PATH_TIMEOUT = 2_000;
 const WATCH_IDLE_TIMEOUT = 45_000;
@@ -435,7 +436,7 @@ export class MeshEndpoint {
         }
       } else {
         const answer = "refusal" in parsed ? parsed.refusal
-          : early ?? await within(this.#respond(parsed.request, link, exchange), SERVE_TIMEOUT) ?? refusal(500, `This ${this.#called} gave no answer`);
+          : early ?? await within(this.#respond(parsed.request, link, exchange), meshSlowRequest(parsed.request) ? SLOW_SERVE_TIMEOUT : SERVE_TIMEOUT) ?? refusal(500, `This ${this.#called} gave no answer`);
         const limit = answer.type === "session" ? meshLimits.sessionAnswerBytes : meshLimits.answerBytes;
         let bytes = encoder.encode(JSON.stringify(answer));
         if (bytes.length > limit) bytes = encoder.encode(JSON.stringify(refusal(500, "The answer was too large to send")));

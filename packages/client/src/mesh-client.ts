@@ -11,7 +11,7 @@ import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identit
 import type { Json } from "../../shared/src/log-rules";
 import {
   decodeMeshAddress, decodeMeshCode, invitedRoles, isMeshSessionRequest,
-  type MeshAddress, type MeshModel, type MeshOwnAction, type MeshSessionAction, type MeshSessionSummary,
+  type MeshAddress, type MeshModel, type MeshOwnAction, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary,
 } from "../../shared/src/mesh";
 import { askOwn, askSession, listSessions, newSessionId, startSession, watchSession, type SessionWatch, type WatchedFrame } from "../../shared/src/mesh-asks";
 import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport } from "../../shared/src/mesh-endpoint";
@@ -160,7 +160,7 @@ export class MeshClient {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
         if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
-        if (request.type === "bundle") throw new MeshError(404, "This device keeps no skills' files: ask a host of whoever offered them");
+        if (request.type === "bundle" || request.type === "parcel") throw new MeshError(404, "This device keeps no files to give: ask a host");
         return logs.answer(request, peer, asked);
       },
     });
@@ -491,12 +491,14 @@ export class MeshClient {
     }));
   }
 
-  async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string } },
+  async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
+    from?: MeshParcelSource },
     options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
     const { person } = await this.logs.me();
     return startSession(this.endpoint, person, host, {
       workspace: await this.logs.current(start.workspace), session: start.session ?? newSessionId(), title: start.title, model: start.model,
       ...(start.onHost ? { onHost: true as const } : {}), ...(start.onHost && start.directory ? { directory: start.directory } : {}), ...(start.name ? { name: true as const } : {}), ...(start.fork ? { fork: start.fork } : {}),
+      ...(start.from ? { from: start.from } : {}),
     }, options);
   }
 

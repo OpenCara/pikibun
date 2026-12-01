@@ -18,6 +18,7 @@ import { createFilled } from "../private-file.js";
 import { ImportedMembers } from "../imported-members.js";
 import type { HostLogs } from "./logs.js";
 import { MeshSessions } from "./sessions.js";
+import { RunnerError } from "../protocol.js";
 
 const CONTROL_DIRECTORY = "control";
 const POLL_MS = 400;
@@ -52,6 +53,8 @@ export type MeshCommand =
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
   | { type: "extension"; workspace: string; extension: Json; offered: boolean }
   | { type: "bundle"; workspace: string; kind: BundleKind; name: string; files?: BundleFile[]; offered: boolean }
+  | { type: "storage"; storage?: Json }
+  | { type: "backups" }
   | { type: "trust"; device?: string; trusted: boolean }
   | { type: "forget"; credential: string }
   | { type: "credentials-sync" }
@@ -125,6 +128,15 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
   if (command.type === "extension") return logs.offerExtension(command.workspace, command.extension, command.offered);
   if (command.type === "bundle") return (given ?? new MeshSessions(logs.directory, logs, undefined)).offerBundle(command.workspace, command.kind, command.name, command.files, command.offered);
+  if (command.type === "storage" || command.type === "backups") {
+    const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
+    if (command.type === "backups") return { backups: await sessions.backups.list(), storage: await sessions.backups.storage() };
+    try { return { storage: command.storage === undefined ? await sessions.backups.storage() : await sessions.backups.setStorage(command.storage) }; }
+    catch (error) {
+      if (error instanceof RunnerError) throw new MeshError(error.status, error.message);
+      throw error;
+    }
+  }
   if (command.type === "trust" || command.type === "forget" || command.type === "credentials-sync") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "forget") return sessions.own.forget(command.credential);

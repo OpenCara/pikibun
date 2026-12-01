@@ -205,14 +205,13 @@ host("GET", `${C}/directories`, "Browsing the directories of one of the person's
 
 host("POST", `${S}/fork`, "A session started on the same host with another's conversation up to an entry");
 waits("later", "POST", `${S}/media`, "Playing a video or a sound from a session's files");
-waits("later", "POST", `${S}/migrate`, "Moving a session to another host");
-waits("later", "GET", `${S}/migrations`, "Moving a session to another host");
-waits("later", "POST", `${S}/migrations/:migration/cancel`, "Moving a session to another host");
-const backups = "A session's backups";
-waits("7", "POST", `${S}/backup`, backups);
-waits("7", "GET", `${S}/backups`, backups);
-waits("7", "GET", `${S}/backups/:backup/download`, backups);
-waits("7", "POST", `${S}/backups/:backup/restore`, backups);
+host("POST", `${S}/migrate`, "Moving a session to another host: its host sets it aside for the other, which makes it again and tells the first, which archives its own");
+host("GET", `${S}/migrations`, "A session's moves under way: none, since a move is one step");
+gone("POST", `${S}/migrations/:migration/cancel`, "Cancelling a session's move", "a move is one step: nothing waits between the host that sets a session aside and the one that makes it again");
+host("POST", `${S}/backup`, "A session's backup, made by its host and kept by a host of its owner's, in its own state or with the storage provider set on it");
+host("GET", `${S}/backups`, "A session's backups, asked of its owner's hosts");
+gone("GET", `${S}/backups/:backup/download`, "Downloading a session's backup", "a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage)");
+host("POST", `${S}/backups/:backup/restore`, "A session made again from a backup, on the host the first is on or another");
 waits("7", "GET", `${S}/export`, "A session's export");
 host("GET", `${S}/connections`, "The sessions a session started and the messages between it and others, on its host");
 host("GET POST", `${S}/schedules`, "A session's schedules, kept and run by its host");
