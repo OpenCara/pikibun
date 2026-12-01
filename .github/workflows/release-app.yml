@@ -1,5 +1,5 @@
 name: Release app
-# Pushing an app-v1.2.3 tag (app-v1.2.3-beta.1 for a prerelease) on a commit in main runs CI, then packages the client
+# Pushing an app-v1.2.3 tag (app-v1.2.3-beta.1 for a prerelease) on a commit in main checks CI passed on it, then packages the client
 # (apps/nsh) with Native Shell for every platform and attaches the packages to the tag's GitHub release, "Pikibun
 # <version>", which becomes the latest (a tag with a suffix such as -beta.1 makes a prerelease instead):
 #   Windows   Pikibun-<version>-windows-x64-setup.exe (Inno Setup, apps/nsh/windows/installer.iss), signed by SignPath
@@ -79,10 +79,14 @@ jobs:
     with:
       prefix: app-
 
+  # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
     if: github.ref_type == 'tag'
     needs: check
-    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-ci.yml
 
   windows:
     needs: [check, ci]

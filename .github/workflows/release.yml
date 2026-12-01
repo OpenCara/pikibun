@@ -1,5 +1,5 @@
 name: Release pikibun (npm)
-# Pushing a cli-v1.2.3 tag (cli-v1.2.3-beta.1 for a prerelease) on a commit in main runs CI, then publishes the
+# Pushing a cli-v1.2.3 tag (cli-v1.2.3-beta.1 for a prerelease) on a commit in main checks CI passed on it, then publishes the
 # `pikibun` command, which runs a host, from packages/cli to npm, a prerelease to the `next` dist-tag. The tag decides the version:
 # scripts/set-release-version.mjs sets it in package.json and npm-shrinkwrap.json before building, so no version bump
 # needs committing first. It stamps each extension the connector bundles with that extension's latest ext-<name>-v tag
@@ -23,9 +23,13 @@ jobs:
     with:
       prefix: cli-
 
+  # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
     needs: check
-    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-ci.yml
 
   npm:
     needs: [check, ci]
