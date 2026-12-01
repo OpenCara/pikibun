@@ -1,0 +1,80 @@
+name: Release CI
+# Shared by the release workflows: CI must have passed on the tagged commit before anything is published. The tag is on
+# main (release-check.yml), and main's pushes run all of CI (ci.yml), so the commit has usually passed already: this
+# looks for a CI run on that very commit (a push to main, or a run by hand, both of which check everything) and, while
+# one is still running, as when the tag follows its merge at once, waits for it. Only when none passed (there is none,
+# as for a commit in the middle of a rebase merge, which CI runs only on the last of; or it failed, was cancelled or
+# outlasted the wait) does it run CI here, as every release did before. A pull request's or a merge queue's run doesn't
+# count: it checks a merge, another commit. The caller grants actions: read, to list the runs.
+on:
+  workflow_call:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      needed: ${{ steps.find.outputs.needed }}
+    steps:
+      - name: CI passed on the tagged commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          # As long as CI's longest job (mesh-wasm, 40 minutes) may take, with time to wait for runners.
+          deadline=$((SECONDS + 75 * 60))
+          while :; do
+            runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=100" \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | {status, conclusion, url: .html_url}]')
+            passed=$(jq -r 'map(select(.conclusion == "success")) | first | .url // empty' <<<"$runs")
+            if [ -n "$passed" ]; then
+              echo "CI passed on $SHA: $passed. It isn't run again."
+              echo "needed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$(jq 'map(select(.status != "completed")) | length' <<<"$runs")" = 0 ]; then
+              if [ "$(jq length <<<"$runs")" = 0 ]; then
+                echo "No CI run on $SHA: CI runs here."
+              else
+                echo "CI didn't pass on $SHA ($(jq -r 'map(.conclusion) | join(", ")' <<<"$runs")): CI runs here."
+              fi
+              echo "needed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "CI on $SHA is still running after 75 minutes: CI runs here."
+              echo "needed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "CI on $SHA is still running: $(jq -r 'map(select(.status != "completed") | .url) | join(" ")' <<<"$runs")"
+            sleep 60
+          done
+
+  ci:
+    needs: status
+    if: needs.status.outputs.needed == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  # The one result: the commit passed CI, either before or here.
+  verify:
+    needs: [status, ci]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: CI passed on the tagged commit
+        env:
+          STATUS: ${{ needs.status.result }}
+          NEEDED: ${{ needs.status.outputs.needed }}
+          CI: ${{ needs.ci.result }}
+        run: |
+          echo "Looking for CI: $STATUS. CI run here: ${CI} (needed: ${NEEDED:-unknown})."
+          [ "$STATUS" = success ] || { echo "::error::Couldn't tell whether CI passed on the tagged commit."; exit 1; }
+          if [ "$NEEDED" = true ] && [ "$CI" != success ]; then
+            echo "::error::CI ended $CI on the tagged commit."
+            exit 1
+          fi
