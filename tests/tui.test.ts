@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { NSH_TUI_HOSTS } from "../scripts/nsh.mjs";
 import { binaryKind, hostFile, hostOf } from "../packages/tui/scripts/binary.mjs";
+import { executableOf } from "../packages/tui/scripts/host.mjs";
 import { exitCode, findHost, forwardedSignals, hostArguments, hostBinary, hostInOwnSession, hostKey, hostPackage, logFile, TUI_HOSTS } from "../packages/tui/src/launcher.js";
 import { findOnPath, TUI_COMMAND, tuiLaunch } from "../packages/cli/src/tui.js";
 
@@ -182,6 +183,22 @@ function programFor(host: string): Buffer {
   }
   return bytes;
 }
+
+test("the host built is the executable Cargo's messages name, wherever its Cargo keeps builds", () => {
+  const artifact = (name: string, kind: string[], executable: string | null) =>
+    JSON.stringify({ reason: "compiler-artifact", target: { name, kind }, executable, filenames: [] });
+  const messages = [
+    artifact("iroh", ["lib"], null),
+    artifact("build-script-build", ["custom-build"], null),
+    "warning: not a message",
+    "{not json",
+    artifact("nsh-tui-host", ["bin"], "/home/runner/.cargo/targets/nsh-1a2b/release/nsh-tui-host"),
+    JSON.stringify({ reason: "build-finished", success: true }),
+  ].join("\n");
+  assert.equal(executableOf(messages, "nsh-tui-host"), "/home/runner/.cargo/targets/nsh-1a2b/release/nsh-tui-host");
+  assert.equal(executableOf(messages, "iroh"), undefined, "a library has no executable");
+  assert.equal(executableOf(JSON.stringify({ reason: "build-finished", success: true }), "nsh-tui-host"), undefined);
+});
 
 test("a host is known by what its file says it is built for, so none is packed under another computer's name", t => {
   for (const host of TUI_HOSTS) {

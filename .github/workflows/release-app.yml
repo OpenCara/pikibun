@@ -16,8 +16,10 @@ name: Release app
 # runner from source with the Rust the module pins and the crates apps/nsh/locks pins, and the terminal app's six
 # hosts are built on runners of their kinds (docs/design/mesh-native.md).
 #
-# Pull requests that change how the app is packaged build every platform too, without releasing; so does a run by
-# hand. They have no release secrets: Android is signed with a throwaway key made for the run, so its signing runs as a
+# Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
+# for review (a draft's pushes would each start every platform's build; run it by hand on a draft's branch); so does a
+# run by hand. Each job builds its Rust with huacnlee/cargo, and keeps the crates it built for its next run while the
+# repository variable CARGO_CACHE_SAVE is "true" (.github/actions/cargo). They have no release secrets: Android is signed with a throwaway key made for the run, so its signing runs as a
 # release's does, macOS is ad hoc signed, and Windows is unsigned.
 #
 # Signing, in the `release` environment, each platform's all or nothing. A tag's run fails for macOS or Android while
@@ -42,7 +44,9 @@ on:
   push:
     tags: ["app-v*.*.*"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - .github/actions/cargo/**
       - .github/workflows/release-app.yml
       - apps/nsh/nsh.json
       - apps/nsh/icon.png
@@ -59,6 +63,12 @@ permissions:
 concurrency:
   group: release-app-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# As Native Shell's own CI builds (longbridge/nsh): each crate once, so no incremental state, and no debug info in a
+# development build (the tests' runners), which makes builds faster and their caches smaller. Packages are release
+# builds, which this leaves as they are.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   check:
     if: github.event_name == 'push'
@@ -73,7 +83,7 @@ jobs:
 
   windows:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: windows-latest
     # Long enough for a release's signing request to wait for its approval in SignPath.
     timeout-minutes: 270
@@ -137,12 +147,11 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/cargo
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: app-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          cache: release-app-windows
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Package
         run: node scripts/nsh.mjs package App.tsx --target windows --app-version $env:APP_VERSION --build $env:BUILD --out "$env:RUNNER_TEMP\app"
       - name: Installer
@@ -223,7 +232,7 @@ jobs:
 
   macos:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: macos-latest # Apple silicon: Native Shell publishes its macOS CLI and runtime for arm64.
     timeout-minutes: 75
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
@@ -253,12 +262,11 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/cargo
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: app-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          cache: release-app-macos
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Package
         run: |
           node scripts/nsh.mjs package App.tsx --target macos --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
@@ -390,7 +398,7 @@ jobs:
 
   linux:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -423,12 +431,11 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/cargo
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: app-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          cache: release-app-linux
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       # The app's directory (the runner, its bundle, a .desktop file and the icon) as a .tar.gz.
       - name: Package
         run: |
@@ -451,7 +458,7 @@ jobs:
 
   android:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest # With the Android SDK (ANDROID_HOME), its NDK and a JDK, which packaging needs.
     timeout-minutes: 60
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
@@ -507,12 +514,11 @@ jobs:
           targets=""
           for target in $TARGETS; do targets="$targets --target $target"; done
           rustup toolchain install "$channel" --profile minimal --no-self-update $targets
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/cargo
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: app-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          cache: release-app-android
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Package
         env:
           SIGNED: ${{ steps.signing.outputs.configured }}
@@ -574,7 +580,7 @@ jobs:
   # entitlement comes from the provisioning profile.
   ios:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: macos-latest
     timeout-minutes: 90
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
@@ -652,12 +658,11 @@ jobs:
           targets=""
           for target in $TARGETS; do targets="$targets --target $target"; done
           rustup toolchain install "$channel" --profile minimal --no-self-update $targets
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/cargo
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: app-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          cache: release-app-ios
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
       - name: Package
@@ -780,7 +785,7 @@ jobs:
   # computer than its job's fails here, and again where it is packed.
   tui-host:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -817,12 +822,13 @@ jobs:
           [ -z "$RUST_HOST" ] || rustup set default-host "$RUST_HOST"
           rustup toolchain install "$channel" --profile minimal --no-self-update
           RUSTUP_TOOLCHAIN="$channel" rustc --version --verbose
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # huacnlee/cargo has no build for Windows on Arm: that host is built with rustup's cargo, from scratch.
+      - uses: ./.github/actions/cargo
+        if: matrix.host != 'win32-arm64'
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: tui-host-crates-${{ matrix.host }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
+          cache: release-app-tui-host-${{ matrix.host }}
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Build the host
         run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
       # Packed, so that the host keeps its executable bit, which an artifact's files lose.
@@ -848,7 +854,7 @@ jobs:
   # tarballs.
   tui:
     needs: [check, ci, tui-host]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -878,12 +884,11 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/cargo
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: app-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          cache: release-app-tui
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: tui-host-*
@@ -921,7 +926,7 @@ jobs:
   # bundle loads it. Nothing is published before each of the six did.
   tui-start:
     needs: [check, ci, tui]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:

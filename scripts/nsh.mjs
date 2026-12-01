@@ -230,9 +230,9 @@ export function meshToolchain() {
   const crate = path.join(app, NSH_MESH_MODULE.path);
   const channel = /^channel = "([0-9.]+)"$/m.exec(readFileSync(path.join(crate, "rust-toolchain.toml"), "utf8"))?.[1];
   if (!channel) throw new Error("apps/nsh/ext/pikibun-mesh/rust-toolchain.toml names no version of Rust");
-  const found = spawnSync("cargo", ["--version"], { encoding: "utf8", env: { ...process.env, RUSTUP_TOOLCHAIN: channel } });
+  const found = spawnSync("rustc", ["--version"], { encoding: "utf8", env: { ...process.env, RUSTUP_TOOLCHAIN: channel } });
   if (found.status !== 0 || !found.stdout.includes(` ${channel} `)) {
-    throw new Error(`The mesh's Rust module is built with Rust ${channel} (rustup toolchain install ${channel} --profile minimal, from https://rustup.rs): ${(found.stderr || found.stdout || "no cargo on the PATH").trim().split("\n")[0]}`);
+    throw new Error(`The mesh's Rust module is built with Rust ${channel} (rustup toolchain install ${channel} --profile minimal, from https://rustup.rs): ${(found.stderr || found.stdout || "no rustc on the PATH").trim().split("\n")[0]}`);
   }
   return channel;
 }

@@ -19,11 +19,12 @@ pins, into <out>/<platform>-<arch>/ (packages/tui/dist/.hosts). packages/tui/scr
 export function buildHost(out) {
   const channel = meshToolchain();
   const target = process.env.CARGO_TARGET_DIR ?? path.join(app, "target");
-  const built = spawnSync("cargo", ["build", "--release", "--locked", "--manifest-path", path.join(app, NSH_TUI_HOST.workspace, "Cargo.toml"), "-p", NSH_TUI_HOST.package],
-    { stdio: "inherit", env: { ...process.env, RUSTUP_TOOLCHAIN: channel, CARGO_TARGET_DIR: target } });
+  const built = spawnSync("cargo", ["build", "--release", "--locked", "--message-format=json-render-diagnostics", "--manifest-path", path.join(app, NSH_TUI_HOST.workspace, "Cargo.toml"), "-p", NSH_TUI_HOST.package],
+    { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env: { ...process.env, RUSTUP_TOOLCHAIN: channel, CARGO_TARGET_DIR: target } });
   if (built.error) throw built.error;
   if (built.status !== 0) throw new Error(`cargo build exited with ${built.status}`);
-  const made = path.join(target, "release", `${NSH_TUI_HOST.package}${process.platform === "win32" ? ".exe" : ""}`);
+  const made = executableOf(built.stdout, NSH_TUI_HOST.package);
+  if (!made) throw new Error(`cargo build named no executable of ${NSH_TUI_HOST.package}`);
   const host = hostOf(made);
   if (!host || !NSH_TUI_HOSTS[host]) throw new Error(`${made} is built for ${host ?? "a computer this doesn't know"}, which the terminal app has no package for`);
   const file = path.join(out, host, hostFile(host));
@@ -34,6 +35,17 @@ export function buildHost(out) {
   if (ran.error) throw ran.error;
   if (ran.status !== 0 || !ran.stdout.includes("--bundle")) throw new Error(`${file} --help exited with ${ran.status}: ${(ran.stderr || ran.stdout).trim().split("\n")[0] ?? ""}`);
   return { host, file, bytes: statSync(file).size };
+}
+
+export function executableOf(messages, name) {
+  let found;
+  for (const line of messages.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    let message;
+    try { message = JSON.parse(line); } catch { continue; }
+    if (message.reason === "compiler-artifact" && message.executable && message.target?.name === name && message.target.kind?.includes("bin")) found = message.executable;
+  }
+  return found;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
