@@ -1,7 +1,7 @@
 # Moving a session between hosts, and its backups
 
 Status: built on the cut-over branch of [the mesh](mesh.md). Decision 8 lists transfers of whole sessions among what
-the network carries, and the table of where the server's work goes says of backups: sent host to host, with a
+the network carries, and the table of where the Pikibun server's work goes says of backups: sent host to host, with a
 storage provider configured on a host. This is both. Every choice here that changes what people may do or what
 others can read is marked **Proposed**: it is built that way, and it is the owner's to confirm.
 
@@ -101,7 +101,7 @@ pikibun mesh storage host
   reads everything on it).
 - **An enrolled browser sets a host's storage provider**, key included, as it changes the host's other settings
   ([a host's settings](mesh-host-settings.md)).
-- **A move isn't undone and has no in-between.** The server kept a migration that could be cancelled while it ran.
+- **A move isn't undone and has no in-between.** A Pikibun server kept a migration that could be cancelled while it ran.
   Here the first session is untouched until the second exists.
 - **Backups are not made automatically**, and none is removed by age. A Pikibun server did both on a workspace's
   setting.

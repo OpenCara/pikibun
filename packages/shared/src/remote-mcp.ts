@@ -17,6 +17,10 @@ export const remoteMcpAnswerBytes = 1024 * 1024 + remoteMcpLimits.servers * (rem
 
 export interface RemoteMcpToolsLeftOut { overLimit: number; unusable: number }
 
+export interface RemoteMcpHttpRequest { url: string; method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body: string; timeoutMs: number; maxBytes: number; expectId?: number }
+export interface RemoteMcpHttpResponse { status: number; headers: Record<string, string>; body: string }
+export type RemoteMcpTransport = (request: RemoteMcpHttpRequest) => Promise<RemoteMcpHttpResponse>;
+
 export interface RemoteMcpTool {
   name: string;
   description: string;
@@ -122,6 +126,14 @@ export function parseRemoteMcpServers(value: unknown): RemoteMcpServerSummary[] 
     servers.push({ prefix, name: line || prefix });
   }
   return servers;
+}
+
+export function remoteMcpUrl(value: unknown): string {
+  if (typeof value !== "string" || value.length > remoteMcpLimits.url) throw new Error("url must be an https:// address of at most 2048 characters");
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error("url must be an https:// address"); }
+  if (url.protocol !== "https:" || url.username || url.password || url.hash) throw new Error("url must be an https:// address without credentials or a fragment");
+  return url.href;
 }
 
 export function remoteMcpHeaders(value: unknown): Record<string, string> {

@@ -7,6 +7,8 @@ import { fromBase64url } from "./identity.js";
 import type { Json } from "./log-rules.js";
 import { DEVICE_KEY } from "./mesh-log.js";
 import { BUNDLE_DIGEST, BUNDLE_NAME, bundleKinds, bundleLimits, type BundleKind } from "./mesh-bundles.js";
+import { remoteMcpLimits, remoteMcpToolKey, validRemoteMcpPrefix } from "./remote-mcp.js";
+import { documentItemTypes, documentKind, sourceLimits, type DocumentItemType, type DocumentKind } from "./sources.js";
 import { gitProviderHosts, gitProviders, validGitHost, type GitProvider } from "./repositories.js";
 import type { WorkspaceLogState, WorkspaceOffer } from "./workspace-log.js";
 
@@ -83,6 +85,91 @@ export function credentialOffers(state: WorkspaceLogState): CredentialOffer[] {
 
 export function lentBy(state: WorkspaceLogState, person: string, writes: boolean): LentCredential[] {
   return credentialOffers(state).filter(item => item.offer.member === person && item.offer.answer === "accepted" && (!writes || item.credential.writes)).map(item => item.credential);
+}
+
+const MCP_NAME = /^mcp\.([0-9a-f]{16})$/;
+
+export interface LentMcp { id: string; name: string; prefix: string; origin: string }
+
+export const mcpOfferName = (id: string): string => `mcp.${id}`;
+
+export function mcpPrefix(name: string): string | undefined {
+  const prefix = name.toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^[0-9]+/, "").slice(0, 16);
+  return validRemoteMcpPrefix(prefix) ? prefix : undefined;
+}
+
+export function mcpOfferValue(mcp: Omit<LentMcp, "id">): Json {
+  return { kind: "mcp", name: mcp.name, prefix: mcp.prefix, origin: mcp.origin };
+}
+
+export function offeredMcp(offer: Pick<WorkspaceOffer, "name" | "value">): LentMcp | undefined {
+  const id = MCP_NAME.exec(offer.name)?.[1];
+  const value = offer.value;
+  if (!id || !value || typeof value !== "object" || Array.isArray(value) || value.kind !== "mcp" || Object.keys(value).sort().join() !== "kind,name,origin,prefix") return undefined;
+  if (typeof value.name !== "string" || !value.name || value.name.length > remoteMcpLimits.name || /[\x00-\x1f\x7f]/.test(value.name) || !validRemoteMcpPrefix(value.prefix)
+    || typeof value.origin !== "string" || value.origin.length > 300) return undefined;
+  try {
+    const url = new URL(value.origin);
+    if (url.protocol !== "https:" || url.origin !== value.origin) return undefined;
+  } catch { return undefined; }
+  return { id, name: value.name, prefix: value.prefix, origin: value.origin };
+}
+
+export interface McpOffer { offer: WorkspaceOffer; mcp: LentMcp }
+
+export function mcpOffers(state: Pick<WorkspaceLogState, "offers">): McpOffer[] {
+  return state.offers.flatMap(offer => {
+    const mcp = offeredMcp(offer);
+    return mcp ? [{ offer, mcp }] : [];
+  });
+}
+
+export function workspaceMcp(state: Pick<WorkspaceLogState, "offers" | "roles">): McpOffer[] {
+  const found = new Map<string, McpOffer>();
+  for (const item of mcpOffers(state).sort((left, right) => (left.offer.id < right.offer.id ? -1 : 1))) {
+    if (!state.roles[item.offer.member] || item.offer.answer !== "accepted" || found.has(item.mcp.prefix)) continue;
+    found.set(item.mcp.prefix, item);
+  }
+  return [...found.values()].slice(0, remoteMcpLimits.servers);
+}
+
+const SOURCE_NAME = /^source\.([0-9a-f]{16})$/;
+
+export interface LentSource { id: string; provider: DocumentKind; item: string; type: DocumentItemType; title: string; url: string }
+
+export const sourceOfferId = (provider: DocumentKind, item: string): string => remoteMcpToolKey(`${provider}\n${item}`);
+export const sourceOfferName = (id: string): string => `source.${id}`;
+
+export function sourceOfferValue(source: Omit<LentSource, "id">): Json {
+  return { kind: "source", provider: source.provider, item: source.item, type: source.type, title: source.title, url: source.url };
+}
+
+export function offeredSource(offer: Pick<WorkspaceOffer, "name" | "value">): LentSource | undefined {
+  const id = SOURCE_NAME.exec(offer.name)?.[1];
+  const value = offer.value;
+  if (!id || !value || typeof value !== "object" || Array.isArray(value) || value.kind !== "source" || Object.keys(value).sort().join() !== "item,kind,provider,title,type,url") return undefined;
+  if (!documentKind(value.provider) || typeof value.item !== "string" || !value.item || value.item.length > 256 || /[\x00-\x1f\x7f]/.test(value.item) || sourceOfferId(value.provider, value.item) !== id
+    || !(documentItemTypes as readonly unknown[]).includes(value.type) || typeof value.title !== "string" || !value.title || value.title.length > sourceLimits.title || /[\x00-\x1f\x7f]/.test(value.title)
+    || typeof value.url !== "string" || value.url.length > 2048 || !/^https:\/\/[^\s]+$/.test(value.url)) return undefined;
+  return { id, provider: value.provider, item: value.item, type: value.type as DocumentItemType, title: value.title, url: value.url };
+}
+
+export interface SourceOffer { offer: WorkspaceOffer; source: LentSource }
+
+export function sourceOffers(state: Pick<WorkspaceLogState, "offers">): SourceOffer[] {
+  return state.offers.flatMap(offer => {
+    const source = offeredSource(offer);
+    return source ? [{ offer, source }] : [];
+  });
+}
+
+export function workspaceSources(state: Pick<WorkspaceLogState, "offers" | "roles">): SourceOffer[] {
+  const found = new Map<string, SourceOffer>();
+  for (const item of sourceOffers(state).sort((left, right) => (left.offer.id < right.offer.id ? -1 : 1))) {
+    if (!state.roles[item.offer.member] || item.offer.answer !== "accepted" || found.has(item.source.id)) continue;
+    found.set(item.source.id, item);
+  }
+  return [...found.values()].slice(0, sourceLimits.documents);
 }
 
 export const EXTENSION_OFFER = "extension.";

@@ -11,8 +11,10 @@ import type { MeshKeep } from "./mesh-storage.js";
 import { USER_RULES, userLogLimits, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
 import { base64url, canonicalJson, fromBase64url } from "./identity.js";
 import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential, extensionOfferName, extensionOfferValue, starterExtensionOffers, workspaceExtensions, type OfferedExtension,
-  bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle,
+  bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle, mcpOfferName, mcpOfferValue, offeredMcp, type LentMcp,
+  offeredSource, sourceOfferName, sourceOfferValue, sourceOffers, type LentSource,
 } from "./mesh-offers.js";
+import { sourceLimits } from "./sources.js";
 import { bundleLimits, type BundleKind } from "./mesh-bundles.js";
 import { extensionLimits, parseWorkspaceExtension } from "./host-extensions.js";
 import { pikiExtensions } from "./piki-extensions.js";
@@ -913,6 +915,33 @@ export class MeshLogs {
     const { id: _id, ...described } = credential;
     const value = lentCredentialValue(described);
     if (!offeredCredential({ id: "", member: person, name, value })) throw new MeshError(400, "That isn't a credential a workspace can be lent");
+    return this.#offerOwn(workspace, standing, name, value);
+  }
+
+  async lendSource(workspace: string, source: LentSource | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    const name = sourceOfferName(source.id);
+    const standing = state.offers.find(offer => offer.member === person && offer.name === name);
+    if (!lent) return this.#offerOwn(workspace, standing, name, null);
+    if (!("provider" in source)) throw new MeshError(400, "A document is lent with what it is and where it is");
+    const { id: _id, ...described } = source;
+    const value = sourceOfferValue(described);
+    if (!offeredSource({ name, value })) throw new MeshError(400, "That isn't a document a workspace can be lent");
+    if (!standing && sourceOffers(state).filter(item => state.roles[item.offer.member]).length >= 2 * sourceLimits.documents) throw new MeshError(409, `A workspace is offered at most ${2 * sourceLimits.documents} documents`);
+    return this.#offerOwn(workspace, standing, name, value);
+  }
+
+  async lendMcp(workspace: string, mcp: LentMcp | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    const name = mcpOfferName(mcp.id);
+    const standing = state.offers.find(offer => offer.member === person && offer.name === name);
+    if (!lent) return this.#offerOwn(workspace, standing, name, null);
+    if (!("prefix" in mcp)) throw new MeshError(400, "An MCP server is lent with its name and the prefix its tools take");
+    const { id: _id, ...described } = mcp;
+    const value = mcpOfferValue(described);
+    if (!offeredMcp({ name, value })) throw new MeshError(400, "That isn't an MCP server a workspace can be lent");
     return this.#offerOwn(workspace, standing, name, value);
   }
 

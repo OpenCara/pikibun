@@ -1,4 +1,5 @@
 import type { HostFacet } from "./host-settings.js";
+import type { RemoteMcpTransport } from "../../../../packages/shared/src/remote-mcp.js";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
@@ -39,6 +40,7 @@ export interface HostMeshOptions {
   served?: ServerSessions;
   enrol?: string;
   host?: HostFacet;
+  mcp?: RemoteMcpTransport;
   now?(): number;
 }
 
@@ -149,6 +151,7 @@ export class HostMesh {
         if (request.type === "relay") return sessions.relay(request, peer, asked);
         if (request.type === "bundle") return sessions.bundle(request, peer, asked);
         if (request.type === "parcel") return sessions.parcel(request, peer, asked);
+        if (request.type === "lent") return sessions.lent(request, peer, asked);
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
       },
@@ -163,7 +166,7 @@ export class HostMesh {
       const failures = new FailureLog(hooks.log);
       imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));
       sessions = new MeshSessions(meshDirectory(directory), logs, endpoint,
-        { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}), ...(options.host ? { host: options.host } : {}) });
+        { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}), ...(options.host ? { host: options.host } : {}), ...(options.mcp ? { mcp: options.mcp } : {}) });
       reviewing.sessions = sessions;
       if (options.sessions) {
         runtime = await options.sessions(sessions.authority(), key.publicKey);

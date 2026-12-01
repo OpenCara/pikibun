@@ -7,7 +7,7 @@ import { decodeMeshAddress, decodeMeshCode, invitedRoles } from "../../../../pac
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
-import { offeredBundle, type LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
+import { offeredBundle, offeredMcp, offeredSource, type LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
 import type { BundleFile, BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import { trustedHostKey, trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import { repositoryFromAddress, sameRepository, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
@@ -53,6 +53,10 @@ export type MeshCommand =
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
   | { type: "extension"; workspace: string; extension: Json; offered: boolean }
   | { type: "bundle"; workspace: string; kind: BundleKind; name: string; files?: BundleFile[]; offered: boolean }
+  | { type: "mcp"; action: "mcp" | "mcp-add" | "mcp-remove" | "mcp-discover" | "mcp-read-only" | "mcp-sign-in" | "mcp-sign-in-finish"; body?: Json }
+  | { type: "mcp-lend"; workspace: string; name: string; lent: boolean }
+  | { type: "source"; action: "sources" | "source-connect" | "source-remove" | "source-resolve"; body?: Json }
+  | { type: "source-lend"; workspace: string; provider: string; target: string; lent: boolean }
   | { type: "claim"; gist?: string; remove?: boolean }
   | { type: "claims"; people: string[] }
   | { type: "storage"; storage?: Json }
@@ -130,6 +134,16 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
   if (command.type === "extension") return logs.offerExtension(command.workspace, command.extension, command.offered);
   if (command.type === "bundle") return (given ?? new MeshSessions(logs.directory, logs, undefined)).offerBundle(command.workspace, command.kind, command.name, command.files, command.offered);
+  if (command.type === "mcp" || command.type === "mcp-lend" || command.type === "source" || command.type === "source-lend") {
+    const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
+    if (command.type === "mcp-lend") return sessions.lendMcp(command.workspace, command.name, command.lent);
+    if (command.type === "source-lend") return sessions.lendSource(command.workspace, command.provider, command.target, command.lent);
+    try { return command.type === "source" ? await sessions.ownSources(command.action, command.body ?? {}) : await sessions.ownMcp(command.action, command.body ?? {}); }
+    catch (error) {
+      if (error instanceof RunnerError) throw new MeshError(error.status, error.message);
+      throw error;
+    }
+  }
   if (command.type === "claim" || command.type === "claims") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     try {
@@ -172,7 +186,8 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     const state = await logs.store.workspace(command.workspace);
     const found = (state?.offers ?? []).filter(offer => offer.id === command.offer || (command.offer.length >= 4 && offer.id.startsWith(command.offer)) || offer.name === command.offer
       || (command.offer === "host." && offer.name.startsWith("host.")) || (command.offer.length >= 4 && offer.name.startsWith(`credential.${command.offer}`))
-      || offeredBundle(offer)?.name === command.offer);
+      || offeredBundle(offer)?.name === command.offer || offeredMcp(offer)?.name.toLowerCase() === command.offer.toLowerCase() || offer.name === `mcp.${command.offer}`
+      || offer.name === `source.${command.offer}` || offeredSource(offer)?.title.toLowerCase() === command.offer.toLowerCase());
     if (found.length !== 1) throw new MeshError(404, found.length ? "More than one offer matches: give more of its ID" : "That workspace has no such offer");
     return { offer: found[0], ...await logs.answerOffer(command.workspace, found[0]!.id, command.answer as OfferAnswer | null) };
   }

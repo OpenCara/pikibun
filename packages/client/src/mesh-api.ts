@@ -13,7 +13,11 @@ import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHos
 import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
-import { bundleOffers, extensionOfferName, managesOffers, offeredBundle, offeredCredential, offeredExtension, offeredHost, type OfferedBundle } from "../../shared/src/mesh-offers";
+import {
+  bundleOffers, extensionOfferName, managesOffers, mcpOffers, mcpPrefix, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, sourceOffers, workspaceMcp, workspaceSources,
+  type LentSource, type OfferedBundle,
+} from "../../shared/src/mesh-offers";
+import { documentKind } from "../../shared/src/sources";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
@@ -317,6 +321,51 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return record(summary, { host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names);
   }
 
+  interface KeptDocuments { provider: string; method: "secret"; name: string; createdAt: string }
+
+  async function keptDocuments(): Promise<{ found: { host: OwnHost; account: KeptDocuments }[] }> {
+    const found: { host: OwnHost; account: KeptDocuments }[] = [];
+    await Promise.all((await client.ownHosts()).filter(host => host.address).map(async host => {
+      let said: Record<string, unknown>;
+      try { said = await ownAsk(host, "sources"); }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return;
+      }
+      for (const item of Array.isArray(said.accounts) ? said.accounts as Partial<KeptDocuments>[] : []) {
+        if (item && documentKind(item.provider) && typeof item.name === "string" && typeof item.createdAt === "string") found.push({ host, account: { provider: item.provider, method: "secret", name: item.name, createdAt: item.createdAt } });
+      }
+    }));
+    return { found: found.sort((left, right) => (left.account.provider < right.account.provider ? -1 : left.account.provider > right.account.provider ? 1 : 0)) };
+  }
+
+  interface KeptServer { id: string; name: string; url: string }
+
+  async function keptServers(): Promise<{ found: { host: OwnHost; server: KeptServer }[]; hosts: OwnHost[]; reached: string[] }> {
+    const hosts = await client.ownHosts();
+    const found: { host: OwnHost; server: KeptServer }[] = [];
+    const reached: string[] = [];
+    await Promise.all(hosts.filter(host => host.address).map(async host => {
+      let said: Record<string, unknown>;
+      try { said = await ownAsk(host, "mcp"); }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return;
+      }
+      reached.push(host.device);
+      for (const item of Array.isArray(said.servers) ? said.servers as Partial<KeptServer>[] : []) {
+        if (item && typeof item.id === "string" && typeof item.name === "string" && typeof item.url === "string") found.push({ host, server: item as KeptServer });
+      }
+    }));
+    return { found: found.sort((left, right) => (left.server.name < right.server.name ? -1 : 1)), hosts, reached };
+  }
+
+  async function keptServer(id: string): Promise<{ host: OwnHost; server: KeptServer }> {
+    const kept = (await keptServers()).found.find(item => item.server.id === id);
+    if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that MCP server.");
+    return kept;
+  }
+
   interface KeptBackup { id: string; sessionId: string; size: number; sha256: string; createdAt: string; from: string; conversationOnly?: true }
 
   function keptBackup(value: unknown, host: string): KeptBackup {
@@ -586,7 +635,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (Object.keys(body).some(key => key !== "gist" && key !== "connectorId") || (body.gist !== undefined && typeof body.gist !== "string")) throw invalid("A claim is made with a token one of your hosts keeps for github.com, or with a gist's ID.");
       const hosts = (await client.ownHosts()).filter(item => item.address);
       const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
-      if (!chosen) throw new ApiError(409, "no_host", "A claim is published and checked by one of your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      if (!chosen) throw new ApiError(409, "refused", "A claim is published and checked by one of your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
       const said = await ownAsk(chosen, "claim-github", body.gist === undefined ? {} : { gist: body.gist }, DESCRIBE_MS * 6);
       await client.sync().catch(() => undefined);
       claims.clear();
@@ -645,6 +694,123 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       }
       forget(held.id);
       return { extensions: await client.extensions(held.id) };
+    },
+    "GET /api/source-accounts": async () => {
+      const kept = await keptDocuments();
+      return { accounts: kept.found.map(item => ({ ...item.account, connectorId: item.host.device, connectorName: item.host.name })), oauth: [] };
+    },
+    "PUT /api/source-accounts/:provider": async ({ params, body }) => {
+      if (!documentKind(params.provider)) throw invalid("That isn't a kind of document account.");
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "no_host", "A document account is kept by one of your hosts, which reads with it, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      const { connectorId: _host, ...input } = body;
+      return (await ownAsk(chosen, "source-connect", { ...input, provider: params.provider }, DESCRIBE_MS * 6)).account;
+    },
+    "DELETE /api/source-accounts/:provider": async ({ params }) => {
+      const kept = (await keptDocuments()).found.filter(item => item.account.provider === params.provider);
+      if (!kept.length) throw new ApiError(404, "not_found", "None of your hosts that are up keeps such an account.");
+      for (const item of kept) await ownAsk(item.host, "source-remove", { provider: params.provider });
+      return { ok: true };
+    },
+    "GET /api/workspaces/:workspace/sources": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
+      const read = new Set(workspaceSources(held.state).map(item => item.offer.id));
+      return { sources: sourceOffers(held.state).map(({ offer, source }) => ({
+        id: source.id, workspaceId: held.id, kind: source.provider, itemId: source.item, itemType: source.type, title: source.title, url: source.url, createdAt: "", readAs: "workspace" as const,
+        offerId: offer.id, memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member), state: offer.answer ?? "offered", mine: offer.member === person, read: read.has(offer.id),
+      })).sort((left, right) => (left.title < right.title ? -1 : left.title > right.title ? 1 : left.offerId < right.offerId ? -1 : 1)), answers: managesOffers(held.state, person) };
+    },
+    "POST /api/workspaces/:workspace/sources": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (Object.keys(body).some(key => !["kind", "target", "connectorId"].includes(key)) || !documentKind(body.kind)) throw invalid("A source is a document: say what kind it is, and give its link.");
+      const kept = (await keptDocuments()).found.filter(item => item.account.provider === body.kind && (typeof body.connectorId !== "string" || item.host.device === body.connectorId))[0];
+      if (!kept) throw new ApiError(409, "refused", "None of your hosts that are up keeps an account of that kind: keep one first, under your profile or with pikibun mesh source.");
+      const source = (await ownAsk(kept.host, "source-resolve", { provider: body.kind, target: body.target }, DESCRIBE_MS * 6)).source as LentSource | undefined;
+      if (!source || typeof source.id !== "string") throw new ApiError(502, "invalid_answer", `${kept.host.name}'s answer wasn't understood.`);
+      const lent = await client.lendSource(held.id, source, true);
+      forget(held.id);
+      return { source: { id: source.id, workspaceId: held.id, kind: source.provider, itemId: source.item, itemType: source.type, title: source.title, url: source.url, createdAt: "", readAs: "workspace" as const }, lent };
+    },
+    "DELETE /api/workspaces/:workspace/sources/:source": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const found = sourceOffers(held.state).filter(item => item.source.id === params.source || item.offer.id === params.source);
+      if (!found.length) throw new ApiError(404, "not_found", "That workspace was lent no such document.");
+      for (const item of found) {
+        if (item.offer.member === person) await client.lendSource(held.id, { id: item.source.id }, false);
+        else if (managesOffers(held.state, person)) await client.answerOffer(held.id, item.offer.id, "disallowed");
+        else throw new ApiError(403, "refused", "Only whoever lent a document takes it back. An owner or admin disables or disallows it.");
+      }
+      forget(held.id);
+      return { ok: true };
+    },
+    "GET /api/mcp-connections": async () => {
+      const kept = await keptServers();
+      return { connections: kept.found.map(item => ({ ...item.server, connectorId: item.host.device, connectorName: item.host.name })), hosts: kept.hosts.map(host => ({ id: host.device, name: host.name, reached: kept.reached.includes(host.device) })) };
+    },
+    "POST /api/mcp-connections": async ({ body }) => {
+      text(body.name, "An MCP server's name", 64);
+      text(body.url, "An MCP server's address", 2048);
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "no_host", "An MCP server's sign-in is kept by one of your hosts, which calls it, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      const said = await ownAsk(chosen, "mcp-add", { name: body.name, url: body.url, ...(body.signIn === undefined ? {} : { signIn: body.signIn }), ...(body.readOnlyTools === undefined ? {} : { readOnlyTools: body.readOnlyTools }) }, DESCRIBE_MS * 6);
+      return { connection: { ...(said.server as object), connectorId: chosen.device, connectorName: chosen.name } };
+    },
+    "DELETE /api/mcp-connections/:connection": async ({ params }) => {
+      const kept = await keptServer(params.connection!);
+      return ownAsk(kept.host, "mcp-remove", { id: kept.server.id });
+    },
+    "POST /api/mcp-connections/:connection/discover": async ({ params }) => {
+      const kept = await keptServer(params.connection!);
+      return { connection: (await ownAsk(kept.host, "mcp-discover", { id: kept.server.id }, DESCRIBE_MS * 6)).server };
+    },
+    "PUT /api/mcp-connections/:connection/read-only": async ({ params, body }) => {
+      const kept = await keptServer(params.connection!);
+      return { connection: (await ownAsk(kept.host, "mcp-read-only", { id: kept.server.id, tools: body.tools })).server };
+    },
+    "POST /api/mcp-connections/:connection/sign-in": async ({ params }) => {
+      const kept = await keptServer(params.connection!);
+      return ownAsk(kept.host, "mcp-sign-in", { id: kept.server.id }, DESCRIBE_MS * 6);
+    },
+    "POST /api/mcp-connections/:connection/sign-in/finish": async ({ params, body }) => {
+      const kept = await keptServer(params.connection!);
+      return { connection: (await ownAsk(kept.host, "mcp-sign-in-finish", { id: kept.server.id, address: body.address }, DESCRIBE_MS * 6)).server };
+    },
+    "GET /api/workspaces/:workspace/mcp-servers": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
+      const used = new Set(workspaceMcp(held.state).map(item => item.offer.id));
+      const servers = mcpOffers(held.state).map(({ offer, mcp }) => ({
+        id: offer.id, connectionId: mcp.id, name: mcp.name, prefix: mcp.prefix, origin: mcp.origin, memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member),
+        state: offer.answer ?? "offered", ...(offer.by ? { byName: named.get(offer.by) ?? shortId(offer.by) } : {}), mine: offer.member === person, used: used.has(offer.id),
+      })).sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : left.id < right.id ? -1 : 1));
+      return { servers, answers: managesOffers(held.state, person) };
+    },
+    "PUT /api/workspaces/:workspace/mcp-servers/:connection": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const kept = await keptServer(params.connection!);
+      const prefix = mcpPrefix(kept.server.name);
+      if (!prefix) throw invalid("That MCP server's name has no letter to name its tools by: keep it under another name.");
+      if (workspaceMcp(held.state).some(item => item.mcp.prefix === prefix && item.mcp.id !== kept.server.id)) throw new ApiError(409, "refused", `That workspace has an MCP server whose tools start with ${prefix}_ already: keep this one under another name.`);
+      const lent = await client.lendMcp(held.id, { id: kept.server.id, name: kept.server.name, prefix, origin: new URL(kept.server.url).origin }, true);
+      forget(held.id);
+      return { lent, prefix };
+    },
+    "DELETE /api/workspaces/:workspace/mcp-servers/:connection": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const found = mcpOffers(held.state).find(item => item.mcp.id === params.connection || item.offer.id === params.connection);
+      if (!found) throw new ApiError(404, "not_found", "That workspace was lent no such MCP server.");
+      if (found.offer.member === person) await client.lendMcp(held.id, { id: found.mcp.id }, false);
+      else if (managesOffers(held.state, person)) await client.answerOffer(held.id, found.offer.id, "disallowed");
+      else throw new ApiError(403, "refused", "Only whoever lent an MCP server takes it back. An owner or admin disables or disallows it.");
+      forget(held.id);
+      return { ok: true };
     },
     "GET /api/workspaces/:workspace/skills": async ({ params }) => {
       const held = await state(params.workspace!);
@@ -958,7 +1124,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { person } = await identity();
       const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
       const hosts = new Map((await client.hosts(held.id)).map(host => [host.device, host]));
-      const offers: MeshOffer[] = held.state.offers.filter(offer => !offeredExtension(offer) && !offeredBundle(offer)).map(offer => {
+      const offers: MeshOffer[] = held.state.offers.filter(offer => !offeredExtension(offer) && !offeredBundle(offer) && !offeredMcp(offer) && !offeredSource(offer)).map(offer => {
         const device = offeredHost(offer);
         const host = device ? hosts.get(device) : undefined;
         const lent = offeredCredential(offer);

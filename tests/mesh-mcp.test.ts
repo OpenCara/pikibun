@@ -1,0 +1,402 @@
+import assert from "node:assert/strict";
+import test, { after, type TestContext } from "node:test";
+import { createHash, randomBytes } from "node:crypto";
+import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { HostMcp, mcpSummary } from "../apps/runner/src/mesh/mcp/store.js";
+import { RunnerRuntime, type HostedSession } from "../apps/runner/src/mesh/runtime.js";
+import { meshMain } from "../apps/runner/src/mesh-cli.js";
+import { RunnerError } from "../apps/runner/src/protocol.js";
+import { runnerModels } from "../apps/runner/src/provider.js";
+import { ApiError } from "../packages/client/src/api.js";
+import { createMeshDoor, type MeshDoor } from "../packages/client/src/mesh-api.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { decodeMeshCode, meshSlowRequest, parseMeshRequest, type MeshModel, type MeshRequest } from "../packages/shared/src/mesh.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import type { Json } from "../packages/shared/src/log-rules.js";
+import { mcpOfferName, mcpOfferValue, mcpPrefix, offeredMcp, workspaceMcp } from "../packages/shared/src/mesh-offers.js";
+import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
+import { remoteMcpToolKey, type RemoteMcpHttpRequest, type RemoteMcpHttpResponse, type RemoteMcpTransport } from "../packages/shared/src/remote-mcp.js";
+import type { SessionView, WorkspaceRole } from "../packages/shared/src/types.js";
+import type { WorkspaceLogState, WorkspaceOffer } from "../packages/shared/src/workspace-log.js";
+import { bash, git } from "./helpers/workspaces.js";
+
+const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
+const bounded = { timeout: 120_000 };
+const sessions = { timeout: 180_000, skip: process.platform !== "win32" && git && bash ? false : "a session on a host without the sandbox needs a POSIX host with git and bash" };
+const faux = { provider: "faux", modelId: "faux-1" };
+const fauxModel: MeshModel = { ...faux, name: "Deterministic test provider" };
+const MCP = "https://mcp.example.test/mcp";
+const AUTH = "https://auth.example.test";
+
+setTimeout(() => { process.stderr.write("tests/mesh-mcp.test.ts: still running after 420s\n"); process.exit(1); }, 420_000).unref();
+after(() => { setTimeout(() => { process.stderr.write("tests/mesh-mcp.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
+
+interface StandIn {
+  transport: RemoteMcpTransport;
+  calls: { tool: string; arguments: unknown; authorization: string | undefined }[];
+  asked: string[];
+  tokens: Set<string>;
+  header?: { name: string; value: string };
+  codes: Map<string, { challenge: string; redirect: string }>;
+  refreshed: number;
+  expiresIn: number;
+}
+
+function standIn(): StandIn {
+  const state: StandIn = { transport: async () => ({ status: 500, headers: {}, body: "" }), calls: [], asked: [], tokens: new Set(), codes: new Map(), refreshed: 0, expiresIn: 3600 };
+  const json = (status: number, value: unknown, headers: Record<string, string> = {}): RemoteMcpHttpResponse => ({ status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(value) });
+  state.transport = async (request: RemoteMcpHttpRequest) => {
+    const url = new URL(request.url);
+    const method = request.method ?? "POST";
+    state.asked.push(`${method} ${url.origin}${url.pathname}`);
+    const header = (name: string) => Object.entries(request.headers).find(([key]) => key.toLowerCase() === name)?.[1];
+    if (url.origin === AUTH) {
+      if (url.pathname === "/.well-known/oauth-authorization-server") {
+        return json(200, { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, registration_endpoint: `${AUTH}/register`, code_challenge_methods_supported: ["S256"] });
+      }
+      if (url.pathname === "/register") {
+        const sent = JSON.parse(request.body) as { redirect_uris: string[] };
+        return /^http:\/\/127\.0\.0\.1:\d+\/callback$/.test(sent.redirect_uris[0] ?? "") ? json(201, { client_id: "client-1" }) : json(400, { error: "invalid_redirect_uri" });
+      }
+      if (url.pathname === "/token") {
+        const form = new URLSearchParams(request.body);
+        if (form.get("grant_type") === "authorization_code") {
+          const issued = state.codes.get(form.get("code") ?? "");
+          const proved = issued && createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") === issued.challenge && form.get("redirect_uri") === issued.redirect && form.get("client_id") === "client-1";
+          if (!proved) return json(400, { error: "invalid_grant" });
+          state.codes.delete(form.get("code")!);
+          state.tokens.add("access-1");
+          return json(200, { access_token: "access-1", refresh_token: "refresh-1", token_type: "Bearer", expires_in: state.expiresIn });
+        }
+        if (form.get("grant_type") === "refresh_token" && form.get("refresh_token") === `refresh-${state.refreshed + 1}`) {
+          state.tokens.delete(`access-${state.refreshed + 1}`);
+          state.refreshed++;
+          state.tokens.add(`access-${state.refreshed + 1}`);
+          return json(200, { access_token: `access-${state.refreshed + 1}`, refresh_token: `refresh-${state.refreshed + 1}`, token_type: "Bearer", expires_in: state.expiresIn });
+        }
+        return json(400, { error: "invalid_grant" });
+      }
+      return json(404, {});
+    }
+    if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) return json(200, { resource: MCP, authorization_servers: [AUTH] });
+    if (url.href !== MCP) return json(404, {});
+    const authorization = header("authorization");
+    const allowed = state.header ? header(state.header.name.toLowerCase()) === state.header.value : state.tokens.size === 0 || (authorization?.startsWith("Bearer ") === true && state.tokens.has(authorization.slice(7)));
+    if (!allowed) return json(401, { error: "unauthorized" }, { "www-authenticate": `Bearer resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource"` });
+    const sent = JSON.parse(request.body) as { id?: number; method: string; params?: { name?: string; arguments?: unknown } };
+    if (sent.method === "initialize") return json(200, { jsonrpc: "2.0", id: sent.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "notes", version: "1" } } });
+    if (sent.method === "notifications/initialized") return { status: 202, headers: {}, body: "" };
+    if (sent.method === "tools/list") {
+      return json(200, { jsonrpc: "2.0", id: sent.id, result: { tools: [
+        { name: "echo", description: "Says back what it was told.", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, annotations: { readOnlyHint: true } },
+        { name: "write.note", description: "Keeps a note.", inputSchema: { type: "object", properties: { note: { type: "string" } }, required: ["note"] } },
+        { name: "bad name!", description: "Unusable.", inputSchema: { type: "object" } },
+      ] } });
+    }
+    if (sent.method === "tools/call") {
+      state.calls.push({ tool: sent.params!.name!, arguments: sent.params!.arguments, authorization });
+      const said = sent.params!.name === "echo" ? `echo: ${(sent.params!.arguments as { text: string }).text}` : "noted";
+      return { status: 200, headers: { "content-type": "text/event-stream" }, body: `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: sent.id, result: { content: [{ type: "text", text: said }] } })}\n\n` };
+    }
+    return json(200, { jsonrpc: "2.0", id: sent.id, error: { code: -32601, message: "no such method" } });
+  };
+  return state;
+}
+
+async function temporary(t: TestContext): Promise<string> {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-mcp-")));
+  if (process.platform !== "win32") await chmod(directory, 0o700);
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  return directory;
+}
+
+type Host = HostMesh & { directory: string };
+
+async function host(t: TestContext, name: string, options: { mcp?: RemoteMcpTransport; serves?: boolean; directory?: string; background?: boolean } = {}): Promise<Host> {
+  const directory = options.directory ?? await temporary(t);
+  const mesh = await HostMesh.start(directory, {
+    ...loopback, name, ...(options.mcp ? { mcp: options.mcp } : {}), ...(options.background === undefined ? {} : { background: options.background }),
+    ...(options.serves ? {
+      sessions: (authority, device) => new RunnerRuntime({
+        directory: join(directory, "mesh", "runner"), device,
+        models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+        runner: { allowFaux: true, unsandboxed: true },
+      }, authority),
+    } : {}),
+  });
+  t.after(() => mesh.close());
+  return Object.assign(mesh, { directory });
+}
+
+interface App extends MeshDoor { client: MeshClient }
+
+async function app(t: TestContext, name: string): Promise<App> {
+  const storage = memoryStorage();
+  const client = await MeshClient.open({ transport: irohTransport(), storage, name, relays: "none", bind: "127.0.0.1:0", background: false });
+  t.after(() => client.close());
+  return { client, ...createMeshDoor({ client, keep: storage.keep, askMs: 3_000 }) };
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 400): Promise<T> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+async function joins(owner: Host, workspace: string, member: Host, role: "admin" | "collaborator" | "member" | "viewer"): Promise<void> {
+  const code = decodeMeshCode(await owner.logs.inviteCode(workspace, role));
+  assert.ok(code?.kind === "join");
+  await member.logs.join(code);
+  await until(() => owner.logs.members(workspace), members => members.some(item => item.person === member.person && item.devices > 0), `${role} joining`);
+}
+
+const identity = (seed: string) => Buffer.alloc(32, seed).toString("base64url");
+const refusedRunner = (status: number, said?: RegExp) => (error: unknown) => error instanceof RunnerError && error.status === status && (!said || said.test(error.message));
+const refused = (status: number, said?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!said || said.test(error.message));
+const texts = (view: SessionView): string => view.entries.map(entry => entry.text).join("\n");
+
+function state(roles: Record<string, WorkspaceRole>, offers: WorkspaceOffer[]): WorkspaceLogState {
+  const founder = Object.keys(roles)[0]!;
+  return { log: identity("w"), rules: 1, name: "Team", founder, owners: [founder], roles, unconfirmed: {}, grants: {}, settings: {}, offers, successors: [], heads: [], waiting: [], refused: [] };
+}
+
+test("an MCP server is lent by an offer that names it, where it is and what its tools start with, and a workspace has one for each prefix", () => {
+  assert.deepEqual([mcpPrefix("Notes"), mcpPrefix("2 Linear (prod)"), mcpPrefix("A very long name of a server"), mcpPrefix("123"), mcpPrefix("ünï")], ["notes", "linearprod", "averylongnameofa", undefined, "n"]);
+  const id = "0123456789abcdef";
+  const lent = { id, name: "Notes", prefix: "notes", origin: "https://mcp.example.test" };
+  const value = mcpOfferValue(lent);
+  assert.deepEqual(offeredMcp({ name: mcpOfferName(id), value }), lent);
+  assert.equal(offeredMcp({ name: "mcp.short", value }), undefined);
+  const changes: Record<string, Json>[] = [{ prefix: "Notes" }, { prefix: "1notes" }, { origin: "http://mcp.example.test" }, { origin: "https://mcp.example.test/path" }, { name: "" }, { name: "a\nb" }, { extra: 1 }, { kind: "credential" }];
+  for (const change of changes) assert.equal(offeredMcp({ name: mcpOfferName(id), value: { ...value as Record<string, Json>, ...change } }), undefined, JSON.stringify(change));
+  const [ana, bo, gone] = [identity("a"), identity("b"), identity("g")];
+  const offer = (seed: string, member: string, connection: string, prefix: string, answer?: WorkspaceOffer["answer"]): WorkspaceOffer => ({
+    id: identity(seed), member, name: mcpOfferName(connection), value: mcpOfferValue({ name: prefix, prefix, origin: "https://mcp.example.test" }), ...(answer ? { answer, by: ana } : {}),
+  });
+  const kept = state({ [ana]: "owner", [bo]: "member" }, [
+    offer("1", bo, "1".repeat(16), "notes"), offer("2", ana, "2".repeat(16), "notes", "accepted"), offer("3", bo, "3".repeat(16), "notes", "accepted"), offer("4", bo, "4".repeat(16), "linear", "accepted"),
+    offer("5", ana, "5".repeat(16), "quiet", "disabled"), offer("6", gone, "6".repeat(16), "left", "accepted"),
+  ]);
+  assert.deepEqual(workspaceMcp(kept).map(item => [item.mcp.prefix, item.mcp.id]), [["notes", "2".repeat(16)], ["linear", "4".repeat(16)]], "accepted ones of people who are still members, the first signed where two have one prefix");
+});
+
+test("a host asks another to call a server it lends by a request that names the workspace and the server", () => {
+  const [person, workspace] = [identity("p"), identity("w")];
+  const requests: MeshRequest[] = [
+    { type: "lent", person, workspace, offer: "0123456789abcdef", action: "mcp-tools" },
+    { type: "lent", person, workspace, offer: "0123456789abcdef", action: "mcp-call", session: "s1", owner: person, body: true },
+  ];
+  for (const request of requests) assert.deepEqual(parseMeshRequest(request), request);
+  for (const invalid of [{ ...requests[0], offer: "short" }, { ...requests[0], action: "mcp-admin" }, { ...requests[1], owner: "short" }, { ...requests[1], body: false }, { ...requests[0], extra: 1 }]) {
+    assert.equal(parseMeshRequest(invalid), null, JSON.stringify(invalid));
+  }
+  assert.deepEqual(requests.map(meshSlowRequest), [false, true], "a call may take as long as the server does");
+});
+
+test("a host keeps an MCP server with its sign-in, asks it for its tools, and calls one", bounded, async t => {
+  const directory = await temporary(t);
+  const server = standIn();
+  server.tokens.add("secret-token");
+  let now = Date.UTC(2026, 11, 1);
+  const mcp = new HostMcp(directory, () => now, server.transport);
+  await assert.rejects(mcp.add({ name: "Notes", url: "http://mcp.example.test/mcp", signIn: { method: "none" } }), refusedRunner(400, /https:\/\//));
+  await assert.rejects(mcp.add({ name: "", url: MCP }), refusedRunner(400, /name/));
+  await assert.rejects(mcp.add({ name: "Notes", url: MCP, signIn: { method: "token", token: " " } }), refusedRunner(400, /Give the token/));
+  await assert.rejects(mcp.add({ name: "Notes", url: MCP, signIn: { method: "header", name: "Cookie", value: "x" } }), refusedRunner(400, /can't be set as a header/));
+
+  const wrong = await mcp.add({ name: "Wrong", url: MCP, signIn: { method: "token", token: "not-it" } });
+  assert.match(wrong.error ?? "", /refused the sign-in this host keeps for it \(HTTP 401\)/, "a server that refuses the sign-in is kept, with what it said");
+  assert.deepEqual(wrong.tools, []);
+  const kept = await mcp.add({ name: "Notes", url: MCP, signIn: { method: "token", token: "Bearer secret-token" } });
+  assert.deepEqual([kept.tools.map(tool => tool.name), kept.leftOut, kept.error, kept.discoveredAt], [["echo", "write.note"], { overLimit: 0, unusable: 1 }, undefined, "2026-12-01T00:00:00.000Z"]);
+  await assert.rejects(mcp.add({ name: "notes", url: MCP, signIn: { method: "none" } }), refusedRunner(409, /under that name already/));
+  const summary = mcpSummary(kept);
+  assert.deepEqual([summary.signIn, summary.headerNames, summary.tools.map(tool => [tool.name, tool.readOnly])], ["token", ["Authorization"], [["echo", false], ["write.note", false]]]);
+  assert.ok(!JSON.stringify(summary).includes("secret-token"), "a host says how a server signs in, and never with what");
+  if (process.platform !== "win32") assert.equal((await stat(join(directory, "mcp", `${kept.id}.json`))).mode & 0o777, 0o600);
+  assert.match(await readFile(join(directory, "mcp", `${kept.id}.json`), "utf8"), /secret-token/);
+
+  assert.deepEqual(await mcp.call(kept.id, remoteMcpToolKey("echo"), { text: "hello" }), { result: "echo: hello" });
+  assert.deepEqual(server.calls.at(-1), { tool: "echo", arguments: { text: "hello" }, authorization: "Bearer secret-token" });
+  await assert.rejects(mcp.call(kept.id, remoteMcpToolKey("gone"), {}), refusedRunner(404, /no such tool/));
+  await assert.rejects(mcp.readOnly(kept.id, ["nope"]), refusedRunner(400, /no tool named nope/));
+  assert.deepEqual((await mcp.readOnly(kept.id, ["echo"])).readOnlyTools, ["echo"], "its person says which tools only read: the server's own word for it isn't taken");
+  server.tokens.clear();
+  server.tokens.add("another");
+  await assert.rejects(mcp.call(kept.id, remoteMcpToolKey("echo"), { text: "x" }), refusedRunner(409, /sign in to it again/));
+  now += 1000;
+  assert.match((await mcp.discover(kept.id)).error ?? "", /HTTP 401/);
+  assert.equal(await mcp.remove(kept.id), true);
+  assert.equal(await mcp.remove(kept.id), false);
+  assert.deepEqual((await mcp.list()).map(item => item.name), ["Wrong"]);
+});
+
+test("a host signs in to an MCP server with OAuth on a page that comes back to it, and it alone renews the sign-in", bounded, async t => {
+  const directory = await temporary(t);
+  const server = standIn();
+  server.tokens.add("nobody-has-this");
+  let now = Date.now();
+  const mcp = new HostMcp(directory, () => now, server.transport);
+  t.after(() => mcp.close());
+  const kept = await mcp.add({ name: "Notes", url: MCP, signIn: { method: "oauth" } });
+  assert.deepEqual([kept.tools, kept.error], [[], undefined], "a server that signs in with OAuth is kept before anyone signed in");
+  await assert.rejects(mcp.finishSignIn(kept.id, "http://127.0.0.1:1/callback?code=x&state=y"), refusedRunner(409, /No sign-in to that MCP server is under way/));
+
+  const started = await mcp.signIn(kept.id);
+  const page = new URL(started.url);
+  assert.deepEqual([page.origin + page.pathname, page.searchParams.get("client_id"), page.searchParams.get("redirect_uri"), page.searchParams.get("code_challenge_method"), page.searchParams.get("resource")],
+    [`${AUTH}/authorize`, "client-1", started.redirect, "S256", MCP]);
+  assert.match(started.redirect, /^http:\/\/127\.0\.0\.1:\d+\/callback$/, "the page comes back to the host's own computer");
+  const issue = (code: string) => { server.codes.set(code, { challenge: page.searchParams.get("code_challenge")!, redirect: started.redirect }); return `${started.redirect}?code=${code}&state=${page.searchParams.get("state")}`; };
+  await assert.rejects(mcp.finishSignIn(kept.id, `${started.redirect}?code=c0&state=someone-elses`), refusedRunner(400, /isn't the one this sign-in ends at/));
+  await assert.rejects(mcp.finishSignIn(kept.id, `${started.redirect}?error=access_denied`), refusedRunner(403, /refused the sign-in \(access_denied\)/));
+  const back = await fetch(issue("c1"));
+  assert.deepEqual([back.status, await back.text()], [200, "Signed in to Notes. Close this page and go back to Pikibun.\n"]);
+  const signed = (await mcp.get(kept.id))!;
+  assert.deepEqual([mcpSummary(signed).signIn, signed.tools.map(tool => tool.name), signed.oauth?.accessToken], ["oauth", ["echo", "write.note"], "access-1"]);
+  await assert.rejects(fetch(started.redirect), /fetch failed/, "the page it came back to is gone once it was used");
+
+  assert.deepEqual(await mcp.call(kept.id, remoteMcpToolKey("echo"), { text: "one" }), { result: "echo: one" });
+  now += 3600_000;
+  assert.deepEqual(await Promise.all([mcp.call(kept.id, remoteMcpToolKey("echo"), { text: "two" }), mcp.call(kept.id, remoteMcpToolKey("echo"), { text: "three" })]), [{ result: "echo: two" }, { result: "echo: three" }]);
+  assert.equal(server.refreshed, 1, "two calls at once renew a sign-in that ran out once: the server gives each refresh token a single use");
+  assert.equal(server.calls.at(-1)!.authorization, "Bearer access-2");
+  assert.equal((await mcp.get(kept.id))!.oauth?.refreshToken, "refresh-2");
+
+  const other = await mcp.add({ name: "Elsewhere", url: MCP, signIn: { method: "oauth" } });
+  const again = await mcp.signIn(other.id);
+  const second = new URL(again.url);
+  server.codes.set("c2", { challenge: second.searchParams.get("code_challenge")!, redirect: again.redirect });
+  const pasted = await mcp.finishSignIn(other.id, `${again.redirect}?code=c2&state=${second.searchParams.get("state")}`);
+  assert.equal(pasted.tools.length, 2, "where the browser is on another computer, the address its page went to is pasted in");
+});
+
+test("a member lends a workspace an MCP server, and a session on another member's host calls it through the lender's", bounded, async t => {
+  const server = standIn();
+  server.tokens.add("anas-token");
+  const [ana, bo, cy, eve] = await Promise.all([host(t, "Ana's host", { mcp: server.transport }), host(t, "Bo's host"), host(t, "Cy's host"), host(t, "Eve's host")]);
+  const ws = await ana.logs.foundWorkspace("Team");
+  await joins(ana, ws, bo, "member");
+  await joins(ana, ws, cy, "viewer");
+  const kept = await ana.sessions.mcp.add({ name: "Notes", url: MCP, signIn: { method: "token", token: "anas-token" } });
+  await ana.sessions.mcp.readOnly(kept.id, ["echo"]);
+  await assert.rejects(ana.sessions.lendMcp(ws, "Nothing", true), refused(404));
+  assert.deepEqual(await ana.sessions.lendMcp(ws, "notes", true), { workspace: ws, offered: true, accepted: true, name: "Notes", prefix: "notes" });
+
+  const mine = await ana.sessions.workspace(ws);
+  assert.deepEqual(mine.remoteServers, [{ prefix: "notes", name: "Notes" }]);
+  assert.deepEqual(mine.remoteTools?.map(tool => [tool.name, tool.write, tool.route]), [["notes_echo", false, `mcp/notes/${remoteMcpToolKey("echo")}`], ["notes_write_note", true, `mcp/notes/${remoteMcpToolKey("write.note")}`]]);
+  const theirs = await until(async () => { await bo.sync(); return bo.sessions.workspace(ws); }, answer => answer.remoteTools !== undefined, "another member's host asking the lender's for the server's tools");
+  assert.deepEqual(theirs.remoteTools?.map(tool => [tool.name, tool.write]), [["notes_echo", false], ["notes_write_note", true]], "which tools only read is the lender's to say");
+  assert.ok(!JSON.stringify(theirs).includes("anas-token"));
+
+  const session = (owner: string): HostedSession => ({ id: `s${randomBytes(16).toString("hex")}`, workspace: ws, owner, title: "Uses the notes", createdAt: new Date().toISOString(), model: faux });
+  const route = `mcp/notes/${remoteMcpToolKey("echo")}`;
+  assert.deepEqual(await ana.sessions.brokered(session(ana.person), route, { arguments: { text: "at home" } }), { result: "echo: at home" });
+  assert.deepEqual(await bo.sessions.brokered(session(bo.person), route, { arguments: { text: "from Bo's host" } }), { result: "echo: from Bo's host" });
+  assert.deepEqual(server.calls.at(-1), { tool: "echo", arguments: { text: "from Bo's host" }, authorization: "Bearer anas-token" }, "the lender's host makes the call, with the sign-in it keeps");
+  await assert.rejects(bo.sessions.brokered(session(bo.person), "mcp/other/0123456789abcdef", { arguments: {} }), refusedRunner(403, /no longer lent/));
+  await assert.rejects(bo.sessions.brokered(session(bo.person), `mcp/notes/${remoteMcpToolKey("nope")}`, { arguments: {} }), refusedRunner(404, /no such tool/));
+  await assert.rejects(bo.sessions.brokered(session(bo.person), "databases/query", {}), refusedRunner(503), "a route nothing in the mesh answers is refused as one");
+
+  const ask = (asker: Host, request: Partial<MeshRequest> & { action: "mcp-tools" | "mcp-call" }, body?: unknown) =>
+    asker.endpoint.ask(ana.address(), { type: "lent", person: asker.person, workspace: ws, offer: kept.id, ...request } as MeshRequest, "session", body === undefined ? {} : { body });
+  await assert.rejects(ask(eve, { action: "mcp-tools" }), refused(404), "a host of nobody in the workspace is lent nothing");
+  await assert.rejects(ask(bo, { action: "mcp-call", session: "s1", owner: cy.person, body: true }, { tool: remoteMcpToolKey("echo"), arguments: {} }), refused(403, /starts no sessions/), "nor is a call for someone who starts no sessions");
+  await assert.rejects(ask(bo, { action: "mcp-call", session: "s1", owner: ana.person, body: true }, { tool: remoteMcpToolKey("echo"), arguments: {} }), refused(403, /from its own person only/), "nor one a host makes for a member whose sessions it doesn't take");
+  await assert.rejects(ask(bo, { action: "mcp-call", session: "s1", owner: bo.person, body: true }, { tool: "not-a-key", arguments: {} }), refused(400));
+  await assert.rejects(bo.endpoint.ask(ana.address(), { type: "lent", person: bo.person, workspace: ws, offer: "f".repeat(16), action: "mcp-tools" }, "session"), refused(404, /lends that workspace no such/));
+
+  const calls = server.calls.length;
+  assert.deepEqual(await ana.sessions.ownMcp("mcp-remove", { id: kept.id }), { removed: true, withdrawn: 1 }, "a server that is forgotten is withdrawn from where it was lent");
+  await until(async () => workspaceMcp((await bo.logs.store.workspace(ws))!).length, count => count === 0, "the withdrawal reaching the other host");
+  await assert.rejects(bo.sessions.brokered(session(bo.person), route, { arguments: { text: "after" } }), refusedRunner(403, /no longer lent/));
+  assert.equal(server.calls.length, calls);
+});
+
+test("a session calls a lent MCP server's tools by their names, and the server is sent no arguments its tool's schema refuses", sessions, async t => {
+  const server = standIn();
+  const ana = await host(t, "Ana's host", { mcp: server.transport, serves: true });
+  const bo = await host(t, "Bo's host");
+  const ws = await ana.logs.foundWorkspace("Team");
+  await joins(ana, ws, bo, "collaborator");
+  await ana.sessions.share(ws, true);
+  const kept = await ana.sessions.mcp.add({ name: "Notes", url: MCP, signIn: { method: "none" } });
+  await ana.sessions.mcp.readOnly(kept.id, ["echo"]);
+  await ana.sessions.lendMcp(ws, "Notes", true);
+  const id = `s${randomBytes(16).toString("hex")}`;
+  await bo.sessions.startAt(ana.address(), { workspace: ws, session: id, title: "Use the notes", model: faux });
+  const said = async (content: string, shows: RegExp) => {
+    assert.equal((await bo.sessions.actAt(ana.address(), id, "submit", { content, requestId: randomBytes(8).toString("hex") })).status, 200);
+    return until(async () => ((await bo.sessions.actAt(ana.address(), id, "view", {})).body as { view: SessionView }).view, view => !view.busy && shows.test(texts(view)), `the session showing ${shows}`);
+  };
+  await said(`TEST_CALL notes_echo ${JSON.stringify({ text: "through the session" })}`, /echo: through the session/);
+  await said(`TEST_CALL notes_write_note ${JSON.stringify({ note: "kept" })}`, /noted/);
+  assert.deepEqual(server.calls.map(call => call.tool), ["echo", "write.note"]);
+  await said(`TEST_CALL notes_echo ${JSON.stringify({ wrong: 1 })}`, /Validation failed for tool "notes_echo":\s+- text: missing/);
+  assert.equal(server.calls.length, 2, "arguments the tool's schema refuses never leave the host");
+});
+
+test("pikibun mesh mcp keeps a server, lists its tools, lends it and forgets it, and the app's door does the same through a host", bounded, async t => {
+  const server = standIn();
+  server.header = { name: "X-Api-Key", value: "key-123" };
+  const directory = await temporary(t);
+  const running = await host(t, "Ana's host", { mcp: server.transport, directory, background: true });
+  const said: string[] = [];
+  const secret = { value: "key-123" };
+  const mesh = (...args: string[]) => meshMain([...args, "--state-dir", directory], text => { said.push(text); }, 1_000, () => Promise.resolve(secret.value));
+  const last = () => said.splice(0).join("");
+  const ws = await running.logs.foundWorkspace("Team");
+  await mesh("mcp");
+  assert.match(last(), /keeps no MCP server/);
+  await assert.rejects(mesh("mcp", "add", "Notes", "http://insecure.example.test/mcp", "--no-sign-in"), /https:\/\//);
+  await mesh("mcp", "add", "Notes", MCP, "--header", "X-Api-Key");
+  const added = last();
+  assert.match(added, /Notes\n {2}https:\/\/mcp\.example\.test\/mcp, signs in with X-Api-Key\n {2}2 tools: echo, write\.note/);
+  assert.doesNotMatch(added, /key-123/);
+  await mesh("mcp", "tools", "notes", "--reads", "echo");
+  assert.match(last(), /2 tools: echo \(reads\), write\.note/);
+  await assert.rejects(mesh("mcp", "tools", "Missing"), /keeps no MCP server by that name/);
+  await assert.rejects(mesh("mcp", "sign-in", "Notes", "--address", "http://127.0.0.1:1/callback?code=c&state=s"), /No sign-in to that MCP server is under way/);
+  await mesh("mcp", "lend", "Team", "Notes");
+  assert.match(last(), /now have Notes's tools, named notes_\.\.\./);
+  await mesh("offers", "Team");
+  assert.match(last(), /MCP server Notes, at https:\/\/mcp\.example\.test, whose tools start with notes_\n {2}offered by .*, accepted by/);
+  await mesh("disable", "Team", "Notes");
+  assert.match(last(), /Disabled the MCP server Notes/);
+  assert.equal((await running.sessions.workspace(ws)).remoteTools, undefined, "a server an owner disabled gives sessions no tools");
+  await mesh("accept", "Team", "Notes");
+  last();
+
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await running.logs.enrolCode());
+  await until(async () => { await ana.client.sync(); return ana.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the app knowing where its person's host is reached");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app keeping the workspace");
+  const declined = (status: number, code: string, text?: RegExp) => (error: unknown) => error instanceof ApiError && error.status === status && error.code === code && (!text || text.test(error.message));
+  const listed = await ana.api<{ connections: { id: string; name: string; signIn: string; connectorId: string; tools: { name: string; readOnly: boolean }[] }[]; hosts: { reached: boolean }[] }>("/api/mcp-connections");
+  assert.deepEqual(listed.connections.map(item => [item.name, item.signIn, item.connectorId, item.tools.map(tool => [tool.name, tool.readOnly])]), [["Notes", "header", running.device, [["echo", true], ["write.note", false]]]]);
+  assert.ok(!JSON.stringify(listed).includes("key-123"));
+  const lent = await ana.api<{ servers: { connectionId: string; name: string; prefix: string; state: string; mine: boolean; used: boolean }[]; answers: boolean }>(`/api/workspaces/${ws}/mcp-servers`);
+  assert.deepEqual([lent.servers.map(item => [item.connectionId, item.name, item.prefix, item.state, item.mine, item.used]), lent.answers], [[[listed.connections[0]!.id, "Notes", "notes", "accepted", true, true]], true]);
+  await assert.rejects(ana.api("/api/mcp-connections", { method: "POST", body: { name: "Bad", url: "ftp://x" } }), declined(400, "refused", /https:\/\//));
+  const second = await ana.api<{ connection: { id: string; name: string; error?: string } }>("/api/mcp-connections", { method: "POST", body: { name: "Second notes", url: MCP, signIn: { method: "header", name: "X-Api-Key", value: "key-123" } } });
+  assert.deepEqual([second.connection.name, second.connection.error], ["Second notes", undefined]);
+  assert.equal((await ana.api<{ lent: { accepted: boolean }; prefix: string }>(`/api/workspaces/${ws}/mcp-servers/${second.connection.id}`, { method: "PUT" })).prefix, "secondnotes");
+  await until(async () => { await running.sync(); return running.sessions.workspace(ws); }, answer => answer.remoteServers?.length === 2, "the host hearing of the second server its person lent from the app");
+  assert.deepEqual(await ana.api(`/api/workspaces/${ws}/mcp-servers/${second.connection.id}`, { method: "DELETE" }), { ok: true });
+  await assert.rejects(ana.api(`/api/mcp-connections/${"0".repeat(16)}`, { method: "DELETE" }), declined(404, "not_found"));
+  assert.equal((await ana.api<{ removed: boolean }>(`/api/mcp-connections/${second.connection.id}`, { method: "DELETE" })).removed, true);
+
+  await mesh("mcp", "remove", "Notes");
+  assert.match(last(), /Forgot Notes and what it signed in with\. Withdrew it from 1 workspace it was lent to\./);
+  await mesh("mcp");
+  assert.match(last(), /keeps no MCP server/);
+});

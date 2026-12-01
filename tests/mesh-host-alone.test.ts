@@ -177,7 +177,7 @@ test("a session a Pikibun server made is given a record of the mesh: its log, it
     [device, hostPerson, "clone", "pikibun/fix-the-parser-0b1a3e85e866", true, "/srv/work"]);
   assert.deepEqual([binding.owner.id, binding.owner.gitName, binding.owner.gitEmail, binding.owner.env, binding.owner.githubLogin], [person, "Bo of the mesh", `${person}@person.pikibun.invalid`, {}, null],
     "its owner's Git identity, account and environment were its owner's on the Pikibun server, and don't come along");
-  assert.deepEqual(binding.agent.tools, ["identity", "read_file", "write", "ls", "grep", "git_push", "sessions", "github_read"], "it keeps the tools it had, but for the one only a Pikibun server served");
+  assert.deepEqual(binding.agent.tools, ["identity", "read_file", "write", "ls", "grep", "git_push", "sessions", "source_read", "github_read"], "it keeps the tools it had");
   assert.equal(binding.agent.instructions, "Answer briefly.");
   assert.equal(adoptedBinding({ ...made, session: { ...made.session, createdAt: "not a time", title: " " } }, to).session.createdAt, "1970-01-01T00:00:00.000Z");
   assert.equal(adoptedBinding({ ...made, session: { ...made.session, title: " " } }, to).session.title, "Untitled session");

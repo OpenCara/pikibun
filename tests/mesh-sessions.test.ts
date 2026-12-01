@@ -122,7 +122,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
     { type: "sessions", person }, { type: "sessions", person: "short", workspace }, { type: "sessions", person, workspace, extra: 1 },
     { type: "session-create", person, workspace, session: "tooshort", title: "x", model: faux }, { type: "session-create", person, workspace, session, title: " ", model: faux },
     { type: "session-create", person, workspace, session, title: "x", model: { provider: "../x", modelId: "m" } }, { type: "session-create", person, workspace, session, title: "a\nb", model: faux },
-    { type: "session", person, session, action: "create" }, { type: "session", person, session, action: "backup" }, { type: "session", person, session, action: "view", body: false },
+    { type: "session", person, session, action: "create" }, { type: "session", person, session, action: "delete" }, { type: "session", person, session, action: "view", body: false },
     { type: "session", person, session: "../escape", action: "view" }, { type: "session", session, action: "view" },
     { type: "session-watch", person, session, since: "not-a-revision" }, { type: "session-watch", person, session, brief: false },
   ]) assert.equal(parseMeshRequest(invalid), null, JSON.stringify(invalid));
@@ -291,7 +291,7 @@ test("a session of the mesh is bound to its workspace's log, its owner's person 
   assert.deepEqual(validateBinding(JSON.parse(JSON.stringify(binding)), id, true), JSON.parse(JSON.stringify(binding)), "a device key names the host, whatever character it starts with");
   assert.deepEqual([binding.session.workspaceId, binding.session.ownerId, binding.session.connectorId, binding.session.connectorOwnerId], [workspace, person, device, hostPerson]);
   assert.ok(binding.agent.tools.includes("write") && binding.agent.tools.includes("git_push") && binding.agent.tools.includes("github_read")
-    && binding.agent.tools.includes("sessions") && binding.agent.tools.includes("schedule") && !binding.agent.tools.includes("source_read"), "every tool but the one only a Pikibun server served");
+    && binding.agent.tools.includes("sessions") && binding.agent.tools.includes("schedule") && binding.agent.tools.includes("source_read"), "every tool, the ones a Pikibun server answered for among them");
   assert.deepEqual([binding.session.repositoryMode, binding.session.branch], ["clone", `pikibun/fix-it-${id.replace(/[^0-9a-f]/g, "").slice(0, 12)}`], "it clones what it needs, and has a branch of its own");
   assert.deepEqual([binding.owner.displayName, binding.owner.gitName, binding.owner.gitEmail], ["Cy", "Cy", "cy@example.test"]);
   const named = meshBinding({ id, workspace: workspace!, title: "Fix it", model: faux, owner: { person: person!, name: "Cy", email: "cy@work.example", gitName: "Cy Young" }, host: { device, person: hostPerson! } }, "2026-11-30T10:00:00.000Z");
@@ -1001,7 +1001,7 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   await joins(a, ws, b, "member");
   assert.match(await run(a, "sessions", "Team"), new RegExp(`^Host ${a.device} keeps 0 sessions of that workspace\\.\\n$`));
   assert.match(await run(b, "sessions", "Team", "--host", a.device.slice(0, 8)), /keeps 0 sessions of that workspace\.\nIt takes no session from you/);
-  assert.equal(await run(a, "offers", "Team"), "Its members offer it no host and no credential. \"pikibun mesh extensions\" lists its extensions.\n");
+  assert.equal(await run(a, "offers", "Team"), "Its members offer it no host and no credential. \"pikibun mesh extensions\" lists its extensions, and \"pikibun mesh skills\" its skills and plugins.\n");
   assert.match(await run(a, "share", "Team"), /may now start them on this host/);
   assert.deepEqual(await a.sessions.shared(), [ws]);
   await a.logs.set("name", "Ada");

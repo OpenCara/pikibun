@@ -11,7 +11,9 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
-import { offeredBundle, offeredCredential, offeredExtension, offeredHost, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
+import { offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
+import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
+import type { McpSummary } from "./mesh/mcp/store.js";
 import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
 import { readBundleDirectory } from "./mesh/bundles.js";
 import { trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
@@ -175,6 +177,46 @@ Credentials:
                           sessions' branches. With --read-only, to clone only. The
                           token stays on this host. With --withdraw, take the offer
                           back. CREDENTIAL is its ID, the start of it, or its host
+
+MCP servers:
+  mcp                     The remote MCP servers this host keeps for you, without what it
+                          signs in to them with
+  mcp add NAME URL        Keep one, by its https:// address. It signs in with a token
+                          read from standard input or from --token-file (sent as
+                          Authorization: Bearer), with --header NAME and its value read
+                          the same way, with --oauth on the MCP server's own page ("mcp
+                          sign-in"), or not at all with --no-sign-in
+  mcp sign-in NAME        Sign in with OAuth, while this host runs: shows an address to
+                          open, and waits ten minutes for that page to come back to this
+                          computer. Where the browser is on another computer, the
+                          page it ends on doesn't load: give its whole address with
+                          --address
+  mcp tools NAME          Ask it for its tools again, and list them. --reads TOOL
+                          (several times) says which of them only read, so that
+                          Read-only messages run them
+  mcp lend WORKSPACE NAME Offer it to a workspace: once an owner or admin accepts, which
+                          this does as well where you are one, its sessions have the
+                          server's tools, each called through this host. The sign-in
+                          stays here. With --withdraw, take the offer back
+  mcp remove NAME         Forget one, and withdraw it from the workspaces it was lent to
+
+Documents:
+  sources                 The document accounts this host keeps for you
+  source notion           Keep a Notion integration, by its secret read from standard
+                          input or from --token-file
+  source google-drive     Keep a Google Cloud service account, by its JSON key, read the
+                          same way
+  source feishu APP_ID    Keep a Feishu custom app, by its App ID and its App Secret,
+                          read the same way. --lark for a Lark app
+  source PROVIDER --remove
+                          Forget that account, and withdraw what it reads from the
+                          workspaces it was lent to
+  source lend WORKSPACE PROVIDER LINK
+                          Offer a workspace a page, folder or document that account
+                          reads: once an owner or admin accepts, which this does as well
+                          where you are one, its sessions read it with source_read,
+                          through this host. The account stays here. With --withdraw,
+                          take it back, by its link, its title or its ID
 
 Extensions:
   extensions WORKSPACE    The extensions its members offer it, and what its owners and
@@ -529,6 +571,8 @@ export async function meshMain(given: string[], write: Write = text => { process
     "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
+    header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
+    lark: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -915,7 +959,9 @@ export async function meshMain(given: string[], write: Write = text => { process
     for (const offer of offers) {
       const host = offeredHost(offer);
       const credential = offeredCredential(offer);
-      const what = host ? `host ${host}` : credential ? `credential for ${credential.host} as ${credential.account}, ${credential.writes ? "to clone and push" : "to clone"}${credential.repositories ? `, for ${credential.repositories.join(", ")}` : ""}` : offer.name;
+      const lentMcp = offeredMcp(offer);
+      const lentSource = offeredSource(offer);
+      const what = lentSource ? `${documentKindNames[lentSource.provider]} ${lentSource.type} ${JSON.stringify(lentSource.title)}, read as source ${lentSource.id}` : lentMcp ? `MCP server ${lentMcp.name}, at ${lentMcp.origin}, whose tools start with ${lentMcp.prefix}_` : host ? `host ${host}` : credential ? `credential for ${credential.host} as ${credential.account}, ${credential.writes ? "to clone and push" : "to clone"}${credential.repositories ? `, for ${credential.repositories.join(", ")}` : ""}` : offer.name;
       write(`${what}\n  offered by ${offer.memberName ?? offer.member.slice(0, 8)}, ${offer.answer ? `${offer.answer} by ${offer.byName ?? offer.by?.slice(0, 8)}` : "not answered"}\n  ${offer.id}\n`);
     }
     return;
@@ -947,6 +993,116 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(!offered.offered ? "Withdrew that extension from the workspace.\n"
       : offered.accepted ? `Sessions of that workspace now run ${offered.extension?.source ?? rest[1]} on the hosts that have it.\n`
         : `${offered.extension?.source ?? rest[1]} is offered to that workspace. Its sessions run it once an owner or admin accepts the offer ("pikibun mesh accept").\n`);
+    return;
+  }
+  if (command === "mcp") {
+    await mine(context);
+    const mcp = <T>(action: "mcp" | "mcp-add" | "mcp-remove" | "mcp-discover" | "mcp-read-only" | "mcp-sign-in" | "mcp-sign-in-finish", body?: Json) => refusing(() => act<T>(context, { type: "mcp", action, ...(body === undefined ? {} : { body }) }, "none"));
+    const listed = async () => (await mcp<{ servers: McpSummary[] }>("mcp")).servers;
+    const named = async (text: string) => {
+      const found = (await listed()).filter(item => item.id === text || item.name.toLowerCase() === text.toLowerCase());
+      if (found.length !== 1) throw new ConnectorSetupError("This host keeps no MCP server by that name. \"pikibun mesh mcp\" lists them.");
+      return found[0]!;
+    };
+    const shown = (server: McpSummary) => {
+      const how = server.signIn === "oauth" ? "signed in with OAuth" : server.signIn === "none" ? "no sign-in" : `signs in with ${server.headerNames.join(", ")}`;
+      write(`${server.name}\n  ${server.url}, ${how}\n  ${server.error ? `could not list its tools: ${server.error}` : `${server.tools.length} tool${server.tools.length === 1 ? "" : "s"}${server.tools.length ? `: ${server.tools.map(tool => `${tool.name}${tool.readOnly ? " (reads)" : ""}`).join(", ")}` : ""}`}\n  ${server.id}\n`);
+    };
+    const [sub, ...more] = rest;
+    if (sub === undefined) {
+      const servers = await listed();
+      if (!servers.length) write("This host keeps no MCP server. \"pikibun mesh mcp add NAME URL\" keeps one.\n");
+      for (const server of servers) shown(server);
+      return;
+    }
+    if (sub === "add" && more.length === 2) {
+      const secret = async (): Promise<string> => {
+        try { return (values["token-file"] === undefined ? await input() : await readFile(resolve(values["token-file"]), "utf8")).trim(); }
+        catch (error) {
+          if (error instanceof ConnectorSetupError) throw new ConnectorSetupError("Give its token on standard input, name a file that holds it with --token-file, or say how else it signs in: --oauth, --header NAME or --no-sign-in.");
+          throw new ConnectorSetupError("That file couldn't be read.");
+        }
+      };
+      const signIn: Json = values.oauth ? { method: "oauth" } : values["no-sign-in"] ? { method: "none" }
+        : values.header !== undefined ? { method: "header", name: values.header, value: await secret() } : { method: "token", token: await secret() };
+      const added = (await mcp<{ server: McpSummary }>("mcp-add", { name: more[0]!, url: more[1]!, signIn })).server;
+      write(values.oauth ? `Kept ${added.name}. Sign in to it next: pikibun mesh mcp sign-in ${added.name}\n` : "Kept it. What it signs in with is a file only this computer's user reads, and it is in no log.\n");
+      if (!values.oauth) shown(added);
+      return;
+    }
+    if (sub === "sign-in" && more.length === 1) {
+      const server = await named(more[0]!);
+      if (values.address !== undefined) {
+        shown((await mcp<{ server: McpSummary }>("mcp-sign-in-finish", { id: server.id, address: values.address })).server);
+        return;
+      }
+      if (!await runningHost(context.directory)) throw new ConnectorSetupError("Start this host first (\"pikibun connect\", or the app's host): the page you sign in on comes back to it.");
+      const started = await mcp<{ url: string; redirect: string }>("mcp-sign-in", { id: server.id });
+      write(`Open this address and sign in:\n\n${started.url}\n\nThe page then goes to ${started.redirect}, on this computer. Where your browser is on another one, that page doesn't load: copy its whole address and run\n  pikibun mesh mcp sign-in ${server.name} --address 'THE ADDRESS'\n`);
+      const deadline = Date.now() + Math.min(context.waitMs, 10 * 60_000);
+      while (Date.now() < deadline) {
+        await delay(1_000);
+        const now = await named(server.name);
+        if (now.signIn === "oauth" && now.discoveredAt !== server.discoveredAt) { write("Signed in.\n"); shown(now); return; }
+      }
+      write("Nobody signed in yet. The address works for ten minutes from when it was shown.\n");
+      return;
+    }
+    if (sub === "tools" && more.length === 1) {
+      const server = await named(more[0]!);
+      const found = (await mcp<{ server: McpSummary }>("mcp-discover", { id: server.id })).server;
+      shown(values.reads ? (await mcp<{ server: McpSummary }>("mcp-read-only", { id: server.id, tools: values.reads })).server : found);
+      return;
+    }
+    if (sub === "remove" && more.length === 1) {
+      const server = await named(more[0]!);
+      const removed = await refusing(() => act<{ withdrawn: number }>(context, { type: "mcp", action: "mcp-remove", body: { id: server.id } }, "dial"));
+      write(`Forgot ${server.name} and what it signed in with.${removed.withdrawn ? ` Withdrew it from ${removed.withdrawn} workspace${removed.withdrawn === 1 ? "" : "s"} it was lent to.` : ""}\n`);
+      return;
+    }
+    if (sub === "lend" && more.length === 2) {
+      const { workspace } = await workspaceOf(context, more[0]!);
+      const lent = await act<{ offered: boolean; accepted: boolean; name?: string; prefix?: string }>(context, { type: "mcp-lend", workspace, name: more[1]!, lent: values.withdraw !== true }, "dial");
+      write(!lent.offered ? "Withdrew that MCP server from the workspace. Its sessions lose its tools as their hosts hear of it.\n"
+        : lent.accepted ? `Sessions of that workspace now have ${lent.name}'s tools, named ${lent.prefix}_..., each called through this host. The sign-in stays here.\n`
+          : `${lent.name} is offered to that workspace. Its sessions have its tools once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} ${lent.name}").\n`);
+      return;
+    }
+    throw new ConnectorSetupError("An MCP server is kept (mcp add NAME URL), signed in to (mcp sign-in NAME), asked for its tools (mcp tools NAME), lent (mcp lend WORKSPACE NAME) or forgotten (mcp remove NAME).");
+  }
+  if (command === "sources" && takes(0)) {
+    await mine(context);
+    const { accounts } = await refusing(() => act<{ accounts: SourceAccount[] }>(context, { type: "source", action: "sources" }, "none"));
+    if (!accounts.length) write("This host keeps no document account. \"pikibun mesh source notion\" keeps one, as do google-drive and feishu.\n");
+    for (const account of accounts) write(`${documentKindNames[account.provider]}: ${account.name}\n  kept since ${account.createdAt}\n`);
+    return;
+  }
+  if (command === "source" && rest.length >= 1) {
+    await mine(context);
+    if (rest[0] === "lend" && rest.length === 4) {
+      const { workspace } = await workspaceOf(context, rest[1]!);
+      const lent = await act<{ offered: boolean; accepted: boolean; source?: LentSource }>(context, { type: "source-lend", workspace, provider: rest[2]!, target: rest[3]!, lent: values.withdraw !== true }, "dial");
+      write(!lent.offered ? "Withdrew that document from the workspace. Its sessions read it no more.\n"
+        : lent.accepted ? `Sessions of that workspace now read ${JSON.stringify(lent.source?.title)} with source_read, as source ${lent.source?.id}, through this host. The account stays here.\n`
+          : `${JSON.stringify(lent.source?.title)} is offered to that workspace. Its sessions read it once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} ${lent.source?.id}").\n`);
+      return;
+    }
+    const provider = rest[0] as DocumentKind;
+    if (values.remove && takes(1)) {
+      const removed = await refusing(() => act<{ withdrawn: number }>(context, { type: "source", action: "source-remove", body: { provider } }, "dial"));
+      write(`Forgot that account.${removed.withdrawn ? ` Withdrew ${removed.withdrawn} document${removed.withdrawn === 1 ? "" : "s"} it read from the workspaces they were lent to.` : ""}\n`);
+      return;
+    }
+    if (!(provider === "feishu" ? takes(2) : takes(1))) throw new ConnectorSetupError("A document account is kept as: source notion, source google-drive, or source feishu APP_ID, each with its secret on standard input or in --token-file.");
+    let secret: string;
+    try { secret = (values["token-file"] === undefined ? await input() : await readFile(resolve(values["token-file"]), "utf8")).trim(); }
+    catch (error) {
+      if (error instanceof ConnectorSetupError) throw new ConnectorSetupError("Give the account's secret on standard input, or name a file that holds it with --token-file.");
+      throw new ConnectorSetupError("That file couldn't be read.");
+    }
+    const body: Json = provider === "notion" ? { provider, token: secret } : provider === "google-drive" ? { provider, key: secret } : { provider, appId: rest[1] ?? "", appSecret: secret, domain: values.lark ? "lark" : "feishu" };
+    const kept = (await refusing(() => act<{ account: SourceAccount }>(context, { type: "source", action: "source-connect", body }, "none"))).account;
+    write(`Kept ${documentKindNames[kept.provider]}: ${kept.name}. Its secret is a file only this computer's user reads, and it is in no log.\n`);
     return;
   }
   if (command === "backups" && takes(0)) {
@@ -1024,7 +1180,9 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(`${answer === "accepted" ? "Accepted" : answer === "disabled" ? "Disabled" : "Disallowed"} ${offeredHost(answered.offer) ? `host ${offeredHost(answered.offer)}`
       : offeredCredential(answered.offer) ? `the credential for ${offeredCredential(answered.offer)!.host} as ${offeredCredential(answered.offer)!.account}`
         : offeredExtension(answered.offer) ? `the extension ${offeredExtension(answered.offer)!.source}`
-          : offeredBundle(answered.offer) ? `the ${offeredBundle(answered.offer)!.kind} ${offeredBundle(answered.offer)!.name}` : answered.offer.name}.\n${reached(answered)}\n`);
+          : offeredBundle(answered.offer) ? `the ${offeredBundle(answered.offer)!.kind} ${offeredBundle(answered.offer)!.name}`
+            : offeredMcp(answered.offer) ? `the MCP server ${offeredMcp(answered.offer)!.name}`
+              : offeredSource(answered.offer) ? `the ${documentKindNames[offeredSource(answered.offer)!.provider]} ${offeredSource(answered.offer)!.type} ${JSON.stringify(offeredSource(answered.offer)!.title)}` : answered.offer.name}.\n${reached(answered)}\n`);
     return;
   }
   if (command === "sessions" && takes(1)) {

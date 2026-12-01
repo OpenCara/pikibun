@@ -29,7 +29,7 @@ export class OwnRequests {
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
-    private readonly backups?: (action: "backups" | "backup-take" | "backup-hand" | "backup-remove" | "host-storage", body: unknown) => Promise<unknown>,
+    private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown): Promise<unknown> },
     private readonly claims?: HostClaims) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
@@ -79,10 +79,7 @@ export class OwnRequests {
       if (credential.provider !== "github") throw new RunnerError(501, "An account's repositories are listed for github.com alone: add a repository by its address");
       return new GitHubApi(credential.token).repositories();
     }
-    if (action === "backups" || action === "backup-take" || action === "backup-hand" || action === "backup-remove" || action === "host-storage") {
-      if (!this.backups) throw new RunnerError(501, "This host keeps no backups");
-      return this.backups(action, body);
-    }
+    if (this.more?.handles(action)) return this.more.perform(action, body);
     if (action === "claim-github" || action === "claims-check") {
       if (!this.claims) throw new RunnerError(501, "This host checks no claims");
       if (action === "claim-github") {

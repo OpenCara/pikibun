@@ -1,5 +1,5 @@
 import type { WorkspaceExtension } from "../../shared/src/host-extensions";
-import { hostOffer, workspaceExtensions, type LentCredential, type OfferedBundle } from "../../shared/src/mesh-offers";
+import { hostOffer, workspaceExtensions, type LentCredential, type LentMcp, type LentSource, type OfferedBundle } from "../../shared/src/mesh-offers";
 import type { BundleKind } from "../../shared/src/mesh-bundles";
 import { GITHUB_CLAIM_SETTING, githubClaim, type GithubClaim } from "../../shared/src/mesh-claims";
 import { trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
@@ -162,7 +162,7 @@ export class MeshClient {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
         if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
-        if (request.type === "bundle" || request.type === "parcel") throw new MeshError(404, "This device keeps no files to give: ask a host");
+        if (request.type === "bundle" || request.type === "parcel" || request.type === "lent") throw new MeshError(404, "This device keeps nothing to give or to lend: ask a host");
         return logs.answer(request, peer, asked);
       },
     });
@@ -476,6 +476,14 @@ export class MeshClient {
 
   async lendCredential(workspace: string, credential: LentCredential | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
     return this.#done(this.logs.lendCredential(await this.logs.current(workspace), credential, lent));
+  }
+
+  async lendSource(workspace: string, source: LentSource | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    return this.#done(this.logs.lendSource(await this.logs.current(workspace), source, lent));
+  }
+
+  async lendMcp(workspace: string, mcp: LentMcp | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    return this.#done(this.logs.lendMcp(await this.logs.current(workspace), mcp, lent));
   }
 
   async offerBundle(workspace: string, bundle: OfferedBundle | { kind: BundleKind; name: string }, offered = true): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {

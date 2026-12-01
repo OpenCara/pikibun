@@ -1,0 +1,206 @@
+# MCP servers and document accounts: a person's sign-ins, on their host, lent to a workspace
+
+Status: built on the cut-over branch of [the mesh](mesh.md), as part of step 6 (decision 6). Every choice here that
+changes what people may do or what others can read is marked **Proposed**: it is built that way, and it is the
+owner's to confirm.
+
+The mesh's design names, among a person's own things, their MCP sign-ins and their Google Drive and Notion accounts,
+and says of the Pikibun server's vault that its Git, document and MCP credentials go to their owner's trusted hosts
+and are lent through those hosts. [Git credentials](mesh-credentials.md) were built first. This is the other two,
+which went with the Pikibun server when it was deleted and are built again here, on hosts.
+
+Both follow one shape, which is decision 6's:
+
+- **A host keeps the sign-in**, in a file only its user reads. It is in no log, and no session sees it.
+- **Lending is an offer** in a workspace's log, which an owner or admin accepts, disables or disallows
+  ([offers](mesh-offers.md)). The offer names what is lent and never what signs in to it.
+- **A call goes through the lender's host.** A session on another member's host asks the lender's host, which
+  decides from its own copy of the log and makes the call itself. It works while that host is up, and stops when
+  the lender withdraws the offer, forgets the sign-in or leaves.
+
+## Remote MCP servers
+
+### What a host keeps
+
+`pikibun mesh mcp add NAME URL`, or the app, keeps a server: its name, its `https://` address, and how it signs in
+(`mesh/mcp/<id>.json`). The host then asks the server for its tools (`tools/list`, over MCP's streamable HTTP) and
+keeps the list with the server: up to 1,024 tools and 2 MB, as a Pikibun server did.
+
+A server signs in with:
+
+- **a token**, sent as `Authorization: Bearer`; **a header** of any allowed name, such as `X-API-Key`; **a username
+  and password**; or **nothing**;
+- **OAuth**, on the server's own page ([below](#signing-in-with-oauth)).
+
+The host says how a server signs in (which header names, or OAuth) and never with what.
+
+**Which tools only read** is the host's person's to say (`pikibun mesh mcp tools NAME --reads TOOL`). A tool is
+taken to change things until they say otherwise, so a Read-only message runs none of them by default. The server's
+own hint (`readOnlyHint`) is not believed: it is the server's word about itself.
+
+The address must be `https://` and resolve to a public address, as on a Pikibun server: a host refuses loopback,
+private and link-local addresses, so a member can't use a lent server's name to reach the lender's own network.
+
+### Signing in with OAuth
+
+The mesh's open question was that OAuth's redirect address expects a public server. A host answers it the way
+command-line programs do: **the page comes back to the host's own computer.**
+
+1. `pikibun mesh mcp sign-in NAME` (while the host runs), or the app, asks the host to start. The host finds the
+   server's authorization server (RFC 9728, then RFC 8414), opens a listener on `127.0.0.1` at a port of its own,
+   registers itself there as a client with that address as its redirect (RFC 7591), and answers with the address
+   to open. The sign-in uses PKCE with S256.
+2. The person opens it in a browser and signs in. The page then goes to `http://127.0.0.1:<port>/callback`.
+   - **Where the browser is on the host's computer**, the listener takes it, exchanges the code, and the page says
+     so.
+   - **Where it isn't** (a host in a rack, a phone), that page doesn't load. Its address still holds the code: the
+     person copies it into the app, or into `pikibun mesh mcp sign-in NAME --address '…'`, and the host does the
+     same with it.
+3. The listener is closed once it was used, and after ten minutes otherwise.
+
+**One host renews it.** A server that rotates its refresh token gives each one a single use, so two hosts renewing
+the same sign-in would lock each other out (decision 6). An MCP server's sign-in therefore stays on the host that
+made it and is not passed between a person's trusted hosts: that host renews it a minute before it runs out, once
+for however many calls are waiting, and again when the server answers 401.
+
+A server whose authorization server lets no client register itself can't be signed in to this way: the host says
+so, and it is given a token instead.
+
+### Lending one
+
+`pikibun mesh mcp lend WORKSPACE NAME`, or the app, signs the offer `mcp.<id>`: the server's name, its address's
+origin, and **the prefix its tools take**, made from the name (`Notes` gives `notes_echo`). A workspace has one
+server for each prefix, the first signed, and at most eight.
+
+Once accepted, every host that runs a session of the workspace gives it the server's tools:
+
+- the lender's own host from the list it keeps;
+- any other host by asking the lender's (`lent`, action `mcp-tools`), which it believes for ten minutes and asks
+  again a minute after a failure.
+
+A session calls a tool by its name. Its host checks the arguments against the tool's schema, then calls the server
+itself where it is the lender's, and asks the lender's host otherwise (`lent`, action `mcp-call`). The lender's
+host answers when:
+
+1. the asking device is a host of a member of that workspace, by its copy of the logs;
+2. its own person's offer of that server is accepted in that workspace's log;
+3. the session's owner starts sessions in the workspace, and the asking host is theirs or shared with the
+   workspace.
+
+A session gets a workspace's servers and no other: **a person's server reaches their own sessions by being lent to
+their workspace**, a workspace of one included.
+
+## Document accounts
+
+### What a host keeps
+
+One account for each provider, kept by its secret (`mesh/sources/<provider>.json`):
+
+| Provider | The secret |
+|---|---|
+| Notion | An internal integration's secret |
+| Google Drive | A service account's JSON key |
+| Feishu, Lark | A custom app's App ID and App Secret |
+
+The host checks the secret with the provider before it keeps it, and names the account as the provider does.
+
+**Dropbox, OneDrive and Tencent Docs are not built.** They sign in only on a page that comes back to a client
+registered with them beforehand, with a secret of its own, which a Pikibun server's operator configured. A host
+has no such registration, and a loopback address is no help without one.
+
+### Lending a document
+
+`pikibun mesh source lend WORKSPACE PROVIDER LINK`, or the app, asks the host what the link names (a Notion page
+or database; a Drive folder, document, spreadsheet or file; a Feishu folder, document or wiki page), and signs the
+offer `source.<id>`: the provider, the item's ID, its type, title and address. The ID is made from the provider and
+the item, so one item is one source however often it is offered. A workspace reads at most twenty.
+
+Once accepted, a session is told which documents its workspace has (in its instructions, where the tool is
+described) and reads one with `source_read`: the source's ID, and optionally an item under it. A page or document
+comes as text, a folder or database as its items. **A source is the item that was lent and what is under it**: the
+host checks an item's ancestry with the provider and refuses what is beside it. An answer is at most 96 KB.
+
+The read is made by the lender's host with the account it keeps, as for an MCP call (`lent`, action
+`source-read`), under the same three conditions.
+
+## Proposed
+
+- **A document is read with its lender's account, for every member.** A Pikibun server read "as members" by
+  default: each session's owner needed their own account with the provider. Here whoever lends a document lends
+  their account's reach of it, to every member, through their host. It is what "lent" means in decision 6, and it
+  is a wider grant than the server's default.
+- **A sign-in stays on one host.** Git tokens pass between the hosts a person trusts; these don't. For OAuth that
+  is decision 6's own rule; for a token or a document secret it is a choice, made so that both kinds behave alike.
+  The cost: a lent server or document is unreachable while that one host is off.
+- **OAuth by a page that comes back to the host.** It needs no server, and it means a host accepts a connection on
+  loopback for ten minutes. The address pasted by hand is as secret as the sign-in until it is used.
+- **The lender says which tools only read.** A Pikibun server let a workspace's owners and admins mark them. Here
+  the offer carries no such list: it is the lender's host that would be asked to run them.
+- **Only public `https://` addresses.** A person can't keep an MCP server that runs on their own computer or
+  network, even for their own sessions.
+- **Any member lends**, an owner or admin accepts, as for every offer. A workspace's owners no longer add a server
+  or a source themselves, except by lending their own.
+- **The app's screens were written for a Pikibun server's answers.** The door answers the same names with what a
+  host and the logs know, which is less: no sign-in per member, no HTTP API given as tools, no list of which
+  workspaces a connection is offered in.
+
+## From the command line and the app
+
+```
+pikibun mesh mcp                                   the servers this host keeps
+pikibun mesh mcp add NAME URL [--token-file F | --header NAME | --oauth | --no-sign-in]
+pikibun mesh mcp sign-in NAME [--address URL]
+pikibun mesh mcp tools NAME [--reads TOOL]...
+pikibun mesh mcp lend WORKSPACE NAME [--withdraw]
+pikibun mesh mcp remove NAME
+
+pikibun mesh sources                               the document accounts this host keeps
+pikibun mesh source notion | google-drive | feishu APP_ID [--lark]      (the secret on standard input)
+pikibun mesh source PROVIDER --remove
+pikibun mesh source lend WORKSPACE PROVIDER LINK [--withdraw]
+```
+
+Forgetting a server or an account withdraws what was lent of it. The app's door answers
+`/api/mcp-connections` and what is under it, `/api/workspaces/:workspace/mcp-servers`, `/api/source-accounts`
+and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map) has each).
+
+## What was checked
+
+`tests/mesh-mcp.test.ts`, against a stand-in for an MCP server and its authorization server:
+
+- The offer and the request between hosts, strictly parsed; the prefix made from a name.
+- A host keeping a server by a token, refusing a plain `http://` address and a header it may not set; the tools it
+  lists, with one it can't offer left out; a call; a server that refuses the sign-in, kept with what it said.
+- OAuth: the address to open and what it carries; a callback with another sign-in's state and one the page
+  refused; the listener answering and then gone; two calls at once renewing an expired sign-in once; the address
+  pasted by hand.
+- Three hosts: a lent server's tools on the lender's host and on another member's; a call from that host made by
+  the lender's, with the lender's token; refusals for a host outside the workspace, for a viewer's session, for a
+  member whose sessions the asking host doesn't take; forgetting a server withdraws it.
+- A session whose model calls two of a lent server's tools by name, and whose invalid arguments never leave the
+  host.
+- `pikibun mesh mcp` against a running host, and the app's door.
+
+`tests/mesh-documents.test.ts`, against a stand-in for Notion's API:
+
+- The offer, strictly parsed, and which a workspace reads.
+- A host keeping an account, refusing a provider it can't, a malformed secret and one Notion rejects; a link
+  resolved; a page read as text with its child pages listed; an item under it; an item beside it refused.
+- Hosts: a lent document read on the lender's host and, through it, from another member's; the same refusals as
+  above; the provider rejecting the account reaching the session that asked; forgetting an account withdraws what
+  it read.
+- A session whose model calls `source_read`.
+- `pikibun mesh source` and the app's door.
+
+## Not built, not checked
+
+- **Any real MCP server, authorization server or document provider.** Google Drive and Feishu ran against nothing:
+  their code is the Pikibun server's, moved to the host with its refusals reworded, and only Notion's was driven.
+- **OAuth in a real browser**, and a server that needs a registered client.
+- **Dropbox, OneDrive, Tencent Docs**; signing in to Notion or Google Drive with OAuth.
+- **An HTTP API given as tools**, which a Pikibun server took beside MCP servers.
+- **A server on a private address.**
+- **A Read-only message running a tool marked as reading**: the mark reaches the session's tool list, and no check
+  sent such a message.
+- **The app's screens for these**, which were not driven against the door.
+- **Passing a sign-in between a person's trusted hosts**, by choice ([Proposed](#proposed)).

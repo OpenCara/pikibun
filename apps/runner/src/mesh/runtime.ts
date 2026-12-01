@@ -15,7 +15,7 @@ import { meshLimits, type MeshModel } from "../../../../packages/shared/src/mesh
 import type { ApiAccessKind, ApiCredentialGrant, ApiReach, EgressGrant, GitDirectGrant, GitDirectRequest } from "../../../../packages/shared/src/network.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import {
-  canonicalToolName, retiredToolNames, toolNames, type GitHubCommentRequest, type GitHubIssueRequest, type GitHubIssueResult, type GitHubIssueView, type GitHubMergeRequest, type GitHubMergeResult, type GitHubReadRequest,
+  retiredToolNames, toolNames, type GitHubCommentRequest, type GitHubIssueRequest, type GitHubIssueResult, type GitHubIssueView, type GitHubMergeRequest, type GitHubMergeResult, type GitHubReadRequest,
   type PushCompleteRequest, type PushCompletionResult, type PushCredential, type PushCredentialRequest,
   type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type ScheduleToolRequest, type ScheduleToolResult, type SessionView,
 } from "../../../../packages/shared/src/types.js";
@@ -24,7 +24,6 @@ import { RunnerError } from "../protocol.js";
 import { actOnSession, RunnerService, type SessionAction } from "../server.js";
 import type { RunnerConfig } from "../session.js";
 
-const SERVED_BY_A_PIKIBUN_SERVER: readonly string[] = ["source_read"];
 const AGENT = "mesh";
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const BINDING_BYTES = 4 * 1024 * 1024;
@@ -58,6 +57,7 @@ export interface SessionAuthority {
   authorize(request: AuthorizationRequest): Promise<AuthorizationResult>;
   crossSessions(session: HostedSession, request: SessionsToolRequest): Promise<SessionsToolResult>;
   schedules(session: HostedSession, request: ScheduleToolRequest): Promise<ScheduleToolResult>;
+  brokered(session: HostedSession, route: string, request: Record<string, unknown>): Promise<unknown>;
   workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
   egress(session: HostedSession): Promise<EgressGrant>;
   cacheWarming(session: HostedSession): Promise<SessionCacheWarming>;
@@ -145,7 +145,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
     owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.gitName ?? start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
     agent: {
       id: AGENT, agentId: AGENT, authorId: start.owner.person, workspaceId: start.workspace, version: 1, name: start.title, description: "", instructions: "",
-      tools: toolNames.filter(tool => !(retiredToolNames as readonly string[]).includes(tool) && !SERVED_BY_A_PIKIBUN_SERVER.includes(tool)), modelId: model, createdAt,
+      tools: toolNames.filter(tool => !(retiredToolNames as readonly string[]).includes(tool)), modelId: model, createdAt,
     },
     model: { id: model, workspaceId: start.workspace, name: model.slice(0, 200), provider: start.model.provider, modelId: start.model.modelId, connectorId: start.host.device, connectorOwnerId: start.host.person },
   };
@@ -206,7 +206,7 @@ export function adoptedBinding(server: RunnerBinding, to: Pick<SessionStart, "wo
     },
     agent: {
       ...binding.agent, instructions: server.agent.instructions,
-      tools: server.agent.tools.filter(tool => typeof tool === "string" && !SERVED_BY_A_PIKIBUN_SERVER.includes(canonicalToolName(tool))),
+      tools: server.agent.tools.filter(tool => typeof tool === "string"),
     },
   };
 }
@@ -253,7 +253,8 @@ export class RunnerRuntime implements SessionRuntime {
       githubComment: async request => authority.githubComment(await this.#hostedBy(request.sessionId), request),
       githubMerge: async request => authority.githubMerge(await this.#hostedBy(request.sessionId), request),
       githubIssue: async request => authority.githubIssue(await this.#hostedBy(request.sessionId), request),
-      schedules: async request => authority.schedules(await this.#hostedBy(request.sessionId), request), crossSessions: async request => authority.crossSessions(await this.#hostedBy(request.sessionId), request), brokered: refuse,
+      schedules: async request => authority.schedules(await this.#hostedBy(request.sessionId), request), crossSessions: async request => authority.crossSessions(await this.#hostedBy(request.sessionId), request),
+      brokered: async (route, request) => authority.brokered(await this.#hostedBy(String(request.sessionId)), route, request),
     };
     this.#service = new RunnerService(config, options.log);
   }
