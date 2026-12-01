@@ -204,8 +204,9 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const name = meshSessionName(summary.id, found.host.device);
     const made: SessionRecord = {
       id: name, workspaceId: summary.workspace, ownerId: summary.owner, ...(names.get(summary.owner) ? { ownerName: names.get(summary.owner)! } : {}), agentVersionId: "mesh", title: summary.title,
-      policyVersion: 1, status: "ready", createdAt: summary.createdAt, permissions: memberSessionPermissions(held, person, { owner: summary.owner, grants: {} }),
+      policyVersion: 1, status: summary.archived ? "archived" : "ready", createdAt: summary.createdAt, permissions: memberSessionPermissions(held, person, { owner: summary.owner, grants: {} }),
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
+      ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}),
     };
     records.set(name, made);
     return made;
@@ -587,6 +588,32 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/sessions/:session/resources": async ({ params }) => act(params.session!, "resources", {}),
     "POST /api/sessions/:session/uploads": async ({ params, body }) => act(params.session!, "upload", body),
+    "PATCH /api/sessions/:session": async ({ params, body }) => {
+      const keys = Object.keys(body);
+      if (keys.length !== 1 || (keys[0] !== "title" && keys[0] !== "toolOutput")) throw invalid("Change the session title or its tool output, one at a time.");
+      await act(params.session!, keys[0] === "title" ? "rename" : "output", body);
+      forget();
+      return { session: await found(params.session!) };
+    },
+    "POST /api/sessions/:session/archive": async ({ params, body }) => {
+      if (body.children === true) throw invalid("A session of the mesh starts no sessions of its own yet, so there are none to archive with it.");
+      await act(params.session!, "archive", {});
+      forget();
+      return { session: await found(params.session!) };
+    },
+    "POST /api/sessions/:session/unarchive": async ({ params }) => {
+      await act(params.session!, "unarchive", {});
+      forget();
+      return { session: await found(params.session!) };
+    },
+    "POST /api/sessions/:session/pack": async ({ params }) => {
+      await act(params.session!, "pack", {});
+      forget();
+      return { session: await found(params.session!) };
+    },
+    "POST /api/sessions/:session/sudo": async ({ params, body }) => act(params.session!, "sudo", body),
+    "POST /api/sessions/:session/tunnel/stop": async ({ params }) => act(params.session!, "tunnel", { action: "stop" }),
+    "GET /api/sessions/:session/audit": async ({ params }) => act(params.session!, "activity", {}),
     "GET /api/sessions/:session/grants": async ({ params }) => grants(params.session!),
     "POST /api/sessions/:session/grants": async ({ params, body }) => {
       const member = key(body.userId, "A member");

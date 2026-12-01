@@ -71,7 +71,8 @@ export interface SessionStart {
   host: { device: string; person: string };
 }
 
-export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart">;
+export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel">
+  | "pack" | "unpack";
 
 export interface SessionRuntime {
   sessions(): Promise<HostedSession[]>;
@@ -287,6 +288,8 @@ export class RunnerRuntime implements SessionRuntime {
     await this.#started();
     const hosted = await this.#read(id);
     if (!hosted) throw new RunnerError(404, "Session not found");
+    if (action === "pack") return this.#service.pack(id, this.#ticket(hosted, action, person));
+    if (action === "unpack") return this.#service.unpack(id, this.#ticket(hosted, action, person));
     const session = await this.#service.get(id);
     const input = action === "submit" && body && typeof body === "object" && !Array.isArray(body) ? { ...body, admissionId: randomBytes(32).toString("base64url") } : body;
     return actOnSession(this.#service, session, action, this.#ticket(hosted, action, person), () => input);

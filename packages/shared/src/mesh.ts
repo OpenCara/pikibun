@@ -37,6 +37,7 @@ export interface LogSummary { kind: LogKindName; count: number; digest: string }
 
 export const meshSessionActions = [
   "view", "entries", "artifacts", "resources", "ask", "withdraw", "submit", "stop", "files", "changes", "revert", "upload", "image", "restart", "grants", "grant",
+  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity",
 ] as const;
 export type MeshSessionAction = (typeof meshSessionActions)[number];
 
@@ -49,7 +50,12 @@ export interface MeshSessionSummary {
   title: string;
   createdAt: string;
   model: { provider: string; modelId: string };
+  archived?: true;
+  packed?: true;
+  brief?: true;
 }
+
+export const meshSessionMarks = ["archived", "packed", "brief"] as const;
 
 export type MeshRequest =
   | { type: "ping"; nonce: string }
@@ -282,11 +288,16 @@ function parseModelChoice(value: unknown): { provider: string; modelId: string }
 
 export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | null {
   const input = record(value);
-  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"]) || typeof input.id !== "string" || !HOSTED_SESSION_ID.test(input.id)
+  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
+    || typeof input.id !== "string" || !HOSTED_SESSION_ID.test(input.id)
     || typeof input.workspace !== "string" || !LOG_ID.test(input.workspace) || typeof input.owner !== "string" || !LOG_ID.test(input.owner)
     || typeof input.title !== "string" || !SESSION_TITLE.test(input.title) || typeof input.createdAt !== "string" || !TIMESTAMP.test(input.createdAt)) return null;
   const model = parseModelChoice(input.model);
-  return model ? { id: input.id, workspace: input.workspace, owner: input.owner, title: input.title, createdAt: input.createdAt, model } : null;
+  if (!model) return null;
+  return {
+    id: input.id, workspace: input.workspace, owner: input.owner, title: input.title, createdAt: input.createdAt, model,
+    ...Object.fromEntries(meshSessionMarks.filter(mark => input[mark] === true).map(mark => [mark, true as const])),
+  };
 }
 
 export function parseMeshFrame(value: unknown): MeshFrame | null {

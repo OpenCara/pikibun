@@ -12,9 +12,10 @@ import { MeshError, PROVE_AGAIN, type MeshAsked, type MeshEnd, type MeshEndpoint
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
 import { memberTools,
-  decideSession, deviceStanding, grantRefusal, isSessionRole, memberSessionPermissions, memberToolGroups, ownerSessionActions, sessionActionPermissions, startsSessions,
-  type SessionDecision, type SessionStanding,
+  archivedSessionRefuses, decideSession, deviceStanding, grantRefusal, isSessionRole, managerSessionActions, memberSessionPermissions, memberToolGroups, ownerSessionActions, sessionActionPermissions,
+  startsSessions, type SessionDecision, type SessionStanding,
 } from "../../../../packages/shared/src/mesh-sessions.js";
+import { parseSudoAnswer } from "../../../../packages/shared/src/sudo.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
 import { permissions, type AuthorizationRequest, type AuthorizationResult, type Permission, type SessionRole, type SessionView } from "../../../../packages/shared/src/types.js";
 import { isRevision } from "../../../../packages/shared/src/view-patch.js";
@@ -60,6 +61,56 @@ const LISTED = "sessions";
 const STARTED = "create";
 const ACTED = "act:";
 const GIVEN_AT_ONCE = 50;
+const EVENTS_KEPT = 200;
+const EVENT_ACTION = /^[a-z][a-z_.]{0,63}$/;
+const EVENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const ARCHIVED = "This session is archived: unarchive it first";
+
+export interface SessionEvent {
+  id: string;
+  actor: string;
+  action: string;
+  detail?: Record<string, unknown>;
+  at: string;
+}
+
+interface KeptSession {
+  grants: Record<string, SessionRole>;
+  title?: string;
+  brief?: true;
+  archivedAt?: string;
+  packedAt?: string;
+  events: SessionEvent[];
+}
+
+function sessionTitle(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 200 || /[\x00-\x1f\x7f]/.test(value)) return undefined;
+  return value.trim() || undefined;
+}
+
+function keptSession(value: unknown): KeptSession {
+  const kept: KeptSession = { grants: {}, events: [] };
+  const input = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  if (input?.version !== 1) return kept;
+  const given = input.grants && typeof input.grants === "object" && !Array.isArray(input.grants) ? input.grants as Record<string, unknown> : {};
+  for (const [person, role] of Object.entries(given)) if (OPERATION_ID.test(person) && isSessionRole(role)) kept.grants[person] = role;
+  const title = sessionTitle(input.title);
+  if (title) kept.title = title;
+  if (input.brief === true) kept.brief = true;
+  for (const key of ["archivedAt", "packedAt"] as const) {
+    const at = input[key];
+    if (typeof at === "string" && at.length <= 40 && Number.isFinite(Date.parse(at))) kept[key] = at;
+  }
+  if (!kept.archivedAt) delete kept.packedAt;
+  for (const item of Array.isArray(input.events) ? input.events.slice(-EVENTS_KEPT) : []) {
+    const event = item && typeof item === "object" && !Array.isArray(item) ? item as Record<string, unknown> : undefined;
+    if (!event || typeof event.id !== "string" || !EVENT_ID.test(event.id) || typeof event.actor !== "string" || !OPERATION_ID.test(event.actor)
+      || typeof event.action !== "string" || !EVENT_ACTION.test(event.action) || typeof event.at !== "string" || event.at.length > 40 || !Number.isFinite(Date.parse(event.at))) continue;
+    const detail = event.detail && typeof event.detail === "object" && !Array.isArray(event.detail) ? event.detail as Record<string, unknown> : undefined;
+    kept.events.push({ id: event.id, actor: event.actor, action: event.action, ...(detail ? { detail } : {}), at: event.at });
+  }
+  return kept;
+}
 
 export interface MeshSessionsOptions {
   log?: LogLine;
@@ -124,6 +175,7 @@ function refusalText(decision: SessionDecision, action: string): string {
   if (decision.refusal === "unproven") return UNPROVEN;
   if (decision.refusal === "owner-left") return "This session's owner is no longer a member of its workspace, so it answers nobody";
   if (decision.refusal === "owner") return `Only a session's owner may ${action} it`;
+  if (decision.refusal === "manager") return `Only a session's owner, or an owner or admin of its workspace, may ${action} it`;
   return `Your role in this session's workspace (${decision.role ?? "none"}) doesn't let you ${action} it`;
 }
 
@@ -131,7 +183,7 @@ export class MeshSessions {
   readonly #failures: FailureLog;
   readonly #ledger: AllowedLedger;
   readonly #views = new MeshViews();
-  readonly #grants = new Map<string, Record<string, SessionRole>>();
+  readonly #records = new Map<string, KeptSession>();
   readonly #raw = new Map<string, { at: number; view: Promise<SessionView> }>();
   readonly #followed = new Map<string, { at: number; version: number; log: string }>();
   readonly #starting = new Map<string, HostedSession>();
@@ -214,26 +266,32 @@ export class MeshSessions {
     return state ? { id, state } : undefined;
   }
 
-  async #sessionGrants(session: string): Promise<Record<string, SessionRole>> {
-    const held = this.#grants.get(session);
+  async #record(session: string): Promise<KeptSession> {
+    const held = this.#records.get(session);
     if (held) return held;
-    const grants: Record<string, SessionRole> = {};
-    try {
-      const value = JSON.parse(await readFile(join(this.directory, SESSIONS_DIRECTORY, `${session}.json`), "utf8")) as { version?: unknown; grants?: unknown };
-      const given = value?.version === 1 && value.grants && typeof value.grants === "object" && !Array.isArray(value.grants) ? value.grants as Record<string, unknown> : {};
-      for (const [person, role] of Object.entries(given)) if (OPERATION_ID.test(person) && isSessionRole(role)) grants[person] = role;
-    } catch { }
-    this.#grants.set(session, grants);
-    return grants;
+    let kept: KeptSession = { grants: {}, events: [] };
+    try { kept = keptSession(JSON.parse(await readFile(join(this.directory, SESSIONS_DIRECTORY, `${session}.json`), "utf8"))); } catch { }
+    this.#records.set(session, kept);
+    return kept;
   }
 
-  async #saveGrants(session: string, grants: Record<string, SessionRole>): Promise<void> {
+  async #sessionGrants(session: string): Promise<Record<string, SessionRole>> {
+    return (await this.#record(session)).grants;
+  }
+
+  async #saveRecord(session: string, kept: KeptSession): Promise<void> {
     const folder = join(this.directory, SESSIONS_DIRECTORY);
     await mkdir(folder, { recursive: true, mode: 0o700 });
     const path = join(folder, `${session}.json`);
-    if (Object.keys(grants).length) await writePrivate(path, JSON.stringify({ version: 1, grants }), "replace");
+    const { grants, events, ...marks } = kept;
+    if (Object.keys(grants).length || events.length || Object.keys(marks).length) await writePrivate(path, JSON.stringify({ version: 1, grants, ...marks, events }), "replace");
     else await unlink(path).catch(() => {});
-    this.#grants.set(session, grants);
+    this.#records.set(session, kept);
+  }
+
+  #noted(kept: KeptSession, actor: string, action: string, detail: Record<string, unknown> = {}): KeptSession {
+    const event: SessionEvent = { id: randomBytes(12).toString("base64url"), actor, action, ...(Object.keys(detail).length ? { detail } : {}), at: new Date(this.#now()).toISOString() };
+    return { ...kept, events: [...kept.events, event].slice(-EVENTS_KEPT) };
   }
 
   #oneAtATime<T>(session: string, work: () => Promise<T>): Promise<T> {
@@ -244,12 +302,12 @@ export class MeshSessions {
     return done;
   }
 
-  async #judge(asker: Asker, hosted: HostedSession, permission: Permission, ownerOnly = false): Promise<Judged> {
+  async #judge(asker: Asker, hosted: HostedSession, permission: Permission, ownerOnly = false, managerOnly = false): Promise<Judged> {
     const standing: SessionStanding = { owner: hosted.owner, grants: await this.#sessionGrants(hosted.id) };
     const workspace = await this.#workspace(hosted.workspace);
     if (!workspace) return { decision: { allowed: false, refusal: "member", permissions: [] }, workspace, standing };
     const device = asker.device === undefined ? undefined : deviceStanding(await this.logs.store.user(asker.person), asker.device, this.#now(), asker.proven?.());
-    return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, ...(device ? { device } : {}) }), workspace, standing };
+    return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, managerOnly, ...(device ? { device } : {}) }), workspace, standing };
   }
 
   #allow(asker: Asker, workspace: string, action: string, session?: HostedSession, standing?: SessionStanding, counted = true): void {
@@ -442,7 +500,8 @@ export class MeshSessions {
     await this.review();
     const hosted = this.#starting.get(request.sessionId) ?? await this.#serving().session(request.sessionId);
     const refused: AuthorizationResult = { allowed: false, policyVersion: 1, ownerId: hosted?.owner ?? "" };
-    if (!hosted || hosted.owner !== request.ownerId || request.archived || !(permissions as readonly string[]).includes(request.permission)) return refused;
+    if (!hosted || hosted.owner !== request.ownerId || !(permissions as readonly string[]).includes(request.permission)) return refused;
+    if (request.archived && !(await this.#record(hosted.id)).archivedAt) return refused;
     const judged = await this.#judge({ person: request.actorId }, hosted, request.permission);
     if (!judged.decision.allowed || !judged.workspace) return refused;
     this.#allow({ person: request.actorId }, judged.workspace.id, `${ACTED}${request.permission}`, hosted, judged.standing);
@@ -465,8 +524,12 @@ export class MeshSessions {
     return this.#watch(asker, request, asked);
   }
 
-  #summary(hosted: HostedSession, workspace: string): MeshSessionSummary {
-    return { id: hosted.id, workspace, owner: hosted.owner, title: plain(hosted.title, 200, "Untitled session"), createdAt: hosted.createdAt, model: hosted.model };
+  async #summary(hosted: HostedSession, workspace: string): Promise<MeshSessionSummary> {
+    const kept = await this.#record(hosted.id);
+    return {
+      id: hosted.id, workspace, owner: hosted.owner, title: plain(kept.title ?? hosted.title, 200, "Untitled session"), createdAt: hosted.createdAt, model: hosted.model,
+      ...(kept.archivedAt ? { archived: true as const } : {}), ...(kept.packedAt ? { packed: true as const } : {}), ...(kept.brief ? { brief: true as const } : {}),
+    };
   }
 
   async hosted(workspace: string): Promise<MeshSessionSummary[]> {
@@ -474,7 +537,7 @@ export class MeshSessions {
     if (!followed) throw new MeshError(404, NO_WORKSPACE);
     const sessions: MeshSessionSummary[] = [];
     for (const hosted of await this.#serving().sessions()) {
-      if (sessions.length < meshLimits.sessions && await this.#current(hosted.workspace) === followed.id) sessions.push(this.#summary(hosted, followed.id));
+      if (sessions.length < meshLimits.sessions && await this.#current(hosted.workspace) === followed.id) sessions.push(await this.#summary(hosted, followed.id));
     }
     return sessions;
   }
@@ -552,7 +615,7 @@ export class MeshSessions {
       return stays("it couldn't be given: this host's log says why");
     }
     await unlink(join(this.directory, SESSIONS_DIRECTORY, `${made.id}.json`)).catch(() => {});
-    this.#grants.delete(made.id);
+    this.#records.delete(made.id);
     this.#raw.delete(made.id);
     return { ...whose, outcome: "given" };
   }
@@ -577,7 +640,7 @@ export class MeshSessions {
     const existing = this.#starting.get(request.session) ?? await runtime.session(request.session);
     if (existing) {
       if (existing.owner !== asker.person || await this.#current(existing.workspace) !== workspace.id) throw new MeshError(409, "This host has a session with that ID already");
-      return { type: "session", status: 200, body: { session: this.#summary(existing, workspace.id) } };
+      return { type: "session", status: 200, body: { session: await this.#summary(existing, workspace.id) } };
     }
     if (await lstat(join(this.#served.directory, "sessions", request.session)).then(() => true, () => false)) throw new MeshError(409, "This host has a session with that ID already");
     if (!(await runtime.models()).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
@@ -592,7 +655,8 @@ export class MeshSessions {
         host: { device: this.logs.device, person: host.person },
       });
       this.#allow(asker, workspace.id, STARTED, hosted);
-      return { type: "session", status: 201, body: { session: this.#summary(hosted, workspace.id) } };
+      await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted(await this.#record(hosted.id), asker.person, "session.created")));
+      return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id) } };
     } catch (error) {
       if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));
       throw error;
@@ -603,7 +667,7 @@ export class MeshSessions {
 
   async #act(asker: Asker, request: Extract<MeshSessionRequest, { type: "session" }>, asked: MeshAsked): Promise<MeshResponse> {
     const hosted = await this.#serving().session(request.session);
-    const judged = hosted && await this.#judge(asker, hosted, sessionActionPermissions[request.action], ownerSessionActions.includes(request.action));
+    const judged = hosted && await this.#judge(asker, hosted, sessionActionPermissions[request.action], ownerSessionActions.includes(request.action), managerSessionActions.includes(request.action));
     if (!hosted || !judged?.workspace || judged.decision.refusal === "member") throw new MeshError(404, NO_SESSION);
     if (!judged.decision.allowed) throw new MeshError(403, refusalText(judged.decision, request.action));
     this.#allow(asker, judged.workspace.id, request.action, hosted, judged.standing);
@@ -632,14 +696,16 @@ export class MeshSessions {
     const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
     const only = (...keys: string[]) => input !== undefined && Object.keys(input).every(key => keys.includes(key));
     const writes = hasPermission(judged.decision.permissions, "write");
+    const kept = await this.#record(hosted.id);
+    if (kept.archivedAt && archivedSessionRefuses.includes(action)) throw new RunnerError(409, ARCHIVED);
     if (action === "view") {
       if (!input || !only("since", "brief") || (input.since !== undefined && !isRevision(input.since)) || (input.brief !== undefined && typeof input.brief !== "boolean")) throw new RunnerError(400, "Invalid view request");
-      return this.#views.view(hosted.id, await this.#rawView(hosted.id), input.since as string | undefined, { brief: input.brief === true, writes }, this.#now());
+      return this.#views.view(hosted.id, await this.#rawView(hosted.id), input.since as string | undefined, { brief: input.brief === true || kept.brief === true, writes }, this.#now());
     }
     if (action === "entries") {
       if (!input || !only("conversation", "before", "limit", "brief") || typeof input.conversation !== "string" || input.conversation.length > 128 || typeof input.before !== "string" || input.before.length > 128
         || !Number.isSafeInteger(input.limit) || (input.limit as number) < 1 || (input.limit as number) > ENTRIES_MOST || (input.brief !== undefined && typeof input.brief !== "boolean")) throw new RunnerError(400, "Invalid entries request");
-      const page = this.#views.entries(await this.#rawView(hosted.id), { conversation: input.conversation, before: input.before, limit: input.limit as number }, { brief: input.brief === true, writes });
+      const page = this.#views.entries(await this.#rawView(hosted.id), { conversation: input.conversation, before: input.before, limit: input.limit as number }, { brief: input.brief === true || kept.brief === true, writes });
       if (!page) throw new RunnerError(404, "This session has no such entry to read before");
       return page;
     }
@@ -648,7 +714,8 @@ export class MeshSessions {
         throw new RunnerError(400, "Invalid session role");
       }
       return this.#oneAtATime(hosted.id, async () => {
-        const grants = { ...await this.#sessionGrants(hosted.id) };
+        const now = await this.#record(hosted.id);
+        const grants = { ...now.grants };
         if (action === "grant") {
           const { member, role } = input as { member: string; role: SessionRole | null };
           if (role === null) delete grants[member];
@@ -657,12 +724,94 @@ export class MeshSessions {
             if (refusal) throw new RunnerError(403, refusal);
             grants[member] = role;
           }
-          await this.#saveGrants(hosted.id, grants);
+          if (grants[member] !== now.grants[member]) {
+            await this.#saveRecord(hosted.id, this.#noted({ ...now, grants }, asker.person, role === null ? "session.role.removed" : "session.role.given", { member, ...(role ? { role } : {}) }));
+          }
         }
         return { owner: hosted.owner, grants: Object.entries(grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) };
       });
     }
+    if (action === "activity") {
+      return { events: [...kept.events].reverse().map(event => ({ id: event.id, actorId: event.actor, action: event.action, detail: event.detail ?? {}, createdAt: event.at })) };
+    }
+    if (action === "rename" || action === "output" || action === "archive" || action === "unarchive" || action === "pack") {
+      return this.#oneAtATime(hosted.id, () => this.#changeRecord(asker, hosted, judged, action, input));
+    }
+    if (action === "sudo") return this.#sudo(asker, hosted, judged, body);
+    if (action === "tunnel") {
+      if (!input || !only("action") || (input.action !== undefined && input.action !== "stop")) throw new RunnerError(400, "A session's tunnel is only stopped from here");
+      const answer = await this.#serving().act(hosted.id, "tunnel", asker.person, { action: "stop" }) as { stopped?: unknown } | null;
+      if (typeof answer?.stopped !== "boolean") throw new RunnerError(502, "The session gave an invalid tunnel result");
+      if (answer.stopped) await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted(await this.#record(hosted.id), asker.person, "session.tunnel.stopped")));
+      return { stopped: answer.stopped };
+    }
     return shapedAnswer(action, await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body));
+  }
+
+  async #changeRecord(asker: Asker, hosted: HostedSession, judged: Judged, action: "rename" | "output" | "archive" | "unarchive" | "pack", input: Record<string, unknown> | undefined): Promise<unknown> {
+    const runtime = this.#serving();
+    const kept = await this.#record(hosted.id);
+    const done = async (next: KeptSession): Promise<unknown> => {
+      await this.#saveRecord(hosted.id, next);
+      return { session: await this.#summary(hosted, judged.workspace!.id) };
+    };
+    const keys = input ? Object.keys(input) : [];
+    if (action === "rename") {
+      const title = keys.length === 1 && keys[0] === "title" ? sessionTitle(input!.title) : undefined;
+      if (!title) throw new RunnerError(400, "The title must be a single non-empty line of at most 200 characters");
+      return title === (kept.title ?? hosted.title) ? done(kept) : done(this.#noted({ ...kept, title }, asker.person, "session.renamed"));
+    }
+    if (action === "output") {
+      if (keys.length !== 1 || keys[0] !== "toolOutput" || (input!.toolOutput !== "full" && input!.toolOutput !== "brief")) throw new RunnerError(400, "Tool output is either full or brief");
+      const brief = input!.toolOutput === "brief";
+      if (brief === (kept.brief === true)) return done(kept);
+      const { brief: _was, ...rest } = kept;
+      return done(this.#noted({ ...rest, ...(brief ? { brief: true as const } : {}) }, asker.person, "session.tool_output.updated", { toolOutput: input!.toolOutput }));
+    }
+    if (keys.length) throw new RunnerError(400, `A session is ${action === "pack" ? "packed" : `${action}d`} as it is: the request takes nothing`);
+    if (action === "archive") {
+      if (kept.archivedAt) return done(kept);
+      await runtime.act(hosted.id, "stop", asker.person, {}).catch(() => undefined);
+      await runtime.act(hosted.id, "tunnel", asker.person, { action: "stop", reason: "archived" }).catch(() => undefined);
+      return done(this.#noted({ ...kept, archivedAt: new Date(this.#now()).toISOString() }, asker.person, "session.archived"));
+    }
+    if (action === "unarchive") {
+      if (!kept.archivedAt) throw new RunnerError(409, "This session isn't archived");
+      const { archivedAt: _archived, packedAt, ...rest } = kept;
+      if (packedAt) {
+        const answer = await runtime.act(hosted.id, "unpack", hosted.owner, {}) as { unpacked?: unknown } | null;
+        if (typeof answer?.unpacked !== "boolean") throw new RunnerError(502, "The session gave an invalid unpack result");
+      }
+      const answer = await done(this.#noted(packedAt ? this.#noted(rest, asker.person, "session.unpacked") : rest, asker.person, "session.unarchived"));
+      if (packedAt) await runtime.act(hosted.id, "restart", hosted.owner, {}).catch(() => undefined);
+      this.#raw.delete(hosted.id);
+      return answer;
+    }
+    if (!kept.archivedAt) throw new RunnerError(409, "Archive the session before packing its files");
+    if (kept.packedAt) return done(kept);
+    const answer = await runtime.act(hosted.id, "pack", asker.person, {}) as { packed?: unknown; files?: unknown; clones?: unknown; bytes?: unknown } | null;
+    if (answer?.packed !== true) throw new RunnerError(502, "The session gave an invalid pack result");
+    const counted = Object.fromEntries((["files", "clones", "bytes"] as const).flatMap(key => (Number.isSafeInteger(answer[key]) && (answer[key] as number) >= 0 ? [[key, answer[key]]] : [])));
+    this.#raw.delete(hosted.id);
+    return done(this.#noted({ ...kept, packedAt: new Date(this.#now()).toISOString() }, asker.person, "session.packed", counted));
+  }
+
+  async #sudo(asker: Asker, hosted: HostedSession, judged: Judged, body: unknown): Promise<unknown> {
+    if (asker.person !== (await this.logs.me()).person) throw new RunnerError(403, "Only the host's own person answers sudo on it, in their own sessions");
+    let answer;
+    try { answer = parseSudoAnswer(body); }
+    catch (error) { throw new RunnerError(400, error instanceof Error ? error.message : "Invalid sudo answer"); }
+    const password = answer.password ?? answer.sealed;
+    if (password !== undefined && Object.keys(judged.workspace!.state.roles).some(person => person !== asker.person)) {
+      throw new RunnerError(403, "sudo takes a password only in sessions of a workspace you are alone in: every other member who writes to the session would act with it");
+    }
+    const relayed = { id: answer.id, ...(answer.sealed ? { sealed: answer.sealed } : answer.password !== undefined ? { password: answer.password } : { decline: true }), nonce: randomBytes(16).toString("hex") };
+    const result = await this.#serving().act(hosted.id, "sudo", asker.person, relayed) as { answered?: unknown } | null;
+    if (typeof result?.answered !== "boolean") throw new RunnerError(502, "The session gave an invalid sudo result");
+    this.#raw.delete(hosted.id);
+    await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted(await this.#record(hosted.id), asker.person,
+      password !== undefined ? "session.sudo.answered" : "session.sudo.declined", { promptId: answer.id, answered: result.answered })));
+    return { answered: result.answered };
   }
 
   async #watch(asker: Asker, request: Extract<MeshSessionRequest, { type: "session-watch" }>, asked: MeshAsked): Promise<void> {
@@ -684,7 +833,8 @@ export class MeshSessions {
         if (!(error instanceof RunnerError)) this.#failures.report(`Session ${hosted.id}: reading it for a watch failed`, error);
         return end(error instanceof RunnerError ? error.status : 500, error instanceof RunnerError ? plain(error.message, 300, "The session couldn't be read") : "The session couldn't be read");
       }
-      const shaped = this.#views.view(hosted.id, raw, revision, { brief: request.brief === true, writes: hasPermission(judged.decision.permissions, "write") }, this.#now());
+      const brief = request.brief === true || (await this.#record(hosted.id)).brief === true;
+      const shaped = this.#views.view(hosted.id, raw, revision, { brief, writes: hasPermission(judged.decision.permissions, "write") }, this.#now());
       let frame: MeshFrame | undefined;
       if ("view" in shaped) frame = { type: "view", revision: shaped.revision, view: shaped.view as unknown as Record<string, unknown> };
       else if (shaped.patch.revision !== revision) frame = { type: "patch", patch: shaped.patch as unknown as Record<string, unknown> };

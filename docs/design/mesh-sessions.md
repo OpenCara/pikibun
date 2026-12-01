@@ -173,6 +173,34 @@ leaves it, with the same functions, so a reader's device is never sent what a re
 - **A file, the worktree's changes and an artifact** (`answers.ts`): their text redacted the same way, and marked
   where something was hidden.
 
+## What a host keeps of a session
+
+A Pikibun server kept a row for each session: its title, whether it was archived, how it showed tool output, and an
+audit of who did what. In the mesh that record is its host's, in the file that already held the session's roles
+(`mesh/sessions/<session>.json`, `0600`), and the host answers for it:
+
+| Action | Who | What |
+|---|---|---|
+| `rename` | The session's owner, or an owner or admin of its workspace | A title of one line, at most 200 characters. It is the title every member is listed |
+| `output` | The same | Brief tool output for everyone: once set, every view, page of entries and watch of the session is the brief one, whatever its asker asked for |
+| `archive` | The same | Stops what the session is doing and takes its tunnel offline, then marks it archived. An archived session is still listed, read and watched, and takes no message, side ask, upload, rewind, restart or new title |
+| `unarchive` | The same | Unpacks its files where they were packed, then lets it work again |
+| `pack` | The session's owner | Packs an archived session's files, as its runner does it: a session that runs without the sandbox has none to pack, and says so |
+| `sudo` | The host's own person, in their own session | The answer to a sudo prompt. A password is taken only where that person is the workspace's one member: anyone else who writes to the session would act with it |
+| `tunnel` | Whoever may write to the session | Takes what the session put online offline |
+| `activity` | Whoever may read the session | The last 200 of what the host recorded: the session made, renamed, archived, unarchived, packed, unpacked, its tool output changed, a session role given or removed, a sudo prompt answered or declined, a tunnel stopped; each with who did it and when |
+
+A session role doesn't reach the first four: a member who was given the session's `admin` role may manage its roles
+and not rename or archive it, as on a Pikibun server (`managesSession`).
+
+**Proposed, for the owner**: that an archived session is still read by every member (a Pikibun server's was too);
+that archiving stops a session's work, which a Pikibun server didn't do itself; and that a sudo password needs a
+workspace of one member, where a Pikibun server asked for the person's private workspace, which the mesh doesn't
+have.
+
+What a host records is its own and nobody else's: it isn't signed, isn't in any log, and goes with the host. A
+member reads it to see what happened; nothing decides by it.
+
 ## Requests with a body, large answers and streams
 
 The endpoint's requests were one JSON message each way, 64 KiB and 1 MiB
@@ -275,6 +303,13 @@ host's own decision. On the branch:
   the host's decision from the mesh. Every host that `pikibun connect` or the app starts serves them. A session has
   the file tools.
 - **Session roles, sharing a host, and the ledger with its list.**
+- **A session's record on its host**: its title, brief tool output, archiving, packing, the sudo prompt, a tunnel
+  taken offline, and what the host recorded of who changed it
+  ([What a host keeps of a session](#what-a-host-keeps-of-a-session)). Checked between hosts on one computer: who may
+  rename and archive, and that a session's `admin` role may not; that an archived session is read and takes no
+  message; that brief output is what everyone is sent; and, in the Linux sandbox (`tests/mesh-git.test.ts`), that
+  a packed session's files aren't read until it is unarchived, after which they are. Not checked: a sudo prompt
+  answered (no test raises one), and a tunnel that was online when it was stopped.
 - **`pikibun mesh`**: `share` and `unshare`, `sessions` (this host's, or with `--host` a member's, asked over iroh),
   `allowed`, and `setting` for a workspace's settings.
 
@@ -309,6 +344,10 @@ Six choices of this step were the owner's to make, and they agreed to each as bu
    ([what else limits a browser's key](mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
 
 ## Not built
+
+- **The rest of a session's record.** Forking a session, moving one to another host, playing a video or a sound from
+  its files, and a workspace's settings for transcripts, sessions that sessions start, cache warming, automatic
+  packing and attachments.
 
 - **The apps as askers** (step 5). Nothing but another host's `pikibun mesh sessions --host` and the tests asks a
   host for a session; no command starts or messages one. An app's side asks all four requests

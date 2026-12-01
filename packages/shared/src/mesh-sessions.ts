@@ -1,7 +1,7 @@
 import { fromBase64url } from "./identity.js";
 import { RESERVED_SETTING, type Json } from "./log-rules.js";
 import type { MeshSessionAction } from "./mesh.js";
-import { hasPermission, roleSessionCeiling, sessionCreatorRoles, sessionRolePermissions, workspaceManagerRoles, workspaceSessionPermissions } from "./policy.js";
+import { hasPermission, managesSession, roleSessionCeiling, sessionCreatorRoles, sessionRolePermissions, workspaceManagerRoles, workspaceSessionPermissions } from "./policy.js";
 import { canonicalGroupTools, isGroupTool, roleGroupNames, roleTools, toolGroupLimits, toolsOff, type GroupTool, type MemberToolGroup } from "./tool-groups.js";
 import { canonicalToolName, permissions, sessionRoles, type Permission, type SessionRole, type WorkspaceRole } from "./types.js";
 import type { UserLogState } from "./user-log.js";
@@ -12,9 +12,13 @@ export const sessionActionPermissions: Readonly<Record<MeshSessionAction, Permis
   ask: "ask", withdraw: "ask",
   submit: "write", stop: "write", files: "write", changes: "write", revert: "write", upload: "write", image: "write",
   restart: "manage", grants: "manage", grant: "manage",
+  rename: "manage", output: "manage", archive: "manage", unarchive: "read", pack: "read", sudo: "write", tunnel: "write", activity: "read",
 };
 
-export const ownerSessionActions: readonly MeshSessionAction[] = ["restart"];
+export const ownerSessionActions: readonly MeshSessionAction[] = ["restart", "pack", "sudo"];
+export const managerSessionActions: readonly MeshSessionAction[] = ["rename", "output", "archive", "unarchive"];
+export const archivedSessionRefuses: readonly MeshSessionAction[] = ["ask", "submit", "upload", "revert", "restart", "sudo", "tunnel", "rename"];
+
 
 export const TOOL_GROUP_SETTING = "tools.group.";
 export const TOOL_MEMBER_SETTING = "tools.member.";
@@ -27,7 +31,7 @@ export interface SessionStanding {
 
 export type DeviceStanding = "enrolled" | "expired" | "unknown" | "unproven";
 
-export type SessionRefusal = "device" | "expired" | "unproven" | "member" | "owner-left" | "permission" | "owner";
+export type SessionRefusal = "device" | "expired" | "unproven" | "member" | "owner-left" | "permission" | "owner" | "manager";
 
 export interface SessionDecision {
   allowed: boolean;
@@ -66,7 +70,7 @@ export function startsSessions(workspace: WorkspaceLogState, person: string): bo
 }
 
 export function decideSession(input: {
-  workspace: WorkspaceLogState; person: string; session: SessionStanding; permission: Permission; ownerOnly?: boolean; device?: DeviceStanding;
+  workspace: WorkspaceLogState; person: string; session: SessionStanding; permission: Permission; ownerOnly?: boolean; managerOnly?: boolean; device?: DeviceStanding;
 }): SessionDecision {
   const { workspace, person, session } = input;
   if (input.device === "unknown") return { allowed: false, refusal: "device", permissions: [] };
@@ -78,6 +82,7 @@ export function decideSession(input: {
   const held = memberSessionPermissions(workspace, person, session);
   if (!hasPermission(held, input.permission)) return { allowed: false, refusal: "permission", role, permissions: held };
   if (input.ownerOnly && person !== session.owner) return { allowed: false, refusal: "owner", role, permissions: held };
+  if (input.managerOnly && !managesSession(person, session.owner, role)) return { allowed: false, refusal: "manager", role, permissions: held };
   return { allowed: true, role, permissions: held };
 }
 

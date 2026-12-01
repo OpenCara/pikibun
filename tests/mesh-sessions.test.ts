@@ -468,6 +468,88 @@ test("a member starts a session on another member's host, sends it a message and
   assert.deepEqual(await a.sessions.allowed(), [], "nothing a change of the logs refused");
 });
 
+test("a session's host keeps its title, how it shows tool output, whether it is archived, and who changed them", sessions, async t => {
+  const [a, b, c, d] = await Promise.all([host(t, "Fay's host", { serves: true }), host(t, "Cy"), host(t, "Mo"), host(t, "Ad")]);
+  const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, b, "collaborator");
+  await joins(a, ws, c, "collaborator");
+  await joins(a, ws, d, "admin");
+  await a.sessions.share(ws, true);
+  const to = a.address();
+  const id = sessionId();
+  const made = await b.sessions.startAt(to, { workspace: ws, session: id, title: "Write the notes", model: faux });
+  const said = async (asker: Host, action: Parameters<Host["sessions"]["actAt"]>[2], body?: unknown) => {
+    const answer = await asker.sessions.actAt(to, id, action, body);
+    return [answer.status, answer.body] as const;
+  };
+  const listed = async () => (await c.sessions.listAt(to, ws)).sessions;
+
+  await assert.rejects(c.sessions.actAt(to, id, "rename", { title: "Mine now" }), refused(403, /\(collaborator\) doesn't let you rename it/), "a member who doesn't manage the session");
+  await b.sessions.actAt(to, id, "grant", { member: c.person, role: "admin" });
+  await assert.rejects(c.sessions.actAt(to, id, "rename", { title: "Mine now" }), refused(403, /Only a session's owner, or an owner or admin of its workspace, may rename it/),
+    "a session role lets nobody rename or archive: its owner does, and the workspace's owners and admins");
+  for (const title of ["", "   ", "two\nlines", "x".repeat(201), 7]) assert.deepEqual(await said(b, "rename", { title }), [400, { error: "The title must be a single non-empty line of at most 200 characters" }]);
+  assert.equal((await said(b, "rename", { title: "Notes", more: 1 }))[0], 400);
+  assert.deepEqual(await said(b, "rename", { title: "  The notes, written  " }), [200, { session: { ...made, title: "The notes, written" } }]);
+  assert.deepEqual(await listed(), [{ ...made, title: "The notes, written" }], "everyone is listed the new title");
+  assert.deepEqual(await said(d, "rename", { title: "As the admin has it" }), [200, { session: { ...made, title: "As the admin has it" } }], "an admin of the workspace renames it too");
+
+  assert.equal((await said(b, "submit", { content: "TEST_WRITE notes.txt\nwritten over the mesh", requestId: "first" }))[0], 200);
+  await settled(b, a, id, /Deterministic test provider result/);
+  const lines = Array.from({ length: 60 }, (_, line) => `line ${line} of a long file`).join("\n");
+  assert.equal((await said(b, "submit", { content: `TEST_WRITE long.txt\n${lines}`, requestId: "long" }))[0], 200);
+  await settled(b, a, id, /long\.txt/);
+  assert.equal((await said(b, "submit", { content: "TEST_READ long.txt", requestId: "read" }))[0], 200);
+  const full = await settled(b, a, id, /Deterministic test provider result:\s+line 0 of a long file/);
+  const results = (view: SessionView) => view.entries.filter(entry => entry.role === "toolResult").map(entry => entry.text ?? "").join("\n");
+  assert.match(results(full), /line 59 of a long file/);
+  assert.equal((await said(b, "output", { toolOutput: "short" }))[0], 400);
+  assert.deepEqual(await said(b, "output", { toolOutput: "brief" }), [200, { session: { ...made, title: "As the admin has it", brief: true } }]);
+  const brief = (await c.sessions.actAt(to, id, "view", {})).body as { view: SessionView };
+  assert.ok(!/line 59 of a long file/.test(results(brief.view)) && results(brief.view).length < results(full).length, "brief tool output is what everyone is sent, whatever they asked for");
+  assert.deepEqual(await said(b, "output", { toolOutput: "full" }), [200, { session: { ...made, title: "As the admin has it" } }]);
+
+  await assert.rejects(c.sessions.actAt(to, id, "archive", {}), refused(403, /Only a session's owner, or an owner or admin of its workspace, may archive it/));
+  assert.equal((await said(b, "unarchive", {}))[0], 409);
+  assert.equal((await said(b, "pack", {}))[0], 409, "only an archived session is packed");
+  assert.equal((await said(b, "archive", { children: true }))[0], 400);
+  const archived = { ...made, title: "As the admin has it", archived: true };
+  assert.deepEqual(await said(b, "archive", {}), [200, { session: archived }]);
+  assert.deepEqual(await said(d, "archive", {}), [200, { session: archived }], "archiving twice changes nothing");
+  assert.deepEqual(await listed(), [archived]);
+  for (const action of ["submit", "ask"] as const) {
+    assert.deepEqual(await said(b, action, { content: "TEST_IDENTITY", requestId: action }), [409, { error: "This session is archived: unarchive it first" }]);
+  }
+  assert.deepEqual(await said(b, "rename", { title: "Later" }), [409, { error: "This session is archived: unarchive it first" }]);
+  assert.equal((await said(c, "view", {}))[0], 200, "an archived session is still read");
+  assert.equal(((await said(b, "files", { path: "notes.txt" }))[1] as { files: { text?: string } }).files.text, "written over the mesh");
+  await assert.rejects(c.sessions.actAt(to, id, "pack", {}), refused(403, /Only a session's owner may pack it/));
+  const packing = await said(b, "pack", {});
+  assert.ok(packing[0] >= 400 && packing[0] < 500, `a session that runs without the sandbox isn't packed: ${JSON.stringify(packing)}`);
+  assert.deepEqual(await listed(), [archived], "and isn't marked as packed");
+  await assert.rejects(c.sessions.actAt(to, id, "unarchive", {}), refused(403, /may unarchive it/));
+  assert.deepEqual(await said(d, "unarchive", {}), [200, { session: { ...made, title: "As the admin has it" } }]);
+  assert.equal((await said(b, "submit", { content: "TEST_READ notes.txt", requestId: "again" }))[0], 200, "and takes messages again");
+  await settled(b, a, id, /Deterministic test provider result:\s+written over the mesh/);
+
+  assert.deepEqual(await said(b, "tunnel", {}), [200, { stopped: false }], "a session with nothing online has nothing to take offline");
+  assert.equal((await said(b, "tunnel", { action: "start" }))[0], 400);
+  assert.deepEqual(await said(b, "sudo", { id: "p1", decline: true }), [403, { error: "Only the host's own person answers sudo on it, in their own sessions" }]);
+  await assert.rejects(c.sessions.actAt(to, id, "sudo", { id: "p1", decline: true }), refused(403, /Only a session's owner may sudo it/));
+
+  const { events } = (await said(c, "activity", {}))[1] as { events: { id: string; actorId: string; action: string; detail: Record<string, unknown>; createdAt: string }[] };
+  assert.deepEqual(events.map(event => [event.action, event.actorId === b.person ? "owner" : event.actorId === d.person ? "admin" : "other", event.detail]).reverse(), [
+    ["session.created", "owner", {}], ["session.role.given", "owner", { member: c.person, role: "admin" }], ["session.renamed", "owner", {}], ["session.renamed", "admin", {}],
+    ["session.tool_output.updated", "owner", { toolOutput: "brief" }], ["session.tool_output.updated", "owner", { toolOutput: "full" }],
+    ["session.archived", "owner", {}], ["session.unarchived", "admin", {}],
+  ], "its host recorded who changed it, newest first, and every member reads that");
+  assert.ok(events.every(event => /^[A-Za-z0-9_-]{16}$/.test(event.id) && Number.isFinite(Date.parse(event.createdAt))));
+
+  const kept = JSON.parse(await readFile(join(a.directory, "mesh", "sessions", `${id}.json`), "utf8")) as { version: number; title: string; grants: Record<string, string>; events: unknown[] };
+  assert.deepEqual([kept.version, kept.title, kept.grants, kept.events.length], [1, "As the admin has it", { [c.person]: "admin" }, 8]);
+  assert.equal((await stat(join(a.directory, "mesh", "sessions", `${id}.json`))).mode & 0o777, 0o600);
+});
+
 test("work goes on until a removal reaches the host, which then ends the watches of whom it removed and lists what it allowed since", sessions, async t => {
   let clock = Date.now() - 90 * 60_000;
   const [o, a, b, c] = await Promise.all([host(t, "Owner"), host(t, "Shared host", { serves: true, now: () => clock }), host(t, "Bo"), host(t, "Cy")]);

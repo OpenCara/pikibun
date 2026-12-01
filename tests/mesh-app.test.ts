@@ -393,6 +393,30 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual(await ana.api(`/api/sessions/${made.id}/grants/${viewer}`, { method: "DELETE" }), { ok: true });
   assert.equal((await shown(reader, made.id, found => found.entries.length > 0)).sessionId, name!.session, "a viewer's app follows it");
 
+  const patch = <T>(body: unknown) => ana.api<T>(`/api/sessions/${made.id}`, { method: "PATCH", body });
+  await assert.rejects(patch({ title: "Notes", toolOutput: "brief" }), refused(400, "invalid_input", /one at a time/));
+  await assert.rejects(patch({ title: "two\nlines" }), refused(400, "refused", /single non-empty line/));
+  assert.deepEqual((await patch<{ session: SessionRecord }>({ title: "The notes" })).session, { ...made, title: "The notes" });
+  assert.deepEqual((await patch<{ session: SessionRecord }>({ toolOutput: "brief" })).session, { ...made, title: "The notes", toolOutput: "brief" });
+  assert.deepEqual((await reader.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session.toolOutput, "brief", "which every member's app is told");
+  await patch({ toolOutput: "full" });
+  await assert.rejects(reader.api(`/api/sessions/${made.id}`, { method: "PATCH", body: { title: "Theirs" } }), refused(403, "refused"));
+  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/archive`, { children: true }), refused(400, "invalid_input", /starts no sessions of its own/));
+  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/pack`), refused(409, "refused", /Archive the session/));
+  const archived = (await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/archive`)).session;
+  assert.deepEqual(archived, { ...made, title: "The notes", status: "archived" });
+  assert.deepEqual((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [archived], "an archived session is still listed, as archived");
+  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "archived" }), refused(409, "refused", /archived: unarchive it first/));
+  assert.equal((await ana.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`)).view.entries.length > 0, true, "and still read");
+  assert.deepEqual((await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/unarchive`)).session, { ...made, title: "The notes" });
+  assert.deepEqual(await post(ana.api, `/api/sessions/${made.id}/tunnel/stop`, {}), { stopped: false });
+  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/sudo`, { id: "p1", decline: true }), refused(403, "refused", /host's own person/));
+  const activity = (await reader.api<{ events: { actorId: string; action: string; createdAt: string }[] }>(`/api/sessions/${made.id}/audit`)).events;
+  assert.deepEqual(activity.map(event => event.action).reverse().filter(action => !action.startsWith("session.role.")),
+    ["session.created", "session.renamed", "session.tool_output.updated", "session.tool_output.updated", "session.archived", "session.unarchived"]);
+  assert.ok(activity.every(event => event.actorId === person && Number.isFinite(Date.parse(event.createdAt))));
+  await patch({ title: "From the door" });
+
   await assert.rejects(ana.api(`/api/sessions/${name!.session}.${away.device}`), (error: unknown) => error instanceof ApiError && error.code === "host_unreachable");
   await assert.rejects(ana.api(`/api/sessions/s${"0".repeat(32)}.${shared.device}`), refused(404, "not_found"));
   await assert.rejects(ana.api("/api/sessions/11111111-2222-3333-4444-555555555555"), refused(404, "not_found", /its ID and its host's key/));

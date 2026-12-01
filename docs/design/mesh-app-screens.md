@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now read from or signed into the logs, 23 are asked of a host, 2 are kept on the device, 40 are gone, and 129 wait (29 for the rest of step 5, 78 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
+The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now read from or signed into the logs, 30 are asked of a host, 2 are kept on the device, 40 are gone, and 122 wait (22 for the rest of step 5, 78 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
 
 ### Asked of the logs this device keeps (36)
 
@@ -71,7 +71,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | `PUT /api/workspaces/:workspace/repositories/:repository/lfs` | Git LFS for one of a workspace's repositories, in its setting |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
-### Asked of a host (23)
+### Asked of a host (30)
 
 | The app asks | What it is |
 |---|---|
@@ -96,6 +96,12 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | `POST /api/sessions/:session/uploads` | A file attached to a message |
 | `GET, POST /api/sessions/:session/grants` | A session's roles, kept on its host |
 | `DELETE /api/sessions/:session/grants/:person` | Taking a session role away |
+| `PATCH /api/sessions/:session` | A session's title, and brief tool output for everyone, kept on its host |
+| `POST /api/sessions/:session/archive`<br>`POST /api/sessions/:session/unarchive` | Archiving a session, kept on its host |
+| `POST /api/sessions/:session/pack` | Packing an archived session's files, by its owner |
+| `POST /api/sessions/:session/tunnel/stop` | Taking a session's tunnel offline |
+| `POST /api/sessions/:session/sudo` | A session's sudo prompt, answered by its host's own person in their own session |
+| `GET /api/sessions/:session/audit` | A session's activity: what its host recorded of who changed it |
 
 ### Kept on this device (2)
 
@@ -138,7 +144,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 
-### Waiting (129)
+### Waiting (122)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -171,15 +177,9 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands for members a host's person grants them to | Step 5 |
 | `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Step 6 |
 | `GET /api/connectors/:host/directories` | Browsing a host's directories | Step 5 |
-| `PATCH /api/sessions/:session` | A session's title, and brief tool output for everyone, which a host's record of a session doesn't hold yet | Step 5 |
-| `POST /api/sessions/:session/archive`<br>`POST /api/sessions/:session/unarchive` | Archiving a session, which a host's record of a session doesn't hold yet | Step 5 |
-| `POST /api/sessions/:session/pack` | Packing a session's files, which a host's record of a session doesn't hold yet | Step 5 |
 | `POST /api/sessions/:session/fork` | Forking a session | Step 5 |
-| `POST /api/sessions/:session/tunnel/stop` | A session's tunnel | Step 5 |
-| `POST /api/sessions/:session/sudo` | A session's sudo prompt | Step 5 |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Step 5 |
 | `POST /api/sessions/:session/migrate`<br>`GET /api/sessions/:session/migrations`<br>`POST /api/sessions/:session/migrations/:migration/cancel` | Moving a session to another host | Step 5 |
-| `GET /api/sessions/:session/audit` | A session's activity, which is its host's record of what it ran | Step 5 |
 | `POST /api/sessions/:session/backup`<br>`GET /api/sessions/:session/backups`<br>`GET /api/sessions/:session/backups/:backup/download`<br>`POST /api/sessions/:session/backups/:backup/restore` | A session's backups | Step 7 |
 | `GET /api/sessions/:session/export` | A session's export | Step 7 |
 | `GET /api/sessions/:session/connections` | Messages between sessions | Step 6 |
@@ -197,9 +197,9 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 25 are now
 | The server switch in the sidebar, **Add a server**, **Servers** under Profile | Gone: there are no servers to switch between |
 | The sidebar and the session list | Each workspace from the logs, and under it the sessions its hosts keep. A host that can't be reached, or that refuses, is named with what it said |
 | A new session, on the home and as a page | The workspace from the logs, a host of it that takes sessions from this person, and one of that host's models. Repositories, the host's own directories, sessions that leave the sandbox, and choosing a host and model automatically wait |
-| A session: the transcript, the chat box, the queue, stopping, taking a message back, rewinding, restarting, side asks, attached files and images | Its host's: `view`, `entries`, the watch, `submit`, `ask`, `stop`, `withdraw`, `revert`, `restart`, `upload`, `image`. Forking, the sudo prompt, a new title and unarchiving wait |
-| A session's panel | **Files**, **Changes**, **Artifacts**, **Browser** (which reads the session's files), the resources and the session roles under **Details**: its host's. **Review**, **Schedules**, **Activity**, **App** (a tunnel), and under **Details** the share link, backups, moving to another host, messages between sessions, the export and brief tool output: wait |
-| A session's menu | Copying its link stays. Renaming, archiving, unarchiving and packing wait |
+| A session: the transcript, the chat box, the queue, stopping, taking a message back, rewinding, restarting, side asks, attached files and images | Its host's: `view`, `entries`, the watch, `submit`, `ask`, `stop`, `withdraw`, `revert`, `restart`, `upload`, `image`, and the sudo prompt, which its host's own person answers in their own session. Forking waits |
+| A session's panel | **Files**, **Changes**, **Artifacts**, **Browser** (which reads the session's files), **Activity** ([what its host recorded](mesh-sessions.md#what-a-host-keeps-of-a-session)), taking a tunnel offline, and under **Details** the resources, the session roles and brief tool output: its host's. **Review**, **Schedules**, and under **Details** the share link, backups, moving to another host, messages between sessions and the export: wait |
+| A session's menu | Copying its link stays. Renaming, archiving, unarchiving and packing: its host's, which [keeps them](mesh-sessions.md#what-a-host-keeps-of-a-session). Archiving the sessions a session started with it waits, with those sessions |
 | All sessions, and opening one by its ID | The hosts' lists. An ID means a session on one host; the app looks for it among the hosts of its workspaces |
 | A shared session, for someone who is no member (`#/shared/…`) | Waits: [an open question](mesh.md#open-questions) |
 | Joining a workspace by a link (`#/join/…`) | Joining by a code, pasted or opened as a link |

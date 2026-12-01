@@ -161,3 +161,42 @@ test("a session of the mesh clones its workspace's repository through its host a
   const hidden = await said(b, theirs, "cd app && env | grep -c ghp_ ; grep -rc ghp_ .git/config; true");
   assert.ok(!hidden.includes(token), hidden);
 });
+
+test("an archived session's files are packed by its owner, and unpacked when it is unarchived", sandboxed, async t => {
+  const [a, laptop] = await Promise.all([host(t, "Host", true), host(t, "The host's person's laptop", false)]);
+  const enrolment = decodeMeshCode(await a.logs.enrolCode());
+  assert.ok(enrolment?.kind === "enrol");
+  assert.equal(await laptop.logs.enrolWith(enrolment), a.person);
+  const ws = await a.logs.foundWorkspace("Alone");
+  await until(async () => (await laptop.logs.workspaces()).length, count => count === 1, "the laptop to hold the workspace", 200);
+  const to = a.address();
+  const id = `s${"7".repeat(32)}`;
+  const made = await laptop.sessions.startAt(to, { workspace: ws, session: id, title: "Kept for later", model: faux });
+  const said = async (action: Parameters<Host["sessions"]["actAt"]>[2], body?: unknown) => {
+    const answer = await laptop.sessions.actAt(to, id, action, body);
+    return [answer.status, answer.body] as const;
+  };
+  const view = async () => (await said("view", {}))[1] as { view: SessionView };
+  assert.equal((await said("submit", { content: "TEST_WRITE notes.txt\nkept while packed", requestId: "write" }))[0], 200);
+  await until(view, shown => !shown.view.busy && /Deterministic test provider result/.test(texts(shown.view)), "the file to be written");
+  const file = async () => said("files", { path: "notes.txt" });
+  assert.equal(((await file())[1] as { files: { text?: string } }).files.text, "kept while packed");
+
+  assert.deepEqual(await said("archive", {}), [200, { session: { ...made, archived: true } }]);
+  const packed = await said("pack", {});
+  assert.deepEqual(packed, [200, { session: { ...made, archived: true, packed: true } }], JSON.stringify(packed));
+  assert.deepEqual(await said("pack", {}), packed, "packing twice changes nothing");
+  assert.deepEqual((await laptop.sessions.listAt(to, ws)).sessions, [{ ...made, archived: true, packed: true }]);
+  const refused = await file();
+  assert.ok(refused[0] === 409 && /packed/.test(JSON.stringify(refused[1])), `a packed session's files aren't read: ${JSON.stringify(refused)}`);
+  assert.ok(texts((await view()).view).includes("TEST_WRITE notes.txt"), "its conversation still is");
+
+  assert.deepEqual(await said("unarchive", {}), [200, { session: made }]);
+  assert.equal(((await until(file, answer => answer[0] === 200, "the files to be unpacked", 300))[1] as { files: { text?: string } }).files.text, "kept while packed");
+  assert.equal((await said("submit", { content: "TEST_READ notes.txt", requestId: "read" }))[0], 200);
+  await until(view, shown => !shown.view.busy && /Deterministic test provider result:\s+kept while packed/.test(texts(shown.view)), "the session to read its file again");
+  const { events } = (await said("activity", {}))[1] as { events: { action: string; detail: Record<string, unknown> }[] };
+  assert.deepEqual(events.map(event => event.action).reverse(), ["session.created", "session.archived", "session.packed", "session.unpacked", "session.unarchived"]);
+  const counted = events.find(event => event.action === "session.packed")!.detail;
+  assert.ok(Number.isSafeInteger(counted.bytes) && (counted.bytes as number) > 0, `what was packed is recorded: ${JSON.stringify(counted)}`);
+});
