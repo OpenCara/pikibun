@@ -638,6 +638,7 @@ export class MeshLogs {
     if (answer.person !== code.person) throw new MeshError(502, `The other device enrolled this ${this.#self} for another person than the code names`);
     await this.pull(code.address, [code.person]);
     await this.#adopt(code.person);
+    void this.#tell([code.address], [code.person]).catch(() => {});
     return code.person;
   }
 

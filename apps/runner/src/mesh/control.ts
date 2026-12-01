@@ -208,7 +208,10 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "join") {
     const code = decodeMeshCode(command.code);
     if (!code) throw new MeshError(400, "That isn't a code from \"pikibun mesh enrol\" or \"pikibun mesh invite\"");
-    return code.kind === "enrol" ? { person: await logs.enrolWith(code) } : logs.join(code);
+    if (code.kind !== "enrol") return logs.join(code);
+    const person = await logs.enrolWith(code);
+    await logs.syncWith(code.address).catch(() => 0);
+    return { person };
   }
   if (command.type === "recover") {
     const from = decodeMeshAddress(command.from);

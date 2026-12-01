@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { runMeshCommand } from "../apps/runner/src/mesh/control.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
@@ -161,6 +162,21 @@ test("an app makes its key, is nobody's until a code from a host enrols it, and 
   const removed = await until(() => again.identity(), found => found?.enrolled === false, "the app hearing that its person removed it");
   assert.deepEqual(removed?.devices.map(device => device.key), [laptop.device]);
   await assert.rejects(again.rename(ws, "Taken"), refused(403));
+});
+
+test("a host enrolled by an app's code tells the app where it is reached, and keeps its person's workspaces, so the app finds it online", sessions, async t => {
+  const phone = await app(t, "Fay's phone");
+  const { person } = await phone.found();
+  const ws = await phone.foundWorkspace("Team");
+  const laptop = await host(t, "Laptop", { serves: true });
+
+  assert.deepEqual(await runMeshCommand(laptop.logs, { type: "join", code: await phone.enrolCode() }), { person });
+  const reached = await until(async () => (await phone.identity())?.devices.find(device => device.key === laptop.device), device => device?.address?.device === laptop.device,
+    "the address the host signed reaching the app that enrolled it, which has no address of its own in the log");
+  assert.equal(reached?.kind, "host");
+  assert.deepEqual((await laptop.logs.workspaces()).map(item => item.id), [ws], "the host is given its person's workspaces as it is enrolled");
+  const found = await until(() => phone.sessions(ws, { timeoutMs: 5_000 }), hosts => hosts.some(item => item.host.device === laptop.device && item.state === "listed"), "the app listing the host's sessions");
+  assert.deepEqual(found.map(item => [item.host.device, item.state]), [[laptop.device, "listed"]]);
 });
 
 test("an app founds a person and a workspace, admits a host's person by a code it answers itself, changes their role, and comes back by its recovery code", bounded, async t => {

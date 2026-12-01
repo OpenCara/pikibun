@@ -116,6 +116,7 @@ async function enrolled(logs: HostLogs, given: string): Promise<void> {
   if (known === code.person) return;
   if (known !== undefined) throw new AnotherPerson("This host is a device of another identity already: it has its own logs and may run sessions for it. Start it as it is, or give it a state directory of its own.");
   await logs.enrolWith(code);
+  await logs.syncWith(code.address).catch(() => 0);
 }
 
 export class HostMesh {
