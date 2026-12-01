@@ -1,57 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, relative, sep } from "node:path";
-import { commandSeconds, defaultHostConfig, hostConfigLimits, readHostConfig, unlimitedCommandSeconds, type GpuKind, type HostConfig, type RequiredExtension } from "../../../packages/shared/src/host-config.js";
-
-const CONFIG_TTL_MS = 30_000;
-const CONFIG_STALE_MS = 5 * 60_000;
-
-export class HostConfigSource {
-  #cached?: { value: HostConfig; at: number };
-  #refresh?: Promise<HostConfig>;
-  #expired = false;
-  #answers = 0;
-  #required?: RequiredExtension[];
-  #modelExtensions?: string[];
-
-  constructor(private readonly load: () => Promise<unknown>, private readonly options: { ttlMs?: number; staleMs?: number; now?: () => number } = {}) {}
-
-  async current(): Promise<HostConfig> {
-    const now = this.options.now ?? Date.now;
-    const cached = this.#cached;
-    if (cached && !this.#expired && now() - cached.at < (this.options.ttlMs ?? CONFIG_TTL_MS)) return cached.value;
-    this.#refresh ??= this.load().then(value => {
-      const config = readHostConfig(value);
-      this.#cached = { value: config, at: now() };
-      this.#answers++;
-      this.#required = config.requiredExtensions;
-      this.#modelExtensions = config.modelExtensions;
-      return config;
-    }).finally(() => { this.#refresh = undefined; this.#expired = false; });
-    try { return await this.#refresh; }
-    catch {
-      if (cached && now() - cached.at < (this.options.staleMs ?? CONFIG_STALE_MS)) return cached.value;
-      return { ...defaultHostConfig };
-    }
-  }
-
-  async required(): Promise<RequiredExtension[] | undefined> {
-    await this.current();
-    return this.#required;
-  }
-
-  async modelExtensions(): Promise<string[] | undefined> {
-    await this.current();
-    return this.#modelExtensions;
-  }
-
-  async refresh(): Promise<{ config: HostConfig; answered: boolean }> {
-    const answers = this.#answers;
-    this.#expired = true;
-    const config = await this.current();
-    return { config, answered: this.#answers !== answers };
-  }
-}
+import { commandSeconds, hostConfigLimits, unlimitedCommandSeconds, type GpuKind, type HostConfig } from "../../../packages/shared/src/host-config.js";
 
 export interface CommandLimits {
   seconds: number;
@@ -136,8 +86,4 @@ export function gpuMounts(root = "/"): GpuMounts | undefined {
   }
   for (const name of nvidiaDevices(at("dev"))) args.push("--dev-bind", at(`dev/${name}`), `/dev/${name}`);
   return args.length ? { kind: "render", args, env: {} } : undefined;
-}
-
-export function detectGpu(root = "/"): GpuKind | undefined {
-  return gpuMounts(root)?.kind;
 }

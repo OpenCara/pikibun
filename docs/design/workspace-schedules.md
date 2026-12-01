@@ -1,5 +1,7 @@
 # Workspace schedules
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Status: implemented. What people see is in [Schedules](../workspaces.md#schedules) and a session's
 [Scheduled prompts](../sessions.md#scheduled-prompts); this note says why it works as it does.
 

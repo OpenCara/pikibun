@@ -1,8 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
-import { notificationRoute } from "../src/lib/notifications";
 import { defaultHostConfig } from "../../../packages/shared/src/host-config";
 import { httpApiPreset } from "../../../packages/shared/src/http-api-presets";
-import { host, ORIGIN, server, signedIn, toolGroups, user, workspace } from "./fixtures";
+import { host, ORIGIN, server, signedIn, toolGroups, workspace } from "./fixtures";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
@@ -10,7 +9,7 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
 };
 
 async function openSettings(section: string, overrides: Record<string, unknown> = {}, options: { clock?: Record<string, never> } = {}) {
-  const app = await open("../App.tsx", { network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820, ...options });
+  const app = await open("../TestApp.tsx", { network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820, ...options });
   await app.waitFor("id:session-row-s1");
   await app.press("id:open-settings");
   await app.press(`id:settings-section-${section}`);
@@ -27,7 +26,7 @@ async function openWorkspace(app: { waitFor(target: string): Promise<unknown>; p
 }
 
 describe("settings", () => {
-  test("Profile saves the identity and lists the signed-in apps and connected accounts", async () => {
+  test("Profile saves the name others read, and lists the person's devices and connected accounts", async () => {
     const app = await openSettings("profile");
     await app.waitFor("id:settings-profile");
     await app.waitFor("text:Ada's iPhone");
@@ -36,8 +35,9 @@ describe("settings", () => {
     await app.clear("id:profile-display-name");
     await app.type("id:profile-display-name", "Countess Ada");
     await app.press("id:profile-save");
-    await app.waitFor("text:Profile saved. New sessions use your configured identity.");
-    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/me`)).toMatchObject({ displayName: "Countess Ada", gitName: "Ada", gitEmail: "ada@example.com", env: {} });
+    await app.waitFor("text:Saved. Everyone you share a workspace with reads this name.");
+    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/me`)).toEqual({ displayName: "Countess Ada" });
+    expect(app.shows("id:profile-git-waits")).toBe(true);
   });
 
   test("Profile connects a remote MCP server once and uses the connection in a workspace whose server signs in with members' own accounts", async () => {
@@ -201,209 +201,7 @@ describe("settings", () => {
     await app.waitUntil(() => app.texts().join(" ").includes("Waiting for an owner or admin of this workspace to accept it"));
   });
 
-  test("Password sets a first password where the server takes them", async () => {
-    const app = await openSettings("password", {
-      [`GET ${ORIGIN}/api/health`]: { body: { ok: true, githubConfigured: true, passwordAuth: true, testMode: true } },
-      [`GET ${ORIGIN}/api/me`]: { body: { user: { ...user, username: "ada", hasPassword: false } } },
-      [`POST ${ORIGIN}/api/me/password`]: { body: { user: { ...user, username: "ada", hasPassword: true } } },
-    });
-    await app.waitFor("id:password-form");
-    await app.type("id:password-new", "four unrelated words here");
-    await app.type("id:password-confirm", "four unrelated words here");
-    await app.press("id:password-save");
-    await app.waitFor("text:Password set. You can now sign in with your username and this password.");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/password`)).toEqual({ newPassword: "four unrelated words here" });
-  });
-
-  const appCode = { id: "k1", code: "c".repeat(43), link: `pikibun://auth/code?server=${encodeURIComponent(ORIGIN)}&code=${"c".repeat(43)}`, expiresAt: "2099-01-01T00:00:00.000Z" };
-
-  test("Profile signs in another app with a code, shown as a QR code and a link, until the app uses it", async () => {
-    let polls = 0;
-    const app = await openSettings("profile", {
-      [`POST ${ORIGIN}/api/me/app-codes`]: { status: 201, body: appCode },
-      [`GET ${ORIGIN}/api/me/app-codes/k1`]: () => ({ body: { id: "k1", expiresAt: appCode.expiresAt, ...(++polls < 2 ? { status: "pending", deviceName: null } : { status: "used", deviceName: "Ada's MacBook" }) } }),
-    });
-    await app.waitFor("id:sign-in-app-start");
-    await app.press("id:sign-in-app-start");
-    await app.waitFor("id:sign-in-app-qr");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/app-codes`)).toEqual({});
-    expect(app.texts().join(" ")).toContain("Works once");
-    expect(app.shows("id:sign-in-app-copy")).toBe(true);
-    await app.waitFor("text:Ada's MacBook signed in with the code.", { timeout: 10_000 });
-    expect(app.shows("id:sign-in-app-qr")).toBe(false);
-  });
-
-  test("Profile asks for a recent sign-in or the password before it makes a code", async () => {
-    const app = await openSettings("profile", {
-      [`GET ${ORIGIN}/api/me`]: { body: { user: { ...user, username: "ada", hasPassword: true } } },
-      [`POST ${ORIGIN}/api/me/app-codes`]: (request: { body?: string | null }) => (JSON.parse(request.body ?? "{}").currentPassword === "four unrelated words here"
-        ? { status: 201, body: appCode }
-        : { status: 403, body: { error: "Enter your password, or sign in with GitHub again.", code: "recent_sign_in_required" } }),
-      [`DELETE ${ORIGIN}/api/me/app-codes/k1`]: { body: { ok: true } },
-      [`GET ${ORIGIN}/api/me/app-codes/k1`]: { body: { id: "k1", status: "pending", expiresAt: appCode.expiresAt, deviceName: null } },
-    });
-    await app.waitFor("id:sign-in-app-start");
-    await app.press("id:sign-in-app-start");
-    await app.waitFor("text:Sign in with GitHub again");
-    await app.waitFor("id:sign-in-app-password");
-    await app.type("id:sign-in-app-password", "four unrelated words here");
-    await app.press("id:sign-in-app-make");
-    await app.waitFor("id:sign-in-app-qr");
-    await app.press("id:sign-in-app-cancel");
-    await app.waitUntil(() => app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/me/app-codes/k1`));
-    expect(app.shows("id:sign-in-app")).toBe(false);
-  });
-
-  test("on a Pikibun that runs on its owner's computer, Profile signs in to GitHub with a code entered there, or a pasted token, and makes a sign-in code with nothing to type", async () => {
-    const owner = { ...user, id: "password:ada", username: "ada", githubId: null, githubLogin: null, githubConnected: false, passwordSignIn: true, localOwner: true };
-    let connected = false;
-    let polls = 0;
-    const app = await openSettings("profile", {
-      [`POST ${ORIGIN}/api/git/accounts/github/device`]: { status: 201, body: { signIn: { id: "d1", userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: "2099-01-01T00:00:00.000Z", interval: 1 } } },
-      [`POST ${ORIGIN}/api/git/accounts/github/device/d1`]: () => {
-        if (++polls < 2) return { body: { status: "pending", interval: 1 } };
-        connected = true;
-        return { body: { status: "connected", account: { id: "github", provider: "github", host: "github.com", organization: "", login: "octo", createdAt: null } } };
-      },
-      [`GET ${ORIGIN}/api/health`]: { body: { ok: true, githubConfigured: false, passwordAuth: false, codeSignIn: true, localServer: { claimed: true } } },
-      [`GET ${ORIGIN}/api/me`]: () => ({ body: { user: connected ? { ...owner, githubId: "4242", githubLogin: "octo", githubConnected: true } : owner } }),
-      [`PUT ${ORIGIN}/api/git/accounts/github`]: () => {
-        connected = true;
-        return { status: 201, body: { account: { id: "github", provider: "github", host: "github.com", organization: "", login: "octo", createdAt: null } } };
-      },
-      [`POST ${ORIGIN}/api/me/app-codes`]: { status: 201, body: appCode },
-      [`GET ${ORIGIN}/api/me/app-codes/k1`]: { body: { id: "k1", status: "pending", expiresAt: appCode.expiresAt, deviceName: null } },
-      [`DELETE ${ORIGIN}/api/me/app-codes/k1`]: { body: { ok: true } },
-    });
-    await app.waitFor("id:connect-github");
-    expect(app.texts().join(" ")).toContain("github.com · Not connected");
-    expect(app.shows("id:disconnect-github")).toBe(false);
-    await app.press("id:connect-github");
-    await app.waitFor("id:github-sign-in-open");
-    expect(app.texts().join(" ")).toContain("WDJB-MJHT");
-    await app.press("id:github-sign-in-open");
-    expect(app.openedUrls()).toEqual(["https://github.com/login/device"]);
-    await app.waitFor("id:disconnect-github", { timeout: 10_000 });
-    expect(polls).toBe(2);
-    expect(app.shows("id:github-sign-in-open")).toBe(false);
-    expect(app.texts().join(" ")).toContain("@octo · connected");
-
-    connected = false;
-    await app.press("id:connect-github");
-    await app.waitFor("id:github-sign-in-use-token");
-    await app.press("id:github-sign-in-use-token");
-    await app.waitFor("id:github-token");
-    await app.type("id:github-token", "ghp_secret");
-    await app.press("id:github-token-connect");
-    await app.waitUntil(() => Boolean(bodyOf(app, "PUT", `${ORIGIN}/api/git/accounts/github`)));
-    expect(bodyOf(app, "PUT", `${ORIGIN}/api/git/accounts/github`)).toEqual({ token: "ghp_secret" });
-    await app.waitUntil(() => !app.shows("id:github-token"));
-    expect(polls).toBe(2);
-
-    await app.press("id:sign-in-app-start");
-    await app.waitFor("id:sign-in-app-local");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/app-codes`)).toEqual({});
-    expect(app.shows("id:sign-in-app-qr")).toBe(false);
-    expect(app.shows("id:sign-in-app-password")).toBe(false);
-    expect(app.shows("id:sign-in-app-copy")).toBe(true);
-  });
-
-  test("in the app, Profile disconnects GitHub and signs in to it again in the browser, then shows it connected by itself", async () => {
-    let connected = true;
-    const app = await openSettings("profile", {
-      [`GET ${ORIGIN}/api/me`]: () => ({ body: { user: { ...user, githubConnected: connected } } }),
-      [`DELETE ${ORIGIN}/api/git/accounts/github`]: () => { connected = false; return { status: 204 }; },
-    });
-    await app.waitFor("id:disconnect-github");
-    app.onDialog(dialog => (dialog.title === "Disconnect GitHub" ? "Disconnect" : null));
-    await app.press("id:disconnect-github");
-    await app.waitFor("text:GitHub disconnected.");
-    await app.waitFor("id:connect-github");
-    await app.press("id:connect-github");
-    expect(app.openedUrls()).toEqual([`${ORIGIN}/api/auth/github`]);
-    await app.waitFor("text:github.com · Finish signing in with GitHub as @ada in your browser; this updates by itself");
-    connected = true;
-    await app.waitFor("id:disconnect-github", { timeout: 10_000 });
-    expect(app.texts().join(" ")).toContain("@ada · signed in");
-  });
-
-  test("Profile lists the servers the app is signed in to, switches between them without signing out, and adds another", async () => {
-    const OTHER = "https://team.example.com";
-    const OTHER_TOKEN = "tok_other_0123456789abcdefghijklmnop";
-    const there = Object.fromEntries(Object.entries(server({ [`GET ${ORIGIN}/api/me`]: { body: { user: { ...user, id: "u1", githubLogin: "grace", displayName: "Grace Hopper" } } } }))
-      .map(([key, value]) => [key.replace(ORIGIN, OTHER), value]));
-    const app = await open("../App.tsx", { network: { ...there, ...server() }, platform: "macos", width: 1280, height: 820,
-      storage: { ...signedIn, "pikibun.servers": JSON.stringify([{ origin: OTHER, token: OTHER_TOKEN, expiresAt: null, account: "@grace" }]) } });
-    const saved = () => (JSON.parse(app.storage()["pikibun.servers"] ?? "[]") as { origin: string; token: string }[]).map(item => [item.origin, item.token]);
-    await app.waitFor("id:session-row-s1");
-    await app.waitUntil(() => saved().length === 2);
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-profile");
-    await app.waitFor("id:server-switch-team.example.com");
-    expect(app.shows("id:server-switch-pikibun.test")).toBe(false);
-    expect(app.texts().join(" ")).toContain("This server");
-
-    await app.press("id:server-switch-team.example.com");
-    await app.waitUntil(() => app.storage()["pikibun.origin"] === OTHER && app.storage()["pikibun.token"] === OTHER_TOKEN);
-    await app.waitFor("id:session-row-s1");
-    expect(app.requests().some(item => item.url.endsWith("/api/auth/logout"))).toBe(false);
-    expect(saved()).toEqual([[ORIGIN, signedIn["pikibun.token"]], [OTHER, OTHER_TOKEN]]);
-
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-profile");
-    await app.waitFor("id:server-switch-pikibun.test");
-    await app.press("id:server-add");
-    await app.waitFor("id:code-input");
-    expect(app.shows("id:server-input")).toBe(false);
-    expect(app.shows("id:switch-server-team.example.com")).toBe(true);
-    await app.press("id:switch-server-pikibun.test");
-    await app.waitUntil(() => app.storage()["pikibun.origin"] === ORIGIN);
-    await app.waitFor("id:session-row-s1");
-    expect(saved().length).toBe(2);
-
-    await app.press("id:open-servers");
-    await app.waitFor("id:server-menu-team.example.com");
-    await app.press("id:server-menu-team.example.com");
-    await app.waitUntil(() => app.storage()["pikibun.origin"] === OTHER && app.storage()["pikibun.token"] === OTHER_TOKEN);
-    await app.waitFor("id:session-row-s1");
-    await app.press("id:open-servers");
-    await app.waitFor("id:server-menu-add");
-    await app.press("id:server-menu-add");
-    await app.waitFor("id:code-input");
-    expect(saved().length).toBe(2);
-  });
-
-  test("the sidebar's server switch says why it couldn't switch, and stays where it is", async () => {
-    const OTHER = "https://team.example.com";
-    const app = await open("../App.tsx", { platform: "macos", width: 1280, height: 820,
-      network: server({ [`GET ${OTHER}/api/me`]: { status: 401, body: { error: "Authentication is required.", code: "unauthorized" } } }),
-      storage: { ...signedIn, "pikibun.servers": JSON.stringify([{ origin: OTHER, token: "tok_revoked_0123456789abcdefghijklmn", expiresAt: null, account: "@grace" }]) } });
-    await app.waitFor("id:session-row-s1");
-    await app.press("id:open-servers");
-    await app.waitFor("id:server-menu-team.example.com");
-    await app.press("id:server-menu-team.example.com");
-    await app.waitFor("id:server-switch-problem");
-    expect(app.texts().join(" ")).toContain("Your sign-in to team.example.com expired or was revoked.");
-    expect(app.storage()["pikibun.origin"]).toBe(ORIGIN);
-    expect(app.shows("id:open-hosts")).toBe(false);
-  });
-
-  test("a server whose sign-in was revoked is forgotten when the app switches to it, and the app stays where it is", async () => {
-    const OTHER = "https://team.example.com";
-    const app = await open("../App.tsx", { platform: "macos", width: 1280, height: 820,
-      network: server({ [`GET ${OTHER}/api/me`]: { status: 401, body: { error: "Authentication is required.", code: "unauthorized" } } }),
-      storage: { ...signedIn, "pikibun.servers": JSON.stringify([{ origin: OTHER, token: "tok_revoked_0123456789abcdefghijklmn", expiresAt: null, account: "@grace" }]) } });
-    await app.waitFor("id:session-row-s1");
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-profile");
-    await app.waitFor("id:server-switch-team.example.com");
-    await app.press("id:server-switch-team.example.com");
-    await app.waitFor("text:Your sign-in to team.example.com expired or was revoked. Add it again to sign in.");
-    expect(app.shows("id:server-switch-team.example.com")).toBe(false);
-    expect([app.storage()["pikibun.origin"], app.storage()["pikibun.token"]]).toEqual([ORIGIN, signedIn["pikibun.token"]]);
-  });
-
-  test("Password is listed only where the server takes passwords or the account has one", async () => {
+  test("no Password section is listed: nobody signs in", async () => {
     const app = await openSettings("profile");
     await app.waitFor("id:settings-profile");
     expect(app.shows("id:settings-section-password")).toBe(false);
@@ -412,11 +210,11 @@ describe("settings", () => {
   test("Search finds a setting by its name, in a section or on each workspace's tabs, and opens where it is", async () => {
     const app = await openSettings("appearance");
     await app.waitFor("id:appearance-scheme");
-    await app.type("id:settings-search", "sign out");
-    await app.waitFor("id:settings-result-setting-profile-sign-out");
+    await app.type("id:settings-search", "recovery code");
+    await app.waitFor("id:settings-result-setting-profile-recovery-code");
     expect(app.shows("id:settings-sections")).toBe(false);
-    await app.press("id:settings-result-setting-profile-sign-out");
-    await app.waitFor("id:sign-out");
+    await app.press("id:settings-result-setting-profile-recovery-code");
+    await app.waitFor("id:recovery");
     await app.clear("id:settings-search");
     await app.type("id:settings-search", "tool groups");
     await app.waitFor("id:settings-result-workspace-setting-w1-tool-groups");
@@ -450,7 +248,7 @@ describe("settings", () => {
   });
 
   test("on a phone, Settings searches too, and the result opens its page", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.press("id:open-settings");
     await app.waitFor("id:settings-search");
     await app.type("id:settings-search", "dark");
@@ -468,50 +266,7 @@ describe("settings", () => {
     expect(bodyOf(app, "PUT", `${ORIGIN}/api/notifications/preferences`)).toEqual({ finished: true });
   });
 
-  test("in the desktop app, notifications turned on show the account's new ones as the system's and take them from the phone, each opening its session, but not one about the session in front", async () => {
-    let permission = "default";
-    const shown: { id: string; title: string; body?: string }[] = [];
-    let fed = 0;
-    const app = await open("../App.tsx", {
-      storage: signedIn, platform: "macos", width: 1280, height: 820, clock: {},
-      network: server({
-        [`GET ${ORIGIN}/api/notifications/feed*`]: () => (fed++ === 0
-          ? { body: { notifications: [], cursor: "c1" } }
-          : { body: { notifications: [{ id: "n1", kind: "finished", title: "Finished: Fix the flaky login test", body: "The agent finished.", sessionId: "s1", createdAt: "2026-11-12T00:00:00.000Z" }], cursor: "c2" } }),
-      }),
-      modules: { nsh: {
-        "Notifications.permission": () => permission,
-        "Notifications.requestPermission": () => (permission = "granted"),
-        "Notifications.show": (notification: { id: string; title: string; body?: string }) => { shown.push(notification); return true; },
-      } },
-    });
-    await app.waitFor("id:session-row-s1");
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-notifications");
-    await app.waitFor("id:notifications-device-toggle");
-    expect(app.texts().join(" ")).toContain("This app shows notifications while it's open");
-    await app.press("id:notifications-device-toggle");
-    await app.waitFor("text:Notifications are on for this device.");
-    expect(app.storage()[`pikibun.notifications.${user.id}`]).toBe("on");
-    await app.clock!.runFor(25_000);
-    await app.waitUntil(() => shown.length > 0);
-    expect(shown).toEqual([{ id: "n1 #/s/s1", title: "Finished: Fix the flaky login test", body: "The agent finished." }]);
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/notifications/handled`)).toEqual({ ids: ["n1"] });
-    expect(notificationRoute(shown[0]!.id)).toEqual({ name: "session", sessionId: "s1" });
-    expect(notificationRoute("n2 #/settings/notifications")).toEqual({ name: "settings", section: "notifications" });
-    expect(notificationRoute("n3")).toBe(null);
-
-    await app.press("id:settings-back");
-    await app.waitUntil(() => !app.shows("id:settings-sections"));
-    await app.press("id:session-row-s1");
-    await app.waitFor("id:composer-input");
-    fed = 1;
-    await app.clock!.runFor(25_000);
-    expect(fed).toBeGreaterThan(1);
-    expect(shown.length).toBe(1);
-  });
-
-  test("Hosts lists the hosts, opens one's page, pairs a new one and goes back", async () => {
+  test("Hosts lists the hosts, opens one's page, goes back, and says how a host becomes one of a person's devices", async () => {
     const app = await openSettings("hosts");
     await app.waitFor("id:host-row-c1");
     await app.press("id:host-row-c1");
@@ -520,10 +275,10 @@ describe("settings", () => {
     await app.press("id:hosts-back");
     await app.waitFor("id:host-row-c1");
     await app.press("id:pair-host");
-    await app.type("id:pair-host-name", "Build box");
-    await app.press("id:pair-create");
-    await app.waitFor("text:pair-secret-code");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/connectors/pairings`)).toEqual({ name: "Build box" });
+    await app.waitFor("id:pair-host-sheet");
+    await app.waitFor("id:pair-command");
+    expect(app.texts().some(text => text.includes("It becomes yours by a code one of your devices shows."))).toBe(true);
+    expect(app.requests().some(item => item.url.endsWith("/api/connectors/pairings"))).toBe(false);
   });
 
   test("a host's owner renames it from its page", async () => {
@@ -542,36 +297,32 @@ describe("settings", () => {
     expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1`)).toEqual({ name: "Studio Mac" });
   });
 
-  test("a host's sharing lists every workspace with a toggle that shares or, once confirmed, stops sharing it, and can't share one with no sources", async () => {
+  test("a host's sharing lists every workspace with a toggle that offers the host to it or, once confirmed, withdraws that, and says where an offer waits for an answer", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
-    const empty = { id: "w3", name: "Empty Room", ownerId: "u1", role: "owner" };
+    const third = { id: "w3", name: "Loom Room", ownerId: "u2", role: "member" };
+    const fourth = { id: "w4", name: "Mill", ownerId: "u2", role: "member" };
+    let offers: Record<string, string> = { w4: "disallowed" };
     const app = await openSettings("hosts", {
-      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ id: "w0", name: "Private", ownerId: "u1", role: "owner", personal: true }, workspace, second, empty] } },
-      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w0", "w1"] }] } },
-      [`GET ${ORIGIN}/api/workspaces/w2/repositories`]: { body: { repositories: [], required: true, sources: 1 } },
-      [`GET ${ORIGIN}/api/workspaces/w3/repositories`]: { body: { repositories: [], required: true, sources: 0 } },
-      [`PUT ${ORIGIN}/api/connectors/c1/shares/w2`]: { body: { connector: host } },
-      [`DELETE ${ORIGIN}/api/connectors/c1/shares/w1`]: { status: 204, body: "" },
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ id: "w0", name: "Private", ownerId: "u1", role: "owner", personal: true }, workspace, second, third, fourth] } },
+      [`GET ${ORIGIN}/api/connectors`]: () => ({ body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w0", "w1"], mesh: { state: "listed", creates: true, offers } }] } }),
+      [`PUT ${ORIGIN}/api/connectors/c1/shares/w2`]: { body: { shared: { offered: true, accepted: true } } },
+      [`PUT ${ORIGIN}/api/connectors/c1/shares/w3`]: () => { offers = { ...offers, w3: "offered" }; return { body: { shared: { offered: true, accepted: false } } }; },
+      [`DELETE ${ORIGIN}/api/connectors/c1/shares/w1`]: { body: { shared: { offered: false, accepted: false } } },
     }, { clock: {} });
     await app.press("id:host-row-c1");
     await app.waitFor("id:host-sharing");
-    for (const id of ["w0", "w1", "w2", "w3"]) await app.waitFor(`id:host-share-${id}`);
-    await app.waitFor("text:Shared with 1 of 3");
+    for (const id of ["w0", "w1", "w2", "w3", "w4"]) await app.waitFor(`id:host-share-${id}`);
+    await app.waitFor("text:Shared with 1 of 4");
     expect(app.shows("id:host-share-toggle-w0")).toBe(false);
-    await app.waitFor("text:Off · No sources yet. Ask an owner or admin to add one before sharing");
-    await expect(app.press("id:host-share-toggle-w3")).rejects.toThrow(/is disabled/);
+    await app.waitFor("text:Offered, and disallowed by its owners and admins");
 
     await app.waitFor("text:Off: your use only");
-    const sourceChecks = () => app.requests().filter(item => item.method === "GET" && item.url === `${ORIGIN}/api/workspaces/w2/repositories`).length;
-    const polls = () => app.requests().filter(item => item.method === "GET" && item.url === `${ORIGIN}/api/connectors`).length;
-    const before = polls();
-    await app.clock!.runFor(25_000);
-    await app.waitUntil(() => polls() > before);
-    expect(sourceChecks()).toBe(1);
-    expect(app.shows("text:Off: your use only")).toBe(true);
     await app.press("id:host-share-toggle-w2");
     await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/connectors/c1/shares/w2`));
     await app.waitFor("text:Shared with Difference Engine. Session permissions are unchanged; personal Pi history is not imported.");
+    await app.press("id:host-share-toggle-w3");
+    await app.waitFor("text:Offered to Loom Room. Its members start sessions here once one of its owners or admins accepts the offer.");
+    await app.waitFor("text:Offered: waiting for one of its owners or admins to accept");
 
     const asked: string[] = [];
     app.onDialog(dialog => { asked.push(dialog.title ?? ""); return asked.length === 1 ? "Cancel" : "Stop sharing"; });
@@ -706,7 +457,7 @@ describe("settings", () => {
     await openWorkspace(app);
     expect(app.shows("id:workspace-title")).toBe(true);
     const tabs: Record<string, string[]> = {
-      overview: ["workspace-members", "workspace-invite"],
+      overview: ["workspace-members", "invite-member"],
       sources: ["workspace-sources", "workspace-connections", "workspace-push-access"],
       agents: ["workspace-extensions", "workspace-tool-groups", "workspace-network", "workspace-github-reach", "workspace-memory"],
       sessions: ["workspace-schedules", "workspace-cache-warming", "workspace-database"],
@@ -837,49 +588,6 @@ describe("settings", () => {
     expect(asked.length).toBe(2);
   });
 
-  test("Workspaces signs an app in to a remote MCP server with OAuth through the system browser, finished by the link it opens or a pasted code", async () => {
-    const mcp = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, headerNames: [], readOnlyTools: [], tools: [],
-      error: "The server needs a sign-in (HTTP 401)", updatedAt: "2026-01-01T00:00:00.000Z" };
-    const begin = `${ORIGIN}/api/mcp-servers/oauth/app/begin?token=${"b".repeat(43)}`;
-    const code = "c".repeat(43);
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [mcp], admin: true } },
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/app`]: { status: 201, body: { url: begin, expiresAt: "2099-01-01T00:00:00.000Z" } },
-      [`POST ${ORIGIN}/api/mcp-servers/oauth/app/finish`]: { body: { workspaceId: "w1", server: { ...mcp, error: undefined, oauth: { signedInAt: "2026-01-01T00:00:00.000Z" } } } },
-    });
-    await openWorkspace(app, "agents");
-    await app.waitFor("text:Gen · gen_");
-    await app.press("text:Gen · gen_");
-    await app.press("id:mcp-sign-in-gen");
-    await app.waitFor("id:mcp-app-sign-in");
-    expect(app.openedUrls()).toContain(begin);
-    expect(app.texts().join(" ")).not.toContain("from Pikibun on the web");
-    const finishes = () => app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/mcp-servers/oauth/app/finish`);
-
-    await app.type("id:mcp-app-code", "not a code");
-    await app.press("id:mcp-app-finish");
-    await app.waitUntil(() => app.texts().join(" ").includes("isn't a sign-in code"));
-    await app.openWithUrl(`pikibun://mcp/sign-in?server=${encodeURIComponent("https://other.example.com")}&code=${code}`);
-    await app.waitUntil(() => app.texts().join(" ").includes("for another Pikibun server"));
-    expect(finishes().length).toBe(0);
-
-    await app.openWithUrl(`pikibun://mcp/sign-in?server=${encodeURIComponent(ORIGIN)}&code=${code}`);
-    await app.waitUntil(() => finishes().length === 1);
-    expect(JSON.parse(finishes()[0]!.body!)).toEqual({ code });
-    await app.waitUntil(() => !app.shows("id:mcp-app-sign-in"));
-    expect(app.texts().join(" ")).toContain("Signed in.");
-
-    await app.openWithUrl(`pikibun://mcp/sign-in?server=${encodeURIComponent(ORIGIN)}&code=${code}`);
-    await app.wait(200);
-    expect(finishes().length).toBe(1);
-    await app.press("id:mcp-sign-in-gen");
-    await app.waitFor("id:mcp-app-sign-in");
-    await app.type("id:mcp-app-code", ` ${code} `);
-    await app.press("id:mcp-app-finish");
-    await app.waitUntil(() => finishes().length === 2);
-    await app.waitUntil(() => !app.shows("id:mcp-app-sign-in"));
-  });
-
   test("Workspaces signs in to a remote MCP server right after it's added, with OAuth, and asks for a token instead when OAuth can't sign in to it", async () => {
     const at = "2026-01-01T00:00:00.000Z";
     const mcp = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [] as string[], readOnlyTools: [],
@@ -980,7 +688,7 @@ describe("settings", () => {
   test("Workspaces, back from an OAuth sign-in to a remote MCP server that failed, asks for a token instead", async () => {
     const mcp = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [], readOnlyTools: [], offTools: [],
       tools: [], error: "Signing in failed: The server offers no OAuth sign-in", updatedAt: "2026-01-01T00:00:00.000Z" };
-    const app = await open("../App.tsx", {
+    const app = await open("../TestApp.tsx", {
       network: server({ [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [mcp], admin: true } } }),
       storage: { ...signedIn, "pikibun.mcpSignIn": JSON.stringify({ kind: "server", id: "m1", at: Date.now() }) }, platform: "macos", width: 1280, height: 820,
     });
@@ -1487,66 +1195,6 @@ describe("settings", () => {
     await app.waitFor("text:ccache deleted.");
   });
 
-  test("Workspaces lets the owner delete a workspace, sessions and all, and restore it from Deleted workspaces", async () => {
-    let deletes = 0;
-    let deleted = false;
-    const team = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
-    const gone = { id: "w2", name: "Difference Engine", deletedAt: "2026-11-24T05:00:00.000Z", deletedBy: "u1", members: 3, sessions: 4 };
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces`]: () => ({ body: { workspaces: deleted ? [workspace] : [workspace, team] } }),
-      [`GET ${ORIGIN}/api/deleted-workspaces`]: () => ({ body: { workspaces: deleted ? [gone] : [] } }),
-      [`DELETE ${ORIGIN}/api/workspaces/w2`]: () => {
-        if (++deletes === 1) return { status: 409, body: { code: "workspace_changed", error: "The workspace changed. Refresh and try again." } };
-        deleted = true;
-        return { body: { workspace: gone } };
-      },
-      [`POST ${ORIGIN}/api/deleted-workspaces/w2/restore`]: () => { deleted = false; return { body: { workspace: team } }; },
-    });
-    await app.waitFor("id:workspace-w2");
-    expect(app.shows("id:deleted-workspaces")).toBe(false);
-    await app.press("id:workspace-w2");
-    await app.waitFor("id:workspace-delete");
-    expect(app.texts().indexOf("Danger zone")).toBeGreaterThan(app.texts().indexOf("Members"));
-    expect(app.texts().indexOf("Members")).toBeGreaterThan(app.texts().indexOf("General"));
-
-    app.onDialog(dialog => (dialog.title === "Delete Difference Engine?" ? "Cancel" : null));
-    await app.press("id:workspace-delete");
-    expect(app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/workspaces/w2`)).toBe(false);
-
-    app.onDialog(dialog => (dialog.title === "Delete Difference Engine?" ? "Delete workspace" : null));
-    await app.press("id:workspace-delete");
-    await app.waitFor("text:The workspace changed. Refresh and try again.");
-    expect(app.shows("id:workspace-delete")).toBe(true);
-
-    await app.press("id:workspace-delete");
-    await app.waitUntil(() => deletes === 2);
-    await app.waitFor("id:deleted-workspace-w2");
-    await app.waitUntil(() => !app.shows("id:workspace-w2") && app.shows("id:workspace-w1"));
-    expect(app.texts().join(" ")).toContain("3 members · 4 sessions");
-    expect(app.shows("id:deleted-workspace-purge-w2")).toBe(false);
-
-    await app.press("id:deleted-workspace-restore-w2");
-    await app.waitFor("text:Difference Engine restored, with its members and sessions.");
-    await app.waitUntil(() => app.shows("id:workspace-w2") && !app.shows("id:deleted-workspace-w2"));
-  });
-
-  test("Deleted workspaces deletes one without sessions for good, once confirmed", async () => {
-    let purged = false;
-    const empty = { id: "w4", name: "Scratch", deletedAt: "2026-11-24T05:00:00.000Z", deletedBy: "u1", members: 1, sessions: 0 };
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/deleted-workspaces`]: () => ({ body: { workspaces: purged ? [] : [empty] } }),
-      [`DELETE ${ORIGIN}/api/deleted-workspaces/w4`]: () => { purged = true; return { status: 204 }; },
-    });
-    await app.waitFor("id:deleted-workspace-purge-w4");
-    app.onDialog(dialog => (dialog.title === "Delete Scratch for good?" ? "Cancel" : null));
-    await app.press("id:deleted-workspace-purge-w4");
-    expect(purged).toBe(false);
-    app.onDialog(dialog => (dialog.title === "Delete Scratch for good?" ? "Delete for good" : null));
-    await app.press("id:deleted-workspace-purge-w4");
-    await app.waitFor("text:Scratch deleted for good.");
-    await app.waitUntil(() => !app.shows("id:deleted-workspace-w4"));
-  });
-
   test("Workspaces offers no delete to admins, nor on a private workspace", async () => {
     const app = await openSettings("workspaces", {
       [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, personal: true }, { id: "w3", name: "Shared", ownerId: "u9", role: "admin" }] } },
@@ -1816,17 +1464,3 @@ describe("settings", () => {
   });
 });
 
-describe("a new GitHub account", () => {
-  test("chooses its username before anything else", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, network: server({
-      [`GET ${ORIGIN}/api/me`]: { body: { user: { ...user, usernameRequired: true } } },
-      [`POST ${ORIGIN}/api/me/username`]: { body: { user: { ...user, username: "ada", usernameRequired: false } } },
-    }) });
-    await app.waitFor("id:username-setup");
-    expect(app.shows("id:session-row-s1")).toBe(false);
-    expect(app.value("id:username-input")).toBe("ada");
-    await app.press("id:username-continue");
-    await app.waitFor("id:session-row-s1");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/username`)).toEqual({ username: "ada" });
-  });
-});

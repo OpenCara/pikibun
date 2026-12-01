@@ -6,7 +6,8 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sha256, signToken } from "../packages/shared/src/crypto.js";
+import { sha256 } from "../packages/shared/src/crypto.js";
+import { signToken } from "./helpers/tickets.js";
 import {
   attachedFilesNote, attachmentCandidate, base64Bytes, fileUploadLimits, formatBytes, parseUploadChunk, uploadFileName,
 } from "../packages/shared/src/file-uploads.js";
@@ -15,7 +16,8 @@ import { HelperWorkspace, type HelperBackend, type HelperContext, type HelperLau
 import { HostWorkspace } from "../apps/runner/src/host-workspace.js";
 import { NODE_HELPER, NODE_HELPER_KINDS } from "../apps/runner/src/node-helper.js";
 import { HELPER, importedPath, importRequest, type SandboxRequest } from "../apps/runner/src/sandbox.js";
-import { createRunnerApp, RunnerService } from "../apps/runner/src/server.js";
+import { RunnerService } from "../apps/runner/src/server.js";
+import { createRunnerApp } from "./helpers/runner-app.js";
 import type { SessionWorkspace } from "../apps/runner/src/workspace.js";
 
 const allow = async () => {};

@@ -11,7 +11,7 @@ import type { PageRoute } from "../lib/page";
 import { session } from "../lib/auth";
 import { openServerLink, opensServerPages } from "../lib/links";
 import { rememberMcpSignIn, signInFailedError, signInRefused, takeMcpSignIn, type McpSignInReturn } from "../lib/mcp-sign-in";
-import { currentOrigin, displayOrigin } from "../lib/server";
+import { displayOrigin } from "../lib/server";
 import { createAction, createResource } from "../lib/resource";
 import { Icon } from "../icons";
 import { monospace, palette, text } from "../theme";
@@ -185,7 +185,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
     let listed: WorkspaceMcpServer | undefined;
     const done = await action.run(async () => {
       if (!parsed) throw new Error("That isn't a sign-in code: copy the code, or the whole pikibun:// link, from the page your browser ended on.");
-      if (parsed.server !== null && currentOrigin(parsed.server) !== session().origin) {
+      if (parsed.server !== null && parsed.server !== "") {
         throw new Error(`That code is for another Pikibun server (${displayOrigin(parsed.server)}): finish it in the app signed in there.`);
       }
       listed = (await session().api<{ server: WorkspaceMcpServer }>("/api/mcp-servers/oauth/app/finish", { method: "POST", body: { code: parsed.code } })).server;

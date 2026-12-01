@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { defaultGitHubReach } from '../packages/shared/src/github-reach.js';
 import { defaultNetworkPolicy } from '../packages/shared/src/network.js';
 
 const migrations = new URL('../apps/server/migrations/sqlite/', import.meta.url);
@@ -10,7 +9,6 @@ const migration = '0084_open_defaults.sql';
 
 test('the open defaults are for what nobody chose yet: shared workspaces from before keep Off and their own repositories, as rows; private ones and choices stay as they are', () => {
   assert.deepEqual(defaultNetworkPolicy, { mode: 'open', domains: [], packageRegistries: true });
-  assert.deepEqual(defaultGitHubReach, { anyRepository: true });
   const files = readdirSync(migrations).filter(name => name.endsWith('.sql')).sort();
   assert.ok(files.includes(migration));
   assert.ok(readdirSync(new URL('../apps/server/migrations/postgres/', import.meta.url)).includes('0077_open_defaults.sql'), 'Postgres has the same migration');

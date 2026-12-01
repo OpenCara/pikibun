@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { BlockList } from 'node:net';
 import test from 'node:test';
 import { publicAddress as proxyPublic } from '../apps/runner/src/egress.js';
-import { publicAddress as databasePublic } from '../apps/server/src/workspace-databases/hosts.js';
 import { blockedAddress } from '../extensions/context-files/context-files.ts';
 import { NON_PUBLIC_IPV4, NON_PUBLIC_IPV6 } from '../packages/shared/src/non-public-addresses.js';
 import { staleCopies } from '../scripts/copy-shared-files.mjs';
@@ -19,15 +18,13 @@ const nonPublic = [
 ];
 const publicAddresses = ['1.1.1.1', '8.8.8.8', '140.82.112.3', '2606:4700::1111', '2a00:1450::1', '2001:4860:4860::8888'];
 
-test('the session proxy, workspace databases and context files refuse the same non-public addresses', () => {
+test('the session proxy and context files refuse the same non-public addresses', () => {
   for (const address of nonPublic) {
     assert.equal(proxyPublic(address), false, `proxy: ${address}`);
-    assert.equal(databasePublic(address), false, `databases: ${address}`);
     assert.equal(blockedAddress(address, new BlockList()), true, `context files: ${address}`);
   }
   for (const address of publicAddresses) {
     assert.equal(proxyPublic(address), true, `proxy: ${address}`);
-    assert.equal(databasePublic(address), true, `databases: ${address}`);
     assert.equal(blockedAddress(address, new BlockList()), false, `context files: ${address}`);
   }
 });
@@ -38,11 +35,9 @@ test('every range of the table is refused at its first and last address', () => 
   for (const [network, prefix] of NON_PUBLIC_IPV6) list.addSubnet(network, prefix, 'ipv6');
   for (const [network] of NON_PUBLIC_IPV4) {
     assert.equal(proxyPublic(network), false, network);
-    assert.equal(databasePublic(network), false, network);
   }
   for (const [network] of NON_PUBLIC_IPV6) {
     assert.equal(proxyPublic(network), false, network);
-    assert.equal(databasePublic(network), false, network);
     assert.equal(blockedAddress(network, new BlockList()), true, network);
   }
 });

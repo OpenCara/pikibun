@@ -3,7 +3,7 @@ import {
   NOTIFICATION_FEED_POLL_MS, notificationPath, type FeedNotification, type NotificationConfig, type NotificationDevice, type NotificationFeed, type PikibunNotification,
 } from "../../../../packages/shared/src/notifications";
 import { ApiError, errorMessage, segment } from "../shared";
-import { servers, session, switchServer } from "./auth";
+import { session } from "./auth";
 import { inBackground } from "./resource";
 import { pageAvailable, pageRoute, parseRoute, shownPage, shownRoute, type PageRoute } from "./page";
 import { deviceToken, expoPushToken, pushModule, type PushModule } from "./push";
@@ -145,8 +145,6 @@ export function pushedRoute(payload: unknown): { route: PageRoute; origin?: stri
 async function openPushed(payload: unknown): Promise<void> {
   const pushed = pushedRoute(payload);
   if (!pushed) return;
-  const origin = pushed.origin;
-  if (origin && origin !== untracked(session).origin && untracked(servers).some(item => item.origin === origin)) await switchServer(origin);
   pageRoute.set(pushed.route);
 }
 

@@ -24,7 +24,7 @@ const bodyOf = (app: Requests, method: string, path: string) => {
 };
 
 const desktop = async (overrides: Record<string, unknown> = {}) => {
-  const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+  const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
     [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: idle, revision: "r1" } },
     ...overrides,
   }) });
@@ -319,7 +319,7 @@ describe("the chat box's slash commands", () => {
   });
 
   test("on a phone, a command is chosen by pressing it", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "ios", network: server({
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "ios", network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: idle, revision: "r1" } },
     }) });
     await app.press("id:session-row-s1");

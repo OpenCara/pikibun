@@ -18,7 +18,7 @@ async function cells(app: App, name?: string): Promise<Cells | null> {
 const screen = (drawn: Cells) => drawn.rows.map(row => row.map(cell => cell.symbol).join("")).join("\n");
 
 async function openProfile() {
-  const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "linux", width: 1280, height: 2400 });
+  const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "linux", width: 1280, height: 2400 });
   await app.waitFor("id:session-row-s1");
   await app.press("id:open-profile");
   await app.waitFor("id:app-platform");
@@ -52,7 +52,7 @@ describe("Pikibun in a terminal (nsh test tests/terminal.test.tsx --target tui),
   });
 
   test("a 120 × 40 terminal shows the sessions, a session with its chat box, a new session and settings, light and dark", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "linux", width: 960, height: 640 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "linux", width: 960, height: 640 });
     await app.waitFor("id:session-row-s1");
     await cells(app, "home");
     await app.press("id:session-row-s1");

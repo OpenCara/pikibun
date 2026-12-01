@@ -1,15 +1,10 @@
 import { openUrl } from "nsh";
-import { openServerPage } from "./page";
-import { usesBrowserSession } from "./server";
+import { ApiError } from "../shared";
 
-export const opensServerPages = usesBrowserSession;
+export const opensServerPages: boolean = false;
 
 export function openServerLink(path: string): void {
-  if (!openServerPage(path)) void openUrl(path).catch(() => undefined);
-}
-
-export function openExternal(url: string): void {
-  void openUrl(url).catch(() => undefined);
+  throw new ApiError(410, "gone", `Nothing serves ${path}: the app asks no Pikibun server.`);
 }
 
 export function messageLinkTarget(url: string): string | null {
@@ -17,7 +12,11 @@ export function messageLinkTarget(url: string): string | null {
   return /^(https?:\/\/|mailto:)/i.test(address) ? address : null;
 }
 
+export function openExternal(url: string): void {
+  const address = typeof url === "string" ? messageLinkTarget(url) : null;
+  if (address) void openUrl(address).catch(() => undefined);
+}
+
 export function openMessageLink(url: string): void {
-  const address = messageLinkTarget(url);
-  if (address) openExternal(address);
+  openExternal(url);
 }

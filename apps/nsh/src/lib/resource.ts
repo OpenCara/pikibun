@@ -1,5 +1,5 @@
 import { effect, lifecycle, signal, untracked, type Accessor } from "nsh";
-import { errorMessage } from "../shared";
+import { errorMessage, waits } from "../shared";
 import { session } from "./auth";
 
 export const inBackground = () => untracked(lifecycle) === "background";
@@ -8,6 +8,7 @@ export interface Resource<T> {
   data: Accessor<T | null>;
   loading: Accessor<boolean>;
   error: Accessor<string>;
+  waits: Accessor<boolean>;
   refresh: () => Promise<void>;
   replace: (value: T) => void;
 }
@@ -16,6 +17,7 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
   const data = signal<T | null>(null);
   const loading = signal(false);
   const error = signal("");
+  const refused = signal(false);
   const revision = signal(0);
   let previousPath: string | null | undefined;
   let replacements = 0;
@@ -49,9 +51,9 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
       const replaced = replacements;
       try {
         const result = await api<T>(current, { signal: controller.signal });
-        if (!controller.signal.aborted && replaced === replacements) { data.set(result); error.set(""); }
+        if (!controller.signal.aborted && replaced === replacements) { data.set(result); error.set(""); refused.set(false); }
       } catch (reason) {
-        if (!controller.signal.aborted) error.set(errorMessage(reason));
+        if (!controller.signal.aborted) { error.set(errorMessage(reason)); refused.set(waits(reason)); }
       } finally {
         pending = false;
         if (!controller.signal.aborted) { loading.set(false); settle(run); }
@@ -59,7 +61,7 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
     };
     void load();
     if (!interval) return () => controller.abort();
-    const timer = setInterval(() => { if (!inBackground()) void load(); }, interval);
+    const timer = setInterval(() => { if (!inBackground() && !untracked(refused)) void load(); }, interval);
     return () => { controller.abort(); clearInterval(timer); };
   });
   let wasActive = untracked(lifecycle) !== "background";
@@ -69,7 +71,7 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
     wasActive = active;
   });
   return {
-    data, loading, error,
+    data, loading, error, waits: refused,
     refresh: () => new Promise<void>(done => {
       const next = untracked(revision) + 1;
       waiting.push({ revision: next, done });

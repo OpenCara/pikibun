@@ -7,12 +7,20 @@ name: Release app
 #   Linux     Pikibun-<version>-linux-x86_64.tar.gz
 #   Android   Pikibun-<version>-android.apk, signed with the release key
 # and uploads iOS to TestFlight when its signing is configured, and publishes the terminal app to npm (@pikibun/tui and
-# its hosts, @pikibun/tui-<platform>-<arch>, the `tui` and `npm-tui` jobs). The apps' version is the tag's without a prerelease
-# suffix (Apple's and Windows' version fields take only numbers) and their build number is this run's.
+# its hosts, @pikibun/tui-<platform>-<arch>, the `tui-host`, `tui`, `tui-start` and `npm-tui` jobs). The apps' version
+# is the tag's without a prerelease suffix (Apple's and Windows' version fields take only numbers) and their build
+# number is this run's.
 #
-# Pull requests that change how the app is packaged build every platform too, without releasing; so does a run by
-# hand. They have no release secrets: Android is signed with a throwaway key made for the run, so its signing runs as a
-# release's does, macOS is ad hoc signed, and Windows is unsigned.
+# Every one of them carries iroh, which the app reaches its person's devices and hosts by, in a Rust module
+# (apps/nsh/ext/pikibun-mesh): scripts/nsh.mjs links it into every package but the web's, so each job builds its
+# runner from source with the Rust the module pins and the crates apps/nsh/locks pins, and the terminal app's six
+# hosts are built on runners of their kinds (docs/design/mesh-native.md).
+#
+# Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
+# for review (a draft's pushes would each start every platform's build; run it by hand on a draft's branch); so does a
+# run by hand. Each job builds its Rust with huacnlee/cargo, and keeps the crates it built for its next run in the
+# repository's R2 bucket (.github/actions/cargo). They have no release secrets: Android is signed with a throwaway key
+# made for the run, so its signing runs as a release's does, macOS is ad hoc signed, and Windows is unsigned.
 #
 # Signing, in the `release` environment, each platform's all or nothing. A tag's run fails for macOS or Android while
 # its signing is not configured.
@@ -20,9 +28,9 @@ name: Release app
 #   submitter's API token) and the variable SIGNPATH_ORGANIZATION_ID, with the project `pikibun`, the signing policy
 #   `release-signing` and the artifact configuration `windows-installer` (.github/signpath/windows-installer.xml;
 #   the variables SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG and SIGNPATH_ARTIFACT_CONFIGURATION_SLUG name
-#   others). SignPath signs the installer once an approver approves the request there. Pikibun.exe inside it is
-#   Native Shell's prebuilt runner, which SignPath Foundation's certificate may not sign. Until SignPath is set up the
-#   installer is released unsigned, with a warning.
+#   others). SignPath signs the installer once an approver approves the request there, and the installer alone:
+#   Pikibun.exe inside it, which this job now builds from Native Shell's crates and the mesh's module, isn't signed.
+#   Until SignPath is set up the installer is released unsigned, with a warning.
 # - macOS: MAC_CERTIFICATE_P12 (base64 Developer ID Application .p12), MAC_CERTIFICATE_PASSWORD, the variable
 #   MAC_SIGNING_IDENTITY (the certificate's name without "Developer ID Application: "), and for notarization
 #   APP_STORE_CONNECT_API_KEY (the .p8's contents), APP_STORE_CONNECT_API_KEY_ID and APP_STORE_CONNECT_API_ISSUER_ID.
@@ -36,11 +44,16 @@ on:
   push:
     tags: ["app-v*.*.*"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - .github/actions/cargo/**
       - .github/workflows/release-app.yml
       - apps/nsh/nsh.json
       - apps/nsh/icon.png
       - apps/nsh/windows/**
+      - apps/nsh/ext/**
+      - apps/nsh/locks/**
+      - apps/nsh/tui/**
       - scripts/nsh.mjs
       - scripts/app-version.mjs
       - packages/tui/**
@@ -50,6 +63,12 @@ permissions:
 concurrency:
   group: release-app-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# As Native Shell's own CI builds (longbridge/nsh): each crate once, so no incremental state, and no debug info in a
+# development build (the tests' runners), which makes builds faster and their caches smaller. Packages are release
+# builds, which this leaves as they are.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   check:
     if: github.event_name == 'push'
@@ -64,7 +83,7 @@ jobs:
 
   windows:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: windows-latest
     # Long enough for a release's signing request to wait for its approval in SignPath.
     timeout-minutes: 270
@@ -121,8 +140,29 @@ jobs:
           }
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs $env:VERSION
+      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+      - name: The Rust toolchain the mesh's module pins
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - uses: ./.github/actions/cargo
+        with:
+          cache: release-app-windows
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Package
         run: node scripts/nsh.mjs package App.tsx --target windows --app-version $env:APP_VERSION --build $env:BUILD --out "$env:RUNNER_TEMP\app"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Installer
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -201,9 +241,9 @@ jobs:
 
   macos:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: macos-latest # Apple silicon: Native Shell publishes its macOS CLI and runtime for arm64.
-    timeout-minutes: 45
+    timeout-minutes: 75
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -225,10 +265,30 @@ jobs:
           { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
+      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+      - name: The Rust toolchain the mesh's module pins
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - uses: ./.github/actions/cargo
+        with:
+          cache: release-app-macos
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Package
         run: |
           node scripts/nsh.mjs package App.tsx --target macos --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
           echo "APP=$RUNNER_TEMP/app/Pikibun.app" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Signing configured
         id: signing
         env:
@@ -356,9 +416,9 @@ jobs:
 
   linux:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
@@ -379,6 +439,24 @@ jobs:
           { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
+      # What Native Shell's Linux runner is built against. The runner is this job's own, so it needs the C library of
+      # this runner's Ubuntu or a newer one.
+      - name: GTK and WebKitGTK
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+      - name: The Rust toolchain the mesh's module pins
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - uses: ./.github/actions/cargo
+        with:
+          cache: release-app-linux
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       # The app's directory (the runner, its bundle, a .desktop file and the icon) as a .tar.gz.
       - name: Package
         run: |
@@ -386,6 +464,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release"
           mv "$RUNNER_TEMP/app/Pikibun.tar.gz" "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz"
       # The layout the app's own update unpacks and swaps in (LINUX_INSTALL in apps/nsh/src/lib/update-scripts.ts).
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: The tarball has the app's folder as the update expects it
         run: |
           listing=$(tar -tzvf "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz")
@@ -401,9 +485,9 @@ jobs:
 
   android:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
-    runs-on: ubuntu-latest # With the Android SDK (ANDROID_HOME) and a JDK, which packaging needs.
-    timeout-minutes: 20
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest # With the Android SDK (ANDROID_HOME), its NDK and a JDK, which packaging needs.
+    timeout-minutes: 60
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -447,6 +531,24 @@ jobs:
           fi
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
+      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+      - name: The Rust toolchain the mesh's module pins
+        env:
+          TARGETS: aarch64-linux-android armv7-linux-androideabi
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          targets=""
+          for target in $TARGETS; do targets="$targets --target $target"; done
+          rustup toolchain install "$channel" --profile minimal --no-self-update $targets
+      - uses: ./.github/actions/cargo
+        with:
+          cache: release-app-android
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Package
         env:
           SIGNED: ${{ steps.signing.outputs.configured }}
@@ -487,6 +589,12 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/release"
           mv "$apk" "$RUNNER_TEMP/release/Pikibun-$VERSION-android.apk"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: app-android
@@ -502,15 +610,15 @@ jobs:
   # `nsh package` writes the keys from this runner's Xcode before it signs (longbridge/nsh#2137); the export compliance
   # answer comes from nsh.json's `ios.infoPlist`. The job only checks that each still holds before the upload.
   #
-  # The iPhone app alone links a Rust module, nsh-extra's `push`, for notifications while it is closed (#537):
-  # scripts/nsh.mjs adds it for `--target ios` (NSH_TARGET_MODULES), so `nsh package` builds this target's runner with
-  # the Rust toolchain, from the crates of the pinned Native Shell, instead of taking the prebuilt one. The module adds
-  # the `remote-notification` background mode; the `aps-environment` entitlement comes from the provisioning profile.
+  # The iPhone app alone links a second Rust module, nsh-extra's `push`, for notifications while it is closed (#537):
+  # scripts/nsh.mjs adds it for `--target ios` (NSH_TARGET_MODULES) beside the mesh's, with a lock file of its own
+  # (apps/nsh/locks/ios.Cargo.lock). The module adds the `remote-notification` background mode; the `aps-environment`
+  # entitlement comes from the provisioning profile.
   ios:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
     steps:
       - name: Signing configured
@@ -576,18 +684,24 @@ jobs:
           printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
       - name: Xcode
         run: xcodebuild -version
-      # The runner is built from source for iPhones (above): Rust's target for them, and what a build leaves behind.
-      - name: Rust for iOS
+      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+      - name: The Rust toolchain the mesh's module pins
+        env:
+          TARGETS: aarch64-apple-ios
         run: |
-          rustup target add aarch64-apple-ios
-          rustc --version
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          targets=""
+          for target in $TARGETS; do targets="$targets --target $target"; done
+          rustup toolchain install "$channel" --profile minimal --no-self-update $targets
+      - uses: ./.github/actions/cargo
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.nsh/builds
-          key: nsh-ios-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+          cache: release-app-ios
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
       - name: Package
@@ -598,6 +712,22 @@ jobs:
           [ "$SIGNED" = true ] && signing=(--sign "$IOS_IDENTITY" --profile "$RUNNER_TEMP/profile.mobileprovision")
           node scripts/nsh.mjs package App.tsx --target ios --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app" "${signing[@]}"
           ls -la "$RUNNER_TEMP/app"
+      # What Cargo resolved, where the build stopped over crates other than the pinned ones: this target's lock file
+      # is made on a Mac, or taken from here.
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: ios-cargo-lock
+          path: apps/nsh/.nsh/rust/Cargo.lock
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
       # What Xcode writes and App Store Connect requires, which `nsh package` writes since 0.6: the SDK and Xcode the app
       # was built with, and that it is 64-bit. And the export compliance answer (nsh.json's `ios.infoPlist`): the app
       # uses no encryption but the system's (HTTPS), which is exempt. Without it every build waits in App Store Connect
@@ -695,15 +825,93 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/profile.mobileprovision"
 
-  # The terminal app's npm packages, at the app's version (docs/design/tui.md): @pikibun/tui, the app's bundle and its
-  # launcher, and @pikibun/tui-<platform>-<arch>, Native Shell's terminal host for each platform it publishes one for,
-  # checked against the SHA-256 scripts/nsh.mjs pins. Packed here, where the hosts keep their executable bit, which an
-  # artifact would lose; npm-tui publishes the tarballs.
-  tui:
+  # The terminal app's six hosts, each built on a runner of its kind: Native Shell's terminal host with the mesh's
+  # module (apps/nsh/tui, with plain Cargo: Native Shell's CLI runs on three of the six). A host built for another
+  # computer than its job's fails here, and again where it is packed.
+  tui-host:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux-x64
+            os: ubuntu-latest
+          - host: linux-arm64
+            os: ubuntu-24.04-arm
+          - host: darwin-arm64
+            os: macos-latest
+          - host: darwin-x64
+            os: macos-15-intel
+          - host: win32-x64
+            os: windows-latest
+          - host: win32-arm64
+            os: windows-11-arm
+            rust-host: aarch64-pc-windows-msvc
+    name: tui-host (${{ matrix.host }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+      - name: The Rust toolchain the mesh's module pins
+        env:
+          RUST_HOST: ${{ matrix.rust-host }}
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          [ -z "$RUST_HOST" ] || rustup set default-host "$RUST_HOST"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          RUSTUP_TOOLCHAIN="$channel" rustc --version --verbose
+      # huacnlee/cargo has no build for Windows on Arm: that host is built with rustup's cargo, from scratch.
+      - uses: ./.github/actions/cargo
+        if: matrix.host != 'win32-arm64'
+        with:
+          cache: release-app-tui-host-${{ matrix.host }}
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - name: Build the host
+        run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
+      # Packed, so that the host keeps its executable bit, which an artifact's files lose.
+      - uses: ./.github/actions/cargo/save
+        if: matrix.host != 'win32-arm64'
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - name: It is this job's host
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          cd "$RUNNER_TEMP"
+          ls -l tui-hosts/*
+          [ -d "tui-hosts/$HOST" ] || { echo "::error::This runner built a host for $(ls tui-hosts), not for $HOST."; exit 1; }
+          tar -czf "tui-host-$HOST.tar.gz" -C tui-hosts "$HOST"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tui-host-${{ matrix.host }}
+          path: ${{ runner.temp }}/tui-host-${{ matrix.host }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # The terminal app's npm packages, at the app's version (docs/design/tui.md): @pikibun/tui, the app's bundle and its
+  # launcher, and @pikibun/tui-<platform>-<arch>, the host tui-host built for each platform. The bundle is built to
+  # load the mesh's module, which takes the Rust toolchain too, for the program that says what the module offers.
+  # Packed here, where the hosts keep their executable bit, which an artifact would lose; npm-tui publishes the
+  # tarballs.
+  tui:
+    needs: [check, ci, tui-host]
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
@@ -727,8 +935,36 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
+      - name: The Rust toolchain the mesh's module pins
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - uses: ./.github/actions/cargo
+        with:
+          cache: release-app-tui
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: tui-host-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/tui-host-archives
+      - name: The six hosts
+        run: |
+          mkdir -p "$RUNNER_TEMP/tui-hosts"
+          for file in "$RUNNER_TEMP"/tui-host-archives/*.tar.gz; do tar -xzf "$file" -C "$RUNNER_TEMP/tui-hosts"; done
+          ls -l "$RUNNER_TEMP"/tui-hosts/*
       - name: Build the packages
-        run: node packages/tui/scripts/build.mjs --version "$VERSION" --hosts all
+        run: node packages/tui/scripts/build.mjs --version "$VERSION" --hosts all --built "$RUNNER_TEMP/tui-hosts"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Pack them
         run: |
           mkdir -p "$RUNNER_TEMP/npm-tui"
@@ -749,12 +985,63 @@ jobs:
           path: ${{ runner.temp }}/npm-tui/*.tgz
           if-no-files-found: error
 
+  # What npm would install on each kind of computer, unpacked from the tarballs and started on a terminal kept in
+  # memory: the app has made its device's key within a minute only where its host carries the mesh's module and its
+  # bundle loads it. Nothing is published before each of the six did.
+  tui-start:
+    needs: [check, ci, tui]
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux-x64
+            os: ubuntu-latest
+          - host: linux-arm64
+            os: ubuntu-24.04-arm
+          - host: darwin-arm64
+            os: macos-latest
+          - host: darwin-x64
+            os: macos-15-intel
+          - host: win32-x64
+            os: windows-latest
+          - host: win32-arm64
+            os: windows-11-arm
+    name: tui-start (${{ matrix.host }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: |
+            .node-version
+            packages/tui/scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tui
+          path: npm-tui
+      - name: The app starts with this computer's host and makes its device's key
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          mkdir -p unpacked/tui "unpacked/hosts/$HOST"
+          tar -xzf npm-tui/pikibun-tui-[0-9]*.tgz -C unpacked/tui --strip-components=1
+          tar -xzf npm-tui/pikibun-tui-"$HOST"-[0-9]*.tgz -C "unpacked/hosts/$HOST" --strip-components=1
+          node packages/tui/scripts/start.mjs --packages unpacked --host "$HOST"
+
   # The hosts first, then @pikibun/tui, which names them: an install never finds its host missing from the registry.
   # A re-run skips what the registry already has. npm auth: a trusted publisher on npmjs.com for this workflow file
   # (release-app.yml) and environment `release` for each of the seven packages, or the NPM_TOKEN secret.
   npm-tui:
     if: github.event_name == 'push'
-    needs: [check, tui]
+    needs: [check, tui, tui-start]
     runs-on: ubuntu-latest
     environment: release
     permissions:

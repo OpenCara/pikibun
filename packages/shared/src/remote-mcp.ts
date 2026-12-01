@@ -31,10 +31,6 @@ export interface RemoteMcpTool {
 export const remoteMcpSignInAsValues = ["workspace", "members", "members-then-workspace"] as const;
 export type RemoteMcpSignInAs = typeof remoteMcpSignInAsValues[number];
 
-export function isRemoteMcpSignInAs(value: unknown): value is RemoteMcpSignInAs {
-  return typeof value === "string" && (remoteMcpSignInAsValues as readonly string[]).includes(value);
-}
-
 export const remoteMcpSignInAsOptions: readonly { value: RemoteMcpSignInAs; label: string; hint: string }[] = Object.freeze([
   { value: "workspace", label: "The workspace's sign-in", hint: "Every member's sessions call it with the sign-in kept here, as one account" },
   { value: "members", label: "Each member's own", hint: "Each request uses the requester's own connection, which they connect in their profile and bring here; without one, its tools don't run for them" },
@@ -97,15 +93,6 @@ export interface McpConnection {
   shares: McpConnectionShare[];
   createdAt: string;
   updatedAt: string;
-}
-
-export function remoteMcpSharedPrefix(name: string, taken: readonly string[]): string {
-  const base = (name.toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^[0-9]+/, "") || "mcp").slice(0, 16);
-  if (!taken.includes(base)) return base;
-  for (let suffix = 2; ; suffix++) {
-    const candidate = `${base.slice(0, 16 - String(suffix).length)}${suffix}`;
-    if (!taken.includes(candidate)) return candidate;
-  }
 }
 
 export interface RemoteMcpServerSummary {
@@ -233,10 +220,6 @@ export const REMOTE_MCP_DEVICE_CLIENT_ID = /^[\x21-\x7e]{1,255}$/;
 
 export const REMOTE_MCP_APP_LINK = "pikibun://mcp/sign-in";
 const APP_SIGN_IN_CODE = /^[A-Za-z0-9_-]{43}$/;
-
-export function remoteMcpAppLink(server: string, code: string): string {
-  return `${REMOTE_MCP_APP_LINK}?${new URLSearchParams({ server, code }).toString()}`;
-}
 
 export function parseRemoteMcpAppCode(input: string): { server: string | null; code: string } | null {
   const text = input.trim();

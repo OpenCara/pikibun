@@ -1,5 +1,7 @@
 # A session's app in its panel, and desktops for apps that have no web page
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 A session that serves a web app with the [tunnel](tunnel.md) could show it only as an address: the panel's **Online**
 section opened it in another browser, and the **Browser** tab showed what the agent's own browser saw, as screenshots.
 Nobody could use the app beside the conversation, and an app with no web page at all (Blender's window, a game, an

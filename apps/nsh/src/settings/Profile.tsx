@@ -1,58 +1,147 @@
-import { platform, signal, View } from "nsh";
-import type { SignedInDevice, UserProfile } from "../../../../packages/shared/src/types";
-import { segment, usernameWithId } from "../shared";
-import { addServer, servers, session, signOut, switchServer, updateUser } from "../lib/auth";
+import { effect, openUrl, platform, signal, untracked, View } from "nsh";
+import type { UserProfile } from "../../../../packages/shared/src/types";
+import { encodeQr } from "../lib/qr";
+import { findMeshRow, meshRefusal, segment, toldText, type MeshDeviceRow, type MeshDevices, type MeshTold } from "../shared";
+import { refreshIdentity, session, updateUser } from "../lib/auth";
 import { timestamp } from "../lib/format";
+import { meshLink } from "../lib/mesh";
+import { pageOrigin } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
-import { displayOrigin, usesBrowserSession } from "../lib/server";
 import { inTerminal } from "../lib/terminal";
-import { palette } from "../theme";
 import { Field, TextField } from "../form";
-import { Badge, Button, CardBody, confirm, CopyButton, Feedback, IconButton, ResourceState, Row, Section } from "../ui";
+import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, ResourceState, Row, Section, Small } from "../ui";
 import { ConnectedAccountsSection } from "./accounts";
-import { OwnJoinRequests } from "./join-requests";
 import { SectionPage, SettingsActions, type SectionProps } from "./parts";
-import { codeSignInOffered, serverVersion } from "./index";
 import { AppUpdateRows } from "../components/AppUpdate";
-import { SignInApp } from "./sign-in-app";
+import { QrCode } from "../components/QrCode";
 
-type EnvRow = { id: string; key: string; value: string };
+const POLL_MS = 2_000;
+const kinds: Record<MeshDeviceRow["kind"], string> = { host: "Host", app: "App", browser: "Browser" };
 
-function SignedInAppsSection() {
-  const devices = createResource<{ devices: SignedInDevice[] }>(() => "/api/me/devices");
-  const action = createAction();
-  const adding = signal(false);
-  const signedInNotice = signal("");
-  function signedIn(name: string | null) {
-    adding.set(false);
-    signedInNotice.set(`${name ?? "An app"} signed in with the code.`);
-    void devices.refresh();
-  }
-  const madeWithCode = () => Boolean(session().user.localOwner && devices.data()?.devices.some(device => device.current && device.viaCode));
-  async function revoke(device: SignedInDevice) {
-    if (action.busy()) return;
-    if (!await confirm({ title: "Sign out this app?", destructive: true, confirmLabel: "Sign out app",
-      message: `${device.name ?? "This app"} is signed out at once and has to sign in again to reach your sessions.` })) return;
-    void action.run(async () => {
-      await session().api(`/api/me/devices/${segment(device.id)}`, { method: "DELETE" });
-      devices.refresh();
-    }, "App signed out.");
-  }
+function remaining(until: string, now: number): string {
+  const seconds = Math.max(0, Math.round((Date.parse(until) - now) / 1000));
+  return seconds >= 60 ? `${Math.ceil(seconds / 60)} min` : `${seconds} s`;
+}
+
+function drawable(value: string): boolean {
+  try { encodeQr(value); return true; } catch { return false; }
+}
+
+export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol" | "join"; what: string; warning: string; testID: string; onUsed: () => void; onClose: () => void }) {
+  const now = signal(Date.now());
+  const origin = signal<string | undefined>(undefined);
+  void pageOrigin().then(value => origin.set(value));
+  const appLink = () => meshLink({ kind: props.kind, code: props.code });
+  const webLink = () => (origin() ? meshLink({ kind: props.kind, code: props.code }, origin()) : undefined);
+  effect(() => {
+    const { api } = untracked(session);
+    const timer = setInterval(() => now.set(Date.now()), 1000);
+    const poll = setInterval(() => {
+      void api<{ open: boolean }>("/api/codes/open", { method: "POST", body: { code: props.code } }).then(answer => { if (!answer.open) props.onUsed(); }, () => undefined);
+    }, POLL_MS);
+    return () => { clearInterval(timer); clearInterval(poll); };
+  });
+  const expired = () => now() >= Date.parse(props.expiresAt);
   return (
-    <Section title="Signed-in apps" testID="signed-in-apps"
-      info="The Pikibun apps on your phone, tablet or computer that signed in as you. Each stays signed in for 30 days unless you sign it out here or in the app."
-      action={adding() || !codeSignInOffered() || madeWithCode() ? undefined : <Button testID="sign-in-app-start" small variant="outline" icon="key" label="Sign in an app"
-        onPress={() => { signedInNotice.set(""); adding.set(true); }} />}>
-      <If when={adding()}><SignInApp onClose={() => adding.set(false)} onSignedIn={signedIn} /></If>
-      <If when={signedInNotice()}>{text => <CardBody><Feedback notice={text()} /></CardBody>}</If>
+    <CardBody testID={props.testID}>
+      <If when={!expired()} else={<Banner tone="warning" actions={<Button small variant="ghost" label="Close" onPress={props.onClose} />}>The code ran out before anyone used it. Show a new one.</Banner>}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16, alignItems: "center" }}>
+          <If when={drawable(appLink())}><QrCode value={appLink()} testID={`${props.testID}-qr`} label="QR code of the link" /></If>
+          <View style={{ flex: 1, minWidth: 220, gap: 10 }}>
+            <Small>{props.what}</Small>
+            <Field label="Code"><CopyField testID={`${props.testID}-code`} value={props.code} label="Copy code" /></Field>
+            <If when={webLink()}>{link => <Field label="Link for a browser"><CopyField testID={`${props.testID}-link`} value={link()} label="Copy link" /></Field>}</If>
+            <Small tone="warning" testID={`${props.testID}-expiry`}>{`Works once, for ${remaining(props.expiresAt, now())} more, and only while this device stays open: it is this device that answers for it. ${props.warning}`}</Small>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+              <If when={platform.os === "web"}>
+                <Button small variant="outline" icon="external-link" label="Open in the Pikibun app" onPress={() => void openUrl(appLink()).catch(() => undefined)} />
+              </If>
+              <Button testID={`${props.testID}-close`} small variant="ghost" label="Close" onPress={props.onClose} />
+            </View>
+          </View>
+        </View>
+      </If>
+    </CardBody>
+  );
+}
+
+function DevicesSection() {
+  const devices = createResource<MeshDevices>(() => "/api/me/devices", 15_000);
+  const action = createAction();
+  const code = signal<{ code: string; expiresAt: string } | null>(null);
+  const notice = signal("");
+  const show = () => void action.run(async () => {
+    notice.set("");
+    code.set(await session().api<{ code: string; expiresAt: string }>("/api/me/devices/codes", { method: "POST" }));
+  });
+  async function remove(device: MeshDeviceRow) {
+    if (action.busy()) return;
+    if (!await confirm({ title: device.you ? "Remove this device?" : `Remove ${device.name}?`, destructive: true, confirmLabel: "Remove device",
+      message: device.you ? "This device stops being one of yours, and Pikibun asks whose device it is again. Your other devices keep everything."
+        : `${device.name} stops acting as you on every host that hears of it. A host that is off learns of it when it next syncs, and until then still answers that device.` })) return;
+    void action.run(async () => {
+      const answer = await session().api<MeshTold>(`/api/me/devices/${segment(device.id)}`, { method: "DELETE" });
+      notice.set(`${device.name} was removed. ${toldText(answer.told)}`);
+      await devices.refresh();
+      await refreshIdentity();
+    });
+  }
+  const hint = (device: MeshDeviceRow) => [kinds[device.kind], device.expiresAt ? `enrolled until ${timestamp(device.expiresAt)}` : null,
+    device.reached ? null : "hasn't said where it is reached", device.you || device.removable ? null : "enrolled before this device, which can't remove it"].filter(Boolean).join(" · ");
+  return (
+    <Section title="Devices" testID="devices"
+      info="You are your devices: every host, app and browser that acts as you. Any of them but a browser enrols another, and a device removes the ones enrolled after it."
+      action={code() || !devices.data()?.enrols ? undefined : <Button testID="enrol-code-start" small variant="outline" icon="key" label="Enrol a device" disabled={action.busy()} onPress={show} />}>
+      <If when={code()}>
+        {current => (
+          <CodeCard testID="enrol-code" kind="enrol" code={current().code} expiresAt={current().expiresAt}
+            what="On the device to enrol, open Pikibun and scan this, open its link, or paste the code. On a host: pikibun mesh join, then the code."
+            warning="Whoever uses it becomes one of your devices, so show it to nobody."
+            onUsed={() => { code.set(null); notice.set("A device was enrolled with the code."); void devices.refresh(); }} onClose={() => code.set(null)} />
+        )}
+      </If>
       <ResourceState inline loading={devices.loading() && !devices.data()} error={devices.error()} retry={devices.refresh}>
-        <If when={devices.data()?.devices.length} else={<Row title="No apps signed in" hint="Sign in from the Pikibun app on a phone, tablet or computer, or with a code from Sign in an app" />}>
-          <Each of={devices.data()?.devices ?? []} key={device => device.id}>
-            {device => (
-              <Row title={device().name ?? "Unnamed app"} hint={`Signed in ${timestamp(device().createdAt)}${device().viaCode ? " with a code" : ""} · until ${timestamp(device().expiresAt)}`}
-                trailing={<Button small variant="outline" label="Sign out" disabled={action.busy()} onPress={() => void revoke(device())} />} />
-            )}
-          </Each>
+        <Each of={devices.data()?.devices ?? []} key={device => device.id}>
+          {device => (
+            <Row testID={`device-${device().name}`} title={device().name} hint={hint(device())}
+              trailing={<View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <If when={device().you}><Badge tone="success">This device</Badge></If>
+                <If when={device().removable}>
+                  <Button testID={`device-remove-${device().name}`} small variant="outline" label="Remove" disabled={action.busy()} onPress={() => void remove(device())} />
+                </If>
+              </View>} />
+          )}
+        </Each>
+      </ResourceState>
+      <If when={action.error() || notice()}><CardBody><Feedback error={action.error()} notice={notice()} /></CardBody></If>
+    </Section>
+  );
+}
+
+function RecoverySection() {
+  const recovery = createResource<{ made: boolean; kept: boolean }>(() => "/api/me/recovery");
+  const action = createAction();
+  const shown = signal("");
+  const show = () => void action.run(async () => { shown.set((await session().api<{ code?: string }>("/api/me/recovery?show=1")).code ?? ""); });
+  const forget = () => void action.run(async () => {
+    await session().api("/api/me/recovery", { method: "DELETE" });
+    shown.set("");
+    await recovery.refresh();
+    await refreshIdentity();
+  }, "This device forgot the recovery code.");
+  return (
+    <Section title="Recovery code" testID="recovery"
+      info="The one thing that outranks every device: with it you enrol a new device when the others are lost, and remove any of them. It was made with you and can't be made or changed later.">
+      <ResourceState inline loading={recovery.loading() && !recovery.data()} error={recovery.error()} retry={recovery.refresh}>
+        <If when={recovery.data()?.kept}
+          else={<Row title={recovery.data()?.made ? "Not kept on this device" : "You have none"}
+            hint={recovery.data()?.made ? "It is where you wrote it down, or still on the device that made you" : "You were made without one, so nobody removes your oldest device"} />}>
+          <Row title="This device still keeps it" hint="Write it down, then have it forgotten here: until then whoever reads this device's storage has it too"
+            trailing={<View style={{ flexDirection: "row", gap: 8 }}>
+              <Button testID="recovery-show" small variant="outline" label={shown() ? "Hide" : "Show"} disabled={action.busy()} onPress={() => (shown() ? shown.set("") : show())} />
+              <Button testID="recovery-forget" small variant="outline" label="Forget it here" disabled={action.busy()} onPress={forget} />
+            </View>} />
+          <If when={shown()}>{value => <CardBody><CopyField testID="recovery-code" value={value()} label="Copy recovery code" /></CardBody>}</If>
         </If>
       </ResourceState>
       <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
@@ -60,104 +149,38 @@ function SignedInAppsSection() {
   );
 }
 
-function ServersSection() {
-  const action = createAction();
-  const current = () => session().origin;
-  const list = () => {
-    const saved = servers();
-    return saved.some(item => item.origin === current()) ? saved : [{ origin: current(), account: "" }, ...saved];
-  };
-  return (
-    <Section title="Servers" testID="servers"
-      info="The Pikibun servers this app is signed in to. Switching keeps every sign-in: your sessions and workspaces stay on their own server, and nothing moves between them."
-      action={<Button testID="server-add" small variant="outline" icon="plus" label="Add a server" disabled={action.busy()} onPress={addServer} />}>
-      <Each of={list()} key={item => item.origin}>
-        {item => (
-          <Row title={displayOrigin(item().origin)} hint={item().account || undefined} testID={`server-${displayOrigin(item().origin)}`}
-            trailing={item().origin === current() ? <Badge tone="success">This server</Badge>
-              : <Button testID={`server-switch-${displayOrigin(item().origin)}`} small variant="outline" label="Switch" disabled={action.busy()}
-                onPress={() => void action.run(() => switchServer(item().origin))} />} />
-        )}
-      </Each>
-      <If when={action.error()}><CardBody><Feedback error={action.error()} /></CardBody></If>
-    </Section>
-  );
-}
-
 export function Profile(_props: SectionProps) {
   const user = () => session().user;
   const displayName = signal(user().displayName);
-  const gitName = signal(user().gitName);
-  const gitEmail = signal(user().gitEmail);
-  const rows = signal<EnvRow[]>(Object.entries(user().env).map(([key, value]) => ({ id: crypto.randomUUID(), key, value })));
   const action = createAction();
   function save() {
     void action.run(async () => {
-      if (!displayName().trim() || !gitName().trim() || !gitEmail().trim()) throw new Error("Enter your display name and Git author name and email.");
-      const environment: Record<string, string> = {};
-      for (const row of rows()) {
-        if (!/^APP_[A-Z0-9_]+$/.test(row.key)) throw new Error("Environment names must start with APP_ and contain only uppercase letters, digits, and underscores.");
-        if (Object.hasOwn(environment, row.key)) throw new Error(`Duplicate environment name: ${row.key}`);
-        environment[row.key] = row.value;
-      }
-      const response = await session().api<{ user: UserProfile }>("/api/me", { method: "PATCH",
-        body: { displayName: displayName(), gitName: gitName(), gitEmail: gitEmail(), env: environment } });
+      if (!displayName().trim()) throw new Error("Enter your name.");
+      const response = await session().api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { displayName: displayName() } });
       updateUser(response.user);
-    }, "Profile saved. New sessions use your configured identity.");
-  }
-  const update = (id: string, change: Partial<EnvRow>) => rows.update(current => current.map(item => (item.id === id ? { ...item, ...change } : item)));
-  async function confirmSignOut() {
-    if (!await confirm({ title: "Sign out?", message: `This device signs out of ${displayOrigin(session().origin)} and forgets its sign-in.`, confirmLabel: "Sign out", destructive: true })) return;
-    await signOut();
+    }, "Saved. Everyone you share a workspace with reads this name.");
   }
   return (
     <SectionPage testID="settings-profile">
       <View style={{ gap: 32 }}>
-        <Section title="Identity" info="Sessions you own act with this Git identity and your connected Git accounts. New sessions use the saved values.">
+        <Section title="You" info="Your name is a setting in your own log, which everyone you share a workspace with reads. Nothing private goes in it.">
           <CardBody>
-            <Field label="Display name"><TextField testID="profile-display-name" value={displayName()} onChange={value => displayName.set(value)} maxLength={120} /></Field>
-            <Field label="Git author name"><TextField value={gitName()} onChange={value => gitName.set(value)} maxLength={120} /></Field>
-            <Field label="Git author email"><TextField value={gitEmail()} onChange={value => gitEmail.set(value)} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} /></Field>
+            <Field label="Name"><TextField testID="profile-display-name" value={displayName()} onChange={value => displayName.set(value)} maxLength={100} onSubmit={save} /></Field>
           </CardBody>
+          <Row testID="profile-git-waits" title="Git author name and email, and environment" hint={meshRefusal({ ...findMeshRow("GET", "/api/git/accounts")!, what: "What your sessions commit and run with" })} />
         </Section>
-        <Section title="Environment"
-          info="Nonsecret APP_ variables only. They are sent to the host of every session you own. Never put Git tokens, provider keys or other credentials here; model credentials belong in Pi on your host."
-          action={<Button small variant="outline" icon="plus" label="Add variable" onPress={() => rows.update(current => [...current, { id: crypto.randomUUID(), key: "APP_", value: "" }])} />}>
-          <If when={rows().length > 0} else={<Row title="No variables" hint="Add APP_ variables your sessions need" />}>
-            <Each of={rows()} key={row => row.id}>
-              {(row, index) => (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 12, paddingHorizontal: 16, borderTopWidth: 1, borderColor: palette().border }}>
-                  <View style={{ flex: 2, minWidth: 140 }}>
-                    <TextField compact monospace value={row().key} onChange={key => update(row().id, { key })} placeholder="APP_PROJECT" accessibilityLabel={`Variable ${index() + 1} name`} />
-                  </View>
-                  <View style={{ flex: 3, minWidth: 160 }}>
-                    <TextField compact value={row().value} onChange={value => update(row().id, { value })} accessibilityLabel={`Variable ${index() + 1} value`} />
-                  </View>
-                  <IconButton icon="trash" label={`Remove variable ${index() + 1}`} onPress={() => rows.update(current => current.filter(item => item.id !== row().id))} />
-                </View>
-              )}
-            </Each>
-          </If>
-        </Section>
-        <SettingsActions action={action} label={action.busy() ? "Saving…" : "Save profile"} onPress={save} testID="profile-save" />
+        <SettingsActions action={action} label={action.busy() ? "Saving…" : "Save"} onPress={save} testID="profile-save" />
       </View>
+      <DevicesSection />
+      <RecoverySection />
       <ConnectedAccountsSection />
-      <SignedInAppsSection />
-      <OwnJoinRequests />
-      <If when={!usesBrowserSession}><ServersSection /></If>
-      <Section title="Account">
-        <If when={user().username}>
-          {name => <Row title="Username" hint={name()} selectableHint trailing={<CopyButton value={name()} label="Copy username" />} />}
-        </If>
-        <Row title="User ID" hint={usernameWithId(user())} hintTestID="settings-user-id" selectableHint
-          trailing={<CopyButton value={user().id} label="Copy user ID" />} />
-        <Row title="Sign out" hint={`Signed in to ${displayOrigin(session().origin)}${session().expiresAt ? ` until ${timestamp(session().expiresAt!)}` : ""}${usesBrowserSession ? " with this browser's session" : ""}`}
-          trailing={<Button testID="sign-out" small variant="outline" label="Sign out" onPress={() => void confirmSignOut()} />} />
+      <Section title="Person">
+        <Row title="ID" hint={user().id} hintTestID="settings-user-id" selectableHint trailing={<CopyButton value={user().id} label="Copy ID" />} />
+        <Row title="This device's key" hint={session().device} selectableHint trailing={<CopyButton value={session().device} label="Copy key" />} />
       </Section>
       <Section title="This app">
         <AppUpdateRows />
         <Row testID="app-platform" title="Platform" trailing={`${platform.os} ${platform.version} · ${inTerminal ? "terminal" : platform.desktop ? "desktop" : platform.idiom}`} />
-        <If when={serverVersion()}>{version => <Row title="Server" trailing={`Pikibun server ${version()}`} />}</If>
       </Section>
     </SectionPage>
   );

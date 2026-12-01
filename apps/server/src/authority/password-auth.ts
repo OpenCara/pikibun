@@ -2,12 +2,10 @@ import { randomBytes, scrypt as scryptCallback, timingSafeEqual, type ScryptOpti
 import type { Hono } from 'hono';
 import { isInstanceAdmin } from './admin.js';
 import { authenticate, csrfGuard, dbResult, deviceNameFrom, newSession, ownProfile, privateResponse, safeText, sessionCookie, SUSPENDED } from './auth.js';
-import { sha256 } from '../../../../packages/shared/src/crypto.js';
 import { auditAfterChange } from './audit.js';
 import { getUser } from '../db.js';
 import { ConstraintError, type Database, type Query } from '../db/types.js';
-import { fail, id, jsonObject, localMode, now, PASSWORD_USERNAME, passwordAuthEnabled, requireOrigin, signupMode, testMode } from '../http.js';
-import { joinRequestStatement, requireInvitedWorkspace } from './invites.js';
+import { fail, id, jsonObject, now, PASSWORD_USERNAME, passwordAuthEnabled, requireOrigin, signupMode, testMode } from '../http.js';
 import type { AppContext, Env, UserRow, AppEnv } from '../types.js';
 import type { NativeSignIn } from '../../../../packages/shared/src/types.js';
 
@@ -21,7 +19,7 @@ const FIRST_LOCK_MS = 30_000;
 const MAX_LOCK_MS = 15 * 60_000;
 const HASH_CONCURRENCY = 4;
 const HASH_QUEUE = 64;
-const FIELDS = ['username', 'password', 'displayName', 'inviteToken'] as const;
+const FIELDS = ['username', 'password', 'displayName'] as const;
 export const RECENT_SIGN_IN_MS = 15 * 60_000;
 
 const INCORRECT = 'The username or password is incorrect.';
@@ -157,20 +155,12 @@ export function passwordAccountStatements(db: Pick<Database, 'query'>, name: str
   ];
 }
 
-class SignupRefused extends Error {}
-
 async function signUp(c: AppContext) {
   requireEnabled(c.env);
   requireOrigin(c);
-  const mode = signupMode(c.env, 'password');
-  if (mode === 'off') fail(403, 'signup_closed', 'This server doesn\'t take new accounts. Ask its operator for one.');
+  if (signupMode(c.env, 'password') === 'off') fail(403, 'signup_closed', 'This Pikibun server doesn\'t take new accounts. Ask its operator for one.');
   const body = await jsonObject(c, 4096);
   input(body, FIELDS);
-  if (mode === 'invite' && (body.inviteToken === undefined || body.inviteToken === null)) {
-    fail(403, 'invite_required', 'New accounts need an invite link. Ask a workspace owner or admin for theirs, and open it to sign up.');
-  }
-  const invited = body.inviteToken === undefined || body.inviteToken === null ? null
-    : { workspace: await requireInvitedWorkspace(c.env, body.inviteToken), tokenHash: await sha256(body.inviteToken as string) };
   const name = passwordUsername(body.username);
   const userId = `password:${name}`;
   const password = newPassword(body.password, name);
@@ -183,21 +173,12 @@ async function signUp(c: AppContext) {
   try {
     await c.env.DB.transaction(async tx => {
       for (const statement of passwordAccountStatements(tx, name, displayName, hash)) await statement.run();
-      if (invited) {
-        const filed = await joinRequestStatement(tx, invited.workspace.id, invited.tokenHash, userId).run();
-        if (filed.changes !== 1) throw new SignupRefused();
-        await tx.query('INSERT INTO audit (id, workspace_id, session_id, actor_id, action, detail_json, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?)')
-          .bind(id(), invited.workspace.id, userId, 'workspace.join.request', JSON.stringify({ userId }), now()).run();
-      }
       await tx.query('INSERT INTO audit (id, workspace_id, session_id, actor_id, action, detail_json, created_at) VALUES (?, NULL, NULL, ?, ?, ?, ?)')
-        .bind(id(), userId, 'account.password.signed_up', JSON.stringify(invited ? { workspaceId: invited.workspace.id } : {}), now()).run();
+        .bind(id(), userId, 'account.password.signed_up', '{}', now()).run();
       await tx.query(session.sql).bind(...session.values).run();
     });
   } catch (error) {
     if (error instanceof ConstraintError) fail(409, 'username_taken', 'That username is taken. Choose another.');
-    if (error instanceof SignupRefused) {
-      fail(409, 'too_many_pending', 'This workspace has too many people waiting to join, or its invite link was just turned off. Ask an owner or admin.');
-    }
     fail(503, 'auth_unavailable', 'Authentication storage is temporarily unavailable.');
   }
   sessionCookie(c, session);
@@ -273,7 +254,7 @@ async function signedInUser(c: AppContext): Promise<UserRow> {
 }
 
 async function recentGitHubSignIn(env: Env, user: UserRow, tokenHash: string): Promise<boolean> {
-  if (localMode(env) || (user.auth_kind !== 'github' && !(user.auth_kind === 'test' && testMode(env)))) return false;
+  if (user.auth_kind !== 'github' && !(user.auth_kind === 'test' && testMode(env))) return false;
   const session = await dbResult(env.DB.query<{ created_at: string; method: string | null; via: string | null }>(
     'SELECT created_at, method, via FROM auth_sessions WHERE token_hash = ? AND user_id = ?').bind(tokenHash, user.id).first());
   const signedInAt = session ? Date.parse(session.created_at) : NaN;

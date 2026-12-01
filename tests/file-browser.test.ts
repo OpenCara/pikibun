@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { browseDirectory, checkedBrowse, textPreview } from "../apps/runner/src/file-browser.js";
 import { HostWorkspace } from "../apps/runner/src/host-workspace.js";
 import { Sandbox, type SandboxAuthorize } from "../apps/runner/src/sandbox.js";
-import { worktreePath } from "../apps/server/src/session-files.js";
 import { checkBrowseResult, InvalidBrowseResult } from "../packages/shared/src/file-browser.js";
 import { fileBrowserLimits, type RunnerBinding } from "../packages/shared/src/types.js";
 import { linuxSandboxMissing } from "./helpers/workspaces.js";
@@ -131,10 +130,3 @@ test("the runner and the control plane hold a host's answer to the same limits",
   assert.deepEqual(checkBrowseResult(directory([{ name: "a", type: "file", size: 3 }], 4)), directory([{ name: "a", type: "file", size: 3 }], 4, true));
 });
 
-test("the control plane asks hosts only for relative worktree paths", () => {
-  assert.equal(worktreePath(undefined), ".");
-  assert.equal(worktreePath(""), ".");
-  assert.equal(worktreePath("./src/"), "src");
-  assert.equal(worktreePath("src/a.txt"), "src/a.txt");
-  for (const path of ["/etc/hosts", "../x", "a/../b", "a//b", "a/./b", "a\\b", "a\u0000b"]) assert.throws(() => worktreePath(path), path);
-});

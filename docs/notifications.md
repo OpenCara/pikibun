@@ -1,5 +1,7 @@
 # Notifications
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](./design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](./how-it-works.md), [Hosts](./hosts.md) and [what went with the server](./design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 Pikibun tells you when one of your sessions needs you or is done, in your browser or the Pikibun app:
 
 - **Finished**: the agent finished the message it was working on.

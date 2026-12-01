@@ -1,5 +1,7 @@
 # A session on the host: RunnerSession and its parts
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 `apps/runner/src/session.ts` holds `RunnerSession`, one per session a host runs. It coordinates: it builds and wires its
 parts, opens and closes the session, holds the `exclusive` lock, reads and changes the session's metadata (`metadata`,
 `mutate`), authorizes, and answers what `server.ts` asks. What the session does is in its parts, under

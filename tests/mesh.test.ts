@@ -5,21 +5,19 @@ import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
-import { IdentityStore } from "../apps/runner/src/identity.js";
+import { createConnector } from "../apps/runner/src/connector.js";
 import { deviceKey, savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
-import { MeshEndpoint, MeshError } from "../apps/runner/src/mesh/endpoint.js";
 import { HostMesh, meshAnnouncer, meshRelays, readMeshStatus } from "../apps/runner/src/mesh/host.js";
-import { loadIroh } from "../apps/runner/src/mesh/iroh.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain, reachedLine } from "../apps/runner/src/mesh-cli.js";
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
-import { parseSigned, publicKeyOf, signStatement, verifiedSigned, verifyStatement } from "../packages/shared/src/identity.js";
+import { publicKeyOf } from "../packages/shared/src/identity.js";
 import {
   decodeMeshAddress, encodeMeshAddress, meshLimits, parseMeshAddress, parseMeshRequest, parseMeshResponse, sameMeshAddress, validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshRequest,
 } from "../packages/shared/src/mesh.js";
+import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 
-const issuedAt = "2026-11-29T00:00:00.000Z";
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
 const bounded = { timeout: 60_000 };
 const FILE_LIMIT_MS = 240_000;
@@ -58,26 +56,10 @@ async function keyPair() {
 }
 
 async function endpoint(t: TestContext, secret: Uint8Array = randomBytes(32)): Promise<MeshEndpoint> {
-  const mesh = await MeshEndpoint.open({ iroh: loadIroh(), secret, ...loopback });
+  const mesh = await MeshEndpoint.open({ transport: irohTransport(), secret, ...loopback });
   afterwards(t, "an endpoint", () => mesh.close());
   return mesh;
 }
-
-test("a device statement is the identity's signature over a host's own key, and never over itself", async () => {
-  const identity = await keyPair();
-  const device = await keyPair();
-  const signed = await signStatement(identity.privateKey, { kind: "device", key: identity.publicKey, device: device.publicKey, issuedAt });
-  assert.equal(await verifyStatement(signed), true);
-  assert.deepEqual(await verifiedSigned(JSON.parse(JSON.stringify(signed)), "device"), signed);
-  const other = await keyPair();
-  assert.equal(await verifyStatement({ ...signed, statement: { ...signed.statement, device: other.publicKey } }), false, "another device isn't covered");
-  assert.equal(await verifyStatement({ ...signed, statement: { ...signed.statement, key: other.publicKey } }), false, "nor is it another identity's");
-  assert.throws(() => parseSigned({ ...signed, statement: { ...signed.statement, name: "laptop" } }, "device"), /Invalid identity statement/);
-  assert.throws(() => parseSigned({ ...signed, statement: { ...signed.statement, device: "short" } }, "device"), /Invalid identity statement/);
-  assert.throws(() => parseSigned(signed, "delegation"), /Invalid identity statement/);
-  await assert.rejects(signStatement(identity.privateKey, { kind: "device", key: identity.publicKey, device: identity.publicKey, issuedAt }), /Invalid identity statement/,
-    "one identity is on several computers, so its key is never an endpoint's");
-});
 
 test("a mesh address names a device with where to reach it, and survives being written as text", async () => {
   const device = (await keyPair()).publicKey;
@@ -182,25 +164,6 @@ test("a host's device key is made once, privately, and is the key of its endpoin
   await assert.rejects(deviceKey("relative"), /absolute path/);
 });
 
-test("the identity signs each device key once, and again with the key that replaces it", async t => {
-  const root = await temporary(t, "mesh-identity-");
-  const identity = new IdentityStore(join(root, "identity"));
-  const device = (await deviceKey(root)).publicKey;
-  const statement = await identity.device(device);
-  assert.equal(await verifyStatement(statement), true);
-  assert.deepEqual([statement.statement.kind, statement.statement.key, statement.statement.device], ["device", await identity.publicKey(), device]);
-  assert.deepEqual(await identity.device(device), statement, "a statement is kept, not signed again");
-  const second = (await keyPair()).publicKey;
-  assert.equal((await identity.device(second)).statement.device, second);
-  assert.deepEqual(await identity.device(device), statement);
-  await assert.rejects(identity.device("not a key"), /Invalid device key/);
-
-  const { next } = await identity.rotate();
-  const resigned = await identity.device(device);
-  assert.equal(resigned.statement.key, next, "the new identity key signs the device again");
-  assert.equal(await verifyStatement(resigned), true);
-});
-
 test("two endpoints reach each other by device key, and an endpoint answers only what it knows", bounded, async t => {
   const [left, right] = await Promise.all([endpoint(t), endpoint(t)]);
   const pong = await left.ping(right.address());
@@ -230,7 +193,7 @@ test("a peer that isn't there is given up on in time, and one that came back at 
   assert.ok(performance.now() - started < 5000);
 
   const secret = randomBytes(32);
-  const first = await MeshEndpoint.open({ iroh: loadIroh(), secret, ...loopback });
+  const first = await MeshEndpoint.open({ transport: irohTransport(), secret, ...loopback });
   const before = first.address();
   await left.ping(before);
   await first.close();
@@ -246,11 +209,10 @@ test("a peer that isn't there is given up on in time, and one that came back at 
   assert.equal(reached?.path.kind, "direct");
 });
 
-test("a host's endpoint uses its device key, records its address while it runs, and carries the identity's statement", bounded, async t => {
+test("a host's endpoint uses its device key, and records its address while it runs", bounded, async t => {
   const directory = await temporary(t, "mesh-host-");
-  const identity = new IdentityStore(join(directory, "identity"));
   const addresses: MeshAddress[] = [];
-  const mesh = await HostMesh.start(directory, identity, loopback, { onAddress: address => addresses.push(address) });
+  const mesh = await HostMesh.start(directory, loopback, { onAddress: address => addresses.push(address) });
   let closed = false;
   afterwards(t, "the host's endpoint", async () => { if (!closed) await mesh.close(); });
   assert.equal(mesh.device, (await savedDeviceKey(directory))!.publicKey);
@@ -259,42 +221,36 @@ test("a host's endpoint uses its device key, records its address while it runs, 
   assert.deepEqual(status?.address, mesh.address());
   assert.deepEqual(addresses.at(-1), mesh.address());
   if (process.platform !== "win32") assert.equal((await stat(join(directory, "mesh.json"))).mode & 0o777, 0o600);
-  const statement = await mesh.statement();
-  assert.deepEqual([statement.statement.key, statement.statement.device], [await identity.publicKey(), mesh.device]);
-  assert.equal(await verifyStatement(statement), true);
+  assert.deepEqual((await mesh.logs.me()).state.devices.map(device => device.key), [mesh.device], "it is the first device of the person it made");
 
   const caller = await endpoint(t);
   assert.equal((await caller.ping(mesh.address())).path.kind, "direct");
-  const { next } = await identity.rotate();
-  assert.equal((await mesh.statement()).statement.key, next, "a running host follows a replaced identity key");
 
   closed = true;
   await mesh.close();
   assert.equal(await readMeshStatus(directory), undefined, "a stopped host records no address");
-  const again = await HostMesh.start(directory, identity, loopback);
+  const again = await HostMesh.start(directory, loopback);
   afterwards(t, "the host's second endpoint", () => again.close());
   assert.equal(again.device, mesh.device, "the device key outlives the process");
 });
 
-test("pikibun mesh shows a host's key, signer and address, and reaches another host by that address", { timeout: 30_000 }, async t => {
+test("pikibun mesh shows a host's key, whose device it is and its address, and reaches another host by that address", { timeout: 30_000 }, async t => {
   const directory = await temporary(t, "mesh-cli-");
-  const identityDir = join(directory, "identity");
   const run = async (...args: string[]) => {
     let output = "";
-    await meshMain([...args, "--state-dir", directory, "--identity-dir", identityDir], text => { output += text; });
+    await meshMain([...args, "--state-dir", directory], text => { output += text; });
     return output;
   };
   assert.match(await run(), /^Usage: pikibun mesh <command>/);
   assert.match(await run("status"), /has no device key yet in .*: it is made when the host first starts/);
   assert.equal(await savedDeviceKey(directory), undefined, "asking never makes the key");
 
-  const identity = new IdentityStore(identityDir);
-  const mesh = await HostMesh.start(directory, identity, loopback);
+  const mesh = await HostMesh.start(directory, loopback);
   let closed = false;
   afterwards(t, "the host's endpoint", async () => { if (!closed) await mesh.close(); });
   const running = await run("status");
   assert.ok(running.startsWith(`Device ${mesh.device}\n`), running);
-  assert.ok(running.includes(`Signed by your identity ${await identity.publicKey()} on `), running);
+  assert.ok(running.includes(`One of the devices of person ${mesh.person}\n  device 1 of 1, oldest first\n`), running);
   assert.ok(running.includes("through no relay") && running.includes(`directly at ${mesh.address().direct!.join(", ")}`), running);
   assert.ok(running.includes(`Running as process ${process.pid};`), running);
   const address = /^Address (mesh1\.[A-Za-z0-9_-]+)$/m.exec(running)?.[1];
@@ -308,7 +264,7 @@ test("pikibun mesh shows a host's key, signer and address, and reaches another h
   await assert.rejects(run("ping", "mesh1.nothing"), (error: unknown) => error instanceof ConnectorSetupError && /isn't a mesh address/.test(error.message));
   await assert.rejects(run("ping", encodeMeshAddress({ device: mesh.device })), /nowhere to reach it/);
   await assert.rejects(run("ping", address!, "--count", "0"), /--count is a number from 1 to 100/);
-  await assert.rejects(run("sync"), /Unknown mesh command: sync/);
+  await assert.rejects(run("vote"), /Unknown mesh command: vote/);
 
   closed = true;
   await mesh.close();
@@ -317,31 +273,18 @@ test("pikibun mesh shows a host's key, signer and address, and reaches another h
   await assert.rejects(run("ping", address!, "--timeout", "0"), /--timeout is a number from 1 to 120/);
 });
 
-class IdleSocket extends EventTarget implements ConnectorSocket {
-  readonly readyState = 0;
-  readonly bufferedAmount = 0;
-  readonly protocol = "opencara-pi-v1";
-  send(): void {}
-  close(): void {}
-}
-
 function connector(dataDir: string, extra: Partial<Parameters<typeof createConnector>[0]>) {
   return createConnector({
-    dataDir, server: "https://control.fixture.invalid", capabilities: { platform: "linux", sandbox: false, productionShell: false }, gpu: null, hardware: null,
-    localModels: { manifest: () => Promise.resolve([]), resolve: () => Promise.reject(new Error("This fixture runs no model")) },
-    acquireLease: () => Promise.resolve(() => Promise.resolve()),
-    createSocket: () => new IdleSocket(),
-    runtimeFactory: () => Promise.reject(new Error("This fixture never connects")),
-    fetch: () => Promise.reject(new Error("This fixture calls no server")),
+    dataDir, localModels: { manifest: () => Promise.resolve([]), resolve: () => Promise.reject(new Error("This fixture runs no model")) },
+    acquireLease: () => Promise.resolve(() => Promise.resolve()), unsandboxed: true,
     ...extra,
   });
 }
 
-test("a connector opens its endpoint before it connects, and closes it when it stops", { timeout: 30_000 }, async t => {
+test("a host opens its endpoint when it starts, and closes it when it stops", { timeout: 30_000 }, async t => {
   const dataDir = await temporary(t, "mesh-connector-");
-  await writeConnectorState(dataDir, { connectorId: "fixture-connector", token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
   const seen = Promise.withResolvers<MeshAddress>();
-  const host = connector(dataDir, { identityDir: join(dataDir, "identity"), mesh: loopback, onMeshAddress: address => seen.resolve(address) });
+  const host = connector(dataDir, { mesh: loopback, onMeshAddress: address => seen.resolve(address) });
   void host.start().catch(() => {});
   let stopped = false;
   afterwards(t, "the connector", async () => { if (!stopped) await host.stop(); });
@@ -350,26 +293,9 @@ test("a connector opens its endpoint before it connects, and closes it when it s
   assert.deepEqual(host.mesh.address(), address);
   const caller = await endpoint(t);
   assert.equal((await caller.ping(address)).path.kind, "direct");
-  assert.equal((await host.mesh.statement()).statement.device, address.device);
+  assert.equal(host.mesh.device, address.device);
   stopped = true;
   await host.stop();
   assert.equal(await readMeshStatus(dataDir), undefined);
   await assert.rejects(caller.ping(address, { timeoutMs: 400 }), MeshError);
-});
-
-test("a connector without an identity doesn't start: its endpoint's key must be signed", bounded, async t => {
-  const dataDir = await temporary(t, "mesh-connector-");
-  await writeConnectorState(dataDir, { connectorId: "fixture-connector", token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
-  const host = connector(dataDir, { mesh: loopback });
-  afterwards(t, "the connector", () => host.stop());
-  await assert.rejects(host.start(), (error: unknown) => error instanceof ConnectorSetupError && /signed by your identity/.test(error.message));
-  assert.equal(host.mesh, undefined);
-
-  await writeFile(join(dataDir, "not-a-directory"), "");
-  const warnings: string[] = [];
-  const unreadable = connector(dataDir, { mesh: loopback, identityDir: join(dataDir, "not-a-directory"), onWarning: warning => warnings.push(warning) });
-  afterwards(t, "the connector with an unreadable identity", () => unreadable.stop());
-  await assert.rejects(unreadable.start(), (error: unknown) => error instanceof ConnectorSetupError && /signed by your identity.*not-a-directory/.test(error.message));
-  assert.deepEqual(warnings, [], "the host stops with that, so it isn't also warned that it carries on without an identity");
-  assert.equal(await savedDeviceKey(dataDir), undefined, "and makes no device key");
 });

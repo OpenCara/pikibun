@@ -7,6 +7,7 @@ export type PageRoute =
   | { name: "new"; workspaceId: string }
   | { name: "settings"; section?: string; id?: string; tab?: string }
   | { name: "shared"; token: string }
+  | { name: "enrol"; code: string }
   | { name: "join"; token: string };
 
 function decode(value: string | undefined): string | undefined {
@@ -20,6 +21,7 @@ export function parseRoute(hash: string): PageRoute {
   if (head === "sessions") return { name: "sessions" };
   if (head === "shared" && decode(first)) return { name: "shared", token: decode(first)! };
   if (head === "join" && decode(first)) return { name: "join", token: decode(first)! };
+  if (head === "enrol" && decode(first)) return { name: "enrol", code: decode(first)! };
   if (head === "w" && decode(first) && second === "new") return { name: "new", workspaceId: decode(first)! };
   if (head === "settings") {
     const section = decode(first);
@@ -30,7 +32,7 @@ export function parseRoute(hash: string): PageRoute {
   return { name: "home" };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.[A-Za-z0-9_-]{43}$/;
 
 export function sessionIdIn(text: string): string | null {
   const value = text.trim();
@@ -40,7 +42,7 @@ export function sessionIdIn(text: string): string | null {
     const route = parseRoute(value.slice(hash));
     return route.name === "session" ? route.sessionId : null;
   }
-  return UUID.test(value) ? value : null;
+  return SESSION_NAME.test(value) ? value : null;
 }
 
 export function routeHash(route: PageRoute): string {
@@ -51,6 +53,7 @@ export function routeHash(route: PageRoute): string {
     case "new": return `#/w/${encodeURIComponent(route.workspaceId)}/new`;
     case "settings": return `#/settings${route.section ? `/${encodeURIComponent(route.section)}` : ""}${route.section && route.id ? `/${encodeURIComponent(route.id)}${route.tab ? `/${encodeURIComponent(route.tab)}` : ""}` : ""}`;
     case "shared": return `#/shared/${encodeURIComponent(route.token)}`;
+    case "enrol": return "#/";
     case "join": return `#/join/${encodeURIComponent(route.token)}`;
   }
 }
@@ -64,6 +67,7 @@ export const pageRoute = signal<PageRoute>({ name: "home" });
 export function startPage(): void {
   if (!hasPage()) return;
   host.call<string>("page.route").then(hash => pageRoute.set(parseRoute(hash ?? "")), () => undefined);
+  void pageOrigin();
   host.on<string>("page.route", hash => pageRoute.set(parseRoute(hash ?? "")));
 }
 
@@ -77,25 +81,17 @@ const shown = signal<PageRoute>({ name: "home" });
 export const shownPage: Accessor<PageRoute> = shown;
 export const shownRoute = (): PageRoute => untracked(shown);
 
-export function openServerPage(path: string): boolean {
-  if (!hasPage()) return false;
-  host.call("page.open", { path }).catch(() => undefined);
-  return true;
-}
+export const pageBase = signal("");
 
-export async function pageQuery(): Promise<URLSearchParams> {
-  if (!hasPage()) return new URLSearchParams();
+export async function pageOrigin(): Promise<string | undefined> {
+  if (!hasPage()) return undefined;
   try {
-    return new URLSearchParams((await host.call<string>("page.query")) ?? "");
+    const base = (await host.call<string>("page.base")) || "";
+    pageBase.set(base);
+    return base || undefined;
   } catch {
-    return new URLSearchParams();
+    return undefined;
   }
-}
-
-export function authorizeInPage(url: string): boolean {
-  if (!hasPage()) return false;
-  host.call("page.authorize", { url }).catch(() => undefined);
-  return true;
 }
 
 export interface PageFile {

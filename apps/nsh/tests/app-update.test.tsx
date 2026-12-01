@@ -359,7 +359,7 @@ describe("updating the app", () => {
   });
 
   test("the app shows its version under Profile", async () => {
-    const mac = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 1600 });
+    const mac = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 1600 });
     await mac.waitFor("id:session-row-s1");
     await mac.press("id:open-profile");
     await mac.waitFor("id:app-version");

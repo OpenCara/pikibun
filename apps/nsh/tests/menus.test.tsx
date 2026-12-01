@@ -8,7 +8,7 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
 const asked = (app: { requests(): { method: string; url: string }[] }, method: string, url: string) => app.requests().some(item => item.method === method && item.url === url);
 
 const desktop = (overrides: Record<string, unknown> = {}) =>
-  open("../App.tsx", { network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+  open("../TestApp.tsx", { network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820 });
 
 describe("a session's right-click menu", () => {
   test("offers what its manager can do, and copies its ID and link", async () => {
@@ -27,7 +27,7 @@ describe("a session's right-click menu", () => {
 
     await app.rightClick("id:session-row-s1");
     await app.press("id:menu-copy-link");
-    expect(app.clipboard()).toBe(`${ORIGIN}/#/s/s1`);
+    expect(app.clipboard()).toBe("s1");
     await app.waitFor("text:Link copied");
   });
 
@@ -117,7 +117,7 @@ describe("a session's right-click menu", () => {
   });
 
   test("opens from a finger held on the row on a phone, without opening the session", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:session-row-s1");
     await app.longPress("id:session-row-s1");
     await app.waitFor("id:menu-copy-id");
@@ -134,7 +134,7 @@ describe("a session's right-click menu", () => {
   });
 
   test("a finger held on a workspace's row on a phone opens its menu without folding it", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:workspace-row-w1");
     await app.longPress("id:workspace-row-w1");
     await app.waitFor("id:workspace-copy-id-w1");

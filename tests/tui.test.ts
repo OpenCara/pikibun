@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { NSH_TUI_HOSTS } from "../scripts/nsh.mjs";
+import { binaryKind, hostFile, hostOf } from "../packages/tui/scripts/binary.mjs";
+import { executableOf } from "../packages/tui/scripts/host.mjs";
 import { exitCode, findHost, forwardedSignals, hostArguments, hostBinary, hostInOwnSession, hostKey, hostPackage, logFile, TUI_HOSTS } from "../packages/tui/src/launcher.js";
 import { findOnPath, TUI_COMMAND, tuiLaunch } from "../packages/cli/src/tui.js";
 
@@ -162,4 +164,86 @@ test("the build puts the launcher, the app's bundle under its own id and every h
   const outsideTerminal = spawnSync(process.execPath, [launcher], { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
   assert.equal(outsideTerminal.status, 1);
   assert.match(outsideTerminal.stderr, /draws in a terminal/);
+});
+
+function programFor(host: string): Buffer {
+  const bytes = Buffer.alloc(512);
+  const arm = host.endsWith("-arm64");
+  if (host.startsWith("linux-")) {
+    bytes.writeUInt32BE(0x7f454c46, 0);
+    bytes.writeUInt16LE(arm ? 0xb7 : 0x3e, 18);
+  } else if (host.startsWith("darwin-")) {
+    bytes.writeUInt32LE(0xfeedfacf, 0);
+    bytes.writeUInt32LE(arm ? 0x0100000c : 0x01000007, 4);
+  } else {
+    bytes.writeUInt16LE(0x5a4d, 0);
+    bytes.writeUInt32LE(0x80, 0x3c);
+    bytes.writeUInt32LE(0x4550, 0x80);
+    bytes.writeUInt16LE(arm ? 0xaa64 : 0x8664, 0x84);
+  }
+  return bytes;
+}
+
+test("the host built is the executable Cargo's messages name, wherever its Cargo keeps builds", () => {
+  const artifact = (name: string, kind: string[], executable: string | null) =>
+    JSON.stringify({ reason: "compiler-artifact", target: { name, kind }, executable, filenames: [] });
+  const messages = [
+    artifact("iroh", ["lib"], null),
+    artifact("build-script-build", ["custom-build"], null),
+    "warning: not a message",
+    "{not json",
+    artifact("nsh-tui-host", ["bin"], "/home/runner/.cargo/targets/nsh-1a2b/release/nsh-tui-host"),
+    JSON.stringify({ reason: "build-finished", success: true }),
+  ].join("\n");
+  assert.equal(executableOf(messages, "nsh-tui-host"), "/home/runner/.cargo/targets/nsh-1a2b/release/nsh-tui-host");
+  assert.equal(executableOf(messages, "iroh"), undefined, "a library has no executable");
+  assert.equal(executableOf(JSON.stringify({ reason: "build-finished", success: true }), "nsh-tui-host"), undefined);
+});
+
+test("a host is known by what its file says it is built for, so none is packed under another computer's name", t => {
+  for (const host of TUI_HOSTS) {
+    const [platform, arch] = host.split("-");
+    assert.deepEqual(binaryKind(programFor(host)), { platform, arch }, host);
+  }
+  assert.equal(binaryKind(Buffer.from("#!/bin/sh\nexit 0\n")), null);
+  assert.equal(binaryKind(Buffer.alloc(0)), null);
+  const riscv = programFor("linux-x64");
+  riscv.writeUInt16LE(0xf3, 18);
+  assert.deepEqual(binaryKind(riscv), { platform: "linux", arch: null });
+  assert.equal(hostOf(process.execPath), `${process.platform}-${process.arch}`, "Node.js itself, as a file of this computer's kind");
+
+  const work = mkdtempSync(path.join(tmpdir(), "pikibun-tui-built-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const app = path.join(work, "app");
+  mkdirSync(app);
+  writeFileSync(path.join(app, "bundle.js"), "export {};\n");
+  writeFileSync(path.join(app, "capabilities.json"), "{}\n");
+  const built = path.join(work, "built");
+  for (const host of TUI_HOSTS) {
+    mkdirSync(path.join(built, host), { recursive: true });
+    writeFileSync(path.join(built, host, hostFile(host)), programFor(host === "linux-arm64" ? "linux-x64" : host));
+  }
+  const build = (...more: string[]) => spawnSync(process.execPath, [path.join(repository, "packages/tui/scripts/build.mjs"), "--app", app, "--version", "1.2.3", "--out", path.join(work, "dist"), ...more], { encoding: "utf8" });
+  const mixed = build("--hosts", "all", "--built", built);
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.stderr, /linux-arm64[/\\]nsh-tui-host is built for linux-x64, not for linux-arm64/);
+  writeFileSync(path.join(built, "linux-arm64", "nsh-tui-host"), programFor("linux-arm64"));
+  const packed = build("--hosts", "all", "--built", built);
+  assert.equal(packed.status, 0, packed.stderr);
+  for (const host of TUI_HOSTS) {
+    const manifest = JSON.parse(readFileSync(path.join(work, "dist", "hosts", host, "package.json"), "utf8")) as { name: string; version: string; os: string[]; cpu: string[]; description: string };
+    assert.deepEqual([manifest.name, manifest.version, manifest.os, manifest.cpu], [`@pikibun/tui-${host}`, "1.2.3", [host.split("-")[0]], [host.split("-")[1]]]);
+    assert.match(manifest.description, /built with Pikibun's mesh module \(iroh\)/);
+    assert.deepEqual(readFileSync(path.join(work, "dist", "hosts", host, "bin", hostFile(host))), programFor(host));
+  }
+  const missing = build("--hosts", "all", "--built", path.join(work, "nowhere"));
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /isn't there: packages\/tui\/scripts\/host\.mjs builds it on a computer of its kind/);
+  const others = TUI_HOSTS.filter(host => host !== `${process.platform}-${process.arch}`);
+  const alone = build("--hosts", others.join(","));
+  assert.equal(alone.status, 1);
+  assert.match(alone.stderr, /Only this computer's host .* is built here/);
+  const both = build("--hosts", "all", "--built", built, "--prebuilt");
+  assert.equal(both.status, 1);
+  assert.match(both.stderr, /can't both be given/);
 });

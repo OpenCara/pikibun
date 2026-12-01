@@ -1,6 +1,6 @@
 import { open, test } from "nsh/test";
 import type { App } from "nsh/test";
-import { ORIGIN, server, signedIn } from "./fixtures";
+import { server, signedIn } from "./fixtures";
 
 const out = ".nsh/screenshots";
 
@@ -13,12 +13,12 @@ async function shot(app: App, name: string) {
 }
 
 test("phone screens", async () => {
-  const app = await open("../App.tsx", { network: server(), storage: { "pikibun.origin": ORIGIN }, safeArea: { top: 47, bottom: 34 } });
-  await app.waitFor("id:developer-toggle");
-  await shot(app, "phone-sign-in");
+  const app = await open("../TestApp.tsx", { network: server(), host: { params: { nobody: true } }, safeArea: { top: 47, bottom: 34 } });
+  await app.waitFor("id:enrol-code");
+  await shot(app, "phone-enrol");
   app.dispose();
 
-  const signed = await open("../App.tsx", { network: server(), storage: signedIn, safeArea: { top: 47, bottom: 34 } });
+  const signed = await open("../TestApp.tsx", { network: server(), storage: signedIn, safeArea: { top: 47, bottom: 34 } });
   await signed.waitFor("id:session-row-s1");
   await shot(signed, "phone-sessions");
   await signed.press("id:session-row-s1");
@@ -27,7 +27,7 @@ test("phone screens", async () => {
 });
 
 test("desktop, light and dark", async () => {
-  const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+  const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
   await app.waitFor("id:session-row-s1");
   await app.press("id:session-row-s1");
   await app.waitFor("id:composer-input");

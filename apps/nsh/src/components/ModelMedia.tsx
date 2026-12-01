@@ -1,11 +1,11 @@
-import { cleanup, computed, effect, platform, signal, Text, untracked, View, WebView, type WebViewRef } from "nsh";
+import { cleanup, computed, effect, platform, signal, Text, View, WebView, type WebViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import viewerUrl from "../assets/model-viewer.js?url";
 import { modelResourcePaths } from "../../../../packages/shared/src/media";
 import { modelViewerLimits, modelViewerPage, viewerMessage, type HostMessage, type ModelViewerPage } from "../../../../packages/shared/src/model-viewer";
 import { encodeBase64 } from "../lib/attachments";
-import { session } from "../lib/auth";
 import { mediaLink, type MediaLink } from "../lib/media-links";
+import { pageOrigin } from "../lib/page";
 import { errorMessage } from "../shared";
 import { Icon } from "../icons";
 import { palette, radius, text } from "../theme";
@@ -14,7 +14,7 @@ import { FormSheet } from "../ui";
 let inlineViewer: Promise<string> | null = null;
 
 export function viewerScript(): Promise<ModelViewerPage["script"]> {
-  if (platform.os === "web") return Promise.resolve({ src: new URL("/model-viewer.js", untracked(session).origin).href });
+  if (platform.os === "web") return pageOrigin().then(base => ({ src: `${base ?? ""}/model-viewer.js` }));
   inlineViewer ??= fetch(viewerUrl).then(response => {
     if (!response.ok) throw new Error("The 3D viewer didn't come with this app.");
     return response.text();

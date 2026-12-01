@@ -76,7 +76,7 @@ function GitAccountsGroup() {
   }
   function signInInBrowser() {
     stopWaitingForBrowser();
-    void openUrl(`${session().origin}/api/auth/github`).catch(() => undefined);
+    openServerLink("/api/auth/github");
     waitingForBrowser.set(true);
     const until = Date.now() + 10 * 60_000;
     const check = () => {

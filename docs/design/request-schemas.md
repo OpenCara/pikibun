@@ -1,5 +1,7 @@
 # Request schemas
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Review 268, finding 9: request bodies are checked by hand in each route. A route reads a JSON object
 (`jsonObject`), compares its keys with the ones it takes, and checks each field with `text`, `identifier` and
 `userIdentifier` from `http.ts`, or with a parser from `packages/shared` (`parseGroupTools`, `parseNetworkPolicy`,

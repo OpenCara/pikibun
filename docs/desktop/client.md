@@ -1,5 +1,7 @@
 # Client: use a Pikibun server from the app
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](../design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](../how-it-works.md), [Hosts](../hosts.md) and [what went with the server](../design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 As a client, the app is your window onto a Pikibun server that runs somewhere else. You start and follow sessions, share them, and manage workspaces. Sessions run on hosts: machines that you or your teammates paired with that server.
 
 Choose this mode when:
@@ -12,7 +14,7 @@ If you'd rather run sessions on this computer, set up the client first, then add
 ## 1. Sign in
 
 1. Open Pikibun. At its first launch the app starts [your own Pikibun](self-host.md) on this computer; to use a server that runs elsewhere, choose **Sign in to another server** on that screen. The sign-in screen asks for a sign-in link, and for no server address: the link says which server it is for, `pikibun.com` or your team's.
-2. Make the link: sign in to the server in a browser (with GitHub, or a username and password where it offers them), choose **Settings → Profile → Signed-in apps → Sign in an app** there, then **Open in Pikibun**; or copy the link and paste it on the app's sign-in screen. The app asks before it signs in, naming the server. See [Signing in an app with a code](../accounts.md#signing-in-an-app-with-a-code).
+2. Make the link: sign in to the server in a browser (with GitHub, or a username and password where it offers them), choose **Settings → Profile → Signed-in apps → Sign in an app** there, then **Open in Pikibun**; or copy the link and paste it on the app's sign-in screen. The app asks before it signs in, naming the server. See [Signing in an app with a code](../accounts.md#more-devices).
 
 The app signs in only to servers at an `https://` address. Plain `http://` works only for `localhost` and `127.0.0.1`, which is what [Self host](self-host.md) uses.
 
@@ -27,7 +29,7 @@ Each app you sign in from is listed under **Settings → Profile → Signed-in a
 Sessions need a host that's online. Under **Settings → Hosts**:
 
 - **Shared with you** lists the hosts teammates shared with your workspaces. Pick one of them, under **Host**, when you start a session in that workspace.
-- **Pair a host** pairs another machine of yours (a Linux server, or WSL2) with `npx pikibun@latest connect` (see [Hosts](../hosts.md#pairing)).
+- **Pair a host** pairs another machine of yours (a Linux server, or WSL2) with `npx pikibun@latest connect` (see [Hosts](../hosts.md#starting-one-and-whose-it-is)).
 - Or make this computer a host: see [Host](host.md).
 
 ## 3. Work in sessions

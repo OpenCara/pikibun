@@ -3,13 +3,6 @@ import { transcriptLines } from "./transcript.js";
 import type { EntryView, SessionView } from "./types.js";
 
 export type ToolOutput = "full" | "brief";
-export const toolOutputs: readonly ToolOutput[] = ["full", "brief"];
-
-export interface TranscriptDisplay {
-  toolOutput: ToolOutput;
-  paging: boolean;
-}
-export const fullTranscript: TranscriptDisplay = { toolOutput: "full", paging: false };
 
 export const briefChars = 200;
 export const transcriptPage = { size: 50, max: 200 } as const;

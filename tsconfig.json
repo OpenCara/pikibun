@@ -13,5 +13,5 @@
     "allowImportingTsExtensions": true
   },
   "include": ["extensions/**/*.ts", "apps/**/*.ts", "packages/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
-  "exclude": ["**/node_modules", "apps/nsh"]
+  "exclude": ["**/node_modules", "apps/nsh", "apps/nsh-mesh"]
 }

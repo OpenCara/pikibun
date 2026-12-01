@@ -1,13 +1,15 @@
 # Pikibun as a mesh, without a server
 
-Status: being built, its first step only ([What is built](#what-is-built)). The direction is the project owner's, from a
-design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
+Status: steps 1 to 6 of seven are built, on the branch of [the cut-over](#the-cut-over), which isn't merged
+([What is built](#what-is-built), and [what went with the Pikibun server](#what-went-with-the-pikibun-server) and
+wasn't built again). Everything the first proposal (#591) named as the mesh's own is among them
+([against the first proposal](#against-the-first-proposal)). The direction is the project owner's, from a design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
 They also decided how Pikibun gets there: in full and once, with nothing kept compatible with the server it has today
 ([The cut-over](#the-cut-over)). The transport was chosen after measuring three libraries between real hosts
 ([What was measured](#what-was-measured)).
 
-Today a Pikibun server keeps workspaces, members, permissions and credentials, and relays every request to the hosts
-that run the agents ([How it works](../how-it-works.md)). This note proposes to remove it. Hosts, apps and browsers
+Before this, a Pikibun server kept workspaces, members, permissions and credentials, and relayed every request to
+the hosts that run the agents. This note proposed to remove it, and the branch does. Hosts, apps and browsers
 become peers of one network. Every change to a person's or a workspace's settings is a signed record that each host
 keeps, and each host decides what it allows from its own copy. That reverses what #113 set aside ("Full peer-to-peer
 (no central authority) is out of scope"), and takes further what [portable sessions](portable-sessions.md#trust) left
@@ -19,12 +21,12 @@ undone.
   Drive and Notion accounts, skills, extensions, plugins and a profile belong to one person. They should live on
   machines that person trusts and nowhere else, and be lent to a workspace rather than handed over.
 - **No server to run or to trust.** A team needs its members' machines and a relay they can all reach, which holds
-  nothing.
-- **The code already leans this way.** Model credentials never leave a host. Each OS user has an Ed25519 identity key
-  (`apps/runner/src/identity.ts`) and a local server that is the authority for their private sessions
-  ([private sessions](local-private-sessions.md)). A personal connection is owned by a member, brought to a workspace
-  and shared with it once an owner or admin accepts ([personal connections](connections.md)). A member trusts another
-  member's host with their account one host at a time (`member_trusted_hosts`).
+  nothing. The one service the project still runs is optional and holds only what it can't read (decision 13).
+- **The code already leaned this way.** Model credentials never left a host. Each OS user had an Ed25519 identity
+  key and a local server that was the authority for their private sessions
+  ([private sessions](local-private-sessions.md)). A personal connection was owned by a member, brought to a
+  workspace and shared with it once an owner or admin accepted ([personal connections](connections.md)). A member
+  trusted another member's host with their account one host at a time.
 
 ## The three parts
 
@@ -39,48 +41,78 @@ hosts its owners and admins share with it, and every member's host keeps a copy 
 
 ## Decisions
 
-The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline. Their details, and 3, 6, 9, 11 and 12, are proposed here and
-still to be confirmed.
+The owner decided 1, 2, 4, 5, 7, 8 and 10 in outline, and then, as they are written here: 3, the hand-over of
+ownership in 2, the relays of 9, and what building 1, 4 and 5 settled (where offers go, what a removed member's
+hosts are given, and how devices and the recovery code rank), and 13. The details of the rest, and 6, 11 and 12, are
+proposed here and still to be confirmed.
 
 1. **No authority: a signed log on every host.** A change is an operation, signed by its author's key, that names the
    operations its author had already seen. A host keeps every operation and computes the state with one function,
    whatever order they arrived in, so hosts that hold the same operations agree. There is a log per user (their
-   devices, profile and offers) and a log per workspace (members, roles, acceptances, settings). The statements of
-   `packages/shared/src/identity.ts` are the model: canonical JSON after a version line, Ed25519 through WebCrypto,
-   strict parsing before any signature is checked.
+   devices, where each is reached, and their name) and a log per workspace (members, roles, settings, and what
+   members offer to it with whether it was accepted). A person's log is read by everyone they share a workspace
+   with, so it holds only what those people need: an offer to one workspace goes in that workspace's log, where the
+   others don't see it, and a person's private preferences go between their own devices and into no log. The statements portable
+   sessions signed were the model: canonical JSON after a version line, Ed25519 through WebCrypto, strict parsing
+   before any signature is checked.
 
 2. **A workspace starts from a key.** Its first operation names its founder, and every permission traces back to it:
    with no authority at all, nothing would say whose operations count. A workspace may have several owners, ranked by
-   seniority with the founder first, so that one lost key or one person leaving doesn't freeze it. With every owner
-   lost, the members start a new workspace.
+   seniority with the founder first, so that one lost key or one person leaving doesn't freeze it. Ownership can be
+   handed to another member: an owner appoints one and steps down, and the first owner hands the whole workspace
+   over ([how, and why the two differ](mesh-log.md#handing-a-workspace-over)). With every owner lost, the members
+   start a new workspace.
 
-3. **Conflicts have a fixed winner.** Owners outrank admins, and seniority decides within a rank. A removal wins over
-   whatever the removed member did alongside it, and those operations are dropped. Rank decides, never a timestamp: a
-   removed member still holds their key and can sign operations that claim an earlier time. Matrix, whose rooms are
-   replicated logs with a hierarchy of power, was still repairing its rules for this in 2025
-   ([Project Hydra](https://matrix.org/blog/2025/08/project-hydra-improving-state-res/)), so this is the part to get
-   reviewed hardest.
+3. **Nobody changes an equal or a senior, and conflicts have a fixed winner.** It is the server's rule today,
+   extended to several owners. Only an owner adds, changes or removes admins, and admins manage the roles below
+   theirs. Owners are in a fixed order, the founder first; nobody can be appointed above whoever appointed them, and
+   an owner acts only on owners below. So two people can never validly remove each other, and the one case that
+   can't be settled fairly inside a replicated log never arises. Matrix's maintainers argue that it needs an arbiter
+   from outside ([ERA](https://arxiv.org/abs/2601.22963)), and room version 12 put creators above everyone for it
+   ([Project Hydra](https://matrix.org/blog/2025/08/project-hydra-improving-state-res/)); p2panda removes both
+   parties, which would let one stolen admin key take any other admin down with it. Two rules cover what is left. A
+   change to someone by a senior beats whatever that person did that the senior hadn't seen: those operations are
+   dropped, with anything that depends on them. And of two changes made without knowledge of each other, the more
+   senior author's stands. Which came first is read from which operations name which, never from a clock: a removed
+   member still holds their key and can sign operations that claim an earlier time. The costs: the founder can't be
+   removed by anyone, so a stolen founder key takes the workspace unless the founder handed it over first; a rogue
+   admin is removed only by an owner; and settings changed alongside a removal their author hadn't heard of are lost
+   (sessions aren't in a log, so no work is). There are no votes: a majority of owners can't remove the founder, and
+   the rules' version (decision 12) is how that could come later. [The rules as they are built](mesh-log.md) are the
+   part to get reviewed hardest.
 
 4. **Work continues when no owner or admin host is online.** Each host acts on its own copy. A removal therefore takes
    effect on a host when that host next syncs with any peer that has it, and until then the removed member keeps what
    that host offers: its sessions, its models and any credential lent through it. This can't be prevented, so it is
    made visible. A removal is pushed to every reachable peer at once and its author sees how many hosts it reached;
    after syncing, a host lists what it allowed that the merged log would have refused. No freshness rule stops work.
+   A removed member's hosts are given the workspace's log up to their removal and nothing signed after it: enough to
+   learn that they were removed.
 
 5. **A person is their devices.** Each host and device has a key, and any of them can enrol another. An older device
    outranks a newer one in a conflict, so a stolen new phone can't evict a host. An optional recovery phrase outranks
    them all. With every device and the phrase lost, the identity is gone and the person is invited again as a new
-   one. A GitHub login is a claim attached to an identity, not the identity.
+   one. A GitHub login is a claim attached to an identity, not the identity ([how](mesh-claims.md)). As the owner then confirmed
+   ([A person's log](mesh-log.md#a-persons-log)): a person's identity is their log, with no key of its own; a device
+   removes only the ones enrolled after it, which is what "outranks in a conflict" comes to; the recovery phrase is
+   a code made with the identity, which can't be added or changed after, so every host makes one and reminds its
+   owner to write it down; and without one, nobody removes the oldest device.
 
 6. **Secrets never enter a log.** A user's credentials live on the hosts that user trusts and are synced among those
-   hosts only. Lending one to a workspace is an operation ("this credential serves this workspace") that an owner or
-   admin accepts; the secret stays on the lender's hosts, and a call that uses it goes through one of them. It works
+   hosts only. Lending one to a workspace is an operation in that workspace's log ("this credential serves this
+   workspace") that an owner or admin accepts; the secret stays on the lender's hosts, and a call that uses it goes through one of them. It works
    while one of them is online and stops when the lender withdraws it, since a copy handed out could never be
    recalled. A workspace owns no secret: an action uses the acting member's own credential, or one lent to the
-   workspace. Where a sign-in's refresh token rotates, exactly one of its owner's hosts refreshes it.
+   workspace. Where a sign-in's refresh token rotates, exactly one of its owner's hosts refreshes it. As built: a
+   Git host's token passes between the hosts a person trusts ([credentials](mesh-credentials.md)); an MCP server's
+   sign-in and a document account stay on the one host that keeps them, which is how one host renews
+   ([connections](mesh-connections.md)).
 
 7. **Skills, extensions and plugins are offered the same way.** A member offers one, and an owner or admin accepts,
    disables or disallows it. They are data (text, or a package pinned to a digest), so they travel beside the log.
+   As built: an extension's offer names a package that each host fetches where it was published
+   ([extensions](mesh-extensions.md)), and a skill's or a plugin's names its files by their digest, which go from
+   host to host ([skills and plugins](mesh-skills.md)).
 
 8. **One network of peers, carried by iroh.** Every host, app and browser is an [iroh](https://www.iroh.computer)
    endpoint, addressed by its device key: an Ed25519 key, as the identity key is. The identity key itself can't be the
@@ -90,12 +122,16 @@ still to be confirmed.
    be a host until there is one ([What iroh costs](#what-iroh-costs)). Two peers use a direct path
    where their networks allow and a relay otherwise, and iroh chooses and switches between them itself. Over it run
    the log sync, session requests (the runner already answers them behind `RelayRuntime.fetch` in
-   `apps/runner/src/connector/frames.ts`), calls that use a lent credential, and transfers of whole sessions.
+   `apps/runner/src/connector/frames.ts`), calls that use a lent credential, and transfers of whole sessions
+   ([moving a session](mesh-moves.md)).
 
 9. **Relays have no authority.** A relay sees who talks to whom, not what, and can refuse service; it can't read or
    change anything, and it can be limited to listed endpoint keys. A host with a public address, a domain name and a
    certificate runs iroh's relay beside the connector, with its address discovery (QUIC over UDP), which is how peers
-   behind NAT learn the public address a direct path needs. The project runs a default one. A host without those can
+   behind NAT learn the public address a direct path needs. Peers use iroh's public relays unless they set up their
+   own, and the project runs none (the owner's decision). iroh documents its public relays as rate-limited and for
+   development and hobby use, and a browser, or a phone on a mobile network, connects only through a relay: a team
+   that depends on those sets up its own. A host without a public address, a domain name and a certificate can
    still relay, by a plain HTTP address or through a tunnel; in the one such case measured, the peers stayed on the
    relay. Each device signs "reach me through this relay" into its user's log and an invite link carries the first
    address, so iroh's hosted lookup service isn't used.
@@ -109,26 +145,42 @@ still to be confirmed.
     a page served over HTTPS opens no plain connection. The page comes from the project's site, or from a host a team
     chooses; whoever serves the page can use the key while the page is open.
 
-11. **Phones and desktop apps are peers** through iroh in a Rust module of the Native Shell app. Untested. An app that
-    lists a Rust module builds every target from source ([the client's README](../../apps/nsh/README.md)), which is a
-    build cost the client doesn't have today.
+11. **Phones and desktop apps are peers** through iroh in a Rust module of the Native Shell app. Tried as part 5c, in
+    a terminal, in desktop windows and in an iPhone simulator, against a host on the same computer, and never on a
+    phone ([Native Shell's backing](mesh-native.md)). An app that lists a Rust module builds every target from source
+    ([the client's README](../../apps/nsh/README.md)); a release already builds three of them so, and the rest is
+    counted in [What it costs](mesh-native.md#what-it-costs).
 
-12. **The rules have a version.** Every host must compute the same state from the same log, so a workspace's log names
-    the version of the rules it follows, and changing it is an operation an owner signs. The rules are written once, in
-    `packages/shared`, and run on hosts, in the apps and in browsers alike.
+12. **The rules have a version.** Every host must compute the same state from the same log, so a log names the
+    version of the rules it follows. As built, a log's version never changes: the first owner moves a workspace to
+    newer rules by [founding its successor](mesh-log.md#handing-a-workspace-over) with them. The rules are written
+    once, in `packages/shared`, and run on hosts, in the apps and in browsers alike.
+
+13. **An account is optional, and only keeps a backup.** A person may sign in to Pikibun, with GitHub or with a
+    username and password as today, to keep a backup of their identity there: their person's ID, their recovery
+    code, a copy of their log and their private preferences, as one file. The file is encrypted on the device, with
+    a passphrase the service never sees, so the service holds nothing it can use and decides nothing: no host asks
+    it who may do what, and Pikibun works the same for someone who never signs in. Such a person is told to keep
+    the same file themselves. The project runs that service, from what the Pikibun server's sign-in is today. Not
+    built: it is part of step 7 ([The cut-over](#the-cut-over)). To settle then: the passphrase can't be the
+    account's password, which a password sign-in shows the service, unless the device derives the two from one
+    secret and sends only the one for signing in; and what the service learns anyway (who has an account, when a
+    backup was saved, how large it is).
 
 ## Where the server's work goes
 
-| The server today | In the mesh |
+| The server did | In the mesh |
 |---|---|
-| Sign-in (GitHub, passwords, app codes) | Device keys, enrolled by a code from a device already enrolled |
-| Memberships, roles, grants and tool groups (`apps/server/src/authority`) | The workspace's log and the rules, checked by each host |
-| Relaying requests and views (`connector-hub.ts`) | iroh streams between peers, through a relay where there is no direct path |
-| The vault: Git, document and MCP credentials | Their owner's trusted hosts; lent through those hosts |
-| The GitHub broker and push identities | The acting member's own credential, on a host they trust |
+| Sign-in (GitHub, passwords, app codes) | Device keys, enrolled by a code from a device already enrolled. Signing in with GitHub or a password stays, optional, for the account that keeps a person's encrypted backup (decision 13) |
+| Memberships, roles, grants and tool groups | The workspace's log and the rules, checked by each host |
+| Relaying requests and views | iroh streams between peers, through a relay where there is no direct path |
+| The vault's Git credentials | Their owner's trusted hosts; lent through those hosts ([how](mesh-credentials.md)) |
+| The vault's document and MCP credentials | The host of their owner that keeps them; lent through it ([how](mesh-connections.md)) |
+| The GitHub broker and push identities | The acting member's own credential, on a host they trust, or one lent to the workspace |
 | The audit log | Each host's record of what it ran, and the logs themselves |
-| Schedules and messages between sessions | A host of their owner |
-| Backups | Sent host to host; a storage provider is configured on a host |
+| Schedules and messages between sessions | The session's host, for its own sessions ([how](mesh-between-sessions.md)) |
+| A host's settings, its models, and who runs host commands on it | The host itself, for its own person's devices ([how](mesh-host-settings.md)) |
+| Backups | A session's: sent host to host and kept by a host of its owner's, in its own state or with the storage provider set on it ([how](mesh-moves.md)). A person's identity: step 7 |
 | Notifications, share links, OAuth redirects, webhooks | Open ([Open questions](#open-questions)) |
 
 ## What it doesn't protect against
@@ -139,7 +191,8 @@ still to be confirmed.
   the lender's own host, which checks the log itself. A host's own record of what it ran is its own word.
 - **Whoever serves the web page can act as the browser's key** while the page is open (decision 10).
 - **Relays learn who talks to whom**, and a relay's owner can refuse service to a peer.
-- **A lost key is lost.** Recovery is only what decisions 2 and 5 provide.
+- **A lost key is lost.** Recovery is only what decisions 2 and 5 provide, and the backup of decision 13 once it is
+  built: a forgotten passphrase leaves that backup unreadable to everyone.
 
 ## What was measured
 
@@ -195,6 +248,10 @@ iroh used its public relays, so the two libraries' setup times can't be compared
   log sync is ours to write.
 - **Bulk transfer through the Node.js bindings is slow**: about 8 to 10 MB/s on one machine, where js-libp2p moved
   300 MB/s over TCP. Enough for transcripts and logs; moving a session may need a native module of our own.
+- **A stream's stop waits behind the read in flight.** Stopping a stream one is reading from takes effect only
+  when that read ends, which is when something arrives. So a host learns that an asker stopped watching at the
+  next frame it sends, and sends one every 15 seconds for that
+  ([watches](mesh-sessions.md#requests-with-a-body-large-answers-and-streams)).
 - **The bindings trail the Rust crate** (1.2 against 1.5) and have no build for Intel Macs: they are built for Linux
   on x64, arm64 and 32-bit ARM, Windows on x64 and arm64, Macs with Apple silicon, and Android. An Intel Mac can't
   be a host until iroh publishes a build or we build a module of our own.
@@ -215,6 +272,11 @@ mesh in full, once. So:
 - A connector, an app and a workspace from before the cut-over don't work with ones from after it. Nothing
   negotiates versions between the two.
 
+The owner also decided how it lands: steps 2 to 6 are built on one branch and merged together, while `main` keeps
+taking fixes for the server it still has. The branch has to reach step 6 and not 5, since pushes and the GitHub tools
+go through the server until step 6 replaces them. Its tests pass at every commit, so what a step replaces is deleted
+on the branch once nothing there uses it, and the branch merges only when all of it is gone.
+
 The order of the steps is proposed here, not the owner's. Each stands on the ones before it.
 
 | Step | What | What it replaces |
@@ -225,37 +287,211 @@ The order of the steps is proposed here, not the owner's. Each stands on the one
 | 4 | A host answers its peers' session requests over iroh and decides each from its own logs | The relay (`connector-hub.ts`), its tickets and the authorization callback |
 | 5 | The apps are peers: desktops and phones through iroh in a Rust module, a browser through WebAssembly and a relay. What they asked the server's API they ask hosts (decisions 10 and 11) | The server's HTTP API, and the client's use of it (`packages/client`) |
 | 6 | Credentials, skills, extensions and plugins on their owner's trusted hosts, offered to workspaces and lent through the lender's host (decisions 6 and 7) | The vault, the GitHub broker and push identities |
-| 7 | Relays of our own with address records in the logs (decision 9), and whatever the [open questions](#open-questions) settle on | What is left of the server |
+| 7 | Relays of our own with address records in the logs (decision 9); a person's encrypted backup, kept by themselves or in an optional account (decision 13); and whatever the [open questions](#open-questions) settle on | What is left of the server, but for the sign-in the account uses |
 
-Between step 2 and step 5 the apps have no server to talk to and no hosts that answer them yet, so those steps
-can't be released one at a time: see [Open questions](#open-questions) for how they land.
+### Step 5 in parts
+
+Step 5 is the largest, and two of its three ways onto the network were never tried. Its parts, proposed here:
+
+| Part | What |
+|---|---|
+| 5a | The mesh's code that isn't a host's alone moves to `packages/shared`, written against what it needs of iroh, of storage and of keys, with Node.js as the first of three backings. On it, an app's side: a device that is enrolled by a code, keeps its person's and workspaces' logs, and lists, starts, messages and watches sessions on hosts |
+| 5b | The browser's backing: iroh compiled to WebAssembly, through a relay, and how a browser's key that can't be exported signs the key a page connects with (decision 10) |
+| 5c | Native Shell's backing: iroh in a Rust module of the app, for the terminal first, then desktops and phones (decision 11) |
+| 5d | The app asks hosts and its own logs what it asked the Pikibun server: enrolment in place of signing in, workspaces and members from the logs, sessions from their hosts |
+| 5e | A host starts with no Pikibun server; the sessions a Pikibun server made are given to the people their owners became; the relay, its tickets, the authorization callback, pairing codes and invitations are deleted |
+
+There is one endpoint and one set of rules, and each platform supplies only the part of iroh that the endpoint
+uses (`MeshTransport`, in `packages/shared/src/mesh-transport.ts`): an endpoint from a secret key and relays, its
+address, connecting to an address, and streams in both directions that are written, finished, read and stopped
+([its contract](mesh-apps.md#what-a-platform-supplies-of-iroh)). 5a, 5b and 5c don't depend on each other; 5d needs
+5a and one backing, and what 5e deletes needs 5d. What a host does in 5e needs no app, and was built before it
+([its note](mesh-host-alone.md)).
+
+### Step 6 in parts
+
+Step 6 is several things that share one way of being offered. Its parts, proposed here:
+
+| Part | What |
+|---|---|
+| 6a | Offers and their answers as operations of a workspace's log, which every member signs the first of; a shared host as the first thing offered, in place of the list a host kept |
+| 6b | A workspace's repositories and its network policy as settings of its log, and a session that starts with repositories and reaches the network its workspace allows |
+| 6c | A person's credentials on the hosts they trust: kept there, synced among those hosts only, and used by the sessions those hosts run for their person, for Git, the forges' command lines and the GitHub tools |
+| 6d | A credential offered to a workspace, and used by its members' sessions on the lender's hosts; then a call that goes through a lender's host from a session on another |
+| 6e | Skills, extensions and plugins offered the same way, as text or as a package pinned to a digest, travelling beside the log |
+| 6f | The vault, the GitHub broker and push identities deleted from the Pikibun server, with what the hosts asked it for them |
+| 6g | A person's MCP servers and document accounts on their host, lent to a workspace and called through that host (decision 6) |
+| 6h | A session moved from one host to another, and its backups kept by a host of its owner's (decision 8) |
+| 6i | Which GitHub account a person says is theirs (decision 5) |
+
+All are built: 6a ([What members offer a workspace](mesh-offers.md)); 6b
+([A workspace's repositories and its network](mesh-repositories.md)); 6c and 6d
+([A person's credentials, on their hosts](mesh-credentials.md)); 6e, a workspace's extensions as offers, with
+what an import carries of a Pikibun server's settings ([A workspace's extensions, offered](mesh-extensions.md)),
+and skills and plugins ([Skills and plugins a workspace is offered](mesh-skills.md)); 6f, with the rest of the
+Pikibun server ([below](#what-went-with-the-pikibun-server)); 6g
+([MCP servers and document accounts](mesh-connections.md)); 6h
+([Moving a session between hosts, and its backups](mesh-moves.md)); and 6i ([A person's claims](mesh-claims.md)).
+6g to 6i were added after the server was deleted, to cover what the first proposal named
+([below](#against-the-first-proposal)). Each note says what of its part isn't built.
+
+### Against the first proposal
+
+The first proposal (#591) listed what the mesh was to do. This is that list, with where each is.
+
+| The first proposal said | Where it is |
+|---|---|
+| A signed log on every host, for a person and for a workspace (decision 1) | [The logs](mesh-log.md), [hosts](mesh-hosts.md) |
+| A workspace starts from a key and may have several owners (2); conflicts have a fixed winner (3) | [The logs](mesh-log.md) |
+| Work continues with no owner's host up; a removal is pushed and its author told how many hosts it reached; a host lists what it allowed that the merged log refuses (4) | [Sessions](mesh-sessions.md#what-a-host-allowed-that-the-merged-log-refuses), `pikibun mesh allowed` |
+| A person is their devices, with a recovery code (5) | [A person's log](mesh-log.md#a-persons-log) |
+| A GitHub login is a claim attached to an identity (5) | [Claims](mesh-claims.md) |
+| Credentials on their owner's trusted hosts, lent by an offer, used through the lender's host (6): Git hosts' tokens | [Credentials](mesh-credentials.md) |
+| The same for MCP sign-ins, and for Google Drive and Notion accounts (6) | [Connections](mesh-connections.md) |
+| One host refreshes a sign-in that rotates (6) | [Connections](mesh-connections.md#signing-in-with-oauth) |
+| Skills, extensions and plugins offered the same way, travelling beside the log (7) | [Extensions](mesh-extensions.md), [skills and plugins](mesh-skills.md) |
+| One network carried by iroh: the logs, session requests, calls with a lent credential (8) | [Hosts](mesh-hosts.md), [sessions](mesh-sessions.md), [credentials](mesh-credentials.md#a-call-through-another-host) |
+| Transfers of whole sessions (8) | [Moving a session](mesh-moves.md) |
+| Relays with no authority, each device's address in its person's log, a code that carries the first address (9) | [Hosts](mesh-hosts.md), [apps](mesh-apps.md#where-it-is-reached). The project runs no relay, by the owner's later decision |
+| A browser as a peer with a key that can't be exported, enrolled by a code it scans (10) | [A browser](mesh-browser.md) |
+| Phones and desktop apps as peers through a Rust module (11) | [Native Shell](mesh-native.md) |
+| The rules have a version (12) | [The logs](mesh-log.md): a log's version never changes, and a workspace moves to newer rules by a successor |
+| Sign-in becomes device keys, enrolled by a code | [Hosts](mesh-hosts.md#codes), [the app](mesh-app-screens.md#in-place-of-signing-in) |
+| Memberships, roles, grants and tool groups in the workspace's log | [The logs](mesh-log.md), [tool groups](mesh-sessions.md#tool-groups) |
+| The GitHub broker and push identities become the acting member's own credential, on a host they trust | [Credentials](mesh-credentials.md): `git_push` and the GitHub tools are the host's, and a person's own tokens serve their sessions on another member's host once they say so (`pikibun mesh serve`) |
+| The audit log becomes each host's record and the logs themselves | [A session's activity](mesh-sessions.md#what-a-host-keeps-of-a-session), and what a host allowed |
+| Schedules and messages between sessions, on a host of their owner | [Between sessions](mesh-between-sessions.md) |
+| Backups sent host to host, with a storage provider set on a host | [Backups](mesh-moves.md#backups) |
+| An existing workspace moves by a founding operation written from the server's rows | [Importing](mesh-hosts.md), `pikibun mesh import` |
+
+What the first proposal left open is still open: pushed notifications, incoming webhooks, share links, a copy of a
+session's history while its host is off, and how a log stays small ([Open questions](#open-questions)). Of the
+OAuth redirects it also left open, an MCP server's now comes back to the host; a provider that wants a client
+registered with it beforehand has no answer.
+
+### What went with the Pikibun server
+
+The branch deletes the Pikibun server but for signing in (decision 13), with every table and route behind what is
+listed here. What the steps name was built in the mesh first. The rest was the server's own, has no step, and
+**is gone when the branch merges**: nothing in the mesh does it, and the app says so where it was asked for
+([the map](mesh-app-screens.md#the-map), the names that wait for nothing planned). Whether each comes back, and
+as what, is the owner's to decide.
+
+| Gone, and not built again | What is there instead |
+|---|---|
+| Dropbox, OneDrive and Tencent Docs as document sources, signing in to Notion or Google Drive with OAuth, and a source read with each member's own account | [Notion, Google Drive and Feishu accounts](mesh-connections.md#document-accounts) kept by a secret on a person's host, and read with the lender's account |
+| An HTTP API given as tools, an MCP server each member signs in to themselves, and one on a private address | [A person's MCP servers](mesh-connections.md#remote-mcp-servers), lent to a workspace and called through their host |
+| A workspace's database | Nothing |
+| A workspace's memory | Nothing |
+| Build caches | Nothing: a session builds from what its sandbox holds |
+| Choosing a host and a model automatically (auto mode), and placing a session on the least loaded host | A person chooses a host and a model; an agent starts sessions on its own host |
+| A workspace's presets, and deleting and restoring a workspace | A member leaves; the first owner hands the workspace over |
+| Sessions a person keeps on their own computer for themselves alone (private sessions, `pikibun serve`), and portable sessions | Every host is a peer: a workspace of one member, on one's own host |
+| A person's environment variables for their sessions | Nothing |
+| Schedules that belong to a workspace and no session, and a workspace's list of schedules | [A session's schedules](mesh-between-sessions.md#schedules), on its host |
+| Sessions, messages and schedules across hosts, from an agent | [The sessions of one host](mesh-between-sessions.md#other-sessions) |
+| Pull requests on forges other than github.com, reading a pull request's files in the app, and who may push to a default branch | A push to any forge with a token; a pull request on github.com; a session listed with the one it opened |
+| Choosing a new session's repositories, pinned to a commit | A session clones its workspace's repositories as it needs them |
+| Playing a video or a sound from a session's files | Nothing |
+| A host's admins; a host's extensions page; renaming a host | `pikibun extensions` on the host; a device keeps the name it was enrolled with |
+| The administration pages, and suspending an account | Removing a member is the log's; the account service lists and suspends accounts |
+| Automatic backups, downloading one, and exports of a session and of a workspace; notifications | [A session's backups](mesh-moves.md#backups), made when its owner asks. The rest is step 7 |
+| A page for someone who is no member (share links) | An [open question](#open-questions) |
+
+What is left of the server is **proposed** too, since the account of decision 13 isn't designed yet and this is
+only what it could stand on ([the account service](../self-hosting.md)): signing in with GitHub or a username and
+password, where GitHub is asked who the person is and for an email address and no token is kept; sign-ups open or
+off, with invitations gone, and off in the Docker image; administrators who list accounts and suspend one, and
+nothing else; and the web app's files. The tables of what is gone are left in a database that had them: nothing
+reads them, and no migration drops them.
+
+### Moving an existing workspace
+
+The owner decided that what a Pikibun server holds today moves over, and that no code of the server stays to do it.
+Workspaces, members, roles, settings and credentials move; sessions are already on their hosts.
+
+- The last release of the Pikibun server, from `main`, has an export command, `--mesh-export`: one file for each
+  workspace, with its members, their roles and its settings
+  ([what a file holds, and what it leaves out](workspace-export.md)).
+- The mesh reads that file and nothing else of the server ([how](mesh-hosts.md#moving-a-workspace-from-a-pikibun-server)).
+  Whoever imports it founds the workspace and is its first owner. Its members join by a code each, with the role
+  they had: the file can't name them in the new log, since a member of the server has no identity in the mesh until
+  their own host makes one.
+- An owner's code says which member of the file it is for, and the log then records who that member became. Each
+  host gives the sessions the Pikibun server made for the workspace to those people, when its own person says so
+  ([how](mesh-host-alone.md#who-a-member-of-the-pikibun-server-became)).
+- The import carries the settings the mesh has a place for: the network policy, the repositories, the extensions,
+  the tool groups and the settings for sessions ([what an import carries](mesh-extensions.md#what-an-import-carries)).
+  No credential is in the file: each person gives their own hosts their tokens again
+  ([from a person's devices](mesh-credentials.md#from-a-persons-devices)).
 
 ## What is built
 
-Step 1, on hosts.
+Steps 1 to 6 are on the cut-over's branch. Each part has a note of its own, which says what was checked and what
+wasn't; this is the list of them. The endpoint and the device key, which the rest stands on, are described below
+it.
+
+- **Step 2**: signed operations, the rules that turn a person's log into their devices, and the rules that turn a
+  workspace's log into its members, their roles, its owners' order, its name, its settings and what its members
+  offer it ([The logs and their rules](mesh-log.md), [What members offer a workspace](mesh-offers.md)).
+- **Step 3**: a host makes or joins a person, keeps their log and its workspaces' logs, syncs them with its peers,
+  enrols a device and admits a member by a code, follows a workspace that was handed over, founds one from a Pikibun
+  server's export, and is driven by `pikibun mesh` ([How a host keeps and syncs the logs](mesh-hosts.md)).
+- **Step 4**: a host answers its peers' requests for sessions over iroh and decides each from its own logs: which
+  device asks, whose it is, that person's role in the session's workspace, and the tool groups the workspace's log
+  sets. It streams a session's view to whoever may read it, keeps a session's record (its title, whether it is
+  archived and packed, the pull request it opened, what started it), and lists what it allowed that its logs
+  refuse once they are merged ([How a host answers its peers' session requests](mesh-sessions.md)).
+- **Step 5, the shared code and the three ways onto the network**: the endpoint, the log store and the keeping and
+  syncing of logs in `packages/shared`, with an app's side on them ([The mesh's shared code](mesh-apps.md)); iroh
+  compiled to WebAssembly, and a browser's key that can't be exported
+  ([A browser as a peer of the mesh](mesh-browser.md)); and iroh as a Rust module of the Native Shell app
+  ([Native Shell's backing](mesh-native.md)).
+- **Step 5, the app**: every name the app asked a Pikibun server by is answered from the logs, by a host or by the
+  device, or refused in words ([The app on the mesh](mesh-app-screens.md)). The web build is a peer through
+  WebAssembly; the terminal and native builds through the module.
+- **Step 5, a host alone**: a host pairs with nothing. It starts, serves the mesh, and gives the sessions a Pikibun
+  server made to the people their owners became
+  ([A host with no Pikibun server](mesh-host-alone.md)). It keeps its own settings, its models and its grants of
+  host commands, and answers for them to its own person's devices ([A host's own settings](mesh-host-settings.md)).
+- **Step 5, between sessions**: a session's agent lists, reads, messages and starts the other sessions of its host,
+  and a host runs its sessions' schedules ([Sessions that work together, and schedules](mesh-between-sessions.md)).
+- **Step 6**: offers and their answers ([offers](mesh-offers.md)); a workspace's repositories and network policy
+  ([repositories](mesh-repositories.md)); a person's tokens on the hosts they trust, lent to a workspace, and used
+  through the lender's host ([credentials](mesh-credentials.md)); a workspace's extensions as offers
+  ([extensions](mesh-extensions.md)), and skills and plugins whose files go from host to host by their digest
+  ([skills and plugins](mesh-skills.md)); a person's MCP servers and document accounts on their host, lent and
+  called through it ([connections](mesh-connections.md)); a session moved between two hosts, and its backups on
+  its owner's host or with a storage provider ([moving a session](mesh-moves.md)); and which GitHub account a
+  person says is theirs ([claims](mesh-claims.md)).
+- **The Pikibun server**: deleted but for signing in, which decision 13's account will use
+  ([what went with it](#what-went-with-the-pikibun-server)). What is left keeps accounts and nothing else: no
+  workspace, session, host or credential.
+
+Nothing was run between two computers, with a real model, a real forge, or a released build: each note lists that
+under what it didn't check, and [the pull request](https://github.com/OpenCara/pikibun/pull/593) gathers it.
 
 - **The device key.** A host makes an Ed25519 key of its own the first time it starts: `device.json` in its state
-  directory (`apps/runner/src/mesh/device-key.ts`), `0600` and linked into place, as the identity key is. It is the
-  host's and not the person's: an exported identity doesn't carry it, and two hosts on one computer have one each.
+  directory (`apps/runner/src/mesh/device-key.ts`), `0600` and linked into place. It is the host's and not the
+  person's: two hosts on one computer have one each.
   Its 32-byte seed is the endpoint's secret key, so the public key Pikibun writes (base64url) and the endpoint ID
   iroh writes (hex) are the same bytes.
-- **The `device` statement.** The identity signs "device key `D` is one of mine" (`packages/shared/src/identity.ts`),
-  in the form of its other statements, and refuses its own key as a device. The host keeps the statement in the
-  identity's directory (`devices/<key>.json`) and signs it again once the identity key is rotated, reset or replaced.
-  The device doesn't sign back. iroh already proves that an endpoint holds its key, so an identity that names
-  someone else's device hands that device its own authority and takes none.
-- **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key before they pair or
-  connect (`apps/runner/src/mesh/endpoint.ts` and `host.ts`), and stop if they can't. The host that a Pikibun on
-  this computer runs for itself (`pikibun serve`) opens none: it goes with the server. An endpoint uses iroh's public
-  relays until the project runs its own, or the ones `--relay` or `PIKIBUN_MESH_RELAYS` name (`none` for no relay),
+- **Whose device it is.** The host's person's log says so ([step 3](mesh-hosts.md#whose-device-a-host-is)). Step 1
+  had the identity key sign each device key; that statement is gone.
+- **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key
+  (`packages/shared/src/mesh-endpoint.ts`, and `host.ts` in `apps/runner/src/mesh`), and stop if they can't: a host
+  [does nothing else](mesh-host-alone.md#a-host-that-starts-alone). An endpoint uses iroh's public
+  relays, or the ones `--relay` or `PIKIBUN_MESH_RELAYS` name (`none` for no relay),
   and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its
   direct addresses (`MeshAddress` in `packages/shared/src/mesh.ts`).
 - **Requests.** One protocol, `pikibun/mesh/1`. A request is one JSON message on a stream of its own and its answer
-  is one JSON message back, each at most 64 KiB. An endpoint takes 64 connections, 16 open streams on each, and waits
-  30 seconds for a request to arrive whole. The only request so far is `ping`; one an endpoint doesn't know is
-  answered with an error, not dropped. The bindings take and return bytes as arrays of numbers, which is the cost
+  is one JSON message back, each at most 64 KiB. Step 4 added a body to a session's request, answers of up to
+  24 MiB moved in pieces, and an answer that is a stream
+  ([how, and their bounds](mesh-sessions.md#requests-with-a-body-large-answers-and-streams)). An endpoint takes 64 connections, answers 16 of each one's streams at a time ([it counts them itself](mesh-apps.md#how-many-streams-a-peer-holds)), and waits
+  30 seconds for a request to arrive whole. Step 1 had `ping` alone, and step 3 added the logs' requests, whose
+  answers may be 1 MiB; one an endpoint doesn't know is answered with an error, not dropped. The bindings take and return bytes as arrays of numbers, which is the cost
   [What iroh costs](#what-iroh-costs) gives for bulk transfer.
-- **`pikibun mesh`.** `status` shows a host's device key, the identity that signs it and, while the host runs, its
+- **`pikibun mesh`.** `status` shows a host's device key, whose device it is and, while the host runs, its
   address (the host records it in `mesh.json` in its state directory as it changes). `ping` reaches another host by
   that address, from an endpoint with a key made for the one run, and says for each answer whether it came directly
   or through a relay. Between two endpoints on one computer, one addressed by iroh's public relay alone, the first
@@ -273,9 +509,10 @@ Step 1, on hosts.
   test's clean-up never returns: it then says which endpoint or connector was being closed and what Node.js knows to
   be active, so a second time would say more than the first did.
 
-Nothing uses the endpoint for a session yet, and no host checks a peer's identity: an endpoint answers a ping from
-anyone who knows its address ([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
-`tests/mesh.test.ts` runs all of it between endpoints on one computer with no relay, on Linux and, in CI's
+An endpoint answers a ping from anyone who knows its address, gives a workspace's log only to its members' devices,
+and answers for a session only what the workspace's log lets the asking person do
+([why that is safe to open](security-rationale.md#a-hosts-endpoint-in-the-mesh)).
+`tests/mesh.test.ts` runs the endpoint's part between endpoints on one computer with no relay, on Linux and, in CI's
 `platforms` job, on macOS and Windows with iroh's builds for those. It was not run between two computers: the
 measurements above are what is known about that.
 
@@ -283,19 +520,15 @@ measurements above are what is known about that.
 
 - **Services that expect a public server.** OAuth redirect addresses (GitHub, Notion, remote MCP servers), incoming
   webhooks and pushed notifications (Web Push needs a sender holding a key; the iPhone app is reached through Expo)
-  each need an answer.
+  each need an answer. An MCP server's OAuth has one, proposed: its page comes back to the host that signs in
+  ([how](mesh-connections.md#signing-in-with-oauth)). A provider that only signs in clients registered with it
+  beforehand, as the document providers do, has none.
 - **Share links.** A page for someone with no account needs a host that anyone can reach.
 - **History while a host is offline.** A session's conversation stays on its host, as today. Whether a person's other
   trusted hosts keep a copy is undecided.
-- **How the logs stay small.** Probably snapshots that owners sign; not designed.
-- **How the cut-over lands.** Steps 2 to 5 don't work one at a time ([The cut-over](#the-cut-over)). Either they
-  are built on one branch and merged together, while `main` keeps taking fixes for the server it still has, or each
-  is merged as it is built and nothing is released from `main` until step 5 is in. Undecided.
-- **How an existing workspace's credentials move.** The owner decided that what a Pikibun server holds today moves
-  over, and that no code of the Pikibun server stays to do it: its last release, from `main`, writes one file for
-  each workspace, with its members, their roles and its settings, and the mesh reads that file and nothing else.
-  The export is built, `--mesh-export` ([what a file holds, and what it leaves out](workspace-export.md)); what
-  reads the file isn't on `main`. Sessions are already on their hosts. No credential is in a file, and how each one
-  reaches a host its owner trusts isn't designed.
-- **The default relay.** Hosts use iroh's public relays until the project runs one (decision 9), which needs a
-  machine with a public address, a domain name and a certificate.
+- **How the logs stay small.** A founder hands the workspace to a successor log that starts from its members and
+  their roles, and hosts follow it ([Handing a workspace over](mesh-hosts.md#handing-a-workspace-over)). Nothing does
+  that by itself as a log nears its limit, and a person's log has no successor.
+- **What the branch merges without.** The services above have no answer, and with them
+  [what went with the Pikibun server](#what-went-with-the-pikibun-server): all of it is gone from Pikibun when
+  the branch merges.

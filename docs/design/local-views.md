@@ -1,5 +1,7 @@
 # Design: reading sessions from this computer's host
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Status: implemented, for the desktop apps' [host](../desktop/host.md) mode.
 
 ## What it does

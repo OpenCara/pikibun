@@ -21,36 +21,37 @@ describe("the web app's addresses", () => {
   });
 
   test("a session's ID, or a link to it, names the session; any other text doesn't", () => {
-    const id = "3f2b8c1e-9d4a-4c5e-8f00-12ab34cd56ef";
+    const id = `s3f2b8c1e9d4a4c5e8f0012ab34cd56ef.${"k".repeat(43)}`;
     expect(sessionIdIn(id)).toBe(id);
     expect(sessionIdIn(`  ${id}\n`)).toBe(id);
     expect(sessionIdIn(`https://pikibun.com/#/s/${id}`)).toBe(id);
     expect(sessionIdIn("#/s/a%20b")).toBe("a b");
-    for (const other of ["", "rename", "s1", `open ${id}`, "https://pikibun.com/#/settings/hosts", "https://pikibun.com/"]) expect(sessionIdIn(other)).toBe(null);
+    for (const other of ["", "rename", "s1", "3f2b8c1e-9d4a-4c5e-8f00-12ab34cd56ef", `open ${id}`, "https://pikibun.com/#/settings/hosts", "https://pikibun.com/"]) expect(sessionIdIn(other)).toBe(null);
   });
 });
 
 describe("in a browser", () => {
-  test("a share link opens without signing in", async () => {
-    const app = await open("../App.tsx", {
+  test("a share link says that a page for someone who is no member isn't on the mesh yet", async () => {
+    const app = await open("../TestApp.tsx", {
       platform: "web",
       network: server(),
       host: { handlers: { "page.route": "#/shared/share-token", "page.setRoute": null, "page.open": null } },
     });
-    await app.waitFor("id:shared-session");
-    expect(app.shows("id:github-sign-in")).toBe(false);
+    await app.waitFor("text:This link shows nothing yet");
+    expect(app.shows("id:shared-session")).toBe(false);
+    expect(app.requests().some(item => item.url.includes("/api/shared"))).toBe(false);
   });
 });
 
 describe("on a device", () => {
   test("there is no page: the app opens at home and asks the host nothing", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:session-row-s1");
     expect(app.requests().every(request => request.url.startsWith(ORIGIN))).toBe(true);
   });
 
   test("settings: the sections, each a page; administration only for administrators", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.press("id:open-settings");
     await app.waitFor("id:settings-sections");
     expect(app.shows("id:settings-section-admin")).toBe(false);
@@ -61,7 +62,7 @@ describe("on a device", () => {
     await app.press("text:Pikibun");
     expect(app.storage()["pikibun.appearance"]).toBe("pikibun");
     app.dispose();
-    const again = await open("../App.tsx", { network: server(), storage: { ...signedIn, "pikibun.appearance": "pikibun" } });
+    const again = await open("../TestApp.tsx", { network: server(), storage: { ...signedIn, "pikibun.appearance": "pikibun" } });
     await again.press("id:open-settings");
     await again.press("id:settings-section-appearance");
     await again.waitFor("id:appearance-scheme");
@@ -69,15 +70,15 @@ describe("on a device", () => {
   });
 
   test("language: the device's first, chosen in Appearance, kept on the device", async () => {
-    const chinese = await open("../App.tsx", { network: server(), storage: signedIn, locale: "zh-CN" });
+    const chinese = await open("../TestApp.tsx", { network: server(), storage: signedIn, locale: "zh-CN" });
     await chinese.press("id:open-settings");
     await chinese.waitFor("text:外观");
     chinese.dispose();
-    const traditional = await open("../App.tsx", { network: server(), storage: signedIn, locale: "zh-TW" });
+    const traditional = await open("../TestApp.tsx", { network: server(), storage: signedIn, locale: "zh-TW" });
     await traditional.press("id:open-settings");
     await traditional.waitFor("text:外觀");
     traditional.dispose();
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.press("id:open-settings");
     await app.press("id:settings-section-appearance");
     await app.waitFor("id:appearance-language");
@@ -87,7 +88,7 @@ describe("on a device", () => {
     await app.waitFor("text:表示言語");
     expect(app.storage()["pikibun.language"]).toBe("ja");
     app.dispose();
-    const again = await open("../App.tsx", { network: server(), storage: { ...signedIn, "pikibun.language": "ko" } });
+    const again = await open("../TestApp.tsx", { network: server(), storage: { ...signedIn, "pikibun.language": "ko" } });
     await again.press("id:open-settings");
     await again.waitFor("text:모양");
     await again.press("id:settings-section-appearance");
@@ -98,7 +99,7 @@ describe("on a device", () => {
   });
 
   test("a workspace's row folds its sessions away and back", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:session-row-s1");
     await app.press("id:workspace-row-w1");
     await app.waitUntil(() => !app.shows("id:session-row-s1"));
@@ -108,7 +109,7 @@ describe("on a device", () => {
   });
 
   test("a session's panel opens from its header, one tab at a time", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:session-details");
     await app.press("id:session-details");

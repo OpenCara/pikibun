@@ -1,5 +1,7 @@
 # Security rationale
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 The source code has no comments (see [Comments](../development.md#comments)), so the reasons behind security decisions are written here, beside the design notes that cover their own areas: the session proxy in [egress.md](egress.md), the Windows sandbox in [windows-sandbox.md](windows-sandbox.md), who may do what in [authority.md](authority.md), and workarounds for dependencies in [upstream-workarounds.md](upstream-workarounds.md). Change this file in the same pull request as the code it explains.
 
 ## Content Security Policy
@@ -623,7 +625,7 @@ the host instead of going to the model.
 
 ## Signing in an app with a code
 
-`apps/server/src/authority/app-codes.ts`: a signed-in browser or app makes a one-use code another app exchanges for a session of its own ([Signing in an app with a code](../accounts.md#signing-in-an-app-with-a-code)).
+`apps/server/src/authority/app-codes.ts`: a signed-in browser or app makes a one-use code another app exchanges for a session of its own ([Signing in an app with a code](../accounts.md#more-devices)).
 
 - **What it takes to make one.** The current password, or a GitHub sign-in from the last 15 minutes, as setting a password does. A browser session lasts 7 days and an app's 30, so without it a stolen browser session could turn itself into a longer one that outlives the browser's sign-out.
 - **Never recent itself.** A session made from a code is marked `via = 'code'` and never counts as a recent GitHub sign-in, so one code can't make the next, nor set a password, without the owner.
@@ -660,19 +662,159 @@ New private sessions live on their computer's own Pikibun, and other servers for
 
 ## A host's endpoint in the mesh
 
-Every host started by `pikibun connect` or by the app opens an iroh endpoint ([design](mesh.md#what-is-built)), which anyone who has its address can connect to. What keeps that safe while nothing checks who a peer is:
+Every host started by `pikibun connect` or by the app opens an iroh endpoint ([design](mesh.md#what-is-built)), which anyone who has its address can connect to. What keeps that safe:
 
-- **It answers a ping and nothing else.** The one request an endpoint knows carries a nonce and gets it back. No request reaches a session, a file or the connector's state, so an endpoint gives a stranger nothing but the fact that a Pikibun host is there. Requests that reach sessions come with the step that decides them from the logs, never before it.
-- **A host is found only by an address it gave out.** An endpoint doesn't publish itself to iroh's lookup service, so its key alone doesn't lead to it: a peer needs its relay or one of its own addresses too, which the host writes only to `mesh.json` in its state directory (`0600`) and shows to its own user (`pikibun mesh status`).
-- **The device key is the host's alone.** `device.json` is `0600` in the connector's `0700` state directory, linked into place so that two starts make one key, and refused if it is readable by anyone else or doesn't match its public half. It never leaves the computer: an exported identity doesn't carry it, and the identity's `device` statement names only its public half.
-- **The identity never becomes an endpoint's key.** One identity is on several computers after `pikibun identity import`, and two endpoints with one key would take each other's connections; a `device` statement that names the identity's own key is refused when signed and when parsed.
-- **Bounded.** A message is at most 64 KiB and read to its end before anything is parsed; an endpoint holds 64 connections with 16 open streams each and gives a peer 30 seconds to send a request whole, so a peer that opens streams and sends nothing holds a bounded number of them. iroh's bindings take a connection's stream limit only once the connection is accepted, not when the endpoint is made, so iroh's own default holds for the moment before; the limit is set in the turn the connection arrives, before its first stream is taken. A relay never sees a message: iroh encrypts between the two endpoints.
+- **It gives a stranger a ping's answer and people's logs by ID**, and nothing else. iroh proves which device key asks. A workspace's log goes only to its members' devices, and to a removed member's up to their removal ([who is given a log](mesh-hosts.md#who-is-given-a-log)), and a request for a session is answered only for a device its person's log lists, as far as that person's role in the session's workspace allows ([Sessions over the mesh](#sessions-over-the-mesh)). No request reaches the connector's state, or a session a Pikibun server made.
+- **A host keeps only operations that count**, so a stranger can't fill its disk or a log ([what a host keeps](mesh-hosts.md#what-a-host-keeps)), and a code to enrol a device or join a workspace works once, for 15 minutes, against the key of the host that showed it.
+- **A host is found only by an address it gave out.** An endpoint doesn't publish itself to iroh's lookup service, so its key alone doesn't lead to it: a peer needs its relay or one of its own addresses too, which the host writes to `mesh.json` in its state directory (`0600`), shows to its own user (`pikibun mesh status`) and signs into its person's log, which the members of its workspaces read.
+- **The device key is the host's alone.** `device.json` is `0600` in the connector's `0700` state directory, linked into place so that two starts make one key, and refused if it is readable by anyone else or doesn't match its public half. It never leaves the computer: an exported identity doesn't carry it. The recovery code a host makes with its person is saved beside it, as private, until its owner forgets it there, and the host says at each start that it still keeps it.
+- **One key, one endpoint.** `pikibun mesh` acts through the running host (files in the host's own `0700` directory) and never opens a second endpoint with its key.
+- **A browser's key is the one exception to "iroh proves who asks", and it is proven for each connection** (proposed, [design](mesh-browser.md#what-a-host-accepts)). A page can't export its device key, so its endpoint has another; the device key signs for that one, for this host and for a nonce this host made in the last minute, and the host then takes the device key for the asker on that connection alone, for fifteen minutes by its own clock. The connection's key is never read from the message: it is the one iroh proved. A nonce and a proof are taken once; a connection proves one device; and a proof is taken only on a connection the other side opened. A host answers a browser's key nowhere else, so a page gains nothing by keeping a key it could export and connecting with it; and it answers a full device's key never on a proven connection. A code says whether it enrols a browser, so a page handed a code can't enrol itself as an app.
+- **Requests go both ways on a connection** (proposed, [design](mesh-apps.md#which-connection-carries-a-request)). A host asks a peer on a connection that peer opened where it holds one, which is how it reaches an app or a page that signed no address. What it asks is what it would ask by dialling: the peer's key is iroh's word either way, and a peer's answer about a log is judged as any operation is.
+- **A host tells the devices connected to it when a log they asked for changed** (proposed), by the log's ID. It noted the log only where it had answered for it on that connection, and doesn't decide again before telling: a device removed since learns that the log changed and is refused its content.
+- **Bounded.** A request's first line is at most 64 KiB, and is all a host reads before it decides; a session's request may then carry a body of 1 MiB, which is read only once the request was allowed. An answer for a session may be 24 MiB, sent in pieces and only to someone the log allows, and a connection holds at most 8 watches. An endpoint holds 64 connections, answers 16 of a connection's streams at a time and gives a peer 30 seconds to send a request whole, so a peer that opens streams and sends nothing holds a bounded number of them. The endpoint counts those 16 itself. iroh's bindings take a connection's stream limit only once the connection is accepted, not when the endpoint is made, and by then iroh's handshake has allowed the peer a hundred streams, which a limit set afterwards doesn't take back: against a limit of 2, a peer opened a hundred at once ([measured](mesh-apps.md#how-many-streams-a-peer-holds)). A stream beyond the 16 waits unread, and holds what iroh's flow control lets a peer send before anyone reads, which wasn't measured. A relay never sees a message: iroh encrypts between the two endpoints.
 - **A relay learns who talks to whom.** The relays are iroh's public ones until the project runs its own; a host's owner names others, or none, with `--relay` or `PIKIBUN_MESH_RELAYS`. A relay may be addressed by plain `http://`, for one on a machine without a certificate ([decision 9](mesh.md#decisions)): the network between then sees what the relay sees, and still nothing of what the peers say.
-- **Not covered:** an endpoint doesn't know whose device is asking, and whoever has a host's address learns that it is online.
+- **Not covered:** whoever has a host's address learns that it is online; whoever names a person's log reads their devices' names and their hosts' addresses, which is why nothing private goes in it; a peer may open streams the endpoint doesn't read, up to what iroh's handshake allows (a hundred two-way ones, measured; as many one-way ones by iroh's source), since iroh's Node.js binding can't set that before a handshake; every open app and page holds one of a host's 64 connections, and the sixty-fifth is turned away; whoever serves a page, or injects script into it, signs as that browser while the page is open ([what that comes to](mesh-browser.md#what-whoever-serves-the-page-can-do)); a host counts a proof's fifteen minutes on a clock nobody checked across a computer's sleep; and on Windows two requests that arrive together with one code may both be taken ([seen in a host's files, not in a request](mesh-apps.md#what-a-platform-supplies-of-storage)).
+
+## The logs of the mesh
+
+In the mesh no server says who may do what: each host computes it from signed operations, a log for each person and
+one for each workspace ([the rules, and why each is as it is](mesh-log.md)). They are on the cut-over's branch, where
+hosts decide the mesh's session requests from them ([Sessions over the mesh](#sessions-over-the-mesh)). What they rest
+on:
+
+- **An operation's past is fixed by its hash.** Each operation names the ones its author had seen by the SHA-256 of
+  their content, so "before" and "after" are read from the operations themselves and never from a time someone
+  claims.
+- **A person has no key.** Devices sign, and a device is a person's because that person's log says so. An older
+  device outranks a newer one and a recovery key outranks them all, so a stolen new device can't take the identity.
+- **Nobody changes an equal or a senior**, the founder is fixed, and an appointed owner is always below their
+  appointer, so two people can never validly remove each other and no tie has to be broken between them. Devices
+  follow the same rules, by the same code.
+- **A senior's change beats what its target did unseen.** A removed member's or device's key can still sign, and can
+  name only old operations to look earlier; whatever the removal didn't name is dropped, with everything that stood
+  on it. Across logs, where nothing orders two operations, a device's removal lists what it keeps of each workspace.
+- **The state is one function of the operations held**, whatever order they arrived in. The tests judge hundreds of
+  random logs on every run, shuffled, and also check that judging every operation again against the result changes
+  nothing.
+- **The first owner's place is never handed over inside a log**, where its former holder's key could take it back:
+  the workspace is handed to a successor log. A recovery key is fixed when its log is founded, for the same reason.
+- **A browser's key counts as an admin's at most** (proposed, [design](mesh-log.md#a-browsers-key-proposed)).
+  Whoever serves a page signs with its key while it is open, and an operation is signed for good. So from a
+  browser nothing counts that appoints, changes or removes an owner or an admin, hands the workspace over or sets
+  a reserved key, an owner or an admin doesn't step down from one, and against a change made alongside it stands
+  as an admin's would. A host removes a browser from its person's log once its time is up, keeping what it had
+  seen, since the rules read no clock.
+- **Not covered:** the founder's key is the workspace, and the oldest device's key is the person where there is no
+  recovery key; someone who stepped down can act at their old role by signing as if before, until someone above
+  confirms it; a removed key that is enrolled again is trusted in all it ever signed, and a browser's key enrolled
+  again as a host or an app is a full device in all of it; from a browser, an owner still adds, changes and
+  removes everyone below admin, and names and sets up the workspace; between a browser's time and its removal
+  what it signs counts; and a host learns of a removal only when the operation reaches it.
+
+## Sessions over the mesh
+
+A host answers its peers' requests for the sessions it keeps for the mesh, with no Pikibun server between
+([design](mesh-sessions.md)). What keeps that safe:
+
+- **The device, then the person, then the role.** iroh proves the asking key, or for a browser the key its
+  connection proved ([A host's endpoint in the mesh](#a-hosts-endpoint-in-the-mesh)). A request names the person it
+  acts for, and the host answers only if its copy of that person's log lists the key now; a browser's key ends at
+  the time its enrolment says, by the host's clock, and a watch ends when its connection's proof ran out. The person's role comes from the workspace's log that the session's own
+  record names, never from the request. Naming the person matters: anyone can enrol any key in a log of their own, so
+  a host that searched its members' logs for a key could be told a device is someone else's.
+- **The Pikibun server's rules, on the host.** What each role, a session's owner and a session role may do is the
+  table the server used (`packages/shared/src/policy.ts`), applied to the log's state by one shared function
+  (`packages/shared/src/mesh-sessions.ts`). Every tool call of a run is decided again, for the message's sender, from
+  the logs as they are then, with the owner's and the sender's tool groups read from the same log
+  ([Whose tools a message runs](#whose-tools-a-message-runs)).
+- **Someone with no role learns nothing.** A session that doesn't exist and one the asker has no role for are
+  answered alike.
+- **Nothing is read before the decision.** A request's body follows its first line and is read only after the
+  request was allowed.
+- **What leaves the host is shaped on the host.** Secrets are redacted in views, files, changes and artifacts before
+  they are sent, for the owner too, and a tunnel's link goes only to people who may write. The Pikibun server did
+  this for every app; without one, a reader's device would otherwise hold what a reader may not see.
+- **Two sets of sessions that don't meet.** The mesh's sessions are in a directory of their own, served by a runner
+  that has no control plane: a call that would ask a Pikibun server fails, with nothing to fall back to. The Pikibun
+  server's sessions aren't reached over the mesh, and the mesh's aren't reached by a ticket. A session crosses once,
+  from the first set to the second, when its host's own person has the host give it
+  ([below](#sessions-a-pikibun-server-made-given-to-the-mesh)).
+- **A host shares itself.** It takes sessions from other members only in the workspaces its own person shared it
+  with, a list kept on the host. On a host without the sandbox, commands run only for the host's person.
+- **What it allowed is kept.** A removal reaches a host when it next syncs
+  ([decision 4](mesh.md#decisions)). The host keeps what it allowed for seven days and, when its logs change, lists
+  what they now refuse ([the list, and whose clock it reads](mesh-sessions.md#what-a-host-allowed-that-the-merged-log-refuses)).
+- **Not covered:** a removed member or device keeps what a host offers until that host hears; a message a removed
+  device already sent runs on while its person may write; in a session a browser's key is limited only in time, so
+  a script in a page does there whatever its person may; nothing limits how
+  often a member asks; the host's own person reads every session on it; and a modified host skips all of this for
+  what it runs.
+
+## Sessions a Pikibun server made, given to the mesh
+
+A host starts with no Pikibun server, and gives the sessions such a server made to the people their owners became
+([design](mesh-host-alone.md)). What keeps that safe:
+
+- **A host alone opens nothing new.** With no pairing it is the endpoint, the logs and the mesh's sessions a paired
+  host already had, and nothing else: no connection to a Pikibun server, no Pikibun of the computer's own, no
+  identity key.
+- **Only the host's own person gives, and only by naming the workspace.** Giving is a command in the host's own
+  `0700` directory, never a request over the network. Without `--give` it only lists: each session, whom it would
+  go to, the log's ID and who imported it. The host's person must have a role in the workspace.
+- **Whose a session becomes is an owner's word in the log.** A record that a person was a member of the Pikibun
+  server is a setting under `reserved.`, which the logs' rules keep for owners: an admin's doesn't count on any
+  host. A host gives a session only to someone with a role in the workspace now.
+- **Which workspace a session is in is fixed when the workspace is founded.** A host reads where a workspace was
+  imported from in the founding operation of the first log of its chain that it keeps, not in a setting someone may
+  change, so nobody points a workspace at another one's sessions afterwards.
+- **A session is in one set of sessions at a time.** A paired host's runner for its Pikibun server closes a session
+  before it is given, opens none while one is being given, and lets go of none that is working. The session's
+  folder then leaves where that runner looks.
+- **What a session's owner had on the Pikibun server stays behind.** Its new record carries no environment
+  variables, Git address or account of the member it belonged to, and none of the tools a Pikibun server served.
+- **Idle, and whole.** Only a session with nothing running or waiting is given. Its folder moves by a rename, then
+  its record is written; a host stopped in between leaves a folder nobody reaches, which the next run finishes.
+- **Not covered:** the file a workspace is imported from proves nothing, so whoever imports it and the workspace's
+  owners decide who becomes the owner of whose sessions; anyone can found a workspace that says it was imported
+  from another's, and a host's person who gives it their sessions has given them, which is why the command lists
+  first; a session given by a wrong record isn't given back; a host that keeps only a handed-over workspace's
+  successor believes its founding for where it came from; and every member reads which account on the Pikibun
+  server each recorded person was.
+
+## An app's side of the mesh
+
+`MeshClient` is the mesh as an app has it: a device of kind `app` on the endpoint, the log store and the rules a
+host uses ([design](mesh-apps.md)), and as a page has it, a device of kind `browser`
+([design](mesh-browser.md)). No app runs it yet. What keeps it safe:
+
+- **One implementation, not three.** The endpoint's bounds, the strict parsing, what is kept of a log and who is
+  given one are a host's own code, moved to `packages/shared`. A platform supplies only what differs: bytes on
+  iroh's streams, storage for texts, and a signature.
+- **Nothing a platform supplies is taken on trust where it can be checked.** An operation read from storage is
+  kept only if its ID is the hash of its content, and one a signer signed only if the signature fits the key the
+  operation names. The peer's key is iroh's word on every platform.
+- **An app decides nothing.** It computes a workspace's state to show what a person may do. A host allows a request
+  from its own logs, whatever the app believes.
+- **It answers about logs what a host answers, and nothing about sessions**: a person's log to whoever names it, a
+  workspace's to its members' devices, the workspaces it keeps to its own person's devices and to others those
+  they may read, and a code it showed, once, for 15 minutes.
+- **It is nobody's device until its person says**: it makes no identity by being opened.
+- **It signs no address** (proposed, [design](mesh-apps.md#where-it-is-reached)). Only a host's address is in a
+  person's log, so the people someone shares a workspace with don't read which relay their phone uses, and no
+  host waits for an app that isn't open. An app is reached by a code it shows, by the address a request of its
+  own carried, and on a connection it holds to a host, over which that host tells it of changes.
+- **A page accepts no connection and shows no code.** Its endpoint's key lasts one opening and its device key
+  never leaves WebCrypto; what it keeps is in IndexedDB of its origin, and the key there is refused if it could be
+  exported or isn't its record's.
+- **Not covered:** whoever reads an app's storage is the device, as whoever reads a host's state directory is, and
+  Native Shell has no Keychain or Keystore storage yet; whoever reads a browser's profile directory has what
+  WebCrypto keeps from scripts and promises nothing more about; a person with no host that is on has no lasting
+  path between their own devices; and an app or page that lost its connection hears nothing until it syncs.
 
 ## Single instance
 
-The server holds a database lock while it runs ([One server per database](../self-hosting.md#one-server-per-database)): live state (connected hosts, requests in flight, live updates, the password hashing queue) is in memory, and a second server would split it. On Postgres the lock lives on a connection of its own, which the server keeps watching (`apps/server/src/db/instance-lock.ts`): if that connection drops it takes the lock again, and if another server got it first, or the database stays unreachable for a minute, it stops rather than run beside it.
+The server holds a database lock while it runs ([One server per database](../self-hosting.md)): live state (connected hosts, requests in flight, live updates, the password hashing queue) is in memory, and a second server would split it. On Postgres the lock lives on a connection of its own, which the server keeps watching (`apps/server/src/db/instance-lock.ts`): if that connection drops it takes the lock again, and if another server got it first, or the database stays unreachable for a minute, it stops rather than run beside it.
 
 ## Host build caches
 

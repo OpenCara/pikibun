@@ -1,5 +1,7 @@
 # Failure logs
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Issues #171 to #174 came from one production case: after a host was rebuilt, every older sandboxed session on it showed **Unavailable**, and nothing on either side said why. The connector wrote nothing, the server wrote nothing after `listening on`, and Cloudflare replaced the server's JSON answer with its own error page. This note records what each side now logs, what it leaves out, and why.
 
 ## On the host

@@ -1,17 +1,15 @@
-import { computed, effect, signal, untracked, View } from "nsh";
-import type { ConnectorInfo, ConnectorPairing } from "../../../../packages/shared/src/connector";
-import type { WorkspaceRepositoryList } from "../../../../packages/shared/src/repositories";
+import { signal, untracked, View } from "nsh";
+import type { ConnectorInfo } from "../../../../packages/shared/src/connector";
 import type { TrustedHostsResponse } from "../../../../packages/shared/src/trusted-hosts";
-import { modelKey, segment, type Workspace } from "../shared";
+import { modelKey, segment, type MeshHost, type MeshOfferState, type Workspace } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
-import { hostRenamed } from "../lib/this-computer";
 import { timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
 import { ConnectionStatus, createConnections, HostCapabilities, hostTone } from "../hosts";
 import { CheckControl, Field, TextField } from "../form";
 import {
-  Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyField, EmptyState, Feedback, FormSheet, IconButton, Note, ResourceState, Row, Section, Small, StatusDot,
+  Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyField, EmptyState, Feedback, FormSheet, Note, ResourceState, Row, Section, Small, StatusDot,
 } from "../ui";
 import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
@@ -124,64 +122,15 @@ function WorkspaceSharedHosts(props: { workspace: Workspace; trust: Trust }) {
 }
 
 function PairHostSheet(props: { open: boolean; onClose: () => void; refresh: () => void; go: SectionProps["go"] }) {
-  const data = useAppData();
-  const name = signal("");
-  const pairing = signal<ConnectorPairing | null>(null);
-  const expired = signal(false);
-  const action = createAction();
-  effect(() => {
-    const current = pairing();
-    if (!current) return;
-    const timer = setTimeout(() => { pairing.set(null); expired.set(true); }, Math.max(0, new Date(current.expiresAt).getTime() - Date.now()));
-    return () => clearTimeout(timer);
-  });
-  function create() {
-    if (action.busy() || !name().trim()) return;
-    pairing.set(null);
-    expired.set(false);
-    void action.run(async () => {
-      const result = await session().api<{ pairing: ConnectorPairing }>("/api/connectors/pairings", { method: "POST", body: { name: name().trim() } });
-      pairing.set(result.pairing);
-    });
-  }
-  function done() {
-    pairing.set(null);
-    props.refresh();
-    props.onClose();
-  }
-  const workspace = () => data.workspaces().find(item => item.id === data.lastWorkspaceId()) ?? data.workspaces()[0] ?? null;
-  const createLabel = () => (action.busy() ? "Creating code…" : pairing() ? "Create another code" : "Create pairing code");
+  const done = () => { props.refresh(); props.onClose(); };
   return (
-    <FormSheet open={props.open} wide title="Pair a host" onClose={props.onClose} testID="pair-host-sheet"
-      footer={<If when={pairing()} else={<Button variant="primary" label={createLabel()} disabled={action.busy() || !name().trim()} onPress={create} testID="pair-create" />}>
-        <Button variant="outline" label={createLabel()} disabled={action.busy() || !name().trim()} onPress={create} />
-        <Button variant="primary" label="Done" onPress={done} />
-      </If>}>
-      <Field label="Host name" hint="The host is yours: you can use it in every workspace you belong to, and it stays private to you until you share it with one">
-        <TextField testID="pair-host-name" value={name()} onChange={value => name.set(value)} maxLength={120} placeholder="My Linux workstation" onSubmit={create} />
+    <FormSheet open={props.open} wide title="Add a host" onClose={props.onClose} testID="pair-host-sheet" footer={<Button variant="primary" label="Done" onPress={done} />}>
+      <Note>A host is one of a person's devices: a computer that runs the pikibun connector and the agents. It isn't paired with anything. It becomes yours by a code one of your devices shows.</Note>
+      <Field label="1. Here, show a code">
+        <Button small variant="outline" icon="key" label="Open Devices" onPress={() => { props.onClose(); props.go({ name: "settings", section: "profile" }); }} />
       </Field>
-      <Feedback error={action.error()} />
-      <If when={expired()}><Banner tone="warning" title="Pairing code expired">The code was cleared. Create a new code to try again.</Banner></If>
-      <If when={pairing()}>
-        {current => (
-          <View style={{ gap: 16 }}>
-            <Small>{`Code ready. Expires ${timestamp(current().expiresAt)}`}</Small>
-            <Field label="Run this on your host">
-              <CopyField value={`npx pikibun@latest connect --server ${session().origin} --pairing-id ${current().id}`} label="Copy command" />
-            </Field>
-            <Field label="Paste at the hidden prompt, not on the command line"><CopyField testID="pair-code" value={current().code} label="Copy code" /></Field>
-            <Note>Single-use secret: don't share it. It is held only in this app's memory. Hiding it doesn't revoke it; an unused code stays valid until it expires.</Note>
-            <If when={workspace()}>
-              {target => <Button small variant="ghost" label={`Start a session in ${target().name}`} onPress={() => { done(); props.go({ name: "new", workspaceId: target().id }); }} />}
-            </If>
-          </View>
-        )}
-      </If>
-      <CollapsibleRow plain title="Host requirements">
-        <Note>Linux or WSL2 (native Windows is unsupported) with Node.js 24, Pi configured there with its providers and models, and bubblewrap, Python 3, Git and flock installed.</Note>
-        <Note>No app checkout is needed; run from any folder. Session source downloads into private caches. Never paste a token into this app or a command.</Note>
-        <Note>macOS has no sandbox: add --unsafe-no-sandbox to run agent work directly on your Mac as your user, with only Git required. The connector asks you to confirm, and Pikibun labels the host Unsandboxed: approved commands run with access to your files, credentials and network, and no resource limits.</Note>
-      </CollapsibleRow>
+      <Field label="2. On the host, run this and paste the code"><CopyField testID="pair-command" value="pikibun mesh join" label="Copy command" /></Field>
+      <Note>A host that was started by itself made a person of its own. Joining yours drops that one. To let a workspace's other members start sessions on it, share it with the workspace on its page here, or on the host with pikibun mesh share.</Note>
     </FormSheet>
   );
 }
@@ -220,7 +169,6 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
     if (next === connector().name) { renaming.set(false); return; }
     const saved = await renameAction.run(async () => {
       await session().api(`/api/connectors/${segment(connector().id)}`, { method: "PATCH", body: { name: next } });
-      await hostRenamed(session().origin, connector().id, next).catch(() => undefined);
       props.refresh();
     }, "Host renamed");
     if (saved) renaming.set(false);
@@ -343,32 +291,31 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
 interface ShareTarget { id: string; name: string; personal: boolean }
 
 function ShareToggleRow(props: { connector: ConnectorInfo; target: ShareTarget; owner: boolean; busy: boolean;
-  run: (task: () => Promise<void>, notice?: string) => Promise<boolean>; refresh: () => void | Promise<void> }) {
+  run: (task: () => Promise<void>, notice?: string | (() => string)) => Promise<boolean>; refresh: () => void | Promise<void> }) {
   const pending = signal<boolean | null>(null);
+  const offer = (): MeshOfferState | undefined => (props.connector as Partial<MeshHost>).mesh?.offers?.[props.target.id];
   const shared = () => props.connector.workspaceIds.includes(props.target.id);
+  const offered = () => shared() || offer() !== undefined;
   const revoked = () => Boolean(props.connector.revokedAt);
-  const checked = () => pending() ?? shared();
-  const sourcesPath = computed(() => (shared() || revoked() || props.target.personal ? null : `/api/workspaces/${segment(props.target.id)}/repositories`));
-  const repositories = createResource<WorkspaceRepositoryList>(sourcesPath);
-  const listed = () => (repositories.error() ? null : repositories.data());
-  const configured = () => Boolean(listed() && (listed()!.repositories.length || listed()!.sources || !listed()!.required));
-  const blocked = () => !shared() && !configured();
+  const checked = () => pending() ?? offered();
   async function change(on: boolean) {
-    if (props.busy || on === shared()) return;
+    if (props.busy || on === offered()) return;
     const name = props.target.name;
     if (on) {
-      if (!configured()) return;
       if (props.connector.capabilities.unsandboxed && !await confirm({ title: "Share an unsandboxed host?", confirmLabel: "Share host", destructive: true,
         message: `Share an unsandboxed Pi with ${name}? Commands of members you grant host commands will run directly on your machine as your user, with access to your files, credentials and network, and no resource limits.` })) return;
     } else if (!await confirm({ title: `Stop sharing with ${name}?`, confirmLabel: "Stop sharing",
       message: `Other members' sessions can no longer run work on this host in ${name}. It stays connected for ${props.owner ? "your" : "its owner's"} own use; existing session records are unchanged.` })) return;
     pending.set(on);
+    let accepted = false;
     try {
       await props.run(async () => {
-        await session().api(`/api/connectors/${segment(props.connector.id)}/shares/${segment(props.target.id)}`, on ? { method: "PUT", body: {} } : { method: "DELETE" });
+        const answer = await session().api<{ shared?: { accepted?: boolean } } | undefined>(`/api/connectors/${segment(props.connector.id)}/shares/${segment(props.target.id)}`, on ? { method: "PUT", body: {} } : { method: "DELETE" });
+        accepted = answer?.shared?.accepted !== false;
         await props.refresh();
-      }, on ? `Shared with ${name}. Session permissions are unchanged; personal Pi history is not imported.`
-        : `Stopped sharing with ${name}. ${props.owner ? "Your" : "The owner's"} private connection remains available.`);
+      }, () => (!on ? `Stopped sharing with ${name}. ${props.owner ? "Your" : "The owner's"} private connection remains available.`
+        : accepted ? `Shared with ${name}. Session permissions are unchanged; personal Pi history is not imported.`
+          : `Offered to ${name}. Its members start sessions here once one of its owners or admins accepts the offer.`));
     } finally {
       pending.set(null);
     }
@@ -376,20 +323,16 @@ function ShareToggleRow(props: { connector: ConnectorInfo; target: ShareTarget; 
   const hint = () => {
     if (props.target.personal) return `Private workspace: only ${props.owner ? "you use" : "its owner uses"} this host here`;
     if (shared()) return "On: members can run their own sessions on this host";
+    if (offer() === "offered") return "Offered: waiting for one of its owners or admins to accept";
+    if (offer() === "disabled") return "Offered, and disabled by its owners and admins";
+    if (offer() === "disallowed") return "Offered, and disallowed by its owners and admins";
     if (revoked()) return "Off: revoked hosts can't be shared";
-    if (repositories.loading() && !repositories.data()) return "Off · Checking sources…";
-    if (repositories.error()) return `Off · ${repositories.error()}`;
-    if (!configured()) return "Off · No sources yet. Ask an owner or admin to add one before sharing";
     return `Off: ${props.owner ? "your" : "the owner's"} use only`;
   };
   return (
     <Row testID={`host-share-${props.target.id}`} title={props.target.name} hint={hint()}
-      trailing={props.target.personal ? <Badge>Private</Badge> : <>
-        <If when={!shared() && !revoked() && (repositories.error() || (listed() && !configured()))}>
-          <IconButton icon="refresh" label={`Check ${props.target.name}'s sources again`} size={28} disabled={props.busy} onPress={repositories.refresh} />
-        </If>
-        <CheckControl testID={`host-share-toggle-${props.target.id}`} label={`Share this host with ${props.target.name}`} checked={checked()}
-          disabled={props.busy || (revoked() && !shared()) || (!checked() && blocked())} onChange={value => void change(value)} />
-      </>} />
+      trailing={props.target.personal ? <Badge>Private</Badge>
+        : <CheckControl testID={`host-share-toggle-${props.target.id}`} label={`Share this host with ${props.target.name}`} checked={checked()}
+          disabled={props.busy || (revoked() && !offered())} onChange={value => void change(value)} />} />
   );
 }

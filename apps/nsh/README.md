@@ -1,9 +1,16 @@
 # Pikibun's Native Shell Preview
 
+> **Not rewritten for the mesh.** Where this page speaks of signing in, servers, pairing or self hosting, it describes the app before it became a peer of Pikibun's network: [The app on the mesh](../../docs/design/mesh-app-screens.md) says what each screen is now. `pnpm dev:native` and `pnpm test:client-live` are gone; `pnpm dev:host` starts a host to point a development build at.
+
+**Being moved to the mesh.** The app no longer signs in to a Pikibun server: it is a device of its person, enrolled
+by a code, and asks its logs and hosts ([what each screen and call became](../../docs/design/mesh-app-screens.md)).
+What this file says below of signing in, servers, self hosting, notifications and the tests that run against a
+stubbed server describes the app before that, and is to be rewritten with the rest of step 5.
+
 An experimental client written in TSX on [Native Shell](https://nsh.dev) (NSH, pinned in `scripts/nsh.mjs`) for the
 web, iOS, Android, macOS, Windows and Linux. Its web build is every server's client: the one pikibun.com serves and the
 only one the Docker image and `pikibun serve` ship. It replaced the React web client and the Electron desktop app, which
-are removed, on the same backend, `@pikibun/client` and `packages/shared`. See [the web client](../../docs/self-hosting.md#the-web-client).
+are removed, on the same backend, `@pikibun/client` and `packages/shared`. See [the web client](../../docs/self-hosting.md#the-web-app).
 
 What NSH can't do yet isn't in the client: Keychain and Keystore storage
 (longbridge/nsh#1061), a system sign-in session (0.6 added `open_auth_session` for Rust apps only, and 0.7 still has none in TSX: native
@@ -408,3 +415,7 @@ Each workaround below is on the [list of upstream workarounds](../../docs/design
   panel (`index.tsx` lists them).
 - `src/components`, `src/ui.tsx`, `src/theme.ts`: the transcript, the chat box and the UI kit.
 - `web/host.js`: the page's host on the web.
+- `ext/pikibun-mesh`: iroh as a Rust module (an nshm) for [the mesh](../../docs/design/mesh.md). No build of the app
+  links it yet, so none needs Rust for it: `nsh.json` doesn't list it, and a cut-down app beside this one
+  (`apps/nsh-mesh`, `pnpm test:mesh-native`) proves it against a host. See
+  [Native Shell's backing](../../docs/design/mesh-native.md).

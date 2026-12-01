@@ -1,5 +1,7 @@
 # Repositories and Git accounts
 
+> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](./design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](./how-it-works.md), [Hosts](./hosts.md) and [what went with the server](./design/mesh.md#what-went-with-the-pikibun-server) instead.
+
 Sessions work on their workspace's **sources**: the Git repositories bound to it, which agents clone, and [documents](#document-sources) (Notion, Google Drive, Dropbox, OneDrive and SharePoint, Feishu/Lark, Tencent Docs), which agents read. Every session in the workspace gets every source, and reads each with its owner's own accounts. Until a workspace has a source, nobody can share a host with it or start a session in it.
 
 Connect the accounts that can read your repositories under **Settings → Profile → Connected accounts** (**Connect** on the provider's row). Pikibun verifies each token with its provider and keeps it encrypted on the server; tokens never go to other people's hosts.
@@ -28,7 +30,7 @@ Sessions **clone on demand**: every new session starts with an empty worktree an
 - On a sandboxed host, the agent clones the repositories it needs with plain Git (`git clone https://github.com/acme/app`), and fetches, switches and creates branches as usual. Git reaches the workspace's repositories through the session's [egress proxy](hosts.md#network-access), which reads them with the **session owner's own** account; the account never reaches the host.
 - The agent commits with Git and pushes its work to the session's own branch, named for its work (`pikibun/<title-slug>-<short id>`, for example `pikibun/add-dark-mode-1a2b3c4d5e6f`), with plain `git push`. Other branches, and pull requests, go through `git_push` (see [Commits, pushes and pull requests](pushes.md)).
 - On a host its owner runs [without the sandbox](hosts.md#running-without-the-sandbox), the agent clones, commits and pushes with the host's own Git, network and credentials (its Git credential helpers, such as `gh auth setup-git`). Such a session can't be backed up once it has a clone in its worktree.
-- Cloning needs commands: an agent without the `git` tool (a session started from a model has it), or another member's session on a host without [resource limits](hosts.md#the-sandbox) whose owner hasn't [granted them host commands](hosts.md#host-admins-and-host-command-grants), works in an empty worktree, and the session says so.
+- Cloning needs commands: an agent without the `git` tool (a session started from a model has it), or another member's session on a host without [resource limits](hosts.md#the-sandbox) whose owner hasn't [granted them host commands](hosts.md#host-commands-for-other-members), works in an empty worktree, and the session says so.
 - Removing a repository from the workspace stops new reads and pushes of it at once, in running sessions too.
 - The host needs connector 0.9.0 or newer: one from before sessions cloned their repositories can't start new sessions.
 

@@ -1,11 +1,11 @@
 {
   "name": "pikibun",
   "version": "0.9.0",
-  "description": "Connect your Linux or WSL2 Pi host to a Pikibun workspace, or run Pikibun on your own computer.",
+  "description": "Run your computer as a Pikibun host: a peer of Pikibun's network that keeps your logs and runs your sessions.",
   "license": "MIT",
   "homepage": "https://pikibun.com",
   "repository": { "type": "git", "url": "git+https://github.com/OpenCara/pikibun.git", "directory": "packages/cli" },
-  "keywords": ["pikibun", "pi", "agent", "connector", "server"],
+  "keywords": ["pikibun", "pi", "agent", "host", "peer-to-peer"],
   "type": "module",
   "bin": { "pikibun": "dist/pikibun.js" },
   "files": ["dist", "npm-shrinkwrap.json"],
@@ -22,9 +22,7 @@
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-durable": "1.7.0",
     "@earendil-works/pi-schema": "1.7.0",
-    "@hono/node-server": "1.19.11",
     "@number0/iroh": "1.2.0",
-    "hono": "4.12.8",
     "ws": "8.21.0",
     "zod": "4.3.6"
   },

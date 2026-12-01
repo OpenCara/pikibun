@@ -1,15 +1,12 @@
 import { effect, signal, untracked, View } from "nsh";
-import type { ConnectorPairing } from "../../../../packages/shared/src/connector";
 import { listedPrerequisites } from "../../../../packages/shared/src/host-prerequisites";
 import type { HostInspection, HostState, LoginMethodType, PrerequisiteFix } from "../../../../packages/shared/src/app-host-protocol";
-import { ApiError, createApi } from "../shared";
-import { servers, session } from "../lib/auth";
+import { session } from "../lib/auth";
 import { openExternal } from "../lib/links";
 import { createAction } from "../lib/resource";
-import { displayOrigin } from "../lib/server";
 import {
   checkCommandUpdates, commandAutoCheck, commandAutoChecking, commandAutoUpdate, commandAutoUpdateLoaded, setCommandAutoUpdate,
-  computerName, computerTitle, defaultHostName, INSTALL_COMMAND, localHosts, nativeEnvironment, NVM_INSTALL, originOf, sandboxChoices, sandboxNames, setUnsandboxedConsent,
+  computerName, computerTitle, defaultHostName, INSTALL_COMMAND, localHosts, nativeEnvironment, NVM_INSTALL, sandboxChoices, sandboxNames, setAppIdentity, setUnsandboxedConsent,
   relistWsl, wslDistributions, wslName, type LaunchProblem, type LocalEnvironment, type LocalHost, type LocalSandbox, type LogLine,
 } from "../lib/this-computer";
 import { Checkbox, Field, Select, TextField } from "../form";
@@ -21,54 +18,38 @@ import {
 import { SectionPage, type SectionProps } from "./parts";
 
 const stateLabels: Record<HostState, string> = {
-  stopped: "Stopped", starting: "Starting", connecting: "Connecting", connected: "Online", disconnected: "Reconnecting", stopping: "Stopping",
+  stopped: "Stopped", starting: "Starting", connected: "Online", stopping: "Stopping",
 };
-const hostOf = (origin: string) => { try { return new URL(origin).host; } catch { return origin; } };
 
-setUnsandboxedConsent((warning, server, missing) => confirm({
-  title: `Run ${hostOf(server)}'s agent work directly on ${computerName}?`,
+setUnsandboxedConsent((warning, missing) => confirm({
+  title: `Run agent work directly on ${computerName}?`,
   message: `${missing.length ? `The isolated sandbox needs ${missing.join(", ")}, so the host would run unsandboxed.\n\n` : ""}${warning || "Commands run as you, as soon as the agent calls them, with access to your files, credentials and network, and no resource limits."}`,
   confirmLabel: "Run unsandboxed",
   destructive: true,
 }));
 
-export type CreatePairing = (server: string, name: string) => Promise<{ id: string; code: string }>;
-export type RenameHost = (server: string, connectorId: string, name: string) => Promise<void>;
-
-function serverApi(server: string) {
-  const current = untracked(session);
-  if (originOf(server) === originOf(current.origin)) return current.api;
-  const saved = untracked(servers).find(item => originOf(item.origin) === originOf(server));
-  if (!saved) throw new Error(`This app isn't signed in to ${displayOrigin(server)} any more. Add it again under Settings › Profile › Servers.`);
-  return createApi({ baseUrl: saved.origin, auth: () => saved.token });
-}
-
-async function createPairing(server: string, name: string): Promise<ConnectorPairing> {
-  return (await serverApi(server)<{ pairing: ConnectorPairing }>("/api/connectors/pairings", { method: "POST", body: { name } })).pairing;
-}
-
-async function renameHost(server: string, connectorId: string, name: string): Promise<void> {
-  await serverApi(server)(`/api/connectors/${encodeURIComponent(connectorId)}`, { method: "PATCH", body: { name } });
-}
+setAppIdentity({
+  person: async () => (await untracked(session).api<{ user: { id: string } }>("/api/me")).user.id,
+  enrolCode: async () => (await untracked(session).api<{ code: string }>("/api/me/devices/codes", { method: "POST", body: { enrols: "device" } })).code,
+});
 
 export function ThisComputer(props: SectionProps) {
-  const { origin } = untracked(session);
-  const choices = () => [...new Set([origin, ...servers().map(item => item.origin)])];
-  return <LocalHostsPanel server={origin} servers={choices} id={props.id} go={props.go} createPairing={createPairing} renameHost={renameHost} />;
+  return (
+    <SectionPage testID="settings-desktop">
+      <LocalHostsPanel id={props.id} go={props.go} />
+    </SectionPage>
+  );
 }
 
-export function LocalHostsPanel(props: {
-  server: string; servers?: () => string[]; id?: string; go?: SectionProps["go"]; createPairing: CreatePairing; renameHost?: RenameHost;
-}) {
+export function LocalHostsPanel(props: { id?: string; go?: SectionProps["go"] }) {
   const opened = signal(props.id);
   const open = (id?: string) => {
     if (props.go) props.go({ name: "settings", section: "desktop", ...(id ? { id } : {}) });
     else opened.set(id);
   };
-  const choices = () => props.servers?.() ?? [props.server];
   return (
-    <If when={opened()} else={<HostList server={props.server} servers={choices} createPairing={props.createPairing} open={open} />}>
-      {id => <HostPage id={id()} server={props.server} createPairing={props.createPairing} renameHost={props.renameHost ?? renameHost} back={() => open()} />}
+    <If when={opened()} else={<HostList open={open} />}>
+      {id => <HostPage id={id()} back={() => open()} />}
     </If>
   );
 }
@@ -108,15 +89,15 @@ function ActivityRows(props: { lines: LogLine[] }) {
 
 const prefixed = (host: LocalHost): LogLine[] => host.logs().map(line => ({ ...line, message: `${host.name()}: ${line.message}` }));
 
-function HostList(props: { server: string; servers: () => string[]; createPairing: CreatePairing; open: (id?: string) => void }) {
+function HostList(props: { open: (id?: string) => void }) {
   const hosts = localHosts();
   const native = nativeEnvironment();
   const ready = signal(false);
-  void hosts.discover(props.server).finally(() => ready.set(true));
+  void hosts.discover().finally(() => ready.set(true));
   const inspector = () => hosts.probe() ?? hosts.list().find(host => !host.stateDir && host.environment.key === "native");
   const refresh = async (): Promise<LaunchProblem | null | undefined> => {
     const host = untracked(inspector) ?? hosts.draft(sandboxChoices()[0]!);
-    await host.refresh(props.server);
+    await host.refresh();
     return untracked(() => host.problem());
   };
   const logs = () => activityLines([native.logs(), ...[...hosts.list(), ...(hosts.probe() ? [hosts.probe()!] : [])].map(prefixed)]);
@@ -124,7 +105,7 @@ function HostList(props: { server: string; servers: () => string[]; createPairin
     <SectionPage testID="settings-this-computer">
       <CommandSection environment={native} refresh={refresh} busy={Boolean(inspector()?.inspecting())} />
       <UpdatingSection environment={native} />
-      <HostsSection server={props.server} servers={props.servers} createPairing={props.createPairing} open={props.open} ready={ready()} />
+      <HostsSection open={props.open} ready={ready()} />
       <AutoUpdateSection />
       <Section title="Activity" testID="this-computer-activity"
         action={<Button small variant="ghost" icon="refresh" label="Refresh" testID="this-computer-refresh" disabled={Boolean(inspector()?.inspecting())} onPress={() => void refresh()} />}>
@@ -235,7 +216,7 @@ function AutoUpdateSection() {
   );
 }
 
-function HostsSection(props: { server: string; servers: () => string[]; createPairing: CreatePairing; open: (id?: string) => void; ready: boolean }) {
+function HostsSection(props: { open: (id?: string) => void; ready: boolean }) {
   const hosts = localHosts();
   const adding = signal(false);
   const action = createAction();
@@ -251,12 +232,12 @@ function HostsSection(props: { server: string; servers: () => string[]; createPa
   return (
     <>
       <Section title={`Hosts on ${computerName}`} testID="this-computer-hosts"
-        info={`Each host runs sessions on ${computerName} for one Pikibun server, as pikibun connect does, while Pikibun is open: with a pairing, a state directory, a sandbox and models of its own. Add several to host for several servers, or for one server in different sandboxes. The first one's pairing is the command line's, so a computer paired with pikibun connect carries over; only one of them runs at a time.`}
+        info={`Each host runs sessions on ${computerName}, as pikibun connect does, while Pikibun is open: it is one of your devices, with a folder, a sandbox and models of its own. Add several to run sessions in different sandboxes. The first one's folder is the command line's, so a host that pikibun connect ran here carries over; only one of the two runs it at a time.`}
         action={!empty() && !adding() ? <Button small variant="outline" icon="plus" label="Add a host" testID="this-computer-add" onPress={() => adding.set(true)} /> : undefined}>
         <If when={!empty()} else={<Row title={props.ready ? "No hosts yet" : `Checking ${computerName}…`} hint={props.ready ? `Add one below to run sessions on ${computerName}.` : undefined} />}>
           <Each of={hosts.list()} key={host => host.id}>
             {host => (
-              <Row title={host().name()} testID={`local-host-${host().id}`} hint={`${displayOrigin(host().server())} · ${isolation(host())}`}
+              <Row title={host().name()} testID={`local-host-${host().id}`} hint={isolation(host())}
                 trailing={
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     {stateBadge(host(), `local-host-state-${host().id}`)}
@@ -273,17 +254,15 @@ function HostsSection(props: { server: string; servers: () => string[]; createPa
         <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
       </Section>
       <If when={props.ready && (adding() || empty())}>
-        <AddHostSection server={props.server} servers={props.servers} createPairing={props.createPairing} cancel={empty() ? undefined : () => adding.set(false)}
-          added={() => adding.set(false)} />
+        <AddHostSection cancel={empty() ? undefined : () => adding.set(false)} added={() => adding.set(false)} />
       </If>
     </>
   );
 }
 
-function AddHostSection(props: { server: string; servers: () => string[]; createPairing: CreatePairing; cancel?: () => void; added: () => void }) {
+function AddHostSection(props: { cancel?: () => void; added: () => void }) {
   const hosts = localHosts();
   const choices = sandboxChoices();
-  const server = signal(props.server);
   const sandbox = signal<LocalSandbox>(choices[0]!);
   const distro = signal("");
   const named = signal<string | null>(null);
@@ -297,7 +276,6 @@ function AddHostSection(props: { server: string; servers: () => string[]; create
   effect(() => {
     const chosen = sandbox();
     const wanted = chosen === "wsl" && distro() ? distro() : undefined;
-    const origin = server();
     if (finished) return;
     const next = hosts.draft(chosen, wanted);
     untracked(() => {
@@ -306,7 +284,7 @@ function AddHostSection(props: { server: string; servers: () => string[]; create
       if (previous !== next) retire(previous);
       const config = next.config();
       const changed = config.sandbox !== chosen;
-      if (changed || config.server !== origin) next.change({ server: origin, sandbox: chosen }, false);
+      if (changed) next.change({ sandbox: chosen }, false);
       draft.set(next);
       if ((changed || !next.inspection()) && !next.inspecting()) void next.refresh();
     });
@@ -319,23 +297,22 @@ function AddHostSection(props: { server: string; servers: () => string[]; create
     return name;
   };
   const name = () => named() ?? suggested();
-  const others = () => hosts.forServer(server());
+  const others = () => hosts.list();
   const inspection = () => draft()?.inspection();
   const noModels = () => Boolean(inspection() && !inspection()!.models.length);
   const distros = () => (sandbox() === "wsl" ? wslDistributions() : undefined);
   function pair() {
     const target = untracked(draft);
     const hostName = untracked(name).trim();
-    const origin = untracked(server);
     if (!target || action.busy() || !hostName) return;
     void action.run(async () => {
-      target.change({ server: origin, name: hostName }, false);
-      const outcome = await target.start({ pairing: { create: () => props.createPairing(origin, hostName), replace: false } });
+      target.change({ name: hostName }, false);
+      const outcome = await target.start();
       if (!outcome.ok) throw new Error(outcome.error ?? "The host didn't start.");
       finished = true;
       props.added();
       await hosts.add(target);
-    }, `${hostName} is pairing with ${hostOf(origin)}. It appears under that server's Hosts once it is online.`);
+    }, `${hostName} is starting. It appears under Settings › Hosts, as one of your devices, once it is online.`);
   }
   return (
     <>
@@ -343,14 +320,8 @@ function AddHostSection(props: { server: string; servers: () => string[]; create
         action={props.cancel ? <Button small variant="ghost" label="Cancel" testID="this-computer-add-cancel" onPress={props.cancel} /> : undefined}>
         <CardBody>
           <Small>{others().length
-            ? `Pair another host on ${computerName} with ${hostOf(server())} in one step: no code to copy. It is a host of its own, beside ${others().map(host => host.name()).join(", ")}, with its own sandbox and models.`
-            : `Pair ${computerName} with ${hostOf(server())} as your host in one step: no code to copy.`}</Small>
-          <If when={props.servers().length > 1}>
-            <Field label="Pikibun server">
-              <Select<string> testID="this-computer-server-choice" label="Pikibun server" value={server()} disabled={action.busy()}
-                options={props.servers().map(origin => ({ value: origin, label: displayOrigin(origin) }))} onChange={value => server.set(value)} />
-            </Field>
-          </If>
+            ? `Start another host on ${computerName} in one step: no code to copy. It is a host of its own, beside ${others().map(host => host.name()).join(", ")}, with its own sandbox and models, and becomes one of your devices.`
+            : `Make ${computerName} your host in one step: no code to copy. It becomes one of your devices, and runs your sessions while Pikibun is open.`}</Small>
           <Field label="Host name">
             <TextField testID="this-computer-name" value={name()} onChange={value => named.set(value)} maxLength={120} onSubmit={pair} />
           </Field>
@@ -381,7 +352,7 @@ function AddHostSection(props: { server: string; servers: () => string[]; create
             <Small>{`${inspection()!.modelsError ?? "Pi has no models to offer yet."} Sign Pi in to a provider ${draft()!.environment.wsl ? "in" : "on"} ${draft()!.where()} below first.`}</Small>
           </If>
           <View style={{ flexDirection: "row" }}>
-            <Button variant="primary" testID="this-computer-pair-button" label={action.busy() ? "Pairing" : "Pair host"} busy={action.busy()}
+            <Button variant="primary" testID="this-computer-pair-button" label={action.busy() ? "Starting" : "Start host"} busy={action.busy()}
               disabled={!name().trim() || !draft() || !inspection() || Boolean(inspection()?.unsupported)} onPress={pair} />
           </View>
           <Feedback error={action.error()} notice={action.notice()} />
@@ -413,7 +384,7 @@ function sandboxHint(sandbox: LocalSandbox): string {
   }
 }
 
-function HostPage(props: { id: string; server: string; createPairing: CreatePairing; renameHost: RenameHost; back: () => void }) {
+function HostPage(props: { id: string; back: () => void }) {
   const hosts = localHosts();
   const loaded = signal(false);
   void hosts.load().finally(() => loaded.set(true));
@@ -435,7 +406,7 @@ function HostPage(props: { id: string; server: string; createPairing: CreatePair
           <>
             <CommandSection environment={current().environment} busy={current().inspecting()} refresh={async () => { await current().refresh(); return untracked(() => current().problem()); }} />
             <UpdatingSection environment={current().environment} />
-            <HostSection host={current()} createPairing={props.createPairing} renameHost={props.renameHost} />
+            <HostSection host={current()} />
             <If when={current().inspection()}>
               <SandboxSection host={current()} />
               <ModelsSection host={current()} />
@@ -450,10 +421,9 @@ function HostPage(props: { id: string; server: string; createPairing: CreatePair
   );
 }
 
-function HostSection(props: { host: LocalHost; createPairing: CreatePairing; renameHost: RenameHost }) {
+function HostSection(props: { host: LocalHost }) {
   const host = props.host;
   const action = createAction();
-  const name = signal(untracked(() => host.name()));
   const renameAction = createAction();
   const renaming = signal(false);
   const newName = signal("");
@@ -462,38 +432,16 @@ function HostSection(props: { host: LocalHost; createPairing: CreatePairing; ren
     const next = untracked(newName).trim();
     if (renameAction.busy() || !next) return;
     if (next === untracked(() => host.name())) { renaming.set(false); return; }
-    const origin = untracked(server);
-    const connectorId = untracked(() => host.running()?.connectorId ?? host.config().connectorIds?.at(-1));
-    let onServer = false;
-    const saved = await renameAction.run(async () => {
-      if (connectorId) {
-        try {
-          await props.renameHost(origin, connectorId, next);
-          onServer = true;
-        } catch (error) {
-          if (!(error instanceof ApiError && error.status === 404)) throw error;
-        }
-      }
-      host.change({ name: next });
-      name.set(next);
-    }, () => (onServer ? `Renamed to ${next}, here and on ${hostOf(origin)}.` : `Renamed to ${next} here. Rename it on ${hostOf(origin)} too, under Settings › Hosts.`));
+    const saved = await renameAction.run(async () => { host.change({ name: next }); },
+      () => `Renamed to ${next} here. Your other devices keep the name it was given when it became one of them.`);
     if (saved) renaming.set(false);
   }
-  const server = () => host.server();
-  const pairingProblem = () => {
-    const inspection = host.inspection();
-    return Boolean(inspection && !host.paired() && (inspection.pairedServer || inspection.pairingError));
+  const whose = () => {
+    const identity = host.identity();
+    if (host.inspection()?.identityError) return host.inspection()!.identityError!;
+    if (!identity?.person) return "Nobody's device yet: it becomes one of yours when it starts";
+    return `A device of ${identity.name ?? "an identity without a name"} (${identity.person.slice(0, 8)}…)`;
   };
-  function pair() {
-    const hostName = untracked(name).trim();
-    if (action.busy() || !hostName) return;
-    const origin = untracked(server);
-    void action.run(async () => {
-      host.change({ name: hostName });
-      const outcome = await host.start({ pairing: { create: () => props.createPairing(origin, hostName), replace: untracked(pairingProblem) } });
-      if (!outcome.ok) throw new Error(outcome.error ?? "The host didn't start.");
-    }, `${hostName} is pairing with ${hostOf(origin)}. It appears under that server's Hosts once it is online.`);
-  }
   const start = () => void action.run(async () => {
     const outcome = await host.start();
     if (!outcome.ok) throw new Error(outcome.error ?? "The host didn't start.");
@@ -504,52 +452,36 @@ function HostSection(props: { host: LocalHost; createPairing: CreatePairing; ren
   });
   return (
     <Section title={host.name()} testID="this-computer-server"
-      info={`This host runs sessions for ${hostOf(server())} on ${computerName}, as pikibun connect does, while Pikibun is open. It starts again at the next launch if it was running when the app quit.`}>
+      info={`This host runs sessions on ${computerName}, as pikibun connect does, while Pikibun is open. It starts again at the next launch if it was running when the app quit.`}>
       <If when={host.inspection() || host.state() !== "stopped"}
         else={<Row title={host.problem() ? `${host.name()} can't start yet` : `Checking ${host.where()}…`} hint={host.problem() ? "Pikibun's command is needed first: see above." : undefined} />}>
-        <If when={host.paired() || host.state() !== "stopped"}
-          else={
-            <CardBody testID="this-computer-repair">
-              <Small>{pairingProblem()
-                ? `This host's pairing for ${hostOf(server())} can't be used (${host.inspection()?.pairedServer ?? "it can't be read"}). Pairing again replaces it; the old host stays in that Pikibun, offline, until you remove it there.`
-                : `This host isn't paired with ${hostOf(server())} yet. Pair it in one step: no code to copy.`}</Small>
-              <Field label="Host name">
-                <TextField testID="this-computer-name" value={name()} onChange={value => name.set(value)} maxLength={120} onSubmit={pair} />
-              </Field>
-              <View style={{ flexDirection: "row" }}>
-                <Button variant="primary" testID="this-computer-pair-button" label={action.busy() ? "Pairing" : pairingProblem() ? "Pair again" : "Pair host"} busy={action.busy()}
-                  disabled={!name().trim() || Boolean(host.inspection()?.unsupported)} onPress={pair} />
-              </View>
-              <Feedback error={action.error()} notice={action.notice()} />
-            </CardBody>
-          }>
-          <Row title={`${host.name()} is a host of ${hostOf(server())}`} hint={isolation(host)} trailing={<>
-            {stateBadge(host)}
-            <Button small variant="outline" icon="pencil" label="Rename" testID="this-computer-rename" disabled={renameAction.busy()} onPress={openRename} />
-          </>} />
-          <FormSheet open={renaming()} title={`Rename ${host.name()}`} onClose={() => { if (!renameAction.busy()) renaming.set(false); }} testID="this-computer-rename-sheet"
-            footer={<>
-              <Button label="Cancel" disabled={renameAction.busy()} onPress={() => renaming.set(false)} />
-              <Button testID="this-computer-rename-save" variant="primary" label={renameAction.busy() ? "Saving…" : "Rename"} disabled={renameAction.busy() || !newName().trim()}
-                onPress={() => void rename()} />
-            </>}>
-            <Field label="Host name" hint={`How ${hostOf(server())} lists this host, here and under Settings › Hosts`}>
-              <TextField testID="this-computer-rename-name" value={newName()} onChange={value => newName.set(value)} maxLength={120} autoFocus onSubmit={() => void rename()} />
-            </Field>
-            <Feedback error={renameAction.error()} />
-          </FormSheet>
-          <CardBody>
-            <If when={!renaming() && renameAction.notice()}><Feedback notice={renameAction.notice()} /></If>
-            <If when={host.error() && host.state() === "stopped"}><Banner tone="danger" title="The host stopped">{host.error()}</Banner></If>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <If when={host.state() === "stopped"}
-                else={<Button variant="outline" testID="this-computer-stop" label="Stop host" disabled={action.busy() || host.state() === "stopping"} onPress={stop} />}>
-                <Button variant="primary" testID="this-computer-start" label="Start host" busy={action.busy()} onPress={start} />
-              </If>
-            </View>
-            <Feedback error={action.error()} notice={action.notice()} />
-          </CardBody>
-        </If>
+        <Row title={`${host.name()} is a host on ${computerName}`} hint={isolation(host)} trailing={<>
+          {stateBadge(host)}
+          <Button small variant="outline" icon="pencil" label="Rename" testID="this-computer-rename" disabled={renameAction.busy()} onPress={openRename} />
+        </>} />
+        <Row title="Whose device" testID="this-computer-identity" hint={whose()} trailing={host.device() ? <Value>{`${host.device()!.slice(0, 8)}…`}</Value> : undefined} />
+        <FormSheet open={renaming()} title={`Rename ${host.name()}`} onClose={() => { if (!renameAction.busy()) renaming.set(false); }} testID="this-computer-rename-sheet"
+          footer={<>
+            <Button label="Cancel" disabled={renameAction.busy()} onPress={() => renaming.set(false)} />
+            <Button testID="this-computer-rename-save" variant="primary" label={renameAction.busy() ? "Saving…" : "Rename"} disabled={renameAction.busy() || !newName().trim()}
+              onPress={() => void rename()} />
+          </>}>
+          <Field label="Host name" hint={`How this app lists the host. A host that isn't one of your devices yet takes it as its device's name when it starts`}>
+            <TextField testID="this-computer-rename-name" value={newName()} onChange={value => newName.set(value)} maxLength={100} autoFocus onSubmit={() => void rename()} />
+          </Field>
+          <Feedback error={renameAction.error()} />
+        </FormSheet>
+        <CardBody>
+          <If when={!renaming() && renameAction.notice()}><Feedback notice={renameAction.notice()} /></If>
+          <If when={host.error() && host.state() === "stopped"}><Banner tone="danger" title="The host stopped">{host.error()}</Banner></If>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <If when={host.state() === "stopped"}
+              else={<Button variant="outline" testID="this-computer-stop" label="Stop host" disabled={action.busy() || host.state() === "stopping"} onPress={stop} />}>
+              <Button variant="primary" testID="this-computer-start" label="Start host" busy={action.busy()} disabled={Boolean(host.inspection()?.unsupported)} onPress={start} />
+            </If>
+          </View>
+          <Feedback error={action.error()} notice={action.notice()} />
+        </CardBody>
       </If>
     </Section>
   );
@@ -786,7 +718,7 @@ function HostActivitySection(props: { host: LocalHost; removed: () => void }) {
   const remove = () => void action.run(async () => {
     const sure = await confirm({
       title: `Remove ${host.name()}?`,
-      message: `${computerTitle} stops this host for ${hostOf(host.server())} and forgets it here. The host stays in that Pikibun's Settings › Hosts, offline, until you remove it there, and its sessions' files stay in its folder.`,
+      message: `${computerTitle} stops this host and forgets it here. It stays one of your devices, offline, until you remove it under Settings › Profile › Devices, and its sessions' files stay in its folder.`,
       confirmLabel: "Remove",
       destructive: true,
     });
@@ -799,7 +731,6 @@ function HostActivitySection(props: { host: LocalHost; removed: () => void }) {
     <Section title="Host" testID="this-computer-activity"
       action={<Button small variant="ghost" icon="refresh" label="Refresh" testID="this-computer-refresh" disabled={host.inspecting()} onPress={() => void host.refresh()} />}>
       <Row title="State directory" hint={<Value monospace>{host.inspection()?.stateDir ?? host.config().stateDir ?? "pikibun connect's"}</Value>} />
-      <If when={host.inspection()?.pairedServer}>{server => <Row title="Paired with" trailing={server()} />}</If>
       <ActivityRows lines={logs()} />
       <If when={host.stateDir}>
         <CardBody>

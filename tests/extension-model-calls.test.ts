@@ -12,7 +12,6 @@ import type { CompleteAnswer, CompleteRequest } from "../apps/runner/src/extensi
 import { SessionExtensions, type ExtensionHost } from "../apps/runner/src/extensions/adapter.js";
 import type { LoadedSource } from "../apps/runner/src/extensions/load.js";
 import { refusedChannel } from "../apps/runner/src/extensions/process.js";
-import { withHostToolCapabilities } from "../apps/runner/src/host-capabilities.js";
 
 async function directory(t: TestContext): Promise<string> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "extension-model-calls-")));
@@ -244,10 +243,6 @@ test("an extension's model calls are budgeted per source over an hour, and each 
   assert.deepEqual([completeLimits.atOnce, completeLimits.perHour, completeLimits.auditPerHour], [4, 120, 600]);
   assert.deepEqual([new ModelCallBudget().limit("npm:guard@1.0.0"), new ModelCallBudget().limit("piki:prompt-audit")], [120, 600],
     "Pikibun's own prompt audit, which refuses a message it can't check, has a budget no person's messages reach");
-  const base = { platform: "linux", sandbox: true, productionShell: false };
-  assert.equal(withHostToolCapabilities(base).modelCalls, true);
-  assert.equal("modelCalls" in withHostToolCapabilities(base, { extensionModelCalls: false }), false, "a connector started with --no-extension-model-calls doesn't announce them");
-  assert.equal(withHostToolCapabilities(base, { extensionModelCalls: false }).requiredExtensions, true);
 
   const usage = { input: 10, output: 5, cacheRead: 1, cacheWrite: 2, totalTokens: 18, cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 } };
   const registry = { find: () => undefined, streamSimple: () => ({ result: async () => ({ content: [{ type: "text", text: "ok" }], stopReason: "stop", provider: "fixture", model: "auditor-2", usage }) }) } as unknown as ModelRegistry;

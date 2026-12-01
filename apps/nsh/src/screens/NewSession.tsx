@@ -19,9 +19,8 @@ import { createDraft, forgetSentDraft, newSessionDraftId, saveDraft } from "../l
 import { randomId } from "../lib/format";
 import type { PageRoute } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
-import { thisComputerHostIds } from "../lib/this-computer";
+import { thisComputerDevices } from "../lib/this-computer";
 import type { WorkspaceTab } from "../lib/workspace-tabs";
-import { OwnJoinRequests } from "../settings/join-requests";
 import { control, palette, radius, text } from "../theme";
 import { Logo } from "../logo";
 import { Banner, Button, Chip, EmptyState, Feedback, IconButton, Loading, Note, Picker, Small } from "../ui";
@@ -64,7 +63,6 @@ export function NewSessionForm(props: { onStarted: (sessionId: string) => void; 
                     </Text>
                     <Button testID="home-new-workspace" variant="primary" large label="New workspace" onPress={() => creating.set(true)} />
                     <Small center>Joining a team? Open the invite link an owner or admin shared, or ask them to add you with your User ID from Settings.</Small>
-                    <View style={{ alignSelf: "stretch" }}><OwnJoinRequests /></View>
                   </View>
                   <NewWorkspaceSheet open={creating()} onClose={() => creating.set(false)} created={created => chosen.set(created.id)} />
                 </Scroll>
@@ -107,7 +105,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     return (connectors() ?? []).filter(host => offering.has(host.id) && !host.revokedAt)
       .sort((a, b) => Number(b.ownerId === user.id) - Number(a.ownerId === user.id));
   });
-  const thisComputerHost = () => { const ids = personal() ? thisComputerHostIds() : []; return ids.length ? hosts().find(item => ids.includes(item.id) && item.online) : undefined; };
+  const thisComputerHost = () => { const ids = personal() ? thisComputerDevices() : []; return ids.length ? hosts().find(item => ids.includes(item.id) && item.online) : undefined; };
   const manualHost = () => hosts().find(item => item.id === choice()) ?? thisComputerHost() ?? hosts().find(item => item.id === data.lastChat()?.connectorId)
     ?? hosts().find(item => item.online) ?? hosts()[0];
   const autoMode = createAutoMode(() => props.workspace.id);
@@ -139,7 +137,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     return Boolean(current?.online && !current.revokedAt && availableModel() && (current.ownerId === user.id || current.workspaceIds.includes(props.workspace.id)));
   };
   const sourceCount = () => { const list = repos.data(); return list ? list.sources ?? list.repositories.length : 0; };
-  const repositoriesReady = () => Boolean(repositories() && !repos.error() && !repos.loading() && (sourceCount() || !repositoriesRequired()));
+  const repositoriesReady = () => repos.waits() || Boolean(repositories() && !repos.error() && !repos.loading() && (sourceCount() || !repositoriesRequired()));
   const trusted = () => !foreign() || Boolean(host() && trustedHost() === host()!.id);
   const hostSessions = () => Boolean(host()?.hostSessions);
   const runOnHost = () => hostSessions() && (onHost() ?? (data.environmentChosen(host()?.id) ?? (foreign() ? "sandbox" : "host")) === "host");
@@ -213,7 +211,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const hostState = (item: ConnectorInfo) => item.revokedAt ? "Revoked" : !item.online ? "Offline" : item.capabilities.unsandboxed ? "Unsandboxed"
     : !item.capabilities.sandbox ? "Sandbox unverified" : "Online";
   const blocking = (): { tone: "danger" | "warning" | "info"; title: string; text: string; retry?: () => void; refresh?: boolean; trust?: ConnectorInfo; action?: JSX.Element } | null => {
-    if (repos.error()) return { tone: "warning", title: "Unable to load sources", text: repos.error(), retry: repos.refresh };
+    if (repos.error() && !repos.waits()) return { tone: "warning", title: "Unable to load sources", text: repos.error(), retry: repos.refresh };
     if (repositories() && !sourceCount() && repositoriesRequired()) {
       return { tone: "warning", title: "No sources in this workspace", text: "Sessions need at least one source, such as a repository or a Notion page. Workspace owners and admins add them in workspace settings.",
         action: settings(workspaceSettings, "Add a source", "new-add-source", "sources") };
@@ -222,8 +220,8 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     if (connections.error()) return { tone: "warning", title: "Unable to check host", text: connections.error(), refresh: true };
     if (loading() || !modelList() || !connectors()) return null;
     if (!hosts().length) {
-      return { tone: "info", title: "No host to chat with yet", text: "Pair your own Pi to chat with its models, or ask a workspace member to share their host here.",
-        action: settings({ name: "settings", section: "hosts" }, "Pair a host", "new-pair-host") };
+      return { tone: "info", title: "No host takes sessions from you here yet", text: "Enrol a host of your own as one of your devices, or ask a member to share theirs with this workspace under Settings › Hosts, and an owner or admin to accept it.",
+        action: settings({ name: "settings", section: "hosts" }, "Hosts", "new-pair-host") };
     }
     const current = host();
     if (!current) return null;
@@ -231,6 +229,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     if (!availableModel()) return { tone: "warning", title: "Model no longer offered", text: `This model is no longer offered by ${current.name}. Ask the host owner to restore it; no substitute will be chosen.`, refresh: true };
     if (!available()) return { tone: "warning", title: `${current.name} is unavailable`, text: current.revokedAt ? "This host was revoked." : !current.online ? "It must reconnect before work can run." : "This host isn't shared with this workspace.", refresh: true };
     if (foreign()) return { tone: "warning", title: `Hosted by ${current.ownerName}`, text: "", trust: current };
+    if (repos.waits()) return { tone: "info", title: "The session starts with an empty worktree", text: repos.error() };
     return null;
   };
 

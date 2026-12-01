@@ -1,5 +1,7 @@
 # Host hardware and placement of sub-task sessions
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Two pieces that build on each other:
 
 1. **Hardware reports.** Each connector tells the Pikibun server what machine it runs on: operating system, CPU,

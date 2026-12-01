@@ -1,16 +1,31 @@
+import type { HostFacet } from "./host-settings.js";
+import type { RemoteMcpTransport } from "../../../../packages/shared/src/remote-mcp.js";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { DeviceStatement, Signed } from "../../../../packages/shared/src/identity.js";
-import { parseMeshAddress, validRelayUrl, type MeshAddress } from "../../../../packages/shared/src/mesh.js";
-import type { LogLine } from "../failure-log.js";
-import { writePrivate, type IdentityStore } from "../identity.js";
+import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
+import { MeshEndpoint, MeshError, type MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
+import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys.js";
+import type { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
+import { FailureLog, type LogLine } from "../failure-log.js";
+import { writePrivate } from "../private-file.js";
+import { ImportedMembers } from "../imported-members.js";
 import { ConnectorSetupError } from "../protocol.js";
-import { deviceKey } from "./device-key.js";
-import { MeshEndpoint, type MeshRelays } from "./endpoint.js";
-import { loadIroh, type Iroh } from "./iroh.js";
+import { MeshControl } from "./control.js";
+import { deviceKey, savedDeviceKey } from "./device-key.js";
+import { irohTransport, meshReporter, type Iroh } from "./iroh.js";
+import { HostLogs, recoverySaved } from "./logs.js";
+import type { ServerSessions, SessionAuthority, SessionRuntime } from "./runtime.js";
+import { MeshSessions } from "./sessions.js";
+import { fileLogStore } from "./storage.js";
 
 const STATUS_FILE = "mesh.json";
 const STATUS_LIMIT = 8192;
+const MESH_DIRECTORY = "mesh";
+const FIRST_SYNC_MS = 3_000;
+const SYNC_MS = 5 * 60_000;
+
+export const meshDirectory = (directory: string): string => join(directory, MESH_DIRECTORY);
+export const meshLogStore = (directory: string): LogStore => fileLogStore(join(directory, MESH_DIRECTORY, "logs"));
 
 export const MESH_RELAYS_ENV = "PIKIBUN_MESH_RELAYS";
 
@@ -18,6 +33,15 @@ export interface HostMeshOptions {
   relays?: MeshRelays;
   bind?: string;
   iroh?: Iroh;
+  name?: string;
+  syncMs?: number;
+  background?: boolean;
+  sessions?(authority: SessionAuthority, device: string): SessionRuntime | Promise<SessionRuntime>;
+  served?: ServerSessions;
+  enrol?: string;
+  host?: HostFacet;
+  mcp?: RemoteMcpTransport;
+  now?(): number;
 }
 
 export interface HostMeshHooks {
@@ -40,9 +64,16 @@ export function meshRelays(given?: readonly string[], env: string | undefined = 
   return values;
 }
 
-export function meshAnnouncer(write: (line: string) => void, relays: MeshRelays = "default"): (address: MeshAddress) => void {
+export const RECOVERY_REMINDER = "This computer still keeps your identity's recovery code. Write it down (\"pikibun mesh recovery\"), then delete it here (\"pikibun mesh recovery --forget\").";
+
+export function meshAnnouncer(write: (line: string) => void, relays: MeshRelays = "default", directory?: string): (address: MeshAddress) => void {
   let announced: string | undefined;
+  let reminded = false;
   return address => {
+    if (directory && !reminded) {
+      reminded = true;
+      void recoverySaved(meshDirectory(directory)).then(saved => { if (saved) write(RECOVERY_REMINDER); });
+    }
     if (!address.relay && relays !== "none" && announced === undefined) return;
     const line = `Mesh endpoint: device ${address.device}, ${address.relay ? `through the relay ${address.relay}` : "with no relay"}. "pikibun mesh status" shows its address.`;
     if (line === announced) return;
@@ -66,48 +97,138 @@ export async function readMeshStatus(directory: string): Promise<MeshStatus | un
   }
 }
 
+export class AnotherPerson extends ConnectorSetupError {}
+
+export async function hostIdentity(directory: string): Promise<{ device: string; person?: string; name?: string } | undefined> {
+  const key = await savedDeviceKey(directory);
+  if (!key) return undefined;
+  const logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), undefined);
+  const person = await logs.savedPerson();
+  if (!person) return { device: key.publicKey };
+  const name = (await logs.store.user(person).catch(() => undefined))?.settings.name;
+  return { device: key.publicKey, person, ...(typeof name === "string" && name.trim() ? { name: name.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 100) } : {}) };
+}
+
+async function enrolled(logs: HostLogs, given: string): Promise<void> {
+  const code = decodeMeshCode(given);
+  if (code?.kind !== "enrol") throw new ConnectorSetupError("That isn't a code that enrols a device.");
+  const known = await logs.known();
+  if (known === code.person) return;
+  if (known !== undefined) throw new AnotherPerson("This host is a device of another identity already: it has its own logs and may run sessions for it. Start it as it is, or give it a state directory of its own.");
+  await logs.enrolWith(code);
+}
+
 export class HostMesh {
+  readonly #failures: FailureLog;
   #recording: Promise<void> = Promise.resolve();
   #closed = false;
+  #control?: MeshControl;
+  #timers: NodeJS.Timeout[] = [];
+  #syncing?: Promise<unknown>;
+  #runtime?: SessionRuntime;
 
-  private constructor(readonly endpoint: MeshEndpoint, private readonly identity: IdentityStore, private readonly statusPath: string, private readonly hooks: HostMeshHooks) {}
+  private constructor(readonly endpoint: MeshEndpoint, readonly logs: HostLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
+    private readonly hooks: HostMeshHooks) {
+    this.#failures = new FailureLog(hooks.log);
+  }
 
-  static async start(directory: string, identity: IdentityStore, options: HostMeshOptions = {}, hooks: HostMeshHooks = {}): Promise<HostMesh> {
+  static async start(directory: string, options: HostMeshOptions = {}, hooks: HostMeshHooks = {}): Promise<HostMesh> {
     const key = await deviceKey(directory);
-    await identity.device(key.publicKey);
     const pending: MeshAddress[] = [];
     let started: HostMesh | undefined;
+    let logs: HostLogs | undefined;
+    let sessions: MeshSessions | undefined;
+    let imported: ImportedMembers | undefined;
     const endpoint = await MeshEndpoint.open({
-      iroh: options.iroh ?? loadIroh(), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
-      ...(hooks.log ? { log: hooks.log } : {}),
+      transport: irohTransport(options.iroh), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
+      report: meshReporter(hooks.log), ...(options.now ? { now: options.now } : {}),
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
+      handle: (request, peer, asked) => {
+        if (!logs || !sessions || !imported || !started) throw new MeshError(503, "This host is still starting");
+        if (isMeshSessionRequest(request)) return sessions.answer(request, peer, asked);
+        if (request.type === "own") return sessions.own.answer(request, peer, asked);
+        if (request.type === "through") return sessions.through(request, peer, asked);
+        if (request.type === "relay") return sessions.relay(request, peer, asked);
+        if (request.type === "bundle") return sessions.bundle(request, peer, asked);
+        if (request.type === "parcel") return sessions.parcel(request, peer, asked);
+        if (request.type === "lent") return sessions.lent(request, peer, asked);
+        const answering = logs;
+        return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
+      },
     });
-    const mesh = new HostMesh(endpoint, identity, join(directory, STATUS_FILE), hooks);
-    started = mesh;
-    mesh.#record(pending.at(-1) ?? endpoint.address());
-    await mesh.#recording;
-    return mesh;
+    let runtime: SessionRuntime | undefined;
+    try {
+      const reviewing: { sessions?: MeshSessions } = {};
+      logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
+        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); } });
+      if (options.enrol !== undefined) await enrolled(logs, options.enrol);
+      const person = await logs.person();
+      const failures = new FailureLog(hooks.log);
+      imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));
+      sessions = new MeshSessions(meshDirectory(directory), logs, endpoint,
+        { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}), ...(options.host ? { host: options.host } : {}), ...(options.mcp ? { mcp: options.mcp } : {}) });
+      reviewing.sessions = sessions;
+      if (options.sessions) {
+        runtime = await options.sessions(sessions.authority(), key.publicKey);
+        await sessions.serve(runtime);
+      }
+      const mesh = new HostMesh(endpoint, logs, sessions, person, join(directory, STATUS_FILE), hooks);
+      mesh.#runtime = runtime;
+      started = mesh;
+      if (options.background !== false) void runtime?.resume?.().catch(error => mesh.#failures.report("Resuming the mesh's sessions failed", error));
+      mesh.#record(pending.at(-1) ?? endpoint.address());
+      await mesh.#recording;
+      if (options.background !== false) mesh.#background(directory, options.syncMs ?? SYNC_MS);
+      return mesh;
+    } catch (error) {
+      await endpoint.close();
+      await runtime?.close().catch(() => {});
+      throw error;
+    }
   }
 
   get device(): string { return this.endpoint.device; }
 
   address(): MeshAddress { return this.endpoint.address(); }
 
-  statement(): Promise<Signed<DeviceStatement>> { return this.identity.device(this.endpoint.device); }
+  #background(directory: string, every: number): void {
+    this.#control = new MeshControl(meshDirectory(directory), this.logs, this.sessions, this.hooks.log);
+    this.#control.start();
+    const first = setTimeout(() => { void this.sync(); }, Math.min(FIRST_SYNC_MS, every));
+    const repeated = setInterval(() => { void this.sync(); }, every);
+    first.unref();
+    repeated.unref();
+    this.#timers.push(first, repeated);
+  }
+
+  sync(): Promise<unknown> {
+    if (this.#closed) return Promise.resolve();
+    this.#syncing ??= this.logs.sync().catch(error => this.#failures.report("Syncing the mesh's logs failed", error)).then(() => this.sessions.review())
+      .finally(() => { this.#syncing = undefined; });
+    return this.#syncing;
+  }
 
   #record(address: MeshAddress): void {
     if (this.#closed) return;
     const status = JSON.stringify({ version: 1, pid: process.pid, address, updatedAt: new Date().toISOString() });
     this.#recording = this.#recording.then(async () => {
-      if (!this.#closed) await writePrivate(this.statusPath, status, "replace");
+      if (this.#closed) return;
+      await writePrivate(this.statusPath, status, "replace");
+      await this.logs.publish(address).catch(error => this.#failures.report("Recording this host's address in its person's log failed", error));
     }).catch(() => {});
     try { this.hooks.onAddress?.(address); } catch { }
   }
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.#control?.stop();
+    for (const timer of this.#timers) clearTimeout(timer);
+    this.logs.close();
+    await this.sessions.close();
     await this.endpoint.close();
     await this.#recording;
+    await this.#syncing;
+    await this.#runtime?.close().catch(error => this.#failures.report("Closing the mesh's sessions failed", error));
     await rm(this.statusPath, { force: true });
   }
 }

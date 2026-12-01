@@ -22,8 +22,7 @@ import type { LoadedSource } from "./extensions/load.js";
 import { messageHash, parseChatImages, type ChatImage } from "../../../packages/shared/src/chat-images.js";
 import { parseUploadChunk, type UploadResult } from "../../../packages/shared/src/file-uploads.js";
 import type { MediaRange, MediaRangeRequest } from "../../../packages/shared/src/media.js";
-import { requestKey, RunnerError, stableJson } from "./protocol.js";
-import type { IdentityStore } from "./identity.js";
+import { controlPlane, requestKey, RunnerError, stableJson } from "./protocol.js";
 import { localChangesRequest, type LocalChanges, type LocalChangesRequest } from "../../../packages/shared/src/local-changes.js";
 import { LOCAL_CHANGES_SECONDS, localChangesCommand, NotARepository, parseLocalChanges } from "./local-changes.js";
 import type { ToolDefinition } from "../../../packages/shared/src/tool-definitions.js";
@@ -146,7 +145,7 @@ interface RunnerBackup {
 const MAX_QUEUED_IMAGE_BYTES = 16 * 1024 * 1024;
 const readOnlyTools = ["identity", "read", "ls", "grep", "find", "show_image"];
 export type RunnerConfig = {
-  dataDir: string; controlPlaneUrl: string; sharedSecret: string; allowFaux: boolean; allowTestShell?: boolean; fetch?: typeof fetch;
+  dataDir: string; controlPlaneUrl?: string; sharedSecret?: string; allowFaux: boolean; allowTestShell?: boolean; fetch?: typeof fetch;
   connectorId?: string;
   privateEnvironment?: readonly string[];
   authorize?: (request: AuthorizationRequest) => Promise<AuthorizationResult>;
@@ -166,7 +165,6 @@ export type RunnerConfig = {
   resolveModels?: (model: ModelDefinition) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel }>;
   readBackup?: (restore: RestoreDescriptor, targetSessionId: string) => Promise<Uint8Array>;
   compaction?: CompactionSettings;
-  portable?: { store: IdentityStore; detached?(sessionId: string): Promise<void> };
   repositoryCache?: RepositoryCache;
   buildCacheStore?: BuildCacheStore;
   buildCaches?: (sessionId: string, senderId: string | null) => Promise<SessionBuildCaches>;
@@ -399,9 +397,10 @@ export class RunnerSession {
     this.#skills = new SessionSkills({ find, read, text: piText, providedText: path => skillFiles.text(path), provided: async () => {
       const host = this.#hostExtensions;
       if (this.closing || this.#packed) return [];
-      if (!host || !this.config.extensions) return skillFiles.sync([]);
+      const offered = this.config.extensions ? (await this.config.extensions.workspace(this.binding.session.workspaceId).catch(() => undefined))?.skills ?? [] : [];
+      if (!host || !this.config.extensions) return skillFiles.sync(offered);
       const sources = (await this.extensionChoice()).chosen.map(item => item.source).filter(source => host.isOpen(source));
-      return skillFiles.sync(await host.skills(sources));
+      return skillFiles.sync([...await host.skills(sources), ...offered]);
     } });
     this.#commands = new SessionCommands({
       compact: (run, instructions) => this.compact(run, instructions),
@@ -537,9 +536,10 @@ export class RunnerSession {
     try {
       const direct = await this.#direct?.forward(request);
       if (direct) return direct;
-      return await (this.config.gitRelay ? this.config.gitRelay(sessionId, request)
-        : relayGitRequest(this.config.fetch ?? fetch, `${this.config.controlPlaneUrl}${relayPath("/api/internal", sessionId, request)}`,
-          { authorization: `Bearer ${this.config.sharedSecret}` }, request, AbortSignal.timeout(60 * 60 * 1000)));
+      if (this.config.gitRelay) return await this.config.gitRelay(sessionId, request);
+      const control = controlPlane(this.config);
+      return await relayGitRequest(this.config.fetch ?? fetch, `${control.url}${relayPath("/api/internal", sessionId, request)}`,
+        { authorization: `Bearer ${control.secret}` }, request, AbortSignal.timeout(60 * 60 * 1000));
     } catch (error) {
       if (egressReadServices.includes(request.service) && refused(error)) this.#mirrors?.forget(request.bindingId);
       throw error;
@@ -581,8 +581,9 @@ export class RunnerSession {
     try {
       if (this.config.authorize) result = await this.config.authorize(body);
       else {
-        const response = await (this.config.fetch ?? fetch)(`${this.config.controlPlaneUrl}/api/internal/authorize`, {
-          method: "POST", headers: { authorization: `Bearer ${this.config.sharedSecret}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(1500), redirect: "error",
+        const control = controlPlane(this.config);
+        const response = await (this.config.fetch ?? fetch)(`${control.url}/api/internal/authorize`, {
+          method: "POST", headers: { authorization: `Bearer ${control.secret}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(1500), redirect: "error",
         });
         if (!response.ok) throw new RunnerError(403, "Authorization denied");
         result = await response.json() as AuthorizationResult;
@@ -646,8 +647,8 @@ export class RunnerSession {
     } finally { await harness.close(context); }
   }
 
-  async rebind(sources: readonly string[] = [this.binding.session.id]): Promise<void> {
-    await this.initializeRepositories();
+  async rebind(sources: readonly string[] = [this.binding.session.id], options: { files?: boolean; interrupted?: string } = {}): Promise<void> {
+    if (options.files !== false) await this.initializeRepositories();
     const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model)
       : { models: runnerModels(this.binding.model, this.config.allowFaux) };
     const storage = await this.openStorage();
@@ -687,7 +688,7 @@ export class RunnerSession {
           delete approval.reviewHash;
           if (approval.status === "pending") {
             approval.status = "interrupted";
-            approval.result = "The session moved to another server; a new operation needs asking again.";
+            approval.result = options.interrupted ?? "The session moved to another server; a new operation needs asking again.";
           }
         }
         doc.json = JSON.stringify(state);
@@ -1883,8 +1884,9 @@ export class RunnerSession {
   }
 
   private async controlPlane<T>(path: string, body: unknown): Promise<T> {
-    const response = await (this.config.fetch ?? fetch)(`${this.config.controlPlaneUrl}${path}`, {
-      method: "POST", headers: { authorization: `Bearer ${this.config.sharedSecret}`, "content-type": "application/json" },
+    const control = controlPlane(this.config);
+    const response = await (this.config.fetch ?? fetch)(`${control.url}${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${control.secret}`, "content-type": "application/json" },
       body: JSON.stringify(body), signal: AbortSignal.timeout(30_000), redirect: "error",
     });
     const text = await response.text();
