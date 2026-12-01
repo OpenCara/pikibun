@@ -2,6 +2,7 @@ import { host, platform } from "nsh";
 import type { FollowedView, MeshIdentity } from "../../../../packages/client/src/mesh-client";
 import { decodeMeshCode } from "../../../../packages/shared/src/mesh";
 import { ApiError, type Api } from "../shared";
+import { engineMesh } from "./mesh-engine";
 import { inTerminal } from "./terminal";
 
 export type { FollowedView, MeshIdentity };
@@ -66,10 +67,6 @@ async function pageMesh(name: string): Promise<AppMesh> {
   };
 }
 
-async function engineMesh(): Promise<AppMesh> {
-  throw new Error("This build of Pikibun can't reach the mesh yet. Its way onto the network is iroh in Native Shell's Rust module, which is part 5c of the move to the mesh; "
-    + "the web build reaches it today.");
-}
 
 let provided: MeshOpener | undefined;
 let opening: Promise<AppMesh> | undefined;

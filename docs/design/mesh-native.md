@@ -4,8 +4,9 @@ Status: built on the branch of [the cut-over](mesh.md#the-cut-over), as part 5c 
 [step 5](mesh.md#step-5-in-parts): a Rust module of the Native Shell app that carries iroh
 (`apps/nsh/ext/pikibun-mesh`), a cut-down app that proves it against a Pikibun host (`apps/nsh-mesh`, run by
 `scripts/mesh-native.ts` as `pnpm test:mesh-native`), and a workflow that runs the proof
-(`.github/workflows/mesh-native.yml`). The app itself (`apps/nsh`) links no module yet: that is part 5d
-([How the module is switched on](#how-the-module-is-switched-on)). [What was run, and where](#what-was-run-and-where)
+(`.github/workflows/mesh-native.yml`). The app itself (`apps/nsh`) links the module where a build is told to, and
+was run so headless and in a terminal; its releases aren't told to yet
+([How the module is switched on](#how-the-module-is-switched-on), [The app itself](#the-app-itself)). [What was run, and where](#what-was-run-and-where)
 says what was checked, and [Not built, not checked](#not-built-not-checked) what wasn't.
 
 [Decision 11](mesh.md#decisions) made phones and desktop apps peers through iroh in a Rust module of the Native Shell
@@ -34,6 +35,9 @@ what trying it found.
 - **An app has nowhere good to keep its key yet.** Native Shell's storage is one plain file. The module could keep the
   key in the system's keychain, which nothing here builds
   ([Where an app keeps its key and its logs](#where-an-app-keeps-its-key-and-its-logs)).
+- **The app itself reaches the mesh where it is built with the module** (part 5d): its own screens were enrolled by
+  a host's code and started a session, headless and in a terminal, on Linux. Its releases aren't built with it yet
+  ([The app itself](#the-app-itself)).
 
 ## The module
 
@@ -277,7 +281,9 @@ import before an alias could replace it. So the proof carries the two random-log
 
 ## Where an app keeps its key and its logs
 
-Nothing here is built: part 5c was asked to say what there is.
+Part 5c was asked to say what there is, and built nothing of it. Part 5d built the plain version
+([The app itself](#the-app-itself)): files under the app's data folder where it has one, and Native Shell's
+`Storage` where it doesn't. The proposal below, for the key, isn't built.
 
 **What Native Shell has.**
 
@@ -418,15 +424,62 @@ them, where Linux's and Android's runners are the prebuilt ones with every featu
 
 ## How the module is switched on
 
-It is off: `apps/nsh/nsh.json` lists no dependency, so the app builds, tests and releases as before, with no Rust.
+`apps/nsh/nsh.json` lists no dependency, so the app builds, tests and releases as before, with no Rust. A build
+that is told to (`PIKIBUN_NSH_MESH=1`) links the module: `scripts/nsh.mjs` then adds it to the manifest for that
+one command, by its path, as it adds `nsh-extra` for iOS
+([`NSH_TARGET_MODULES`](upstream-workarounds.md#native-shell)), and takes it out again. It is never added for the
+web. With it:
 
-To link it, `nsh.json` gets `"dependencies": { "pikibun-mesh": { "path": "ext/pikibun-mesh" } }`. That was done by
-hand for the sizes above, for the macOS app and the web. **Proposed for 5d**: don't write it into `nsh.json`, where it
-would hold for every target, but let `scripts/nsh.mjs` add it for the native targets, as it adds `nsh-extra` for iOS
-([`NSH_TARGET_MODULES`](upstream-workarounds.md#native-shell)), with the pinned Rust (`RUSTUP_TOOLCHAIN`) and the lock
-file seeded as `scripts/mesh-native.ts` does. Then the web build and the image stay as they are, the app reaches the
-module by a dynamic `import()`, which is refused where none is linked, and its headless tests stand in for it at that
-seam.
+- **The Rust the module pins** (`rust-toolchain.toml`, through `RUSTUP_TOOLCHAIN`), and a build that stops where
+  another is on the path.
+- **The crates are pinned**: `apps/nsh/locks/Cargo.lock` is copied to where Cargo reads it, `tui.Cargo.lock` for a
+  terminal host, and a build that resolved anything else fails. `PIKIBUN_NSH_UPDATE_LOCKS=1` writes what it
+  resolved back, to review. An iPhone build, which links `nsh-extra` too, has a lock of its own
+  (`ios.Cargo.lock`) that isn't made yet.
+- **One file of the app says whether iroh is there**: `apps/nsh/src/lib/mesh-module.ts`. As it is checked in it
+  loads nothing; a linked build's copy, written for that command, imports the module by name.
+- **While such a build runs, the app's folder holds the linked manifest and that file**, so another build of the
+  app started meanwhile takes them too, and a build that is killed leaves them: `tests/nsh-download.test.ts`
+  fails on a manifest or a file checked in that way.
+
+Two things the first try of this found. Importing the module by a name held in a variable works where it is linked
+and is refused, as a rejection the app can catch, where it isn't, in a test and in an app's bundle alike; but the
+web build then stops linking the app's modules to their files, and its page needs `blob:` and inline scripts,
+which the page's policy refuses. And importing the app's own engine code lazily made Native Shell's bundler split
+it off with modules the rest of the app uses, which were then read before they were ready. So the import is by
+name, in a file of its own that a linked build swaps, and the engine code is imported with the rest: 100 KB more
+of the web build's JavaScript, which a page never runs.
+
+## The app itself
+
+`apps/nsh/src/lib/mesh-engine.ts` is what the terminal and native builds reach the mesh by: the module behind the
+transport the shared endpoint is written to, the mesh's own client, and the door the screens ask
+([the app on the mesh](mesh-app-screens.md#the-terminal-and-native-builds)).
+
+- **What it keeps.** Under the app's data folder, in `mesh`: an operation a file, as a host keeps them, and its few
+  things beside them, the device key among them. Written to a file beside and renamed into place. Where the app
+  has no data folder, or can't write there, the same in Native Shell's `Storage`, which is one file of at most
+  5 MB rewritten at every change.
+- **The device key is a file any program of the same user reads**, made with the permissions the process's
+  defaults give: Native Shell's file calls set none. [The proposal above](#where-an-app-keeps-its-key-and-its-logs)
+  stands, unbuilt.
+- **A name is made and taken once within the app's process.** Two copies of the app over one data folder aren't
+  held apart.
+- **Its relays are iroh's public ones.** Nothing in the app names others yet.
+
+Run, on Linux: `pnpm test:mesh-native --app` starts a host with a workspace and a model that needs no key, builds
+the app's headless runner with the module, and drives the app's own screens: it asks whose device it is, is
+enrolled by the host's code, shows the workspace and the host, starts a session and shows its answer; the host's log
+then lists one app, and the host keeps the session. `--target tui` does the same in a terminal host built with the
+module. The workflow runs both on Linux, macOS and Windows, where it stops before the session, which a host there
+doesn't start without its sandbox; what it showed on macOS and Windows is in the pull request, not here. By hand, once: the packaged terminal app, started in a terminal with that host and a data folder, wrote its
+device key under `mesh/keep` there. `apps/nsh/tests/mesh-storage.test.tsx` holds `Storage`'s side to what the mesh
+asks of storage; a headless test has no data folder, so the files' side ran only in that one start by hand, for
+the key alone.
+
+**Not built**: the releases don't tell their builds to link the module, so no released desktop app, phone app or
+terminal app carries it. That needs, for each target, what [What releases and CI would have to change](#what-releases-and-ci-would-have-to-change)
+lists, and the terminal app's six hosts built from source.
 
 ## What Native Shell does that shaped this
 
@@ -465,11 +518,14 @@ seam.
   `workspaces`, `sessions`, `start` and `view`, with what it keeps held in memory. Founding a person, a recovery
   code, invitations, removing a device, its background sync and storage that lasts didn't run in the engine, and
   `tests/mesh-client.test.ts` can't: Native Shell's bundler takes no `node:` import.
-- **The module in the app.** `apps/nsh` doesn't import it. It was linked into the app's macOS and web builds only to
-  weigh them, and neither was started.
-- **Keeping the key or the logs.** The proof makes a key for each run and keeps nothing.
+- **The app in a window, on a phone, or off Linux.** [The app itself](#the-app-itself) ran with the module headless
+  and in a terminal, on Linux. It was linked into the app's macOS build only to weigh it, and that wasn't started.
+- **Keeping the key or the logs in files.** The app keeps them under its data folder; one start by hand wrote the key
+  there. Nothing checked that an app started again finds its person, or what a full disk or a crash between two
+  files leaves.
 - **A long life.** No endpoint stayed open for hours, went to sleep with a laptop or changed networks. iroh wants to
   be told of a network change where the system doesn't tell it (`Endpoint::network_change`); the module passes that
   on as `networkChanged()`, and nothing calls it.
 - **Bulk transfer.** The largest thing sent was 200 KiB.
-- **The app's releases.** `release-app.yml` is as it was.
+- **The app's releases.** `release-app.yml` and the terminal app's package are as they were: nothing released links
+  the module.

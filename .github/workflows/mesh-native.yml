@@ -1,12 +1,17 @@
 name: Mesh in Native Shell
 # The mesh's Rust module of the Native Shell app (apps/nsh/ext/pikibun-mesh: iroh), built from source with the Rust
 # toolchain it pins, and proved by a cut-down app (apps/nsh-mesh) against a Pikibun host that runs iroh's Node.js
-# binding: docs/design/mesh-native.md. The app's own builds don't link the module yet, so CI's other jobs need no Rust;
-# this workflow runs for the pull requests that change what it builds or what the proof speaks, and by hand.
+# binding: docs/design/mesh-native.md. Then the app itself (apps/nsh), built with the module, against such a host. The
+# app's other tests and its releases don't link the module yet, so CI's other jobs need no Rust; this workflow runs for
+# the pull requests that change what it builds or what the proof speaks, and by hand.
 on:
   pull_request:
     paths:
       - apps/nsh/ext/**
+      - apps/nsh/locks/**
+      - apps/nsh/nsh.json
+      - apps/nsh/src/lib/mesh*.ts
+      - apps/nsh/tests/mesh-engine.test.tsx
       - apps/nsh-mesh/**
       - apps/runner/src/mesh/**
       - packages/client/src/mesh*.ts
@@ -34,7 +39,9 @@ jobs:
   # (an in-memory one), and in a window of the runner's desktop. ios: the same in an iPhone simulator, and an unsigned
   # package for iPhones. packages: that each remaining target builds and links, and how large it comes out. relay: the
   # app and the host know each other only through iroh's public relays, which the project doesn't run and which may
-  # refuse or be down, so this one job may fail without failing the run.
+  # refuse or be down, so this one job may fail without failing the run. app: Pikibun's own app, built with the module,
+  # is enrolled by a host's code, shows its person's workspace and starts a session it follows: headless and in a
+  # terminal.
   mesh:
     strategy:
       fail-fast: false
@@ -56,6 +63,19 @@ jobs:
             first: pnpm test:mesh-native
             second: pnpm test:mesh-native --target tui
             third: pnpm test:mesh-native --target windows
+          - name: app (Linux)
+            os: ubuntu-latest
+            apt: libgtk-4-dev libwebkitgtk-6.0-dev
+            first: pnpm test:mesh-native --app
+            second: pnpm test:mesh-native --app --target tui
+          - name: app (macOS)
+            os: macos-latest
+            first: pnpm test:mesh-native --app
+            second: pnpm test:mesh-native --app --target tui
+          - name: app (Windows)
+            os: windows-latest
+            first: pnpm test:mesh-native --app
+            second: pnpm test:mesh-native --app --target tui
           - name: relay (Linux)
             os: ubuntu-latest
             lenient: true
@@ -110,7 +130,7 @@ jobs:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: mesh-native-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'scripts/nsh.mjs') }}
+          key: mesh-native-crates-${{ runner.os }}-${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'apps/nsh/locks/**', 'scripts/nsh.mjs') }}
       - name: ${{ matrix.first }}
         run: ${{ matrix.first }}
       - name: ${{ matrix.second || 'Nothing more' }}
@@ -125,3 +145,5 @@ jobs:
         run: |
           du -sh apps/nsh-mesh/target 2>/dev/null || true
           find apps/nsh-mesh/target -maxdepth 2 -type f -name 'nsh-app-pikibun-mesh-*' ! -name '*.d' -exec ls -l {} + 2>/dev/null || true
+          du -sh apps/nsh/target 2>/dev/null || true
+          find apps/nsh/target -maxdepth 2 -type f -name 'nsh-app-*' ! -name '*.d' -exec ls -l {} + 2>/dev/null || true

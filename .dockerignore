@@ -10,6 +10,7 @@ coverage
 tests
 apps/runner
 apps/nsh/.nsh
+apps/nsh/target
 apps/nsh-mesh
 packages/mesh-wasm/target
 packages/mesh-wasm/pkg

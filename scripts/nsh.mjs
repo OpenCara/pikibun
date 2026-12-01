@@ -50,6 +50,16 @@ export const NSH_TARGET_MODULES = Object.freeze({
   }),
 });
 
+export const NSH_MESH_MODULE = Object.freeze({ name: "pikibun-mesh", version: "0.0.0", path: "ext/pikibun-mesh" });
+export function linksMesh(args, env = process.env) {
+  return env.PIKIBUN_NSH_MESH === "1" && ["package", "test", "run", "build"].includes(args[0] ?? "") && commandTarget(args) !== "web";
+}
+
+export function meshCargoLock(target) {
+  if (target === "tui") return { kept: "tui.Cargo.lock", used: path.join(".nsh", "rust", "tui", "Cargo.lock") };
+  return { kept: ["ios", "ios-simulator", "catalyst"].includes(target ?? "") ? "ios.Cargo.lock" : "Cargo.lock", used: path.join(".nsh", "rust", "Cargo.lock") };
+}
+
 export function componentAsset(component, host = `${platform()}-${arch()}`) {
   return component.asset ?? component.assets?.[host] ?? null;
 }
@@ -187,37 +197,71 @@ export function targetManifest(text, modules) {
   const taken = Object.keys(modules).filter(name => manifest.dependencies?.[name]);
   if (taken.length) throw new Error(`apps/nsh/nsh.json already lists ${taken.join(", ")}: scripts/nsh.mjs adds it for the targets that need it (NSH_TARGET_MODULES).`);
   manifest.dependencies = { ...manifest.dependencies,
-    ...Object.fromEntries(Object.entries(modules).map(([name, module]) => [name, { version: `=${module.version}`, features: [...module.features] }])) };
+    ...Object.fromEntries(Object.entries(modules).map(([name, module]) => [name, module.path ? { path: module.path } : { version: `=${module.version}`, features: [...module.features] }])) };
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
 export function targetLock(modules) {
-  return `${JSON.stringify({ version: 2, packages: Object.entries(modules).map(([name, module]) => ({
-    name, version: module.version, source: "crates.io", checksum: `sha256-${module.sha256}`, dir: `${name}/${module.version}`, module: name,
-  })) }, null, 2)}\n`;
+  return `${JSON.stringify({ version: 2, packages: Object.entries(modules).map(([name, module]) => (module.path
+    ? { name, version: module.version, path: module.path, module: name }
+    : { name, version: module.version, source: "crates.io", checksum: `sha256-${module.sha256}`, dir: `${name}/${module.version}`, module: name })) }, null, 2)}\n`;
 }
 
 function sameJson(one, other) {
   try { return JSON.stringify(JSON.parse(one)) === JSON.stringify(JSON.parse(other)); } catch { return false; }
 }
 
-async function withTargetModules(target, work) {
-  const modules = NSH_TARGET_MODULES[target];
-  if (!modules) return work();
+export const MESH_SHIM = `import type { NativeMesh } from "./mesh-engine";
+
+export const loadNativeMesh = (): Promise<{ Mesh?: NativeMesh }> => import("${NSH_MESH_MODULE.name}") as Promise<{ Mesh?: NativeMesh }>;
+`;
+
+const sameText = (one, other) => one.replace(/\r\n/g, "\n") === other.replace(/\r\n/g, "\n");
+
+function meshToolchain() {
+  const crate = path.join(app, NSH_MESH_MODULE.path);
+  const channel = /^channel = "([0-9.]+)"$/m.exec(readFileSync(path.join(crate, "rust-toolchain.toml"), "utf8"))?.[1];
+  if (!channel) throw new Error("apps/nsh/ext/pikibun-mesh/rust-toolchain.toml names no version of Rust");
+  const found = spawnSync("cargo", ["--version"], { encoding: "utf8", env: { ...process.env, RUSTUP_TOOLCHAIN: channel } });
+  if (found.status !== 0 || !found.stdout.includes(` ${channel} `)) {
+    throw new Error(`The mesh's Rust module is built with Rust ${channel} (rustup toolchain install ${channel} --profile minimal, from https://rustup.rs): ${(found.stderr || found.stdout || "no cargo on the PATH").trim().split("\n")[0]}`);
+  }
+  return channel;
+}
+
+async function withTargetModules(target, mesh, work) {
+  const modules = { ...NSH_TARGET_MODULES[target], ...(mesh ? { [NSH_MESH_MODULE.name]: NSH_MESH_MODULE } : {}) };
+  if (!Object.keys(modules).length) return work();
+  const cargo = mesh ? meshCargoLock(target) : null;
+  const updating = process.env.PIKIBUN_NSH_UPDATE_LOCKS === "1";
+  if (mesh) {
+    process.env.RUSTUP_TOOLCHAIN = meshToolchain();
+    const kept = path.join(app, "locks", cargo.kept);
+    if (existsSync(kept) && !updating) {
+      mkdirSync(path.dirname(path.join(app, cargo.used)), { recursive: true });
+      cpSync(kept, path.join(app, cargo.used));
+    } else if (!updating) {
+      throw new Error(`apps/nsh/locks/${cargo.kept} pins the crates this target is built with, and isn't there. Build once with PIKIBUN_NSH_UPDATE_LOCKS=1 and review what it writes.`);
+    }
+  }
   for (const [name, module] of Object.entries(modules)) {
+    if (module.path) continue;
     const crate = await releaseAsset(`https://static.crates.io/crates/${name}/${name}-${module.version}.crate`);
     const actual = createHash("sha256").update(crate).digest("hex");
     if (actual !== module.sha256) throw new Error(`${name} ${module.version} on crates.io does not match the SHA-256 pinned in NSH_TARGET_MODULES (${actual} != ${module.sha256})`);
   }
   const manifest = path.join(app, "nsh.json");
   const lock = path.join(app, "nsh.lock");
+  const shim = path.join(app, "src", "lib", "mesh-module.ts");
   const original = readFileSync(manifest, "utf8");
+  const unlinked = readFileSync(shim, "utf8");
   const pinned = targetLock(modules);
   let restored = false;
   const restore = () => {
     if (restored) return;
     restored = true;
     writeFileSync(manifest, original);
+    if (mesh) writeFileSync(shim, unlinked);
     rmSync(lock, { force: true });
   };
   const interrupted = () => { restore(); process.exit(130); };
@@ -225,13 +269,25 @@ async function withTargetModules(target, work) {
   process.once("SIGTERM", interrupted);
   try {
     writeFileSync(manifest, targetManifest(original, modules));
+    if (mesh) writeFileSync(shim, MESH_SHIM);
     writeFileSync(lock, pinned);
-    console.error(`Building for ${target} with ${Object.entries(modules).map(([name, module]) => `${name} ${module.version} (${module.features.join(", ")})`).join(", ")}: this target is built with the Rust toolchain (https://rustup.rs).`);
+    console.error(`Building ${target ? `for ${target}` : "the headless runner"} with ${Object.entries(modules).map(([name, module]) => (module.path ? `${name} (${module.path})` : `${name} ${module.version} (${module.features.join(", ")})`)).join(", ")}: this is built with the Rust toolchain (https://rustup.rs).`);
     const status = work();
     const locked = existsSync(lock) ? readFileSync(lock, "utf8") : "";
     if (status === 0 && !sameJson(locked, pinned)) {
-      console.error(`Native Shell locked other modules than scripts/nsh.mjs pins for ${target} (NSH_TARGET_MODULES):\n${locked}`);
+      console.error(`Native Shell locked other modules than scripts/nsh.mjs pins for ${target} (NSH_TARGET_MODULES, NSH_MESH_MODULE):\n${locked}`);
       return 1;
+    }
+    if (cargo && existsSync(path.join(app, cargo.used))) {
+      const kept = path.join(app, "locks", cargo.kept);
+      const resolved = readFileSync(path.join(app, cargo.used), "utf8");
+      if (updating) {
+        mkdirSync(path.dirname(kept), { recursive: true });
+        writeFileSync(kept, resolved.replace(/\r\n/g, "\n"));
+      } else if (!sameText(resolved, readFileSync(kept, "utf8"))) {
+        console.error(`Cargo resolved other crates than apps/nsh/locks/${cargo.kept} pins. Build again with PIKIBUN_NSH_UPDATE_LOCKS=1 and review the change.`);
+        return status || 1;
+      }
     }
     return status;
   } finally {
@@ -307,7 +363,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const bin = await nshBinary();
       const component = targetComponent(args);
       if (component) await nshComponent(component);
-      process.exitCode = await withTargetModules(commandTarget(args), () => run(bin, args));
+      process.exitCode = await withTargetModules(commandTarget(args), linksMesh(args), () => run(bin, args));
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);

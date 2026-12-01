@@ -306,10 +306,11 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
 
 ### The terminal and native builds
 
-Their transport is iroh in the Rust module of [part 5c](mesh-native.md) (`nativeTransport()` in
-`apps/nsh-mesh/src/transport.tsx`, with the module's `publicKeyOf` for `MeshKeys`). There `MeshClient` runs in
-Native Shell's engine, behind the same `AppMesh`. **Not built**: the app doesn't link the module, and until it
-does these builds open no mesh and say so on their first screen.
+Their transport is iroh in the Rust module of [part 5c](mesh-native.md). There `MeshClient` runs in Native Shell's
+engine, behind the same `AppMesh` (`apps/nsh/src/lib/mesh-engine.ts`), keeping its logs and its key under the
+app's data folder ([the app itself](mesh-native.md#the-app-itself)). A build that links the module reaches the
+mesh: checked headless and in a terminal, on Linux. **The releases don't link it yet**, so a released desktop,
+phone or terminal app says on its first screen that it was built without it.
 
 ## The door
 
@@ -425,7 +426,9 @@ written for.
 - **The page's policy against iroh's public relays**, whose names end in a dot
   ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use)): the policy was tried with a relay on
   the same computer only.
-- **The terminal and native builds**, as above: no screen of them reaches the mesh.
+- **The terminal and native builds as they are released**, as above. A window on a desktop, a phone, and any
+  system but Linux weren't run with the app itself; [the module's own proof](mesh-native.md#what-was-run-and-where)
+  ran on more.
 - **The session list's hosts.** A host that can't be reached is named where a new session chooses its host and
   under Settings › Hosts, not yet in the sidebar beside its workspace's sessions.
 - **Screens that still ask for what is gone or waits** show the door's sentence as an error where their content

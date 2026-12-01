@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import {
-  checkAsset, commandTarget, componentAsset, NSH_ASSET_SHA256, NSH_COMPONENTS, NSH_TARGET_MODULES, NSH_TUI_HOSTS, NSH_VERSION, nshComponent, releaseAsset, targetComponent,
-  targetLock, targetManifest,
+  checkAsset, commandTarget, componentAsset, linksMesh, MESH_SHIM, meshCargoLock, NSH_ASSET_SHA256, NSH_COMPONENTS, NSH_MESH_MODULE, NSH_TARGET_MODULES, NSH_TUI_HOSTS, NSH_VERSION, nshComponent,
+  releaseAsset, targetComponent, targetLock, targetManifest,
 } from "../scripts/nsh.mjs";
 
 const url = `https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz`;
@@ -102,4 +102,24 @@ test("the terminal host is pinned for each platform the TUI package ships, and p
   assert.equal(componentAsset(NSH_COMPONENTS.tui!, "darwin-arm64"), "nsh-tui-macos-arm64.tar.gz");
   assert.equal(componentAsset(NSH_COMPONENTS.tui!, "freebsd-x64"), null);
   assert.equal(componentAsset(NSH_COMPONENTS.web!, "freebsd-x64"), "nsh-web.tar.gz", "a single archive serves every machine");
+});
+
+test("the mesh's module is linked only where a build is told to, by its path, and never into the web build", async () => {
+  const told = { PIKIBUN_NSH_MESH: "1" };
+  assert.equal(linksMesh(["package", "App.tsx", "--target", "macos"], {}), false, "a build links it only when told");
+  for (const args of [["package", "App.tsx", "--target", "macos"], ["test", "tests/mesh-engine.test.tsx"], ["test", "tests/terminal.test.tsx", "--target", "tui"], ["build", "App.tsx", "--release"]]) assert.equal(linksMesh(args, told), true, args.join(" "));
+  assert.equal(linksMesh(["package", "App.tsx", "--target", "web"], told), false, "a page reaches the mesh through iroh in WebAssembly, not through this module");
+  assert.equal(linksMesh(["check"], told), false);
+  const manifest = readFileSync(new URL("../apps/nsh/nsh.json", import.meta.url), "utf8");
+  assert.equal(JSON.parse(manifest).dependencies, undefined, "the app's manifest lists no module: scripts/nsh.mjs adds them");
+  const modules = { ...NSH_TARGET_MODULES.ios, [NSH_MESH_MODULE.name]: NSH_MESH_MODULE };
+  const built = JSON.parse(targetManifest(manifest, modules));
+  assert.deepEqual(built.dependencies["pikibun-mesh"], { path: "ext/pikibun-mesh" });
+  assert.ok(built.dependencies["nsh-extra"].version.startsWith("="));
+  assert.deepEqual(JSON.parse(targetLock({ [NSH_MESH_MODULE.name]: NSH_MESH_MODULE })).packages, [{ name: "pikibun-mesh", version: "0.0.0", path: "ext/pikibun-mesh", module: "pikibun-mesh" }]);
+  assert.deepEqual([meshCargoLock("macos").kept, meshCargoLock(null).kept, meshCargoLock("tui").kept, meshCargoLock("ios").kept], ["Cargo.lock", "Cargo.lock", "tui.Cargo.lock", "ios.Cargo.lock"],
+    "the crates a build resolves are pinned by a lock file of its kind");
+  for (const kept of ["Cargo.lock", "tui.Cargo.lock"]) assert.match(readFileSync(new URL(`../apps/nsh/locks/${kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.5\.0"/);
+  const unlinked = readFileSync(new URL("../apps/nsh/src/lib/mesh-module.ts", import.meta.url), "utf8");
+  assert.ok(!unlinked.includes("import(") && MESH_SHIM.includes(`import("pikibun-mesh")`), "the app as it is checked in imports no module; a linked build's does, by name");
 });

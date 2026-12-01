@@ -113,14 +113,64 @@ const reach = option(args, "--reach");
 const relays = option(args, "--relays") ?? "none";
 const relayed = relays === "none" || relays === "default" ? relays : relays.split(",");
 const withHost = !flag(args, "--no-host");
+const appProof = flag(args, "--app");
 const updateLocks = flag(args, "--update-locks");
 if (!Number.isSafeInteger(seeds) || seeds < 0) throw new Error("--seeds takes a count");
+
+async function hosted(name: string, relaying: typeof relayed): Promise<{ host: HostMesh; directory: string }> {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "mesh-native-")));
+  await chmod(home, 0o700);
+  const starting = HostMesh.start(home, {
+    relays: relaying, bind: reach ? `0.0.0.0:0` : "127.0.0.1:0", name, syncMs: 3_600_000,
+    sessions: (authority, device) => new RunnerRuntime({
+      directory: join(home, "mesh", "runner"), device,
+      models: { manifest: () => Promise.resolve([model]), resolve: chosen => Promise.resolve({ models: runnerModels(chosen, true), provider: chosen.provider, modelId: chosen.modelId }) },
+      runner: { allowFaux: true, unsandboxed: true },
+    }, authority),
+  });
+  return { host: await Promise.race([starting, new Promise<never>((_, reject) => { setTimeout(() => reject(new Error("The proof's host didn't start in 60 seconds")), 60_000).unref(); })]), directory: home };
+}
+
+async function appItself(rust: string): Promise<number> {
+  const started = await hosted("The app's host", relayed);
+  try {
+    await started.host.logs.set("name", "Ada");
+    const workspace = await started.host.logs.foundWorkspace("Analytical Engine");
+    await started.host.sessions.share(workspace, true);
+    const code = await started.host.logs.enrolCode();
+    const said = "TEST_IDENTITY from the app on Native Shell";
+    const starts = process.platform !== "win32";
+    const given = { code, workspace: "Analytical Engine", host: "The app's host", ...(starts ? { said, answer: "This is not an LLM." } : {}) };
+    const script = join(resolve("scripts"), "nsh.mjs");
+    const child = spawn(process.execPath, [script, "test", "tests/mesh-engine.test.tsx", ...(target ? ["--target", target] : []), ...args], {
+      stdio: ["ignore", "inherit", "inherit"],
+      env: { ...process.env, NO_COLOR: "1", PIKIBUN_NSH_MESH: "1", RUSTUP_TOOLCHAIN: rust, PIKIBUN_MESH_APP: JSON.stringify(given), ...(updateLocks ? { PIKIBUN_NSH_UPDATE_LOCKS: "1" } : {}) },
+    });
+    const ended = await new Promise<number>((done, fail) => { child.on("error", fail); child.on("exit", code => done(code ?? 1)); });
+    if (ended !== 0) return ended;
+    const { state } = await started.host.logs.me();
+    const apps = state.devices.filter(item => item.kind === "app");
+    if (apps.length !== 1) throw new Error(`The host's log lists ${apps.length} app devices after the app's own proof, where the app enrolled itself once`);
+    if (!starts) {
+      console.log(`The app itself enrolled as ${apps[0]!.key} ("${apps[0]!.name}") and showed its person's workspace and host. A host on Windows starts no session without its sandbox, so none was started.`);
+      return 0;
+    }
+    const kept = await started.host.sessions.hosted(workspace);
+    if (kept.length !== 1) throw new Error(`The host keeps ${kept.length} sessions of the workspace, where the app started one`);
+    console.log(`The app itself enrolled as ${apps[0]!.key} ("${apps[0]!.name}") and started "${kept[0]!.title}" on the host.`);
+    return 0;
+  } finally {
+    await started.host.close().catch(() => {});
+    await rm(started.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
+}
 
 let status = 1;
 let host: HostMesh | undefined;
 let directory: string | undefined;
 try {
   const rust = await toolchain();
+  if (appProof) process.exit(await appItself(rust));
   if (platform) process.exit(await packaged(platform, rust));
   const started = Date.now();
   const people = await randomPeople(seeds);
