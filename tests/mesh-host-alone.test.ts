@@ -222,6 +222,27 @@ test("a host starts with no pairing and no Pikibun server, and serves the mesh's
   assert.deepEqual((await again.mesh!.sessions.hosted(ws)).map(session => session.id), [id]);
 });
 
+test("pikibun mesh host shows and changes a host's own settings, whether it is running or not", sessions, async t => {
+  const dataDir = await temporary(t);
+  assert.match(await run(dataDir, "host"), /^This host's settings \("pikibun mesh host NAME VALUE" changes one\):\n {2}commandTimeoutSeconds {4}3600\n/);
+  assert.match(await run(dataDir, "host", "commandTimeoutSeconds", "900"), /^Set commandTimeoutSeconds\. Sessions on this host pick it up within a minute\.\n$/);
+  await assert.rejects(run(dataDir, "host", "commandTimeoutSeconds", "5"), /between 30 and 3600 seconds/);
+  await assert.rejects(run(dataDir, "host", "commandTimeoutSeconds", "soon"), /A setting's value is JSON/);
+  await assert.rejects(run(dataDir, "host", "pairing", "true"), /Invalid host configuration/);
+  await assert.rejects(run(dataDir, "model", "faux-1", "off"), /model takes PROVIDER\/MODEL and on or off/);
+  assert.match(await run(dataDir, "model", "faux/faux-1", "off"), /^This host no longer offers faux\/faux-1/);
+  assert.match(await run(dataDir, "host"), /\n {2}commandTimeoutSeconds {4}900\n[^]*\nTurned off: faux\/faux-1\.\n$/);
+
+  const connector = createConnector({ dataDir, allowFaux: true, unsandboxed: true, localModels: models, browser: { supported: false }, tunnel: { supported: false }, hardware: null, mesh: loopback });
+  t.after(() => connector.stop());
+  await connector.start();
+  assert.match(await run(dataDir, "host"), /\n {2}commandTimeoutSeconds {4}900\n[^]*\nIt offers 0 models\.\nTurned off: faux\/faux-1\.\n$/, "a running host answers with what it kept while it was stopped");
+  assert.deepEqual(await connector.mesh!.sessions.host!.describe().then(said => [said.config.commandTimeoutSeconds, said.models.length, said.disabledModels.map(model => model.modelId)]), [900, 0, ["faux-1"]]);
+  assert.match(await run(dataDir, "model", "faux/faux-1", "on"), /^This host offers faux\/faux-1 again\.\n$/);
+  await run(dataDir, "host", "cacheWarming", "false");
+  assert.match(await run(dataDir, "host"), /\n {2}cacheWarming {13}false\n[^]*\nIt offers 1 model: faux\/faux-1\.\n$/);
+});
+
 test("pikibun connect asks nothing, says that it serves the mesh and whose device it is, and stops when told; a pairing is refused, and said to be gone", { timeout: 120_000, skip: sessions.skip }, async t => {
   const home = await temporary(t);
   const stateDir = join(home, "state");

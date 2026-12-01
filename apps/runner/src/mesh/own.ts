@@ -9,6 +9,7 @@ import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { CredentialRefused, credentialSummary, parseCredentials, parseRemoved, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
 import { GitHubApi } from "./github.js";
+import type { HostFacet } from "./host-settings.js";
 
 const SYNC_TIMEOUT = 20_000;
 const NOT_YOURS = "This host is another person's: a host answers that for its own person's devices only";
@@ -24,7 +25,7 @@ export class OwnRequests {
   #again?: Promise<void>;
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
-    private readonly now: () => number, private readonly failures: FailureLog) {}
+    private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     const me = await this.logs.me();
@@ -72,6 +73,23 @@ export class OwnRequests {
       if (!credential) throw new RunnerError(404, "This host keeps no credential with that ID");
       if (credential.provider !== "github") throw new RunnerError(501, "An account's repositories are listed for github.com alone: add a repository by its address");
       return new GitHubApi(credential.token).repositories();
+    }
+    if (action === "host" || action === "host-config" || action === "host-model" || action === "host-directories") {
+      const host = this.host;
+      if (!host) throw new RunnerError(501, "This host runs no sessions, so it has no settings of its own");
+      if (action === "host") return host.describe();
+      if (action === "host-config") return { config: await host.configure(body) };
+      if (action === "host-model") {
+        const input = fields(body, ["provider", "modelId", "enabled"]);
+        if (!input || typeof input.provider !== "string" || !input.provider || input.provider.length > 80 || typeof input.modelId !== "string" || !input.modelId || input.modelId.length > 200
+          || typeof input.enabled !== "boolean") throw new RunnerError(400, "Name the model by provider and modelId, and set enabled to true or false");
+        await host.model(input.provider, input.modelId, input.enabled);
+        const described = await host.describe();
+        return { models: described.models, disabledModels: described.disabledModels };
+      }
+      const path = fields(body, ["path"])?.path;
+      if (path !== undefined && (typeof path !== "string" || path.length > 4096)) throw new RunnerError(400, "A directory is named by its path");
+      return { listing: await host.directories(typeof path === "string" ? path : "") };
     }
     const me = await this.logs.me();
     const hosts = trustedHosts(me.state);

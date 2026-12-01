@@ -1,3 +1,6 @@
+import { sessionCacheWarmingMode } from "../../../../packages/shared/src/cache-warming.js";
+import type { HostConfig } from "../../../../packages/shared/src/host-config.js";
+import { modelKey } from "./host-settings.js";
 import type { RelayRequest } from "../egress.js";
 import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -96,6 +99,8 @@ export interface RunnerRuntimeOptions {
   models: { manifest(): Promise<LocalModelSummary[]>; resolve: NonNullable<RunnerConfig["resolveModels"]>; compaction?: RunnerConfig["compaction"] };
   runner?: Pick<RunnerConfig, "allowFaux" | "allowTestShell" | "resources" | "unsandboxed" | "sessionsLeaveSandbox" | "privateEnvironment" | "sandboxBackend" | "browser" | "browserStatus">;
   tunnels?: RunnerConfig["tunnels"];
+  host?: { config(): Promise<HostConfig>; disabled(): Promise<ReadonlySet<string>> };
+  repositoryCache?: RunnerConfig["repositoryCache"];
   extensions?: Omit<NonNullable<RunnerConfig["extensions"]>, "workspace"> & { cached?(workspace: string, fetch: () => Promise<WorkspaceExtensionsAnswer>): Promise<WorkspaceExtensionsAnswer> };
   log?: LogLine;
 }
@@ -208,9 +213,15 @@ export class RunnerRuntime implements SessionRuntime {
       ...(options.models.compaction ? { compaction: options.models.compaction } : {}),
       authorize: request => authority.authorize(request),
       extensions: { installed: () => [], ...options.extensions, workspace: log => (options.extensions?.cached ? options.extensions.cached(log, () => authority.workspace(log)) : authority.workspace(log)) },
-      requiredExtensions: () => Promise.resolve([]),
+      ...(options.host ? { hostConfig: () => options.host!.config() } : {}),
+      ...(options.repositoryCache ? { repositoryCache: options.repositoryCache } : {}),
+      requiredExtensions: async () => (await options.host?.config())?.requiredExtensions ?? [],
       egressGrant: async session => authority.egress(await this.#hostedBy(session)),
-      cacheWarming: async session => authority.cacheWarming(await this.#hostedBy(session)),
+      cacheWarming: async session => {
+        const answer = await authority.cacheWarming(await this.#hostedBy(session));
+        const host = await options.host?.config();
+        return host ? { ...answer, mode: sessionCacheWarmingMode(answer.mode, host) } : answer;
+      },
       gitDirect: async (session, request) => authority.gitDirect(await this.#hostedBy(session), request),
       gitRelay: async (session, request) => authority.gitRelay(await this.#hostedBy(session), request),
       apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach),
@@ -267,7 +278,8 @@ export class RunnerRuntime implements SessionRuntime {
   }
 
   async models(): Promise<MeshModel[]> {
-    const models = await this.options.models.manifest();
+    const off = await this.options.host?.disabled() ?? new Set<string>();
+    const models = (await this.options.models.manifest()).filter(model => !off.has(modelKey(model.provider, model.modelId)));
     return models.filter(model => model.provider !== "faux" || this.options.runner?.allowFaux === true).slice(0, meshLimits.models)
       .map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name }));
   }
@@ -279,6 +291,7 @@ export class RunnerRuntime implements SessionRuntime {
 
   async start(start: SessionStart): Promise<HostedSession> {
     await this.#started();
+    if ((await this.options.host?.disabled())?.has(modelKey(start.model.provider, start.model.modelId))) throw new RunnerError(409, "That model is turned off on this host");
     const binding = meshBinding(start, new Date().toISOString());
     const hosted = hostedSession(binding, start.id);
     if (!hosted) throw new RunnerError(400, "Invalid session");

@@ -1,3 +1,4 @@
+import type { HostFacet } from "./host-settings.js";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
@@ -37,6 +38,7 @@ export interface HostMeshOptions {
   sessions?(authority: SessionAuthority, device: string): SessionRuntime | Promise<SessionRuntime>;
   served?: ServerSessions;
   enrol?: string;
+  host?: HostFacet;
   now?(): number;
 }
 
@@ -159,7 +161,7 @@ export class HostMesh {
       const failures = new FailureLog(hooks.log);
       imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));
       sessions = new MeshSessions(meshDirectory(directory), logs, endpoint,
-        { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}) });
+        { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}), ...(options.host ? { host: options.host } : {}) });
       reviewing.sessions = sessions;
       if (options.sessions) {
         runtime = await options.sessions(sessions.authority(), key.publicKey);

@@ -1,3 +1,4 @@
+import { HostSettings } from "./host-settings.js";
 import { randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -25,6 +26,9 @@ const FILE_LIMIT = 2 * 1024 * 1024;
 const ASK = /^([A-Za-z0-9_-]{22})\.ask\.json$/;
 
 export type MeshCommand =
+  | { type: "host" }
+  | { type: "host-config"; change: Record<string, Json> }
+  | { type: "host-model"; provider: string; modelId: string; enabled: boolean }
   | { type: "enrol-code"; browser?: boolean }
   | { type: "join"; code: string }
   | { type: "recover"; code: string; person: string; from: string }
@@ -70,6 +74,17 @@ async function hosted(logs: HostLogs, sessions: MeshSessions, workspace: string,
 }
 
 export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given?: MeshSessions): Promise<unknown> {
+  if (command.type === "host" || command.type === "host-config" || command.type === "host-model") {
+    const host = given?.host;
+    const settings = new HostSettings(logs.directory);
+    if (command.type === "host-config") return { config: host ? await host.configure(command.change) : await settings.change(command.change) };
+    if (command.type === "host-model") {
+      await (host ? host.model(command.provider, command.modelId, command.enabled) : settings.setModel(command.provider, command.modelId, command.enabled));
+      return { provider: command.provider, modelId: command.modelId, enabled: command.enabled };
+    }
+    if (host) return host.describe();
+    return { config: await settings.config(), disabled: [...await settings.disabled()].map(key => (JSON.parse(key) as string[]).join("/")) };
+  }
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
   if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);

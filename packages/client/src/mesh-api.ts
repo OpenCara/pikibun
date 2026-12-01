@@ -20,6 +20,9 @@ import { packageRegistryDomains } from "../../shared/src/network";
 import { gitProviderHosts, gitProviders, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
 import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
 import type { OwnHost } from "./mesh-client";
+import type { LocalModelSummary } from "../../shared/src/connector";
+import type { HostConfig } from "../../shared/src/host-config";
+import type { HostHardware } from "../../shared/src/hardware";
 
 export * from "./mesh-names";
 
@@ -28,6 +31,8 @@ const CODE_MINUTES = 15;
 const LISTED_MS = 2_000;
 const ASK_MS = 8_000;
 const AWAY_MS = 30_000;
+const DESCRIBED_MS = 5_000;
+const DESCRIBE_MS = 4_000;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
 
 export interface MeshDoorOptions {
@@ -340,6 +345,23 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return said;
   }
 
+  const described = new Map<string, { at: number; found: Promise<Record<string, unknown> | undefined> }>();
+
+  function describedHost(host: OwnHost): Promise<Record<string, unknown> | undefined> {
+    const known = described.get(host.device);
+    if (known && now() - known.at < DESCRIBED_MS) return known.found;
+    const found = !host.address ? Promise.resolve(undefined) : client.askOwn(host.device, "host", undefined, { timeoutMs: Math.min(askMs, DESCRIBE_MS) })
+      .then(answer => (answer.status === 200 && answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : undefined), () => undefined);
+    described.set(host.device, { at: now(), found });
+    return found;
+  }
+
+  async function ownHost(device: string | undefined): Promise<OwnHost> {
+    const host = (await client.ownHosts()).find(item => item.device === device);
+    if (!host) throw new ApiError(403, "refused", "A host's settings are its own person's: it answers them for that person's devices alone.");
+    return host;
+  }
+
   async function keptAccounts(): Promise<{ accounts: KeptAccount[]; hosts: OwnHost[]; unreachable: string[] }> {
     const hosts = await client.ownHosts();
     const accounts = new Map<string, KeptAccount>();
@@ -640,8 +662,35 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           capabilities: { platform: "", sandbox: false, productionShell: false }, role: "owner", mesh: { state: device.address ? "unasked" : "unaddressed", creates: false },
         });
       }
+      await Promise.all((await client.ownHosts()).map(async own => {
+        const row = hosts.get(own.device);
+        const said = row ? await describedHost(own) : undefined;
+        if (!row || !said) return;
+        hosts.set(own.device, {
+          ...row, online: true, ...(said.config && typeof said.config === "object" ? { config: said.config as HostConfig } : {}),
+          ...(Array.isArray(said.disabledModels) ? { disabledModels: said.disabledModels as LocalModelSummary[] } : {}),
+          ...(Array.isArray(said.models) ? { models: said.models as LocalModelSummary[] } : {}),
+          ...(typeof said.version === "string" ? { version: said.version } : {}),
+          ...(said.hardware && typeof said.hardware === "object" ? { hardware: { ...(said.hardware as HostHardware), reportedAt: new Date(now()).toISOString() } } : {}),
+          capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
+            ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true },
+        });
+      }));
       return { connectors: [...hosts.values()] };
     },
+    "PATCH /api/connectors/:host/config": async ({ params, body }) => {
+      const host = await ownHost(params.host);
+      const said = await ownAsk(host, "host-config", body);
+      described.delete(host.device);
+      return { config: said.config };
+    },
+    "PATCH /api/connectors/:host/models": async ({ params, body }) => {
+      const host = await ownHost(params.host);
+      const said = await ownAsk(host, "host-model", body);
+      described.delete(host.device);
+      return { models: said.models, disabledModels: said.disabledModels };
+    },
+    "GET /api/connectors/:host/directories": async ({ params, query }) => ({ directories: (await ownAsk(await ownHost(params.host), "host-directories", { path: query.get("path") || "~" })).listing }),
     "DELETE /api/connectors/:host": async ({ params }) => {
       const mine = await identity();
       if (!mine.devices.some(device => device.key === params.host && device.kind === "host")) throw new ApiError(403, "refused", "A host is removed by its own person: it is one of their devices.");

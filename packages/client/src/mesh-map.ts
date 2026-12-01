@@ -192,15 +192,15 @@ waits("6", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model auto
 waits("6", "POST", `${W}/preset`, "A workspace's presets");
 waits("7", "GET", `${W}/export`, "A workspace's export");
 
-const hostSettings = "A host's settings, which its person changes on the host itself";
+const hostSettings = "Other people who manage a host: a host answers for its settings to its own person's devices alone";
 waits("open", "PATCH", C, "Renaming a host: no operation of a person's log renames a device");
-waits("5", "PATCH", `${C}/config`, hostSettings);
-waits("5", "PATCH", `${C}/models`, hostSettings);
+host("PATCH", `${C}/config`, "A host's own settings, which the host keeps and changes for its own person's devices");
+host("PATCH", `${C}/models`, "Which of its models a host offers, which it keeps and changes for its own person's devices");
 waits("5", "PUT DELETE", `${C}/admins/:person`, hostSettings);
 waits("5", "PUT DELETE", `${C}/host-grants/:workspace`, "Host commands for members a host's person grants them to");
 waits("6", "GET PATCH", `${C}/extensions`, "A host's extensions");
 waits("6", "POST", `${C}/extensions/requests`, "A host's extensions");
-waits("5", "GET", `${C}/directories`, "Browsing a host's directories");
+host("GET", `${C}/directories`, "Browsing the directories of one of the person's own hosts");
 
 waits("5", "POST", `${S}/fork`, "Forking a session");
 waits("5", "POST", `${S}/media`, "Playing a video or a sound from a session's files");

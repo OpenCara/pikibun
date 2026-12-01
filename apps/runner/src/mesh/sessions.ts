@@ -1,3 +1,4 @@
+import type { HostFacet } from "./host-settings.js";
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -132,6 +133,7 @@ export interface MeshSessionsOptions {
   log?: LogLine;
   now?: () => number;
   served?: ServerSessions;
+  host?: HostFacet;
 }
 
 export interface AdoptedSession {
@@ -218,6 +220,7 @@ export class MeshSessions {
 
   readonly credentials: HostCredentials;
   readonly own: OwnRequests;
+  readonly host: HostFacet | undefined;
   readonly #pushes = new Map<string, { session: string; approval: string; repository: MeshRepository; operation: GitPushOperation; at: number }>();
 
   constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, options: MeshSessionsOptions = {}) {
@@ -226,7 +229,8 @@ export class MeshSessions {
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
     this.credentials = new HostCredentials(directory);
-    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures);
+    this.host = options.host;
+    this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host);
   }
 
   async serve(runtime: SessionRuntime): Promise<void> {

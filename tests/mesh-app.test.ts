@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
-import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { createConnector } from "../apps/runner/src/connector.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
@@ -326,6 +327,64 @@ function live(door: MeshDoor, session: string, options: { hidden?: () => boolean
   });
   return { live: started, record: () => record, view: () => view, statuses, errors };
 }
+
+test("a host keeps its own settings, and changes them and its models for its person's devices alone", sessions, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-settings-")));
+  await chmod(directory, 0o700);
+  const connector = createConnector({
+    dataDir: directory, allowFaux: true, unsandboxed: true, browser: { supported: false }, tunnel: { supported: false }, hardware: null, version: "9.9.9",
+    localModels: { manifest: () => Promise.resolve([fauxModel, { ...fauxModel, modelId: "faux-2", name: "A second one" }]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+    acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: { ...loopback, syncMs: 3_600_000, name: "My host" },
+  });
+  t.after(async () => { await connector.stop(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  await connector.start();
+  const mine = connector.mesh!;
+  const other = await host(t, "Their host");
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.enrol(await other.logs.enrolCode());
+  await until(async () => { await ana.client.sync(); return ana.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the app knowing where its person's host is reached");
+
+  const listed = async () => (await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === mine.device)!;
+  const first = await until(listed, row => row?.config !== undefined, "the host saying what its settings are");
+  assert.deepEqual([first.online, first.version, first.capabilities.hostConfig, first.capabilities.unsandboxed, first.capabilities.platform], [true, "9.9.9", true, true, process.platform]);
+  assert.deepEqual([first.config!.commandTimeoutSeconds, first.config!.builtinExtensions, first.config!.repositoryCache, first.config!.cacheWarming], [3600, ["pi:tool-search"], "off", true],
+    "a host that was told nothing has the settings a new host had");
+  assert.deepEqual([first.models.map(model => model.modelId), first.disabledModels], [["faux-1", "faux-2"], []]);
+
+  const at = `/api/connectors/${mine.device}`;
+  const changed = await ana.api<{ config: MeshHost["config"] }>(`${at}/config`, { method: "PATCH", body: { commandTimeoutSeconds: 600, cacheWarming: false, builtinExtensions: [] } });
+  assert.deepEqual([changed.config!.commandTimeoutSeconds, changed.config!.cacheWarming, changed.config!.builtinExtensions, changed.config!.serviceLifetimeSeconds], [600, false, [], first.config!.serviceLifetimeSeconds]);
+  assert.deepEqual((await listed()).config, changed.config);
+  const kept = JSON.parse(await readFile(join(directory, "mesh", "host.json"), "utf8")) as { version: number; config: Record<string, unknown> };
+  assert.deepEqual([kept.version, kept.config], [1, { commandTimeoutSeconds: 600, cacheWarming: false, builtinExtensions: [] }], "it keeps what it was told, and no more, in a file of its own");
+  await assert.rejects(ana.api(`${at}/config`, { method: "PATCH", body: { commandTimeoutSeconds: 5 } }), refused(400, "refused", /between 30 and 3600 seconds/));
+  await assert.rejects(ana.api(`${at}/config`, { method: "PATCH", body: { nonsense: true } }), refused(400, "refused", /Invalid host configuration/));
+  assert.equal((await listed()).config!.commandTimeoutSeconds, 600);
+
+  const off = await ana.api<{ models: MeshModel[]; disabledModels: MeshModel[] }>(`${at}/models`, { method: "PATCH", body: { provider: "faux", modelId: "faux-2", enabled: false } });
+  assert.deepEqual([off.models.map(model => model.modelId), off.disabledModels.map(model => model.modelId)], [["faux-1"], ["faux-2"]]);
+  const ws = await mine.logs.foundWorkspace("Team");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  assert.deepEqual(offered.models.map(model => model.modelId), ["faux-1"], "a model its host turned off is offered to nobody");
+  await assert.rejects(ana.client.start(mine.address(), { workspace: ws, title: "On a model that is off", model: { provider: "faux", modelId: "faux-2" } }), (error: unknown) => /offers no such model/.test((error as Error).message));
+  await assert.rejects(ana.api(`${at}/models`, { method: "PATCH", body: { provider: "faux", enabled: false } }), refused(400, "refused", /provider and modelId/));
+  assert.deepEqual((await ana.api<{ models: MeshModel[] }>(`${at}/models`, { method: "PATCH", body: { provider: "faux", modelId: "faux-2", enabled: true } })).models.map(model => model.modelId), ["faux-1", "faux-2"]);
+
+  const home = await ana.api<{ directories: { path: string; home: string; problem?: string; entries?: unknown[] } }>(`${at}/directories`);
+  assert.equal(home.directories.path, home.directories.home, "with no path, a host lists its user's home");
+  const hidden = await ana.api<{ directories: { problem?: string } }>(`${at}/directories?path=${encodeURIComponent(directory)}`);
+  assert.equal(hidden.directories.problem, "refused", "its own state is never browsed");
+
+  for (const path of [`${at}/config`, `${at}/models`]) {
+    await assert.rejects(bo.api(path, { method: "PATCH", body: { cacheWarming: true } }), refused(403, "refused", /its own person's/), "another person's device changes nothing of it");
+  }
+  await assert.rejects(bo.api(`${at}/directories`), refused(403, "refused"));
+  await assert.rejects(bo.client.askOwn(mine.device, "host"), (error: unknown) => /isn't one of your hosts/.test((error as Error).message));
+  await assert.rejects(ana.api(`/api/connectors/${other.device}/config`, { method: "PATCH", body: { cacheWarming: true } }), refused(403, "refused"));
+  assert.equal((await bo.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === other.device)?.config, undefined, "a host that runs no sessions has no settings to tell");
+});
 
 test("a person keeps tokens on their hosts from an app, trusts hosts with them, and lends one to a workspace", bounded, async t => {
   const [mine, other] = await Promise.all([host(t, "My host"), host(t, "Their host")]);

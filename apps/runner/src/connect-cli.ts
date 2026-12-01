@@ -59,6 +59,8 @@ This machine's own setup, when the defaults don't fit:
                            Don't fetch locked npm: workspace extensions on demand. By default
                            Linux and macOS sandboxed hosts fetch and verify them into a shared
                            cache and run them only inside each session's sandbox
+  --no-extension-models    Never load an extension's model providers into this host,
+                           whatever its settings mark as providing models
   --no-extension-model-calls
                            Never let an extension call your models. Pikibun's own prompt
                            audit still audits with a model
@@ -186,7 +188,7 @@ export async function confirmUnsandboxed(): Promise<void> {
 export const LEAVING_SANDBOX = "Sessions here that last ran in a sandbox are opened too, and run directly on this machine from then on (--sessions-leave-sandbox).";
 export const KEPT_IN_SANDBOX = "Sessions here that last ran in a sandbox are not opened: add --sessions-leave-sandbox to run them directly on this machine too.";
 
-const GONE_OPTIONS = ["server", "pairing-id", "force", "identity-dir", "allow-insecure-loopback", "build-caches", "no-extension-models", "git-credentials", "repo-cache", "repo-cache-scope"] as const;
+const GONE_OPTIONS = ["server", "pairing-id", "force", "identity-dir", "allow-insecure-loopback", "build-caches", "git-credentials", "repo-cache", "repo-cache-scope"] as const;
 
 export function goneOptionsNotice(given: readonly string[]): string {
   if (!given.length) return "";
@@ -249,6 +251,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     remoteExtensionInstalls: values["no-remote-installs"] !== true,
     ...(values["managed-extensions"] || values["no-managed-extensions"] ? { managedExtensions: values["managed-extensions"] === true } : {}),
     ...(values["auto-cache-extensions"] || values["no-auto-cache-extensions"] ? { autoCacheExtensions: values["auto-cache-extensions"] === true } : {}),
+    ...(values["no-extension-models"] ? { extensionModels: false } : {}),
     ...(values["no-extension-model-calls"] ? { extensionModelCalls: false } : {}),
     allowFaux: values["allow-faux"], allowTestShell: values["allow-test-shell"],
     onStatus: status => { if (status === "stopped") process.stderr.write("The host stopped.\n"); },

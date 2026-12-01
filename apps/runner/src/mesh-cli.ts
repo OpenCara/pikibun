@@ -163,6 +163,15 @@ Credentials:
                           themselves. With --withdraw, take
                           the offer back. "accept", "disable" and "disallow" answer
                           another member's
+  host                    This host's own settings: how long its commands may run,
+                          its browser and tunnels, its repository cache, the
+                          extensions every session on it runs, and which of its
+                          models it offers
+  host NAME VALUE         Change one of them: the value is JSON (true, 600,
+                          "owner", {"mode":"off"}). Sessions pick it up within a
+                          minute; the repository cache changes at its next start
+  model PROVIDER/MODEL on|off
+                          Offer one of this host's models, or stop offering it
   trust [HOST]            Trust one of your hosts, this one unless named, with your
                           credentials: the hosts you trust pass them to each other, so
                           a token kept by one is kept by all of them. With --untrust,
@@ -723,6 +732,30 @@ export async function meshMain(given: string[], write: Write = text => { process
     }
     write(`Kept a credential for ${kept.host} as ${kept.account}${kept.repositories ? `, for ${kept.repositories.join(", ")}` : ""}.\n  ${kept.id}\n`
       + "This host uses it in the sessions it runs for you. It is a file only this computer's user reads, and it is in no log.\n");
+    return;
+  }
+  if (command === "host" && (takes(0) || takes(2))) {
+    if (takes(2)) {
+      let value: Json;
+      try { value = JSON.parse(rest[1]!) as Json; }
+      catch { throw new ConnectorSetupError(`A setting's value is JSON: true, 600, "owner" or {"mode":"off"}, not ${rest[1]!.slice(0, 60)}`); }
+      await refusing(() => act(context, { type: "host-config", change: { [rest[0]!]: value } }, "none"));
+      write(`Set ${rest[0]}. Sessions on this host pick it up within a minute.\n`);
+      return;
+    }
+    const described = await act<{ config: Record<string, unknown>; models?: { provider: string; modelId: string }[]; disabledModels?: { provider: string; modelId: string }[]; disabled?: string[] }>(context, { type: "host" }, "none");
+    write("This host's settings (\"pikibun mesh host NAME VALUE\" changes one):\n");
+    for (const [name, value] of Object.entries(described.config)) write(`  ${name.padEnd(24)} ${JSON.stringify(value)}\n`);
+    if (described.models) write(`It offers ${described.models.length} model${described.models.length === 1 ? "" : "s"}${described.models.length ? `: ${described.models.map(model => `${model.provider}/${model.modelId}`).join(", ")}` : ""}.\n`);
+    const off = described.disabledModels?.map(model => `${model.provider}/${model.modelId}`) ?? described.disabled ?? [];
+    if (off.length) write(`Turned off: ${off.join(", ")}.\n`);
+    return;
+  }
+  if (command === "model" && takes(2)) {
+    const slash = rest[0]!.indexOf("/");
+    if (slash < 1 || slash === rest[0]!.length - 1 || (rest[1] !== "on" && rest[1] !== "off")) throw new ConnectorSetupError("model takes PROVIDER/MODEL and on or off.");
+    await refusing(() => act(context, { type: "host-model", provider: rest[0]!.slice(0, slash), modelId: rest[0]!.slice(slash + 1), enabled: rest[1] === "on" }, "none"));
+    write(rest[1] === "on" ? `This host offers ${rest[0]} again.\n` : `This host no longer offers ${rest[0]}: no new session or message can use it here.\n`);
     return;
   }
   if (command === "trust" && (takes(0) || takes(1))) {

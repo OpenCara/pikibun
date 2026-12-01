@@ -20,6 +20,13 @@ import { buildVersion } from "../../../packages/shared/src/version.js";
 import { browserDownloads, HostBrowserSource, type HostBrowserOptions } from "./browser-host.js";
 import { cloudflaredDownloads, HostTunnels, HostTunnelSource, type HostTunnelOptions } from "./tunnel-host.js";
 import { HostMesh, meshDirectory, type HostMeshOptions } from "./mesh/host.js";
+import { HostSettings, modelKey, type HostFacet } from "./mesh/host-settings.js";
+import { listHostDirectories } from "./host-directories.js";
+import { HardwareProbe } from "./hardware.js";
+import { providerSources, type ProvidedModels } from "./extensions/providers.js";
+import { RepositoryCache } from "./repo-cache.js";
+import type { HostConfig } from "../../../packages/shared/src/host-config.js";
+import type { HostHardware } from "../../../packages/shared/src/hardware.js";
 import { meshRunnerDirectory, RunnerRuntime, type RunnerRuntimeOptions, type ServerSessions, type SessionAuthority } from "./mesh/runtime.js";
 import type { MeshAddress } from "../../../packages/shared/src/mesh.js";
 
@@ -63,7 +70,9 @@ export interface ConnectorOptions {
   remoteExtensionInstalls?: boolean;
   managedExtensions?: boolean;
   autoCacheExtensions?: boolean;
+  extensionModels?: boolean;
   extensionModelCalls?: boolean;
+  hardware?: { report(): Promise<HostHardware> } | null;
   mesh?: HostMeshOptions;
   onMeshAddress?: (address: MeshAddress) => void;
   onStatus?: (status: "starting" | "serving" | "stopped") => void;
@@ -83,6 +92,9 @@ export class LocalConnector {
   private tunnels: HostTunnels | undefined;
   private hostExtensions?: HostExtensions;
   private hostMesh?: HostMesh;
+  private settings?: HostSettings;
+  private hardwareProbe?: HardwareProbe;
+  private provided = "[]";
 
   constructor(private readonly options: ConnectorOptions) {
     this.ready = this.readiness.promise;
@@ -124,7 +136,9 @@ export class LocalConnector {
     const linuxSandboxed = process.platform === "linux" && !this.options.unsandboxed && !this.options.sandboxBackend && runs;
     const seatbeltSandboxed = process.platform === "darwin" && !this.options.unsandboxed && this.options.sandboxBackend?.kind === "seatbelt" && runs;
     await this.prepareServices(linuxSandboxed, seatbeltSandboxed);
-    this.hostMesh = await this.startMesh(this.options.mesh ?? {});
+    this.settings = new HostSettings(meshDirectory(this.directory));
+    await this.applySettings(await this.settings.config());
+    this.hostMesh = await this.startMesh(this.options.mesh ?? {}, linuxSandboxed || seatbeltSandboxed || this.options.sandboxBackend !== undefined);
     this.lifetime.signal.throwIfAborted();
     if (this.options.resources) {
       try { await recoverResourceOrphans(this.options.resources); }
@@ -188,13 +202,62 @@ export class LocalConnector {
     };
   }
 
-  private async startMesh(options: HostMeshOptions): Promise<HostMesh> {
+  private async applySettings(config: HostConfig): Promise<void> {
+    await this.browser?.apply(config.browser).catch(() => {});
+    await this.tunnel?.apply(config.tunnel).catch(() => {});
+    await this.provideModels(config).catch(() => {});
+  }
+
+  private async provideModels(config: HostConfig): Promise<void> {
+    const extensions = this.hostExtensions;
+    const { localModels } = this.options;
+    if (this.options.extensionModels === false || typeof localModels.provide !== "function" || !extensions) return;
+    const { sources, missing } = providerSources({ modelExtensions: config.modelExtensions }, extensions.loaded);
+    let results: ProvidedModels[];
+    try { results = [...await localModels.provide(sources), ...missing]; }
+    catch (error) { results = [{ source: "every marked extension", providers: [], error: error instanceof Error ? error.message : String(error) }]; }
+    const signature = JSON.stringify(results);
+    if (signature === this.provided) return;
+    this.provided = signature;
+    for (const result of results) {
+      const line = result.error !== undefined ? `${result.source}: it provides no models: ${result.error}` : `${result.source}: provides ${result.providers.join(", ")}`;
+      process.stderr.write(`Extension models: ${line.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 1000)}\n`);
+    }
+    if (!results.length) process.stderr.write("Extension models: no extension provides models any more\n");
+  }
+
+  private hostFacet(settings: HostSettings, sandboxed: boolean): HostFacet {
+    const probe = this.options.hardware === undefined ? (this.hardwareProbe ??= new HardwareProbe(this.options.dataDir)) : this.options.hardware;
+    return {
+      describe: async () => {
+        const [all, off] = [await connectorManifest(this.options.localModels, this.options.allowFaux), await settings.disabled()];
+        const disabled = (model: LocalModelSummary) => off.has(modelKey(model.provider, model.modelId));
+        const hardware = await probe?.report().catch(() => undefined);
+        const version = this.options.version ?? buildVersion;
+        return {
+          config: await settings.config(), models: all.filter(model => !disabled(model)), disabledModels: all.filter(disabled),
+          platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
+        };
+      },
+      configure: async change => {
+        const config = await settings.change(change);
+        void this.applySettings(config);
+        return config;
+      },
+      model: (provider, modelId, enabled) => settings.setModel(provider, modelId, enabled),
+      directories: path => listHostDirectories(path, { refused: [this.options.dataDir, ...(this.directory ? [this.directory] : [])] }),
+    };
+  }
+
+  private async startMesh(options: HostMeshOptions, sandboxed: boolean): Promise<HostMesh> {
     const { allowFaux, allowTestShell, resources, unsandboxed, sessionsLeaveSandbox, privateEnvironment, sandboxBackend, localModels } = this.options;
     const served: ServerSessions = {
       directory: join(this.directory, "runner"),
       hold: () => Promise.resolve(),
       free: () => Promise.resolve(),
     };
+    const mode = (await this.settings?.config())?.repositoryCache ?? "off";
+    const cache = mode === "off" ? undefined : new RepositoryCache({ root: join(this.directory, "repo-cache"), scope: mode });
     const sessions = options.sessions ?? ((authority: SessionAuthority, device: string) => new RunnerRuntime({
       directory: meshRunnerDirectory(meshDirectory(this.directory)), device, models: localModels,
       runner: {
@@ -202,11 +265,14 @@ export class LocalConnector {
         ...(sessionsLeaveSandbox ? { sessionsLeaveSandbox } : {}), ...(privateEnvironment ? { privateEnvironment } : {}), ...(sandboxBackend ? { sandboxBackend } : {}),
         browser: () => this.browser?.current(), browserStatus: () => this.browser?.status(),
       },
+      ...(this.settings ? { host: { config: () => this.settings!.config(), disabled: () => this.settings!.disabled() } } : {}),
+      ...(cache ? { repositoryCache: cache } : {}),
       ...(this.hostExtensions ? { extensions: this.meshExtensions(this.hostExtensions) } : {}),
       ...(this.tunnels && this.tunnel ? { tunnels: { open: (socket, signal, access) => this.tunnels!.open(socket, signal, access), status: () => this.tunnel?.status() } } : {}),
     }, authority));
     try {
-      return await HostMesh.start(this.directory, { served, ...options, sessions }, { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });
+      return await HostMesh.start(this.directory, { served, ...(this.settings && !options.sessions ? { host: this.hostFacet(this.settings, sandboxed) } : {}), ...options, sessions },
+        { ...(this.options.onMeshAddress ? { onAddress: this.options.onMeshAddress } : {}) });
     } catch (error) {
       if (error instanceof ConnectorSetupError) throw error;
       const reason = (error instanceof Error ? error.message : String(error)).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 300);

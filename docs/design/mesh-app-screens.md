@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now read from or signed into the logs, 37 are asked of a host, 2 are kept on the device, 48 are gone, and 88 wait (12 for the rest of step 5, 54 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
+The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now read from or signed into the logs, 40 are asked of a host, 2 are kept on the device, 48 are gone, and 85 wait (9 for the rest of step 5, 54 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
 
 ### Asked of the logs this device keeps (55)
 
@@ -80,7 +80,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `PUT /api/workspaces/:workspace/repositories/:repository/lfs` | Git LFS for one of a workspace's repositories, in its setting |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
-### Asked of a host (37)
+### Asked of a host (40)
 
 | The app asks | What it is |
 |---|---|
@@ -116,6 +116,9 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `POST /api/sessions/:session/tunnel/stop` | Taking a session's tunnel offline |
 | `POST /api/sessions/:session/sudo` | A session's sudo prompt, answered by its host's own person in their own session |
 | `GET /api/sessions/:session/audit` | A session's activity: what its host recorded of who changed it |
+| `PATCH /api/connectors/:host/config` | A host's own settings, which the host keeps and changes for its own person's devices |
+| `PATCH /api/connectors/:host/models` | Which of its models a host offers, which it keeps and changes for its own person's devices |
+| `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 
 ### Kept on this device (2)
 
@@ -161,7 +164,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 
-### Waiting (88)
+### Waiting (85)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -179,10 +182,9 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Step 6 |
 | `GET /api/workspaces/:workspace/export` | A workspace's export | Step 7 |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
-| `PATCH /api/connectors/:host/config`<br>`PATCH /api/connectors/:host/models`<br>`PUT, DELETE /api/connectors/:host/admins/:person` | A host's settings, which its person changes on the host itself | Step 5 |
+| `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | Step 5 |
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands for members a host's person grants them to | Step 5 |
 | `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Step 6 |
-| `GET /api/connectors/:host/directories` | Browsing a host's directories | Step 5 |
 | `POST /api/sessions/:session/fork` | Forking a session | Step 5 |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Step 5 |
 | `POST /api/sessions/:session/migrate`<br>`GET /api/sessions/:session/migrations`<br>`POST /api/sessions/:session/migrations/:migration/cancel` | Moving a session to another host | Step 5 |

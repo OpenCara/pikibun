@@ -66,7 +66,7 @@ export interface MeshBody {
   cancel(): void;
 }
 
-export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync"] as const;
+export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
 export interface MeshModel { provider: string; modelId: string; name: string }
