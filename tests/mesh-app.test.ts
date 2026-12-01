@@ -20,7 +20,7 @@ import { memberTools } from "../packages/shared/src/mesh-sessions.js";
 import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import type { ToolGroupSettings } from "../packages/shared/src/tool-groups.js";
 import type { ModelDefinition, SessionRecord, SessionView, UserProfile } from "../packages/shared/src/types.js";
-import { bash, git } from "./helpers/workspaces.js";
+import { bash, git, linuxSandboxMissing } from "./helpers/workspaces.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
 const bounded = { timeout: 120_000 };
@@ -377,6 +377,11 @@ test("a host keeps its own settings, and changes them and its models for its per
   const hidden = await ana.api<{ directories: { problem?: string } }>(`${at}/directories?path=${encodeURIComponent(directory)}`);
   assert.equal(hidden.directories.problem, "refused", "its own state is never browsed");
 
+  const row = (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === mine.device)!;
+  assert.deepEqual([row.hostSessions, row.capabilities.unsandboxed, row.capabilities.hostDirectoryBrowser], [undefined, true, true], "a host with no sandbox has no other place to offer a session");
+  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, hostEnvironment: true }), refused(409, "refused", /has no sandbox, so every session on it already runs directly/));
+  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, hostDirectory: directory }), refused(400, "invalid_input", /runs directly on its host/));
+
   for (const path of [`${at}/config`, `${at}/models`]) {
     await assert.rejects(bo.api(path, { method: "PATCH", body: { cacheWarming: true } }), refused(403, "refused", /its own person's/), "another person's device changes nothing of it");
   }
@@ -384,6 +389,45 @@ test("a host keeps its own settings, and changes them and its models for its per
   await assert.rejects(bo.client.askOwn(mine.device, "host"), (error: unknown) => /isn't one of your hosts/.test((error as Error).message));
   await assert.rejects(ana.api(`/api/connectors/${other.device}/config`, { method: "PATCH", body: { cacheWarming: true } }), refused(403, "refused"));
   assert.equal((await bo.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === other.device)?.config, undefined, "a host that runs no sessions has no settings to tell");
+});
+
+test("a person's session runs directly on their own sandboxed host, in the folder they choose, and no other member's does", { timeout: 300_000, skip: linuxSandboxMissing() ?? false }, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-on-host-")));
+  await chmod(directory, 0o700);
+  const chosen = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-chosen-")));
+  const connector = createConnector({
+    dataDir: directory, allowFaux: true, browser: { supported: false }, tunnel: { supported: false }, hardware: null,
+    localModels: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+    acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: { ...loopback, syncMs: 3_600_000, name: "My host" },
+  });
+  t.after(async () => { await connector.stop(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); await rm(chosen, { recursive: true, force: true }); });
+  await connector.start();
+  const mine = connector.mesh!;
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.found();
+  const ws = await mine.logs.foundWorkspace("Team");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  const row = await until(async () => (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === mine.device), found => found?.hostSessions === true, "the host saying it has a sandbox");
+  assert.deepEqual([row!.capabilities.sandbox, row!.capabilities.ownerHostSessions, row!.capabilities.hostDirectoryBrowser, row!.hostCommandAccess], [true, true, true, "owner"]);
+  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, hostEnvironment: true, hostDirectory: "relative/path" }), refused(400, "invalid_input"));
+
+  const onHost = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "On the computer itself", hostEnvironment: true, hostDirectory: chosen })).session;
+  await post(ana.api, `/api/sessions/${onHost.id}/submit`, { content: "TEST_WRITE where.txt\nin the folder its owner chose", requestId: "on-host" });
+  await until(() => ana.api<{ view: SessionView }>(`/api/sessions/${onHost.id}/view`), found => !found.view.busy && /Deterministic test provider result/.test(found.view.entries.map(entry => entry.text).join("\n")), "the session's answer");
+  assert.equal(await readFile(join(chosen, "where.txt"), "utf8"), "in the folder its owner chose", "it works in the folder its person named, on the host itself");
+
+  const inSandbox = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "In the sandbox" })).session;
+  await post(ana.api, `/api/sessions/${inSandbox.id}/submit`, { content: "TEST_WRITE inside.txt\nin the sandbox", requestId: "sandboxed" });
+  await until(() => ana.api<{ view: SessionView }>(`/api/sessions/${inSandbox.id}/view`), found => !found.view.busy && /Deterministic test provider result/.test(found.view.entries.map(entry => entry.text).join("\n")), "the sandboxed session's answer");
+  await assert.rejects(readFile(join(chosen, "inside.txt"), "utf8"), /ENOENT/, "a session that didn't ask for the host runs in the sandbox as before");
+
+  await bo.client.join(await mine.logs.inviteCode(ws, "collaborator"));
+  await mine.sessions.share(ws, true);
+  const theirs = await until(() => bo.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the member being offered the shared host's models");
+  await assert.rejects(post(bo.api, "/api/sessions", { workspaceId: ws, modelId: theirs.models[0]!.id, hostEnvironment: true }), refused(403, "refused", /for the host's own person alone/));
+  assert.equal((await bo.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === mine.device)?.hostSessions, undefined, "and nobody else is offered it");
 });
 
 test("a person keeps tokens on their hosts from an app, trusts hosts with them, and lends one to a workspace", bounded, async t => {
@@ -548,7 +592,8 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual(models, [{ id: `${shared.device}/faux/faux-1`, workspaceId: ws, name: fauxModel.name, provider: "faux", modelId: "faux-1", connectorId: shared.device, connectorOwnerId: shared.person }]);
   assert.deepEqual((await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.map(item => item.name).sort(), ["Away host", "Shared host"]);
 
-  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "On the host itself", hostEnvironment: true }), refused(501, "waits"));
+  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "On the host itself", hostEnvironment: true }), refused(403, "refused", /for the host's own person alone/));
+  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "Of another one", parentSessionId: "s1" }), refused(501, "waits"));
   const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "From the door", generateTitle: true, trustedConnectorId: shared.device })).session;
   const name = parseMeshSessionName(made.id);
   assert.ok(name && name.host === shared.device && /^s[0-9a-f]{32}$/.test(name.session), "a session's name in the app is its ID and its host's key");

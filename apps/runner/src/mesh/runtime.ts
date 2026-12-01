@@ -76,6 +76,8 @@ export interface SessionStart {
   model: { provider: string; modelId: string };
   owner: { person: string; name: string; email: string };
   host: { device: string; person: string };
+  onHost?: true;
+  directory?: string;
 }
 
 export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel">
@@ -133,6 +135,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
       id: start.id, workspaceId: start.workspace, ownerId: start.owner.person, ownerName: start.owner.name, agentVersionId: AGENT, title: start.title, policyVersion: 1,
       status: "ready", createdAt, connectorId: start.host.device, connectorOwnerId: start.host.person, repositoryMode: "clone",
       branch: sessionBranchName(start.title, start.id),
+      ...(start.onHost ? { hostEnvironment: true as const } : {}), ...(start.onHost && start.directory ? { hostDirectory: start.directory } : {}),
     },
     owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
     agent: {

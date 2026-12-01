@@ -476,9 +476,13 @@ export class MeshClient {
     }));
   }
 
-  async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string }, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
+  async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string; onHost?: true; directory?: string },
+    options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
     const { person } = await this.logs.me();
-    return startSession(this.endpoint, person, host, { workspace: await this.logs.current(start.workspace), session: start.session ?? newSessionId(), title: start.title, model: start.model }, options);
+    return startSession(this.endpoint, person, host, {
+      workspace: await this.logs.current(start.workspace), session: start.session ?? newSessionId(), title: start.title, model: start.model,
+      ...(start.onHost ? { onHost: true as const } : {}), ...(start.onHost && start.directory ? { directory: start.directory } : {}),
+    }, options);
   }
 
   async act(host: MeshAddress, session: string, action: MeshSessionAction, body?: unknown, options: { timeoutMs?: number } = {}): Promise<{ status: number; body: unknown }> {

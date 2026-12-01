@@ -45,6 +45,19 @@ A new host has the defaults, with Pi's tool search on, as a host new to a Pikibu
 A host offers the models Pi has on its computer, less the ones its person turned off. A model that is off is
 listed to nobody, and no session starts on it. Which are off is in the same file.
 
+## A session on the computer itself
+
+A host with a sandbox runs its own person's session directly on the computer where they ask for that when they
+start it, in a folder of the host they name: the request to start a session says so (`onHost`, `directory`), and
+the app's new-session page offers it, with the folders browsed from the host. The session's files are then the
+person's own, and its commands run as the computer's user.
+
+- **Only the host's own person**: another member's request is refused, whatever the workspace or the host's
+  settings say. On a Pikibun server a host's owner could grant members that; here nobody can.
+- **A host with no sandbox** refuses it: every session there already runs on the computer, each in a folder of
+  its own under the host's state, and the request would change nothing.
+- **The folder** is an absolute path or one in the user's home. The host's own state is never one.
+
 ## Who changes them
 
 - **The host's own person, from any of their devices.** A request of its own kind (`own`, as for
@@ -72,6 +85,9 @@ it adds and forgets credentials.
   host's file holds exactly those; a change that isn't valid changes nothing; a model turned off is offered to
   nobody and starts no session, and comes back; the home folder is listed and the host's state is refused; another
   person's app is refused all of it, and a host that runs no sessions tells no settings.
+- `tests/mesh-app.test.ts`, in the Linux sandbox: a person's session started on their own host wrote a file in
+  the folder they chose, one that didn't ask ran in the sandbox, and another member's request was refused; a host
+  with no sandbox offers and takes none.
 - `tests/mesh-host-alone.test.ts`: `pikibun mesh host` and `pikibun mesh model` on a host that is stopped and on
   one that is running, which answers with what was kept while it was stopped.
 - `apps/nsh/tests`: the app's host pages, on a stand-in for the mesh.

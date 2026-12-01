@@ -23,6 +23,7 @@ import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
 import type { HostConfig } from "../../shared/src/host-config";
 import type { HostHardware } from "../../shared/src/hardware";
+import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
 
 export * from "./mesh-names";
 
@@ -356,6 +357,27 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return found;
   }
 
+  async function withSettings(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
+    const own = new Map((await client.ownHosts()).map(host => [host.device, host]));
+    return Promise.all(rows.map(async row => {
+      const host = own.get(row.id);
+      const said = host ? await describedHost(host) : undefined;
+      if (!said) return row;
+      const sandboxed = said.sandbox === true && said.unsandboxed !== true;
+      return {
+        ...row, online: true, ...(said.config && typeof said.config === "object" ? { config: said.config as HostConfig } : {}),
+        ...(Array.isArray(said.disabledModels) ? { disabledModels: said.disabledModels as LocalModelSummary[] } : {}),
+        ...(models && Array.isArray(said.models) ? { models: said.models as LocalModelSummary[] } : {}),
+        ...(typeof said.version === "string" ? { version: said.version } : {}),
+        ...(said.hardware && typeof said.hardware === "object" ? { hardware: { ...(said.hardware as HostHardware), reportedAt: new Date(now()).toISOString() } } : {}),
+        ...(sandboxed ? { hostSessions: true as const, hostCommandAccess: "owner" as const } : {}),
+        capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
+          ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true, hostDirectories: true, hostDirectoryBrowser: true,
+          ...(sandboxed ? { ownerHostSessions: true } : {}) },
+      };
+    }));
+  }
+
   async function ownHost(device: string | undefined): Promise<OwnHost> {
     const host = (await client.ownHosts()).find(item => item.device === device);
     if (!host) throw new ApiError(403, "refused", "A host's settings are its own person's: it answers them for that person's devices alone.");
@@ -662,21 +684,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           capabilities: { platform: "", sandbox: false, productionShell: false }, role: "owner", mesh: { state: device.address ? "unasked" : "unaddressed", creates: false },
         });
       }
-      await Promise.all((await client.ownHosts()).map(async own => {
-        const row = hosts.get(own.device);
-        const said = row ? await describedHost(own) : undefined;
-        if (!row || !said) return;
-        hosts.set(own.device, {
-          ...row, online: true, ...(said.config && typeof said.config === "object" ? { config: said.config as HostConfig } : {}),
-          ...(Array.isArray(said.disabledModels) ? { disabledModels: said.disabledModels as LocalModelSummary[] } : {}),
-          ...(Array.isArray(said.models) ? { models: said.models as LocalModelSummary[] } : {}),
-          ...(typeof said.version === "string" ? { version: said.version } : {}),
-          ...(said.hardware && typeof said.hardware === "object" ? { hardware: { ...(said.hardware as HostHardware), reportedAt: new Date(now()).toISOString() } } : {}),
-          capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
-            ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true },
-        });
-      }));
-      return { connectors: [...hosts.values()] };
+      return { connectors: await withSettings([...hosts.values()], true) };
     },
     "PATCH /api/connectors/:host/config": async ({ params, body }) => {
       const host = await ownHost(params.host);
@@ -778,7 +786,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/workspaces/:workspace/connectors": async ({ params }) => {
       const held = await state(params.workspace!);
-      return { connectors: (await asked(held.id)).map(found => hostRow(found, held.id)) };
+      return { connectors: await withSettings((await asked(held.id)).map(found => hostRow(found, held.id)), false) };
     },
     "GET /api/workspaces/:workspace/models": async ({ params }) => {
       const held = await state(params.workspace!);
@@ -800,13 +808,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const held = await state(text(body.workspaceId, "The workspace", 64));
       const model = MODEL_NAME.exec(text(body.modelId, "The model", 400));
       if (!model) throw invalid("A model is named by its host, its provider and its ID.");
-      for (const key of ["hostEnvironment", "hostDirectory", "repositories", "parentSessionId"]) {
-        if (body[key] !== undefined && body[key] !== false) throw new ApiError(501, "waits", meshRefusal(findMeshRow("PATCH", "/api/connectors/h/config")!));
-      }
+      if (Array.isArray(body.repositories) ? body.repositories.length > 0 : body.repositories !== undefined) throw new ApiError(501, "waits", "A session of the mesh clones its workspace's repositories itself: none is chosen for it when it starts.");
+      if (body.parentSessionId !== undefined) throw new ApiError(501, "waits", meshRefusal(findMeshRow("POST", "/api/sessions/s/fork")!));
+      const onHost = body.hostEnvironment === true;
+      if (body.hostDirectory !== undefined && (!onHost || typeof body.hostDirectory !== "string" || !validHostDirectory(body.hostDirectory))) throw invalid(`A session's folder is ${hostDirectoryRule}, of a session that runs directly on its host.`);
       const host = (await client.hosts(held.id)).find(item => item.device === model[1]);
       if (!host?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
       const title = (typeof body.title === "string" ? body.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "") || "New session";
-      const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! } });
+      const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! },
+        ...(onHost ? { onHost: true as const } : {}), ...(onHost && typeof body.hostDirectory === "string" ? { directory: body.hostDirectory } : {}) });
       forget(held.id);
       const { person } = await identity();
       const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));

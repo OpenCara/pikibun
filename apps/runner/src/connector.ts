@@ -229,6 +229,7 @@ export class LocalConnector {
   private hostFacet(settings: HostSettings, sandboxed: boolean): HostFacet {
     const probe = this.options.hardware === undefined ? (this.hardwareProbe ??= new HardwareProbe(this.options.dataDir)) : this.options.hardware;
     return {
+      unsandboxed: this.options.unsandboxed === true,
       describe: async () => {
         const [all, off] = [await connectorManifest(this.options.localModels, this.options.allowFaux), await settings.disabled()];
         const disabled = (model: LocalModelSummary) => off.has(modelKey(model.provider, model.modelId));

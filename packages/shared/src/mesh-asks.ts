@@ -11,6 +11,8 @@ export interface SessionStart {
   session: string;
   title: string;
   model: { provider: string; modelId: string };
+  onHost?: true;
+  directory?: string;
 }
 
 export interface SessionWatch {

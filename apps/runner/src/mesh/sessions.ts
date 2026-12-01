@@ -864,6 +864,12 @@ export class MeshSessions {
     if (!(await runtime.models()).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
     const user = await this.logs.store.user(asker.person);
     const host = await this.logs.me();
+    if (request.onHost && asker.person !== host.person) {
+      throw new MeshError(403, "A session runs directly on a host's computer for the host's own person alone: another member's runs in its sandbox");
+    }
+    if (request.onHost && this.host?.unsandboxed !== false) {
+      throw new MeshError(409, this.host ? "This host has no sandbox, so every session on it already runs directly on its computer, each in a folder of its own" : "This host runs no session directly on its computer");
+    }
     const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
     this.#starting.set(request.session, planned);
     try {
@@ -871,6 +877,7 @@ export class MeshSessions {
         id: request.session, workspace: workspace.id, title: request.title, model: request.model,
         owner: { person: asker.person, name: plain(user?.settings.name, 100, "Pikibun member"), email: `${asker.person}@person.pikibun.invalid` },
         host: { device: this.logs.device, person: host.person },
+        ...(request.onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
       });
       this.#allow(asker, workspace.id, STARTED, hosted);
       const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
