@@ -64,6 +64,13 @@ restore() {
   fi
   echo "Unpacked in $(( $(seconds) - began )) s."
   rm -f "$archive"
+  if [[ "$exact" == "true" ]]; then
+    if r2 s3api copy-object --bucket "$BUCKET" --key "$found" --copy-source "$BUCKET/$found" --metadata-directive REPLACE --metadata "used=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null; then
+      echo "Marked $found as used: the bucket keeps it 14 more days."
+    else
+      echo "::warning::Couldn't mark $found as used; the bucket deletes it 14 days after it was last marked or written."
+    fi
+  fi
 }
 
 save() {

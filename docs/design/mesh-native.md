@@ -206,8 +206,10 @@ took 6.5 minutes from its cache, proof (Linux) 5.5. A job's cache is 0.4 to 1.8 
 every other cache, main's included, and each pull request would keep a copy of its own. So they live in a Cloudflare
 R2 bucket, `pikibun-ci-cache` (Eastern North America), one zstd tarball an object, `cargo/<key>.tar.zst`, which every
 branch and pull request reads: R2 has no egress fees, keeps 10 GB free and bills $0.015 a GB-month past it, and the
-bucket deletes an object 14 days after it was written. `.github/actions/cargo` restores the job's key, or else the
-newest of its name, and `.github/actions/cargo/save` stores a new one after the build, both through the AWS CLI the
+bucket deletes an object 14 days after it was written. R2's lifecycle rules count only from the upload, so a restore of
+the job's own key copies the object onto itself (`copy-object`, inside R2, one write), which starts its 14 days again:
+only a cache no job used for 14 days goes, and "newest" means the one used last. `.github/actions/cargo` restores the
+job's key, or else the newest of its name, and `.github/actions/cargo/save` stores a new one after the build, both through the AWS CLI the
 runners carry (`r2.sh`). The bucket's S3 keys, an API token scoped to that bucket alone, are the secrets
 `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, and reach those two steps alone, never a build's steps, whose build
 scripts could read them; `R2_ENDPOINT` and `R2_BUCKET` are variables. A fork's pull request gets no secrets and

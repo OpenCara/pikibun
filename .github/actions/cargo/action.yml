@@ -107,7 +107,9 @@ runs:
 
     # The registry's index and the fork's builds of the dependencies, one zstd tarball an object, cargo/<key>.tar.zst:
     # the job's own key, or else the newest of the job's name. The keys reach this step and the save alone, never the
-    # build's steps, whose build scripts could read them. The bucket deletes an object 14 days after it was written.
+    # build's steps, whose build scripts could read them. The bucket deletes an object 14 days after it was
+    # written; restoring a job's own key copies the object onto itself, which counts as writing it, so only a cache no
+    # job used for 14 days goes.
     - name: Restore the dependencies' builds
       shell: bash
       env:
