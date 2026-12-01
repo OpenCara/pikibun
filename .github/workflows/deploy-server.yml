@@ -94,11 +94,18 @@ jobs:
         if: steps.config.outputs.configured == 'true'
         env:
           TARGET: ${{ inputs.target || 'production' }}
+          PRODUCTION_PATH: ${{ vars.DEPLOY_PATH || 'pikibun' }}
+          PREVIEW_PATH: ${{ vars.DEPLOY_PREVIEW_PATH || 'pikibun-preview' }}
         run: |
           case "$TARGET" in
             production|preview) ;;
             *) echo "::error::$TARGET is not production or preview."; exit 1 ;;
           esac
+          # The same folder would make a prerelease replace production, with its database.
+          if [ "${PRODUCTION_PATH%/}" = "${PREVIEW_PATH%/}" ]; then
+            echo "::error::DEPLOY_PREVIEW_PATH and DEPLOY_PATH name the same folder ($PREVIEW_PATH): the preview needs one of its own."
+            exit 1
+          fi
       - name: Image
         if: steps.config.outputs.configured == 'true'
         id: image
