@@ -35,9 +35,9 @@ setAppIdentity({
 
 export function ThisComputer(props: SectionProps) {
   return (
-    <SectionPage testID="settings-desktop">
+    <View testID="settings-desktop" style={{ flex: 1 }}>
       <LocalHostsPanel id={props.id} go={props.go} />
-    </SectionPage>
+    </View>
   );
 }
 
