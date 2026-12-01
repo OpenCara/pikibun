@@ -27,7 +27,7 @@ import { shapedAnswer } from "./answers.js";
 import {
   adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
-import { hostShared } from "../../../../packages/shared/src/mesh-offers.js";
+import { hostShared, lentBy } from "../../../../packages/shared/src/mesh-offers.js";
 import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
 import {
   API_CREDENTIAL_CACHE_SECONDS, credentialedApiHosts, credentialedApiProviders, GIT_DIRECT_CACHE_SECONDS,
@@ -276,9 +276,11 @@ export class MeshSessions {
     return { extensions: [], automaticTools: false, toolGroups: followed ? memberToolGroups(followed.state) : {} };
   }
 
-  async #credentialFor(session: HostedSession, repository: MeshRepository): Promise<HostCredential | undefined> {
-    if (session.owner !== (await this.logs.me()).person) return undefined;
-    return this.credentials.for(repository);
+  async #credentialFor(session: HostedSession, state: WorkspaceLogState, repository: MeshRepository, writes: boolean): Promise<HostCredential | undefined> {
+    const { person } = await this.logs.me();
+    if (session.owner === person) return this.credentials.for(repository);
+    const lent = lentBy(state, person, writes);
+    return lent.length ? this.credentials.for(repository, new Set(lent.map(credential => credential.id))) : undefined;
   }
 
   async egress(session: HostedSession): Promise<EgressGrant> {
@@ -288,7 +290,7 @@ export class MeshSessions {
     const apis: EgressApi[] = [];
     for (const host of credentialedApiHosts) {
       for (const repository of repositories) {
-        if (apiHostOf(repository) !== host || !await this.#credentialFor(session, repository)) continue;
+        if (apiHostOf(repository) !== host || !await this.#credentialFor(session, followed.state, repository, false)) continue;
         apis.push({ host, provider: credentialedApiProviders[host]! });
         break;
       }
@@ -301,11 +303,11 @@ export class MeshSessions {
     const repository = followed ? workspaceRepositories(followed.state.settings).find(item => item.id === request.bindingId) : undefined;
     if (!repository) return { direct: false, reason: "That repository is not one of this workspace's", cacheSeconds: 0 };
     if (request.access === "lfs" && !repository.lfs) return { direct: false, reason: "Git LFS is off for that repository in this workspace", cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
-    const credential = await this.#credentialFor(session, repository);
+    const credential = await this.#credentialFor(session, followed!.state, repository, request.access === "push");
     const expiresAt = new Date(this.#now() + 60 * 60_000).toISOString();
     const remote = meshRepositoryRemote(repository);
     if (request.access === "push") {
-      if (!credential) return { direct: false, reason: "This host holds no credential that pushes to that repository", cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
+      if (!credential) return { direct: false, reason: "This host holds no credential that pushes to that repository", cacheSeconds: 0 };
       return { direct: true, remote, authorization: gitAuthorization(credential), kind: "owner-account", expiresAt, cacheSeconds: 0 };
     }
     return credential ? { direct: true, remote, authorization: gitAuthorization(credential), kind: "owner-account", expiresAt, cacheSeconds: GIT_DIRECT_CACHE_SECONDS }
@@ -319,7 +321,6 @@ export class MeshSessions {
     if (!provider || !followed) return unavailable("Not an API this workspace's sessions reach with a credential");
     const served = workspaceRepositories(followed.state.settings).filter(repository => apiHostOf(repository) === host);
     if (!served.length) return unavailable(`This workspace has no repositories on ${host === "api.github.com" ? "github.com" : host}`);
-    if (session.owner !== (await this.logs.me()).person) return unavailable("This host holds its own person's credentials, and this session is another member's");
     if (access === "write") {
       const group = memberTools(followed.state, session.owner);
       const missing = forgeWriteTools.filter(tool => !group?.tools.includes(tool));
@@ -328,12 +329,15 @@ export class MeshSessions {
     const expiresAt = new Date(this.#now() + 60 * 60_000).toISOString();
     const found = new Map<string, { credential: HostCredential; repositories: MeshRepository[] }>();
     for (const repository of served.slice(0, 100)) {
-      const credential = await this.credentials.for(repository);
+      const credential = await this.#credentialFor(session, followed.state, repository, access === "write");
       if (!credential) continue;
       const held = found.get(credential.id);
       if (held) held.repositories.push(repository); else found.set(credential.id, { credential, repositories: [repository] });
     }
-    if (!found.size) return unavailable(`This host holds no credential for ${host === "api.github.com" ? "github.com" : host}: its person adds one with "pikibun mesh credential"`);
+    if (!found.size) {
+      return unavailable(session.owner === (await this.logs.me()).person ? `This host holds no credential for ${host === "api.github.com" ? "github.com" : host}: its person adds one with "pikibun mesh credential"`
+        : `This host's person lent this workspace no credential for ${host === "api.github.com" ? "github.com" : host}${access === "write" ? " that writes" : ""}, and this session is another member's`);
+    }
     const credentials = [...found.values()].map(({ credential, repositories }) => ({
       account: provider === "github" ? "session-owner" : provider === "gitlab" ? "gitlab.com" : repositories[0]!.fullName.split("/")[0]!.toLowerCase(),
       authorization: apiAuthorization(credential, provider), repositories: provider === "github" ? repositories.map(repository => repository.fullName) : [], expiresAt,

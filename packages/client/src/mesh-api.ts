@@ -13,7 +13,7 @@ import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHos
 import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
-import { managesOffers, offeredHost } from "../../shared/src/mesh-offers";
+import { managesOffers, offeredCredential, offeredHost } from "../../shared/src/mesh-offers";
 import { repositoryFromAddress, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
 import { gitProviders, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
@@ -505,10 +505,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const offers: MeshOffer[] = held.state.offers.map(offer => {
         const device = offeredHost(offer);
         const host = device ? hosts.get(device) : undefined;
+        const lent = offeredCredential(offer);
         return {
-          id: offer.id, name: offer.name, kind: device ? "host" : "other", memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member), state: offer.answer ?? "offered",
+          id: offer.id, name: offer.name, kind: device ? "host" : lent ? "credential" : "other", memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member), state: offer.answer ?? "offered",
           ...(offer.by ? { byName: named.get(offer.by) ?? shortId(offer.by) } : {}), mine: offer.member === person,
-          ...(device ? { host: { id: device, name: host?.person === offer.member ? host.name : shortId(device) } } : {}), value: offer.value,
+          ...(device ? { host: { id: device, name: host?.person === offer.member ? host.name : shortId(device) } } : {}),
+          ...(lent ? { credential: { host: lent.host, account: lent.account, writes: lent.writes, ...(lent.repositories ? { repositories: lent.repositories } : {}) } } : {}), value: offer.value,
         };
       });
       return { offers, answers: managesOffers(held.state, person) };

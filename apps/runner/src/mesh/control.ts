@@ -6,6 +6,7 @@ import { decodeMeshAddress, decodeMeshCode, invitedRoles } from "../../../../pac
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
+import type { LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
 import { repositoryFromAddress, sameRepository, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
 import { gitProviders, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { offerAnswers, type MemberRole, type OfferAnswer } from "../../../../packages/shared/src/workspace-log.js";
@@ -41,6 +42,7 @@ export type MeshCommand =
   | { type: "share"; workspace: string; shared: boolean }
   | { type: "repository"; workspace: string; add?: { address: string; provider?: string; ref?: string; lfs?: boolean }; remove?: string }
   | { type: "network"; workspace: string; policy: Json }
+  | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
   | { type: "offers"; workspace: string }
   | { type: "answer"; workspace: string; offer: string; answer: string | null }
   | { type: "hosted"; workspace: string; host?: string }
@@ -89,6 +91,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     return { repository: matching[0], ...await logs.removeRepository(command.workspace, matching[0]!.id) };
   }
   if (command.type === "network") return logs.setNetwork(command.workspace, command.policy);
+  if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
   if (command.type === "offers") {
     const state = await logs.store.workspace(command.workspace);
     if (!state) throw new MeshError(404, "This host doesn't keep that workspace");
@@ -99,7 +102,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     if (command.answer !== null && !(offerAnswers as readonly string[]).includes(command.answer)) throw new MeshError(400, "An offer is accepted, disabled or disallowed");
     const state = await logs.store.workspace(command.workspace);
     const found = (state?.offers ?? []).filter(offer => offer.id === command.offer || (command.offer.length >= 4 && offer.id.startsWith(command.offer)) || offer.name === command.offer
-      || (command.offer === "host." && offer.name.startsWith("host.")));
+      || (command.offer === "host." && offer.name.startsWith("host.")) || (command.offer.length >= 4 && offer.name.startsWith(`credential.${command.offer}`)));
     if (found.length !== 1) throw new MeshError(404, found.length ? "More than one offer matches: give more of its ID" : "That workspace has no such offer");
     return { offer: found[0], ...await logs.answerOffer(command.workspace, found[0]!.id, command.answer as OfferAnswer | null) };
   }

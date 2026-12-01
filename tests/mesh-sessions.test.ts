@@ -597,12 +597,13 @@ test("a host gives a session the network and the repositories its workspace's lo
 });
 
 test("a host keeps its person's credentials, and gives them to the sessions it runs for that person and to no other", bounded, async t => {
-  const [a, b] = await Promise.all([host(t, "Host"), host(t, "Bo")]);
+  const [a, b, c] = await Promise.all([host(t, "Host"), host(t, "Bo"), host(t, "Cy")]);
   const ws = await a.logs.foundWorkspace("Team");
   await joins(a, ws, b, "collaborator");
+  await joins(a, ws, c, "admin");
   const authority = a.sessions.authority();
   const session = (owner: string): HostedSession => ({ id: sessionId(), workspace: ws, owner, title: "Work", createdAt: new Date().toISOString(), model: faux });
-  const [mine, theirs] = [session(a.person), session(b.person)];
+  const [mine, theirs, admins] = [session(a.person), session(b.person), session(c.person)];
   await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "OpenCara/pikibun" }));
   await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000bb"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "Other/tools" }));
   await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000cc"), meshRepositoryValue({ provider: "gitlab", host: "gitlab.com", fullName: "team/tools/cli" }));
@@ -657,6 +658,49 @@ test("a host keeps its person's credentials, and gives them to the sessions it r
   const limited = await authority.apiCredential(mine, "api.github.com", "write");
   assert.ok(!limited.available && /leaves out git_push, github_comment, github_issue, github_merge/.test(limited.reason), "a person whose tool group leaves out the tools that write to a forge writes through no API");
   assert.equal((await authority.apiCredential(mine, "api.github.com", "read")).available, true);
+
+  const lend = (credential: typeof general, writes: boolean) => a.logs.lendCredential(ws, { id: credential.id, provider: credential.provider, host: credential.host, account: credential.account,
+    ...(credential.repositories ? { repositories: credential.repositories } : {}), writes }, true);
+  assert.deepEqual(await lend(general, false), { workspace: ws, offered: true, accepted: true }, "an owner's credential is accepted as it is lent");
+  const lentRead = await authority.gitDirect(theirs, { bindingId: "00000000000000aa", access: "read" });
+  assert.ok(lentRead.direct && lentRead.kind === "owner-account" && lentRead.authorization === basic("x-access-token", "ghp_general"), "a credential lent to the workspace reads for its other members' sessions on the lender's host");
+  assert.equal((await authority.gitDirect(theirs, { bindingId: "00000000000000aa", access: "push" })).direct, false, "one lent to read pushes nothing for them");
+  const wider = await authority.gitDirect(theirs, { bindingId: "00000000000000bb", access: "read" });
+  assert.ok(wider.direct && wider.authorization === basic("x-access-token", "ghp_general"), "one lent for a whole host reads each of the workspace's repositories there, and the one that wasn't lent serves none of them");
+  const unlent = await authority.gitDirect(theirs, { bindingId: "00000000000000dd", access: "read" });
+  assert.ok(unlent.direct && unlent.authorization === null, "a credential that wasn't lent serves only its person's sessions");
+  assert.deepEqual((await authority.egress(theirs)).apis, [{ host: "api.github.com", provider: "github" }]);
+  const lentApi = await authority.apiCredential(theirs, "api.github.com", "read");
+  assert.ok(lentApi.available);
+  assert.deepEqual(lentApi.credentials.map(item => [item.authorization, item.repositories]), [["Bearer ghp_general", ["OpenCara/pikibun", "Other/tools"]]]);
+  const noWrite = await authority.apiCredential(admins, "api.github.com", "write");
+  assert.ok(!noWrite.available && /lent this workspace no credential for github\.com that writes/.test(noWrite.reason));
+  await lend(general, true);
+  const lentPush = await authority.gitDirect(theirs, { bindingId: "00000000000000aa", access: "push" });
+  assert.ok(lentPush.direct && lentPush.authorization === basic("x-access-token", "ghp_general"));
+  assert.equal((await authority.apiCredential(admins, "api.github.com", "write")).available, true, "one lent to write writes through a forge's API for a member whose tools write to a forge");
+  const collaborators = await authority.apiCredential(theirs, "api.github.com", "write");
+  assert.ok(!collaborators.available && /leaves out github_merge/.test(collaborators.reason), "and for no member whose tool group leaves one of those tools out");
+  const offered = (await a.logs.store.workspace(ws))!.offers.find(offer => offer.name === `credential.${general.id}`)!;
+  assert.deepEqual(offered.value, { kind: "credential", provider: "github", host: "github.com", account: "ada", writes: true }, "what is lent says what it is for, and holds no token");
+  await a.logs.answerOffer(ws, offered.id, "disabled");
+  const disabled = await authority.gitDirect(theirs, { bindingId: "00000000000000aa", access: "read" });
+  assert.ok(disabled.direct && disabled.authorization === null, "a lent credential that is disabled serves no other member");
+  const still = await authority.gitDirect(mine, { bindingId: "00000000000000aa", access: "read" });
+  assert.ok(still.direct && still.authorization === basic("x-access-token", "ghp_general"), "and goes on serving its own person");
+  await a.logs.answerOffer(ws, offered.id, "accepted");
+  await a.logs.lendCredential(ws, { id: general.id }, false);
+  assert.equal((await authority.gitDirect(theirs, { bindingId: "00000000000000aa", access: "push" })).direct, false, "a credential that was withdrawn is lent no more");
+  await b.sync();
+  await assert.rejects(b.logs.lendCredential(ws, { id: "f".repeat(16), provider: "github", host: "github.com", account: "bo", writes: true }, true).then(async lent => {
+    assert.deepEqual(lent, { workspace: ws, offered: true, accepted: false }, "a member lends, and an owner or admin accepts");
+    await until(async () => (await a.logs.store.workspace(ws))?.offers.some(offer => offer.member === b.person), found => found === true, "the host hearing of a member's offer");
+    const theirOffer = (await a.logs.store.workspace(ws))!.offers.find(offer => offer.member === b.person)!;
+    await a.logs.answerOffer(ws, theirOffer.id, "accepted");
+    const others = await authority.gitDirect(theirs, { bindingId: "00000000000000aa", access: "read" });
+    assert.ok(others.direct && others.authorization === null, "what another member lends is on their hosts, not this one");
+    throw new Error("checked");
+  }), /checked/);
 
   assert.equal(await store.remove(general.id), true);
   assert.equal(await store.remove(general.id), false);
@@ -730,7 +774,16 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   assert.ok(!/ghp_|glpat/.test(credentialList));
   assert.deepEqual((await a.sessions.credentials.list()).map(item => item.token).sort(), ["ghp_from_stdin", "glpat-from-a-file"], "the running host reads what the command kept");
   const credentialId = /\n {2}([0-9a-f]{16})\n/.exec(kept)![1]!;
-  assert.match(await run(a, "credential", credentialId, "--remove"), /^Forgot that credential\./);
+  assert.match(await run(a, "lend", "Team", "github.com", "--read-only"), /^This host now uses your credential for github\.com in the sessions it runs for that workspace's members, to clone\. The token stays here\.\n$/);
+  assert.ok((await run(a, "offers", "Team")).includes("credential for github.com as ada, to clone, for OpenCara/*, ada/notes\n  offered by Ada, accepted by Ada\n"));
+  assert.match(await run(a, "lend", "Team", credentialId.slice(0, 6)), /to clone and to push their sessions' branches\. The token stays here/);
+  assert.ok((await run(a, "offers", "Team")).includes("credential for github.com as ada, to clone and push, for OpenCara/*, ada/notes\n  offered by Ada, accepted by Ada\n"));
+  assert.ok(!/ghp_/.test(JSON.stringify((await a.logs.store.workspace(ws))!.offers)), "an offer holds no token");
+  assert.match(await run(a, "disable", "Team", credentialId.slice(0, 8)), /^Disabled the credential for github\.com as ada\./);
+  await assert.rejects(run(a, "lend", "Team", "nowhere.example.org"), /keeps no such credential/);
+  assert.match(await run(a, "lend", "Team", "gitlab.example.org", "--withdraw"), /^Withdrew that credential from the workspace/);
+  assert.match(await run(a, "credential", credentialId, "--remove"), /^Forgot that credential\. The sessions this host runs use it no more\. Withdrew it from 1 workspace it was lent to\.\n$/);
+  assert.ok(!(await run(a, "offers", "Team")).includes("credential for"), "a credential that was forgotten is offered to nobody");
   await assert.rejects(run(a, "credential", credentialId, "--remove"), /keeps no credential with that ID/);
   assert.equal((await a.sessions.credentials.list()).length, 1);
   const id = sessionId();

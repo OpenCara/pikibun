@@ -311,9 +311,9 @@ Step 6 is several things that share one way of being offered. Its parts, propose
 | 6f | The vault, the GitHub broker and push identities deleted from the Pikibun server, with what the hosts asked it for them |
 
 6a is built ([What members offer a workspace](mesh-offers.md)); of 6b the settings, what a host gives a session of
-them, and the names the app asks by ([A workspace's repositories and its network](mesh-repositories.md)); and of
-6c a host's own store and its use for Git and the forges' APIs
-([A person's credentials, on their hosts](mesh-credentials.md)). The rest isn't.
+them, and the names the app asks by ([A workspace's repositories and its network](mesh-repositories.md)); of 6c a
+host's own store and its use for Git and the forges' APIs; and of 6d a credential lent to a workspace, used on
+the lender's hosts ([A person's credentials, on their hosts](mesh-credentials.md)). The rest isn't.
 
 ### Moving an existing workspace
 
@@ -396,7 +396,8 @@ host's half of 5e and part 6a are on the cut-over's branch and have notes of the
   and a host gives a session what they say: the network it may reach, and its repositories, read without a
   credential ([A workspace's repositories and its network](mesh-repositories.md)).
 - **Step 6, part 6c, a host's store**: a host keeps its person's tokens for Git hosts and uses them for the
-  sessions it runs for that person, to clone, to push a session's branch and for a forge's API
+  sessions it runs for that person, to clone, to push a session's branch and for a forge's API; and, lent to a
+  workspace by an offer its owners and admins accept, for the sessions it runs for the workspace's other members
   ([A person's credentials, on their hosts](mesh-credentials.md)).
 
 The web build is a peer; the terminal and native builds aren't yet. A session of the mesh has no tool that opens a pull request or writes to a forge

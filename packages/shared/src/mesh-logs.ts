@@ -1,4 +1,3 @@
-import { base64url } from "./identity.js";
 import { settingKey, settingValue, type Json } from "./log-rules.js";
 import {
   encodeMeshCode, invitedRoles, logDigest, meshLimits,
@@ -10,13 +9,13 @@ import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
 import { USER_RULES, userLogLimits, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
-import { fromBase64url } from "./identity.js";
-import { hostOffer, hostOfferName, managesOffers } from "./mesh-offers.js";
+import { base64url, canonicalJson, fromBase64url } from "./identity.js";
+import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential } from "./mesh-offers.js";
 import {
   meshRepositoryValue, meshWorkspaceLimits, NETWORK_SETTING, networkSettingValue, parseMeshRepository, repositorySettingKey, sameRepository, workspaceRepositories, type MeshRepository,
 } from "./mesh-workspace.js";
 import { parseNetworkPolicy, type NetworkPolicy } from "./network.js";
-import { successorFounding, WORKSPACE_RULES, type MemberRole, type OfferAnswer, type WorkspaceLogState } from "./workspace-log.js";
+import { successorFounding, WORKSPACE_RULES, type MemberRole, type OfferAnswer, type WorkspaceLogState, type WorkspaceOffer } from "./workspace-log.js";
 import type { WorkspaceRole } from "./types.js";
 
 const PERSON_FILE = "person.json";
@@ -841,21 +840,40 @@ export class MeshLogs {
     return this.announce([workspace]);
   }
 
+  async #offerOwn(workspace: string, standing: WorkspaceOffer | undefined, name: string, value: Json | null): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    if (!state.roles[person]) throw new MeshError(404, `This ${this.#self} keeps no such workspace, or you have no role in it`);
+    if (value === null) {
+      if (standing) await this.offerTo(workspace, standing.name, null);
+      return { workspace, offered: false, accepted: false };
+    }
+    const same = standing !== undefined && canonicalJson(standing.value) === canonicalJson(value);
+    const offer = same ? standing.id : (await this.offerTo(workspace, name, value)).offer;
+    if (same && standing.answer === "accepted") return { workspace, offered: true, accepted: true };
+    if (!managesOffers(state, person)) return { workspace, offered: true, accepted: false };
+    await this.answerOffer(workspace, offer, "accepted");
+    return { workspace, offered: true, accepted: true };
+  }
+
   async shareHost(workspace: string, device: string, shared: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
     const { person, state: mine } = await this.me();
     if (!mine.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(403, "A host is offered to a workspace by its own person: it is one of their devices");
     const state = await this.#workspace(workspace);
-    if (!state.roles[person]) throw new MeshError(404, `This ${this.#self} keeps no such workspace, or you have no role in it`);
-    const standing = hostOffer(state, person, device);
-    if (!shared) {
-      if (standing) await this.offerTo(workspace, standing.name, null);
-      return { workspace, offered: false, accepted: false };
-    }
-    const offer = standing?.id ?? (await this.offerTo(workspace, hostOfferName(device), { kind: "host", device })).offer;
-    if (standing?.answer === "accepted") return { workspace, offered: true, accepted: true };
-    if (!managesOffers(state, person)) return { workspace, offered: true, accepted: false };
-    await this.answerOffer(workspace, offer, "accepted");
-    return { workspace, offered: true, accepted: true };
+    return this.#offerOwn(workspace, hostOffer(state, person, device), hostOfferName(device), shared ? { kind: "host", device } : null);
+  }
+
+  async lendCredential(workspace: string, credential: LentCredential | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    const name = credentialOfferName(credential.id);
+    const standing = state.offers.find(offer => offer.member === person && offer.name === name);
+    if (!lent) return this.#offerOwn(workspace, standing, name, null);
+    if (!("host" in credential)) throw new MeshError(400, "A credential is lent with what it is for");
+    const { id: _id, ...described } = credential;
+    const value = lentCredentialValue(described);
+    if (!offeredCredential({ id: "", member: person, name, value })) throw new MeshError(400, "That isn't a credential a workspace can be lent");
+    return this.#offerOwn(workspace, standing, name, value);
   }
 
   async addRepository(workspace: string, repository: Omit<MeshRepository, "id">): Promise<Announced & { repository: MeshRepository }> {

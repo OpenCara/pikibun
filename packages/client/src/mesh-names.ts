@@ -46,13 +46,14 @@ export interface MeshHostState {
 export interface MeshOffer {
   id: string;
   name: string;
-  kind: "host" | "other";
+  kind: "host" | "credential" | "other";
   memberId: string;
   memberName: string;
   state: MeshOfferState;
   byName?: string;
   mine: boolean;
   host?: { id: string; name: string };
+  credential?: { host: string; account: string; writes: boolean; repositories?: string[] };
   value: unknown;
 }
 

@@ -1,9 +1,9 @@
 # What members offer a workspace
 
 Status: the first part of [step 6](mesh.md#step-6-in-parts) of [the cut-over](mesh.md#the-cut-over), on its branch.
-Offers and their answers are operations of a workspace's log, and a shared host is the first thing offered.
-Credentials, repositories, skills, extensions and plugins, which the rest of step 6 offers the same way, are not
-built. Where a choice here is the owner's to make, it is marked **Proposed**.
+Offers and their answers are operations of a workspace's log. A shared host is the first thing offered, and
+[a credential](mesh-credentials.md#lending-one-to-a-workspace) the second. Skills, extensions and plugins, which
+the rest of step 6 offers the same way, are not built. Where a choice here is the owner's to make, it is marked **Proposed**.
 
 Decisions 1, 6 and 7 of [the mesh](mesh.md#decisions) have a member offer something to a workspace and an owner or
 admin accept, disable or disallow it, with the offer in the workspace's log. Until this part a workspace's log
@@ -72,7 +72,8 @@ with more than 256 offers isn't handed over until some are withdrawn or disallow
 ## The commands and the app
 
 - `pikibun mesh offers WORKSPACE` lists them. `accept`, `disable` and `disallow` take a workspace and an offer,
-  named by its ID, the start of it, its name, or `host` where the workspace has one host offered.
+  named by its ID, the start of it, its name, `host` where the workspace has one host offered, or the start of a
+  credential's ID.
 - The app's door (`packages/client/src/mesh-api.ts`) answers `PUT` and `DELETE /api/connectors/:host/shares/:workspace`,
   which the screen under Settings › Hosts already asked, `GET /api/workspaces/:workspace/offers` and
   `PUT /api/workspaces/:workspace/offers/:offer`. A host's row says which workspaces it was offered to and what
@@ -109,7 +110,7 @@ with more than 256 offers isn't handed over until some are withdrawn or disallow
 
 - **A screen that lists a workspace's offers and answers them.** The door answers both names; no screen asks them,
   so an owner or admin accepts another member's host with `pikibun mesh accept`.
-- **Everything else that is offered**: credentials, repositories, skills, extensions and plugins
+- **Everything else that is offered**: skills, extensions and plugins
   ([step 6 in parts](mesh.md#step-6-in-parts)).
 - **Telling a member that their offer was answered**, other than by the list.
 - **A limit on how many offers one member makes.**

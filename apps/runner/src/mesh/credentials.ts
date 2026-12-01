@@ -156,11 +156,11 @@ export class HostCredentials {
     }
   }
 
-  async for(repository: { provider: GitProvider; host: string; fullName: string }): Promise<HostCredential | undefined> {
+  async for(repository: { provider: GitProvider; host: string; fullName: string }, among?: ReadonlySet<string>): Promise<HostCredential | undefined> {
     let best: HostCredential | undefined;
     let score = 0;
     for (const credential of await this.list()) {
-      if (credential.host !== repository.host) continue;
+      if (credential.host !== repository.host || (among && !among.has(credential.id))) continue;
       const found = specificity(credential, repository.fullName);
       if (found > score) { best = credential; score = found; }
     }

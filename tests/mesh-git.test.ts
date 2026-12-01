@@ -137,4 +137,26 @@ test("a session of the mesh clones its workspace's repository through its host a
   assert.equal(git(bare, "log", "--format=%s", "-1", "main"), "First", "and no other branch is pushed through the host");
   const kept = await said(laptop, mine, "cd app && git config --get remote.origin.url; env | grep -c ghp_ ; cat .git/config | grep -c ghp_; true");
   assert.ok(!kept.includes(token), kept);
+
+  const credential = (await a.sessions.credentials.list())[0]!;
+  const lend = (writes: boolean) => a.logs.lendCredential(ws, { id: credential.id, provider: credential.provider, host: credential.host, account: credential.account, writes }, true);
+  assert.deepEqual(await lend(false), { workspace: ws, offered: true, accepted: true });
+  asked.length = 0;
+  const lent = await said(b, theirs, "rm -rf app; git clone -q https://github.com/acme/app.git app 2>&1; echo cloned=$?; cat app/README.md");
+  assert.match(lent, /cloned=0/, lent);
+  assert.match(lent, /The upstream's first line/, lent);
+  assert.ok(asked.length > 0 && asked.every(item => item.authorized), "a credential lent to the workspace reads for another member's session on the lender's host");
+  const theirBranch = `pikibun/${theirs}`;
+  const unpushed = await said(b, theirs, `cd app && git switch -q -c ${theirBranch} && echo theirs > theirs.txt && git add theirs.txt && git commit -q -m Theirs && git push -q origin ${theirBranch} 2>&1; echo pushed=$?`);
+  assert.match(unpushed, /pushed=[1-9]/, unpushed);
+  assert.throws(() => git(bare, "rev-parse", "--verify", theirBranch), "one lent to read pushes nothing");
+  await lend(true);
+  const theirPush = await said(b, theirs, `cd app && git push -q origin ${theirBranch} 2>&1; echo pushed=$?`);
+  assert.match(theirPush, /pushed=0/, theirPush);
+  assert.equal(git(bare, "log", "--format=%s", "-1", theirBranch), "Theirs", "and one lent to push pushes the member's session's own branch");
+  const others = await said(b, theirs, `cd app && git push origin HEAD:${branch} 2>&1; echo pushed=$?`);
+  assert.match(others, /pushed=[1-9]/, others);
+  assert.equal(git(bare, "log", "--format=%s", "-1", branch), "Work", "but not another session's");
+  const hidden = await said(b, theirs, "cd app && env | grep -c ghp_ ; grep -rc ghp_ .git/config; true");
+  assert.ok(!hidden.includes(token), hidden);
 });

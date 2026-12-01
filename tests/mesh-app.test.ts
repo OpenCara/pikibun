@@ -240,6 +240,11 @@ test("a person offers their host to a workspace from an app, and an owner or adm
   await phone.api(`/api/workspaces/${ws}/offers/${offer.id}`, { method: "PUT", body: { answer: "disallowed" } });
   await until(() => theirs.sessions.shared(), shared => !shared.includes(ws), "the offered host hearing that it was disallowed");
   assert.deepEqual((await offersOf(phone)).offers.map(item => [item.host?.name, item.state]), [["Their host", "disallowed"]]);
+
+  await theirs.logs.lendCredential(ws, { id: "a".repeat(16), provider: "github", host: "github.com", account: "bo", repositories: ["acme/*"], writes: false }, true);
+  const lent = await until(() => offersOf(phone), found => found.offers.some(item => item.kind === "credential"), "the owner's app hearing of a credential a member lends");
+  assert.deepEqual(lent.offers.filter(item => item.kind === "credential").map(item => [item.credential, item.state, item.memberId, item.host]),
+    [[{ host: "github.com", account: "bo", writes: false, repositories: ["acme/*"] }, "offered", theirs.person, undefined]], "what is lent is named, and nothing of its token is");
 });
 
 test("a workspace's repositories and its network policy are settings of its log, which its owners and admins write from the app", bounded, async t => {

@@ -10,7 +10,7 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
-import { offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import { credentialOfferName, offeredCredential, offeredHost } from "../../../packages/shared/src/mesh-offers.js";
 import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
 import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
 import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/network.js";
@@ -108,7 +108,7 @@ Workspaces:
                           any public host, nothing, or the domains listed (*.example.com
                           for subdomains) with the package registries unless
                           --no-registries. Without one, show it
-  offers WORKSPACE        What its members offer it (a host, so far), and what its
+  offers WORKSPACE        What its members offer it (hosts and credentials), and what its
                           owners and admins answered
   accept WORKSPACE OFFER  As an owner or admin, accept an offer, named by its ID, the
                           start of it, or its name where one member has it
@@ -148,7 +148,15 @@ Credentials:
                           limits it to owner/name, or owner/* (give it several
                           times); --provider says what the host is where it isn't
                           one of the four known forges
-  credential ID --remove  Forget one
+  credential ID --remove  Forget one, and withdraw it from the workspaces it was lent to
+  lend WORKSPACE CREDENTIAL
+                          Offer a credential this host keeps to a workspace: once an
+                          owner or admin accepts, which this does as well where you
+                          are one, this host uses it in the sessions it runs for the
+                          workspace's other members too, to clone and to push their
+                          sessions' branches. With --read-only, to clone only. The
+                          token stays on this host. With --withdraw, take the offer
+                          back. CREDENTIAL is its ID, the start of it, or its host
 
 A workspace, member or device is named by its ID, the start of it, or its name.
 
@@ -445,6 +453,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
+    "read-only": { type: "boolean" }, withdraw: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -669,7 +678,15 @@ export async function meshMain(given: string[], write: Write = text => { process
     const store = new HostCredentials(meshDirectory(context.directory));
     if (values.remove) {
       if (!await store.remove(rest[0]!)) throw new ConnectorSetupError("This host keeps no credential with that ID. \"pikibun mesh credentials\" lists them.");
-      write("Forgot that credential. The sessions this host runs use it no more.\n");
+      const { logs, person } = await mine(context);
+      let withdrawn = 0;
+      for (const workspace of await logs.workspaces()) {
+        const state = workspace.continued ? undefined : await logs.store.workspace(workspace.id).catch(() => undefined);
+        if (!state?.offers.some(offer => offer.member === person && offer.name === credentialOfferName(rest[0]!))) continue;
+        await act(context, { type: "lend", workspace: workspace.id, credential: { id: rest[0]! }, lent: false }, "dial");
+        withdrawn++;
+      }
+      write(`Forgot that credential. The sessions this host runs use it no more.${withdrawn ? ` Withdrew it from ${withdrawn} workspace${withdrawn === 1 ? "" : "s"} it was lent to.` : ""}\n`);
       return;
     }
     let token: string;
@@ -688,6 +705,26 @@ export async function meshMain(given: string[], write: Write = text => { process
     }
     write(`Kept a credential for ${kept.host} as ${kept.account}${kept.repositories ? `, for ${kept.repositories.join(", ")}` : ""}.\n  ${kept.id}\n`
       + "This host uses it in the sessions it runs for you. It is a file only this computer's user reads, and it is in no log.\n");
+    return;
+  }
+  if (command === "lend" && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const kept = await new HostCredentials(meshDirectory(context.directory)).list();
+    const found = kept.filter(item => item.id === rest[1] || (rest[1]!.length >= 4 && item.id.startsWith(rest[1]!)) || item.host === rest[1]!.toLowerCase());
+    if (values.withdraw && !found.length && /^[0-9a-f]{16}$/.test(rest[1]!)) found.push({ id: rest[1]!, provider: "git", host: "", account: "", token: "", createdAt: "" });
+    if (found.length !== 1) throw new ConnectorSetupError(found.length ? "More than one of this host's credentials matches: give its ID." : "This host keeps no such credential. \"pikibun mesh credentials\" lists them.");
+    const credential = found[0]!;
+    if (values.withdraw) {
+      await act(context, { type: "lend", workspace, credential: { id: credential.id }, lent: false }, "dial");
+      write("Withdrew that credential from the workspace. This host uses it for your own sessions only again.\n");
+      return;
+    }
+    const lent = await act<{ accepted: boolean }>(context, { type: "lend", workspace, lent: true, credential: {
+      id: credential.id, provider: credential.provider, host: credential.host, account: credential.account, ...(credential.repositories ? { repositories: credential.repositories } : {}), writes: values["read-only"] !== true,
+    } }, "dial");
+    const does = values["read-only"] ? "to clone" : "to clone and to push their sessions' branches";
+    write(lent.accepted ? `This host now uses your credential for ${credential.host} in the sessions it runs for that workspace's members, ${does}. The token stays here.\n`
+      : `Your credential for ${credential.host} is offered to that workspace, ${does}. This host uses it for its other members once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} ${credential.id.slice(0, 8)}").\n`);
     return;
   }
   if (command === "repositories" && takes(1)) {
@@ -730,7 +767,9 @@ export async function meshMain(given: string[], write: Write = text => { process
     if (!offers.length) write("Its members offer it nothing.\n");
     for (const offer of offers) {
       const host = offeredHost(offer);
-      write(`${host ? `host ${host}` : offer.name}\n  offered by ${offer.memberName ?? offer.member.slice(0, 8)}, ${offer.answer ? `${offer.answer} by ${offer.byName ?? offer.by?.slice(0, 8)}` : "not answered"}\n  ${offer.id}\n`);
+      const credential = offeredCredential(offer);
+      const what = host ? `host ${host}` : credential ? `credential for ${credential.host} as ${credential.account}, ${credential.writes ? "to clone and push" : "to clone"}${credential.repositories ? `, for ${credential.repositories.join(", ")}` : ""}` : offer.name;
+      write(`${what}\n  offered by ${offer.memberName ?? offer.member.slice(0, 8)}, ${offer.answer ? `${offer.answer} by ${offer.byName ?? offer.by?.slice(0, 8)}` : "not answered"}\n  ${offer.id}\n`);
     }
     return;
   }
@@ -739,7 +778,8 @@ export async function meshMain(given: string[], write: Write = text => { process
     const answer = command === "accept" ? "accepted" : command === "disable" ? "disabled" : "disallowed";
     const named = rest[1] === "host" ? "host." : rest[1]!;
     const answered = await act<Announced & { offer: WorkspaceOffer }>(context, { type: "answer", workspace, offer: named, answer }, "dial");
-    write(`${answer === "accepted" ? "Accepted" : answer === "disabled" ? "Disabled" : "Disallowed"} ${offeredHost(answered.offer) ? `host ${offeredHost(answered.offer)}` : answered.offer.name}.\n${reached(answered)}\n`);
+    write(`${answer === "accepted" ? "Accepted" : answer === "disabled" ? "Disabled" : "Disallowed"} ${offeredHost(answered.offer) ? `host ${offeredHost(answered.offer)}`
+      : offeredCredential(answered.offer) ? `the credential for ${offeredCredential(answered.offer)!.host} as ${offeredCredential(answered.offer)!.account}` : answered.offer.name}.\n${reached(answered)}\n`);
     return;
   }
   if (command === "sessions" && takes(1)) {
