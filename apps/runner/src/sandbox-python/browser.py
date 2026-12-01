@@ -329,7 +329,7 @@ class Chrome:
             while data:
                 written = os.write(self.writer, data)
                 data = data[written:]
-        except BrokenPipeError:
+        except BrokenPipeError as error:
             gone = True
             try:
                 self.process.wait(timeout=0.5)
@@ -337,7 +337,7 @@ class Chrome:
                 gone = False
             if not gone:
                 raise
-            raise BrowserError('the browser closed: ' + self.tail() + self.sandbox_hint())
+            raise BrowserError('the browser closed: ' + self.tail() + self.sandbox_hint()) from error
         return self.next_id
 
     def post(self, method: str, params: Optional[Dict[str, Any]] = None, session: Optional[str] = None) -> None:
