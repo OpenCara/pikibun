@@ -906,7 +906,6 @@ describe("Settings", () => {
     await mac.waitFor("id:settings-desktop");
     await mac.waitFor("id:this-computer-hosts");
     expect(mac.shows("id:local-hosts-wait")).toBe(false);
-    // The page is laid out, not a scroll view collapsed to nothing inside another.
     expect(mac.layout("id:settings-this-computer")).toMatchObject({ width: 1000, height: 772, hidden: false, clipped: false });
     expect(mac.layout("id:this-computer-hosts")).toMatchObject({ hidden: false, clipped: false });
     const phone = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios" });

@@ -33,8 +33,6 @@ setAppIdentity({
   enrolCode: async () => (await untracked(session).api<{ code: string }>("/api/me/devices/codes", { method: "POST", body: { enrols: "device" } })).code,
 });
 
-// LocalHostsPanel's pages are SectionPages (scroll views) of their own: wrapped in another, the inner one's flex: 1 has no height to
-// fill inside the outer one's content, so it lays out at zero height and the page shows nothing.
 export function ThisComputer(props: SectionProps) {
   return (
     <View testID="settings-desktop" style={{ flex: 1 }}>
