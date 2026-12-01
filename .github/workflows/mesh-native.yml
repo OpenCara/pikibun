@@ -65,7 +65,7 @@ env:
 jobs:
   # Every job builds Native Shell's runners and hosts with the module, from source: about 700 crates when nothing is
   # built yet. huacnlee/cargo (.github/actions/cargo) builds the ones from crates.io once for every build of the job,
-  # and, while the repository variable CARGO_CACHE_SAVE is "true", the job's cache keeps them for its next run, so a run
+  # and the job's cache in the repository's R2 bucket keeps them for its next run (.github/actions/cargo/save), so a run
   # compiles the few crates that changed and links: proof (Windows) took 44 minutes with nothing cached and 6.5 with its
   # cache.
   #
@@ -175,8 +175,11 @@ jobs:
       - uses: ./.github/actions/cargo
         with:
           cache: mesh-native-${{ matrix.cache }}
-          save: ${{ vars.CARGO_CACHE_SAVE == 'true' }}
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: ${{ matrix.first }}
         run: ${{ matrix.first }}
       - name: ${{ matrix.second || 'Nothing more' }}
@@ -185,6 +188,12 @@ jobs:
       - name: ${{ matrix.third || 'Nothing more' }}
         if: matrix.third
         run: ${{ matrix.third }}
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: What was built
         if: ${{ !cancelled() }}
         shell: bash

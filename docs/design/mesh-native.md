@@ -200,12 +200,18 @@ review (on a draft, by hand), for the same changes on main, and by hand. It is a
 some 700 crates, and the slowest took an hour; so each builds with huacnlee/cargo, the Cargo Native Shell recommends,
 which builds the crates from crates.io once for every build of the job (`.github/actions/cargo`), with no debug info
 and no incremental state, as Native Shell's own CI builds. That alone took the slowest job from 64 minutes to 44.
-While the repository variable `CARGO_CACHE_SAVE` is `true`, each job also keeps those crates in its cache for its next
-run, and the job only compiles what changed and links: proof (Windows) took 6.5 minutes from its cache, proof (Linux)
-5.5. A job's cache is 0.4 to 1.8 GB compressed and the 24 jobs' some 20 GB, so saving them needs the repository's
-cache limit raised above GitHub's 10 GB (Settings, Actions, Caches; billed past 10 GB): under it, the first run that
-saved them all evicted every other cache, main's included. main's runs save the caches every pull request starts
-from; a pull request's own go when it closes (`cache-cleanup.yml`).
+Each job also keeps those crates for its next run, and the job only compiles what changed and links: proof (Windows)
+took 6.5 minutes from its cache, proof (Linux) 5.5. A job's cache is 0.4 to 1.8 GB compressed and the 24 jobs' some
+20 GB, twice the 10 GB GitHub's Actions cache keeps for a repository: there the first run that saved them all evicted
+every other cache, main's included, and each pull request would keep a copy of its own. So they live in a Cloudflare
+R2 bucket, `pikibun-ci-cache` (Eastern North America), one zstd tarball an object, `cargo/<key>.tar.zst`, which every
+branch and pull request reads: R2 has no egress fees, keeps 10 GB free and bills $0.015 a GB-month past it, and the
+bucket deletes an object 14 days after it was written. `.github/actions/cargo` restores the job's key, or else the
+newest of its name, and `.github/actions/cargo/save` stores a new one after the build, both through the AWS CLI the
+runners carry (`r2.sh`). The bucket's S3 keys, an API token scoped to that bucket alone, are the secrets
+`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, and reach those two steps alone, never a build's steps, whose build
+scripts could read them; `R2_ENDPOINT` and `R2_BUCKET` are variables. A fork's pull request gets no secrets and
+builds with nothing cached.
 Two things follow from that Cargo. Its version is its own, not the Rust's, so `scripts/nsh.mjs` and
 `scripts/mesh-native.ts` check the pinned Rust by `rustc --version`, the rustup proxy that `RUSTUP_TOOLCHAIN` still
 picks. And it keeps builds in its own directories whatever `CARGO_TARGET_DIR` says, so `packages/tui/scripts/host.mjs`

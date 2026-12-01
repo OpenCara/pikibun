@@ -18,9 +18,9 @@ name: Release app
 #
 # Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
 # for review (a draft's pushes would each start every platform's build; run it by hand on a draft's branch); so does a
-# run by hand. Each job builds its Rust with huacnlee/cargo, and keeps the crates it built for its next run while the
-# repository variable CARGO_CACHE_SAVE is "true" (.github/actions/cargo). They have no release secrets: Android is signed with a throwaway key made for the run, so its signing runs as a
-# release's does, macOS is ad hoc signed, and Windows is unsigned.
+# run by hand. Each job builds its Rust with huacnlee/cargo, and keeps the crates it built for its next run in the
+# repository's R2 bucket (.github/actions/cargo). They have no release secrets: Android is signed with a throwaway key
+# made for the run, so its signing runs as a release's does, macOS is ad hoc signed, and Windows is unsigned.
 #
 # Signing, in the `release` environment, each platform's all or nothing. A tag's run fails for macOS or Android while
 # its signing is not configured.
@@ -151,9 +151,18 @@ jobs:
         with:
           cache: release-app-windows
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Package
         run: node scripts/nsh.mjs package App.tsx --target windows --app-version $env:APP_VERSION --build $env:BUILD --out "$env:RUNNER_TEMP\app"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Installer
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -266,11 +275,20 @@ jobs:
         with:
           cache: release-app-macos
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Package
         run: |
           node scripts/nsh.mjs package App.tsx --target macos --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
           echo "APP=$RUNNER_TEMP/app/Pikibun.app" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Signing configured
         id: signing
         env:
@@ -435,7 +453,10 @@ jobs:
         with:
           cache: release-app-linux
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       # The app's directory (the runner, its bundle, a .desktop file and the icon) as a .tar.gz.
       - name: Package
         run: |
@@ -443,6 +464,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release"
           mv "$RUNNER_TEMP/app/Pikibun.tar.gz" "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz"
       # The layout the app's own update unpacks and swaps in (LINUX_INSTALL in apps/nsh/src/lib/update-scripts.ts).
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: The tarball has the app's folder as the update expects it
         run: |
           listing=$(tar -tzvf "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz")
@@ -518,7 +545,10 @@ jobs:
         with:
           cache: release-app-android
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Package
         env:
           SIGNED: ${{ steps.signing.outputs.configured }}
@@ -559,6 +589,12 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/release"
           mv "$apk" "$RUNNER_TEMP/release/Pikibun-$VERSION-android.apk"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: app-android
@@ -662,7 +698,10 @@ jobs:
         with:
           cache: release-app-ios
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
       - name: Package
@@ -675,6 +714,12 @@ jobs:
           ls -la "$RUNNER_TEMP/app"
       # What Cargo resolved, where the build stopped over crates other than the pinned ones: this target's lock file
       # is made on a Mac, or taken from here.
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
@@ -828,10 +873,20 @@ jobs:
         with:
           cache: release-app-tui-host-${{ matrix.host }}
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
-          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Build the host
         run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
       # Packed, so that the host keeps its executable bit, which an artifact's files lose.
+      - uses: ./.github/actions/cargo/save
+        if: matrix.host != 'win32-arm64'
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: It is this job's host
         env:
           HOST: ${{ matrix.host }}
@@ -888,7 +943,10 @@ jobs:
         with:
           cache: release-app-tui
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: tui-host-*
@@ -901,6 +959,12 @@ jobs:
           ls -l "$RUNNER_TEMP"/tui-hosts/*
       - name: Build the packages
         run: node packages/tui/scripts/build.mjs --version "$VERSION" --hosts all --built "$RUNNER_TEMP/tui-hosts"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Pack them
         run: |
           mkdir -p "$RUNNER_TEMP/npm-tui"
