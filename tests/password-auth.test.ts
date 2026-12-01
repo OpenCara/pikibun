@@ -4,7 +4,7 @@ import { app } from "../apps/server/src/index.js";
 import { hashPassword, onceSucceeded, verifyPassword } from "../apps/server/src/authority/password-auth.js";
 import type { Env } from "../apps/server/src/types.js";
 import type { NativeSignIn, UserProfile } from "../packages/shared/src/types.js";
-import { testDatabase } from "./helpers/control-plane.js";
+import { testDatabase } from "./helpers/accounts.js";
 
 const origin = "http://localhost:8787";
 const password = "correct horse battery";
@@ -13,8 +13,8 @@ async function fixture(t: TestContext, overrides: Partial<Env> = {}) {
   const { db, sqlite, setBeforeQuery } = await testDatabase();
   t.after(() => db.close());
   const env: Env = { DB: db, APP_ORIGIN: origin, TEST_AUTH_ENABLED: "true", TEST_AUTH_SECRET: "password-auth-test-secret-not-for-deployment",
-    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(), RUNNER_SHARED_SECRET: "r".repeat(43),
-    VAULT_KEY: Buffer.alloc(32, 7).toString("base64url"), PASSWORD_AUTH: "true", SIGNUP: "open", ...overrides };
+    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(),
+    PASSWORD_AUTH: "true", SIGNUP: "open", ...overrides };
   const request = (method: string, path: string, init: { headers?: Record<string, string>; body?: unknown } = {}) =>
     app.request(path, { method, headers: { ...(init.body === undefined ? {} : { "Content-Type": "application/json" }), ...init.headers },
       body: init.body === undefined ? undefined : JSON.stringify(init.body) }, env);
@@ -231,9 +231,7 @@ test("without PASSWORD_AUTH the routes don't exist, and turning it off ends pass
   assert.equal((await f.signUp({ username: "heidi", password })).status, 404);
   assert.equal(((await (await f.request("GET", "/api/health")).json()) as { passwordAuth: boolean }).passwordAuth, false);
   f.env.PASSWORD_AUTH = "true";
-  f.env.LOCAL_MODE = "true";
-  f.env.LOCAL_CLAIM_SECRET = "c".repeat(43);
-  assert.equal((await f.signIn("grace", password)).status, 404);
+  assert.equal((await f.signIn("grace", password)).status, 200);
 });
 
 test("a suspended password account can't sign in, and says so only to the right password", async t => {
@@ -263,78 +261,17 @@ test("ADMIN_USER_IDS may list a password account, which nobody can sign up as wh
   assert.equal(overview.status, 200);
 });
 
-test("workspace owners add a password account as a member by its user ID", async t => {
-  const f = await fixture(t);
-  const owner = f.cookieOf(await f.signUp({ username: "owner", password }));
-  await f.signUp({ username: "judy", password });
-  const workspace = await f.request("POST", "/api/workspaces", { headers: await f.browser(owner), body: { name: "Team" } });
-  assert.equal(workspace.status, 201);
-  const { workspace: { id } } = await workspace.json() as { workspace: { id: string } };
-  const added = await f.request("POST", `/api/workspaces/${id}/members`, { headers: await f.browser(owner), body: { userId: "password:judy", role: "member" } });
-  assert.ok(added.status === 200 || added.status === 201, String(added.status));
-});
-
-test("by default sign-up needs a workspace's invite link, and files the request to join with the account", async t => {
-  const f = await fixture(t, { SIGNUP: undefined });
-  const health = await (await f.request("GET", "/api/health")).json() as { passwordSignup: string };
-  assert.equal(health.passwordSignup, "invite");
-  const uninvited = await f.signUp({ username: "kim", password });
-  assert.equal(uninvited.status, 403);
-  assert.equal(await errorCode(uninvited), "invite_required");
-  const forged = await f.signUp({ username: "kim", password, inviteToken: "x".repeat(43) });
-  assert.equal(forged.status, 404);
-
-  const { id, owner, token } = await f.invitingWorkspace();
-  const invited = await f.signUp({ username: "kim", password, inviteToken: token });
-  assert.equal(invited.status, 201);
-  assert.deepEqual(f.sqlite.prepare("SELECT workspace_id, user_id FROM workspace_join_requests").all().map(row => ({ ...row })),
-    [{ workspace_id: id, user_id: "password:kim" }]);
-  const requests = await f.request("GET", `/api/workspaces/${id}/join-requests`, { headers: { Cookie: owner } });
-  assert.deepEqual((await requests.json() as { requests: { userId: string }[] }).requests.map(request => request.userId), ["password:kim"]);
-  const own = await f.request("GET", "/api/join-requests", { headers: { Cookie: f.cookieOf(invited) } });
-  assert.equal((await own.json() as { requests: unknown[] }).requests.length, 1);
-  assert.equal((await f.request("GET", `/api/workspaces/${id}/members`, { headers: { Cookie: f.cookieOf(invited) } })).status, 404);
-  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM audit WHERE action = 'workspace.join.request' AND actor_id = 'password:kim'").get()!.n, 1);
-
-  await f.request("DELETE", `/api/workspaces/${id}/invite-link`, { headers: await f.browser(owner) });
-  assert.equal((await f.signUp({ username: "lee", password, inviteToken: token })).status, 404);
-  assert.equal((await f.signIn("kim", password)).status, 200);
-});
-
-test("an invite link whose workspace has a full queue creates no account", async t => {
-  const f = await fixture(t, { SIGNUP: "invite" });
-  const { id, token } = await f.invitingWorkspace();
-  const insertUser = f.sqlite.prepare("INSERT INTO users (id, display_name, git_name, git_email, auth_kind, created_at) VALUES (?, 'W', 'W', 'w@example.test', 'test', '2026-01-01')");
-  const insertRequest = f.sqlite.prepare("INSERT INTO workspace_join_requests (workspace_id, user_id, created_at) VALUES (?, ?, '2026-01-01')");
-  for (let index = 0; index < 200; index++) { insertUser.run(`test:waiting-${index}`); insertRequest.run(id, `test:waiting-${index}`); }
-  const refused = await f.signUp({ username: "mia", password, inviteToken: token });
-  assert.equal(refused.status, 409);
-  assert.equal(await errorCode(refused), "too_many_pending");
-  assert.equal(refused.headers.get("set-cookie"), null);
-  for (const table of ["password_credentials", "auth_sessions"]) {
-    assert.equal(f.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = 'password:mia'`).get()!.n, 0, table);
-  }
-  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM users WHERE id = 'password:mia'").get()!.n, 0);
-});
-
-test("with SIGNUP=off nobody signs up, invited or not, and existing accounts still sign in", async t => {
+test("unless SIGNUP is open nobody signs up, and existing accounts still sign in", async t => {
   const f = await fixture(t);
   assert.equal((await f.signUp({ username: "nina", password })).status, 201);
-  const { token } = await f.invitingWorkspace();
-  f.env.SIGNUP = "off";
-  for (const body of [{ username: "omar", password }, { username: "omar", password, inviteToken: token }]) {
-    const response = await f.signUp(body);
+  for (const mode of ["off", undefined]) {
+    if (mode === undefined) delete f.env.SIGNUP; else f.env.SIGNUP = mode;
+    assert.equal(((await (await f.request("GET", "/api/health")).json()) as { passwordSignup: string }).passwordSignup, "off");
+    const response = await f.signUp({ username: "omar", password });
     assert.equal(response.status, 403);
     assert.equal(await errorCode(response), "signup_closed");
   }
   assert.equal((await f.signIn("nina", password)).status, 200);
-});
-
-test("open sign-up through an invite link also asks to join its workspace", async t => {
-  const f = await fixture(t);
-  const { id, token } = await f.invitingWorkspace();
-  assert.equal((await f.signUp({ username: "pat", password, inviteToken: token })).status, 201);
-  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM workspace_join_requests WHERE workspace_id = ? AND user_id = 'password:pat'").get(id)!.n, 1);
 });
 
 function resetBefore(f: { setBeforeQuery(hook?: (sql: string) => void): void }, prefix: string, reset: () => void) {

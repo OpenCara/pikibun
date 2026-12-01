@@ -13,7 +13,8 @@ import { RunnerError } from "../apps/runner/src/protocol.js";
 import { PACK_FILE, packBytes, packRefusal, readPack, settlePack, writePack } from "../apps/runner/src/pack.js";
 import { writePrivate } from "../apps/runner/src/restore.js";
 import { SNAPSHOT_SKIPPED_HOME } from "../apps/runner/src/sandbox.js";
-import { RunnerService, createRunnerApp } from "../apps/runner/src/server.js";
+import { RunnerService } from "../apps/runner/src/server.js";
+import { createRunnerApp } from "./helpers/runner-app.js";
 import type { RunnerSession } from "../apps/runner/src/session.js";
 
 const SECRET = "packing-test-secret-not-a-production-secret-123456";

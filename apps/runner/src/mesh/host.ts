@@ -1,6 +1,6 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress } from "../../../../packages/shared/src/mesh.js";
+import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
 import { MeshEndpoint, MeshError, type MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys.js";
 import type { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
@@ -9,7 +9,7 @@ import { writePrivate } from "../identity.js";
 import { ImportedMembers } from "../imported-members.js";
 import { ConnectorSetupError } from "../protocol.js";
 import { MeshControl } from "./control.js";
-import { deviceKey } from "./device-key.js";
+import { deviceKey, savedDeviceKey } from "./device-key.js";
 import { irohTransport, meshReporter, type Iroh } from "./iroh.js";
 import { HostLogs, recoverySaved } from "./logs.js";
 import type { ServerSessions, SessionAuthority, SessionRuntime } from "./runtime.js";
@@ -36,6 +36,7 @@ export interface HostMeshOptions {
   background?: boolean;
   sessions?(authority: SessionAuthority, device: string): SessionRuntime | Promise<SessionRuntime>;
   served?: ServerSessions;
+  enrol?: string;
   now?(): number;
 }
 
@@ -92,6 +93,27 @@ export async function readMeshStatus(directory: string): Promise<MeshStatus | un
   }
 }
 
+export class AnotherPerson extends ConnectorSetupError {}
+
+export async function hostIdentity(directory: string): Promise<{ device: string; person?: string; name?: string } | undefined> {
+  const key = await savedDeviceKey(directory);
+  if (!key) return undefined;
+  const logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), undefined);
+  const person = await logs.savedPerson();
+  if (!person) return { device: key.publicKey };
+  const name = (await logs.store.user(person).catch(() => undefined))?.settings.name;
+  return { device: key.publicKey, person, ...(typeof name === "string" && name.trim() ? { name: name.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 100) } : {}) };
+}
+
+async function enrolled(logs: HostLogs, given: string): Promise<void> {
+  const code = decodeMeshCode(given);
+  if (code?.kind !== "enrol") throw new ConnectorSetupError("That isn't a code that enrols a device.");
+  const known = await logs.known();
+  if (known === code.person) return;
+  if (known !== undefined) throw new AnotherPerson("This host is a device of another identity already: it has its own logs and may run sessions for it. Start it as it is, or give it a state directory of its own.");
+  await logs.enrolWith(code);
+}
+
 export class HostMesh {
   readonly #failures: FailureLog;
   #recording: Promise<void> = Promise.resolve();
@@ -132,6 +154,7 @@ export class HostMesh {
       const reviewing: { sessions?: MeshSessions } = {};
       logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
         { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); } });
+      if (options.enrol !== undefined) await enrolled(logs, options.enrol);
       const person = await logs.person();
       const failures = new FailureLog(hooks.log);
       imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));

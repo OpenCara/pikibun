@@ -1,0 +1,636 @@
+{
+  "format": "pikibun-workspace-export-v1",
+  "exportedAt": "2026-06-01T12:00:00.000Z",
+  "server": "https://pikibun.example.com",
+  "workspace": {
+    "id": "team",
+    "name": "Team nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+  },
+  "members": [
+    {
+      "id": "github:1",
+      "name": "Ada Owner",
+      "login": "ada-gh",
+      "role": "owner"
+    },
+    {
+      "id": "password:bob",
+      "name": "Bob",
+      "login": "bob",
+      "role": "admin"
+    },
+    {
+      "id": "github:3",
+      "name": "Cy",
+      "login": "cy-gh",
+      "role": "collaborator"
+    },
+    {
+      "id": "password:dee",
+      "name": "Dee Tab",
+      "login": "dee",
+      "role": "member"
+    },
+    {
+      "id": "test:eve",
+      "name": "test:eve",
+      "role": "viewer"
+    }
+  ],
+  "settings": {
+    "workspace": {
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "personal": false
+    },
+    "accounts": [
+      {
+        "userId": "github:1",
+        "kind": "github",
+        "username": "ada",
+        "githubLogin": "ada-gh",
+        "joinedAt": "2026-01-09T00:00:00.000Z"
+      },
+      {
+        "userId": "password:bob",
+        "kind": "password",
+        "username": "bob",
+        "joinedAt": "2026-01-02T00:00:00.000Z"
+      },
+      {
+        "userId": "github:3",
+        "kind": "github",
+        "githubLogin": "cy-gh",
+        "joinedAt": "2026-01-03T00:00:00.000Z"
+      },
+      {
+        "userId": "password:dee",
+        "kind": "password",
+        "username": "dee",
+        "joinedAt": "2026-01-04T00:00:00.000Z",
+        "suspendedAt": "2026-01-20T00:00:00.000Z"
+      },
+      {
+        "userId": "test:eve",
+        "kind": "test",
+        "joinedAt": "2026-01-05T00:00:00.000Z"
+      }
+    ],
+    "hosts": [
+      {
+        "id": "host-ada",
+        "name": "Ada's laptop",
+        "ownerId": "github:1",
+        "shared": true,
+        "grants": [
+          {
+            "userId": null,
+            "hostSessions": false,
+            "expiresAt": null,
+            "createdBy": "github:1"
+          },
+          {
+            "userId": "password:bob",
+            "hostSessions": true,
+            "expiresAt": "2099-01-01T00:00:00.000Z",
+            "createdBy": "github:1"
+          }
+        ]
+      },
+      {
+        "id": "host-bob",
+        "name": "Bob's box",
+        "ownerId": "password:bob",
+        "shared": false,
+        "grants": []
+      }
+    ],
+    "models": [
+      {
+        "id": "model-a",
+        "name": "Model A",
+        "provider": "anthropic",
+        "modelId": "claude-x",
+        "hostId": "host-ada",
+        "available": true
+      },
+      {
+        "id": "model-b",
+        "name": "Model B",
+        "provider": "openai",
+        "modelId": "gpt-x",
+        "hostId": "host-bob",
+        "available": false
+      },
+      {
+        "id": "model-plain",
+        "name": "Model P",
+        "provider": "openai",
+        "modelId": "gpt-z",
+        "hostId": null,
+        "available": true
+      }
+    ],
+    "repositories": [
+      {
+        "id": "repo-1",
+        "provider": "github",
+        "host": "github.com",
+        "repositoryId": "123",
+        "fullName": "Owner/Project",
+        "ref": "main",
+        "private": true,
+        "forbidDefaultBranchPush": true,
+        "lfs": false,
+        "readAs": "members",
+        "createdAt": "2026-01-11T00:00:00.000Z"
+      },
+      {
+        "id": "repo-2",
+        "provider": "gitlab",
+        "host": "gitlab.example.com",
+        "repositoryId": "g1",
+        "fullName": "group/sub/project",
+        "ref": "trunk",
+        "private": false,
+        "forbidDefaultBranchPush": false,
+        "lfs": true,
+        "readAs": "workspace",
+        "createdAt": "2026-01-12T00:00:00.000Z"
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc-1",
+        "kind": "notion",
+        "itemId": "abc",
+        "itemType": "page",
+        "title": "Roadmap",
+        "url": "https://www.notion.so/Roadmap-abc",
+        "readAs": "members",
+        "createdBy": "github:8",
+        "createdAt": "2026-01-13T00:00:00.000Z"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-git",
+        "family": "git",
+        "provider": "gitlab",
+        "host": "gitlab.example.com",
+        "organization": "",
+        "name": "ci-bot",
+        "createdBy": "github:1",
+        "createdAt": "2026-01-13T00:00:00.000Z"
+      },
+      {
+        "id": "conn-doc",
+        "family": "document",
+        "provider": "notion",
+        "host": "",
+        "organization": "",
+        "name": "Acme Notion",
+        "createdBy": "github:1",
+        "createdAt": "2026-01-14T00:00:00.000Z"
+      }
+    ],
+    "push-identities": [
+      {
+        "id": "identity-1",
+        "provider": "github",
+        "host": "github.com",
+        "scope": "",
+        "kind": "github-app",
+        "config": {
+          "appId": "42",
+          "slug": "team-app"
+        },
+        "status": "ready",
+        "createdBy": "github:1",
+        "createdAt": "2026-01-13T00:00:00.000Z"
+      }
+    ],
+    "database": {
+      "id": "database-1",
+      "host": "db.example.com",
+      "port": 5432,
+      "database": "pikibun",
+      "user": "pikibun_app",
+      "tls": "verify-full",
+      "caCertificate": null,
+      "automaticBackupMinutes": 60,
+      "connectedBy": "github:1",
+      "consents": [
+        "password:bob"
+      ],
+      "createdAt": "2026-01-13T00:00:00.000Z"
+    },
+    "network": {
+      "mode": "allowlist",
+      "domains": [
+        "example.com"
+      ],
+      "packageRegistries": true
+    },
+    "github-reach": [
+      {
+        "userId": "github:1",
+        "anyRepository": true
+      },
+      {
+        "userId": "password:bob",
+        "anyRepository": false
+      },
+      {
+        "userId": "github:3",
+        "anyRepository": true
+      },
+      {
+        "userId": "password:dee",
+        "anyRepository": true
+      },
+      {
+        "userId": "test:eve",
+        "anyRepository": true
+      }
+    ],
+    "extensions": [
+      {
+        "source": "npm:pi-web-access@1.2.3",
+        "enabled": true,
+        "settings": {
+          "provider": "exa",
+          "safe": true
+        },
+        "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+      },
+      {
+        "source": "piki:git",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:schedule",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:host-shell",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:shell",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:node",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:python",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:rust",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:go",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:dotnet",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:make",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:browser",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:tunnel",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:github",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:notion",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:google-drive",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:dropbox",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:onedrive",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:feishu",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:tencent-docs",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:sessions",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:workspace",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:memory",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:artifacts",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:skills",
+        "enabled": false,
+        "settings": {}
+      }
+    ],
+    "tool-groups": {
+      "groups": [
+        {
+          "id": "group-1",
+          "name": "Reviewers",
+          "tools": [
+            "read",
+            "grep",
+            "git"
+          ]
+        }
+      ],
+      "members": [
+        {
+          "userId": "password:dee",
+          "groupId": "group-1"
+        }
+      ]
+    },
+    "mcp-servers": [
+      {
+        "id": "mcp-1",
+        "kind": "mcp",
+        "name": "Linear",
+        "prefix": "linear",
+        "url": "https://mcp.linear.app/mcp",
+        "queryNames": [
+          "api_key",
+          "team"
+        ],
+        "enabled": true,
+        "signInAs": "members-then-workspace",
+        "headerNames": [
+          "Authorization"
+        ],
+        "oauth": {
+          "by": "password:bob",
+          "at": "2026-01-15T00:00:00.000Z"
+        },
+        "readOnlyTools": [
+          "list_issues"
+        ],
+        "offTools": [
+          "delete_issue"
+        ],
+        "createdBy": "github:1",
+        "createdAt": "2026-01-15T00:00:00.000Z"
+      },
+      {
+        "id": "mcp-http",
+        "kind": "http",
+        "name": "Tripo",
+        "prefix": "tripo",
+        "url": "https://api.tripo3d.ai/v2",
+        "enabled": false,
+        "signInAs": "workspace",
+        "headerNames": [
+          "Authorization"
+        ],
+        "readOnlyTools": [],
+        "offTools": [],
+        "definition": {
+          "tools": [
+            {
+              "name": "text_to_model",
+              "description": "Make a model",
+              "method": "POST",
+              "path": "/openapi/task",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "prompt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "prompt"
+                ]
+              }
+            }
+          ]
+        },
+        "createdBy": "github:1",
+        "createdAt": "2026-01-16T00:00:00.000Z"
+      },
+      {
+        "id": "mcp-shared",
+        "kind": "mcp",
+        "name": "Cy tools",
+        "prefix": "cy",
+        "url": "https://mcp.example.com/mcp",
+        "enabled": true,
+        "signInAs": "workspace",
+        "headerNames": [],
+        "readOnlyTools": [],
+        "offTools": [],
+        "shared": {
+          "connectionId": "mconn-cy",
+          "userId": "github:3",
+          "status": "accepted",
+          "acceptedBy": "github:1",
+          "acceptedAt": "2026-01-17T00:00:00.000Z"
+        },
+        "createdBy": "github:1",
+        "createdAt": "2026-01-17T00:00:00.000Z"
+      },
+      {
+        "id": "mcp-plain",
+        "kind": "mcp",
+        "name": "Plain",
+        "prefix": "plain",
+        "url": "https://mcp.plain.example/mcp",
+        "enabled": true,
+        "signInAs": "workspace",
+        "headerNames": [],
+        "readOnlyTools": [],
+        "offTools": [],
+        "createdBy": "github:1",
+        "createdAt": "2026-01-18T00:00:00.000Z"
+      }
+    ],
+    "mcp-connections": [
+      {
+        "id": "mconn-bob",
+        "userId": "password:bob",
+        "name": "My Linear",
+        "url": "https://mcp.linear.app/mcp",
+        "queryNames": [
+          "api_key",
+          "team"
+        ],
+        "headerNames": [
+          "Authorization"
+        ],
+        "oauth": false,
+        "serverIds": [
+          "mcp-1"
+        ],
+        "broughtAt": "2026-01-18T00:00:00.000Z",
+        "createdAt": "2026-01-15T00:00:00.000Z"
+      },
+      {
+        "id": "mconn-cy",
+        "userId": "github:3",
+        "name": "Cy tools",
+        "url": "https://mcp.example.com/mcp",
+        "headerNames": [],
+        "oauth": true,
+        "serverIds": [
+          "mcp-shared"
+        ],
+        "broughtAt": null,
+        "createdAt": "2026-01-16T00:00:00.000Z"
+      },
+      {
+        "id": "mconn-dee",
+        "userId": "password:dee",
+        "name": "Dee's plain",
+        "url": "https://mcp.plain.example/mcp",
+        "headerNames": [],
+        "oauth": false,
+        "serverIds": [],
+        "broughtAt": "2026-01-20T00:00:00.000Z",
+        "createdAt": "2026-01-19T00:00:00.000Z"
+      }
+    ],
+    "schedules": [
+      {
+        "id": "schedule-1",
+        "name": "Nightly",
+        "cron": "0 3 * * *",
+        "timeZone": "Europe/Paris",
+        "content": "Run the tests",
+        "readOnly": false,
+        "oneShot": true,
+        "enabled": true,
+        "ownerId": "github:1",
+        "createdBy": "github:1",
+        "sessionId": null,
+        "originSessionId": "session-1",
+        "modelId": "model-a",
+        "thinkingLevel": "high",
+        "createdAt": "2026-01-19T00:00:00.000Z"
+      },
+      {
+        "id": "schedule-2",
+        "name": "Wake up",
+        "cron": "0 3 * * *",
+        "timeZone": "Europe/Paris",
+        "content": "Read the news",
+        "readOnly": true,
+        "oneShot": false,
+        "enabled": false,
+        "ownerId": "password:bob",
+        "createdBy": "github:1",
+        "sessionId": "session-1",
+        "originSessionId": null,
+        "modelId": null,
+        "thinkingLevel": null,
+        "createdAt": "2026-01-20T00:00:00.000Z"
+      }
+    ],
+    "memory": {
+      "instructions": "Be kind",
+      "memory": "We deploy on Fridays",
+      "notes": [
+        {
+          "id": "note-1",
+          "authorId": "password:dee",
+          "sessionId": "session-1",
+          "text": "Remember the staging host",
+          "createdAt": "2026-01-21T00:00:00.000Z"
+        }
+      ]
+    },
+    "build-caches": [
+      {
+        "name": "ccache",
+        "env": "CCACHE_DIR",
+        "writerGroups": [
+          "group-1"
+        ]
+      }
+    ],
+    "auto-models": [
+      {
+        "userId": "password:bob",
+        "models": [
+          "anthropic/claude-x"
+        ]
+      }
+    ],
+    "transcript": {
+      "paging": true,
+      "toolOutput": "brief"
+    },
+    "attachments": {
+      "maxFileBytes": 2097152
+    },
+    "child-sessions": {
+      "childModels": false
+    },
+    "packing": {
+      "automatic": false
+    },
+    "cache-warming": {
+      "mode": "off"
+    }
+  }
+}

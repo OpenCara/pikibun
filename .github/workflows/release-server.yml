@@ -1,6 +1,6 @@
 name: Release server
 # Pushing a server-v1.2.3 tag (server-v1.2.3-beta.1 for a prerelease) on a commit in main runs CI, then publishes the
-# server image, the web app and the backend in one, to ghcr.io/opencara/pikibun (1.2.3, 1.2 and latest; only the full
+# server image, the web app and what is left of the Pikibun server (sign-in) in one, to ghcr.io/opencara/pikibun (1.2.3, 1.2 and latest; only the full
 # version for a prerelease). It creates no GitHub release: the image is the release. Once the image is pushed, a release
 # (not a prerelease) is deployed by deploy-server.yml, where the production environment configures a deployment server.
 on:
@@ -21,25 +21,8 @@ jobs:
     needs: check
     uses: ./.github/workflows/ci.yml
 
-  # What the release refers to on npm must already be there: the connector at the server's MINIMUM_CONNECTOR_VERSION
-  # (hosts that update to the newest connector must meet it), and each managed extension pin, with its integrity.
-  prerequisites:
-    needs: check
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: npm has the connector and the extensions this release needs
-        run: node --import tsx scripts/release-prerequisites.ts
-
   docker:
-    needs: [check, ci, prerequisites]
+    needs: [check, ci]
     runs-on: ubuntu-latest
     environment: release
     permissions:

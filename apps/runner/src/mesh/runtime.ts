@@ -1,6 +1,6 @@
 import type { RelayRequest } from "../egress.js";
 import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LocalModelSummary } from "../../../../packages/shared/src/connector.js";
@@ -98,6 +98,10 @@ export interface RunnerRuntimeOptions {
   tunnels?: RunnerConfig["tunnels"];
   extensions?: Omit<NonNullable<RunnerConfig["extensions"]>, "workspace"> & { cached?(workspace: string, fetch: () => Promise<WorkspaceExtensionsAnswer>): Promise<WorkspaceExtensionsAnswer> };
   log?: LogLine;
+}
+
+function admission(session: string, person: string, requestId: unknown): string {
+  return typeof requestId === "string" && requestId ? createHash("sha256").update(`pikibun mesh admission\n${session}\n${person}\n${requestId}`).digest("base64url") : randomBytes(32).toString("base64url");
 }
 
 const NOT_IN_THE_MESH = "A session of the mesh has no Pikibun server to ask for that, and nothing else gives it yet";
@@ -298,7 +302,7 @@ export class RunnerRuntime implements SessionRuntime {
     if (action === "pack") return this.#service.pack(id, this.#ticket(hosted, action, person));
     if (action === "unpack") return this.#service.unpack(id, this.#ticket(hosted, action, person));
     const session = await this.#service.get(id);
-    const input = action === "submit" && body && typeof body === "object" && !Array.isArray(body) ? { ...body, admissionId: randomBytes(32).toString("base64url") } : body;
+    const input = action === "submit" && body && typeof body === "object" && !Array.isArray(body) ? { ...body, admissionId: admission(id, person, (body as { requestId?: unknown }).requestId) } : body;
     return actOnSession(this.#service, session, action, this.#ticket(hosted, action, person), () => input);
   }
 

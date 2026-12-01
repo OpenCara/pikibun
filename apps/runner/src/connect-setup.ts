@@ -3,7 +3,6 @@ import { homedir, release, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
-import { readConnectorState } from "./connector.js";
 import { createFauxLocalModels, loadLocalPiModels, readPiSettings, type LocalModels } from "./local-pi.js";
 import type { Prerequisite, PrerequisiteFix } from "../../../packages/shared/src/app-host-protocol.js";
 import { aptFix, fixes, linuxPackages } from "./prerequisite-fixes.js";
@@ -283,13 +282,9 @@ export async function hostIsolation(experimental?: { stateDir: string }): Promis
     : { mode: "unsandboxed", sandboxPrerequisites, prerequisites: await checkPrerequisites(true) };
 }
 
-export async function savedPairing(dataDir: string, allowInsecureLoopback = false): Promise<string | undefined> {
-  return (await readConnectorState(dataDir, undefined, allowInsecureLoopback))?.controlPlaneUrl;
-}
+export const SERVING = "This host serves Pikibun's peer-to-peer network (\"pikibun mesh --help\"), and asks no Pikibun server anything.";
 
-export const ALONE = "This host is paired with no Pikibun server: it serves Pikibun's peer-to-peer network alone (\"pikibun mesh --help\").";
-
-export async function aloneNotice(mesh: Pick<HostMesh, "logs">): Promise<string> {
+export async function hostNotice(mesh: Pick<HostMesh, "logs">): Promise<string> {
   const { person, state } = await mesh.logs.me();
   const name = typeof state.settings.name === "string" ? state.settings.name.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 100) : "";
   const workspaces = (await mesh.logs.workspaces()).filter(item => !item.continued && item.role).length;

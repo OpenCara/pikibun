@@ -16,7 +16,8 @@ import type { OperationRecord, RunnerBinding, RunnerTicket, RunnerAction, Permis
 import { applyViewPatch, isRevision, type SessionViewPatch } from "../packages/shared/src/view-patch.js";
 import type { RestoreDescriptor, RestoreInput } from "../packages/shared/src/connector.js";
 import { RunnerError, assertId, requestKey, stableJson, validateBinding, validateOperation, verifyRunnerTicket } from "../apps/runner/src/protocol.js";
-import { RunnerService, createRunnerApp } from "../apps/runner/src/server.js";
+import { RunnerService } from "../apps/runner/src/server.js";
+import { createRunnerApp } from "./helpers/runner-app.js";
 import { RunnerSession } from "../apps/runner/src/session.js";
 import type { HostCommandPolicy } from "../apps/runner/src/session/host-commands.js";
 import { commandLimits, type CommandLimits } from "../apps/runner/src/host-config.js";

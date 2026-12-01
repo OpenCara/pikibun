@@ -11,7 +11,8 @@ import { appUnsandboxedWarning, unsandboxedWarning } from "../apps/runner/src/co
 import { connectMain } from "../apps/runner/src/connect-cli.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
 import { assertSandboxKept, lastRan, LEFT_SANDBOX, RAN_FILE, recordRan, runsSandboxed } from "../apps/runner/src/sandbox-record.js";
-import { createRunnerApp, RunnerService } from "../apps/runner/src/server.js";
+import { RunnerService } from "../apps/runner/src/server.js";
+import { createRunnerApp } from "./helpers/runner-app.js";
 import type { RunnerConfig } from "../apps/runner/src/session.js";
 import { linuxSandboxMissing } from "./helpers/workspaces.js";
 

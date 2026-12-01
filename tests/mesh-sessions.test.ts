@@ -9,7 +9,7 @@ import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
+import { createConnector } from "../apps/runner/src/connector.js";
 import { AllowedLedger } from "../apps/runner/src/mesh/allowed.js";
 import { savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
 import { parseEgressGrant } from "../apps/runner/src/egress.js";
@@ -1091,25 +1091,13 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   assert.match(await run(a, "allowed"), /^Nothing: this host's logs refuse nothing/);
 });
 
-class IdleSocket extends EventTarget implements ConnectorSocket {
-  readonly readyState = 0;
-  readonly bufferedAmount = 0;
-  readonly protocol = "opencara-pi-v1";
-  send(): void {}
-  close(): void {}
-}
-
-test("a connector serves the mesh's sessions from a directory of their own, with no Pikibun server reached", sessions, async t => {
+test("a host serves the mesh's sessions from a directory of their own", sessions, async t => {
   const dataDir = await temporary(t);
-  await writeConnectorState(dataDir, { connectorId: "fixture-connector", token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
   const seen = Promise.withResolvers<MeshAddress>();
-  const calls: string[] = [];
   const connector = createConnector({
-    dataDir, server: "https://control.fixture.invalid", capabilities: { platform: "linux", sandbox: false, productionShell: false }, gpu: null, hardware: null, allowFaux: true, unsandboxed: true,
+    dataDir, allowFaux: true, unsandboxed: true,
     localModels: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
-    acquireLease: () => Promise.resolve(() => Promise.resolve()), createSocket: () => new IdleSocket(),
-    runtimeFactory: () => Promise.reject(new Error("This fixture never connects")),
-    fetch: input => { calls.push(String(input)); return Promise.reject(new Error("This fixture calls no server")); },
+    acquireLease: () => Promise.resolve(() => Promise.resolve()),
     mesh: loopback, onMeshAddress: address => seen.resolve(address),
   });
   void connector.start().catch(() => {});
@@ -1130,6 +1118,5 @@ test("a connector serves the mesh's sessions from a directory of their own, with
   const view = await settled(peer, Object.assign(mesh!, { directory: dataDir }), id, /Deterministic test provider result/);
   assert.equal(view.owner.id, peer.person);
   assert.equal((await stat(join(dataDir, "mesh", "runner", "sessions", id, "binding.json"))).isFile(), true);
-  await assert.rejects(stat(join(dataDir, "runner")), /ENOENT/, "the Pikibun server's sessions are elsewhere, and none was made");
-  assert.deepEqual(calls, [], "nothing of it asked a Pikibun server");
+  await assert.rejects(stat(join(dataDir, "runner")), /ENOENT/, "a Pikibun server's sessions were elsewhere, and none was made");
 });

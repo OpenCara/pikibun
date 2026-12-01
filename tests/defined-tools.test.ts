@@ -9,15 +9,13 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { RunnerService } from "../apps/runner/src/server.js";
 import type { RunnerSession } from "../apps/runner/src/session.js";
-import { brokeredArguments, brokeredTarget, knownDefinedProgramTool, programCommand, programRequest, refusedCommand } from "../apps/runner/src/defined-tools.js";
+import { brokeredArguments, brokeredTarget, programCommand, programRequest, refusedCommand } from "../apps/runner/src/defined-tools.js";
 import { ToolDefinitionsSource, TOOL_DEFINITIONS_TTL_MS } from "../apps/runner/src/tool-definitions-source.js";
 import { ghDefinition } from "../packages/shared/src/cli-definitions.js";
 import { validateOperation } from "../apps/runner/src/protocol.js";
-import { parseOperation } from "../apps/server/src/authority/operations.js";
-import { connectorWorkspaceExtensions } from "../apps/server/src/extensions.js";
 import { bundledToolDefinitions, parseToolDefinition, parseToolDefinitions, reservedToolNames, type BrokeredToolDefinition, type ProgramToolDefinition,
   type ToolDefinition } from "../packages/shared/src/tool-definitions.js";
-import { pikiExtension, pikiSessionToolExtensions } from "../packages/shared/src/piki-extensions.js";
+import { pikiExtension } from "../packages/shared/src/piki-extensions.js";
 import { pikibunToolDescriptions } from "../packages/shared/src/workspace-tools.js";
 import { parseWorkspaceExtensions, type WorkspaceExtensionsAnswer } from "../packages/shared/src/host-extensions.js";
 import { sanitizeInputSchema } from "../packages/shared/src/input-schema.js";
@@ -139,26 +137,6 @@ test("a connector asks for the definitions once a minute, and keeps the last one
   assert.deepEqual(await fresh.clis(), [], "and no served CLI rules, so only the connector's own apply");
   const withClis = new ToolDefinitionsSource(async () => ({ tools: [jvm], clis: [ghDefinition, { kind: "cli", name: "broken" }] }), () => now);
   assert.deepEqual((await withClis.clis()).map(item => item.name), ["gh"]);
-});
-
-test("operations name the tools this server defines, and connectors take the switches of the extensions they name", () => {
-  const command = "PATH=\"${PATH:-/usr/bin:/bin}\" cargo 'test' </dev/null 2>&1";
-  assert.deepEqual(parseOperation({ kind: "program", tool: "rust", command }), { kind: "program", tool: "rust", command });
-  assert.throws(() => parseOperation({ kind: "program", tool: "jvm", command }), "not one this server defines");
-  assert.throws(() => parseOperation({ kind: "permission", tool: "notes_read", target: "x", needs: ["tool"] }));
-  assert.deepEqual(parseOperation({ kind: "permission", tool: "source_read", target: "x", needs: ["tool"] }), { kind: "permission", tool: "source_read", target: "x", needs: ["tool"] });
-  assert.throws(() => validateOperation({ kind: "program", tool: "jvm", command }), /Invalid operation/);
-  assert.equal(knownDefinedProgramTool("rust"), true);
-  const off = (source: string) => ({ source, enabled: false, tools: "automatic" as const, settings: {} });
-  const installed = [{ source: "piki:gh" }];
-  assert.deepEqual(connectorWorkspaceExtensions([off("piki:rust")], installed), [], "an older connector doesn't take it");
-  assert.deepEqual(connectorWorkspaceExtensions([off("piki:rust")], installed, { toolDefinitions: true }), [off("piki:rust")]);
-  assert.deepEqual(connectorWorkspaceExtensions([off("piki:rust")], undefined, { toolDefinitions: true }), [], "nor one that never reported");
-  const regular = Array.from({ length: 32 }, (_, index) => ({ source: `npm:extension-${index}@1.0.0` }));
-  assert.equal(parseWorkspaceExtensions([...regular, off("piki:jvm")]).length, 33);
-  assert.throws(() => parseWorkspaceExtensions([...regular, { source: "npm:one-too-many@1.0.0" }]), /Invalid extensions/);
-  const known = pikiSessionToolExtensions().map(item => off(item.source));
-  assert.equal(parseWorkspaceExtensions([...regular, ...known, off("piki:jvm"), off("piki:notes")]).length, 32 + known.length + 2);
 });
 
 test("a brokered tool may take a bounded JSON Schema instead of parameters: a schema it can't bound is refused, never trusted", () => {

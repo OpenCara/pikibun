@@ -19,89 +19,59 @@ async function openSession(platform: "macos" | "ios" | "web", overrides: Record<
   return app;
 }
 
-describe("a private session whose host is offline", () => {
+describe("a session whose host is offline", () => {
   test("elsewhere, says to start the host on that computer, with nothing to press", async () => {
     const app = await openSession("ios");
     await app.waitFor("id:session-host-offline");
-    expect(app.texts().some(text => text.includes("This private session runs on ada-mac, one of your computers"))).toBe(true);
+    expect(app.texts().some(text => text.includes("This session runs on ada-mac, and continues once its host is online."))).toBe(true);
     expect(app.shows("id:session-host-connect")).toBe(false);
   });
 
-  test("where this Mac is paired with the server but not hosting, starts its host from the banner", async () => {
+  test("where it is one of this Mac's hosts, stopped, starts it from the banner", async () => {
     const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600 });
     await app.waitFor("id:session-host-start");
-    expect(app.texts().some(text => text.includes("If that's this Mac, start its host for pikibun.test"))).toBe(true);
+    expect(app.shows("text:This Mac isn't hosting this session")).toBe(true);
+    expect(app.texts().some(text => text.includes("This session runs on this Mac, whose host This Mac isn't running. Start it to continue the session."))).toBe(true);
     expect(app.shows("id:session-host-connect")).toBe(false);
     await app.press("id:session-host-start");
-    await app.waitUntil(() => app.texts().includes("hosts: https://pikibun.test=connected"));
+    await app.waitUntil(() => app.texts().includes("hosts: d1=connected"));
     expect(app.texts().some(text => text.startsWith("sent: ") && text.includes("start"))).toBe(true);
-    await app.waitUntil(() => app.texts().some(text => text.includes("This Mac's host for pikibun.test is online again. This private session continues as soon as Pikibun sees it.")));
+    await app.waitUntil(() => app.texts().some(text => text.includes("This Mac is online again. This session continues as soon as Pikibun reaches it.")));
     await app.wait(300);
     expect(app.shows("text:This Mac is hosting this session again")).toBe(true);
-    expect(app.texts().some(text => text.includes("another computer") || text.includes("can't run again"))).toBe(false);
   });
 
-  test("once this Mac's host for the server is online as another host, the session's host is another computer", async () => {
-    const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, host: { params: { connectorId: "c7" } } });
-    await app.waitFor("id:session-host-start");
-    await app.press("id:session-host-start");
-    await app.waitUntil(() => app.texts().some(text => text.includes("is online as another host, so ada-mac is another computer: open Pikibun there")));
+  test("where it is no host of this Mac's, says so, and only opens Local hosts", async () => {
+    const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, host: { params: { device: "d7" } } });
+    await app.waitFor("id:session-host-connect");
     expect(app.shows("id:session-host-start")).toBe(false);
+    expect(app.shows("text:ada-mac is offline")).toBe(true);
+    expect(app.texts().some(text => text.includes("isn't one of this Mac's hosts. Open Pikibun on its computer and start its host, or run pikibun connect there."))).toBe(true);
+    await app.press("id:session-host-connect");
+    await app.waitUntil(() => app.texts().includes("settings opened: 1"));
   });
 
-  test("offers nothing to press until it knows whether this Mac hosts for the server", async () => {
+  test("offers nothing to press until it knows whether the host is this Mac's", async () => {
     const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, host: { params: { inspectMs: 800 } } });
     await app.waitFor("id:session-host-offline");
-    expect(app.texts().some(text => text.includes("Checking whether this Mac hosts for pikibun.test"))).toBe(true);
+    expect(app.texts().some(text => text.includes("Checking whether that is one of this Mac's hosts"))).toBe(true);
     expect(app.shows("id:session-host-connect")).toBe(false);
     expect(app.shows("id:session-host-start")).toBe(false);
     await app.waitFor("id:session-host-start");
     expect(app.shows("id:session-host-connect")).toBe(false);
   });
 
-  test("a host reconnecting on its own is said to be, with nothing to press", async () => {
-    const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, host: { params: { state: "disconnected" } } });
-    await app.waitUntil(() => app.texts().some(text => text.includes("This Mac's host for pikibun.test lost its connection and is reconnecting by itself.")));
-    expect(app.texts().some(text => text.includes("is starting"))).toBe(false);
+  test("a host that is starting is said to be, with nothing to press", async () => {
+    const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, host: { params: { state: "starting" } } });
+    await app.waitUntil(() => app.texts().some(text => text.includes("This Mac is starting. This session runs on this Mac, and continues once the host is online.")));
     expect(app.shows("id:session-host-start")).toBe(false);
     expect(app.shows("id:session-host-connect")).toBe(false);
-  });
-
-  test("a host starting for the server doesn't claim the session's host is this Mac", async () => {
-    const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, host: { params: { state: "connecting" } } });
-    await app.waitUntil(() => app.texts().some(text => text.includes("This Mac's host for pikibun.test is starting. If this private session's host, ada-mac, is this Mac, the session continues once the host is online; otherwise open Pikibun on ada-mac.")));
-    expect(app.shows("id:session-host-start")).toBe(false);
   });
 
   test("a host still stopping is started again once it has stopped", async () => {
     const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, host: { params: { state: "stopping" } } });
-    await app.waitUntil(() => app.texts().some(text => text.includes("This Mac's host for pikibun.test is stopping. If this private session's host, ada-mac, is this Mac, start it again once it has stopped; otherwise open Pikibun on ada-mac.")));
+    await app.waitUntil(() => app.texts().some(text => text.includes("This Mac is stopping. Start it again once it has stopped to continue this session.")));
     expect(app.shows("id:session-host-start")).toBe(false);
-  });
-
-  test("with several of this Mac's hosts for the server, starts the one that ran the session, and otherwise opens Local hosts", async () => {
-    const hosts = (ids: string[]) => ({ "pikibun.thisComputer.hosts": JSON.stringify([
-      { id: "default", server: ORIGIN, name: "My Mac", sandbox: "none" },
-      { id: "a1b2c3d4", server: ORIGIN, name: "Sandboxed", sandbox: "seatbelt", stateDir: "~/.local/share/pikibun/hosts/a1b2c3d4", connectorIds: ids },
-    ]) });
-    const unknown = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, storage: hosts(["c5"]) });
-    await unknown.waitFor("id:session-host-connect");
-    expect(unknown.shows("text:Local hosts")).toBe(true);
-    expect(unknown.shows("id:session-host-start")).toBe(false);
-    expect(unknown.texts().some(text => text.includes("If that's one of this Mac's hosts for pikibun.test, start it under Local hosts"))).toBe(true);
-    const known = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, storage: hosts(["c1"]) });
-    await known.waitFor("id:session-host-start");
-    expect(known.shows("text:This Mac isn't hosting this session")).toBe(true);
-    await known.press("id:session-host-start");
-    await known.waitUntil(() => known.texts().some(text => text.includes("is online again. This private session continues as soon as Pikibun sees it.")));
-  });
-
-  test("where this Mac is paired with another server only, sends to its settings to connect this one too", async () => {
-    const app = await open("./harness/offline-host.tsx", { platform: "macos", width: 900, height: 600, host: { params: { paired: "https://other.example" } } });
-    await app.waitFor("id:session-host-connect");
-    expect(app.shows("id:session-host-start")).toBe(false);
-    await app.press("id:session-host-connect");
-    await app.waitUntil(() => app.texts().includes("settings opened: 1"));
   });
 
   test("says nothing while the host is online, nor in a workspace that isn't private", async () => {

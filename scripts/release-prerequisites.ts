@@ -1,6 +1,5 @@
 import { pathToFileURL } from "node:url";
 import { managedExtensions, type ManagedExtensionPin } from "../packages/shared/src/managed-extensions.js";
-import { MINIMUM_CONNECTOR_VERSION } from "../packages/shared/src/version.js";
 
 export interface Published { integrity?: string }
 export type Registry = (name: string, version: string) => Promise<Published | undefined>;
@@ -21,17 +20,8 @@ function extensionName(pin: ManagedExtensionPin): string {
   return pin.source.slice("piki:".length);
 }
 
-export async function releaseProblems(options: { minimumConnector: string; pins: readonly ManagedExtensionPin[]; registry: Registry }): Promise<string[]> {
+export async function releaseProblems(options: { pins: readonly ManagedExtensionPin[]; registry: Registry }): Promise<string[]> {
   const problems: string[] = [];
-  const connectors = new Map<string, Promise<Published | undefined>>();
-  const connector = (version: string) => {
-    if (!connectors.has(version)) connectors.set(version, options.registry("pikibun", version));
-    return connectors.get(version)!;
-  };
-  if (!await connector(options.minimumConnector)) {
-    problems.push(`The server needs connector ${options.minimumConnector} (MINIMUM_CONNECTOR_VERSION in packages/shared/src/version.ts), which npm doesn't have: `
-      + `release the connector first (cli-v${options.minimumConnector}), and tag the server once npm shows it.`);
-  }
   for (const pin of options.pins) {
     const published = await options.registry(pin.package, pin.version);
     if (!published) {
@@ -41,18 +31,15 @@ export async function releaseProblems(options: { minimumConnector: string; pins:
       problems.push(`${pin.source}'s pin of ${pin.package}@${pin.version} names integrity ${pin.integrity}, but npm has ${published.integrity ?? "none"}: `
         + `copy the digest npm shows (npm view ${pin.package}@${pin.version} dist.integrity).`);
     }
-    if (!await connector(pin.minimumConnector)) {
-      problems.push(`${pin.source}'s pin needs connector ${pin.minimumConnector}, which npm doesn't have: release the connector first.`);
-    }
   }
   return problems;
 }
 
 export async function main(registry: Registry = npmRegistry()): Promise<number> {
-  const problems = await releaseProblems({ minimumConnector: MINIMUM_CONNECTOR_VERSION, pins: managedExtensions, registry });
+  const problems = await releaseProblems({ pins: managedExtensions, registry });
   for (const problem of problems) console.error(`::error::${problem}`);
   if (!problems.length) {
-    console.log(`npm has connector ${MINIMUM_CONNECTOR_VERSION}, the server's minimum, and ${managedExtensions.length ? `every pinned extension (${managedExtensions.map(pin => `${pin.package}@${pin.version}`).join(", ")})` : "no extension is pinned"}.`);
+    console.log(managedExtensions.length ? `npm has every extension this host's release pins (${managedExtensions.map(pin => `${pin.package}@${pin.version}`).join(", ")}).` : "This host's release pins no extension.");
   }
   return problems.length ? 1 : 0;
 }

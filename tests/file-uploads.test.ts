@@ -15,7 +15,8 @@ import { HelperWorkspace, type HelperBackend, type HelperContext, type HelperLau
 import { HostWorkspace } from "../apps/runner/src/host-workspace.js";
 import { NODE_HELPER, NODE_HELPER_KINDS } from "../apps/runner/src/node-helper.js";
 import { HELPER, importedPath, importRequest, type SandboxRequest } from "../apps/runner/src/sandbox.js";
-import { createRunnerApp, RunnerService } from "../apps/runner/src/server.js";
+import { RunnerService } from "../apps/runner/src/server.js";
+import { createRunnerApp } from "./helpers/runner-app.js";
 import type { SessionWorkspace } from "../apps/runner/src/workspace.js";
 
 const allow = async () => {};

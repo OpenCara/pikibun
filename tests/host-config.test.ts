@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { defaultHostConfig, ownerOnlyHostConfig, parseRequiredExtensions, parseHostCompaction, parseHostConfig, parseHostConfigChange, readHostConfig } from "../packages/shared/src/host-config.js";
 import { commandLimits, detectGpu, gpuMounts, HostConfigSource } from "../apps/runner/src/host-config.js";
-import { movedOptionsNotice } from "../apps/runner/src/connect-cli.js";
+import { goneOptionsNotice } from "../apps/runner/src/connect-cli.js";
 import { Sandbox } from "../apps/runner/src/sandbox.js";
 import type { RunnerBinding } from "../packages/shared/src/types.js";
 import { linuxSandboxMissing } from "./helpers/workspaces.js";
@@ -317,8 +317,9 @@ test("a sandboxed command lent the GPU finds its render node, the node's sysfs d
   assert.deepEqual(await shell("if [ ! -e /sys/dev/char ] && [ ! -e /sys/devices ] && [ ! -e /dev/dri ]; then echo none; fi", false), ["none"]);
 });
 
-test("connect options that moved to Pikibun are named, and ignored, rather than refused", () => {
-  assert.equal(movedOptionsNotice([]), "");
-  assert.match(movedOptionsNotice(["git-credentials"]), /^--git-credentials is ignored: the host's owner sets it in Pikibun now \(Settings > Hosts > this host > Configuration\)/);
-  assert.match(movedOptionsNotice(["repo-cache", "repo-cache-scope"]), /^--repo-cache, --repo-cache-scope are ignored: the host's owner sets them in Pikibun now/);
+test("connect options that went with the Pikibun server are named, and a pairing says what a host does now", () => {
+  assert.equal(goneOptionsNotice([]), "");
+  assert.equal(goneOptionsNotice(["git-credentials"]), "--git-credentials is gone with the Pikibun server.\n");
+  assert.equal(goneOptionsNotice(["repo-cache", "repo-cache-scope"]), "--repo-cache, --repo-cache-scope are gone with the Pikibun server.\n");
+  assert.match(goneOptionsNotice(["server", "pairing-id"]), /^--server, --pairing-id are gone with the Pikibun server\. A host pairs with nothing now: it serves Pikibun's peer-to-peer network, and "pikibun mesh join CODE"/);
 });

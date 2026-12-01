@@ -5,7 +5,7 @@ import { RECENT_SIGN_IN_MS } from "../apps/server/src/authority/password-auth.js
 import { runPasswordCommand } from "../apps/server/src/password-accounts-cli.js";
 import type { Env } from "../apps/server/src/types.js";
 import type { UserProfile } from "../packages/shared/src/types.js";
-import { testDatabase } from "./helpers/control-plane.js";
+import { testDatabase } from "./helpers/accounts.js";
 
 const origin = "http://localhost:8787";
 const password = "correct horse battery";
@@ -14,7 +14,7 @@ async function fixture(t: TestContext, overrides: Partial<Env> = {}) {
   const { db, sqlite } = await testDatabase();
   t.after(() => db.close());
   const env: Env = { DB: db, APP_ORIGIN: origin, TEST_AUTH_ENABLED: "true", TEST_AUTH_SECRET: "account-usernames-test-secret-not-for-deployment",
-    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(), VAULT_KEY: Buffer.alloc(32, 7).toString("base64url"),
+    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(),
     GITHUB_CLIENT_ID: "client", GITHUB_CLIENT_SECRET: "secret", PASSWORD_AUTH: "true", SIGNUP: "open", ...overrides };
   let account = { id: 1001, login: "Newcomer" };
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
@@ -90,11 +90,6 @@ test("a new GitHub account must choose a username, which is unique across every 
   assert.equal(await errorCode(signup), "username_taken");
   assert.deepEqual(f.sqlite.prepare("SELECT id, username FROM users ORDER BY id").all().map(row => ({ ...row })),
     [{ id: "github:1001", username: "newcomer" }, { id: "github:1002", username: null }, { id: "password:alice", username: "alice" }]);
-
-  const created = await f.request("POST", "/api/workspaces", { headers: await f.browser(cookie), body: { name: "Team" } });
-  const { workspace } = await created.json() as { workspace: { id: string } };
-  const members = await (await f.request("GET", `/api/workspaces/${workspace.id}/members`, { headers: { Cookie: cookie } })).json() as { members: { userId: string; username: string | null }[] };
-  assert.deepEqual(members.members.map(member => [member.userId, member.username]), [["github:1001", "newcomer"]]);
 });
 
 test("a username chosen with a password signs the GitHub account in with either, and turning passwords off ends the password's sign-ins", async t => {
@@ -211,19 +206,13 @@ test("a GitHub account can remove its password; a password account can't", async
   assert.equal(await errorCode(await f.setPassword(account, { newPassword: "a brand new passphrase" })), "invalid_credentials");
 });
 
-test("without passwords a username is still chosen, alone; a local server's owner isn't asked for one", async t => {
+test("without passwords a username is still chosen, alone", async t => {
   const f = await fixture(t, { PASSWORD_AUTH: "false" });
   const cookie = await f.github({ id: 1001, login: "Newcomer" });
   assert.equal((await f.me(cookie))?.usernameRequired, true);
   assert.equal(await errorCode(await f.choose(cookie, { username: "newcomer", password })), "password_auth_off");
   assert.equal((await f.choose(cookie, { username: "newcomer" })).status, 200);
   assert.equal((await f.me(cookie))?.usernameRequired, undefined);
-  const local = await fixture(t, { PASSWORD_AUTH: "false" });
-  const owner = await local.github({ id: 2001, login: "owner" });
-  local.env.LOCAL_MODE = "true";
-  local.env.LOCAL_CLAIM_SECRET = "c".repeat(43);
-  local.env.LOCAL_OWNER_ID = "github:2001";
-  assert.equal((await local.me(owner))?.usernameRequired, undefined);
 });
 
 test("the operator resets a GitHub account's password by its username, too", async t => {

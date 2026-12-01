@@ -1,0 +1,202 @@
+{
+  "format": "pikibun-workspace-export-v1",
+  "exportedAt": "2026-06-01T12:00:00.000Z",
+  "server": "https://pikibun.example.com",
+  "workspace": {
+    "id": "private-ada",
+    "name": "Private"
+  },
+  "members": [
+    {
+      "id": "github:1",
+      "name": "Ada Owner",
+      "login": "ada-gh",
+      "role": "owner"
+    }
+  ],
+  "settings": {
+    "workspace": {
+      "createdAt": "2026-01-03T00:00:00.000Z",
+      "personal": true
+    },
+    "accounts": [
+      {
+        "userId": "github:1",
+        "kind": "github",
+        "username": "ada",
+        "githubLogin": "ada-gh",
+        "joinedAt": "2026-01-03T00:00:00.000Z"
+      }
+    ],
+    "hosts": [],
+    "models": [],
+    "repositories": [],
+    "documents": [],
+    "connections": [],
+    "push-identities": [],
+    "database": null,
+    "network": {
+      "mode": "open",
+      "domains": [],
+      "packageRegistries": true
+    },
+    "github-reach": [
+      {
+        "userId": "github:1",
+        "anyRepository": true
+      }
+    ],
+    "extensions": [
+      {
+        "source": "piki:schedule",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:host-shell",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:shell",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:git",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:node",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:python",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:rust",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:go",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:dotnet",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:make",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:browser",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:tunnel",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:github",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:notion",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:google-drive",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:dropbox",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:onedrive",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:feishu",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:tencent-docs",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:sessions",
+        "enabled": true,
+        "settings": {}
+      },
+      {
+        "source": "piki:workspace",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:memory",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:artifacts",
+        "enabled": false,
+        "settings": {}
+      },
+      {
+        "source": "piki:skills",
+        "enabled": false,
+        "settings": {}
+      }
+    ],
+    "tool-groups": {
+      "groups": [],
+      "members": []
+    },
+    "mcp-servers": [],
+    "mcp-connections": [],
+    "schedules": [],
+    "memory": {
+      "instructions": "",
+      "memory": "",
+      "notes": []
+    },
+    "build-caches": [],
+    "auto-models": [],
+    "transcript": {
+      "paging": false,
+      "toolOutput": "full"
+    },
+    "attachments": {
+      "maxFileBytes": 10485760
+    },
+    "child-sessions": {
+      "childModels": true
+    },
+    "packing": {
+      "automatic": true
+    },
+    "cache-warming": {
+      "mode": "idle"
+    }
+  }
+}

@@ -85,11 +85,10 @@ jobs:
       # The sandbox's Python programs: Ruff and Pyright, from npm (embedded as checked by tests/sandbox-python.test.ts).
       - run: pnpm python:check
 
-  # The tests and the end-to-end suite, in the Linux sandbox and against Postgres, split over parallel jobs: the tests
-  # were one job of 8-11 minutes, the run's critical path (docs/design/ci-tests.md). Four shards share tests/*.test.ts by
-  # the time each file took (tests/timings.json, through scripts/test-shards.mjs), and `sandbox` runs the sandboxes' shared
-  # cases and the end-to-end suite. The two tests the `checks` job runs (no comments, pinned dependencies) aren't run
-  # again here.
+  # The tests, in the Linux sandbox and against Postgres, split over parallel jobs: the tests were one job of 8-11
+  # minutes, the run's critical path (docs/design/ci-tests.md). Four shards share tests/*.test.ts by the time each file
+  # took (tests/timings.json, through scripts/test-shards.mjs), and `sandbox` runs the sandboxes' shared cases. The two
+  # tests the `checks` job runs (no comments, pinned dependencies) aren't run again here.
   tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -161,8 +160,6 @@ jobs:
             times-${{ matrix.part }}.json
           if-no-files-found: ignore
           retention-days: 1
-      - if: matrix.part == 'sandbox'
-        run: pnpm test:connected
 
   # The test parts' coverage merged into one lcov.info: its table goes to the run's summary, and the file to an artifact
   # for editors and coverage services. Their files' times merge into test-timings, tests/timings.json's next version.
@@ -269,7 +266,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts tests/mesh-logs.test.ts tests/mesh-sessions.test.ts tests/mesh-transport.test.ts tests/mesh-client.test.ts tests/mesh-browser.test.ts tests/mesh-app.test.ts tests/mesh-host-alone.test.ts
+      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts tests/mesh-logs.test.ts tests/mesh-sessions.test.ts tests/mesh-transport.test.ts tests/mesh-client.test.ts tests/mesh-browser.test.ts tests/mesh-app.test.ts tests/mesh-host-alone.test.ts tests/mesh-import.test.ts tests/host-cli.test.ts
 
   # A browser as a peer of the mesh (docs/design/mesh-browser.md): iroh compiled to WebAssembly with the toolchain
   # packages/mesh-wasm pins, then its proof in the runner's Chrome: the mesh's client (packages/client) in a page,
@@ -328,9 +325,10 @@ jobs:
       - run: pnpm test:client-web
       # The NSH web client into dist/client.
       - run: pnpm build
-      # The published CLI, with the web app and migrations `pikibun serve` ships, and its server chunk loading.
+      # The published CLI: a host's commands, with nothing of a Pikibun server in it.
       - run: pnpm --filter pikibun run build
-      - run: node packages/cli/dist/pikibun.js serve --help
+      - run: node packages/cli/dist/pikibun.js connect --help
+      - run: node packages/cli/dist/pikibun.js mesh --help
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
@@ -352,13 +350,14 @@ jobs:
         run: |
           docker build -t pikibun:ci .
           docker run -d --name pikibun -p 8787:8787 -e APP_ORIGIN=http://127.0.0.1:8787 -e TRUST_PROXY=true \
-            -e PREVIEW_ORIGIN=https://preview.pikibun.example -e SESSION_SECRET=ci-session-secret-ci-session-secret-ci -e VAULT_KEY=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=') pikibun:ci
+            -e PREVIEW_ORIGIN=https://preview.pikibun.example pikibun:ci
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/api/health && break; sleep 1; done
           curl -fsS http://127.0.0.1:8787/api/health | grep -q '"databaseProvider":"sqlite"'
-          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"workspaceDatabasesConfigured":true'
           curl -fsS http://127.0.0.1:8787/api/health | grep -q '"passwordAuth":true'
-          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"githubSignup":"invite"'
-          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"passwordSignup":"invite"'
+          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"githubSignup":"off"'
+          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"passwordSignup":"off"'
+          # What is left of the Pikibun server answers for no workspace, session or host.
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/workspaces)" = 401 ]
           # The image's only client, NSH, at the server's own origin with its runtime policy, and at a preview origin too.
           curl -fsS http://127.0.0.1:8787/ | grep -qi '<!doctype html'
           curl -fsSI http://127.0.0.1:8787/ | grep -qi "content-security-policy:.*'wasm-unsafe-eval'"

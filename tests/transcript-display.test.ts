@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sharedView } from "../apps/server/src/session-links.js";
 import { carryEarlier, withEarlier } from "../packages/client/src/transcript-pages.js";
 import { splitToolCalls } from "../packages/client/src/transcript.js";
 import { briefChars, briefEntry, characters, entriesBefore, latestEntries } from "../packages/shared/src/transcript-display.js";
@@ -34,23 +33,6 @@ test("brief tool output keeps a tool result's first line and says how long the w
   assert.deepEqual(briefEntry(alone), { id: "0:8", kind: "message", role: "toolResult", conversationId: "0", text: "[image image/png]" });
   const pasted = entry("0:7", "0", { role: "user", text: "Look\n[image image/png]", images: [{ mimeType: "image/png" }] });
   assert.equal(briefEntry(pasted), pasted);
-});
-
-test("share links show the lines that stand for images, never the images' list", () => {
-  const pasted = entry("0:1", "0", { role: "user", text: "Look\n[image image/png]", images: [{ mimeType: "image/png" }] });
-  assert.deepEqual(sharedView(view([pasted])).entries, [{ id: "0:1", kind: "message", role: "user", text: "Look\n[image image/png]" }]);
-});
-
-test("share links keep which call each result answers, and nothing else of it", () => {
-  const calls = entry("0:1", "0", { text: 'bash({"command":"ls"})', toolCalls: [{ id: "c1", name: "bash" }] });
-  const result = entry("0:2", "0", { role: "toolResult", text: "a", toolResult: { callId: "c1", tool: "bash", error: true } });
-  const odd = entry("0:3", "0", { role: "toolResult", text: "b", toolCalls: [{ id: 7, name: "x" }] as never,
-    toolResult: { callId: "x".repeat(300), tool: "bash", note: "secret" } as never });
-  assert.deepEqual(sharedView(view([calls, result, odd])).entries, [
-    { id: "0:1", kind: "message", role: "assistant", text: 'bash({"command":"ls"})', toolCalls: [{ id: "c1", name: "bash" }] },
-    { id: "0:2", kind: "message", role: "toolResult", text: "a", toolResult: { callId: "c1", tool: "bash", error: true } },
-    { id: "0:3", kind: "message", role: "toolResult", text: "b", toolResult: { tool: "bash" } },
-  ]);
 });
 
 test("characters count code points, and a lone surrogate as one", () => {
@@ -137,8 +119,3 @@ test("a client keeps the earlier entries it read, and those that slide out of th
   assert.equal(carryEarlier(earlier, slid, view(range(1, 8))).size, 0);
 });
 
-test("share links show brief tool output when the session does", () => {
-  const whole = view([entry("0:1", "0", { role: "toolResult", text: "one\ntwo" })]);
-  assert.deepEqual(sharedView(whole).entries.map(item => item.text), ["one\ntwo"]);
-  assert.deepEqual(sharedView(whole, "brief").entries, [{ id: "0:1", kind: "message", role: "toolResult", text: "one", trimmed: { lines: 2, chars: 7 } }]);
-});
