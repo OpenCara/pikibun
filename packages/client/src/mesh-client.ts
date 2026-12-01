@@ -2,7 +2,7 @@ import type { WorkspaceExtension } from "../../shared/src/host-extensions";
 import { hostOffer, workspaceExtensions, type LentCredential, type LentMcp, type LentSource, type OfferedBundle } from "../../shared/src/mesh-offers";
 import type { BundleKind } from "../../shared/src/mesh-bundles";
 import { GITHUB_CLAIM_SETTING, githubClaim, type GithubClaim } from "../../shared/src/mesh-claims";
-import { trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
+import { servedHostKey, servedHosts, trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity } from "../../shared/src/mesh-sessions";
 import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
 } from "../../shared/src/mesh-workspace";
@@ -462,6 +462,24 @@ export class MeshClient {
     const { state } = await this.logs.me();
     if (!state.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(404, "That isn't one of your hosts");
     return this.#done(this.logs.set(trustedHostKey(device), trusted ? true : null));
+  }
+
+  async servedHosts(): Promise<string[]> {
+    return servedHosts((await this.logs.me()).state);
+  }
+
+  async serveOn(device: string, served: boolean): Promise<void> {
+    if (served) {
+      const { person } = await this.logs.me();
+      let known = false;
+      for (const workspace of await this.logs.workspaces()) {
+        for (const member of await this.logs.people(workspace.id)) {
+          if (member !== person && (await this.logs.store.user(member))?.devices.some(item => item.key === device && item.kind === "host")) known = true;
+        }
+      }
+      if (!known) throw new MeshError(404, "That isn't a host of someone you share a workspace with");
+    }
+    return this.#done(this.logs.set(servedHostKey(device), served ? true : null));
   }
 
   async extensions(workspace: string): Promise<WorkspaceExtension[]> {

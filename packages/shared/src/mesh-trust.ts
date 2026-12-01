@@ -1,4 +1,4 @@
-import { fromBase64url } from "./identity.js";
+import { base64url, fromBase64url } from "./identity.js";
 import type { UserLogState } from "./user-log.js";
 
 export const TRUSTED_SETTING = "trusted.";
@@ -21,3 +21,13 @@ export function servedHostKey(device: string): string {
 }
 
 export const servesOn = (user: UserLogState | undefined, device: string): boolean => user?.settings[servedHostKey(device)] === true;
+
+export function servedHosts(user: UserLogState | undefined): string[] {
+  const found: string[] = [];
+  for (const [key, value] of Object.entries(user?.settings ?? {})) {
+    const hex = value === true && key.startsWith(SERVED_SETTING) ? key.slice(SERVED_SETTING.length) : "";
+    if (!/^[0-9a-f]{64}$/.test(hex)) continue;
+    found.push(base64url(Uint8Array.from(hex.match(/../g)!, byte => Number.parseInt(byte, 16))));
+  }
+  return found.sort();
+}

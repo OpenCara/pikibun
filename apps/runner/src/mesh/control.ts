@@ -9,7 +9,7 @@ import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
 import { offeredBundle, offeredMcp, offeredSource, type LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
 import type { BundleFile, BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
-import { trustedHostKey, trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
+import { servedHostKey, servedHosts, trustedHostKey, trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import { repositoryFromAddress, sameRepository, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
 import { gitProviders, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { offerAnswers, type MemberRole, type OfferAnswer } from "../../../../packages/shared/src/workspace-log.js";
@@ -62,6 +62,7 @@ export type MeshCommand =
   | { type: "storage"; storage?: Json }
   | { type: "backups" }
   | { type: "trust"; device?: string; trusted: boolean }
+  | { type: "serve"; device: string; served: boolean }
   | { type: "forget"; credential: string }
   | { type: "credentials-sync" }
   | { type: "offers"; workspace: string }
@@ -162,6 +163,18 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
       if (error instanceof RunnerError) throw new MeshError(error.status, error.message);
       throw error;
     }
+  }
+  if (command.type === "serve") {
+    const { person } = await logs.me();
+    let known = !command.served;
+    for (const workspace of known ? [] : await logs.workspaces()) {
+      for (const member of await logs.people(workspace.id)) {
+        if (member !== person && (await logs.store.user(member))?.devices.some(item => item.key === command.device && item.kind === "host")) known = true;
+      }
+    }
+    if (!known) throw new MeshError(404, "That isn't a host of someone you share a workspace with. Your own hosts need no leave: they use the credentials they keep");
+    await logs.set(servedHostKey(command.device), command.served ? true : null);
+    return { served: servedHosts((await logs.me()).state) };
   }
   if (command.type === "trust" || command.type === "forget" || command.type === "credentials-sync") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);

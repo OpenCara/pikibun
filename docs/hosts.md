@@ -51,6 +51,30 @@ gh auth token | npx pikibun@latest mesh credential github.com
 
 A host keeps your tokens in files only your user reads, and adds them to a session's requests itself: they are in no log, and the sandbox never sees them. `pikibun mesh credentials` lists them without their secrets, `credential ID --remove` forgets one, and the app's **Settings → Profile → Git accounts** does the same from any of your devices. `pikibun mesh trust` has the hosts you trust pass your tokens to each other, so that one kept by one is kept by all. [How, and what it doesn't protect against](design/mesh-credentials.md).
 
+Your tokens serve your own sessions on your own hosts. For your session on another member's host, say so: `pikibun mesh serve HOST`. That host then asks one of yours when your session clones, pushes or asks a forge, and yours does it; the tokens stay where they are.
+
+## MCP servers and documents
+
+A host keeps what you sign in to an MCP server with, or a document account, the same way: in files only your user reads, in no log, never in a sandbox. Lend one to a workspace and its sessions use it through this host, which makes each call itself ([how](design/mesh-connections.md)).
+
+```sh
+npx pikibun@latest mesh mcp add Notes https://mcp.example.com/mcp < token.txt   # or --header NAME, --oauth, --no-sign-in
+npx pikibun@latest mesh mcp sign-in Notes                                       # OAuth: open the address it shows
+npx pikibun@latest mesh mcp lend WORKSPACE Notes                                # its tools reach the workspace's sessions, as notes_...
+npx pikibun@latest mesh source notion < secret.txt                              # also google-drive, and feishu APP_ID
+npx pikibun@latest mesh source lend WORKSPACE notion https://www.notion.so/...   # sessions read it with source_read
+```
+
+An MCP server's address is `https://` and public. Signing in with OAuth opens a page that comes back to this computer; where your browser is on another one, copy the address that page ends on and pass it with `--address`. Notion, Google Drive and Feishu accounts are kept by a secret you paste; Dropbox, OneDrive and Tencent Docs can't be.
+
+## Skills and plugins
+
+`pikibun mesh skill WORKSPACE FOLDER` offers a workspace a skill: a folder with a `SKILL.md`. `pikibun mesh plugin WORKSPACE FOLDER` offers a folder of several, each at `skills/<name>/SKILL.md`. Once an owner or admin accepts, every host of the workspace fetches the files from yours and gives them to its sessions ([how](design/mesh-skills.md)). `pikibun mesh skills WORKSPACE` lists them.
+
+## Moving a session, and backups
+
+A session's owner moves it to another host, or backs it up, from the app (**Details** in the session's panel). A session is made again from another's files on a Linux host with the sandbox. Backups are kept by a host of the session's owner: `pikibun mesh backups` lists the ones this host keeps, and `pikibun mesh storage` says where it saves them, which is its own state unless you name a folder or an S3 bucket ([how](design/mesh-moves.md)).
+
 ## Host commands for other members
 
 Host commands (a host's extensions' tools, and the commands of sessions that run directly on it) run outside the sandbox, on your machine as your user. They run in your own sessions and messages; anyone else's are refused, unless you grant them: **Settings → Hosts →** the host **→ Host command access**, or `pikibun mesh host-commands WORKSPACE [MEMBER]` on the host, for one member or every member of a workspace the host is shared with, until a time or without one. With **Sessions on the host** (`--sessions`), they may also start their own [sessions directly on the host](#sessions-on-the-host), once its `hostSessions` setting is on. A grant stops counting at the next command once it ended, was removed, or the host stopped being shared there. Viewers hold none. Nobody but the host's own person grants anything on it.

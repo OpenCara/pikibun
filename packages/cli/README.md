@@ -44,7 +44,7 @@ npx pikibun@latest mesh status                                  # this host's ke
 npx pikibun@latest mesh ping ADDRESS                            # reach another host: directly, or through a relay
 ```
 
-`npx pikibun mesh --help` lists every command: devices, roles, handing a workspace over, offers and their answers, extensions, this host's own settings and models, host commands for other members, and importing a Pikibun server's export. The commands act through the running host where there is one. A code works once, for fifteen minutes, and only while the host that showed it is running.
+`npx pikibun mesh --help` lists every command: devices, roles, handing a workspace over, offers and their answers, extensions, skills and plugins, the MCP servers and document accounts this host keeps and lends, where it saves backups, which GitHub account is yours, this host's own settings and models, host commands for other members, and importing a Pikibun server's export. The commands act through the running host where there is one. A code works once, for fifteen minutes, and only while the host that showed it is running.
 
 The relays are iroh's public ones unless `--relay URL` (repeatable) or `PIKIBUN_MESH_RELAYS` (comma-separated) names others; `none` uses no relay, and then only peers that can reach one of the host's own addresses find it. A relay sees who talks to whom, never what. See [Hosts](https://github.com/OpenCara/pikibun/blob/main/docs/hosts.md).
 

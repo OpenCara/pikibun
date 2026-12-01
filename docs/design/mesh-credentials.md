@@ -253,8 +253,9 @@ server.
 - **A real provider.** Every run was against a server on the same computer, with one token shape.
 - **`git_push`, pull requests and the forges' command lines through another host**
   ([above](#a-call-through-another-host)).
-- **The setting that lets a person's own credentials serve their sessions on a host someone shared**: a host
-  reads it, and neither the app nor `pikibun mesh` writes it.
+- **A session on a shared host cloning or pushing with its owner's own token.** The setting that allows it is
+  written by `pikibun mesh serve HOST` and by the app's door (`/api/served-hosts`), and the owner's host then says
+  it would serve (`tests/mesh-served.test.ts`). No clone or push was run that way.
 - **Two hosts that add or forget at the same moment while apart** were not run; a token is a file by its ID, so
   two additions keep both.
 - **Pull requests on GitLab, Bitbucket, Azure DevOps and Gitea**, which the Pikibun server opened, and its push
@@ -267,5 +268,5 @@ server.
 - **GitHub Enterprise Server**, and reaching a repository outside the workspace.
 - **Tokens that expire or rotate**, sign-in with a provider (OAuth, GitHub's device flow), and a GitHub App's
   short-lived tokens: a credential is a token someone pasted.
-- **Document and MCP credentials**: [not built](mesh.md#what-went-with-the-pikibun-server), with what used them.
+- **Document and MCP credentials** are kept and lent on their own terms: [MCP servers and document accounts](mesh-connections.md).
 - **Windows**: the files' modes mean nothing there, as for a host's other private files.

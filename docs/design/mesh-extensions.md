@@ -2,8 +2,8 @@
 
 Status: part 6e of [step 6](mesh.md#step-6-in-parts) of [the cut-over](mesh.md#the-cut-over), on its branch. A
 workspace's extensions are offers in its log, a new workspace starts with Pikibun's set, an imported one with the
-set it had, and a host tells a session's runner what the log accepted. Skills and plugins as offers of their own
-are not built. Where a choice here is the owner's to make, it is marked **Proposed**.
+set it had, and a host tells a session's runner what the log accepted. Skills and plugins are offers of their own,
+in [a note of their own](mesh-skills.md). Where a choice here is the owner's to make, it is marked **Proposed**.
 
 [Decision 7](mesh.md#decisions): skills, extensions and plugins are offered as a host or a credential is, and
 they are data, so they travel beside the log. On the Pikibun server a workspace's extensions were rows that its
@@ -102,16 +102,15 @@ schedules, memory, build caches and the models chosen for auto mode.
 
 ## Not built, not checked
 
-- **Skills and plugins as offers of their own.** A skill reaches a session inside an extension's package, as it
-  did. Decision 7 names both; neither has a kind of offer here.
-- **A package that travels beside the log.** A host fetches a package from npm or from its Git host. Nothing sends
-  one from host to host, so a workspace whose hosts can't reach npm installs by hand.
+- **An extension's package travelling beside the log.** A host fetches a package from npm or from its Git host.
+  Nothing sends one from host to host, so a workspace whose hosts can't reach npm installs by hand. A skill's and
+  a plugin's files do travel so ([skills and plugins](mesh-skills.md)): they are text, and a package is code.
 - **No session loaded a third-party package in a test**: the checks are of what a host tells the runner, and of
   Pikibun's own tools going on and off. The runner's own tests cover loading, with a Pikibun server's answers.
 - **A host's page that lists what is installed**, and asking a host to install or remove an extension:
   `pikibun extensions` on the host does both. A host's settings for extensions are kept and told
   ([its settings](mesh-host-settings.md)); that a session ran a required extension, or a model from one, wasn't
   checked.
-- **Extensions that need what the mesh lacks**: the document sources are in the starter set, and their tool is
-  refused by a session of the mesh. `piki:schedule` and `piki:sessions` are
-  [answered by the session's host](mesh-between-sessions.md).
+- **Extensions that need what the mesh lacks**: none of Pikibun's own. `source_read` is answered by the host that
+  keeps a lent document's account ([documents](mesh-connections.md#document-accounts)), and `piki:schedule` and
+  `piki:sessions` are [answered by the session's host](mesh-between-sessions.md).

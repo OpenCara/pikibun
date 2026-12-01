@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 242 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 64 are asked of a host, 2 are kept on the device, 52 are gone, and 58 wait (10 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 16 are new, and all of those are the logs'.
+The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 64 are asked of a host, 2 are kept on the device, 52 are gone, and 58 wait (10 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 19 are new, and all of those are the logs'.
 
-### Asked of the logs this device keeps (66)
+### Asked of the logs this device keeps (69)
 
 | The app asks | What it is |
 |---|---|
@@ -74,6 +74,8 @@ The table has 242 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
 | `GET /api/trusted-hosts`<br>`PUT, DELETE /api/trusted-hosts/:host` | The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts |
+| `GET /api/served-hosts` | The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, a setting in their log (new) |
+| `PUT, DELETE /api/served-hosts/:host` | Letting a person's tokens serve their own sessions on another member's host, and stopping: that host asks one of the person's, which keeps them (new) |
 | `GET, PUT, DELETE /api/workspaces/:workspace/extensions` | A workspace's extensions: offers in its log, each a package pinned to a version and a digest or one of Pikibun's own, which its owners and admins accept, disable or disallow |
 | `GET, POST /api/workspaces/:workspace/skills` | The skills and plugins members offer a workspace: offers in its log, each naming its files by their digest, which one of the offering person's hosts keeps and gives to the other members' hosts (new) |
 | `DELETE /api/workspaces/:workspace/skills/:offer` | Taking a skill or a plugin back, by whoever offered it (new) |
@@ -227,16 +229,16 @@ The table has 242 names. 226 are ones the app asked a Pikibun server: 50 are now
 | The sidebar and the session list | Each workspace from the logs, and under it the sessions its hosts keep. A host that can't be reached, or that refuses, is named with what it said |
 | A new session, on the home and as a page | The workspace from the logs, a host of it that takes sessions from this person, and one of that host's models; on a person's own host with a sandbox, or one whose person granted it, [directly on the computer](mesh-host-settings.md#a-session-on-the-computer-itself) in a folder browsed from it. Choosing its repositories, and choosing a host and model automatically: not built |
 | A session: the transcript, the chat box, the queue, stopping, taking a message back, rewinding, restarting, side asks, attached files and images | Its host's: `view`, `entries`, the watch, `submit`, `ask`, `stop`, `withdraw`, `revert`, `restart`, `upload`, `image`, and the sudo prompt, which its host's own person answers in their own session. Forking: [a session started from another's conversation](mesh-sessions.md#what-a-host-keeps-of-a-session), on the same host |
-| A session's panel | **Files**, **Changes**, **Artifacts**, **Browser** (which reads the session's files), **Activity** ([what its host recorded](mesh-sessions.md#what-a-host-keeps-of-a-session)), taking a tunnel offline, **Schedules** ([its host's](mesh-between-sessions.md#schedules)), and under **Details** the resources, the session roles, brief tool output and the sessions it started with the messages between them: its host's. **Review** (a pull request's files), and under **Details** the share link, backups, moving to another host and the export: wait |
+| A session's panel | **Files**, **Changes**, **Artifacts**, **Browser** (which reads the session's files), **Activity** ([what its host recorded](mesh-sessions.md#what-a-host-keeps-of-a-session)), taking a tunnel offline, **Schedules** ([its host's](mesh-between-sessions.md#schedules)), and under **Details** the resources, the session roles, brief tool output and the sessions it started with the messages between them: its host's. Under **Details**, backups and moving to another host: [its host's and its owner's](mesh-moves.md). **Review** (a pull request's files), and under **Details** the share link and the export: wait |
 | A session's menu | Copying its link stays. Renaming, archiving, unarchiving and packing: its host's, which [keeps them](mesh-sessions.md#what-a-host-keeps-of-a-session). Archiving the sessions a session started along with it: not built, each is archived by itself |
 | All sessions, and opening one by its ID | The hosts' lists. An ID means a session on one host; the app looks for it among the hosts of its workspaces |
 | A shared session, for someone who is no member (`#/shared/…`) | Waits: [an open question](mesh.md#open-questions) |
 | Joining a workspace by a link (`#/join/…`) | Joining by a code, pasted or opened as a link |
-| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts, MCP connections and environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
+| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts and MCP connections: kept by the person's own hosts and asked of them ([connections](mesh-connections.md)), with fewer fields than these screens were written for. Environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
 | Settings › Password | Gone |
 | Settings › Notifications, and showing them | Wait for step 7 |
 | Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. Trusting one of one's own hosts with one's tokens: a setting of the person's log ([the hosts a person trusts](mesh-credentials.md#the-hosts-a-person-trusts)); nobody's token goes to another person's host. A person's own host's configuration, compaction, models and host command access: [the host's own, asked of it](mesh-host-settings.md). Its admins, its extensions and renaming it: not built |
-| Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups, its repositories, its network policy, what its members offer it, its extensions, the accounts lent to it, and its settings for transcripts, attached files, cache warming, automatic packing and the sessions that sessions start: the logs. Deleting and restoring, the invite link, requests to join, adding a member by an ID, push identities and GitHub reach: gone. Sources, MCP servers, the database, build caches, memory, schedules, presets and the export: [not built](mesh.md#what-went-with-the-pikibun-server) |
+| Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups, its repositories, its network policy, what its members offer it, its extensions, the accounts lent to it, and its settings for transcripts, attached files, cache warming, automatic packing and the sessions that sessions start: the logs. Deleting and restoring, the invite link, requests to join, adding a member by an ID, push identities and GitHub reach: gone. Sources and MCP servers: what members lend it, from its log ([connections](mesh-connections.md)); adding one as its owner did on a Pikibun server is not built. The database, build caches, memory, schedules, presets and the export: [not built](mesh.md#what-went-with-the-pikibun-server) |
 | Settings › Sharing MCP servers | Not built |
 | Settings › Administration | Gone: nobody administers a mesh |
 | Settings › Local hosts (the desktop builds) | A host this app starts is [enrolled as one of the app's person's devices](mesh-host-alone.md#the-apps-host), by a code the app makes, and says whose device it is. One that is another identity's device isn't started. Pairing with a Pikibun server: gone |
@@ -467,8 +469,13 @@ written for.
 - **The session list's hosts.** A host that can't be reached is named where a new session chooses its host and
   under Settings › Hosts, not yet in the sidebar beside its workspace's sessions.
 - **Screens that still ask for what is gone or waits** show the door's sentence as an error where their content
-  was, rather than one calm line: a host's admins and extensions, a workspace's Sources, MCP servers, database,
-  memory, build caches and schedules, and the session panel's Review tab. None of those screens was removed.
+  was, rather than one calm line: a host's admins and extensions, a workspace's database, memory, build caches and
+  schedules, and the session panel's Review tab. None of those screens was removed.
+- **Screens the door now answers with less than they were written for**: a workspace's Sources and MCP servers, a
+  person's document accounts and MCP connections, and a session's backups and its move to another host. Each was
+  checked at the door (`tests/mesh-documents.test.ts`, `tests/mesh-mcp.test.ts`, `tests/mesh-moves.test.ts`) and
+  none was driven in the app. A workspace's skills and plugins, a person's GitHub claim and the hosts their tokens
+  serve their sessions on have names at the door and no screen.
 - **The pages this branch gave an answer after the app was written** (a host's configuration, models and host
   command access, a session's Schedules tab and connections, forking, sessions on the host, Local hosts) were
   checked at the door (`tests/mesh-app.test.ts`) and, for Local hosts and a host that is off, in the app's own

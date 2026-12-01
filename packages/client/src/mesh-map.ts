@@ -70,6 +70,8 @@ host("DELETE", "/api/git/accounts/:account", "Forgetting a token, on every host 
 host("GET", "/api/git/accounts/:account/repositories", "What a github.com token reaches, asked of GitHub by a host that keeps it");
 logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
 logs("PUT DELETE", "/api/trusted-hosts/:host", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
+logs("GET", "/api/served-hosts", "The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, a setting in their log", true);
+logs("PUT DELETE", "/api/served-hosts/:host", "Letting a person's tokens serve their own sessions on another member's host, and stopping: that host asks one of the person's, which keeps them", true);
 logs("GET PUT DELETE", `${W}/extensions`, "A workspace's extensions: offers in its log, each a package pinned to a version and a digest or one of Pikibun's own, which its owners and admins accept, disable or disallow");
 logs("GET POST", `${W}/skills`, "The skills and plugins members offer a workspace: offers in its log, each naming its files by their digest, which one of the offering person's hosts keeps and gives to the other members' hosts", true);
 logs("DELETE", `${W}/skills/:offer`, "Taking a skill or a plugin back, by whoever offered it", true);

@@ -631,6 +631,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
     "GET /api/git/accounts/:account/repositories": async ({ params }) => accountRepositories(params.account!),
+    "GET /api/served-hosts": async () => ({ hosts: (await client.servedHosts()).map(device => ({ connectorId: device })) }),
+    "PUT /api/served-hosts/:host": async ({ params }) => {
+      await client.serveOn(key(params.host, "A host"), true);
+      return { ok: true };
+    },
+    "DELETE /api/served-hosts/:host": async ({ params }) => {
+      await client.serveOn(key(params.host, "A host"), false);
+      return { ok: true };
+    },
     "PUT /api/me/claims/github": async ({ body }) => {
       if (Object.keys(body).some(key => key !== "gist" && key !== "connectorId") || (body.gist !== undefined && typeof body.gist !== "string")) throw invalid("A claim is made with a token one of your hosts keeps for github.com, or with a gist's ID.");
       const hosts = (await client.ownHosts()).filter(item => item.address);

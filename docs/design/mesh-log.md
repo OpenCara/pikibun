@@ -305,7 +305,8 @@ What follows from it:
   Offers and their answers are operations of a workspace's log
   ([What members offer a workspace](mesh-offers.md)): a person's log is read by the hosts of every workspace the
   person is in, so an offer kept there would be known in the others (the owner's decision).
-- **A person's claims**, such as a GitHub login attached to the identity (decision 5).
+- **A person's claims** were left to later here and are built since: a GitHub login is a setting of the person's
+  log that a public gist of that account confirms ([claims](mesh-claims.md)).
 - **A successor for a person's log.** A workspace is handed to a new log; a person can't be yet, so their log can't
   start again shorter or move to newer rules.
 - **The hosts' side** is in [How a host keeps and syncs the logs](mesh-hosts.md).

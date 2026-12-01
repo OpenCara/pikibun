@@ -16,7 +16,7 @@ import { documentKindNames, type DocumentKind, type SourceAccount } from "../../
 import type { McpSummary } from "./mesh/mcp/store.js";
 import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
 import { readBundleDirectory } from "./mesh/bundles.js";
-import { trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
+import { servedHosts, trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
 import { githubClaim, type GithubClaim } from "../../../packages/shared/src/mesh-claims.js";
 import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
 import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
@@ -169,6 +169,12 @@ Credentials:
                           stop: a host you no longer trust forgets the ones another
                           gave it, the next time it hears of the change
   trusted                 The hosts you trust with your credentials
+  serve HOST              Let the credentials your hosts keep serve your own sessions
+                          on HOST, another member's host, named by its device key or
+                          the start of it: when your session there clones, pushes or
+                          asks a forge, that host asks one of yours, which does it.
+                          The tokens stay on your hosts. With --stop, no longer
+  served                  The hosts your credentials serve your sessions on
   lend WORKSPACE CREDENTIAL
                           Offer a credential this host keeps to a workspace: once an
                           owner or admin accepts, which this does as well where you
@@ -568,7 +574,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
-    "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
+    "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, stop: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
@@ -887,6 +893,31 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(values.untrust
       ? `You no longer trust ${device ? named(device) : "this host"} with your credentials. It forgets the ones another host gave it when it hears of this.\n`
       : `You trust ${device ? named(device) : "this host"} with your credentials. ${trusted.length > 1 ? `${trusted.map(named).join(", ")} now pass them to each other.` : "It is the only host you trust, so there is none to pass them to yet."}\n`);
+    return;
+  }
+  if (command === "serve" && takes(1)) {
+    const { logs, person } = await mine(context);
+    const hosts = new Map<string, string>();
+    for (const workspace of await logs.workspaces()) {
+      for (const member of await logs.people(workspace.id)) {
+        if (member === person) continue;
+        const user = await logs.store.user(member);
+        const owner = typeof user?.settings.name === "string" ? user.settings.name : member.slice(0, 8);
+        for (const device of user?.devices ?? []) if (device.kind === "host") hosts.set(device.key, `${device.name}, ${owner}'s`);
+      }
+    }
+    const kept = servedHosts((await logs.me()).state);
+    const device = values.stop && kept.includes(rest[0]!) ? rest[0]! : match([...hosts.keys(), ...(values.stop ? kept : [])], rest[0]!, item => [item], "host of someone you share a workspace with");
+    await act(context, { type: "serve", device, served: values.stop !== true }, "dial");
+    write(values.stop ? `Your credentials no longer serve your sessions on ${hosts.get(device) ?? device.slice(0, 8)}. Those sessions read what anyone may read there, and push nowhere.\n`
+      : `Your credentials now serve your own sessions on ${hosts.get(device) ?? device.slice(0, 8)}: that host asks one of yours, which keeps the tokens.\n`);
+    return;
+  }
+  if (command === "served" && takes(0)) {
+    const { logs } = await mine(context);
+    const kept = servedHosts((await logs.me()).state);
+    if (!kept.length) write("Your credentials serve your sessions on your own hosts only.\n");
+    for (const device of kept) write(`${device}\n`);
     return;
   }
   if (command === "trusted" && takes(0)) {
