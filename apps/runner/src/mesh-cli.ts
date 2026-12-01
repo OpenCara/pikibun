@@ -11,6 +11,7 @@ import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
 import { offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
 import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
 import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/network.js";
 import type { WorkspaceOffer } from "../../../packages/shared/src/workspace-log.js";
@@ -134,6 +135,20 @@ Sessions:
                           while the host runs, give them: they are sessions of
                           WORKSPACE from then on, and that Pikibun server opens them
                           no more. The others stay as they are, to give later
+
+Credentials:
+  credentials             The credentials this host keeps for its person, without
+                          their secrets
+  credential HOST         Keep a token for a Git host, such as github.com, read from
+                          standard input or from --token-file. This host uses it for
+                          that host's repositories in the sessions it runs for you:
+                          to clone, to push a session's branch, and for the forge's
+                          API. --account names it; --username is the user name Git
+                          signs in with where the token needs one; --repository
+                          limits it to owner/name, or owner/* (give it several
+                          times); --provider says what the host is where it isn't
+                          one of the four known forges
+  credential ID --remove  Forget one
 
 A workspace, member or device is named by its ID, the start of it, or its name.
 
@@ -410,13 +425,26 @@ async function recovery(context: Context, forget: boolean): Promise<void> {
 const DASHED = "\u0000";
 const named = (value: string): string => (value.startsWith(DASHED) ? value.slice(DASHED.length) : value);
 
-export async function meshMain(given: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS): Promise<void> {
+async function standardInput(): Promise<string> {
+  if (process.stdin.isTTY) throw new ConnectorSetupError("Give the token on standard input (for example: gh auth token | pikibun mesh credential github.com), or name a file that holds it with --token-file.");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += (chunk as Buffer).length;
+    if (size > 64 * 1024) throw new ConnectorSetupError("That is too long for a token.");
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+export async function meshMain(given: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS, input: () => Promise<string> = standardInput): Promise<void> {
   const args = given.map(arg => (/^-[^-]/.test(arg) ? `${DASHED}${arg}` : arg));
   const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
+    account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -625,6 +653,41 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(!shared.offered ? "This host takes sessions in that workspace from you alone again. The sessions others started here stay.\n"
       : shared.accepted ? "Members of that workspace whose role starts sessions may now start them on this host. They run as their owner, on this computer.\n"
         : `This host is offered to that workspace. It takes its members' sessions once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} host").\n`);
+    return;
+  }
+  if (command === "credentials" && takes(0)) {
+    await mine(context);
+    const kept = await new HostCredentials(meshDirectory(context.directory)).list();
+    if (!kept.length) write("This host keeps no credentials: its sessions read repositories anyone may read, and push nowhere.\n");
+    for (const credential of kept) {
+      write(`${credential.host}, as ${credential.account}\n  ${credential.provider}${credential.repositories ? `, for ${credential.repositories.join(", ")}` : ""}, kept since ${credential.createdAt}\n  ${credential.id}\n`);
+    }
+    return;
+  }
+  if (command === "credential" && takes(1)) {
+    await mine(context);
+    const store = new HostCredentials(meshDirectory(context.directory));
+    if (values.remove) {
+      if (!await store.remove(rest[0]!)) throw new ConnectorSetupError("This host keeps no credential with that ID. \"pikibun mesh credentials\" lists them.");
+      write("Forgot that credential. The sessions this host runs use it no more.\n");
+      return;
+    }
+    let token: string;
+    try { token = values["token-file"] === undefined ? await input() : await readFile(resolve(values["token-file"]), "utf8"); }
+    catch (error) {
+      if (error instanceof ConnectorSetupError) throw error;
+      throw new ConnectorSetupError("That file with the token couldn't be read.");
+    }
+    let kept;
+    try {
+      kept = await store.add({ host: rest[0]!, token, ...(values.provider === undefined ? {} : { provider: values.provider }), ...(values.account === undefined ? {} : { account: values.account }),
+        ...(values.username === undefined ? {} : { username: values.username }), ...(values.repository?.length ? { repositories: values.repository } : {}) });
+    } catch (error) {
+      if (error instanceof CredentialRefused) throw new ConnectorSetupError(`${error.message}.`);
+      throw error;
+    }
+    write(`Kept a credential for ${kept.host} as ${kept.account}${kept.repositories ? `, for ${kept.repositories.join(", ")}` : ""}.\n  ${kept.id}\n`
+      + "This host uses it in the sessions it runs for you. It is a file only this computer's user reads, and it is in no log.\n");
     return;
   }
   if (command === "repositories" && takes(1)) {

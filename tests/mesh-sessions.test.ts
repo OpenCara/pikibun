@@ -1,8 +1,11 @@
+import { parseApiCredentialGrant } from "../apps/runner/src/api-access.js";
+import { CredentialRefused, credentialSummary } from "../apps/runner/src/mesh/credentials.js";
+import type { HostedSession } from "../apps/runner/src/mesh/runtime.js";
 import { meshRepositoryValue, NETWORK_SETTING, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -558,36 +561,110 @@ test("a host gives a session the network and the repositories its workspace's lo
   const a = await host(t, "Host");
   const ws = await a.logs.foundWorkspace("Team");
   const authority = a.sessions.authority();
-  assert.deepEqual(await authority.egress(ws), { policy: { mode: "open", domains: [], packageRegistries: true }, repositories: [] }, "a workspace that set nothing has the default policy and no repository");
+  const mine: HostedSession = { id: sessionId(), workspace: ws, owner: a.person, title: "Mine", createdAt: new Date().toISOString(), model: faux };
+  assert.deepEqual(await authority.egress(mine), { policy: { mode: "open", domains: [], packageRegistries: true }, repositories: [] }, "a workspace that set nothing has the default policy and no repository");
   await a.logs.setWorkspace(ws, NETWORK_SETTING, { mode: "allowlist", domains: ["example.org", "*.example.net"], packageRegistries: false });
   await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "OpenCara/pikibun", ref: "main" }));
   await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000bb"), meshRepositoryValue({ provider: "gitlab", host: "gitlab.example.org", fullName: "team/tools/cli", lfs: true }));
   await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000cc"), { provider: "github", host: "evil.example.org", fullName: "a/b" });
   await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000dd"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "opencara/Pikibun" }));
   await a.logs.setWorkspace(ws, "repository.notanid", meshRepositoryValue({ provider: "github", host: "github.com", fullName: "a/b" }));
-  assert.deepEqual(await authority.egress(ws), {
+  assert.deepEqual(await authority.egress(mine), {
     policy: { mode: "allowlist", domains: ["example.org", "*.example.net"], packageRegistries: false },
     repositories: [
       { bindingId: "00000000000000aa", provider: "github", host: "github.com", fullName: "OpenCara/pikibun" },
       { bindingId: "00000000000000bb", provider: "gitlab", host: "gitlab.example.org", fullName: "team/tools/cli", lfs: true },
     ],
   }, "a repository whose setting isn't one, or names one a second time, isn't the workspace's");
-  parseEgressGrant(await authority.egress(ws));
+  parseEgressGrant(await authority.egress(mine));
 
-  const read = await authority.gitDirect(ws, { bindingId: "00000000000000aa", access: "read" });
+  const read = await authority.gitDirect(mine, { bindingId: "00000000000000aa", access: "read" });
   assert.ok(read.direct && read.authorization === null && read.kind === "public" && read.remote === "https://github.com/OpenCara/pikibun.git" && Date.parse(read.expiresAt) > Date.now());
   parseGitDirectGrant(read);
-  assert.equal((await authority.gitDirect(ws, { bindingId: "00000000000000bb", access: "lfs" })).direct, true);
-  const push = await authority.gitDirect(ws, { bindingId: "00000000000000aa", access: "push", command: { old: "0".repeat(40), new: "1".repeat(40), ref: "refs/heads/pikibun/x" } });
+  assert.equal((await authority.gitDirect(mine, { bindingId: "00000000000000bb", access: "lfs" })).direct, true);
+  assert.equal((await authority.gitDirect(mine, { bindingId: "00000000000000aa", access: "lfs" })).direct, false, "Git LFS is read only where the workspace turned it on");
+  const push = await authority.gitDirect(mine, { bindingId: "00000000000000aa", access: "push", command: { old: "0".repeat(40), new: "1".repeat(40), ref: "refs/heads/pikibun/x" } });
   assert.deepEqual([push.direct, !push.direct && push.reason], [false, "This host holds no credential that pushes to that repository"]);
-  assert.equal((await authority.gitDirect(ws, { bindingId: "00000000000000cc", access: "read" })).direct, false, "a repository that isn't the workspace's is read by nobody");
-  assert.equal((await authority.gitDirect(identity("n"), { bindingId: "00000000000000aa", access: "read" })).direct, false);
+  assert.equal((await authority.gitDirect(mine, { bindingId: "00000000000000cc", access: "read" })).direct, false, "a repository that isn't the workspace's is read by nobody");
+  assert.equal((await authority.gitDirect({ ...mine, workspace: identity("n") }, { bindingId: "00000000000000aa", access: "read" })).direct, false);
+  assert.deepEqual(await authority.apiCredential(mine, "api.github.com", "read"), { available: false, reason: "This host holds no credential for github.com: its person adds one with \"pikibun mesh credential\"", cacheSeconds: 60 });
 
   await a.logs.setWorkspace(ws, NETWORK_SETTING, { mode: "everything" });
-  assert.deepEqual((await authority.egress(ws)).policy, { mode: "off", domains: [], packageRegistries: false }, "a policy that can't be read reaches nothing");
+  assert.deepEqual((await authority.egress(mine)).policy, { mode: "off", domains: [], packageRegistries: false }, "a policy that can't be read reaches nothing");
   await a.logs.setWorkspace(ws, NETWORK_SETTING, null);
-  assert.equal((await authority.egress(ws)).policy.mode, "open");
-  assert.deepEqual(await authority.egress(identity("n")), { policy: { mode: "off", domains: [], packageRegistries: false }, repositories: [] });
+  assert.equal((await authority.egress(mine)).policy.mode, "open");
+  assert.deepEqual(await authority.egress({ ...mine, workspace: identity("n") }), { policy: { mode: "off", domains: [], packageRegistries: false }, repositories: [] });
+});
+
+test("a host keeps its person's credentials, and gives them to the sessions it runs for that person and to no other", bounded, async t => {
+  const [a, b] = await Promise.all([host(t, "Host"), host(t, "Bo")]);
+  const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, b, "collaborator");
+  const authority = a.sessions.authority();
+  const session = (owner: string): HostedSession => ({ id: sessionId(), workspace: ws, owner, title: "Work", createdAt: new Date().toISOString(), model: faux });
+  const [mine, theirs] = [session(a.person), session(b.person)];
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "OpenCara/pikibun" }));
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000bb"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "Other/tools" }));
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000cc"), meshRepositoryValue({ provider: "gitlab", host: "gitlab.com", fullName: "team/tools/cli" }));
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000dd"), meshRepositoryValue({ provider: "git", host: "git.example.org", fullName: "team/app" }));
+
+  const store = a.sessions.credentials;
+  assert.deepEqual(await store.list(), []);
+  for (const [refused, why] of [
+    [{ host: "localhost", token: "t" }, /is for a host/], [{ host: "github.com", token: "has space" }, /printable characters/], [{ host: "github.com", token: "" }, /printable characters/],
+    [{ host: "gitlab.example.org", token: "t", provider: "github" }, /github is on github\.com/], [{ host: "github.com", token: "t", provider: "svn" }, /A provider is one of/],
+    [{ host: "github.com", token: "t", repositories: ["../up"] }, /limited to repositories by their names/], [{ host: "github.com", token: "t", username: "a:b" }, /no colon/],
+  ] as const) await assert.rejects(store.add(refused), (error: unknown) => error instanceof CredentialRefused && why.test(error.message));
+  const general = await store.add({ host: "GitHub.com", token: " ghp_general ", account: "ada" });
+  assert.deepEqual(credentialSummary(general), { id: general.id, provider: "github", host: "github.com", account: "ada", createdAt: general.createdAt });
+  const narrow = await store.add({ host: "github.com", token: "ghp_other", account: "ada for Other", repositories: ["Other/*"] });
+  const plain = await store.add({ host: "git.example.org", token: "secret", username: "deploy" });
+  if (process.platform !== "win32") assert.equal((await stat(join(store.directory, `${general.id}.json`))).mode & 0o777, 0o600, "a credential is a file only its host's user reads");
+  assert.deepEqual((await store.list()).map(item => item.id).sort(), [general.id, narrow.id, plain.id].sort());
+
+  const basic = (user: string, token: string) => `Basic ${Buffer.from(`${user}:${token}`).toString("base64")}`;
+  const read = await authority.gitDirect(mine, { bindingId: "00000000000000aa", access: "read" });
+  assert.ok(read.direct && read.kind === "owner-account" && read.authorization === basic("x-access-token", "ghp_general"));
+  parseGitDirectGrant(read);
+  const other = await authority.gitDirect(mine, { bindingId: "00000000000000bb", access: "read" });
+  assert.ok(other.direct && other.authorization === basic("x-access-token", "ghp_other"), "the credential limited to a repository's owner serves it before one for the whole host");
+  const named = await authority.gitDirect(mine, { bindingId: "00000000000000dd", access: "read" });
+  assert.ok(named.direct && named.authorization === basic("deploy", "secret"));
+  const push = await authority.gitDirect(mine, { bindingId: "00000000000000aa", access: "push", command: { old: "0".repeat(40), new: "1".repeat(40), ref: `refs/heads/pikibun/${mine.id}` } });
+  assert.ok(push.direct && push.authorization === basic("x-access-token", "ghp_general") && push.cacheSeconds === 0);
+  parseGitDirectGrant(push);
+  const unserved = await authority.gitDirect(mine, { bindingId: "00000000000000cc", access: "read" });
+  assert.ok(unserved.direct && unserved.authorization === null, "a repository on a host with no credential is read as anyone reads it");
+
+  const theirRead = await authority.gitDirect(theirs, { bindingId: "00000000000000aa", access: "read" });
+  assert.ok(theirRead.direct && theirRead.authorization === null && theirRead.kind === "public", "another member's session gets none of the host's person's credentials");
+  assert.equal((await authority.gitDirect(theirs, { bindingId: "00000000000000aa", access: "push" })).direct, false);
+  assert.equal((await authority.apiCredential(theirs, "api.github.com", "read")).available, false);
+  assert.equal((await authority.egress(theirs)).apis, undefined);
+
+  assert.deepEqual((await authority.egress(mine)).apis, [{ host: "api.github.com", provider: "github" }], "the forges' APIs a session reaches are the ones its host holds a credential for");
+  const api = await authority.apiCredential(mine, "api.github.com", "write");
+  parseApiCredentialGrant(api);
+  assert.ok(api.available);
+  assert.deepEqual(api.credentials.map(item => [item.account, item.authorization, item.repositories]).sort(),
+    [["session-owner", "Bearer ghp_general", ["OpenCara/pikibun"]], ["session-owner", "Bearer ghp_other", ["Other/tools"]]]);
+  assert.deepEqual(await authority.apiCredential(mine, "gitlab.com", "read"), { available: false, reason: "This host holds no credential for gitlab.com: its person adds one with \"pikibun mesh credential\"", cacheSeconds: 60 });
+  assert.equal((await authority.apiCredential(mine, "dev.azure.com", "read")).available, false);
+  assert.equal((await authority.apiCredential(mine, "example.org", "read")).available, false);
+
+  await a.logs.setWorkspace(ws, "reserved.tools.group.readers", { name: "Readers", tools: ["read", "git"] });
+  await a.logs.setWorkspace(ws, toolMemberKey(a.person, true), "readers");
+  const limited = await authority.apiCredential(mine, "api.github.com", "write");
+  assert.ok(!limited.available && /leaves out git_push, github_comment, github_issue, github_merge/.test(limited.reason), "a person whose tool group leaves out the tools that write to a forge writes through no API");
+  assert.equal((await authority.apiCredential(mine, "api.github.com", "read")).available, true);
+
+  assert.equal(await store.remove(general.id), true);
+  assert.equal(await store.remove(general.id), false);
+  const after = await authority.gitDirect(mine, { bindingId: "00000000000000aa", access: "read" });
+  assert.ok(after.direct && after.authorization === null, "a credential that was removed serves nothing from then on");
+  await writeFile(join(store.directory, "0000000000000000.json"), JSON.stringify({ version: 1, id: "1111111111111111", provider: "github", host: "github.com", account: "x", token: "t", createdAt: new Date().toISOString() }));
+  await writeFile(join(store.directory, "notes.txt"), "not a credential");
+  assert.deepEqual((await store.list()).map(item => item.id).sort(), [narrow.id, plain.id].sort(), "a file that isn't a credential, or names another, is none");
 });
 
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {
@@ -632,6 +709,30 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   assert.match(await run(a, "network", "Team", "off"), /now reach nothing\./);
   await assert.rejects(run(a, "network", "Team", "everything"), /open, off, or allowlist/);
   await assert.rejects(run(b, "network", "Team", "open"), /may not make that change/);
+
+  const given = async (token: string, ...args: string[]) => {
+    let output = "";
+    await meshMain([...args, "--state-dir", a.directory], text => { output += text; }, 1_000, () => Promise.resolve(token));
+    return output;
+  };
+  assert.equal(await run(a, "credentials"), "This host keeps no credentials: its sessions read repositories anyone may read, and push nowhere.\n");
+  const kept = await given("ghp_from_stdin\n", "credential", "github.com", "--account", "ada", "--repository", "OpenCara/*", "--repository", "ada/notes");
+  assert.match(kept, /^Kept a credential for github\.com as ada, for OpenCara\/\*, ada\/notes\.\n {2}[0-9a-f]{16}\nThis host uses it in the sessions it runs for you\./);
+  assert.ok(!kept.includes("ghp_from_stdin"), "a command never shows a token");
+  const tokenFile = join(a.directory, "token.txt");
+  await writeFile(tokenFile, "glpat-from-a-file\n", { mode: 0o600 });
+  assert.match(await run(a, "credential", "gitlab.example.org", "--provider", "gitlab", "--token-file", tokenFile), /^Kept a credential for gitlab\.example\.org as gitlab\.example\.org\.\n/);
+  await assert.rejects(given("has a space", "credential", "github.com"), /printable characters with no space/);
+  await assert.rejects(given("t", "credential", "nowhere"), /is for a host, such as github\.com/);
+  await assert.rejects(run(a, "credential", "github.com", "--token-file", join(a.directory, "missing.txt")), /couldn't be read/);
+  const credentialList = await run(a, "credentials");
+  assert.match(credentialList, /^github\.com, as ada\n {2}github, for OpenCara\/\*, ada\/notes, kept since \S+\n {2}[0-9a-f]{16}\ngitlab\.example\.org, as gitlab\.example\.org\n {2}gitlab, kept since \S+\n {2}[0-9a-f]{16}\n$/, credentialList);
+  assert.ok(!/ghp_|glpat/.test(credentialList));
+  assert.deepEqual((await a.sessions.credentials.list()).map(item => item.token).sort(), ["ghp_from_stdin", "glpat-from-a-file"], "the running host reads what the command kept");
+  const credentialId = /\n {2}([0-9a-f]{16})\n/.exec(kept)![1]!;
+  assert.match(await run(a, "credential", credentialId, "--remove"), /^Forgot that credential\./);
+  await assert.rejects(run(a, "credential", credentialId, "--remove"), /keeps no credential with that ID/);
+  assert.equal((await a.sessions.credentials.list()).length, 1);
   const id = sessionId();
   await b.sessions.startAt(a.address(), { workspace: ws, session: id, title: "From the command line", model: faux });
   const listed = await run(b, "sessions", ws.slice(0, 8), "--host", a.device);

@@ -10,7 +10,7 @@ import { askSession, listSessions, startSession, watchSession, type SessionListi
 import { MeshError, PROVE_AGAIN, type MeshAsked, type MeshEnd, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
-import {
+import { memberTools,
   decideSession, deviceStanding, grantRefusal, isSessionRole, memberSessionPermissions, memberToolGroups, ownerSessionActions, sessionActionPermissions, startsSessions,
   type SessionDecision, type SessionStanding,
 } from "../../../../packages/shared/src/mesh-sessions.js";
@@ -28,8 +28,13 @@ import {
   adoptedBinding, meshRunnerDirectory, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
 import { hostShared } from "../../../../packages/shared/src/mesh-offers.js";
-import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
-import { GIT_DIRECT_CACHE_SECONDS, type EgressGrant, type GitDirectGrant, type GitDirectRequest } from "../../../../packages/shared/src/network.js";
+import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
+import {
+  API_CREDENTIAL_CACHE_SECONDS, credentialedApiHosts, credentialedApiProviders, GIT_DIRECT_CACHE_SECONDS,
+  type ApiAccessKind, type ApiCredentialGrant, type ApiReach, type EgressApi, type EgressGrant, type GitDirectGrant, type GitDirectRequest,
+} from "../../../../packages/shared/src/network.js";
+import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
+import { apiAuthorization, apiHostOf, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { MeshViews } from "./views.js";
 
 const ALLOWED_FILE = "allowed.json";
@@ -131,11 +136,14 @@ export class MeshSessions {
   #reviewed = -1;
   #reviewing?: Promise<void>;
 
+  readonly credentials: HostCredentials;
+
   constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, options: MeshSessionsOptions = {}) {
     this.#failures = new FailureLog(options.log);
     this.#now = options.now ?? Date.now;
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
+    this.credentials = new HostCredentials(directory);
   }
 
   async serve(runtime: SessionRuntime): Promise<void> {
@@ -168,7 +176,8 @@ export class MeshSessions {
   }
 
   authority(): SessionAuthority {
-    return { authorize: request => this.authorize(request), workspace: log => this.workspace(log), egress: log => this.egress(log), gitDirect: (log, request) => this.gitDirect(log, request) };
+    return { authorize: request => this.authorize(request), workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
+      apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach) };
   }
 
   #serving(): SessionRuntime {
@@ -267,21 +276,69 @@ export class MeshSessions {
     return { extensions: [], automaticTools: false, toolGroups: followed ? memberToolGroups(followed.state) : {} };
   }
 
-  async egress(log: string): Promise<EgressGrant> {
-    const followed = await this.#workspace(log);
-    if (!followed) return { policy: { mode: "off", domains: [], packageRegistries: false }, repositories: [] };
-    return { policy: workspaceNetwork(followed.state.settings), repositories: egressRepositories(workspaceRepositories(followed.state.settings)) };
+  async #credentialFor(session: HostedSession, repository: MeshRepository): Promise<HostCredential | undefined> {
+    if (session.owner !== (await this.logs.me()).person) return undefined;
+    return this.credentials.for(repository);
   }
 
-  async gitDirect(log: string, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant> {
-    const followed = await this.#workspace(log);
+  async egress(session: HostedSession): Promise<EgressGrant> {
+    const followed = await this.#workspace(session.workspace);
+    if (!followed) return { policy: { mode: "off", domains: [], packageRegistries: false }, repositories: [] };
+    const repositories = workspaceRepositories(followed.state.settings);
+    const apis: EgressApi[] = [];
+    for (const host of credentialedApiHosts) {
+      for (const repository of repositories) {
+        if (apiHostOf(repository) !== host || !await this.#credentialFor(session, repository)) continue;
+        apis.push({ host, provider: credentialedApiProviders[host]! });
+        break;
+      }
+    }
+    return { policy: workspaceNetwork(followed.state.settings), repositories: egressRepositories(repositories), ...(apis.length ? { apis } : {}) };
+  }
+
+  async gitDirect(session: HostedSession, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant> {
+    const followed = await this.#workspace(session.workspace);
     const repository = followed ? workspaceRepositories(followed.state.settings).find(item => item.id === request.bindingId) : undefined;
     if (!repository) return { direct: false, reason: "That repository is not one of this workspace's", cacheSeconds: 0 };
-    if (request.access === "push") return { direct: false, reason: "This host holds no credential that pushes to that repository", cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
-    return {
-      direct: true, remote: meshRepositoryRemote(repository), authorization: null, kind: "public",
-      expiresAt: new Date(this.#now() + 60 * 60_000).toISOString(), cacheSeconds: GIT_DIRECT_CACHE_SECONDS,
-    };
+    if (request.access === "lfs" && !repository.lfs) return { direct: false, reason: "Git LFS is off for that repository in this workspace", cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
+    const credential = await this.#credentialFor(session, repository);
+    const expiresAt = new Date(this.#now() + 60 * 60_000).toISOString();
+    const remote = meshRepositoryRemote(repository);
+    if (request.access === "push") {
+      if (!credential) return { direct: false, reason: "This host holds no credential that pushes to that repository", cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
+      return { direct: true, remote, authorization: gitAuthorization(credential), kind: "owner-account", expiresAt, cacheSeconds: 0 };
+    }
+    return credential ? { direct: true, remote, authorization: gitAuthorization(credential), kind: "owner-account", expiresAt, cacheSeconds: GIT_DIRECT_CACHE_SECONDS }
+      : { direct: true, remote, authorization: null, kind: "public", expiresAt, cacheSeconds: GIT_DIRECT_CACHE_SECONDS };
+  }
+
+  async apiCredential(session: HostedSession, host: string, access: ApiAccessKind, _reach?: ApiReach): Promise<ApiCredentialGrant> {
+    const unavailable = (reason: string): ApiCredentialGrant => ({ available: false, reason, cacheSeconds: API_CREDENTIAL_CACHE_SECONDS });
+    const provider = credentialedApiProviders[host];
+    const followed = await this.#workspace(session.workspace);
+    if (!provider || !followed) return unavailable("Not an API this workspace's sessions reach with a credential");
+    const served = workspaceRepositories(followed.state.settings).filter(repository => apiHostOf(repository) === host);
+    if (!served.length) return unavailable(`This workspace has no repositories on ${host === "api.github.com" ? "github.com" : host}`);
+    if (session.owner !== (await this.logs.me()).person) return unavailable("This host holds its own person's credentials, and this session is another member's");
+    if (access === "write") {
+      const group = memberTools(followed.state, session.owner);
+      const missing = forgeWriteTools.filter(tool => !group?.tools.includes(tool));
+      if (missing.length) return unavailable(`Writes through the API can do what ${forgeWriteTools.join(", ")} do, and the session owner's tool group${group ? ` (${group.name})` : ""} leaves out ${missing.join(", ")}`);
+    }
+    const expiresAt = new Date(this.#now() + 60 * 60_000).toISOString();
+    const found = new Map<string, { credential: HostCredential; repositories: MeshRepository[] }>();
+    for (const repository of served.slice(0, 100)) {
+      const credential = await this.credentials.for(repository);
+      if (!credential) continue;
+      const held = found.get(credential.id);
+      if (held) held.repositories.push(repository); else found.set(credential.id, { credential, repositories: [repository] });
+    }
+    if (!found.size) return unavailable(`This host holds no credential for ${host === "api.github.com" ? "github.com" : host}: its person adds one with "pikibun mesh credential"`);
+    const credentials = [...found.values()].map(({ credential, repositories }) => ({
+      account: provider === "github" ? "session-owner" : provider === "gitlab" ? "gitlab.com" : repositories[0]!.fullName.split("/")[0]!.toLowerCase(),
+      authorization: apiAuthorization(credential, provider), repositories: provider === "github" ? repositories.map(repository => repository.fullName) : [], expiresAt,
+    }));
+    return { available: true, credentials, cacheSeconds: API_CREDENTIAL_CACHE_SECONDS };
   }
 
   async authorize(request: AuthorizationRequest): Promise<AuthorizationResult> {

@@ -2,9 +2,9 @@
 
 Status: part 6b of [step 6](mesh.md#step-6-in-parts) of [the cut-over](mesh.md#the-cut-over), on its branch, as far
 as a host's side and the names the app asks by. A workspace's repositories and its network policy are settings of
-its log, and a host gives its sessions what they say. A host holds no credential yet
-([part 6c](mesh.md#step-6-in-parts)), so a session reads repositories anyone may read and pushes nowhere. Nothing
-here was run against a Git server: [what was checked](#what-was-checked) says what was.
+its log, and a host gives its sessions what they say. Which credential reads and pushes them is
+[the host's own](mesh-credentials.md): without one, a session reads repositories anyone may read and pushes
+nowhere.
 
 On the Pikibun server these were rows that the server read for a host at each request
 ([how a session reaches the network](egress.md)). A host of the mesh reads them from its own copy of the
@@ -35,10 +35,11 @@ server (`RunnerConfig` in `apps/runner/src/session.ts`), from the workspace's lo
 
 - **What the session may reach** (`egressGrant`): the workspace's policy and its repositories. A workspace the host
   no longer keeps reaches nothing.
-- **How to read a repository** (`gitDirect`): straight from its provider, with no credential. A repository that
-  needs one fails as its provider says, and the session is told that this host holds none.
-- **Pushing, and the forges' command lines** (`gitRelay`, `apiCredential`): refused, saying that the host holds no
-  credential.
+- **How to read a repository** (`gitDirect`): straight from its provider, with
+  [the credential that serves it](mesh-credentials.md#what-a-session-gets), or with none. A repository that needs
+  one the host lacks fails as its provider says, and the session is told that this host holds none.
+- **Pushing, and the forges' command lines** (`gitDirect`, `apiCredential`): with a credential, or refused in
+  words.
 
 The session's sandbox and its egress proxy are the runner's as they were: the policy confines sandboxed commands,
 and a host without the sandbox isn't confined by it ([what that means](egress.md)).
@@ -67,13 +68,11 @@ started it in.
 
 ## Not checked, not built
 
-- **A clone.** No test ran `git clone` in a session of the mesh, against a provider or a Git server of its own, in
-  the sandbox or without it. The runner's proxy and its direct path are covered by their own tests against a
-  Pikibun server's answers; what is new here is who answers.
+- **A clone with no credential that succeeds**, and one outside the Linux sandbox. A clone and a push with a
+  credential were run in it ([what was checked](mesh-credentials.md#what-was-checked)).
 - **Adding a repository from the app**, and choosing repositories for a new session, which says it starts with an
   empty worktree.
-- **Credentials** (part 6c): private repositories, pushes, pull requests, the forges' command lines and the GitHub
-  tools.
+- **Pull requests and the GitHub tools** ([what part 6c lacks](mesh-credentials.md#not-checked-not-built)).
 - **A repository cache** on the host, and Git LFS through one.
 - **What the export of a Pikibun server's workspace carries** of its repositories and its policy isn't read into
   these settings yet ([the file](workspace-export.md)).

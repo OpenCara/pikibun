@@ -5,7 +5,7 @@ import type { LocalModelSummary } from "../../../../packages/shared/src/connecto
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import { meshLimits, type MeshModel } from "../../../../packages/shared/src/mesh.js";
-import type { EgressGrant, GitDirectGrant, GitDirectRequest } from "../../../../packages/shared/src/network.js";
+import type { ApiAccessKind, ApiCredentialGrant, ApiReach, EgressGrant, GitDirectGrant, GitDirectRequest } from "../../../../packages/shared/src/network.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import {
   canonicalToolName, retiredToolNames, toolNames, type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type SessionView,
@@ -47,8 +47,9 @@ export interface HostedSession {
 export interface SessionAuthority {
   authorize(request: AuthorizationRequest): Promise<AuthorizationResult>;
   workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
-  egress(log: string): Promise<EgressGrant>;
-  gitDirect(log: string, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant>;
+  egress(session: HostedSession): Promise<EgressGrant>;
+  gitDirect(session: HostedSession, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant>;
+  apiCredential(session: HostedSession, host: string, access: ApiAccessKind, reach?: ApiReach): Promise<ApiCredentialGrant>;
 }
 
 export interface SessionStart {
@@ -82,7 +83,7 @@ export interface RunnerRuntimeOptions {
   log?: LogLine;
 }
 
-const NO_CREDENTIAL = "This host holds no credential for that: a session of the mesh reads public repositories, and reaches the network its workspace allows";
+const NO_CREDENTIAL = "This host holds no credential for that repository that this session may use: its person adds one with \"pikibun mesh credential\"";
 const NOT_IN_THE_MESH = "A session of the mesh has no Pikibun server to ask for that, and nothing else gives it yet";
 
 const refuse = async (): Promise<never> => { throw new RunnerError(503, NOT_IN_THE_MESH); };
@@ -183,10 +184,10 @@ export class RunnerRuntime implements SessionRuntime {
       authorize: request => authority.authorize(request),
       extensions: { installed: () => [], workspace: log => authority.workspace(log) },
       requiredExtensions: () => Promise.resolve([]),
-      egressGrant: async session => authority.egress(await this.#workspaceOf(session)),
-      gitDirect: async (session, request) => authority.gitDirect(await this.#workspaceOf(session), request),
+      egressGrant: async session => authority.egress(await this.#hostedBy(session)),
+      gitDirect: async (session, request) => authority.gitDirect(await this.#hostedBy(session), request),
       gitRelay: async () => { throw new RunnerError(403, NO_CREDENTIAL); },
-      apiCredential: () => Promise.resolve({ available: false, reason: NO_CREDENTIAL, cacheSeconds: 60 }), readBackup: refuse, pushCredential: refuse, pushComplete: refuse,
+      apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach), readBackup: refuse, pushCredential: refuse, pushComplete: refuse,
       githubComment: refuse, githubRead: refuse, githubMerge: refuse, githubIssue: refuse, schedules: refuse, crossSessions: refuse, brokered: refuse,
     };
     this.#service = new RunnerService(config, options.log);
@@ -197,10 +198,10 @@ export class RunnerRuntime implements SessionRuntime {
     return this.#ready;
   }
 
-  async #workspaceOf(id: string): Promise<string> {
+  async #hostedBy(id: string): Promise<HostedSession> {
     const session = await this.#read(id);
     if (!session) throw new RunnerError(404, "Session not found");
-    return session.workspace;
+    return session;
   }
 
   async #read(id: string): Promise<HostedSession | undefined> {
@@ -248,11 +249,17 @@ export class RunnerRuntime implements SessionRuntime {
     const binding = meshBinding(start, new Date().toISOString());
     const hosted = hostedSession(binding, start.id);
     if (!hosted) throw new RunnerError(400, "Invalid session");
-    const session = await this.#service.provision(binding, this.#ticket(hosted, "create", start.owner.person));
-    const made = hostedSession(session.binding, start.id);
-    if (!made) throw new RunnerError(500, "The session's record couldn't be read back");
-    this.#hosted.set(start.id, made);
-    return made;
+    this.#hosted.set(start.id, hosted);
+    try {
+      const session = await this.#service.provision(binding, this.#ticket(hosted, "create", start.owner.person));
+      const made = hostedSession(session.binding, start.id);
+      if (!made) throw new RunnerError(500, "The session's record couldn't be read back");
+      this.#hosted.set(start.id, made);
+      return made;
+    } catch (error) {
+      this.#hosted.delete(start.id);
+      throw error;
+    }
   }
 
   async act(id: string, action: RuntimeAction, person: string, body: unknown): Promise<unknown> {
