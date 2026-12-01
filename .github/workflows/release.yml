@@ -10,6 +10,8 @@ name: Release pikibun (npm)
 on:
   push:
     tags: ["cli-v*.*.*"]
+  # Started by hand on the tag ("Use workflow from" it) for a tag whose push started nothing; on a branch, the check refuses it.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
