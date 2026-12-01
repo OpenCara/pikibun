@@ -817,7 +817,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (!host?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
       const title = (typeof body.title === "string" ? body.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "") || "New session";
       const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! },
-        ...(onHost ? { onHost: true as const } : {}), ...(onHost && typeof body.hostDirectory === "string" ? { directory: body.hostDirectory } : {}) });
+        ...(onHost ? { onHost: true as const } : {}), ...(onHost && typeof body.hostDirectory === "string" ? { directory: body.hostDirectory } : {}),
+        ...(body.generateTitle === true ? { name: true as const } : {}) });
       forget(held.id);
       const { person } = await identity();
       const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));

@@ -13,6 +13,7 @@ export interface SessionStart {
   model: { provider: string; modelId: string };
   onHost?: true;
   directory?: string;
+  name?: true;
 }
 
 export interface SessionWatch {

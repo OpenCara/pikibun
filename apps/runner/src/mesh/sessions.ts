@@ -23,6 +23,7 @@ import { permissions, type AuthorizationRequest, type AuthorizationResult, type 
 import { isRevision } from "../../../../packages/shared/src/view-patch.js";
 import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
+import { cleanTitle, namesSession, sessionTitleRequest } from "../../../../packages/shared/src/session-titles.js";
 import { writePrivate } from "../private-file.js";
 import { importOrigin } from "../imported-members.js";
 import { RunnerError } from "../protocol.js";
@@ -94,6 +95,7 @@ export interface SessionEvent {
 interface KeptSession {
   grants: Record<string, SessionRole>;
   title?: string;
+  naming?: true;
   brief?: true;
   archivedAt?: string;
   packedAt?: string;
@@ -113,6 +115,7 @@ function keptSession(value: unknown): KeptSession {
   for (const [person, role] of Object.entries(given)) if (OPERATION_ID.test(person) && isSessionRole(role)) kept.grants[person] = role;
   const title = sessionTitle(input.title);
   if (title) kept.title = title;
+  if (input.naming === true && !title) kept.naming = true;
   if (input.brief === true) kept.brief = true;
   for (const key of ["archivedAt", "packedAt"] as const) {
     const at = input[key];
@@ -207,6 +210,7 @@ export class MeshSessions {
   readonly #starting = new Map<string, HostedSession>();
   readonly #changing = new Map<string, Promise<void>>();
   readonly #stopping = new AbortController();
+  readonly #namings = new Set<Promise<void>>();
   readonly #now: () => number;
   readonly #served: ServerSessions;
   #adopting: Promise<unknown> = Promise.resolve();
@@ -881,7 +885,8 @@ export class MeshSessions {
       });
       this.#allow(asker, workspace.id, STARTED, hosted);
       const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
-      await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(brief ? { brief: true as const } : {}) }, asker.person, "session.created")));
+      await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(brief ? { brief: true as const } : {}),
+        ...(request.name ? { naming: true as const } : {}) }, asker.person, "session.created")));
       return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id) } };
     } catch (error) {
       if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));
@@ -975,7 +980,36 @@ export class MeshSessions {
       if (answer.stopped) await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted(await this.#record(hosted.id), asker.person, "session.tunnel.stopped")));
       return { stopped: answer.stopped };
     }
-    return shapedAnswer(action, await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body));
+    const answer = await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body);
+    if ((action === "submit" || action === "ask") && kept.naming && typeof input?.content === "string" && namesSession(input.content)) this.#nameLater(hosted, input.content);
+    return shapedAnswer(action, answer);
+  }
+
+  #nameLater(hosted: HostedSession, content: string): void {
+    const naming: Promise<void> = this.#name(hosted, content)
+      .catch(error => { if (!(error instanceof RunnerError && error.status < 500)) this.#failures.report(`Session ${hosted.id}: naming it failed`, error); })
+      .finally(() => { this.#namings.delete(naming); });
+    this.#namings.add(naming);
+  }
+
+  async #name(hosted: HostedSession, content: string): Promise<void> {
+    const claimed = await this.#oneAtATime(hosted.id, async () => {
+      const { naming, ...rest } = await this.#record(hosted.id);
+      if (naming) await this.#saveRecord(hosted.id, rest);
+      return naming === true && rest.title === undefined && !rest.archivedAt;
+    });
+    if (!claimed || this.#stopping.signal.aborted) return;
+    const reply = await this.#serving().act(hosted.id, "title", hosted.owner, sessionTitleRequest(content)) as { text?: unknown } | null;
+    const title = typeof reply?.text === "string" ? sessionTitle(cleanTitle(reply.text)) : undefined;
+    if (!title || title === hosted.title) return;
+    await this.#oneAtATime(hosted.id, async () => {
+      const now = await this.#record(hosted.id);
+      if (now.title === undefined && !now.archivedAt) await this.#saveRecord(hosted.id, this.#noted({ ...now, title }, hosted.owner, "session.titled"));
+    });
+  }
+
+  async namings(): Promise<void> {
+    while (this.#namings.size) await Promise.all([...this.#namings]);
   }
 
   async #changeRecord(asker: Asker, hosted: HostedSession, judged: Judged, action: "rename" | "output" | "archive" | "unarchive" | "pack", input: Record<string, unknown> | undefined): Promise<unknown> {
@@ -1150,6 +1184,7 @@ export class MeshSessions {
   async close(): Promise<void> {
     this.#stopping.abort();
     if (this.#sweeping) clearInterval(this.#sweeping);
+    await this.namings();
     await this.#ledger.flush();
   }
 }

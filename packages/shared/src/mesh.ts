@@ -98,7 +98,7 @@ export type MeshRequest =
   | { type: "enrol"; secret: string; kind: (typeof enrolledKinds)[number]; name: string }
   | { type: "join"; secret: string; person: string; address: MeshAddress }
   | { type: "sessions"; person: string; workspace: string }
-  | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string }
+  | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true }
   | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
   | { type: "session-watch"; person: string; session: string; since?: string; brief?: true }
   | { type: "own"; person: string; action: MeshOwnAction; body?: true }
@@ -307,13 +307,14 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)) {
     return { type: "sessions", person: input.person, workspace: input.workspace };
   }
-  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
-    && text(input.session, SESSION_ID) && text(input.title, SESSION_TITLE) && input.title.trim().length > 0 && (input.onHost === undefined || input.onHost === true)
+  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+    && text(input.session, SESSION_ID) && text(input.title, SESSION_TITLE) && input.title.trim().length > 0 && (input.onHost === undefined || input.onHost === true) && (input.name === undefined || input.name === true)
     && (input.directory === undefined || (input.onHost === true && validHostDirectory(input.directory)))) {
     const model = parseModelChoice(input.model);
     if (model) {
       return { type: "session-create", person: input.person, workspace: input.workspace, session: input.session, title: input.title, model,
-        ...(input.onHost === true ? { onHost: true as const } : {}), ...(typeof input.directory === "string" ? { directory: input.directory } : {}) };
+        ...(input.onHost === true ? { onHost: true as const } : {}), ...(typeof input.directory === "string" ? { directory: input.directory } : {}),
+        ...(input.name === true ? { name: true as const } : {}) };
     }
   }
   if (input.type === "session" && only(input, ["type", "person", "session", "action"], ["body"]) && text(input.person, LOG_ID) && text(input.session, HOSTED_SESSION_ID)
