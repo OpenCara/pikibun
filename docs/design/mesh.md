@@ -349,6 +349,13 @@ as what, is the owner's to decide.
 | Backups and exports of a session and of a workspace; notifications | Step 7 |
 | A page for someone who is no member (share links) | An [open question](#open-questions) |
 
+What is left of the server is **proposed** too, since the account of decision 13 isn't designed yet and this is
+only what it could stand on ([the account service](../self-hosting.md)): signing in with GitHub or a username and
+password, where GitHub is asked who the person is and for an email address and no token is kept; sign-ups open or
+off, with invitations gone, and off in the Docker image; administrators who list accounts and suspend one, and
+nothing else; and the web app's files. The tables of what is gone are left in a database that had them: nothing
+reads them, and no migration drops them.
+
 ### Moving an existing workspace
 
 The owner decided that what a Pikibun server holds today moves over, and that no code of the server stays to do it.

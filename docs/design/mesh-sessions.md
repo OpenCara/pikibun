@@ -45,7 +45,9 @@ a session goes with its workspace to a successor, and stays with the old log whi
 nobody on the host has chosen. Its commits carry the name and address its owner's own log gives for that (`git.name`, `git.email`), as the host
 held them when the session started. Without them they carry the person's `name`, and an address that leads nowhere
 (`<person>@person.pikibun.invalid`). Everyone a person shares a workspace with reads those settings, as they read
-the commits.
+the commits. **Proposed, for the owner**: a Pikibun server kept that name and address in a person's account, where
+only they and its operator read them; in a person's log they are read by every co-member's devices, whether or
+not that person ever committed where they could see.
 
 Sessions made through a Pikibun server are another matter. They are on their hosts, in the same form, but their
 bindings name that server's workspace row and user. A workspace's log records which server and workspace it was
@@ -214,6 +216,17 @@ The record holds three more things, which a session's summary carries to every m
 A session is also started **from another's conversation**: a request to start one may name a session of the same
 host and an entry of it (`fork`), and the new session then begins with that conversation up to the entry. Whoever
 asks must read the first and may start sessions on the host; the new one is theirs.
+
+**Proposed, for the owner**, each as a Pikibun server did it or as near as a host alone can:
+
+- A title costs one call to the session's own model, with the host's sign-in to that provider, and nobody is
+  asked first. It was so with a Pikibun server too, whose hosts wrote the titles.
+- A host asks GitHub about a pull request only when someone lists the workspace's sessions, and then at most every
+  five minutes; a Pikibun server asked on a timer of its own, whoever was looking. So a pull request merged a
+  minute ago may still show as open, and one nobody looks at is never asked about.
+- Whoever may read a session and start one on its host may fork it, and reads its conversation up to the entry in a
+  session of their own: a viewer, who starts no session, can't. A fork that fails is left archived, with what
+  failed in its activity.
 
 ## What a workspace's log sets for its sessions
 
