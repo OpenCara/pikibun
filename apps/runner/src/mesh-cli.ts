@@ -617,8 +617,11 @@ export async function meshMain(given: string[], write: Write = text => { process
   if (command === "join" && takes(1)) {
     const code = decodeMeshCode(rest[0]);
     if (!code) throw new ConnectorSetupError("That isn't a code from \"pikibun mesh enrol\" or \"pikibun mesh invite\".");
-    const joined = await act<{ person?: string; workspace?: string; role?: string }>(context, { type: "join", code: rest[0]! }, "dial");
+    const joined = await act<{ person?: string; introduced?: boolean; workspace?: string; role?: string }>(context, { type: "join", code: rest[0]! }, "dial");
     write(joined.person ? `This host is now a device of person ${joined.person}. "pikibun mesh devices" lists them.\n` : `You joined workspace ${joined.workspace} as ${joined.role}.\n`);
+    if (joined.person && joined.introduced === false) {
+      write("The device whose code this was didn't take the address this host is reached at, so it may show this host offline. With that device open, run pikibun mesh join again with a new code from it.\n");
+    }
     return;
   }
   if (command === "remove" && takes(1)) {

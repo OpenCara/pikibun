@@ -37,6 +37,8 @@ const JOIN_TIMEOUT = 60_000;
 const SYNC_PEERS = 8;
 const ATTENDED_LOGS = 1024;
 const KEPT_RETRY_MS = 200;
+const INTRODUCE_MS = 20_000;
+const INTRODUCE_RETRY_MS = 500;
 const EXPIRY_STAGGER_MS = 3600 * 1000;
 const ANSWER_BUDGET = Math.floor(meshLimits.answerBytes * 0.8);
 const NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
@@ -638,8 +640,30 @@ export class MeshLogs {
     if (answer.person !== code.person) throw new MeshError(502, `The other device enrolled this ${this.#self} for another person than the code names`);
     await this.pull(code.address, [code.person]);
     await this.#adopt(code.person);
-    void this.#tell([code.address], [code.person]).catch(() => {});
     return code.person;
+  }
+
+  async introduce(to: MeshAddress, timeoutMs = INTRODUCE_MS): Promise<boolean> {
+    const { person } = await this.me();
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const signed = (await this.store.entries(person)).filter(entry => entry.operation.device === this.device && entry.operation.action.type === "address").at(-1)?.id;
+      if (signed && await this.#holds(to, person, signed)) return true;
+      if (this.#closed || Date.now() >= deadline) return false;
+      if (signed) await this.#tell([to], [person]).catch(() => undefined);
+      await new Promise(resolve => { setTimeout(resolve, INTRODUCE_RETRY_MS); });
+    }
+  }
+
+  async #holds(at: MeshAddress, log: string, id: string): Promise<boolean> {
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.#reach().ask(at, { type: "log-ids", log, ...(after === undefined ? {} : { after }) }, "log-ids", { timeoutMs: ANNOUNCE_TIMEOUT }).catch(() => undefined);
+      if (!page) return false;
+      if (page.ids.includes(id)) return true;
+      if (!page.more || !page.ids.length) return false;
+      after = page.ids.at(-1);
+    }
   }
 
   async recover(code: string, person: string, from: MeshAddress): Promise<string> {
