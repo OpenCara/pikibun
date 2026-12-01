@@ -19,7 +19,7 @@ import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/n
 import type { WorkspaceOffer } from "../../../packages/shared/src/workspace-log.js";
 import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
-import { writePrivate } from "./identity.js";
+import { writePrivate } from "./private-file.js";
 import { importedFrom, importFile, ImportedMembers } from "./imported-members.js";
 import { processAlive } from "./lock-file.js";
 import type { Refused } from "./mesh/allowed.js";

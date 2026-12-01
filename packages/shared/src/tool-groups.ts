@@ -1,4 +1,4 @@
-import { canonicalToolName, canonicalToolNames, groupedToolNames, legacyToolNames, toolNames, toolsGroupedUnder, type WorkspaceRole } from "./types.js";
+import { canonicalToolName, canonicalToolNames, groupedToolNames, toolNames, toolsGroupedUnder, type WorkspaceRole } from "./types.js";
 
 export const groupTools = [
   "identity", "ls", "read", "grep", "write", "edit", "move_file", "copy_file", "delete_file",
@@ -95,17 +95,6 @@ export function isGroupTool(value: unknown): value is GroupTool {
 export function canonicalGroupTools(value: readonly unknown[]): GroupTool[] {
   const canonical = value.map(item => typeof item === "string" ? canonicalToolName(item) : item);
   return groupTools.filter(tool => canonical.includes(tool));
-}
-
-export function parseGroupTools(value: unknown): GroupTool[] {
-  if (!Array.isArray(value) || value.length > groupTools.length * 2) throw new Error("Tools are a list of Pikibun's session tools.");
-  const unknown = value.find(item => !isGroupTool(typeof item === "string" ? canonicalToolName(item) : item));
-  if (unknown !== undefined) throw new Error(`${typeof unknown === "string" ? unknown : "That"} isn't one of Pikibun's session tools.`);
-  return canonicalGroupTools(value);
-}
-
-export function legacyGroupToolNames(tools: readonly string[]): string[] {
-  return tools.map(tool => legacyToolNames(tool)[0] ?? tool);
 }
 
 export function memberTools(role: WorkspaceRole, group?: { tools: readonly string[] } | null): GroupTool[] {

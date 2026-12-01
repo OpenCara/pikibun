@@ -3,7 +3,8 @@ import { bodyLimit } from "hono/body-limit";
 import type { RestoreInput } from "../../packages/shared/src/connector.js";
 import type { RunnerAction, RunnerBinding } from "../../packages/shared/src/types.js";
 import { ViewRevisions } from "../../packages/shared/src/view-patch.js";
-import { assertId, controlPlane, permissionFor, RunnerError, stableJson, verifyRunnerTicket } from "../../apps/runner/src/protocol.js";
+import { assertId, controlPlane, permissionFor, RunnerError, stableJson } from "../../apps/runner/src/protocol.js";
+import { verifyRunnerTicket } from "./tickets.js";
 import { actOnSession, type RunnerService, type SessionAction } from "../../apps/runner/src/server.js";
 
 function failureContext(method: string, url: string): string {
@@ -40,7 +41,7 @@ export function createRunnerApp(service: RunnerService): Hono {
     if (!url.pathname.startsWith(prefix) || url.search) throw new RunnerError(400, "Invalid path");
     const route = url.pathname.slice(prefix.length);
     const since = /^view\/([0-9a-f]{32})$/.exec(route)?.[1];
-    const actions: Record<string, RunnerAction> = { submit: "submit", ask: "ask", view: "view", restart: "restart", backup: "backup", restore: "restore", stop: "stop", files: "files", changes: "changes", revert: "revert", fork: "fork", pack: "pack", unpack: "unpack", withdraw: "withdraw", upload: "upload", tunnel: "tunnel", image: "image", sudo: "sudo", attach: "attach", portable: "portable", artifacts: "artifacts", title: "title", resources: "resources" };
+    const actions: Record<string, RunnerAction> = { submit: "submit", ask: "ask", view: "view", restart: "restart", backup: "backup", restore: "restore", stop: "stop", files: "files", changes: "changes", revert: "revert", fork: "fork", pack: "pack", unpack: "unpack", withdraw: "withdraw", upload: "upload", tunnel: "tunnel", image: "image", sudo: "sudo", artifacts: "artifacts", title: "title", resources: "resources" };
     const action = since ? "view" : actions[route];
     if (!action) throw new RunnerError(404, "Unknown runner endpoint");
     if (c.req.method !== (action === "view" ? "GET" : "POST")) throw new RunnerError(405, "Method not allowed");
@@ -53,7 +54,6 @@ export function createRunnerApp(service: RunnerService): Hono {
       const binding = await service.restore(input, ticket);
       return c.json({ session: binding.session, restore: { id: input.restore.id, sha256: input.restore.sha256, targetSessionId: id } }, 201);
     }
-    if (action === "attach") return c.json(await service.attach(JSON.parse(body), ticket), 201);
     if (action === "pack" || action === "unpack") {
       if (body && stableJson(JSON.parse(body)) !== "{}") throw new RunnerError(400, `Invalid ${action} request`);
       const session = await service.get(id);

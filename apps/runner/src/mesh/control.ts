@@ -13,7 +13,7 @@ import { repositoryFromAddress, sameRepository, workspaceRepositories } from "..
 import { gitProviders, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { offerAnswers, type MemberRole, type OfferAnswer } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
-import { createFilled } from "../identity.js";
+import { createFilled } from "../private-file.js";
 import { ImportedMembers } from "../imported-members.js";
 import type { HostLogs } from "./logs.js";
 import { MeshSessions } from "./sessions.js";

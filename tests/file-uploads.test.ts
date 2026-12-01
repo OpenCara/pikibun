@@ -6,7 +6,8 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sha256, signToken } from "../packages/shared/src/crypto.js";
+import { sha256 } from "../packages/shared/src/crypto.js";
+import { signToken } from "./helpers/tickets.js";
 import {
   attachedFilesNote, attachmentCandidate, base64Bytes, fileUploadLimits, formatBytes, parseUploadChunk, uploadFileName,
 } from "../packages/shared/src/file-uploads.js";

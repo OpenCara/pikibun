@@ -22,6 +22,7 @@ import type { WorkspaceConnection } from "../../shared/src/workspace-connections
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
 import type { HostConfig } from "../../shared/src/host-config";
+import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
 
@@ -846,7 +847,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/sessions/:session/artifacts": async ({ params, query }) => {
       const version = query.get("version");
       if ((query.get("name") === null) !== (version === null) || (version !== null && !/^\d{1,4}$/.test(version))) throw invalid("Expected an artifact's name and version, or neither to list them.");
-      return act(params.session!, "artifacts", version === null ? {} : { name: query.get("name"), version: Number(version) });
+      const answer = await act(params.session!, "artifacts", version === null ? {} : { name: query.get("name"), version: Number(version) });
+      if (version === null) {
+        const artifacts = checkArtifactList(answer.artifacts);
+        if (!artifacts) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't a list of artifacts.");
+        return { artifacts };
+      }
+      const artifact = checkArtifact(answer.artifact, { name: query.get("name")!, version: Number(version) });
+      if (!artifact) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't the artifact asked for.");
+      return { artifact };
     },
     "GET /api/sessions/:session/resources": async ({ params }) => act(params.session!, "resources", {}),
     "POST /api/sessions/:session/uploads": async ({ params, body }) => act(params.session!, "upload", body),

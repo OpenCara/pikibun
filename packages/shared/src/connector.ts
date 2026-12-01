@@ -105,23 +105,6 @@ export interface ConnectorInfo {
   hostCommandAccess?: "owner" | HostCommandLevel;
 }
 
-export interface HostModelSettings {
-  models: LocalModelSummary[];
-  disabledModels: LocalModelSummary[];
-}
-
-export interface ConnectorPairing {
-  id: string;
-  code: string;
-  expiresAt: string;
-}
-
-export interface ConnectorCredentials {
-  connectorId: string;
-  token: string;
-  controlPlaneUrl: string;
-}
-
 export interface ConnectorRpcRequest {
   type: "request";
   id: string;
@@ -155,10 +138,6 @@ export const connectorLimits = {
   models: 200,
 } as const;
 
-export function connectorRequestTimeoutMs(action: string): number {
-  return action === "backup" || action === "restore" ? 90_000 : 30_000;
-}
-
 export interface RestoreDescriptor {
   id: string;
   sourceSessionId: string;
@@ -172,15 +151,4 @@ export interface RestoreDescriptor {
 export interface RestoreInput {
   binding: RunnerBinding;
   restore: RestoreDescriptor;
-}
-
-export function parseCapabilities(json: string | null | undefined): ConnectorCapabilities {
-  const none = {} as ConnectorCapabilities;
-  if (!json) return none;
-  try {
-    const value: unknown = JSON.parse(json);
-    return value && typeof value === "object" && !Array.isArray(value) ? value as ConnectorCapabilities : none;
-  } catch {
-    return none;
-  }
 }

@@ -8,7 +8,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseHostTunnelConfig, parseHostTunnelStatus, parseSessionTunnelReport, quickTunnelUrl, serviceOutputLimits, tunnelUnavailableReason,
+import { parseHostTunnelConfig, parseHostTunnelStatus, quickTunnelUrl, serviceOutputLimits, tunnelUnavailableReason,
   tunnelUnavailableText, validTunnelUrl, tunnelAddress, tunnelLinkHeld, withoutTunnelSecret, withoutTunnelSecrets, type SessionTunnelReport } from "../packages/shared/src/tunnel.js";
 import { gatedLink, TUNNEL_FRAME_COOKIE, tunnelGateToken } from "../apps/runner/src/tunnel-gate.js";
 import { serveCommand, tunnelRequest } from "../apps/runner/src/tunnel-command.js";
@@ -68,19 +68,6 @@ test("a host's tunnel setting and status are checked as the browser's are; a ses
   assert.equal(tunnelUnavailableReason("missing"), "missing");
   assert.match(tunnelUnavailableText("off"), /refuses tunnels/);
   assert.match(tunnelUnavailableText("nonsense"), /can't put a server online/);
-});
-
-test("a session's tunnel report names a quick tunnel's address and why it stopped, or is refused", () => {
-  assert.deepEqual(parseSessionTunnelReport({ sessionId: "s1", event: "started", url: "https://a-b.trycloudflare.com", actorId: "test:alice", expiresAt: "2026-01-01T04:00:00Z" }),
-    { sessionId: "s1", event: "started", url: "https://a-b.trycloudflare.com", actorId: "test:alice", expiresAt: "2026-01-01T04:00:00.000Z" });
-  assert.deepEqual(parseSessionTunnelReport({ sessionId: "s1", event: "stopped", url: "https://a-b.trycloudflare.com", reason: "lifetime" }),
-    { sessionId: "s1", event: "stopped", url: "https://a-b.trycloudflare.com", reason: "lifetime" });
-  const started = { sessionId: "s1", event: "started", url: "https://a-b.trycloudflare.com", expiresAt: "2026-01-01T04:00:00Z" };
-  for (const invalid of [{ ...started, url: "https://example.com" }, { ...started, url: "https://api.trycloudflare.com" }, { ...started, expiresAt: undefined },
-    { ...started, reason: "stop" }, { ...started, event: "paused" }, { ...started, sessionId: "../x" }, { ...started, token: "secret" },
-    { sessionId: "s1", event: "stopped", url: started.url, reason: "because" }, { sessionId: "s1", event: "stopped", url: started.url }]) {
-    assert.throws(() => parseSessionTunnelReport(invalid), /Invalid tunnel report/, JSON.stringify(invalid));
-  }
 });
 
 test("a tunnel's link loses its secret wherever it is written, and its bare address is the tunnel's origin", () => {

@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { Buffer } from "node:buffer";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -89,50 +88,6 @@ in a process of their own: in the session's sandbox on Linux and macOS, and as
 this machine's user elsewhere.
 Catalogs over 200 models need enabledModels in Pi's settings or --model. Restart to reload config.
 `;
-
-export function promptHidden(label: string, action: string, noun: string, accept: RegExp = /^[A-Za-z0-9_-]$/): Promise<string> {
-  if (!process.stdin.isTTY || !process.stderr.isTTY || !process.stdin.setRawMode) throw new Error(`${action} requires a private interactive terminal; ${noun}s are never accepted on argv or stdin pipes`);
-  const wasRaw = process.stdin.isRaw;
-  const wasPaused = process.stdin.isPaused();
-  const completion = Promise.withResolvers<string>();
-  let code = "";
-  let finished = false;
-  const finish = (error?: Error) => {
-    if (finished) return;
-    finished = true;
-    process.stdin.off("data", onData);
-    process.stdin.off("end", onEnd);
-    process.stdin.off("error", onError);
-    process.off("SIGTERM", onTerminate);
-    process.off("SIGINT", onTerminate);
-    try { process.stdin.setRawMode(wasRaw); } catch { }
-    if (wasPaused) process.stdin.pause();
-    process.stderr.write("\n");
-    if (error) completion.reject(error); else completion.resolve(code);
-    code = "";
-  };
-  const onData = (chunk: Buffer | string) => {
-    for (const char of (typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"))) {
-      if (char === "\r" || char === "\n") { finish(); return; }
-      if (char === "\u0003" || char === "\u0004") { finish(new Error(`${action} cancelled`)); return; }
-      if (char === "\u007f" || char === "\b") { code = code.slice(0, -1); continue; }
-      if (!accept.test(char) || code.length >= 256) { finish(new Error(`Invalid ${noun}`)); return; }
-      code += char;
-    }
-  };
-  const onEnd = () => finish(new Error(`${action} terminal closed`));
-  const onError = () => finish(new Error(`${action} terminal unavailable`));
-  const onTerminate = () => finish(new Error(`${action} cancelled`));
-  process.stderr.write(label);
-  process.stdin.setRawMode(true);
-  process.stdin.on("data", onData);
-  process.stdin.once("end", onEnd);
-  process.stdin.once("error", onError);
-  process.once("SIGTERM", onTerminate);
-  process.once("SIGINT", onTerminate);
-  process.stdin.resume();
-  return completion.promise;
-}
 
 export async function resourceConfig(path: string): Promise<ResourceConfig> {
   const raw: unknown = JSON.parse(await readFile(resolve(path), "utf8"));

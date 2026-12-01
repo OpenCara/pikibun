@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { logLimits } from "../../../../packages/shared/src/mesh-log.js";
 import { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
 import type { LogStorage, MeshKeep } from "../../../../packages/shared/src/mesh-storage.js";
-import { createFilled, writePrivate } from "../identity.js";
+import { createFilled, writePrivate } from "../private-file.js";
 
 const ENTRY_FILE_LIMIT = 2 * logLimits.operationBytes;
 const FRESH_NS = 2_000_000_000n;

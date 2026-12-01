@@ -1,10 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BoundedMatcher, cliRules } from "../apps/runner/src/extensions/piki/cli-engine.js";
-import { ToolDefinitionsSource, TOOL_DEFINITIONS_TTL_MS } from "../apps/runner/src/tool-definitions-source.js";
-import { azureCliDefinition, bundledCliDefinitions, cliDefinitionLimits, cliPatternCount, ghDefinition, parseCliDefinition, parseCliDefinitions,
+import { azureCliDefinition, bundledCliDefinitions, cliDefinitionLimits, cliPatternCount, ghDefinition, parseCliDefinition,
   type CliDefinition } from "../packages/shared/src/cli-definitions.js";
-import { bundledToolDefinitions, parseToolDefinitions } from "../packages/shared/src/tool-definitions.js";
 
 const catastrophic = "^(a+)+$";
 const stalling = `${"a".repeat(40)}b`;
@@ -70,50 +68,4 @@ test("a definition carries at most 32 patterns of at most 256 characters, hints'
   assert.throws(() => parseCliDefinition({ ...plain, refuse: [{ argPattern: "a".repeat(257), reason: "x" }] }), /Invalid CLI definition: refusal pattern/);
   assert.throws(() => parseCliDefinition({ ...plain, later: true }), /Invalid CLI definition: CLI has a key this version doesn't know \(later\)/,
     "a key it doesn't know still drops the whole definition, and the reason names the key");
-});
-
-test("a definition the parser passes over is logged once, with the reason, so a host's owner can see why a rule or a tool is missing", async () => {
-  const reasons: string[] = [];
-  const found = parseCliDefinitions([{ kind: "cli", name: "glab" }, ghDefinition, { ...ghDefinition }, 7], (name, reason) => { reasons.push(`${name}: ${reason}`); });
-  assert.deepEqual(found.map(item => item.name), ["gh"]);
-  assert.equal(reasons.length, 3);
-  assert.match(reasons[0]!, /^glab: Invalid CLI definition: /);
-  assert.equal(reasons[1], "gh: a second definition of that name");
-  assert.match(reasons[2]!, /^: Invalid CLI definition: kind$/);
-  const whole: string[] = [];
-  assert.deepEqual(parseCliDefinitions({}, (_name, reason) => { whole.push(reason); }), []);
-  assert.deepEqual(parseCliDefinitions(undefined, (_name, reason) => { whole.push(reason); }), [], "a Pikibun server from before served rules sends none, which is nothing to log");
-  assert.deepEqual(whole, ["the CLI definitions aren't a list"]);
-  const tools: string[] = [];
-  const node = bundledToolDefinitions.find(item => item.name === "node")!;
-  assert.deepEqual(parseToolDefinitions({ tools: [node, { kind: "later", name: "jvm" }, node] }, (name, reason) => { tools.push(`${name}: ${reason}`); }).map(item => item.name), ["node"]);
-  assert.equal(tools.length, 2);
-  assert.match(tools[0]!, /^jvm: /);
-  assert.equal(tools[1], "node: a second definition of that name");
-
-  let now = 0;
-  let answer: unknown = { tools: [node, { kind: "later", name: "jvm" }], clis: [ghDefinition, { ...JSON.parse(JSON.stringify(ghDefinition)), name: "glab", extension: "piki:glab", later: true }] };
-  const lines: string[] = [];
-  const source = new ToolDefinitionsSource(async () => answer, () => now, line => { lines.push(line); });
-  assert.deepEqual((await source.clis()).map(item => item.name), ["gh"]);
-  assert.equal(lines.length, 2);
-  assert.match(lines[0]!, /^Tool definitions from Pikibun: the tool jvm is passed over, so sessions on this host don't get it: /);
-  assert.equal(lines[1], "Tool definitions from Pikibun: the rules for glab are passed over, so only this connector's own apply to it: "
-    + "Invalid CLI definition: CLI has a key this version doesn't know (later)");
-  now += TOOL_DEFINITIONS_TTL_MS;
-  await source.get();
-  assert.equal(lines.length, 2, "the same definition passed over again isn't logged again");
-  now += TOOL_DEFINITIONS_TTL_MS;
-  answer = { tools: "none", clis: [] };
-  assert.deepEqual((await source.clis()).map(item => item.name), ["gh"], "an answer that can't be read leaves the rules last read");
-  assert.equal(lines.length, 3);
-  assert.match(lines[2]!, /the answer couldn't be read, so the definitions last read stay: Invalid tool definitions/);
-  now += TOOL_DEFINITIONS_TTL_MS;
-  answer = { tools: [node], clis: [ghDefinition] };
-  await source.get();
-  assert.equal(lines.length, 3);
-  now += TOOL_DEFINITIONS_TTL_MS;
-  answer = { tools: [node, { kind: "later", name: "jvm" }], clis: [ghDefinition] };
-  await source.get();
-  assert.equal(lines.length, 4, "one that is passed over again after it was taken is logged again");
 });

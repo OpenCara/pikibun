@@ -23,7 +23,6 @@ import { messageHash, parseChatImages, type ChatImage } from "../../../packages/
 import { parseUploadChunk, type UploadResult } from "../../../packages/shared/src/file-uploads.js";
 import type { MediaRange, MediaRangeRequest } from "../../../packages/shared/src/media.js";
 import { controlPlane, requestKey, RunnerError, stableJson } from "./protocol.js";
-import type { IdentityStore } from "./identity.js";
 import { localChangesRequest, type LocalChanges, type LocalChangesRequest } from "../../../packages/shared/src/local-changes.js";
 import { LOCAL_CHANGES_SECONDS, localChangesCommand, NotARepository, parseLocalChanges } from "./local-changes.js";
 import type { ToolDefinition } from "../../../packages/shared/src/tool-definitions.js";
@@ -149,7 +148,6 @@ export type RunnerConfig = {
   dataDir: string; controlPlaneUrl?: string; sharedSecret?: string; allowFaux: boolean; allowTestShell?: boolean; fetch?: typeof fetch;
   connectorId?: string;
   privateEnvironment?: readonly string[];
-  withheld?: (sessionId: string) => boolean;
   authorize?: (request: AuthorizationRequest) => Promise<AuthorizationResult>;
   githubComment?: (request: GitHubCommentRequest) => Promise<{ id: number; url: string }>;
   githubRead?: (request: GitHubReadRequest) => Promise<GitHubIssueView>;
@@ -167,7 +165,6 @@ export type RunnerConfig = {
   resolveModels?: (model: ModelDefinition) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel }>;
   readBackup?: (restore: RestoreDescriptor, targetSessionId: string) => Promise<Uint8Array>;
   compaction?: CompactionSettings;
-  portable?: { store: IdentityStore; detached?(sessionId: string): Promise<void> };
   repositoryCache?: RepositoryCache;
   buildCacheStore?: BuildCacheStore;
   buildCaches?: (sessionId: string, senderId: string | null) => Promise<SessionBuildCaches>;

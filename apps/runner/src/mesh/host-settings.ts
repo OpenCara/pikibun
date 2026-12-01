@@ -4,7 +4,7 @@ import type { LocalModelSummary } from "../../../../packages/shared/src/connecto
 import { newHostBuiltinExtensions, parseHostConfigChange, readHostConfig, type HostConfig } from "../../../../packages/shared/src/host-config.js";
 import type { HostDirectoryListing } from "../../../../packages/shared/src/host-directory.js";
 import type { HostHardware } from "../../../../packages/shared/src/hardware.js";
-import { writePrivate } from "../identity.js";
+import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 
 const FILE = "host.json";

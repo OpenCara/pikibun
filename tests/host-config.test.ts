@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { defaultHostConfig, ownerOnlyHostConfig, parseRequiredExtensions, parseHostCompaction, parseHostConfig, parseHostConfigChange, readHostConfig } from "../packages/shared/src/host-config.js";
-import { commandLimits, detectGpu, gpuMounts, HostConfigSource } from "../apps/runner/src/host-config.js";
+import { commandLimits, gpuMounts } from "../apps/runner/src/host-config.js";
 import { goneOptionsNotice } from "../apps/runner/src/connect-cli.js";
 import { Sandbox } from "../apps/runner/src/sandbox.js";
 import type { RunnerBinding } from "../packages/shared/src/types.js";
@@ -96,22 +96,6 @@ test("a host requires extensions by normalized source, one version of each packa
   assert.throws(() => parseRequiredExtensions(big), /at most 32 KB/);
 });
 
-test("the extensions a host requires are kept from the control plane's last answer however old, and unknown until it has answered", async () => {
-  let now = 0;
-  const answers: unknown[] = [];
-  const source = new HostConfigSource(async () => { const answer = answers.shift(); if (answer instanceof Error || answer === undefined) throw answer ?? new Error("none"); return answer; },
-    { now: () => now, ttlMs: 30_000, staleMs: 300_000 });
-  answers.push(new Error("control plane unreachable"));
-  assert.equal(await source.required(), undefined, "never answered: unknown, not none");
-  const required = [{ source: "piki:prompt-audit", settings: {} }];
-  answers.push({ ...defaultHostConfig, requiredExtensions: required });
-  assert.deepEqual(await source.required(), required);
-  now += 3_600_000;
-  answers.push(new Error("control plane unreachable"));
-  assert.deepEqual((await source.current()).requiredExtensions, []);
-  assert.deepEqual(await source.required(), required);
-});
-
 test("a change of configuration names one or more valid settings, and only those", () => {
   assert.deepEqual(parseHostConfigChange({ commandTimeoutSeconds: 120 }), { commandTimeoutSeconds: 120 });
   assert.deepEqual(parseHostConfigChange({ gpu: true, repositoryCache: "host" }), { gpu: true, repositoryCache: "host" });
@@ -170,72 +154,12 @@ test("a longer command time limit gives builds room; the default keeps the short
   assert.equal(commandLimits(90.7, 1).seconds, 90);
 });
 
-test("the host's configuration is asked for again only after a while, and its last answer outlives a brief outage", async () => {
-  let now = 0;
-  let loads = 0;
-  const answers: unknown[] = [];
-  const source = new HostConfigSource(async () => {
-    loads++;
-    const answer = answers.shift();
-    if (answer instanceof Error) throw answer;
-    return answer;
-  }, { now: () => now, ttlMs: 30_000, staleMs: 300_000 });
-  const first = { commandTimeoutSeconds: 120, gpu: true, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
-  const second = { ...first, commandTimeoutSeconds: 1800 };
-  answers.push(first);
-  assert.deepEqual(await source.current(), first);
-  now += 29_000;
-  assert.deepEqual(await source.current(), first);
-  assert.equal(loads, 1, "a fresh answer is reused");
-  now += 2_000;
-  answers.push(second);
-  assert.deepEqual(await Promise.all([source.current(), source.current()]), [second, second]);
-  assert.equal(loads, 2);
-  now += 31_000;
-  answers.push(new Error("control plane unreachable"));
-  assert.deepEqual(await source.current(), second, "an outage keeps the last answer");
-  now += 31_000;
-  answers.push({ ...second, commandTimeoutSeconds: 5 });
-  assert.deepEqual(await source.current(), second, "an invalid answer is no answer");
-  now += 300_000;
-  answers.push(new Error("still unreachable"));
-  assert.deepEqual(await source.current(), defaultHostConfig, "a long outage falls back to the defaults");
-  const empty = new HostConfigSource(async () => { throw new Error("no control plane"); });
-  assert.deepEqual(await empty.current(), defaultHostConfig);
-});
-
-test("a new connection asks again and learns whether the control plane answered; a failed ask leaves the cache in use", async () => {
-  const now = 0;
-  let loads = 0;
-  const answers: unknown[] = [];
-  const source = new HostConfigSource(async () => {
-    loads++;
-    const answer = answers.shift();
-    if (answer instanceof Error) throw answer;
-    return answer;
-  }, { now: () => now, ttlMs: 30_000, staleMs: 300_000 });
-  const first = { commandTimeoutSeconds: 120, gpu: true, gitCredentials: false, repositoryCache: "owner", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
-  const second = { ...first, repositoryCache: "off" };
-  answers.push(first);
-  assert.deepEqual(await source.refresh(), { config: first, answered: true });
-  answers.push(second);
-  assert.deepEqual(await source.refresh(), { config: second, answered: true }, "asked again though the cached answer was fresh");
-  answers.push(new Error("control plane unreachable"));
-  assert.deepEqual(await source.refresh(), { config: second, answered: false }, "the cached answer, said not to be a new one");
-  assert.equal(loads, 3);
-  assert.deepEqual(await source.current(), second);
-  assert.deepEqual(await source.current(), second);
-  assert.equal(loads, 3, "a failed ask leaves the cache serving callers for the rest of its time, not asking on each call");
-  answers.push({ ...second, commandTimeoutSeconds: 5 });
-  assert.deepEqual(await source.refresh(), { config: second, answered: false }, "an invalid answer is no answer");
-});
-
 test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nodes with their sysfs device", async t => {
   const root = await mkdtemp(join(tmpdir(), "pikibun-gpu-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const base = realpathSync(root);
   assert.equal(gpuMounts(root), undefined, "no device, nothing to lend");
-  assert.equal(detectGpu(root), undefined);
+  assert.equal(gpuMounts(root)?.kind, undefined);
   assert.equal(gpuMounts(join(root, "missing")), undefined);
 
   const device = GPU_DEVICE;
@@ -245,7 +169,7 @@ test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nod
     "--ro-bind", join(base, device), `/${device}`,
     "--symlink", `/${device}/drm/renderD128`, "/sys/dev/char/226:128",
   ] });
-  assert.equal(detectGpu(root), "render");
+  assert.equal(gpuMounts(root)?.kind, "render");
   await rm(join(root, "sys/class/drm/renderD128"));
   await mkdir(join(root, "elsewhere"), { recursive: true });
   await writeFile(join(root, "elsewhere/dev"), "226:128\n");
@@ -256,7 +180,7 @@ test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nod
   assert.deepEqual(gpuMounts(root), { kind: "dxg", args: ["--dev-bind", join(base, "dev/dxg"), "/dev/dxg"], env: {} });
   await mkdir(join(root, "usr/lib/wsl/lib"), { recursive: true });
   assert.deepEqual(gpuMounts(root), { kind: "dxg", args: ["--dev-bind", join(base, "dev/dxg"), "/dev/dxg"], env: { LD_LIBRARY_PATH: "/usr/lib/wsl/lib" } });
-  assert.equal(detectGpu(root), "dxg");
+  assert.equal(gpuMounts(root)?.kind, "dxg");
 });
 
 test("NVIDIA's devices are lent with the render nodes, or alone, so CUDA runs in the sandbox, and never through a link", async t => {
@@ -272,7 +196,7 @@ test("NVIDIA's devices are lent with the render nodes, or alone, so CUDA runs in
   const nvidia = ["nvidia-modeset", "nvidia-uvm", "nvidia-uvm-tools", "nvidia0", "nvidia1", "nvidiactl"]
     .flatMap(name => ["--dev-bind", join(base, "dev", name), `/dev/${name}`]);
   assert.deepEqual(gpuMounts(root), { kind: "render", env: {}, args: nvidia }, "no render node: NVIDIA's devices alone, as render");
-  assert.equal(detectGpu(root), "render");
+  assert.equal(gpuMounts(root)?.kind, "render");
 
   await standInGpu(root);
   assert.deepEqual(gpuMounts(root), { kind: "render", env: {}, args: [

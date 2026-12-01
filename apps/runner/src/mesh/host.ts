@@ -6,7 +6,7 @@ import { MeshEndpoint, MeshError, type MeshRelays } from "../../../../packages/s
 import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys.js";
 import type { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
-import { writePrivate } from "../identity.js";
+import { writePrivate } from "../private-file.js";
 import { ImportedMembers } from "../imported-members.js";
 import { ConnectorSetupError } from "../protocol.js";
 import { MeshControl } from "./control.js";

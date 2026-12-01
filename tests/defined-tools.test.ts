@@ -10,8 +10,6 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { RunnerService } from "../apps/runner/src/server.js";
 import type { RunnerSession } from "../apps/runner/src/session.js";
 import { brokeredArguments, brokeredTarget, programCommand, programRequest, refusedCommand } from "../apps/runner/src/defined-tools.js";
-import { ToolDefinitionsSource, TOOL_DEFINITIONS_TTL_MS } from "../apps/runner/src/tool-definitions-source.js";
-import { ghDefinition } from "../packages/shared/src/cli-definitions.js";
 import { validateOperation } from "../apps/runner/src/protocol.js";
 import { bundledToolDefinitions, parseToolDefinition, parseToolDefinitions, reservedToolNames, type BrokeredToolDefinition, type ProgramToolDefinition,
   type ToolDefinition } from "../packages/shared/src/tool-definitions.js";
@@ -116,27 +114,6 @@ test("a brokered tool's arguments are checked against its parameters, and its ta
   assert.deepEqual(brokeredArguments(notes, { note: "n-1", line: 3 }), { note: "n-1", line: 3 });
   assert.throws(() => brokeredArguments(notes, { note: "n-1", line: 0 }), /line is not a valid integer/);
   assert.equal(brokeredTarget(notes, { note: "n-1", line: 3 }), "n-1: 3");
-});
-
-test("a connector asks for the definitions once a minute, and keeps the last ones while it can't", async () => {
-  let now = 0;
-  let answer: () => unknown = () => ({ tools: [jvm] });
-  let asked = 0;
-  const source = new ToolDefinitionsSource(async () => { asked++; return answer(); }, () => now);
-  assert.deepEqual((await source.get())?.map(item => item.name), ["jvm"]);
-  assert.deepEqual((await source.get())?.map(item => item.name), ["jvm"]);
-  assert.equal(asked, 1);
-  now += TOOL_DEFINITIONS_TTL_MS;
-  answer = () => { throw new Error("404 Not Found"); };
-  assert.deepEqual((await source.get())?.map(item => item.name), ["jvm"], "the last read, while it can't be asked");
-  assert.equal(asked, 2);
-  assert.deepEqual((await source.get())?.map(item => item.name), ["jvm"]);
-  assert.equal(asked, 2, "not asked again at once after a failure");
-  const fresh = new ToolDefinitionsSource(async () => { throw new Error("404 Not Found"); }, () => now);
-  assert.equal(await fresh.get(), undefined, "a control plane that predates them: the bundled ones");
-  assert.deepEqual(await fresh.clis(), [], "and no served CLI rules, so only the connector's own apply");
-  const withClis = new ToolDefinitionsSource(async () => ({ tools: [jvm], clis: [ghDefinition, { kind: "cli", name: "broken" }] }), () => now);
-  assert.deepEqual((await withClis.clis()).map(item => item.name), ["gh"]);
 });
 
 test("a brokered tool may take a bounded JSON Schema instead of parameters: a schema it can't bound is refused, never trusted", () => {

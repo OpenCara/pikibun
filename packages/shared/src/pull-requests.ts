@@ -1,8 +1,6 @@
 import { validRepositoryName } from "./repositories.js";
 import type { PullRequestState, SessionPullRequest } from "./types.js";
 
-export const pullRequestStates: readonly PullRequestState[] = ["draft", "open", "failing", "changes_requested", "merged", "closed"];
-
 export const pullRequestStateLabels: Record<PullRequestState, string> = {
   draft: "Draft",
   open: "Open",
@@ -21,10 +19,6 @@ export const pullRequestStateTones: Record<PullRequestState, "neutral" | "succes
   closed: "neutral",
 };
 
-export function isPullRequestState(value: unknown): value is PullRequestState {
-  return typeof value === "string" && (pullRequestStates as readonly string[]).includes(value);
-}
-
 export function pullRequestLabel(pull: SessionPullRequest): string {
   return pull.number === undefined ? "PR" : `#${pull.number}`;
 }
@@ -40,11 +34,6 @@ export function azurePullRequest(url: string): AzurePullRequestAddress | undefin
   if (parts.length !== 6 || parts[2] !== "_git" || parts[4]!.toLowerCase() !== "pullrequest" || !/^[1-9]\d{0,8}$/.test(parts[5]!)) return undefined;
   const fullName = `${parts[0]}/${parts[1]}/${parts[3]}`;
   return validRepositoryName("azure-devops", fullName) ? { fullName, number: Number(parts[5]) } : undefined;
-}
-
-export function azurePullRequestUrl(fullName: string, number: number): string {
-  const [organization, project, repository] = fullName.split("/") as [string, string, string];
-  return `https://dev.azure.com/${organization}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repository)}/pullrequest/${number}`;
 }
 
 export function pullRequestRepository(url: string): string | undefined {

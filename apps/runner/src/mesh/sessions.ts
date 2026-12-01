@@ -23,7 +23,7 @@ import { permissions, type AuthorizationRequest, type AuthorizationResult, type 
 import { isRevision } from "../../../../packages/shared/src/view-patch.js";
 import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
-import { writePrivate } from "../identity.js";
+import { writePrivate } from "../private-file.js";
 import { importOrigin } from "../imported-members.js";
 import { RunnerError } from "../protocol.js";
 import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";

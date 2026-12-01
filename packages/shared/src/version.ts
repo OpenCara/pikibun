@@ -2,8 +2,6 @@ declare const __PIKIBUN_VERSION__: string | undefined;
 
 export const buildVersion: string | undefined = typeof __PIKIBUN_VERSION__ === "string" ? __PIKIBUN_VERSION__ : undefined;
 
-export const CONNECTOR_VERSION_HEADER = "x-pikibun-version";
-
 export function validVersion(value: string | undefined | null): string | undefined {
   return value && /^[0-9A-Za-z][0-9A-Za-z .+_-]{0,63}$/.test(value) ? value : undefined;
 }
@@ -11,8 +9,6 @@ export function validVersion(value: string | undefined | null): string | undefin
 export const MINIMUM_CONNECTOR_VERSION = "0.33.0";
 
 export const FIRST_REPORTING_CONNECTOR_VERSION = "0.24.0";
-
-export const DEVELOPMENT_CONNECTOR_VERSION = "dev";
 
 const RELEASE = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
 

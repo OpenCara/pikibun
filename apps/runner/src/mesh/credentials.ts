@@ -3,7 +3,7 @@ import { lstat, mkdir, readdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { gitProviderHosts, gitProviders, validGitHost, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { credentialedApiProviders, type CredentialedApiProvider } from "../../../../packages/shared/src/network.js";
-import { writePrivate } from "../identity.js";
+import { writePrivate } from "../private-file.js";
 
 export const CREDENTIALS_DIRECTORY = "credentials";
 

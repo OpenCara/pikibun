@@ -27,4 +27,3 @@ export interface WorkspaceConnectionList {
 }
 
 export type SourceReadAs = "members" | "workspace";
-export const sourceReadAsValues: readonly SourceReadAs[] = ["members", "workspace"];

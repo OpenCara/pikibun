@@ -37,10 +37,6 @@ export function parseNetworkPolicy(value: unknown): NetworkPolicy {
   return { mode: input.mode as NetworkMode, domains: [...new Set(domains as string[])], packageRegistries: input.packageRegistries };
 }
 
-export function egressGrantPolicy(policy: NetworkPolicy): NetworkPolicy {
-  return { mode: policy.mode, domains: [...policy.domains], packageRegistries: policy.packageRegistries };
-}
-
 function matches(pattern: string, host: string): boolean {
   return pattern.startsWith("*.") ? host.endsWith(pattern.slice(1)) : host === pattern;
 }

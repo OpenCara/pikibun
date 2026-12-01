@@ -28,11 +28,6 @@ export function canonicalToolNames(names: readonly string[]): string[] {
   return [...new Set(names.map(canonicalToolName))];
 }
 export const groupedToolNames: Readonly<Record<string, ToolName>> = Object.freeze({ find: "grep", show_image: "read" });
-const groupedTools = new Map<string, string>(Object.entries(groupedToolNames));
-export function toolGroupEntry(name: string): string {
-  const canonical = canonicalToolName(name);
-  return groupedTools.get(canonical) ?? canonical;
-}
 export function toolsGroupedUnder(name: string): string[] {
   return Object.keys(groupedToolNames).filter(grouped => groupedToolNames[grouped] === name);
 }
@@ -91,14 +86,6 @@ export interface Workspace {
   role?: WorkspaceRole;
   personal?: boolean;
   hidden?: boolean;
-}
-export interface DeletedWorkspace {
-  id: string;
-  name: string;
-  deletedAt: string;
-  deletedBy: string;
-  members: number;
-  sessions: number;
 }
 export interface ModelDefinition {
   id: string;
@@ -235,7 +222,7 @@ export interface RunnerBinding {
   model: ModelDefinition;
 }
 export type RunnerAction = "create" | "view" | "submit" | "ask" | "backup" | "restart" | "restore" | "stop" | "files" | "changes"
-  | "revert" | "fork" | "pack" | "unpack" | "withdraw" | "upload" | "tunnel" | "image" | "sudo" | "attach" | "portable" | "artifacts" | "title" | "resources" | "private" | "directories";
+  | "revert" | "fork" | "pack" | "unpack" | "withdraw" | "upload" | "tunnel" | "image" | "sudo" | "artifacts" | "title" | "resources";
 
 export const fileBrowserLimits = { entries: 1000, textBytes: 256 * 1024, imageBytes: 2 * 1024 * 1024 } as const;
 
@@ -487,7 +474,6 @@ export interface GitHubIssueView {
   pullRequest?: GitHubPullRequestView;
   omitted?: { comments?: number; reviews?: number; reviewComments?: number; checks?: number };
 }
-export const pullRequestReviewLimits = { files: 300, commits: 250, patchBytes: 256 * 1024, totalPatchBytes: 2 * 1024 * 1024 } as const;
 export type PullRequestFileStatus = "added" | "modified" | "removed" | "renamed" | "copied";
 export interface PullRequestFileView {
   path: string;
@@ -603,9 +589,7 @@ export interface ToolCallRef {
   name: string;
 }
 export type CompactionFailure = "token_limit" | "tool_call" | "no_text" | "aborted";
-export const COMPACTION_FAILURES: readonly CompactionFailure[] = ["token_limit", "tool_call", "no_text", "aborted"];
 export type ModelFailureCause = "incomplete_stream";
-export const MODEL_FAILURE_CAUSES: readonly ModelFailureCause[] = ["incomplete_stream"];
 export interface EntryView {
   id: string;
   kind: string;
