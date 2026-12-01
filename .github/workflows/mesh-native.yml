@@ -65,7 +65,9 @@ env:
 jobs:
   # Every job builds Native Shell's runners and hosts with the module, from source: about 700 crates when nothing is
   # built yet. huacnlee/cargo (.github/actions/cargo) builds the ones from crates.io once for every build of the job,
-  # and the job's cache keeps them for its next run, so a run compiles the few crates that changed and links.
+  # and, while the repository variable CARGO_CACHE_SAVE is "true", the job's cache keeps them for its next run, so a run
+  # compiles the few crates that changed and links: proof (Windows) took 44 minutes with nothing cached and 6.5 with its
+  # cache.
   #
   # proof: the app settles the rules' random logs as Node.js does, keeps the transport's contract between two endpoints
   # of its own, and reaches a host started on loopback with no relay: headless on Native Shell's engine, in a terminal
@@ -173,6 +175,7 @@ jobs:
       - uses: ./.github/actions/cargo
         with:
           cache: mesh-native-${{ matrix.cache }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' }}
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
       - name: ${{ matrix.first }}
         run: ${{ matrix.first }}

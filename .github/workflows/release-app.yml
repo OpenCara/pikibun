@@ -18,8 +18,8 @@ name: Release app
 #
 # Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
 # for review (a draft's pushes would each start every platform's build; run it by hand on a draft's branch); so does a
-# run by hand. Each job builds its Rust with huacnlee/cargo and keeps the crates it built for its next run
-# (.github/actions/cargo). They have no release secrets: Android is signed with a throwaway key made for the run, so its signing runs as a
+# run by hand. Each job builds its Rust with huacnlee/cargo, and keeps the crates it built for its next run while the
+# repository variable CARGO_CACHE_SAVE is "true" (.github/actions/cargo). They have no release secrets: Android is signed with a throwaway key made for the run, so its signing runs as a
 # release's does, macOS is ad hoc signed, and Windows is unsigned.
 #
 # Signing, in the `release` environment, each platform's all or nothing. A tag's run fails for macOS or Android while
@@ -151,8 +151,7 @@ jobs:
         with:
           cache: release-app-windows
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          # A release tag's caches are its own, which no later run reads.
-          save: ${{ github.event_name != 'push' }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Package
         run: node scripts/nsh.mjs package App.tsx --target windows --app-version $env:APP_VERSION --build $env:BUILD --out "$env:RUNNER_TEMP\app"
       - name: Installer
@@ -267,8 +266,7 @@ jobs:
         with:
           cache: release-app-macos
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          # A release tag's caches are its own, which no later run reads.
-          save: ${{ github.event_name != 'push' }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Package
         run: |
           node scripts/nsh.mjs package App.tsx --target macos --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
@@ -437,8 +435,7 @@ jobs:
         with:
           cache: release-app-linux
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          # A release tag's caches are its own, which no later run reads.
-          save: ${{ github.event_name != 'push' }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       # The app's directory (the runner, its bundle, a .desktop file and the icon) as a .tar.gz.
       - name: Package
         run: |
@@ -521,8 +518,7 @@ jobs:
         with:
           cache: release-app-android
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          # A release tag's caches are its own, which no later run reads.
-          save: ${{ github.event_name != 'push' }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Package
         env:
           SIGNED: ${{ steps.signing.outputs.configured }}
@@ -666,8 +662,7 @@ jobs:
         with:
           cache: release-app-ios
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          # A release tag's caches are its own, which no later run reads.
-          save: ${{ github.event_name != 'push' }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
       - name: Package
@@ -833,8 +828,7 @@ jobs:
         with:
           cache: release-app-tui-host-${{ matrix.host }}
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
-          # A release tag's caches are its own, which no later run reads.
-          save: ${{ github.event_name != 'push' }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - name: Build the host
         run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
       # Packed, so that the host keeps its executable bit, which an artifact's files lose.
@@ -894,8 +888,7 @@ jobs:
         with:
           cache: release-app-tui
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          # A release tag's caches are its own, which no later run reads.
-          save: ${{ github.event_name != 'push' }}
+          save: ${{ vars.CARGO_CACHE_SAVE == 'true' && github.event_name != 'push' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: tui-host-*

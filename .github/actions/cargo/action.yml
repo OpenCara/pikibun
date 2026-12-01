@@ -21,10 +21,13 @@ inputs:
     required: true
   save:
     description: >
-      Whether the job saves what it built when no cache had its lockfiles' hash: "false" for runs whose caches no later
-      run could read, such as a release tag's.
+      Whether the job saves what it built when no cache had its lockfiles' hash. The callers save only while the
+      repository variable CARGO_CACHE_SAVE is "true", and never for a release tag, whose caches no later run reads: a
+      job's cache is 0.4 to 1.8 GB compressed, and the 24 jobs' together are some 20 GB, twice the 10 GB GitHub keeps
+      for a repository unless its cache limit is raised (Settings, Actions, Caches), past which saving them evicts
+      every other cache, main's included. Restoring is always on.
     required: false
-    default: "true"
+    default: "false"
 
 runs:
   using: composite
