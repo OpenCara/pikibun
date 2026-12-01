@@ -131,6 +131,7 @@ export class HostMesh {
   #timers: NodeJS.Timeout[] = [];
   #syncing?: Promise<unknown>;
   #introducing?: Promise<unknown>;
+  #introduceAgain = false;
   #warnUnintroduced = false;
   #runtime?: SessionRuntime;
 
@@ -229,12 +230,20 @@ export class HostMesh {
   }
 
   #introduce(): void {
-    if (this.#closed || this.#introducing) return;
+    if (this.#closed) return;
+    if (this.#introducing) {
+      this.#introduceAgain = true;
+      return;
+    }
+    this.#introduceAgain = false;
     const warn = this.#warnUnintroduced;
     this.#warnUnintroduced = false;
     this.#introducing = this.logs.introduce().then(told => {
       if (!told && warn && !this.#closed) (this.hooks.log ?? stderrLine)("The device whose code enrolled this host didn't take the address it is reached at, so it may show this host offline: keep that device open, or run pikibun mesh join with a new code from it.");
-    }, error => this.#failures.report("Telling the device that enrolled this host where it is reached failed", error)).finally(() => { this.#introducing = undefined; });
+    }, error => this.#failures.report("Telling the device that enrolled this host where it is reached failed", error)).finally(() => {
+      this.#introducing = undefined;
+      if (this.#introduceAgain) this.#introduce();
+    });
   }
 
   async close(): Promise<void> {
