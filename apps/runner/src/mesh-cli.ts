@@ -1,3 +1,4 @@
+import { importedSettings } from "../../../packages/shared/src/mesh-import.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,14 +11,15 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
-import { credentialOfferName, offeredCredential, offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import { offeredCredential, offeredExtension, offeredHost } from "../../../packages/shared/src/mesh-offers.js";
+import { trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
 import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
 import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
 import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/network.js";
 import type { WorkspaceOffer } from "../../../packages/shared/src/workspace-log.js";
 import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { defaultStateDir } from "./connect-setup.js";
-import { writePrivate } from "./identity.js";
+import { writePrivate } from "./private-file.js";
 import { importedFrom, importFile, ImportedMembers } from "./imported-members.js";
 import { processAlive } from "./lock-file.js";
 import type { Refused } from "./mesh/allowed.js";
@@ -149,6 +151,33 @@ Credentials:
                           times); --provider says what the host is where it isn't
                           one of the four known forges
   credential ID --remove  Forget one, and withdraw it from the workspaces it was lent to
+  extensions WORKSPACE    The extensions its members offer it, and what its owners and
+                          admins answered
+  extension WORKSPACE SOURCE
+                          Offer an extension to a workspace, which this accepts as
+                          well where you are an owner or admin: npm:<package>@<version>,
+                          git:<https URL>@<commit>, or one of Pikibun's own
+                          (piki:<name>). --set name=value gives it a setting (several
+                          times), and --integrity is the digest npm publishes for
+                          that version, which lets sandboxed hosts fetch it
+                          themselves. With --withdraw, take
+                          the offer back. "accept", "disable" and "disallow" answer
+                          another member's
+  host                    This host's own settings: how long its commands may run,
+                          its browser and tunnels, its repository cache, the
+                          extensions every session on it runs, and which of its
+                          models it offers
+  host NAME VALUE         Change one of them: the value is JSON (true, 600,
+                          "owner", {"mode":"off"}). Sessions pick it up within a
+                          minute; the repository cache changes at its next start
+  model PROVIDER/MODEL on|off
+                          Offer one of this host's models, or stop offering it
+  trust [HOST]            Trust one of your hosts, this one unless named, with your
+                          credentials: the hosts you trust pass them to each other, so
+                          a token kept by one is kept by all of them. With --untrust,
+                          stop: a host you no longer trust forgets the ones another
+                          gave it, the next time it hears of the change
+  trusted                 The hosts you trust with your credentials
   lend WORKSPACE CREDENTIAL
                           Offer a credential this host keeps to a workspace: once an
                           owner or admin accepts, which this does as well where you
@@ -453,7 +482,8 @@ export async function meshMain(given: string[], write: Write = text => { process
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
-    "read-only": { type: "boolean" }, withdraw: { type: "boolean" },
+    "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" },
+    set: { type: "string", multiple: true }, integrity: { type: "string" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -625,7 +655,9 @@ export async function meshMain(given: string[], write: Write = text => { process
       throw new ConnectorSetupError("That isn't a workspace a Pikibun server exported.");
     }
     const was = values.as === "none" ? undefined : values.as === undefined ? exported.members[0]! : match(exported.members, values.as, item => [item.id, item.login, item.name], "member in that file");
-    const made = await act<{ workspace: string }>(context, { type: "import", name: exported.workspace.name, source: { server: exported.server, workspace: exported.workspace.id, exportedAt: exported.exportedAt } }, "none");
+    const taken = importedSettings(exported.settings);
+    const made = await act<{ workspace: string }>(context, { type: "import", name: exported.workspace.name, source: { server: exported.server, workspace: exported.workspace.id, exportedAt: exported.exportedAt },
+      sections: exported.settings as Record<string, Json> }, "none");
     const folder = join(meshDirectory(context.directory), "imports");
     await mkdir(folder, { recursive: true, mode: 0o700 });
     await writePrivate(join(folder, `${made.workspace}.json`), text, "replace");
@@ -639,7 +671,8 @@ export async function meshMain(given: string[], write: Write = text => { process
     if (others.some(member => member.role === "owner")) write("A code admits who was its owner there as an admin: \"pikibun mesh role\" makes them an owner after.\n");
     write(was ? `You are recorded as who ${formerLabel(was)} was there: the sessions that Pikibun server made for them become yours on the hosts that give them ("pikibun mesh adopt ${short}").\n`
       : `Nobody is recorded as who you were there. "pikibun mesh imported ${short} WHO MEMBER" records who became whom.\n`);
-    write("Its settings are kept beside this host's logs for the steps that will read them; none does yet.\n");
+    write(taken.carried.length ? `Carried into its log: ${taken.carried.join(", ")}.\n` : "Nothing of its settings was carried into its log.\n");
+    if (taken.left.length) write(`Not carried, and kept beside this host's logs as the file had them: ${taken.left.join(", ")}.\n`);
     return;
   }
   if (command === "setting" && (takes(2) || takes(3))) {
@@ -677,16 +710,9 @@ export async function meshMain(given: string[], write: Write = text => { process
     await mine(context);
     const store = new HostCredentials(meshDirectory(context.directory));
     if (values.remove) {
-      if (!await store.remove(rest[0]!)) throw new ConnectorSetupError("This host keeps no credential with that ID. \"pikibun mesh credentials\" lists them.");
-      const { logs, person } = await mine(context);
-      let withdrawn = 0;
-      for (const workspace of await logs.workspaces()) {
-        const state = workspace.continued ? undefined : await logs.store.workspace(workspace.id).catch(() => undefined);
-        if (!state?.offers.some(offer => offer.member === person && offer.name === credentialOfferName(rest[0]!))) continue;
-        await act(context, { type: "lend", workspace: workspace.id, credential: { id: rest[0]! }, lent: false }, "dial");
-        withdrawn++;
-      }
-      write(`Forgot that credential. The sessions this host runs use it no more.${withdrawn ? ` Withdrew it from ${withdrawn} workspace${withdrawn === 1 ? "" : "s"} it was lent to.` : ""}\n`);
+      if (!(await store.list()).some(item => item.id === rest[0])) throw new ConnectorSetupError("This host keeps no credential with that ID. \"pikibun mesh credentials\" lists them.");
+      const { withdrawn } = await act<{ withdrawn: number }>(context, { type: "forget", credential: rest[0]! }, "dial");
+      write(`Forgot that credential. The sessions this host runs use it no more, and the hosts you trust forget it as they hear of it.${withdrawn ? ` Withdrew it from ${withdrawn} workspace${withdrawn === 1 ? "" : "s"} it was lent to.` : ""}\n`);
       return;
     }
     let token: string;
@@ -698,13 +724,58 @@ export async function meshMain(given: string[], write: Write = text => { process
     let kept;
     try {
       kept = await store.add({ host: rest[0]!, token, ...(values.provider === undefined ? {} : { provider: values.provider }), ...(values.account === undefined ? {} : { account: values.account }),
-        ...(values.username === undefined ? {} : { username: values.username }), ...(values.repository?.length ? { repositories: values.repository } : {}) });
+        ...(values.username === undefined ? {} : { username: values.username }), ...(values.repository?.length ? { repositories: values.repository } : {}) }, Date.now, (await deviceKey(context.directory)).publicKey);
+      await act(context, { type: "credentials-sync" }, "dial").catch(() => undefined);
     } catch (error) {
       if (error instanceof CredentialRefused) throw new ConnectorSetupError(`${error.message}.`);
       throw error;
     }
     write(`Kept a credential for ${kept.host} as ${kept.account}${kept.repositories ? `, for ${kept.repositories.join(", ")}` : ""}.\n  ${kept.id}\n`
       + "This host uses it in the sessions it runs for you. It is a file only this computer's user reads, and it is in no log.\n");
+    return;
+  }
+  if (command === "host" && (takes(0) || takes(2))) {
+    if (takes(2)) {
+      let value: Json;
+      try { value = JSON.parse(rest[1]!) as Json; }
+      catch { throw new ConnectorSetupError(`A setting's value is JSON: true, 600, "owner" or {"mode":"off"}, not ${rest[1]!.slice(0, 60)}`); }
+      await refusing(() => act(context, { type: "host-config", change: { [rest[0]!]: value } }, "none"));
+      write(`Set ${rest[0]}. Sessions on this host pick it up within a minute.\n`);
+      return;
+    }
+    const described = await act<{ config: Record<string, unknown>; models?: { provider: string; modelId: string }[]; disabledModels?: { provider: string; modelId: string }[]; disabled?: string[] }>(context, { type: "host" }, "none");
+    write("This host's settings (\"pikibun mesh host NAME VALUE\" changes one):\n");
+    for (const [name, value] of Object.entries(described.config)) write(`  ${name.padEnd(24)} ${JSON.stringify(value)}\n`);
+    if (described.models) write(`It offers ${described.models.length} model${described.models.length === 1 ? "" : "s"}${described.models.length ? `: ${described.models.map(model => `${model.provider}/${model.modelId}`).join(", ")}` : ""}.\n`);
+    const off = described.disabledModels?.map(model => `${model.provider}/${model.modelId}`) ?? described.disabled ?? [];
+    if (off.length) write(`Turned off: ${off.join(", ")}.\n`);
+    return;
+  }
+  if (command === "model" && takes(2)) {
+    const slash = rest[0]!.indexOf("/");
+    if (slash < 1 || slash === rest[0]!.length - 1 || (rest[1] !== "on" && rest[1] !== "off")) throw new ConnectorSetupError("model takes PROVIDER/MODEL and on or off.");
+    await refusing(() => act(context, { type: "host-model", provider: rest[0]!.slice(0, slash), modelId: rest[0]!.slice(slash + 1), enabled: rest[1] === "on" }, "none"));
+    write(rest[1] === "on" ? `This host offers ${rest[0]} again.\n` : `This host no longer offers ${rest[0]}: no new session or message can use it here.\n`);
+    return;
+  }
+  if (command === "trust" && (takes(0) || takes(1))) {
+    const { logs } = await mine(context);
+    const { state } = await logs.me();
+    const hosts = state.devices.filter(item => item.kind === "host");
+    const device = rest[0] === undefined ? undefined : match(hosts, rest[0], item => [item.key, item.name], "host of yours").key;
+    const { trusted } = await act<{ trusted: string[] }>(context, { type: "trust", ...(device ? { device } : {}), trusted: values.untrust !== true }, "dial");
+    const named = (key: string) => hosts.find(item => item.key === key)?.name ?? key.slice(0, 8);
+    write(values.untrust
+      ? `You no longer trust ${device ? named(device) : "this host"} with your credentials. It forgets the ones another host gave it when it hears of this.\n`
+      : `You trust ${device ? named(device) : "this host"} with your credentials. ${trusted.length > 1 ? `${trusted.map(named).join(", ")} now pass them to each other.` : "It is the only host you trust, so there is none to pass them to yet."}\n`);
+    return;
+  }
+  if (command === "trusted" && takes(0)) {
+    const { logs } = await mine(context);
+    const { state } = await logs.me();
+    const trusted = trustedHosts(state);
+    if (!trusted.length) write("You trust none of your hosts with your credentials: each keeps the ones it was given, and passes them on to none.\n");
+    for (const device of state.devices) if (trusted.includes(device.key)) write(`${device.name}\n  ${device.key}\n`);
     return;
   }
   if (command === "lend" && takes(2)) {
@@ -763,8 +834,9 @@ export async function meshMain(given: string[], write: Write = text => { process
   }
   if (command === "offers" && takes(1)) {
     const { workspace } = await workspaceOf(context, rest[0]!);
-    const { offers } = await act<{ offers: (WorkspaceOffer & { memberName: string | null; byName?: string | null })[] }>(context, { type: "offers", workspace }, "none");
-    if (!offers.length) write("Its members offer it nothing.\n");
+    const all = (await act<{ offers: (WorkspaceOffer & { memberName: string | null; byName?: string | null })[] }>(context, { type: "offers", workspace }, "none")).offers;
+    const offers = all.filter(offer => !offeredExtension(offer));
+    if (!offers.length) write(`Its members offer it no host and no credential.${all.length ? " \"pikibun mesh extensions\" lists its extensions." : ""}\n`);
     for (const offer of offers) {
       const host = offeredHost(offer);
       const credential = offeredCredential(offer);
@@ -773,13 +845,43 @@ export async function meshMain(given: string[], write: Write = text => { process
     }
     return;
   }
+  if (command === "extensions" && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const { offers } = await act<{ offers: (WorkspaceOffer & { memberName: string | null; byName?: string | null })[] }>(context, { type: "offers", workspace }, "none");
+    const found = offers.flatMap(offer => { const extension = offeredExtension(offer); return extension ? [{ offer, extension }] : []; });
+    if (!found.length) write("Its members offer it no extension, so its sessions have Pikibun's own tools as they come.\n");
+    for (const { offer, extension } of found.sort((left, right) => (left.extension.source < right.extension.source ? -1 : 1))) {
+      const settings = Object.keys(extension.settings).length ? `, with ${Object.entries(extension.settings).map(([key, value]) => `${key}=${String(value)}`).join(", ")}` : "";
+      write(`${extension.source}${settings}\n  offered by ${offer.memberName ?? offer.member.slice(0, 8)}, ${offer.answer ? `${offer.answer} by ${offer.byName ?? offer.by?.slice(0, 8)}` : "not answered"}\n  ${offer.id}\n`);
+    }
+    return;
+  }
+  if (command === "extension" && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const settings: Record<string, string | boolean> = {};
+    for (const item of values.set ?? []) {
+      const at = item.indexOf("=");
+      if (at < 1) throw new ConnectorSetupError("A setting is given as --set name=value.");
+      const value = item.slice(at + 1);
+      settings[item.slice(0, at)] = value === "true" ? true : value === "false" ? false : value;
+    }
+    const offered = await act<{ offered: boolean; accepted: boolean; extension?: { source: string } }>(context, {
+      type: "extension", workspace, offered: values.withdraw !== true,
+      extension: { source: rest[1]!, tools: "automatic", settings, ...(values.integrity === undefined ? {} : { integrity: values.integrity }) },
+    }, "dial");
+    write(!offered.offered ? "Withdrew that extension from the workspace.\n"
+      : offered.accepted ? `Sessions of that workspace now run ${offered.extension?.source ?? rest[1]} on the hosts that have it.\n`
+        : `${offered.extension?.source ?? rest[1]} is offered to that workspace. Its sessions run it once an owner or admin accepts the offer ("pikibun mesh accept").\n`);
+    return;
+  }
   if ((command === "accept" || command === "disable" || command === "disallow") && takes(2)) {
     const { workspace } = await workspaceOf(context, rest[0]!);
     const answer = command === "accept" ? "accepted" : command === "disable" ? "disabled" : "disallowed";
     const named = rest[1] === "host" ? "host." : rest[1]!;
     const answered = await act<Announced & { offer: WorkspaceOffer }>(context, { type: "answer", workspace, offer: named, answer }, "dial");
     write(`${answer === "accepted" ? "Accepted" : answer === "disabled" ? "Disabled" : "Disallowed"} ${offeredHost(answered.offer) ? `host ${offeredHost(answered.offer)}`
-      : offeredCredential(answered.offer) ? `the credential for ${offeredCredential(answered.offer)!.host} as ${offeredCredential(answered.offer)!.account}` : answered.offer.name}.\n${reached(answered)}\n`);
+      : offeredCredential(answered.offer) ? `the credential for ${offeredCredential(answered.offer)!.host} as ${offeredCredential(answered.offer)!.account}`
+        : offeredExtension(answered.offer) ? `the extension ${offeredExtension(answered.offer)!.source}` : answered.offer.name}.\n${reached(answered)}\n`);
     return;
   }
   if (command === "sessions" && takes(1)) {

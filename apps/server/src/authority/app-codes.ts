@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { sha256 } from '../../../../packages/shared/src/crypto.js';
 import type { AppSignInCode, AppSignInCodeState, NativeSignIn } from '../../../../packages/shared/src/types.js';
 import { getUser } from '../db.js';
-import { appOrigin, fail, id, identifier, localMode, now, passwordAuthEnabled, randomToken } from '../http.js';
+import { appOrigin, fail, id, identifier, now, passwordAuthEnabled, randomToken } from '../http.js';
 import { body, fields } from '../schemas.js';
 import type { AppContext, AppEnv } from '../types.js';
 import { auditAfterChange } from './audit.js';
-import { appName, authenticate, csrfGuard, dbResult, deviceNameFrom, localOwner, newSession, ownProfile, privateResponse, SUSPENDED } from './auth.js';
+import { appName, authenticate, csrfGuard, dbResult, deviceNameFrom, newSession, ownProfile, privateResponse, SUSPENDED } from './auth.js';
 import { requireRecentOwner } from './password-auth.js';
 
 const CODE_TTL = 10 * 60 * 1000;
@@ -15,7 +15,6 @@ const MAX_WAITING = 5;
 const CODE = /^[A-Za-z0-9_-]{43}$/;
 export const APP_CODE_LINK = 'pikibun://auth/code';
 const EXPIRED = 'This sign-in code has expired or was already used. Make a new one under Settings → Profile → Signed-in apps.';
-const LOCAL_CODE_FROM_CODE = 'An app that signed in with a code can\'t make the next one. Make it where you signed in with this Pikibun\'s sign-in link, or in the app that runs it.';
 
 const makeCodeBody = fields({ currentPassword: z.unknown().optional() }, 'Only currentPassword is accepted.');
 const signInBody = fields({
@@ -26,13 +25,11 @@ const signInBody = fields({
 async function makeCode(c: AppContext) {
   const auth = c.get('auth');
   const input = await body(c, makeCodeBody, { maxBytes: 4096 });
-  const local = localMode(c.env);
-  const proof = local ? null : await requireRecentOwner(c, input.currentPassword);
+  const proof = await requireRecentOwner(c, input.currentPassword);
   const source = await dbResult(c.env.DB.query<{ method: string | null; via: string | null }>('SELECT method, via FROM auth_sessions WHERE token_hash = ? AND user_id = ?')
     .bind(auth.tokenHash, auth.userId).first());
   if (!source) fail(401, 'unauthorized', 'Authentication is required.');
-  if (local && source.via !== null) fail(403, 'sign_in_link_required', LOCAL_CODE_FROM_CODE);
-  const method = !local && (proof === 'password' || source.method === 'password') ? 'password' : null;
+  const method = proof === 'password' || source.method === 'password' ? 'password' : null;
   const code = randomToken();
   const codeId = id();
   const expiresAt = Date.now() + CODE_TTL;
@@ -79,11 +76,9 @@ async function signInWithCode(c: AppContext) {
   const user = await dbResult(getUser(c.env, found.user_id));
   if (!user || !['github', 'password', 'test'].includes(user.auth_kind)) fail(400, 'invalid_grant', EXPIRED);
   if (user.suspended_at) fail(403, 'account_suspended', SUSPENDED);
-  const local = localMode(c.env);
-  const method = !local && (found.method === 'password' || user.auth_kind === 'password') ? 'password' : null;
+  const method = found.method === 'password' || user.auth_kind === 'password' ? 'password' : null;
   if (method === 'password' && !passwordAuthEnabled(c.env)) fail(400, 'invalid_grant', EXPIRED);
-  if (local && user.auth_kind !== 'test' && (await localOwner(c.env))?.id !== user.id) fail(400, 'invalid_grant', EXPIRED);
-  const kind = user.auth_kind === 'test' ? 'test' : local ? 'local' : method === 'password' ? 'password' : 'github';
+  const kind = user.auth_kind === 'test' ? 'test' : method === 'password' ? 'password' : 'github';
   const session = await newSession(c.env, user.id, kind, { deviceName }, { via: 'code', method });
   const at = Date.now();
   const [claimed, created] = await dbResult(c.env.DB.batch([

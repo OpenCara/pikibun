@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { SessionRole } from "../../../../packages/shared/src/types.js";
-import { writePrivate } from "../identity.js";
+import { writePrivate } from "../private-file.js";
 
 const FILE_LIMIT = 8 * 1024 * 1024;
 const SAVE_AFTER_MS = 2_000;

@@ -1,6 +1,6 @@
 name: Release pikibun (npm)
 # Pushing a cli-v1.2.3 tag (cli-v1.2.3-beta.1 for a prerelease) on a commit in main runs CI, then publishes the
-# `pikibun` connector from packages/cli to npm, a prerelease to the `next` dist-tag. The tag decides the version:
+# `pikibun` command, which runs a host, from packages/cli to npm, a prerelease to the `next` dist-tag. The tag decides the version:
 # scripts/set-release-version.mjs sets it in package.json and npm-shrinkwrap.json before building, so no version bump
 # needs committing first. It stamps each extension the connector bundles with that extension's latest ext-<name>-v tag
 # at the release commit (its committed version if it has none), which connectors compare with the version Pikibun pins
@@ -43,28 +43,16 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
           registry-url: https://registry.npmjs.org
-      # The Native Shell CLI the web app is built with, at the version scripts/nsh.mjs pins (as in ci.yml).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .cache/nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
       - run: pnpm install --frozen-lockfile
+      # What the release refers to on npm must already be there: each extension it pins, with its integrity.
+      - name: npm has the extensions this release pins
+        run: node --import tsx scripts/release-prerequisites.ts
       # The tag's version, in the manifest and the shrinkwrap alike (prepublishOnly checks they agree), and each bundled
       # extension's latest release; the build bundles them.
       - name: Set the connector's and its bundled extensions' versions from the tags
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: node scripts/set-release-version.mjs "$VERSION" cli
-      # iroh for a browser, which the web app loads to be a peer of the mesh: the Rust release and the wasm-bindgen that
-      # packages/mesh-wasm pins (as ci.yml's mesh-wasm job installs them), then the WebAssembly itself.
-      - name: The pinned Rust toolchain and wasm-bindgen
-        working-directory: packages/mesh-wasm
-        run: |
-          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update
-          cargo install wasm-bindgen-cli --version "$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)" --locked
-      - run: node packages/mesh-wasm/build.mjs
-      # The web app, which the CLI ships for `pikibun serve`.
-      - run: pnpm build
       # prepublishOnly checks the shrinkwrap and builds dist.
       - name: Publish pikibun
         working-directory: packages/cli

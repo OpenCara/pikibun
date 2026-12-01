@@ -45,9 +45,7 @@ export async function passwordCommandOutcome(db: Database, settings: NodeJS.Proc
   const name = await plain(() => passwordUsername(command.username));
   const userId = `password:${name}`;
   if (command.kind === 'create-admin') {
-    if (settings.PASSWORD_AUTH !== 'true' || settings.LOCAL_MODE === 'true') {
-      throw new PasswordCommandError('password accounts are off: set PASSWORD_AUTH=true (not on a LOCAL_MODE server) first');
-    }
+    if (settings.PASSWORD_AUTH !== 'true') throw new PasswordCommandError('password accounts are off: set PASSWORD_AUTH=true first');
     if (!instanceAdmins({ ADMIN_USER_IDS: settings.ADMIN_USER_IDS } as Env).has(userId)) {
       throw new PasswordCommandError(`list ${userId} in ADMIN_USER_IDS first: this command creates administrators only, and nobody can sign up as an account it lists`);
     }

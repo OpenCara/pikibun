@@ -1,20 +1,19 @@
 import { host as embedder, mount, signal, Text, View } from "nsh";
 import type { HostInspection, LoginProvider } from "../../../../packages/shared/src/app-host-protocol";
 import {
-  appCliFolder, checkCommandUpdates, hostRenamed, installCommand, localHosts, nativeEnvironment, resumeThisComputer, setCommandUpdate, setHostLauncher, setInstaller, setWslLister, thisComputerHostIds,
+  appCliFolder, checkCommandUpdates, installCommand, localHosts, nativeEnvironment, resumeThisComputer, setAppIdentity, setCommandUpdate, setHostLauncher, setInstaller, setWslLister, thisComputerDevices,
   wslInstallCommand, type HostLink, type HostTarget, type InstallRun,
 } from "../../src/lib/this-computer";
 import { Button } from "../../src/ui";
-import { ApiError } from "../../src/shared";
 import { LocalHostsPanel } from "../../src/settings/ThisComputer";
 import { HomeCommandUpdate } from "../../src/components/CommandUpdate";
 
 const params = embedder.params as {
-  command?: unknown; wslCommand?: unknown; paired?: unknown; piSignedIn?: unknown; server?: unknown; servers?: unknown; npm?: unknown; npmMs?: unknown; appVersion?: unknown;
-  ownCopy?: unknown; pairedDirs?: unknown; distros?: unknown; id?: unknown; wslSandbox?: unknown; cliVersion?: unknown; reports?: unknown; probes?: unknown; latest?: unknown;
+  command?: unknown; wslCommand?: unknown; enrolled?: unknown; piSignedIn?: unknown; npm?: unknown; npmMs?: unknown; appVersion?: unknown; person?: unknown;
+  ownCopy?: unknown; enrolledDirs?: unknown; distros?: unknown; id?: unknown; wslSandbox?: unknown; cliVersion?: unknown; reports?: unknown; probes?: unknown; latest?: unknown; unreadable?: unknown;
 };
-const SERVER = typeof params.server === "string" ? params.server : "https://pikibun.test";
-const SERVERS = Array.isArray(params.servers) ? params.servers as string[] : [SERVER];
+const MINE = "person-ada";
+const mine = params.person === null ? undefined : typeof params.person === "string" ? params.person : MINE;
 let command = String(params.command ?? "ok");
 let wslCommandState = String(params.wslCommand ?? "ok");
 const npm = String(params.npm ?? "ok");
@@ -40,17 +39,16 @@ if (typeof params.appVersion === "string" || cliVersion || latest) {
   } } : {}) });
 }
 const DEFAULT_DIR = "/Users/ada/.local/share/pikibun/connector";
-const pairings = new Map<string, string>();
-if (typeof params.paired === "string") pairings.set(DEFAULT_DIR, params.paired);
-if (params.pairedDirs && typeof params.pairedDirs === "object") for (const [dir, server] of Object.entries(params.pairedDirs as Record<string, string>)) pairings.set(dir, server);
-const connectorIds = new Map<string, string>([[DEFAULT_DIR, "c9"]]);
+const people = new Map<string, string>();
+if (typeof params.enrolled === "string") people.set(DEFAULT_DIR, params.enrolled);
+if (params.enrolledDirs && typeof params.enrolledDirs === "object") for (const [dir, person] of Object.entries(params.enrolledDirs as Record<string, string>)) people.set(dir, person);
+const devices = new Map<string, string>([[DEFAULT_DIR, "d9"]]);
 let signedIn = params.piSignedIn !== false;
-const loopback = (origin: string) => origin.startsWith("http://");
 const wslPlace = (target: HostTarget) => (target.wsl ? `wsl:${target.wsl.distro ?? ""}` : "");
 
 const model = { provider: "anthropic", modelId: "claude-sonnet", name: "Claude Sonnet" };
-const inspection = (dir: string, allowLoopback: boolean, target: HostTarget): HostInspection => {
-  const paired = pairings.get(dir);
+const inspection = (dir: string, target: HostTarget): HostInspection => {
+  const person = people.get(dir);
   const wsl = Boolean(target.wsl);
   const sandboxed = wsl && params.wslSandbox !== false;
   return {
@@ -62,8 +60,8 @@ const inspection = (dir: string, allowLoopback: boolean, target: HostTarget): Ho
     ],
     models: signedIn ? [model, { provider: "anthropic", modelId: "claude-opus", name: "Claude Opus" }] : [],
     ...(signedIn ? {} : { modelsError: "Pi has no models with configured authentication." }),
-    ...(paired && (!loopback(paired) || allowLoopback) ? { pairedServer: paired } : {}),
-    ...(paired && loopback(paired) && !allowLoopback ? { pairingError: "This computer's saved pairing could not be read." } : {}),
+    ...(params.unreadable === dir ? { identityError: "This host's key and logs could not be read." }
+      : person ? { identity: { device: devices.get(dir)!, person, ...(person === MINE ? { name: "Ada" } : {}) } } : {}),
   };
 };
 const providers = (): LoginProvider[] => [{ id: "anthropic", name: "Anthropic", signedIn, methods: [{ type: "api_key", name: "Anthropic API key" }] }];
@@ -76,7 +74,7 @@ function fakeHost(args: string[], target: HostTarget): HostLink {
   const place = wslPlace(target);
   const dir = `${place ? `${place}:` : ""}${at < 0 ? DEFAULT_DIR : args[at + 1]!}`;
   if (at >= 0 || place) sent.update(list => [...list, `launch ${dir}`]);
-  if (!connectorIds.has(dir)) connectorIds.set(dir, `c${connectorIds.size + 9}`);
+  if (!devices.has(dir)) devices.set(dir, `d${devices.size + 9}`);
   const messages: ((value: unknown) => void)[] = [];
   const output: ((line: string) => void)[] = [];
   const exits: ((result: { code?: number | null }) => void)[] = [];
@@ -95,24 +93,24 @@ function fakeHost(args: string[], target: HostTarget): HostLink {
     send: message => {
       const request = message as { type: string; id: number; [key: string]: unknown };
       const { id: _id, ...shown } = request;
-      if (shown.pairing) shown.pairing = { id: (shown.pairing as { id: string }).id, code: "<code>" };
+      if (shown.enrol) shown.enrol = "<code>";
       if (typeof shown.value === "string") shown.value = `<${shown.value.length} characters>`;
       sent.update(list => [...list, `${place ? `${place} ` : ""}${JSON.stringify(shown)}`]);
       const reply = (extra: object = {}) => emit({ type: "result", id: request.id, ok: true, ...extra });
-      if (request.type === "inspect") reply({ inspection: inspection(dir, request.allowInsecureLoopback === true, target) });
-      else if (request.type === "view") reply({ view: { view: { sessionId: request.sessionId, entries: [], approvals: [], conversations: [] }, revision: "1".repeat(32) } });
+      if (request.type === "inspect") reply({ inspection: inspection(dir, target) });
       else if (request.type === "providers") reply({ providers: providers() });
       else if (request.type === "start") {
-        if (request.pairing) pairings.set(dir, String(request.server));
-        else if (pairings.get(dir) !== request.server) {
-          emit({ type: "result", id: request.id, ok: false, error: { code: "not-paired", message: `${dir} is not paired with ${String(request.server)}.` } });
+        const unsandboxed = request.unsandboxedConsent === true;
+        emit({ type: "status", state: "starting", unsandboxed, ...(unsandboxed ? {} : { sandbox: "bubblewrap" }) });
+        reply();
+        if (people.has(dir) && request.enrol && people.get(dir) !== MINE) {
+          emit({ type: "failed", error: { code: "another-person", message: "This host is a device of another identity already." } });
+          emit({ type: "status", state: "stopped" });
           return;
         }
-        const unsandboxed = request.unsandboxedConsent === true;
-        emit({ type: "status", state: "starting", server: request.server, unsandboxed, ...(unsandboxed ? {} : { sandbox: "bubblewrap" }) });
-        reply();
-        emit({ type: "status", state: "connected", server: request.server, unsandboxed, ...(unsandboxed ? {} : { sandbox: "bubblewrap" }), connectorId: connectorIds.get(dir) });
-        emit({ type: "log", level: "info", message: `Connected to ${String(request.server)}.` });
+        if (!people.has(dir)) people.set(dir, request.enrol ? MINE : `person-of-${devices.get(dir)}`);
+        emit({ type: "status", state: "connected", unsandboxed, ...(unsandboxed ? {} : { sandbox: "bubblewrap" }), identity: { device: devices.get(dir), person: people.get(dir) } });
+        emit({ type: "log", level: "info", message: `It is a device of person ${people.get(dir)}, and keeps 0 workspaces you are in.` });
       } else if (request.type === "stop") {
         emit({ type: "status", state: "stopping" });
         emit({ type: "status", state: "stopped" });
@@ -169,34 +167,27 @@ function fakeInstall(target: HostTarget, version?: string): InstallRun {
 
 setHostLauncher(fakeHost);
 setInstaller(fakeInstall);
-const localView = signal("unread");
+setAppIdentity({
+  person: async () => mine,
+  enrolCode: async () => {
+    sent.update(list => [...list, "code"]);
+    if (!mine) throw new Error("This app is nobody's device yet.");
+    return "mesh-enrol1.fixture";
+  },
+});
 mount(() => (
   <View style={{ flex: 1 }}>
-    <LocalHostsPanel server={SERVER} servers={() => SERVERS} {...(typeof params.id === "string" ? { id: params.id } : {})} createPairing={async (server, name) => {
-      sent.update(list => [...list, server === SERVER ? `pairing ${name}` : `pairing ${name} for ${server}`]);
-      return { id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", code: "Z3AQnmLC6x9-xm2HZqXObhdMmKQhqLOKk3ST1ZuBYIw" };
-    }} renameHost={async (server, connectorId, name) => {
-      sent.update(list => [...list, `rename ${connectorId} to ${name}${server === SERVER ? "" : ` for ${server}`}`]);
-      if (name === "Removed there") throw new ApiError(404, "not_found", "Connector not found.");
-      if (name === "Server down") throw new ApiError(503, "unavailable", "The server is unavailable.");
-    }} />
+    <LocalHostsPanel {...(typeof params.id === "string" ? { id: params.id } : {})} />
     <HomeCommandUpdate openLocalHosts={() => sent.update(list => [...list, "open local hosts"])} />
     <Button testID="fake-terminal-install" label="Install in a terminal" onPress={() => { command = "ok"; }} />
     <Button testID="fake-old-command" label="Make the command old" onPress={() => { command = "outdated"; }} />
     <Button testID="fake-wsl-installed" label="Set up WSL" onPress={() => { distros = ["Ubuntu-24.04"]; }} />
     <Text>{`install error: ${nativeEnvironment().installError()}`}</Text>
     <Text>{`launches: ${launches()}`}</Text>
-    <Text>{`this computer's hosts: ${thisComputerHostIds(SERVER).join(",") || "none"}`}</Text>
-    <Text>{`hosts: ${localHosts().all().map(item => `${item.pairedWith() ?? "unpaired"}=${item.state()}`).join(" ")}`}</Text>
+    <Text>{`this computer's hosts: ${thisComputerDevices().join(",") || "none"}`}</Text>
+    <Text>{`hosts: ${localHosts().all().map(item => `${item.person() ?? "nobody"}=${item.state()}`).join(" ")}`}</Text>
     <Button testID="fake-resume" label="Resume hosting" onPress={() => resumeThisComputer()} />
-    <Button testID="fake-renamed-old" label="Rename an old pairing elsewhere" onPress={() => void hostRenamed(SERVER, "c8", "Old pairing")} />
-    <Button testID="fake-renamed-current" label="Rename this host elsewhere" onPress={() => void hostRenamed(SERVER, "c9", "Renamed elsewhere")} />
     <Button testID="fake-auto-check" label="Scheduled check" onPress={() => void checkCommandUpdates()} />
-    <Button testID="fake-read-session" label="Read a session" onPress={() => {
-      const serving = localHosts().serving(SERVER);
-      void (serving ? serving.host.readView("s1", { brief: false }) : Promise.resolve(null)).then(reply => localView.set(reply && "view" in reply ? reply.view.sessionId : "none"));
-    }} />
-    <Text>{`local view: ${localView()}`}</Text>
     <View testID="fake-host-sent">
       <Each of={sent()} key="index">{line => <Text>{`sent ${line()}`}</Text>}</Each>
     </View>

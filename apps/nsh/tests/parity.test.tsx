@@ -33,6 +33,19 @@ describe("a session's view", () => {
     await app.waitUntil(() => app.openedUrls().includes(pull.url));
   });
 
+  test("opens nothing a host gives as an address that isn't a web address", async () => {
+    const lying = { ...sessionRecord, pullRequest: { url: "javascript:alert(document.domain)", number: 12, state: "open" } };
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [lying] } },
+      [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: lying } },
+    }) });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:session-pull-request");
+    await app.press("id:session-pull-request");
+    await app.press("id:session-pull-request");
+    expect(app.openedUrls()).toEqual([]);
+  });
+
   test("shows how full its context is, what it cost and its prompt-cache hit rate by the chat box", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server() });
     await app.press("id:session-row-s1");

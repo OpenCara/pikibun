@@ -5,13 +5,15 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sha256, signToken } from "../packages/shared/src/crypto.js";
+import { sha256 } from "../packages/shared/src/crypto.js";
+import { signToken } from "./helpers/tickets.js";
 import type { AuthorizationRequest, RunnerBinding, RunnerTicket } from "../packages/shared/src/types.js";
 import { appUnsandboxedWarning, unsandboxedWarning } from "../apps/runner/src/connect-setup.js";
 import { connectMain } from "../apps/runner/src/connect-cli.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
 import { assertSandboxKept, lastRan, LEFT_SANDBOX, RAN_FILE, recordRan, runsSandboxed } from "../apps/runner/src/sandbox-record.js";
-import { createRunnerApp, RunnerService } from "../apps/runner/src/server.js";
+import { RunnerService } from "../apps/runner/src/server.js";
+import { createRunnerApp } from "./helpers/runner-app.js";
 import type { RunnerConfig } from "../apps/runner/src/session.js";
 import { linuxSandboxMissing } from "./helpers/workspaces.js";
 

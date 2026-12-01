@@ -1,5 +1,5 @@
 import {
-  parseMeshSessionSummary, type MeshAddress, type MeshFrame, type MeshResponse, type MeshSessionAction, type MeshSessionSummary,
+  parseMeshSessionSummary, type MeshAddress, type MeshFrame, type MeshOwnAction, type MeshResponse, type MeshSessionAction, type MeshSessionSummary,
 } from "./mesh.js";
 import { MeshError, type MeshEnd, type MeshEndpoint } from "./mesh-endpoint.js";
 import { randomBytes } from "./mesh-keys.js";
@@ -11,6 +11,9 @@ export interface SessionStart {
   session: string;
   title: string;
   model: { provider: string; modelId: string };
+  onHost?: true;
+  directory?: string;
+  name?: true;
 }
 
 export interface SessionWatch {
@@ -47,4 +50,10 @@ export async function askSession(endpoint: MeshEndpoint, person: string, host: M
 export function watchSession(endpoint: MeshEndpoint, person: string, host: MeshAddress, watch: SessionWatch, frame: (frame: WatchedFrame) => void | Promise<void>,
   options: { timeoutMs?: number; idleMs?: number; signal?: AbortSignal } = {}): Promise<MeshEnd> {
   return endpoint.watch(host, { type: "session-watch", person, ...watch }, frame, options);
+}
+
+export async function askOwn(endpoint: MeshEndpoint, person: string, host: MeshAddress, action: MeshOwnAction, body?: unknown, options: { timeoutMs?: number } = {}): Promise<{ status: number; body: unknown }> {
+  const answer = await endpoint.ask(host, { type: "own", person, action, ...(body === undefined ? {} : { body: true as const }) }, "session",
+    { timeoutMs: SESSION_TIMEOUT, ...options, ...(body === undefined ? {} : { body }) });
+  return { status: answer.status, body: answer.body };
 }

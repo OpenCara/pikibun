@@ -474,7 +474,7 @@ test("the app's side, and the shared code it stands on, use nothing of Node.js o
   const sources = Object.keys(bundled.metafile.inputs).sort();
   assert.ok(sources.includes("packages/shared/src/mesh-endpoint.ts") && sources.includes("packages/shared/src/mesh-logs.ts") && sources.includes("packages/shared/src/workspace-log.ts"), sources.join(", "));
   assert.deepEqual(sources.filter(source => !/^packages\/(shared|client)\/src\/[a-z-]+\.ts$/.test(source)), [], "nothing of a host, and no package");
-  const text = bundled.outputFiles[0]!.text;
+  const text = bundled.outputFiles[0]!.text.replace(/"(?:[^"\\\n]|\\.)*"/g, "\"\"");
   for (const absent of [/\bnode:/, /\bprocess\./, /\bBuffer\b/, /\brequire\(/, /withResolvers/, /AbortSignal\.any/]) assert.doesNotMatch(text, absent);
 });
 

@@ -1,8 +1,8 @@
 import { validExtensionToolOperation, validHostOperation } from "../../../packages/shared/src/host-operations.js";
-import { sha256, verifyToken } from "../../../packages/shared/src/crypto.js";
+import { sha256 } from "../../../packages/shared/src/crypto.js";
 import { IDENTITY_KEY } from "../../../packages/shared/src/identity.js";
 import { validateUserEnv } from "../../../packages/shared/src/policy.js";
-import type { RunnerAction, RunnerBinding, RunnerTicket, Operation, Permission } from "../../../packages/shared/src/types.js";
+import type { RunnerAction, RunnerBinding, Operation, Permission } from "../../../packages/shared/src/types.js";
 import { GITHUB_ISSUE_BODY_LIMIT, GITHUB_ISSUE_TITLE_LIMIT, definedToolNamePattern, githubMergeMethods, permissionNeeds, toolNames, programToolNames } from "../../../packages/shared/src/types.js";
 import { knownDefinedProgramTool } from "./defined-tools.js";
 import { gitProviderHosts, gitProviders, repositoryPath, validCloneDirectory, validGitHost, validPushBranch, validPushTag, validRepositoryId, validRepositoryName, type SessionRepository, type TokenGitProvider } from "../../../packages/shared/src/repositories.js";
@@ -34,17 +34,8 @@ export function requestKey(actorId: string, mode: "write" | "ask", requestId: st
 export function permissionFor(action: RunnerAction): Permission {
   if (action === "submit" || action === "create" || action === "stop" || action === "files" || action === "changes" || action === "revert" || action === "fork" || action === "upload" || action === "tunnel" || action === "image" || action === "sudo" || action === "title") return "write";
   if (action === "ask" || action === "withdraw") return "ask";
-  if (action === "restart" || action === "backup" || action === "restore" || action === "pack" || action === "unpack" || action === "attach" || action === "portable" || action === "private") return "manage";
+  if (action === "restart" || action === "backup" || action === "restore" || action === "pack" || action === "unpack") return "manage";
   return "read";
-}
-export async function verifyRunnerTicket(token: string, secret: string, action: RunnerAction, sessionId: string, body: string, now = Date.now()): Promise<RunnerTicket> {
-  const ticket = await verifyToken<RunnerTicket>(token, secret);
-  if (!ticket || ticket.aud !== "runner" || ticket.action !== action || ticket.sessionId !== sessionId || ticket.bodyHash !== await sha256(body)
-    || !Number.isSafeInteger(ticket.exp) || ticket.exp * 1000 <= now || !Number.isSafeInteger(ticket.iat) || ticket.iat * 1000 > now + 5000
-    || ticket.exp <= ticket.iat || ticket.exp - ticket.iat > 60 || !Number.isSafeInteger(ticket.policyVersion)
-    || typeof ticket.ownerId !== "string" || !ticket.ownerId || typeof ticket.actorId !== "string" || !ticket.actorId
-    || typeof ticket.jti !== "string" || !ticket.jti) throw new RunnerError(401, "Ticket scope or expiry mismatch");
-  return ticket;
 }
 const githubPinKeys = "bindingId,commit,fullName,path,ref,repositoryId";
 const providerPinKeys = "bindingId,commit,fullName,host,path,provider,ref,repositoryId";

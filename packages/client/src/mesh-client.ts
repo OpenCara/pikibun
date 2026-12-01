@@ -1,4 +1,6 @@
-import { hostOffer } from "../../shared/src/mesh-offers";
+import type { WorkspaceExtension } from "../../shared/src/host-extensions";
+import { hostOffer, workspaceExtensions, type LentCredential } from "../../shared/src/mesh-offers";
+import { trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
 import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
 } from "../../shared/src/mesh-workspace";
 import type { NetworkPolicy } from "../../shared/src/network";
@@ -7,9 +9,9 @@ import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identit
 import type { Json } from "../../shared/src/log-rules";
 import {
   decodeMeshAddress, decodeMeshCode, invitedRoles, isMeshSessionRequest,
-  type MeshAddress, type MeshModel, type MeshSessionAction, type MeshSessionSummary,
+  type MeshAddress, type MeshModel, type MeshOwnAction, type MeshSessionAction, type MeshSessionSummary,
 } from "../../shared/src/mesh";
-import { askSession, listSessions, newSessionId, startSession, watchSession, type SessionWatch, type WatchedFrame } from "../../shared/src/mesh-asks";
+import { askOwn, askSession, listSessions, newSessionId, startSession, watchSession, type SessionWatch, type WatchedFrame } from "../../shared/src/mesh-asks";
 import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport } from "../../shared/src/mesh-endpoint";
 import { keySigner, newDeviceKey, randomBytes, recoverySigner, signingKey, signsAsItsDevice, type DeviceProver, type DeviceSigner, type MeshKeys } from "../../shared/src/mesh-keys";
 import { LogStore } from "../../shared/src/mesh-log-store";
@@ -80,6 +82,13 @@ export interface WorkspaceHost {
 
 export const takesSessions = (host: WorkspaceHost): boolean => host.yours || host.offer === "accepted";
 
+export interface OwnHost {
+  device: string;
+  name: string;
+  trusted: boolean;
+  address?: MeshAddress;
+}
+
 export interface HostSessions {
   host: WorkspaceHost;
   state: "listed" | "refused" | "unreachable" | "unaddressed";
@@ -147,6 +156,7 @@ export class MeshClient {
       handle: (request, peer, asked) => {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
+        if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
         return logs.answer(request, peer, asked);
       },
     });
@@ -408,6 +418,43 @@ export class MeshClient {
     return this.#done(this.logs.setNetwork(await this.logs.current(workspace), policy));
   }
 
+  async ownHosts(): Promise<OwnHost[]> {
+    const { state } = await this.logs.me();
+    const trusted = trustedHosts(state);
+    return state.devices.filter(device => device.kind === "host").map(device => ({ device: device.key, name: device.name, trusted: trusted.includes(device.key), ...(device.address ? { address: device.address } : {}) }));
+  }
+
+  async #ownHost(device: string): Promise<MeshAddress> {
+    const host = (await this.ownHosts()).find(item => item.device === device);
+    if (!host) throw new MeshError(404, "That isn't one of your hosts");
+    if (!host.address) throw new MeshError(502, `${host.name} hasn't said where it is reached`);
+    return host.address;
+  }
+
+  async askOwn(device: string, action: MeshOwnAction, body?: unknown, options: { timeoutMs?: number } = {}): Promise<{ status: number; body: unknown }> {
+    return askOwn(this.endpoint, (await this.logs.me()).person, await this.#ownHost(device), action, body, options);
+  }
+
+  async trustHost(device: string, trusted: boolean): Promise<void> {
+    const { state } = await this.logs.me();
+    if (!state.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(404, "That isn't one of your hosts");
+    return this.#done(this.logs.set(trustedHostKey(device), trusted ? true : null));
+  }
+
+  async extensions(workspace: string): Promise<WorkspaceExtension[]> {
+    const state = await this.logs.store.workspace(await this.logs.current(workspace));
+    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    return workspaceExtensions(state);
+  }
+
+  async offerExtension(workspace: string, extension: unknown, offered = true): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    return this.#done(this.logs.offerExtension(await this.logs.current(workspace), extension, offered));
+  }
+
+  async lendCredential(workspace: string, credential: LentCredential | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    return this.#done(this.logs.lendCredential(await this.logs.current(workspace), credential, lent));
+  }
+
   async shareHost(workspace: string, device: string, shared: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
     return this.#done(this.logs.shareHost(await this.logs.current(workspace), device, shared));
   }
@@ -429,9 +476,13 @@ export class MeshClient {
     }));
   }
 
-  async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string }, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
+  async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string; onHost?: true; directory?: string; name?: true },
+    options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
     const { person } = await this.logs.me();
-    return startSession(this.endpoint, person, host, { workspace: await this.logs.current(start.workspace), session: start.session ?? newSessionId(), title: start.title, model: start.model }, options);
+    return startSession(this.endpoint, person, host, {
+      workspace: await this.logs.current(start.workspace), session: start.session ?? newSessionId(), title: start.title, model: start.model,
+      ...(start.onHost ? { onHost: true as const } : {}), ...(start.onHost && start.directory ? { directory: start.directory } : {}), ...(start.name ? { name: true as const } : {}),
+    }, options);
   }
 
   async act(host: MeshAddress, session: string, action: MeshSessionAction, body?: unknown, options: { timeoutMs?: number } = {}): Promise<{ status: number; body: unknown }> {

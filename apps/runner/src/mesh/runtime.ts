@@ -1,5 +1,9 @@
+import { sessionCacheWarmingMode } from "../../../../packages/shared/src/cache-warming.js";
+import type { HostConfig } from "../../../../packages/shared/src/host-config.js";
+import { modelKey } from "./host-settings.js";
+import type { RelayRequest } from "../egress.js";
 import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LocalModelSummary } from "../../../../packages/shared/src/connector.js";
@@ -54,6 +58,7 @@ export interface SessionAuthority {
   workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
   egress(session: HostedSession): Promise<EgressGrant>;
   cacheWarming(session: HostedSession): Promise<SessionCacheWarming>;
+  gitRelay(session: HostedSession, request: RelayRequest): Promise<Response>;
   gitDirect(session: HostedSession, request: Omit<GitDirectRequest, "sessionId">): Promise<GitDirectGrant>;
   apiCredential(session: HostedSession, host: string, access: ApiAccessKind, reach?: ApiReach): Promise<ApiCredentialGrant>;
   githubRead(session: HostedSession, request: GitHubReadRequest): Promise<GitHubIssueView>;
@@ -71,9 +76,11 @@ export interface SessionStart {
   model: { provider: string; modelId: string };
   owner: { person: string; name: string; email: string };
   host: { device: string; person: string };
+  onHost?: true;
+  directory?: string;
 }
 
-export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel">
+export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel" | "title">
   | "pack" | "unpack";
 
 export interface SessionRuntime {
@@ -93,10 +100,17 @@ export interface RunnerRuntimeOptions {
   device: string;
   models: { manifest(): Promise<LocalModelSummary[]>; resolve: NonNullable<RunnerConfig["resolveModels"]>; compaction?: RunnerConfig["compaction"] };
   runner?: Pick<RunnerConfig, "allowFaux" | "allowTestShell" | "resources" | "unsandboxed" | "sessionsLeaveSandbox" | "privateEnvironment" | "sandboxBackend" | "browser" | "browserStatus">;
+  tunnels?: RunnerConfig["tunnels"];
+  host?: { config(): Promise<HostConfig>; disabled(): Promise<ReadonlySet<string>> };
+  repositoryCache?: RunnerConfig["repositoryCache"];
+  extensions?: Omit<NonNullable<RunnerConfig["extensions"]>, "workspace"> & { cached?(workspace: string, fetch: () => Promise<WorkspaceExtensionsAnswer>): Promise<WorkspaceExtensionsAnswer> };
   log?: LogLine;
 }
 
-const NO_CREDENTIAL = "This host holds no credential for that repository that this session may use: its person adds one with \"pikibun mesh credential\"";
+function admission(session: string, person: string, requestId: unknown): string {
+  return typeof requestId === "string" && requestId ? createHash("sha256").update(`pikibun mesh admission\n${session}\n${person}\n${requestId}`).digest("base64url") : randomBytes(32).toString("base64url");
+}
+
 const NOT_IN_THE_MESH = "A session of the mesh has no Pikibun server to ask for that, and nothing else gives it yet";
 
 const refuse = async (): Promise<never> => { throw new RunnerError(503, NOT_IN_THE_MESH); };
@@ -121,6 +135,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
       id: start.id, workspaceId: start.workspace, ownerId: start.owner.person, ownerName: start.owner.name, agentVersionId: AGENT, title: start.title, policyVersion: 1,
       status: "ready", createdAt, connectorId: start.host.device, connectorOwnerId: start.host.person, repositoryMode: "clone",
       branch: sessionBranchName(start.title, start.id),
+      ...(start.onHost ? { hostEnvironment: true as const } : {}), ...(start.onHost && start.directory ? { hostDirectory: start.directory } : {}),
     },
     owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
     agent: {
@@ -196,15 +211,22 @@ export class RunnerRuntime implements SessionRuntime {
       ...(options.runner?.sandboxBackend && !options.runner.unsandboxed ? { sandboxBackend: options.runner.sandboxBackend } : {}),
       ...(options.runner?.browser !== undefined ? { browser: options.runner.browser } : {}),
       ...(options.runner?.browserStatus ? { browserStatus: options.runner.browserStatus } : {}),
+      ...(options.tunnels ? { tunnels: options.tunnels } : {}),
       resolveModels: model => options.models.resolve(model),
       ...(options.models.compaction ? { compaction: options.models.compaction } : {}),
       authorize: request => authority.authorize(request),
-      extensions: { installed: () => [], workspace: log => authority.workspace(log) },
-      requiredExtensions: () => Promise.resolve([]),
+      extensions: { installed: () => [], ...options.extensions, workspace: log => (options.extensions?.cached ? options.extensions.cached(log, () => authority.workspace(log)) : authority.workspace(log)) },
+      ...(options.host ? { hostConfig: () => options.host!.config() } : {}),
+      ...(options.repositoryCache ? { repositoryCache: options.repositoryCache } : {}),
+      requiredExtensions: async () => (await options.host?.config())?.requiredExtensions ?? [],
       egressGrant: async session => authority.egress(await this.#hostedBy(session)),
-      cacheWarming: async session => authority.cacheWarming(await this.#hostedBy(session)),
+      cacheWarming: async session => {
+        const answer = await authority.cacheWarming(await this.#hostedBy(session));
+        const host = await options.host?.config();
+        return host ? { ...answer, mode: sessionCacheWarmingMode(answer.mode, host) } : answer;
+      },
       gitDirect: async (session, request) => authority.gitDirect(await this.#hostedBy(session), request),
-      gitRelay: async () => { throw new RunnerError(403, NO_CREDENTIAL); },
+      gitRelay: async (session, request) => authority.gitRelay(await this.#hostedBy(session), request),
       apiCredential: async (session, host, access, reach) => authority.apiCredential(await this.#hostedBy(session), host, access, reach),
       readBackup: refuse,
       pushCredential: async request => authority.pushCredential(await this.#hostedBy(request.sessionId), request),
@@ -259,7 +281,8 @@ export class RunnerRuntime implements SessionRuntime {
   }
 
   async models(): Promise<MeshModel[]> {
-    const models = await this.options.models.manifest();
+    const off = await this.options.host?.disabled() ?? new Set<string>();
+    const models = (await this.options.models.manifest()).filter(model => !off.has(modelKey(model.provider, model.modelId)));
     return models.filter(model => model.provider !== "faux" || this.options.runner?.allowFaux === true).slice(0, meshLimits.models)
       .map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name }));
   }
@@ -271,6 +294,7 @@ export class RunnerRuntime implements SessionRuntime {
 
   async start(start: SessionStart): Promise<HostedSession> {
     await this.#started();
+    if ((await this.options.host?.disabled())?.has(modelKey(start.model.provider, start.model.modelId))) throw new RunnerError(409, "That model is turned off on this host");
     const binding = meshBinding(start, new Date().toISOString());
     const hosted = hostedSession(binding, start.id);
     if (!hosted) throw new RunnerError(400, "Invalid session");
@@ -294,7 +318,7 @@ export class RunnerRuntime implements SessionRuntime {
     if (action === "pack") return this.#service.pack(id, this.#ticket(hosted, action, person));
     if (action === "unpack") return this.#service.unpack(id, this.#ticket(hosted, action, person));
     const session = await this.#service.get(id);
-    const input = action === "submit" && body && typeof body === "object" && !Array.isArray(body) ? { ...body, admissionId: randomBytes(32).toString("base64url") } : body;
+    const input = action === "submit" && body && typeof body === "object" && !Array.isArray(body) ? { ...body, admissionId: admission(id, person, (body as { requestId?: unknown }).requestId) } : body;
     return actOnSession(this.#service, session, action, this.#ticket(hosted, action, person), () => input);
   }
 

@@ -5,7 +5,7 @@ import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
+import { createConnector } from "../apps/runner/src/connector.js";
 import { deviceKey, savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
 import { HostMesh, meshAnnouncer, meshRelays, readMeshStatus } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
@@ -273,31 +273,18 @@ test("pikibun mesh shows a host's key, whose device it is and its address, and r
   await assert.rejects(run("ping", address!, "--timeout", "0"), /--timeout is a number from 1 to 120/);
 });
 
-class IdleSocket extends EventTarget implements ConnectorSocket {
-  readonly readyState = 0;
-  readonly bufferedAmount = 0;
-  readonly protocol = "opencara-pi-v1";
-  send(): void {}
-  close(): void {}
-}
-
 function connector(dataDir: string, extra: Partial<Parameters<typeof createConnector>[0]>) {
   return createConnector({
-    dataDir, server: "https://control.fixture.invalid", capabilities: { platform: "linux", sandbox: false, productionShell: false }, gpu: null, hardware: null,
-    localModels: { manifest: () => Promise.resolve([]), resolve: () => Promise.reject(new Error("This fixture runs no model")) },
-    acquireLease: () => Promise.resolve(() => Promise.resolve()),
-    createSocket: () => new IdleSocket(),
-    runtimeFactory: () => Promise.reject(new Error("This fixture never connects")),
-    fetch: () => Promise.reject(new Error("This fixture calls no server")),
+    dataDir, localModels: { manifest: () => Promise.resolve([]), resolve: () => Promise.reject(new Error("This fixture runs no model")) },
+    acquireLease: () => Promise.resolve(() => Promise.resolve()), unsandboxed: true,
     ...extra,
   });
 }
 
-test("a connector opens its endpoint before it connects, and closes it when it stops", { timeout: 30_000 }, async t => {
+test("a host opens its endpoint when it starts, and closes it when it stops", { timeout: 30_000 }, async t => {
   const dataDir = await temporary(t, "mesh-connector-");
-  await writeConnectorState(dataDir, { connectorId: "fixture-connector", token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
   const seen = Promise.withResolvers<MeshAddress>();
-  const host = connector(dataDir, { identityDir: join(dataDir, "identity"), mesh: loopback, onMeshAddress: address => seen.resolve(address) });
+  const host = connector(dataDir, { mesh: loopback, onMeshAddress: address => seen.resolve(address) });
   void host.start().catch(() => {});
   let stopped = false;
   afterwards(t, "the connector", async () => { if (!stopped) await host.stop(); });

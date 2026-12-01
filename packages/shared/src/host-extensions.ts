@@ -1,4 +1,4 @@
-import { pikiExtension, pikiExtensions, pikiSessionToolExtensions, privateWorkspaceTools } from "./piki-extensions.js";
+import { pikiExtension, pikiExtensions, pikiSessionToolExtensions } from "./piki-extensions.js";
 import { parseHostBrowserStatus, type HostBrowserStatus } from "./browser.js";
 import { parseHostTunnelStatus, type HostTunnelStatus } from "./tunnel.js";
 import { parseMemberToolGroups, type MemberToolGroup } from "./tool-groups.js";
@@ -146,10 +146,6 @@ export interface RegistryExtensionMetadata {
   description?: string;
 }
 
-export function withoutExtensionLocks(extensions: readonly WorkspaceExtension[]): WorkspaceExtension[] {
-  return extensions.map(({ integrity: _integrity, ...rest }) => rest);
-}
-
 const WEB_ACCESS = "npm:pi-web-access@0.46.0";
 
 export const defaultExtensionIntegrity: Readonly<Record<string, string>> = Object.freeze({
@@ -184,15 +180,6 @@ export function withSessionToolsListed(extensions: readonly WorkspaceExtension[]
   const replaced = new Set<string>(pikiExtensions.flatMap(item => item.replaces ? [item.replaces] : []));
   const unlisted = pikiSessionToolExtensions().filter(item => !item.core && !replaced.has(item.source) && !listed.has(item.source));
   return [...extensions, ...unlisted.map(item => ({ source: item.source, enabled: false, tools: "automatic" as const, settings: {} }))];
-}
-
-export function withPrivateWorkspaceTools(extensions: readonly WorkspaceExtension[]): WorkspaceExtension[] {
-  const always = privateWorkspaceTools();
-  const sources = always.map(item => item.source as string);
-  const shown = extensions.map(item => sources.includes(extensionPackageKey(item.source)) && !item.enabled ? { ...item, enabled: true } : item);
-  const listed = new Set(shown.map(item => extensionPackageKey(item.source)));
-  const unplaced = always.filter(item => item.sessionTools !== undefined && !listed.has(item.source));
-  return [...shown, ...unplaced.map(item => ({ source: item.source, enabled: true, tools: "automatic" as const, settings: {} }))];
 }
 
 export const extensionLimits = Object.freeze({
@@ -242,16 +229,6 @@ export function parseWorkspaceExtension(value: unknown): WorkspaceExtension {
   }
   return { source, enabled, tools: "automatic", settings: parseExtensionSettings(value.settings ?? {}),
     ...(value.integrity !== undefined ? { integrity: value.integrity } : {}) };
-}
-
-export function parseRegistryExtensionMetadata(value: unknown): RegistryExtensionMetadata {
-  if (!isPlainObject(value)) throw new Error("Invalid registry metadata");
-  only(value, ["name", "version", "description"], "registry metadata");
-  if (!text(value.name, 214) || !PACKAGE_NAME.test(value.name) || !text(value.version, 64) || !EXACT_VERSION.test(value.version)) {
-    throw new Error("Invalid registry metadata");
-  }
-  if (value.description !== undefined && !text(value.description, extensionLimits.text)) throw new Error("Invalid registry metadata");
-  return { name: value.name, version: value.version, ...(value.description !== undefined ? { description: value.description } : {}) };
 }
 
 export function parseWorkspaceExtensions(value: unknown): WorkspaceExtension[] {
@@ -376,11 +353,6 @@ export interface ExtensionRequestResult {
   ok: boolean;
   error?: string;
 }
-
-export interface ExtensionsSync {
-  report: HostExtensionsReport;
-  results: ExtensionRequestResult[];
-}
 export interface ExtensionsSyncAnswer {
   requests: ExtensionRequest[];
   managed?: ManagedExtensionPin[];
@@ -432,15 +404,4 @@ export function parseWorkspaceExtensionsAnswer(value: unknown): WorkspaceExtensi
     ...(value.remoteTools !== undefined ? { remoteTools: parseRemoteTools(value.remoteTools) } : {}),
     ...(value.remoteServers !== undefined ? { remoteServers: parseRemoteMcpServers(value.remoteServers) } : {}),
     ...(memory ? { memory } : {}) };
-}
-
-export function parseExtensionsSync(value: unknown): ExtensionsSync {
-  if (!isPlainObject(value) || Object.keys(value).sort().join() !== "report,results" || !Array.isArray(value.results) || value.results.length > extensionLimits.installed) {
-    throw new Error("Invalid extensions sync");
-  }
-  return { report: parseHostExtensionsReport(value.report), results: value.results.map(item => {
-    if (!isPlainObject(item) || typeof item.id !== "string" || !REQUEST_ID.test(item.id) || typeof item.ok !== "boolean"
-      || Object.keys(item).some(key => !["id", "ok", "error"].includes(key)) || (item.error !== undefined && !text(item.error, extensionLimits.text))) throw new Error("Invalid extension result");
-    return { id: item.id, ok: item.ok, ...(item.error !== undefined ? { error: item.error as string } : {}) };
-  }) };
 }

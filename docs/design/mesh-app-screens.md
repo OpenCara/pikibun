@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 230 names. 219 are ones the app asked a Pikibun server: 35 are now read from or signed into the logs, 30 are asked of a host, 2 are kept on the device, 40 are gone, and 112 wait (12 for the rest of step 5, 78 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
+The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now read from or signed into the logs, 40 are asked of a host, 2 are kept on the device, 48 are gone, and 85 wait (9 for the rest of step 5, 54 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
 
-### Asked of the logs this device keeps (46)
+### Asked of the logs this device keeps (55)
 
 | The app asks | What it is |
 |---|---|
@@ -72,14 +72,23 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 35 are now
 | `GET, PUT /api/workspaces/:workspace/attachments` | How large a file attached in a workspace may be, a setting in its log |
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
+| `GET /api/trusted-hosts`<br>`PUT, DELETE /api/trusted-hosts/:host` | The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts |
+| `GET, PUT, DELETE /api/workspaces/:workspace/extensions` | A workspace's extensions: offers in its log, each a package pinned to a version and a digest or one of Pikibun's own, which its owners and admins accept, disable or disallow |
+| `GET, POST /api/workspaces/:workspace/connections` | The accounts members lend a workspace: offers in its log, each used by its lender's hosts |
+| `DELETE /api/workspaces/:workspace/connections/:connection` | Taking a lent account back, by whoever lent it |
 | `GET, POST /api/workspaces/:workspace/repositories`<br>`DELETE /api/workspaces/:workspace/repositories/:repository` | A workspace's repositories, each a setting in its log |
 | `PUT /api/workspaces/:workspace/repositories/:repository/lfs` | Git LFS for one of a workspace's repositories, in its setting |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
-### Asked of a host (30)
+### Asked of a host (40)
 
 | The app asks | What it is |
 |---|---|
+| `GET, POST /api/git/accounts` | A person's tokens for Git hosts, each kept by their own hosts and asked of them |
+| `PUT, DELETE /api/git/accounts/github` | A person's token for github.com, kept by their own hosts |
+| `DELETE /api/git/accounts/:account` | Forgetting a token, on every host of the person's that keeps it |
+| `GET /api/git/accounts/:account/repositories` | What a github.com token reaches, asked of GitHub by a host that keeps it |
+| `GET /api/workspaces/:workspace/connections/:connection/repositories` | What a lent github.com account reaches, asked by its lender of a host that keeps it |
 | `GET /api/workspaces/:workspace/connectors` | A workspace's hosts, named by its members' logs and each asked what it offers |
 | `GET /api/workspaces/:workspace/models` | The models a workspace's hosts offer the asking person |
 | `GET, POST /api/sessions` | The sessions each host of each workspace keeps, and starting one on a host |
@@ -107,6 +116,9 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 35 are now
 | `POST /api/sessions/:session/tunnel/stop` | Taking a session's tunnel offline |
 | `POST /api/sessions/:session/sudo` | A session's sudo prompt, answered by its host's own person in their own session |
 | `GET /api/sessions/:session/audit` | A session's activity: what its host recorded of who changed it |
+| `PATCH /api/connectors/:host/config` | A host's own settings, which the host keeps and changes for its own person's devices |
+| `PATCH /api/connectors/:host/models` | Which of its models a host offers, which it keeps and changes for its own person's devices |
+| `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 
 ### Kept on this device (2)
 
@@ -115,10 +127,13 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 35 are now
 | `PUT /api/workspaces/order` | The order of the workspaces in the list, kept on this device until a person's private preferences go between their devices |
 | `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, kept on this device until a person's private preferences go between their devices |
 
-### Gone with the Pikibun server (40)
+### Gone with the Pikibun server (48)
 
 | The app asks | What it is | In its place |
 |---|---|---|
+| `POST /api/git/accounts/github/device`<br>`POST /api/git/accounts/github/device/:code` | Signing in to GitHub by a code shown on a device | a token made on GitHub is pasted in (/api/git/accounts/github): nobody runs the GitHub app a device code would sign in to |
+| `GET, POST /api/workspaces/:workspace/push-identities`<br>`DELETE /api/workspaces/:workspace/push-identities/:identity`<br>`POST /api/workspaces/:workspace/push-identities/:identity/authorize` | A workspace's push identities | an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with |
+| `GET, PUT /api/workspaces/:workspace/github-reach` | Which GitHub repositories a workspace's sessions reach | the GitHub tools reach the workspace's github.com repositories and no other |
 | `GET /api/health` | What a Pikibun server offers for signing in | the app asks no Pikibun server what it is |
 | `GET /api/auth/github` | Signing in with GitHub | a device is enrolled by a code from one of its person's devices, or founds a person |
 | `POST /api/auth/github/start` | Signing in with GitHub for an invitation | a device is enrolled by a code from one of its person's devices, or founds a person |
@@ -149,21 +164,15 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 35 are now
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 
-### Waiting (112)
+### Waiting (85)
 
 | The app asks | What it is | For |
 |---|---|---|
-| `GET, POST /api/git/accounts`<br>`PUT, DELETE /api/git/accounts/github`<br>`POST /api/git/accounts/github/device`<br>`POST /api/git/accounts/github/device/:code`<br>`DELETE /api/git/accounts/:account`<br>`GET /api/git/accounts/:account/repositories` | A person's Git accounts | Step 6 |
 | `GET /api/source-accounts`<br>`PUT, DELETE /api/source-accounts/:provider`<br>`GET /api/source-accounts/:provider/oauth/start` | A person's document accounts | Step 6 |
 | `GET, POST /api/mcp-connections`<br>`POST /api/mcp-servers/oauth/app/finish`<br>`GET, POST, PUT, PATCH, DELETE /api/mcp-connections/*` | A person's remote MCP servers and their sign-ins | Step 6 |
-| `GET /api/trusted-hosts`<br>`PUT, DELETE /api/trusted-hosts/:host` | The hosts a person trusts with their accounts | Step 6 |
 | `PUT /api/workspaces/:workspace/repositories/:repository/:setting` | Who pushes to a repository's default branch, and whose account reads it | Step 6 |
 | `GET, POST /api/workspaces/:workspace/sources`<br>`DELETE /api/workspaces/:workspace/sources/:source`<br>`PUT /api/workspaces/:workspace/sources/:source/read-as` | A workspace's sources | Step 6 |
-| `GET, POST /api/workspaces/:workspace/connections`<br>`DELETE /api/workspaces/:workspace/connections/:connection`<br>`GET /api/workspaces/:workspace/connections/:connection/repositories` | The accounts members bring to a workspace | Step 6 |
-| `GET, POST /api/workspaces/:workspace/push-identities`<br>`DELETE /api/workspaces/:workspace/push-identities/:identity`<br>`POST /api/workspaces/:workspace/push-identities/:identity/authorize` | A workspace's push identities | Step 6 |
 | `GET, POST /api/workspaces/:workspace/mcp-servers`<br>`GET, POST, PATCH, DELETE /api/workspaces/:workspace/mcp-servers/*` | A workspace's MCP servers | Step 6 |
-| `GET, PUT, DELETE /api/workspaces/:workspace/extensions` | A workspace's extensions | Step 6 |
-| `GET, PUT /api/workspaces/:workspace/github-reach` | Which GitHub repositories a workspace's sessions reach | Step 6 |
 | `GET, PUT, DELETE /api/workspaces/:workspace/database`<br>`POST /api/workspaces/:workspace/database/import`<br>`PUT, DELETE /api/workspaces/:workspace/database/consent` | A workspace's database | Step 6 |
 | `PUT /api/workspaces/:workspace/database/automatic-backups` | A workspace's database | Step 7 |
 | `GET /api/workspaces/:workspace/build-caches`<br>`PUT, DELETE /api/workspaces/:workspace/build-caches/:cache` | A workspace's build caches | Step 6 |
@@ -173,10 +182,9 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 35 are now
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Step 6 |
 | `GET /api/workspaces/:workspace/export` | A workspace's export | Step 7 |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
-| `PATCH /api/connectors/:host/config`<br>`PATCH /api/connectors/:host/models`<br>`PUT, DELETE /api/connectors/:host/admins/:person` | A host's settings, which its person changes on the host itself | Step 5 |
+| `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | Step 5 |
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands for members a host's person grants them to | Step 5 |
 | `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Step 6 |
-| `GET /api/connectors/:host/directories` | Browsing a host's directories | Step 5 |
 | `POST /api/sessions/:session/fork` | Forking a session | Step 5 |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Step 5 |
 | `POST /api/sessions/:session/migrate`<br>`GET /api/sessions/:session/migrations`<br>`POST /api/sessions/:session/migrations/:migration/cancel` | Moving a session to another host | Step 5 |
@@ -203,11 +211,11 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 35 are now
 | All sessions, and opening one by its ID | The hosts' lists. An ID means a session on one host; the app looks for it among the hosts of its workspaces |
 | A shared session, for someone who is no member (`#/shared/…`) | Waits: [an open question](mesh.md#open-questions) |
 | Joining a workspace by a link (`#/join/…`) | Joining by a code, pasted or opened as a link |
-| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. Git identity, GitHub, Git and document accounts, MCP connections: wait for step 6. Requests to join: gone |
+| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. Git identity, document accounts, MCP connections: wait for step 6. Requests to join: gone |
 | Settings › Password | Gone |
 | Settings › Notifications, and showing them | Wait for step 7 |
-| Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. A host's other pages (models, compaction, admins, host commands, extensions, trusting it with accounts): wait |
-| Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups, its repositories, its network policy, what its members offer it, and its settings for transcripts, attached files, cache warming, automatic packing and the sessions that sessions start: the logs. Deleting and restoring, the invite link, requests to join and adding a member by an ID: gone. Sources, accounts brought to it, push identities, MCP servers, extensions, the database, build caches, memory, schedules, presets and the export: wait |
+| Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. Trusting one of one's own hosts with one's tokens: a setting of the person's log ([the hosts a person trusts](mesh-credentials.md#the-hosts-a-person-trusts)); nobody's token goes to another person's host. A host's other pages (models, compaction, admins, host commands, extensions): wait |
+| Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups, its repositories, its network policy, what its members offer it, its extensions, the accounts lent to it, and its settings for transcripts, attached files, cache warming, automatic packing and the sessions that sessions start: the logs. Deleting and restoring, the invite link, requests to join, adding a member by an ID, push identities and GitHub reach: gone. Sources, MCP servers, the database, build caches, memory, schedules, presets and the export: wait |
 | Settings › Sharing MCP servers | Waits for step 6 |
 | Settings › Administration | Gone: nobody administers a mesh |
 | Settings › Local hosts (the desktop builds) | A host this app starts was paired with a Pikibun server by a code the app made there: gone. Starting one that needs no Pikibun server: the host is built, and starts alone on a `start` that names no server ([its note](mesh-host-alone.md#the-apps-host)); the screen that asks it so waits |

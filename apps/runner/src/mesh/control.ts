@@ -1,3 +1,4 @@
+import { HostSettings } from "./host-settings.js";
 import { randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,11 +8,12 @@ import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
 import type { LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
+import { trustedHostKey, trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import { repositoryFromAddress, sameRepository, workspaceRepositories } from "../../../../packages/shared/src/mesh-workspace.js";
 import { gitProviders, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { offerAnswers, type MemberRole, type OfferAnswer } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
-import { createFilled } from "../identity.js";
+import { createFilled } from "../private-file.js";
 import { ImportedMembers } from "../imported-members.js";
 import type { HostLogs } from "./logs.js";
 import { MeshSessions } from "./sessions.js";
@@ -24,6 +26,9 @@ const FILE_LIMIT = 2 * 1024 * 1024;
 const ASK = /^([A-Za-z0-9_-]{22})\.ask\.json$/;
 
 export type MeshCommand =
+  | { type: "host" }
+  | { type: "host-config"; change: Record<string, Json> }
+  | { type: "host-model"; provider: string; modelId: string; enabled: boolean }
   | { type: "enrol-code"; browser?: boolean }
   | { type: "join"; code: string }
   | { type: "recover"; code: string; person: string; from: string }
@@ -37,12 +42,16 @@ export type MeshCommand =
   | { type: "rename"; workspace: string; name: string }
   | { type: "hand-over"; workspace: string; member: string; former: string }
   | { type: "follow"; workspace: string; successor: string }
-  | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string } }
+  | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string }; sections?: Record<string, Json> }
   | { type: "setting"; workspace: string; key: string; value: Json }
   | { type: "share"; workspace: string; shared: boolean }
   | { type: "repository"; workspace: string; add?: { address: string; provider?: string; ref?: string; lfs?: boolean }; remove?: string }
   | { type: "network"; workspace: string; policy: Json }
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
+  | { type: "extension"; workspace: string; extension: Json; offered: boolean }
+  | { type: "trust"; device?: string; trusted: boolean }
+  | { type: "forget"; credential: string }
+  | { type: "credentials-sync" }
   | { type: "offers"; workspace: string }
   | { type: "answer"; workspace: string; offer: string; answer: string | null }
   | { type: "hosted"; workspace: string; host?: string }
@@ -65,6 +74,17 @@ async function hosted(logs: HostLogs, sessions: MeshSessions, workspace: string,
 }
 
 export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given?: MeshSessions): Promise<unknown> {
+  if (command.type === "host" || command.type === "host-config" || command.type === "host-model") {
+    const host = given?.host;
+    const settings = new HostSettings(logs.directory);
+    if (command.type === "host-config") return { config: host ? await host.configure(command.change) : await settings.change(command.change) };
+    if (command.type === "host-model") {
+      await (host ? host.model(command.provider, command.modelId, command.enabled) : settings.setModel(command.provider, command.modelId, command.enabled));
+      return { provider: command.provider, modelId: command.modelId, enabled: command.enabled };
+    }
+    if (host) return host.describe();
+    return { config: await settings.config(), disabled: [...await settings.disabled()].map(key => (JSON.parse(key) as string[]).join("/")) };
+  }
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
   if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
@@ -92,6 +112,19 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   }
   if (command.type === "network") return logs.setNetwork(command.workspace, command.policy);
   if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
+  if (command.type === "extension") return logs.offerExtension(command.workspace, command.extension, command.offered);
+  if (command.type === "trust" || command.type === "forget" || command.type === "credentials-sync") {
+    const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
+    if (command.type === "forget") return sessions.own.forget(command.credential);
+    if (command.type === "trust") {
+      const { state } = await logs.me();
+      const device = command.device ?? logs.device;
+      if (!state.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(404, "That isn't one of your hosts");
+      await logs.set(trustedHostKey(device), command.trusted ? true : null);
+    }
+    await sessions.own.sync();
+    return { trusted: trustedHosts((await logs.me()).state) };
+  }
   if (command.type === "offers") {
     const state = await logs.store.workspace(command.workspace);
     if (!state) throw new MeshError(404, "This host doesn't keep that workspace");
@@ -137,7 +170,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     return logs.handOver(command.workspace, command.member, command.former as MemberRole);
   }
   if (command.type === "follow") return logs.follow(command.workspace, command.successor);
-  if (command.type === "import") return { workspace: await logs.importWorkspace(command.name, command.source) };
+  if (command.type === "import") return { workspace: await logs.importWorkspace(command.name, command.source, command.sections ?? {}) };
   return logs.sync();
 }
 

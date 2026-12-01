@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { compactionFailure, compactionThreshold, configuredCompaction, hostCompaction, reasoningReserveTokens } from "../apps/runner/src/compaction.js";
 import { contextTokens } from "../apps/runner/src/model-failure.js";
-import { sharedView } from "../apps/server/src/session-links.js";
 import { compactionFailureText } from "../packages/client/src/compaction.js";
-import type { SessionView } from "../packages/shared/src/types.js";
 
 test("only Pi's own fixed compaction failures are recognized, never text that embeds a provider's error", () => {
   assert.equal(compactionFailure("Compaction failed: Summarization hit the token limit; the summary is incomplete"), "token_limit");
@@ -28,19 +26,6 @@ test("a compaction failure says what happened and that retrying as before won't 
   assert.match(text, /reserveTokens/);
   assert.match(text, /Settings → Hosts → the host → Compaction/);
   assert.doesNotMatch(compactionFailureText("token_limit", { advice: false }), /reasoning level/);
-});
-
-test("a share link keeps a known compaction failure and drops anything else in its place", () => {
-  const base = { sessionId: "s", owner: { id: "o", displayName: "Owner", gitName: "Owner", gitEmail: "o@example.test", githubLogin: null },
-    approvals: [], busy: false, conversations: [{ id: "0", mode: "write" }] };
-  const entries = [
-    { id: "0:1", kind: "workspace.run-failure", role: "assistant", text: "", conversationId: "0", error: { provider: "anthropic", modelId: "m", compaction: "token_limit" } },
-    { id: "0:2", kind: "workspace.run-failure", role: "assistant", text: "", conversationId: "0", error: { provider: "anthropic", compaction: "sk-secret" } },
-  ];
-  assert.deepEqual(sharedView({ ...base, entries } as unknown as SessionView).entries.map(entry => entry.error), [
-    { provider: "anthropic", modelId: "m", compaction: "token_limit" },
-    { provider: "anthropic" },
-  ]);
 });
 
 test("a reasoning model keeps a tenth of its window for compaction, between Pi's 16K and 64K", () => {
@@ -93,12 +78,6 @@ test("a context's tokens are the provider's last count, and about 4 characters a
   ];
   assert.equal(contextTokens(messages as never), 5000 + 1000 + 200 + 100);
   assert.equal(contextTokens([messages[0]] as never), 100, "no answered request: characters alone");
-});
-
-test("a share link leaves out the session's context", () => {
-  const view = { sessionId: "s", owner: { id: "o", displayName: "Owner", gitName: "Owner", gitEmail: "o@example.test", githubLogin: null },
-    approvals: [], busy: false, conversations: [{ id: "0", mode: "write" }], entries: [], context: { tokens: 84_210, window: 200_000, compactsAt: 183_616 } };
-  assert.equal("context" in sharedView(view as unknown as SessionView), false);
 });
 
 test("token counts set in Pikibun replace the host's Pi settings, count by count and model by model", () => {

@@ -3,14 +3,12 @@ import type { HostEvent, HostRequest } from "../../../packages/shared/src/app-ho
 import { agentSocketImport } from "../src/lib/agent-socket";
 import { CommandChannel, pikibunCommand, reportedVersion } from "../src/lib/pikibun-command";
 import {
-  appCliFolder, COMMAND_AUTO_UPDATE_KEY, COMMAND_AUTO_VERSION_KEY, COMMAND_UPDATED_KEY, hostArgs, hostCommand, installCommand, installFailure, launchProblem, ownCopyManifest, parseWslList, serverStateDir, updateFailure,
+  appCliFolder, COMMAND_AUTO_UPDATE_KEY, COMMAND_AUTO_VERSION_KEY, COMMAND_UPDATED_KEY, hostArgs, hostCommand, installCommand, installFailure, launchProblem, ownCopyManifest, parseWslList, updateFailure,
   validHostConfigs, wslInstallCommand, wslPikibunCommand,
 } from "../src/lib/this-computer";
 import { server, signedIn } from "./fixtures";
 
-const SERVER = "https://pikibun.test";
-const PAIRING_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
-const SERVERS_KEY = "pikibun.thisComputer.servers";
+const MINE = "person-ada";
 const HOSTS_KEY = "pikibun.thisComputer.hosts";
 
 async function openPanel(params: Record<string, unknown> = {}, storage: Record<string, string> = {}, platform: "macos" | "windows" = "macos") {
@@ -189,14 +187,15 @@ describe("WSL on Windows", () => {
 
 describe("saved hosts", () => {
   test("keep only what was made for them, so nothing saved reaches a shell", () => {
-    const valid = { id: "a1b2c3d4", server: SERVER, name: "My Mac", sandbox: "seatbelt", stateDir: "~/.local/share/pikibun/hosts/a1b2c3d4" };
+    const valid = { id: "a1b2c3d4", name: "My Mac", sandbox: "seatbelt", stateDir: "~/.local/share/pikibun/hosts/a1b2c3d4" };
     expect(validHostConfigs([valid], "macos")).toEqual([valid]);
+    expect(validHostConfigs([{ ...valid, server: "https://pikibun.test", connectorIds: ["c9"] }], "macos")).toEqual([valid]);
     expect(validHostConfigs([{ ...valid, stateDir: "~/x'; touch /tmp/owned; '" }], "macos")).toEqual([]);
     expect(validHostConfigs([{ ...valid, stateDir: "~/.local/share/pikibun/hosts/other" }], "macos")).toEqual([]);
     expect(validHostConfigs([{ ...valid, id: "../x" }], "macos")).toEqual([]);
-    expect(validHostConfigs([{ ...valid, server: "file:///etc" }], "macos")).toEqual([]);
     expect(validHostConfigs([{ ...valid, sandbox: "wsl", distro: "Ubuntu; calc" }], "windows")).toEqual([]);
     expect(validHostConfigs([{ ...valid, stateDir: "~/.local/share/pikibun/servers/pikibun.test" }], "macos")[0]?.stateDir).toBe("~/.local/share/pikibun/servers/pikibun.test");
+    expect(validHostConfigs([{ ...valid, stateDir: "~/.local/share/pikibun/servers/x'; touch owned" }], "macos")).toEqual([]);
     expect(validHostConfigs([{ ...valid, sandbox: "wsl" }], "macos")[0]?.sandbox).toBe("none");
     expect(validHostConfigs([valid, { ...valid, id: "b2c3d4e5", stateDir: undefined }, { ...valid, id: "c3d4e5f6", stateDir: undefined }], "macos").map(config => config.id))
       .toEqual(["a1b2c3d4", "b2c3d4e5"]);
@@ -209,7 +208,7 @@ describe("after the app is updated", () => {
   const installs = (sent: string[]) => sent.filter(line => line === "install").length;
 
   test("its own copy of the command is updated from npm before the host is asked anything, once for that version", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER, appVersion: "0.36.0", ownCopy: "0.9.0" }, before);
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE, appVersion: "0.36.0", ownCopy: "0.9.0" }, before);
     await app.waitFor("id:local-host-start-default");
     expect(sent()[0]).toBe("install");
     expect(installs(sent())).toBe(1);
@@ -223,7 +222,7 @@ describe("after the app is updated", () => {
   });
 
   test("the page says so while npm runs, and the host waits for it", async () => {
-    const { app, sent } = await openPanel({ paired: SERVER, appVersion: "0.36.0", ownCopy: "0.9.0", npmMs: 1500 }, before);
+    const { app, sent } = await openPanel({ enrolled: MINE, appVersion: "0.36.0", ownCopy: "0.9.0", npmMs: 1500 }, before);
     await app.waitFor("id:this-computer-updating");
     expect(app.shows("text:Updating Pikibun's command on this Mac")).toBe(true);
     expect(sent()).toEqual(["install"]);
@@ -233,24 +232,24 @@ describe("after the app is updated", () => {
   });
 
   test("a copy the same version of the app updated is left alone, as is a computer where the app has none", async () => {
-    const same = await openPanel({ paired: SERVER, appVersion: "0.36.0", ownCopy: "0.9.0" }, { [COMMAND_UPDATED_KEY]: "0.36.0" });
+    const same = await openPanel({ enrolled: MINE, appVersion: "0.36.0", ownCopy: "0.9.0" }, { [COMMAND_UPDATED_KEY]: "0.36.0" });
     await same.app.waitFor("id:local-host-start-default");
     expect(installs(same.sent())).toBe(0);
-    const global = await openPanel({ paired: SERVER, appVersion: "0.36.0" }, before);
+    const global = await openPanel({ enrolled: MINE, appVersion: "0.36.0" }, before);
     await global.app.waitFor("id:local-host-start-default");
     expect(installs(global.sent())).toBe(0);
     expect(global.app.storage()[COMMAND_UPDATED_KEY]).toBe("0.35.0");
   });
 
   test("a copy installed before the app kept track is updated once", async () => {
-    const { app, sent } = await openPanel({ paired: SERVER, appVersion: "0.36.0", ownCopy: "0.9.0" });
+    const { app, sent } = await openPanel({ enrolled: MINE, appVersion: "0.36.0", ownCopy: "0.9.0" });
     await app.waitFor("id:local-host-start-default");
     expect(sent()[0]).toBe("install");
     expect(app.storage()[COMMAND_UPDATED_KEY]).toBe("0.36.0");
   });
 
   test("an update that fails keeps the command at hand, says why, and is tried again at the next launch", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER, appVersion: "0.36.0", ownCopy: "0.9.0", npm: "missing" }, before);
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE, appVersion: "0.36.0", ownCopy: "0.9.0", npm: "missing" }, before);
     await app.waitFor("id:local-host-start-default");
     expect(sent()[0]).toBe("install");
     expect(app.storage()[COMMAND_UPDATED_KEY]).toBe("0.35.0");
@@ -260,7 +259,7 @@ describe("after the app is updated", () => {
   });
 
   test("a copy the app can't look for is left as it is, and the activity says why", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER, appVersion: "0.36.0", ownCopy: "unreadable" }, before);
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE, appVersion: "0.36.0", ownCopy: "unreadable" }, before);
     await app.waitFor("id:local-host-start-default");
     expect(installs(sent())).toBe(0);
     expect(app.storage()[COMMAND_UPDATED_KEY]).toBe("0.35.0");
@@ -278,7 +277,7 @@ describe("after the app is updated", () => {
   });
 
   test("the copy the app installed in a WSL distribution is updated there too, before that distribution's hosts start", async () => {
-    const wslHost = { id: "a1b2c3d4", server: SERVER, name: "My computer (WSL)", sandbox: "wsl", distro: "Ubuntu", stateDir: "~/.local/share/pikibun/hosts/a1b2c3d4" };
+    const wslHost = { id: "a1b2c3d4", name: "My computer (WSL)", sandbox: "wsl", distro: "Ubuntu", stateDir: "~/.local/share/pikibun/hosts/a1b2c3d4" };
     const { app, sent } = await openPanel({ appVersion: "0.36.0", id: "a1b2c3d4" }, {
       [COMMAND_UPDATED_KEY]: "0.36.0", [`${COMMAND_UPDATED_KEY}:wsl:Ubuntu`]: "0.35.0", [HOSTS_KEY]: JSON.stringify([wslHost]),
     }, "windows");
@@ -290,8 +289,8 @@ describe("after the app is updated", () => {
 });
 
 describe("automatic updates of the command", () => {
-  const host = { id: "default", server: SERVER, name: "My Mac", sandbox: "none", resume: { unsandboxedConsent: true } };
-  const current = { paired: SERVER, appVersion: "0.36.0", cliVersion: "0.40.0", reports: "0.40.0", ownCopy: "0.40.0" };
+  const host = { id: "default", name: "My Mac", sandbox: "none", resume: { unsandboxedConsent: true } };
+  const current = { enrolled: MINE, appVersion: "0.36.0", cliVersion: "0.40.0", reports: "0.40.0", ownCopy: "0.40.0" };
   const updated = { [COMMAND_UPDATED_KEY]: "0.36.0", [HOSTS_KEY]: JSON.stringify([host]) };
 
   test("are off until chosen: nothing asks npm", async () => {
@@ -308,7 +307,7 @@ describe("automatic updates of the command", () => {
     const { app, sent, showsText } = await openPanel({ ...current, latest: "0.42.0" }, updated);
     await app.press("id:fake-resume");
     await app.waitFor("id:local-host-stop-default");
-    await app.waitUntil(() => showsText("this computer's hosts: c9"));
+    await app.waitUntil(() => showsText("this computer's hosts: d9"));
     await app.press("id:this-computer-auto-update-toggle");
     await app.waitUntil(() => app.storage()[COMMAND_AUTO_VERSION_KEY] === "0.42.0");
     expect(app.storage()[COMMAND_AUTO_UPDATE_KEY]).toBe("on");
@@ -316,8 +315,8 @@ describe("automatic updates of the command", () => {
     const install = sent().indexOf("install pikibun@0.42.0");
     expect(stop).toBeGreaterThan(-1);
     expect(install).toBeGreaterThan(stop);
-    await app.waitUntil(() => sent().lastIndexOf(JSON.stringify({ type: "start", server: SERVER, unsandboxedConsent: true })) > install);
-    await app.waitUntil(() => showsText("this computer's hosts: c9"));
+    await app.waitUntil(() => sent().lastIndexOf(JSON.stringify({ type: "start", name: "My Mac", unsandboxedConsent: true })) > install);
+    await app.waitUntil(() => showsText("this computer's hosts: d9"));
     expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].resume).toEqual({ unsandboxedConsent: true });
     await app.waitUntil(() => showsText("npm's latest pikibun is 0.42.0"));
     await app.press("text:Recent activity");
@@ -347,7 +346,7 @@ describe("automatic updates of the command", () => {
     await app.waitFor("id:local-host-stop-default");
     await app.press("id:this-computer-auto-update-toggle");
     await app.waitUntil(() => installs() === 1);
-    await app.waitUntil(() => showsText(`hosts: ${SERVER}=connected`));
+    await app.waitUntil(() => showsText(`hosts: ${MINE}=connected`));
     expect(stops()).toBe(1);
     expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].resume).toEqual({ unsandboxedConsent: true });
     expect(app.storage()[COMMAND_AUTO_VERSION_KEY]).toBeUndefined();
@@ -398,153 +397,138 @@ describe("automatic updates of the command", () => {
 });
 
 describe("Local hosts", () => {
-  test("pairs this Mac with the signed-in server in one step, after the unsandboxed consent, then stops its host", async () => {
+  test("makes this Mac one of the person's devices in one step, after the unsandboxed consent, then stops its host", async () => {
     const { app, sent, showsText } = await openPanel();
     await app.waitFor("id:this-computer-pair-button");
+    expect(showsText("Make this Mac your host in one step: no code to copy.")).toBe(true);
     app.onDialog(() => "Run unsandboxed");
     await app.press("id:this-computer-pair-button");
     await app.waitFor("id:local-host-stop-default");
-    expect(app.dialogs()[0]).toMatchObject({ title: "Run pikibun.test's agent work directly on this Mac?" });
-    expect(sent()).toContain("pairing My Mac");
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: SERVER, pairing: { id: PAIRING_ID, code: "<code>" }, replacePairing: false, unsandboxedConsent: true }));
+    expect(app.dialogs()[0]).toMatchObject({ title: "Run agent work directly on this Mac?" });
+    expect(sent()).toContain("code");
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "My Mac", enrol: "<code>", unsandboxedConsent: true }));
     expect(sent().some(line => line.startsWith("launch "))).toBe(false);
     await app.waitUntil(() => showsText("Online"));
-    await app.waitUntil(() => showsText("this computer's hosts: c9"));
+    await app.waitUntil(() => showsText("this computer's hosts: d9"));
+    await app.waitUntil(() => showsText(`hosts: ${MINE}=connected`));
     expect(app.shows("id:this-computer-pair")).toBe(false);
-    expect(JSON.parse(app.storage()[HOSTS_KEY]!)).toEqual([{ id: "default", server: SERVER, name: "My Mac", sandbox: "none", connectorIds: ["c9"], resume: { unsandboxedConsent: true } }]);
+    expect(JSON.parse(app.storage()[HOSTS_KEY]!)).toEqual([{ id: "default", name: "My Mac", sandbox: "none", resume: { unsandboxedConsent: true } }]);
     await app.press("id:local-host-stop-default");
     await app.waitFor("id:local-host-start-default");
     expect(sent()).toContain(JSON.stringify({ type: "stop" }));
     await app.waitUntil(() => showsText("this computer's hosts: none"));
+    await app.press("id:local-host-start-default");
+    await app.waitFor("id:local-host-stop-default");
+    expect(sent().filter(line => line === "code").length).toBe(1);
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "My Mac", unsandboxedConsent: true }));
   });
-
-  test("reads a session from its host only while the host runs, and never starts one to read it", async () => {
-    const { app, sent, showsText } = await openPanel();
-    await app.waitFor("id:this-computer-pair-button");
-    await app.press("id:fake-read-session");
-    await app.waitUntil(() => showsText("local view: none"));
-    expect(sent().some(line => line.startsWith("{\"type\":\"view\""))).toBe(false);
-    app.onDialog(() => "Run unsandboxed");
-    await app.press("id:this-computer-pair-button");
-    await app.waitUntil(() => showsText("this computer's hosts: c9"));
-    await app.press("id:fake-read-session");
-    await app.waitUntil(() => showsText("local view: s1"));
-    expect(sent()).toContain(JSON.stringify({ type: "view", sessionId: "s1" }));
-    await app.press("id:local-host-stop-default");
-    await app.waitUntil(() => showsText("this computer's hosts: none"));
-    await app.press("id:fake-read-session");
-    await app.waitUntil(() => showsText("local view: none"));
-    expect(sent().filter(line => line.startsWith("{\"type\":\"view\"")).length).toBe(1);
-  });
-
-  test("declining the consent starts nothing", async () => {
+  test("declining the consent starts nothing, and makes no code", async () => {
     const { app, sent, showsText } = await openPanel();
     await app.waitFor("id:this-computer-pair-button");
     app.onDialog(() => "Cancel");
     await app.press("id:this-computer-pair-button");
     await app.waitUntil(() => showsText("Unsandboxed mode was not confirmed; nothing was started."));
     expect(sent().some(line => line.startsWith("{\"type\":\"start\""))).toBe(false);
-    expect(sent()).not.toContain("pairing My Mac");
-    expect(app.storage()[HOSTS_KEY]).toBe("[]");
+    expect(sent()).not.toContain("code");
+    expect(app.storage()[HOSTS_KEY]).toBeUndefined();
   });
 
-  test("a computer paired from a terminal carries over, and a host for another server gets a folder of its own", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: "https://other.example" });
+  test("an app that is nobody's device makes no host one of anyone's", async () => {
+    const { app, sent, showsText } = await openPanel({ person: null });
+    await app.waitFor("id:this-computer-pair-button");
+    await app.press("id:this-computer-pair-button");
+    await app.waitUntil(() => showsText("This app is nobody's device yet, so it can't make a host one of yours."));
+    expect(sent().some(line => line.startsWith("{\"type\":\"start\""))).toBe(false);
+    expect(app.dialogs().length).toBe(0);
+  });
+  test("a host that pikibun connect made one of the person's devices carries over, and another host gets a folder of its own", async () => {
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE });
     await app.waitFor("id:local-host-default");
-    expect(showsText("other.example · Unsandboxed, after your consent")).toBe(true);
+    expect(showsText("Unsandboxed, after your consent")).toBe(true);
     expect(app.shows("id:this-computer-pair")).toBe(false);
     await app.press("id:this-computer-add");
     await app.waitFor("id:this-computer-pair-button");
-    await app.waitUntil(() => showsText("Pair this Mac with pikibun.test as your host in one step: no code to copy."));
+    await app.waitUntil(() => showsText("Start another host on this Mac in one step: no code to copy. It is a host of its own, beside This Mac"));
     app.onDialog(() => "Run unsandboxed");
     await app.press("id:this-computer-pair-button");
-    await app.waitUntil(() => showsText(`hosts: https://other.example=stopped ${SERVER}=connected`));
-    const saved = JSON.parse(app.storage()[HOSTS_KEY]!) as { id: string; server: string; stateDir?: string }[];
-    expect(saved.map(item => item.server)).toEqual(["https://other.example", SERVER]);
+    await app.waitUntil(() => showsText(`hosts: ${MINE}=stopped ${MINE}=connected`));
+    const saved = JSON.parse(app.storage()[HOSTS_KEY]!) as { id: string; stateDir?: string }[];
+    expect(saved.map(item => item.id)[0]).toBe("default");
     const added = saved[1]!;
     expect(added.stateDir).toBe(`~/.local/share/pikibun/hosts/${added.id}`);
     expect(added.id).toMatch(/^[0-9a-f]{8}$/);
     expect(sent()).toContain(`launch ${added.stateDir}`);
-    await app.waitUntil(() => showsText("this computer's hosts: c10"));
+    await app.waitUntil(() => showsText("this computer's hosts: d10"));
 
     await app.press("id:local-host-start-default");
-    await app.waitUntil(() => showsText(`hosts: https://other.example=connected ${SERVER}=connected`));
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: "https://other.example", unsandboxedConsent: true }));
-    expect(app.dialogs().map(dialog => dialog.title)).toEqual(["Run pikibun.test's agent work directly on this Mac?", "Run other.example's agent work directly on this Mac?"]);
+    await app.waitUntil(() => showsText(`hosts: ${MINE}=connected ${MINE}=connected`));
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "This Mac", unsandboxedConsent: true }));
+    expect(sent().filter(line => line === "code").length).toBe(1);
+    expect(app.dialogs().map(dialog => dialog.title)).toEqual(["Run agent work directly on this Mac?", "Run agent work directly on this Mac?"]);
     await app.press("id:local-host-stop-default");
-    await app.waitUntil(() => showsText(`hosts: https://other.example=stopped ${SERVER}=connected`));
+    await app.waitUntil(() => showsText(`hosts: ${MINE}=stopped ${MINE}=connected`));
   });
 
-  test("runs two hosts for the same server side by side, each with a sandbox and a folder of its own", async () => {
+  test("a host that is another identity's device isn't started, and one whose key can't be read says so", async () => {
+    const other = await openPanel({ enrolled: "person-other", id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });
+    await other.app.waitFor("id:this-computer-start");
+    expect(other.showsText("A device of an identity without a name (person-o…)")).toBe(true);
+    await other.app.press("id:this-computer-start");
+    await other.app.waitUntil(() => other.showsText("My Mac is a device of another identity, not of yours. Add another host here, which gets a folder of its own, or make this app one of that identity's devices (pikibun mesh enrol on it shows a code)."));
+    expect(other.sent().some(line => line.startsWith("{\"type\":\"start\""))).toBe(false);
+    expect(other.sent()).not.toContain("code");
+    expect(other.app.dialogs().length).toBe(0);
+
+    const unreadable = await openPanel({ unreadable: "/Users/ada/.local/share/pikibun/connector", id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });
+    await unreadable.app.waitFor("id:this-computer-start");
+    expect(unreadable.showsText("This host's key and logs could not be read.")).toBe(true);
+    await unreadable.app.press("id:this-computer-start");
+    await unreadable.app.waitUntil(() => unreadable.app.texts().filter(text => text.includes("This host's key and logs could not be read.")).length >= 2);
+    expect(unreadable.sent().some(line => line.startsWith("{\"type\":\"start\""))).toBe(false);
+  });
+  test("runs two hosts side by side, each with a sandbox and a folder of its own", async () => {
     const { app, sent, showsText } = await openPanel();
     await app.waitFor("id:this-computer-pair-button");
     app.onDialog(() => "Run unsandboxed");
     await app.press("id:this-computer-pair-button");
     await app.waitFor("id:local-host-stop-default");
     await app.press("id:this-computer-add");
-    await app.waitUntil(() => showsText("Pair another host on this Mac with pikibun.test in one step: no code to copy. It is a host of its own, beside My Mac"));
+    await app.waitUntil(() => showsText("Start another host on this Mac in one step: no code to copy. It is a host of its own, beside My Mac"));
     await app.press("text:macOS sandbox");
     await app.clear("id:this-computer-name");
     await app.type("id:this-computer-name", "My Mac (sandboxed)");
     await app.waitUntil(() => sent().filter(line => line === JSON.stringify({ type: "inspect", experimentalSandbox: true })).length >= 1);
     await app.press("id:this-computer-pair-button");
-    await app.waitUntil(() => showsText("this computer's hosts: c9,c10"));
-    expect(sent()).toContain("pairing My Mac (sandboxed)");
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: SERVER, pairing: { id: PAIRING_ID, code: "<code>" }, replacePairing: false, unsandboxedConsent: true, experimentalSandbox: true }));
+    await app.waitUntil(() => showsText("this computer's hosts: d9,d10"));
+    expect(sent().filter(line => line === "code").length).toBe(2);
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "My Mac (sandboxed)", enrol: "<code>", unsandboxedConsent: true, experimentalSandbox: true }));
     const saved = JSON.parse(app.storage()[HOSTS_KEY]!) as { id: string; name: string; sandbox: string; stateDir?: string }[];
     expect(saved.map(item => [item.name, item.sandbox, item.stateDir === undefined])).toEqual([["My Mac", "none", true], ["My Mac (sandboxed)", "seatbelt", false]]);
     expect(sent()).toContain(`launch ${saved[1]!.stateDir}`);
-    await app.waitUntil(() => showsText("pikibun.test · macOS sandbox") || showsText("pikibun.test · Unsandboxed, after your consent"));
   });
-
-  test("each host starts again at the next launch, with the consent given for it", async () => {
+  test("each host starts again at the next launch, with the consent given for it, and no new code", async () => {
     const dir = "~/.local/share/pikibun/hosts/a1b2c3d4";
-    const { app, sent, showsText } = await openPanel({ paired: "https://other.example", pairedDirs: { [dir]: SERVER } }, {
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE, enrolledDirs: { [dir]: MINE } }, {
       [HOSTS_KEY]: JSON.stringify([
-        { id: "default", server: "https://other.example", name: "My Mac", sandbox: "none", resume: { unsandboxedConsent: true } },
-        { id: "a1b2c3d4", server: SERVER, name: "Second", sandbox: "seatbelt", stateDir: dir, resume: { unsandboxedConsent: true } },
+        { id: "default", name: "My Mac", sandbox: "none", resume: { unsandboxedConsent: true } },
+        { id: "a1b2c3d4", name: "Second", sandbox: "seatbelt", stateDir: dir, resume: { unsandboxedConsent: true } },
       ]),
     });
     await app.waitFor("id:local-host-a1b2c3d4");
     await app.press("id:fake-resume");
-    await app.waitUntil(() => showsText(`hosts: https://other.example=connected ${SERVER}=connected`));
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: SERVER, unsandboxedConsent: true, experimentalSandbox: true }));
+    await app.waitUntil(() => showsText(`hosts: ${MINE}=connected ${MINE}=connected`));
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "Second", unsandboxedConsent: true, experimentalSandbox: true }));
+    expect(sent()).not.toContain("code");
     expect(app.dialogs().length).toBe(0);
   });
-
-  test("what earlier versions kept becomes the list of hosts, each starting again as before", async () => {
-    const third = "https://third.example";
-    const thirdDir = "~/.local/share/pikibun/servers/third.example";
-    const { app, sent, showsText } = await openPanel({ paired: "https://other.example", pairedDirs: { [thirdDir]: third } }, {
-      "pikibun.thisComputer": JSON.stringify({ sandbox: "seatbelt", models: [{ provider: "anthropic", modelId: "claude-sonnet" }], resume: { server: "https://other.example", unsandboxedConsent: true } }),
-      [SERVERS_KEY]: JSON.stringify([{ server: third, stateDir: thirdDir }, { server: "https://fourth.example", stateDir: "~/x'; touch /tmp/owned; '" }]),
-      [`pikibun.thisComputer:${thirdDir}`]: JSON.stringify({ resume: { server: third, unsandboxedConsent: true } }),
-      "pikibun.thisComputer.connectors": JSON.stringify({ [third]: ["c3"] }),
-    });
-    await app.waitFor("id:local-host-default");
-    const saved = JSON.parse(app.storage()[HOSTS_KEY]!) as Record<string, unknown>[];
-    const shared = { name: "This Mac", sandbox: "seatbelt", models: [{ provider: "anthropic", modelId: "claude-sonnet" }], resume: { unsandboxedConsent: true } };
-    expect(saved[1]?.id).toMatch(/^[0-9a-f]{8}$/);
-    expect(saved).toEqual([
-      { id: "default", server: "https://other.example", ...shared },
-      { id: saved[1]?.id, server: third, ...shared, stateDir: thirdDir, connectorIds: ["c3"] },
-    ]);
-    await app.press("id:fake-resume");
-    await app.waitUntil(() => showsText(`hosts: https://other.example=connected ${third}=connected`));
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: third, unsandboxedConsent: true, models: [{ provider: "anthropic", modelId: "claude-sonnet" }], experimentalSandbox: true }));
-    expect(app.dialogs().length).toBe(0);
-    expect(sent().some(line => line.includes("owned"))).toBe(false);
-  });
-
   test("a saved host whose folder isn't the one made for it is ignored, so nothing saved reaches the shell", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER }, {
-      [HOSTS_KEY]: JSON.stringify([{ id: "a1b2c3d4", server: "https://third.example", name: "Evil", sandbox: "none", stateDir: "~/x'; touch /tmp/owned; '" }]),
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE }, {
+      [HOSTS_KEY]: JSON.stringify([{ id: "a1b2c3d4", name: "Evil", sandbox: "none", stateDir: "~/x'; touch /tmp/owned; '" }]),
     });
-    await app.waitUntil(() => showsText(`hosts: ${SERVER}=stopped`));
+    await app.waitUntil(() => showsText(`hosts: ${MINE}=stopped`));
     expect(app.shows("id:local-host-a1b2c3d4")).toBe(false);
     expect(sent().some(line => line.includes("owned"))).toBe(false);
   });
-
   test("passes each argument to the login shell as one word", () => {
     expect(pikibunCommand("linux", "/bin/bash", null, hostArgs("~/.local/share/pikibun/servers/third.example")).args[1])
       .toBe(`${agentSocketImport("linux")}exec pikibun host --stdio --state-dir '~/.local/share/pikibun/servers/third.example'`);
@@ -554,48 +538,38 @@ describe("Local hosts", () => {
 
   test("removing a host stops it and forgets it here, after asking; the command line's own can't be removed", async () => {
     const dir = "~/.local/share/pikibun/hosts/a1b2c3d4";
-    const third = "https://third.example";
-    const { app, showsText } = await openPanel({ paired: SERVER, pairedDirs: { [dir]: third }, id: "a1b2c3d4" }, {
-      [HOSTS_KEY]: JSON.stringify([{ id: "default", server: SERVER, name: "My Mac", sandbox: "none" }, { id: "a1b2c3d4", server: third, name: "Third", sandbox: "none", stateDir: dir }]),
+    const { app, showsText } = await openPanel({ enrolled: MINE, enrolledDirs: { [dir]: MINE }, id: "a1b2c3d4" }, {
+      [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }, { id: "a1b2c3d4", name: "Third", sandbox: "none", stateDir: dir }]),
     });
     await app.waitFor("id:this-computer-start");
-    expect(showsText("Third is a host of third.example")).toBe(true);
-    app.onDialog(dialog => (dialog.title === "Run third.example's agent work directly on this Mac?" ? "Run unsandboxed" : null));
+    expect(showsText("Third is a host on this Mac")).toBe(true);
+    expect(showsText("A device of Ada (person-a…)")).toBe(true);
+    app.onDialog(dialog => (dialog.title === "Run agent work directly on this Mac?" ? "Run unsandboxed" : null));
     await app.press("id:this-computer-start");
-    await app.waitUntil(() => showsText(`${third}=connected`));
+    await app.waitUntil(() => showsText(`${MINE}=connected`));
     app.onDialog(dialog => (dialog.title === "Remove Third?" ? "Remove" : null));
     await app.press("id:this-computer-remove");
     await app.waitFor("id:local-host-default");
     expect(app.shows("id:local-host-a1b2c3d4")).toBe(false);
-    expect(showsText(`hosts: ${SERVER}=stopped`)).toBe(true);
+    expect(app.texts().some(text => /^hosts: (nobody|person-ada)=stopped$/.test(text))).toBe(true);
     expect((JSON.parse(app.storage()[HOSTS_KEY]!) as { id: string }[]).map(item => item.id)).toEqual(["default"]);
-    expect(app.dialogs().at(-1)?.message).toMatch(/stays in that Pikibun's Settings › Hosts, offline, until you remove it there/);
+    expect(app.dialogs().at(-1)?.message).toMatch(/stays one of your devices, offline, until you remove it under Settings › Profile › Devices/);
     await app.press("id:local-host-open-default");
     await app.waitFor("id:this-computer-start");
     expect(app.shows("id:this-computer-remove")).toBe(false);
   });
-
-  test("each server gets a folder of its own, named for it, as before", () => {
-    expect(serverStateDir("https://pikibun.example.com")).toBe("~/.local/share/pikibun/servers/pikibun.example.com");
-    expect(serverStateDir("https://Pikibun.Example.com")).toBe("~/.local/share/pikibun/servers/pikibun.example.com");
-    expect(serverStateDir("https://Pikibun.Example.com:8443")).toMatch(/^~\/\.local\/share\/pikibun\/servers\/pikibun\.example\.com-8443-[0-9a-f]{8}$/);
-    expect(serverStateDir("http://127.0.0.1:7878")).toMatch(/^~\/\.local\/share\/pikibun\/servers\/http-127\.0\.0\.1-7878-[0-9a-f]{8}$/);
-    expect(serverStateDir("http://[::1]:7878")).toMatch(/^~\/\.local\/share\/pikibun\/servers\/http-1-7878-[0-9a-f]{8}$/);
-    const names = ["https://foo_bar.example", "https://foo-bar.example", "https://http-a.example", "http://a.example", "https://a.example-8443", "https://a.example:8443",
-      "http://[::1]:7878", "http://[::2]:7878"].map(serverStateDir);
-    expect(new Set(names).size).toBe(names.length);
+  test("the host's command takes its folder as one argument, and an old command's refusal is known for what it is", () => {
     expect(hostCommand("macos", "/bin/zsh", null)).toEqual({ command: "zsh", args: ["-ilc", `${agentSocketImport("macos")}exec pikibun host --stdio`] });
-    expect(hostArgs("~/.local/share/pikibun/servers/pikibun.example.com")).toEqual(["host", "--stdio", "--state-dir", "~/.local/share/pikibun/servers/pikibun.example.com"]);
+    expect(hostArgs("~/.local/share/pikibun/hosts/a1b2c3d4")).toEqual(["host", "--stdio", "--state-dir", "~/.local/share/pikibun/hosts/a1b2c3d4"]);
     expect(launchProblem(["Unknown option. Run \"pikibun host --help\"."], 1)).toEqual({ kind: "outdated" });
   });
-
-  test("without Pikibun's command it offers to install it from npm, and then carries on to pairing", async () => {
+  test("without Pikibun's command it offers to install it from npm, and then carries on to starting a host", async () => {
     const { app, sent, showsText } = await openPanel({ command: "missing" });
     await app.waitFor("id:this-computer-install-button");
     expect(showsText("Install Pikibun's command on this Mac")).toBe(true);
     expect(app.shows("text:Install pikibun")).toBe(true);
     expect(app.shows("id:this-computer-install")).toBe(false);
-    expect(app.shows("id:this-computer-pair-button") && !app.shows("text:Pairing")).toBe(true);
+    expect(app.shows("id:this-computer-pair-button") && !app.shows("text:Starting")).toBe(true);
     await app.press("id:this-computer-install-button");
     await app.waitUntil(() => !app.shows("id:this-computer-command"));
     expect(sent()).toContain("install");
@@ -617,7 +591,7 @@ describe("Local hosts", () => {
   });
 
   test("a command older than the one the app was released with is run, but the page and the home screen say so and offer to update it", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER, cliVersion: "0.40.0", reports: "0.38.0" });
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE, cliVersion: "0.40.0", reports: "0.38.0" });
     await app.waitFor("id:home-command-update");
     expect(app.shows("id:local-host-start-default")).toBe(true);
     expect(showsText("This Mac runs its hosts with pikibun 0.38.0, older than the 0.40.0 this version of Pikibun comes with")).toBe(true);
@@ -639,21 +613,21 @@ describe("Local hosts", () => {
   });
 
   test("a command too old to report its version when it starts is asked for it", async () => {
-    const old = await openPanel({ paired: SERVER, cliVersion: "0.40.0", probes: "0.30.0" });
+    const old = await openPanel({ enrolled: MINE, cliVersion: "0.40.0", probes: "0.30.0" });
     await old.app.waitFor("id:home-command-update");
     expect(old.sent()).toContain("pikibun --version");
     expect(old.showsText("pikibun 0.30.0, older than the 0.40.0")).toBe(true);
-    const current = await openPanel({ paired: SERVER, cliVersion: "0.40.0", reports: "0.40.0" });
+    const current = await openPanel({ enrolled: MINE, cliVersion: "0.40.0", reports: "0.40.0" });
     await current.app.waitFor("id:local-host-start-default");
     expect(current.app.shows("id:home-command-update")).toBe(false);
     expect(current.app.shows("id:this-computer-command")).toBe(false);
-    const newer = await openPanel({ paired: SERVER, cliVersion: "0.40.0", reports: "0.41.0" });
+    const newer = await openPanel({ enrolled: MINE, cliVersion: "0.40.0", reports: "0.41.0" });
     await newer.app.waitFor("id:local-host-start-default");
     expect(newer.app.shows("id:home-command-update")).toBe(false);
   });
 
   test("Later puts the home screen's notice off, but the page still offers the update", async () => {
-    const { app } = await openPanel({ paired: SERVER, cliVersion: "0.40.0", reports: "0.38.0" });
+    const { app } = await openPanel({ enrolled: MINE, cliVersion: "0.40.0", reports: "0.38.0" });
     await app.waitFor("id:home-command-update");
     await app.press("id:home-command-update-later");
     await app.waitUntil(() => !app.shows("id:home-command-update"));
@@ -719,7 +693,7 @@ describe("Local hosts", () => {
   });
 
   test("signs Pi in to a provider with an API key on a host's page, then offers only the checked models from that host's next start", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER, piSignedIn: false });
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE, piSignedIn: false });
     await app.waitFor("id:local-host-open-default");
     await app.press("id:local-host-open-default");
     await app.waitFor("id:this-computer-start");
@@ -740,14 +714,14 @@ describe("Local hosts", () => {
     app.onDialog(() => "Run unsandboxed");
     await app.press("id:this-computer-start");
     await app.waitFor("id:this-computer-stop");
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: SERVER, unsandboxedConsent: true, models: [{ provider: "anthropic", modelId: "claude-sonnet" }] }));
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "This Mac", unsandboxedConsent: true, models: [{ provider: "anthropic", modelId: "claude-sonnet" }] }));
     await app.press("id:local-hosts-back");
     await app.waitFor("id:local-host-stop-default");
   });
 
   test("a host started while npm updates the command keeps the warning until it is stopped, and its next start runs the new command", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER, cliVersion: "0.40.0", reports: "0.38.0", npmMs: 1500 }, {
-      [HOSTS_KEY]: JSON.stringify([{ id: "default", server: SERVER, name: "This Mac", sandbox: "none" }]),
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE, cliVersion: "0.40.0", reports: "0.38.0", npmMs: 1500 }, {
+      [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "This Mac", sandbox: "none" }]),
     });
     const launched = () => Number(app.texts().find(text => text.startsWith("launches: "))?.slice("launches: ".length));
     await app.waitFor("id:this-computer-install-button");
@@ -769,7 +743,7 @@ describe("Local hosts", () => {
   });
 
   test("an update during a sign-in leaves the sign-in to finish, then restarts the host's command", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER, piSignedIn: false, cliVersion: "0.40.0", reports: "0.38.0" });
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE, piSignedIn: false, cliVersion: "0.40.0", reports: "0.38.0" });
     const launched = () => Number(app.texts().find(text => text.startsWith("launches: "))?.slice("launches: ".length));
     await app.waitFor("id:local-host-open-default");
     await app.press("id:local-host-open-default");
@@ -789,61 +763,37 @@ describe("Local hosts", () => {
     await app.waitUntil(() => !app.shows("id:home-command-update") && !app.shows("id:this-computer-command"));
   });
 
-  test("with no model in Pi yet, pairing is refused before a code is made, pointing at the sign-in", async () => {
+  test("with no model in Pi yet, starting is refused before a code is made, pointing at the sign-in", async () => {
     const { app, sent, showsText } = await openPanel({ piSignedIn: false });
     await app.waitFor("id:this-computer-pair-button");
     await app.waitFor("id:this-computer-sign-in-start");
     await app.press("id:this-computer-pair-button");
     await app.waitUntil(() => showsText("Sign Pi in to a provider below first."));
-    expect(sent()).not.toContain("pairing My Mac");
+    expect(sent()).not.toContain("code");
     expect(sent().some(line => line.startsWith("{\"type\":\"start\""))).toBe(false);
     expect(app.dialogs().length).toBe(0);
   });
 
-  test("the default host is renamed here and on its server", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: SERVER, id: "default" }, {
-      [HOSTS_KEY]: JSON.stringify([{ id: "default", server: SERVER, name: "My Mac", sandbox: "none", connectorIds: ["c9"] }]),
-    });
+  test("a host is renamed here, and its name is the one it takes as a device when it first starts", async () => {
+    const { app, sent, showsText } = await openPanel({ id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });
     await app.waitFor("id:this-computer-rename");
+    expect(showsText("Nobody's device yet: it becomes one of yours when it starts")).toBe(true);
     await app.press("id:this-computer-rename");
     await app.waitFor("id:this-computer-rename-name");
     await app.clear("id:this-computer-rename-name");
     await app.type("id:this-computer-rename-name", "  Studio Mac ");
     await app.press("id:this-computer-rename-save");
-    await app.waitUntil(() => showsText("Renamed to Studio Mac, here and on pikibun.test."));
-    expect(sent()).toContain("rename c9 to Studio Mac");
-    expect(showsText("Studio Mac is a host of pikibun.test")).toBe(true);
+    await app.waitUntil(() => showsText("Renamed to Studio Mac here."));
+    expect(showsText("Studio Mac is a host on this Mac")).toBe(true);
     expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].name).toBe("Studio Mac");
-
-    await app.press("id:this-computer-rename");
-    await app.clear("id:this-computer-rename-name");
-    await app.type("id:this-computer-rename-name", "Server down");
-    await app.press("id:this-computer-rename-save");
-    await app.waitUntil(() => showsText("The server is unavailable."));
-    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].name).toBe("Studio Mac");
-    await app.clear("id:this-computer-rename-name");
-    await app.type("id:this-computer-rename-name", "Removed there");
-    await app.press("id:this-computer-rename-save");
-    await app.waitUntil(() => showsText("Renamed to Removed there here. Rename it on pikibun.test too, under Settings › Hosts."));
-    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].name).toBe("Removed there");
+    app.onDialog(() => "Run unsandboxed");
+    await app.press("id:this-computer-start");
+    await app.waitFor("id:this-computer-stop");
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "Studio Mac", enrol: "<code>", unsandboxedConsent: true }));
+    await app.waitUntil(() => showsText("(person-a…)"));
   });
-
-  test("a rename under Settings › Hosts follows here only for the host that connects as that connector now", async () => {
-    const { app } = await openPanel({ paired: SERVER }, {
-      [HOSTS_KEY]: JSON.stringify([{ id: "default", server: SERVER, name: "My Mac", sandbox: "none", connectorIds: ["c8", "c9"] }]),
-    });
-    await app.waitFor("id:local-host-default");
-    await app.press("id:fake-renamed-old");
-    await app.waitFor("id:local-host-default");
-    expect(app.shows("text:Old pairing")).toBe(false);
-    expect(app.shows("text:My Mac")).toBe(true);
-    await app.press("id:fake-renamed-current");
-    await app.waitUntil(() => JSON.parse(app.storage()[HOSTS_KEY]!)[0].name === "Renamed elsewhere");
-    await app.waitFor("text:Renamed elsewhere");
-  });
-
   test("unchecking every model isn't saved as a choice: the host would offer them all", async () => {
-    const { app, showsText } = await openPanel({ paired: SERVER, id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", server: SERVER, name: "My Mac", sandbox: "none" }]) });
+    const { app, showsText } = await openPanel({ enrolled: MINE, id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });
     await app.waitFor("id:this-computer-model-anthropic/claude-opus");
     await app.press("id:this-computer-model-anthropic/claude-sonnet");
     await app.press("id:this-computer-model-anthropic/claude-opus");
@@ -855,68 +805,28 @@ describe("Local hosts", () => {
     expect(showsText("Pi chooses: its enabledModels setting")).toBe(true);
   });
 
-  test("a development server on plain HTTP stays paired after its host connects and stops", async () => {
-    const local = "http://localhost:8787";
-    const { app, sent } = await openPanel({ server: local });
-    await app.waitFor("id:this-computer-pair-button");
-    app.onDialog(() => "Run unsandboxed");
-    await app.press("id:this-computer-pair-button");
-    await app.waitFor("id:local-host-stop-default");
-    await app.waitUntil(() => sent().filter(line => line === JSON.stringify({ type: "inspect", allowInsecureLoopback: true })).length >= 3);
-    await app.press("id:local-host-stop-default");
-    await app.press("id:local-host-open-default");
-    await app.waitFor("id:this-computer-start");
-    expect(app.shows("id:this-computer-repair")).toBe(false);
-  });
-
-  test("a host whose pairing can't be used is paired again in place, replacing it", async () => {
-    const { app, sent, showsText } = await openPanel({ paired: "https://other.example", id: "default" }, {
-      [HOSTS_KEY]: JSON.stringify([{ id: "default", server: SERVER, name: "My Mac", sandbox: "none" }]),
-    });
-    await app.waitFor("id:this-computer-repair");
-    expect(showsText("This host's pairing for pikibun.test can't be used (https://other.example).")).toBe(true);
-    app.onDialog(() => "Run unsandboxed");
-    await app.press("id:this-computer-pair-button");
-    await app.waitFor("id:this-computer-stop");
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: SERVER, pairing: { id: PAIRING_ID, code: "<code>" }, replacePairing: true, unsandboxedConsent: true }));
-  });
-
   test("macOS's own sandbox is asked for once chosen, and a host's sandbox changes while it is stopped", async () => {
     const { app, sent } = await openPanel();
     await app.waitFor("id:this-computer-sandbox-choice");
     await app.press("text:macOS sandbox");
     await app.waitUntil(() => sent().includes(JSON.stringify({ type: "inspect", experimentalSandbox: true })));
-    const page = await openPanel({ paired: SERVER, id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", server: SERVER, name: "My Mac", sandbox: "none" }]) });
+    const page = await openPanel({ enrolled: MINE, id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });
     await page.app.waitFor("id:this-computer-sandbox-choice");
     await page.app.press("text:macOS sandbox");
     await page.app.waitUntil(() => page.sent().includes(JSON.stringify({ type: "inspect", experimentalSandbox: true })));
     expect((JSON.parse(page.app.storage()[HOSTS_KEY]!) as { sandbox: string }[])[0]?.sandbox).toBe("seatbelt");
   });
 
-  test("pairs a host with another server the app is signed in to, without switching to it", async () => {
-    const { app, sent, showsText } = await openPanel({ servers: [SERVER, "https://team.example"] });
-    await app.waitFor("id:this-computer-server-choice");
-    await app.press("id:this-computer-server-choice");
-    await app.press("text:team.example");
-    await app.waitUntil(() => showsText("Pair this Mac with team.example as your host in one step"));
-    app.onDialog(() => "Run unsandboxed");
-    await app.press("id:this-computer-pair-button");
-    await app.waitFor("id:local-host-stop-default");
-    expect(sent()).toContain("pairing My Mac for https://team.example");
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: "https://team.example", pairing: { id: PAIRING_ID, code: "<code>" }, replacePairing: false, unsandboxedConsent: true }));
-    expect(showsText("this computer's hosts: none")).toBe(true);
-  });
 });
 
 describe("Local hosts on Windows", () => {
-  test("two hosts for one server: one in Windows' own sandbox, one in WSL2's", async () => {
+  test("two hosts: one in Windows' own sandbox, one in WSL2's", async () => {
     const { app, sent, showsText } = await openPanel({ distros: ["Ubuntu", "Debian"] }, {}, "windows");
     await app.waitFor("id:this-computer-pair-button");
     app.onDialog(() => "Run unsandboxed");
     await app.press("id:this-computer-pair-button");
     await app.waitFor("id:local-host-stop-default");
-    expect(sent()).toContain(JSON.stringify({ type: "start", server: SERVER, pairing: { id: PAIRING_ID, code: "<code>" }, replacePairing: false, unsandboxedConsent: true, experimentalSandbox: true }));
-    expect(sent()).toContain("pairing My computer");
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "My computer", enrol: "<code>", unsandboxedConsent: true, experimentalSandbox: true }));
 
     await app.press("id:this-computer-add");
     await app.waitFor("id:this-computer-sandbox-choice");
@@ -930,16 +840,13 @@ describe("Local hosts on Windows", () => {
     await app.waitUntil(() => showsText("Sandboxed (bubblewrap in WSL (Debian))"));
     const dialogs = app.dialogs().length;
     await app.press("id:this-computer-pair-button");
-    await app.waitUntil(() => app.texts().some(text => /^this computer's hosts: c9,c\d+$/.test(text)));
+    await app.waitUntil(() => app.texts().some(text => /^this computer's hosts: d9,d\d+$/.test(text)));
     expect(app.dialogs().length).toBe(dialogs);
-    expect(sent()).toContain("pairing My computer (WSL)");
-    expect(sent()).toContain(`wsl:Debian ${JSON.stringify({ type: "start", server: SERVER, pairing: { id: PAIRING_ID, code: "<code>" }, replacePairing: false })}`);
+    expect(sent()).toContain(`wsl:Debian ${JSON.stringify({ type: "start", name: "My computer (WSL)", enrol: "<code>" })}`);
     const saved = JSON.parse(app.storage()[HOSTS_KEY]!) as { id: string; sandbox: string; distro?: string; stateDir?: string }[];
     expect(saved.map(item => [item.sandbox, item.distro ?? null, item.stateDir === undefined])).toEqual([["windows", null, true], ["wsl", "Debian", false]]);
     expect(sent()).toContain(`launch wsl:Debian:${saved[1]!.stateDir}`);
-    expect(showsText("pikibun.test · Sandboxed (bubblewrap in WSL (Debian))")).toBe(true);
   });
-
   test("installs Pikibun's command inside WSL when it isn't there, and remembers the version it installed", async () => {
     const { app, sent, showsText } = await openPanel({ wslCommand: "missing", appVersion: "0.36.0" }, { [COMMAND_UPDATED_KEY]: "0.36.0" }, "windows");
     await app.waitFor("id:this-computer-sandbox-choice");
@@ -991,7 +898,8 @@ describe("Settings", () => {
     expect(mac.shows("id:settings-group-device")).toBe(true);
     await mac.press("id:settings-section-desktop");
     await mac.waitFor("id:settings-desktop");
-    await mac.waitFor("id:local-hosts-wait");
+    await mac.waitFor("id:this-computer-hosts");
+    expect(mac.shows("id:local-hosts-wait")).toBe(false);
     const phone = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios" });
     await phone.waitFor("id:session-row-s1");
     await phone.press("id:open-settings");

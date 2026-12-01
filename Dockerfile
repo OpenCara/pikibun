@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1
-# Builds the web client (Native Shell, apps/nsh) and the bundled server, then runs as a non-root user with /data for
-# the SQLite database (override with DATABASE_URL). Session backups are off unless STORAGE_URL names
-# a store, such as file:///data/backups in the same volume.
+# Builds the web client (Native Shell, apps/nsh) and what is left of the Pikibun server, which serves it and signs
+# people in, then runs as a non-root user with /data for the SQLite database (override with DATABASE_URL).
 
 # Node 24, as in .node-version, CI and the connector's engines, so CI tests the Node the image ships. Images a FROM names
 # are arguments declared here, before the first FROM: one declared later is only that stage's.
@@ -54,7 +53,7 @@ COPY --from=mesh-wasm /app/packages/mesh-wasm/pkg packages/mesh-wasm/pkg
 RUN pnpm build:client
 
 FROM base AS build
-# Only the server and connector manifests: pnpm installs just the workspaces present.
+# Only the server's and the host's manifests: pnpm installs just the workspaces present.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/cli/package.json packages/cli/
 RUN pnpm install --frozen-lockfile
@@ -67,7 +66,7 @@ RUN pnpm build:server
 COPY --from=web /app/dist/client dist/client
 
 # The server is one bundle with its dependencies (scripts/build-server.mjs), so the runtime image installs no packages:
-# not the root manifest's, which also holds the connector's Pi packages.
+# not the root manifest's, which also holds a host's Pi packages.
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
@@ -81,13 +80,11 @@ RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME /data
 EXPOSE 8787
-# Workspace owners may connect a Postgres database of their own for session backups (public hosts only); set
-# WORKSPACE_DATABASES=false to turn that off. People sign in with a username and password (and with GitHub, once its
-# OAuth app is set), and new accounts, GitHub's too, come only through a workspace's invite link, so a server the
-# internet reaches takes nobody uninvited; the first administrator comes from --create-admin. Set PASSWORD_AUTH=false,
-# or SIGNUP to open or off, to change that.
-ENV HOST=0.0.0.0 PORT=8787 DATABASE_URL=sqlite:///data/pikibun.sqlite WORKSPACE_DATABASES=true \
-  PASSWORD_AUTH=true SIGNUP=invite
+# People sign in with a username and password (and with GitHub, once its OAuth app is set), and no new account is
+# taken, GitHub's neither, so a server the internet reaches takes nobody its operator didn't add; the first
+# administrator comes from --create-admin. Set PASSWORD_AUTH=false, or SIGNUP=open, to change that.
+ENV HOST=0.0.0.0 PORT=8787 DATABASE_URL=sqlite:///data/pikibun.sqlite \
+  PASSWORD_AUTH=true SIGNUP=off
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 CMD ["node", "dist/server/main.js"]

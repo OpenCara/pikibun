@@ -12,7 +12,6 @@ export const workspaceMemoryLimits = Object.freeze({
 export const memoryNoteStatuses = ["pending", "accepted", "dismissed"] as const;
 export type MemoryNoteStatus = (typeof memoryNoteStatuses)[number];
 export const memoryNoteResolutions = ["accepted", "dismissed"] as const;
-export type MemoryNoteResolution = (typeof memoryNoteResolutions)[number];
 
 export interface WorkspaceMemory {
   instructions: string;
@@ -52,19 +51,6 @@ export interface WorkspaceMemoryPrompt {
 export const memoryReadActions = ["read", "notes"] as const;
 export const memoryWriteActions = ["note", "update", "resolve"] as const;
 export const memoryToolActions = [...memoryReadActions, ...memoryWriteActions] as const;
-export type MemoryToolAction = (typeof memoryToolActions)[number];
-
-export function isMemoryWriteAction(action: string): boolean {
-  return (memoryWriteActions as readonly string[]).includes(action);
-}
-
-export const memoryActionFields: Readonly<Record<MemoryToolAction, { required: readonly string[]; optional?: readonly string[] }>> = {
-  read: { required: [] },
-  notes: { required: [] },
-  note: { required: ["text"] },
-  update: { required: ["revision"], optional: ["memory", "instructions", "accept"] },
-  resolve: { required: ["notes", "status"] },
-};
 
 const noteIds = "^[A-Za-z0-9_-]{1,64}(?:,[A-Za-z0-9_-]{1,64}){0,49}$";
 

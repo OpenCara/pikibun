@@ -5,5 +5,3 @@ import type { CliSpec } from "./command.js";
 export { GH_WATCH_INTERVAL_SECONDS };
 
 export const ghSpec: CliSpec = cliSpec(ghDefinition);
-
-export const watchInterval: (args: readonly string[]) => readonly string[] = ghSpec.prepare!;

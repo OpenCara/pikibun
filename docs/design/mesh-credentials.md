@@ -1,12 +1,13 @@
 # A person's credentials, on their hosts
 
-Status: the first parts of 6c and 6d of [step 6](mesh.md#step-6-in-parts) of [the cut-over](mesh.md#the-cut-over),
-on its branch. A host keeps its person's tokens for Git hosts and uses them for the sessions it runs for that
-person: to clone, to push a session's branch, and for a forge's API. Lent to a workspace, a credential serves the
-sessions that host runs for the workspace's other members too, and the GitHub tools and `git_push` use the same
-credentials. Adding one from the app, syncing them among a person's hosts, a call through a lender's host from a
-session on another, and pull requests on forges other than github.com are not built. Where a
-choice here is the owner's to make, it is marked **Proposed**.
+Status: parts 6c and 6d of [step 6](mesh.md#step-6-in-parts) of [the cut-over](mesh.md#the-cut-over), on its
+branch. A host keeps its person's tokens for Git hosts and uses them for the sessions it runs for that person: to
+clone, to push a session's branch, and for a forge's API. A person adds, lists and forgets them from the app, and
+the hosts they trust pass them to each other. Lent to a workspace, a credential serves the sessions of the
+workspace's other members too: on the lender's hosts, and through them from a session on another host. The GitHub
+tools and `git_push` use the same credentials. Pull requests on forges other than github.com, and `git_push` and
+the forges' command lines through another host, are not built. Where a choice here is the owner's to make, it is
+marked **Proposed**.
 
 [Decision 6](mesh.md#decisions): secrets never enter a log, a person's credentials live on the hosts they trust,
 and a workspace owns no secret. On the Pikibun server these were the vault's rows, and a host was handed a token
@@ -41,6 +42,49 @@ That is narrower than the Pikibun server, where a member's session on someone el
 account through the server. The mesh has no place to keep the member's token that the host's person can't read
 but the host can use, so a member who wants their own account on a host uses a host of their own.
 
+## From a person's devices
+
+A host answers one more kind of request, `own`, for the devices of its own person and for nobody else: it reads
+its copy of that person's log, as for a session's request, and a browser's key counts only on a connection that
+proved it.
+
+| Action | What |
+|---|---|
+| `credentials` | What the host keeps, without the tokens, and whether its person trusts it |
+| `credential-add` | A host and a token, with a provider, an account's name, a user name and repositories where they are needed. The token crosses the connection iroh encrypts between the device and the host, and is kept nowhere else |
+| `credential-remove` | Forgets one, and withdraws it from the workspaces it was lent to |
+| `credential-repositories` | What a github.com token reaches, which the host asks GitHub: the app's list to pick a workspace's repositories from |
+| `credentials-sync` | Between two hosts their person trusts (below) |
+
+The app's Git accounts (Settings › Profile) ask every host of the person that says where it is reached, and show
+each credential once with the hosts that keep it. A token typed there goes to the first host the person trusts,
+or the first that is up, or the one the request names.
+
+**Proposed**: any of a person's devices adds and forgets a credential on their hosts, a browser included; and
+signing in to GitHub by a code shown on a device is gone, since it signs in to a GitHub app nobody runs in the
+mesh: a token made on GitHub is pasted in.
+
+## The hosts a person trusts
+
+Which of their hosts a person trusts with their tokens is a setting of their log (`trusted.<device>`), written from
+the app (Settings › Hosts) or with `pikibun mesh trust`. It starts off for every host.
+
+- **Trusted hosts keep the same tokens.** Each sends the others what it keeps and the IDs of what it forgot (kept
+  a year), when one is added or forgotten, when its person's log changes, and once an hour; whichever was down
+  catches up at the next of those. A token forgotten on one is forgotten on all, and doesn't come back from one
+  that still had it.
+- **A host that isn't trusted is sent nothing**, and answers no such request. It keeps what was given to it
+  directly.
+- **A host that is no longer trusted forgets what another host gave it**, the next time it hears of the change,
+  and withdraws those from the workspaces they were lent to. It keeps the ones given to it directly. A host
+  that doesn't hear, or that someone else now controls, forgets nothing: untrusting a host is no substitute for
+  replacing the tokens it held.
+- **Only a person's own hosts.** A token never goes to another person's host: a session there that needs it calls
+  through one of its owner's hosts ([below](#a-call-through-another-host)).
+
+**Proposed**: that the setting is in the person's log, which the people they share a workspace with can read, so
+they can see which of someone's hosts are trusted and not what with; and that trust starts off.
+
 ## Lending one to a workspace
 
 `pikibun mesh lend WORKSPACE CREDENTIAL` signs [an offer](mesh-offers.md) named `credential.` and the credential's
@@ -63,6 +107,37 @@ only; `--withdraw` takes the offer back, and forgetting a credential withdraws i
   the workspace on that host. **Proposed**: the offer names the credential, not a narrower set, so what an owner
   accepts is what the lender's host will use.
 - **Disabled, disallowed or withdrawn**, it serves its own person only, from the next asking.
+
+## A call through another host
+
+A session doesn't always run on a host that keeps the token it needs: a member's session on a host someone else
+shared, or a member's own host that was lent nothing. The token doesn't move. The host that runs the session asks
+a host that keeps it to make the call:
+
+- **Which host it asks.** The hosts of the session's owner, where the owner said this host's sessions of theirs
+  may use their own credentials (a setting of their log, `served.<device>`); then the hosts of each member who
+  lent the workspace a credential for that Git host. It asks each, at most sixteen, whether it would serve
+  (`through`, `check`), and remembers the first that says yes until the logs it keeps change.
+- **What the asked host decides**, from its own logs alone: that the asker is a host of a member of the workspace
+  and speaks for its own person; that the session's owner, as the asker names them, starts sessions there; that
+  the asker's host was accepted for the workspace, unless the session is its own person's; that the repository is
+  one of the workspace's; and that it keeps a credential for it that its person lent the workspace, to write
+  where the call writes, or that the session is its own person's and they allowed that host. It can't see the
+  session: it trusts the asker for whose it is, which is why a host must be accepted before it is carried for
+  anyone but its own person.
+- **Git.** The runner's proxy already sends Git through a relay where its host holds no token (a Pikibun server
+  was that relay). The mesh's is a new exchange of the endpoint, a **pipe** (`relay`): a head, then bytes both ways
+  with no bound on their number, each chunk within two minutes of the last, eight to a connection. The asked host
+  adds the token and talks to the Git host itself. A push is carried only to the session's own branch.
+- **The GitHub tools.** `github_read`, `github_comment`, `github_merge` and `github_issue` go as one request and
+  one answer (`through`), run by the asked host with its token.
+- **What isn't carried**: `git_push`, which pushes from the host with a header it is given, and so a pull request
+  it would open; and a forge's API through the proxy, for the forges' command lines. A session there pushes its
+  branch with Git.
+
+**Proposed**: that lending a credential to a workspace lets every member's own host use it through the lender's,
+for that member's own sessions, without an owner or admin accepting each host; and the owner's setting for their
+own sessions on a host someone shared, which nothing in the app sets yet.
 
 ## What a session gets
 
@@ -156,17 +231,32 @@ server.
   request opened for the pushed tip, one found and made ready, one linked, and a lent credential held to the
   session's branch.
 
+- `tests/mesh-sessions.test.ts`, for a person's own devices: who is answered and who isn't, what is refused, that
+  an answer never holds a token, that trusted hosts end with the same tokens whichever was given one, that a
+  forgotten token is forgotten on the others and doesn't return, that an untrusted host is sent nothing and
+  answers no sync, and that a host no longer trusted forgets what it was given and keeps what is its own. And the
+  endpoint's pipe: 5 MiB out and back whole, an empty answer, a refusal as the head.
+- `tests/mesh-app.test.ts`: the same from the app's door, with the token on the host and nowhere in what the door
+  answers; a list of repositories asked of a stand-in for GitHub by the host; trusting a host; and an account lent
+  to a workspace, read by another member, taken back by its lender alone, and withdrawn when it is forgotten.
+- `tests/mesh-git.test.ts`, a third run in the Linux sandbox: a session on a host that keeps no token clones the
+  workspace's repository through the lender's host, pushes nothing while the credential is lent to read, pushes
+  its own branch once it is lent to write and no other, and opens an issue through the lender's host; and the
+  lender's host refuses a host that wasn't accepted for another member's session, a host that speaks for
+  another person, a repository that isn't the workspace's, a push to `main`, and everything once the credential
+  is withdrawn.
+
 ## Not checked, not built
 
 - **A forge's API through the proxy**, and the forges' command lines in a session: what a host answers was checked,
   not a request that used it.
 - **A real provider.** Every run was against a server on the same computer, with one token shape.
-- **Adding, listing and removing credentials from the app** (the Git accounts under Settings › Profile), which
-  means sending a token to one of the person's hosts over the mesh.
-- **The hosts a person trusts**, and syncing credentials among them: a credential is on the host it was given to.
-- **A call through a lender's host** from a session on another host (the rest of part 6d): a lent credential
-  serves on the hosts that keep it.
-- **Lending from the app**, and a screen that shows what a workspace was lent.
+- **`git_push`, pull requests and the forges' command lines through another host**
+  ([above](#a-call-through-another-host)).
+- **The setting that lets a person's own credentials serve their sessions on a host someone shared**: a host
+  reads it, and neither the app nor `pikibun mesh` writes it.
+- **Two hosts that add or forget at the same moment while apart** were not run; a token is a file by its ID, so
+  two additions keep both.
 - **Pull requests on GitLab, Bitbucket, Azure DevOps and Gitea**, which the Pikibun server opened, and its push
   identities (a GitHub App's short-lived tokens and the like): a host pushes with a token someone gave it.
 - **Whether a workspace forbids pushes to a repository's default branch.**

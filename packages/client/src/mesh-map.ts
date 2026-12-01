@@ -64,6 +64,16 @@ logs("GET PUT", `${W}/attachments`, "How large a file attached in a workspace ma
 logs("GET", "/api/connectors", "The hosts of this person and of their workspaces' members: the devices of kind host in their logs");
 logs("DELETE", C, "Removing a host of one's own: a device removed in its person's log");
 
+host("GET POST", "/api/git/accounts", "A person's tokens for Git hosts, each kept by their own hosts and asked of them");
+host("PUT DELETE", "/api/git/accounts/github", "A person's token for github.com, kept by their own hosts");
+host("DELETE", "/api/git/accounts/:account", "Forgetting a token, on every host of the person's that keeps it");
+host("GET", "/api/git/accounts/:account/repositories", "What a github.com token reaches, asked of GitHub by a host that keeps it");
+logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
+logs("PUT DELETE", "/api/trusted-hosts/:host", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
+logs("GET PUT DELETE", `${W}/extensions`, "A workspace's extensions: offers in its log, each a package pinned to a version and a digest or one of Pikibun's own, which its owners and admins accept, disable or disallow");
+logs("GET POST", `${W}/connections`, "The accounts members lend a workspace: offers in its log, each used by its lender's hosts");
+logs("DELETE", `${W}/connections/:connection`, "Taking a lent account back, by whoever lent it");
+host("GET", `${W}/connections/:connection/repositories`, "What a lent github.com account reaches, asked by its lender of a host that keeps it");
 host("GET", `${W}/connectors`, "A workspace's hosts, named by its members' logs and each asked what it offers");
 host("GET", `${W}/models`, "The models a workspace's hosts offer the asking person");
 host("GET POST", "/api/sessions", "The sessions each host of each workspace keeps, and starting one on a host");
@@ -96,6 +106,14 @@ host("GET", `${S}/audit`, "A session's activity: what its host recorded of who c
 device("PUT", "/api/workspaces/order", "The order of the workspaces in the list, kept on this device until a person's private preferences go between their devices");
 device("PUT", `${W}/hidden`, "Hiding a workspace from the list, kept on this device until a person's private preferences go between their devices");
 
+const pasted = "a token made on GitHub is pasted in (/api/git/accounts/github): nobody runs the GitHub app a device code would sign in to";
+gone("POST", "/api/git/accounts/github/device", "Signing in to GitHub by a code shown on a device", pasted);
+gone("POST", "/api/git/accounts/github/device/:code", "Signing in to GitHub by a code shown on a device", pasted);
+const lent = "an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with";
+gone("GET POST", `${W}/push-identities`, "A workspace's push identities", lent);
+gone("DELETE", `${W}/push-identities/:identity`, "A workspace's push identities", lent);
+gone("POST", `${W}/push-identities/:identity/authorize`, "A workspace's push identities", lent);
+gone("GET PUT", `${W}/github-reach`, "Which GitHub repositories a workspace's sessions reach", "the GitHub tools reach the workspace's github.com repositories and no other");
 const enrolled = "a device is enrolled by a code from one of its person's devices, or founds a person";
 gone("GET", "/api/health", "What a Pikibun server offers for signing in", "the app asks no Pikibun server what it is");
 gone("GET", "/api/auth/github", "Signing in with GitHub", enrolled);
@@ -135,13 +153,6 @@ gone("GET", "/api/deleted-workspaces", "Deleted workspaces", deleted);
 gone("POST", "/api/deleted-workspaces/:workspace/restore", "Restoring a deleted workspace", deleted);
 gone("DELETE", "/api/deleted-workspaces/:workspace", "Deleting a workspace for good", deleted);
 
-const git = "A person's Git accounts";
-waits("6", "GET POST", "/api/git/accounts", git);
-waits("6", "PUT DELETE", "/api/git/accounts/github", git);
-waits("6", "POST", "/api/git/accounts/github/device", git);
-waits("6", "POST", "/api/git/accounts/github/device/:code", git);
-waits("6", "DELETE", "/api/git/accounts/:account", git);
-waits("6", "GET", "/api/git/accounts/:account/repositories", git);
 const documents = "A person's document accounts";
 waits("6", "GET", "/api/source-accounts", documents);
 waits("6", "PUT DELETE", "/api/source-accounts/:provider", documents);
@@ -150,8 +161,6 @@ const mcp = "A person's remote MCP servers and their sign-ins";
 waits("6", "GET POST", "/api/mcp-connections", mcp);
 waits("6", "POST", "/api/mcp-servers/oauth/app/finish", mcp);
 waits("6", "GET POST PUT PATCH DELETE", "/api/mcp-connections/*", mcp);
-waits("6", "GET", "/api/trusted-hosts", "The hosts a person trusts with their accounts");
-waits("6", "PUT DELETE", "/api/trusted-hosts/:host", "The hosts a person trusts with their accounts");
 
 logs("GET POST", `${W}/repositories`, "A workspace's repositories, each a setting in its log");
 logs("DELETE", `${W}/repositories/:repository`, "A workspace's repositories, each a setting in its log");
@@ -161,20 +170,10 @@ const sources = "A workspace's sources";
 waits("6", "GET POST", `${W}/sources`, sources);
 waits("6", "DELETE", `${W}/sources/:source`, sources);
 waits("6", "PUT", `${W}/sources/:source/read-as`, sources);
-const connections = "The accounts members bring to a workspace";
-waits("6", "GET POST", `${W}/connections`, connections);
-waits("6", "DELETE", `${W}/connections/:connection`, connections);
-waits("6", "GET", `${W}/connections/:connection/repositories`, connections);
-const pushing = "A workspace's push identities";
-waits("6", "GET POST", `${W}/push-identities`, pushing);
-waits("6", "DELETE", `${W}/push-identities/:identity`, pushing);
-waits("6", "POST", `${W}/push-identities/:identity/authorize`, pushing);
 const servers = "A workspace's MCP servers";
 waits("6", "GET POST", `${W}/mcp-servers`, servers);
 waits("6", "GET POST PATCH DELETE", `${W}/mcp-servers/*`, servers);
-waits("6", "GET PUT DELETE", `${W}/extensions`, "A workspace's extensions");
 logs("GET PUT", `${W}/network-policy`, "A workspace's network policy, a setting in its log");
-waits("6", "GET PUT", `${W}/github-reach`, "Which GitHub repositories a workspace's sessions reach");
 const database = "A workspace's database";
 waits("6", "GET PUT DELETE", `${W}/database`, database);
 waits("6", "POST", `${W}/database/import`, database);
@@ -193,15 +192,15 @@ waits("6", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model auto
 waits("6", "POST", `${W}/preset`, "A workspace's presets");
 waits("7", "GET", `${W}/export`, "A workspace's export");
 
-const hostSettings = "A host's settings, which its person changes on the host itself";
+const hostSettings = "Other people who manage a host: a host answers for its settings to its own person's devices alone";
 waits("open", "PATCH", C, "Renaming a host: no operation of a person's log renames a device");
-waits("5", "PATCH", `${C}/config`, hostSettings);
-waits("5", "PATCH", `${C}/models`, hostSettings);
+host("PATCH", `${C}/config`, "A host's own settings, which the host keeps and changes for its own person's devices");
+host("PATCH", `${C}/models`, "Which of its models a host offers, which it keeps and changes for its own person's devices");
 waits("5", "PUT DELETE", `${C}/admins/:person`, hostSettings);
 waits("5", "PUT DELETE", `${C}/host-grants/:workspace`, "Host commands for members a host's person grants them to");
 waits("6", "GET PATCH", `${C}/extensions`, "A host's extensions");
 waits("6", "POST", `${C}/extensions/requests`, "A host's extensions");
-waits("5", "GET", `${C}/directories`, "Browsing a host's directories");
+host("GET", `${C}/directories`, "Browsing the directories of one of the person's own hosts");
 
 waits("5", "POST", `${S}/fork`, "Forking a session");
 waits("5", "POST", `${S}/media`, "Playing a video or a sound from a session's files");

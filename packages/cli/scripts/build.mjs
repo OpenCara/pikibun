@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -20,8 +20,3 @@ await Promise.all([
     platform: "node", format: "esm", target: "node16", banner: { js: "#!/usr/bin/env node" }, logLevel: "warning",
   }),
 ]);
-
-const web = join(repository, "dist", "client");
-if (!existsSync(join(web, "index.html"))) throw new Error("dist/client is missing: run `pnpm build` at the repository root first.");
-cpSync(web, join(out, "web"), { recursive: true, filter: source => !/\.(?:br|gz)$/.test(source) });
-cpSync(join(repository, "apps", "server", "migrations"), join(out, "migrations"), { recursive: true });

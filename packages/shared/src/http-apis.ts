@@ -1,5 +1,5 @@
 import { fitInputSchema, type InputSchema } from "./input-schema.js";
-import { remoteMcpHeaders, remoteMcpLimits, remoteMcpUrl, type RemoteMcpTool } from "./remote-mcp.js";
+import { remoteMcpHeaders, remoteMcpLimits } from "./remote-mcp.js";
 
 export const httpApiMethods = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 export type HttpApiMethod = typeof httpApiMethods[number];
@@ -22,8 +22,6 @@ export interface HttpApiDefinition {
   tools: HttpApiTool[];
 }
 
-export interface HttpApiRequest { url: string; method: HttpApiMethod; body?: string }
-
 const TOOL = /^[A-Za-z0-9_.\-/]{1,128}$/;
 const ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const PATH = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/{}]*$/;
@@ -33,15 +31,6 @@ const SECRET_HEADER = /auth|token|secret|password|cookie|session|^x-api-key$|^ap
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const takesBody = (method: HttpApiMethod) => method === "POST" || method === "PUT" || method === "PATCH";
-
-export class HttpApiArgumentError extends Error {}
-
-export function httpApiUrl(value: unknown): string {
-  const href = remoteMcpUrl(value);
-  const url = new URL(href);
-  if (url.search) throw new Error("An HTTP API's url takes no query string: put fixed parameters in its tools' paths or arguments");
-  return href;
-}
 
 function placeholders(path: string): string[] {
   return [...path.matchAll(PLACEHOLDER)].map(match => match[1]!);
@@ -134,56 +123,4 @@ export function parseHttpApiDefinition(value: unknown): HttpApiDefinition {
   const seen = new Set<string>();
   const tools = value.tools.map((tool, index) => parseTool(tool, index, seen));
   return { ...(headers && Object.keys(headers).length ? { headers } : {}), tools };
-}
-
-export function httpApiReadOnlyChanges(before: HttpApiDefinition | null, after: HttpApiDefinition): { added: string[]; removed: string[] } {
-  const old = new Map((before?.tools ?? []).map(tool => [tool.name, tool]));
-  const added: string[] = [];
-  const removed: string[] = [];
-  for (const tool of after.tools) {
-    const was = old.get(tool.name);
-    if (!was) { (tool.readOnly ? added : removed).push(tool.name); continue; }
-    const reached = was.method !== tool.method || was.path !== tool.path || (was.readOnly === true && !tool.readOnly);
-    if (reached) (tool.readOnly ? added : removed).push(tool.name);
-  }
-  return { added, removed };
-}
-
-export function httpApiTools(definition: HttpApiDefinition): RemoteMcpTool[] {
-  return definition.tools.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
-}
-
-function queryValues(value: unknown): string[] {
-  if (value === undefined || value === null) return [];
-  if (Array.isArray(value)) return value.flatMap(item => item === undefined || item === null ? [] : [typeof item === "object" ? JSON.stringify(item) : String(item)]);
-  return [typeof value === "object" ? JSON.stringify(value) : String(value)];
-}
-
-export function httpApiRequest(address: string, tool: HttpApiTool, args: Readonly<Record<string, unknown>>): HttpApiRequest {
-  const base = new URL(address);
-  const basePath = base.pathname.replace(/\/+$/, "");
-  const inPath = new Set<string>();
-  const path = tool.path.replace(PLACEHOLDER, (_match, name: string) => {
-    const value = args[name];
-    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
-      throw new HttpApiArgumentError(`${name} goes in the path, so it must be a string, number or boolean`);
-    }
-    const text = String(value);
-    if (!text || text === "." || text === "..") throw new HttpApiArgumentError(`${name} can't be empty, . or .. : it goes in the path`);
-    inPath.add(name);
-    return encodeURIComponent(text);
-  });
-  const target = new URL(`${base.origin}${basePath}${path}`);
-  if (target.origin !== base.origin || target.pathname !== `${basePath}${path}`) {
-    throw new HttpApiArgumentError("The request would leave the API's address, so nothing was sent");
-  }
-  const bodied = takesBody(tool.method);
-  const queried = bodied ? new Set(tool.query ?? []) : new Set(Object.keys(args).filter(name => !inPath.has(name)));
-  const search = new URLSearchParams();
-  for (const name of queried) for (const item of queryValues(args[name])) search.append(name, item);
-  target.search = search.toString();
-  if (!bodied) return { url: target.href, method: tool.method };
-  if (tool.body) return { url: target.href, method: tool.method, ...(args[tool.body] === undefined ? {} : { body: JSON.stringify(args[tool.body]) }) };
-  const rest = Object.fromEntries(Object.entries(args).filter(([name]) => !inPath.has(name) && !queried.has(name)));
-  return { url: target.href, method: tool.method, body: JSON.stringify(rest) };
 }

@@ -9,7 +9,7 @@ import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
+import { createConnector } from "../apps/runner/src/connector.js";
 import { AllowedLedger } from "../apps/runner/src/mesh/allowed.js";
 import { savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
 import { parseEgressGrant } from "../apps/runner/src/egress.js";
@@ -23,7 +23,11 @@ import { runnerModels } from "../apps/runner/src/provider.js";
 import {
   decodeMeshCode, meshLimits, parseMeshFrame, parseMeshRequest, parseMeshResponse, type MeshAddress, type MeshFrame, type MeshModel, type MeshRequest, type MeshResponse,
 } from "../packages/shared/src/mesh.js";
+import { askOwn } from "../packages/shared/src/mesh-asks.js";
 import { MeshEndpoint, MeshError, type MeshAsked } from "../packages/shared/src/mesh-endpoint.js";
+import { trustedHostKey, trustedHosts } from "../packages/shared/src/mesh-trust.js";
+import { extensionOfferName, extensionOfferValue, offeredExtension, starterExtensionOffers, workspaceExtensions } from "../packages/shared/src/mesh-offers.js";
+import { defaultWorkspaceExtensions, starterWorkspaceExtensions } from "../packages/shared/src/host-extensions.js";
 import { keySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
 import {
   decideSession, deviceStanding, grantRefusal, memberSessionPermissions, memberToolGroups, memberTools, personSettingName, sessionActionPermissions, startsSessions, toolGroupKey, toolMemberKey,
@@ -248,6 +252,37 @@ test("a workspace's settings for its sessions are read from its log with a defau
   for (const size of [1024, 51 * 1024 * 1024, 1.5 * 1024 * 1024 + 0.5, "2000000"]) assert.throws(() => sessionSettingChange({}, "attachments", { maxFileBytes: size }), /whole number of bytes from 1048576 to 52428800/);
 });
 
+test("a workspace's extensions are what its members offer and its owners and admins accepted, and a new workspace starts with Pikibun's set", () => {
+  const [owner, member, gone] = [identity("o"), identity("m"), identity("g")];
+  let made = 0;
+  const starter = starterExtensionOffers(owner, () => identity(String.fromCharCode(65 + made++)));
+  assert.deepEqual(starter.map(offer => [offeredExtension(offer)?.source, offer.answer, offer.by]), defaultWorkspaceExtensions.map(source => [source, starterWorkspaceExtensions.includes(source) ? "accepted" : "disabled", owner]));
+  const roles = { [owner]: "owner", [member]: "member" } as const;
+  const listed = workspaceExtensions({ offers: starter, roles });
+  assert.deepEqual(listed.filter(item => item.enabled).map(item => item.source).sort(), [...starterWorkspaceExtensions].sort());
+  assert.ok(listed.find(item => item.source === "npm:pi-web-access@0.46.0")?.integrity?.startsWith("sha512-"), "the one a sandboxed host fetches by itself keeps its digest");
+  assert.deepEqual(listed.filter(item => !item.enabled).map(item => item.source).sort(), defaultWorkspaceExtensions.filter(source => !starterWorkspaceExtensions.includes(source)).sort());
+
+  const offer = (id: string, by: string, source: string, answer?: "accepted" | "disabled" | "disallowed", more: Record<string, unknown> = {}) => ({
+    id: identity(id), member: by, name: extensionOfferName(source), value: extensionOfferValue({ source, tools: "automatic", settings: {}, ...more }), ...(answer ? { answer, by: owner } : {}),
+  });
+  const guard = "npm:cc-safety-net@2.7.2";
+  const of = (...offers: ReturnType<typeof offer>[]) => workspaceExtensions({ offers, roles }).map(item => [item.source, item.enabled, item.settings]);
+  assert.deepEqual(of(offer("1", member, guard)), [], "an offer nobody answered runs nowhere");
+  assert.deepEqual(of(offer("1", member, guard, "disallowed")), []);
+  assert.deepEqual(of(offer("1", member, guard, "accepted", { settings: { strict: true } })), [[guard, true, { strict: true }]]);
+  assert.deepEqual(of(offer("1", member, guard, "disabled")), [[guard, false, {}]]);
+  assert.deepEqual(of(offer("1", gone, guard, "accepted")), [], "what someone who left offered goes with them");
+  assert.deepEqual(of(offer("1", member, guard, "disabled"), offer("2", owner, "npm:cc-safety-net@2.8.0", "accepted")), [["npm:cc-safety-net@2.8.0", true, {}]],
+    "one package runs once, and an accepted offer of it comes before a disabled one");
+  assert.deepEqual(of(offer("1", member, guard, "accepted"), offer("2", owner, "npm:cc-safety-net@2.8.0", "accepted")), [[guard, true, {}]]);
+  assert.equal(offeredExtension({ ...offer("1", member, guard), name: "extension.other" }), undefined, "an offer is named after its package");
+  assert.equal(offeredExtension({ name: extensionOfferName(guard), value: { kind: "extension", source: "npm:cc-safety-net@latest", tools: "automatic", settings: {} } }), undefined, "and pins an exact version");
+  assert.equal(offeredExtension({ name: extensionOfferName(guard), value: { kind: "host", device: identity("d") } }), undefined);
+  assert.match(extensionOfferName("npm:@scope/some.package@1.0.0"), /^extension\.npm-scope-some-package-[0-9a-f]{8}$/);
+  assert.equal(extensionOfferName("npm:cc-safety-net@2.7.2"), extensionOfferName("npm:cc-safety-net@2.8.0"), "every version of a package is one offer of its member's");
+});
+
 test("a session of the mesh is bound to its workspace's log, its owner's person and its host's device", () => {
   const [workspace, person, hostPerson] = ["w", "p", "h"].map(identity);
   const device = `-${identity("d").slice(1)}`;
@@ -380,6 +415,45 @@ test("an endpoint carries a request's body, a large answer in pieces and a strea
   hold.resolve();
   assert.deepEqual((await Promise.all(held.slice(1))).map(end => end.status), Array.from({ length: meshLimits.watches - 1 }, () => 200));
   await assert.rejects(client.watch(to, { type: "session-watch", person, session, brief: true, since: "0".repeat(32) }, () => {}, { idleMs: 300 }), refused(504), "a host that goes quiet is given up on");
+});
+
+test("an endpoint pipes bytes both ways with no bound on their number, under a head that says how it went", bounded, async t => {
+  const through = { person: identity("p"), workspace: identity("w"), session: `s${"4".repeat(32)}`, owner: identity("o"), repository: "00000000000000aa" };
+  const relay = (service: "upload-pack" | "info-refs" | "lfs-batch" | "receive-pack"): Extract<MeshRequest, { type: "relay" }> => ({ type: "relay", service, ...through });
+  const answering = await endpoint(t, async (request, _peer, asked) => {
+    if (request.type !== "relay") throw new MeshError(404, "Not here");
+    if (request.service === "info-refs") throw new MeshError(403, "Not for you");
+    if (request.service === "lfs-batch") return undefined;
+    const taken: Uint8Array[] = [];
+    const body = asked.raw();
+    for (let chunk = await body.read(); chunk; chunk = await body.read()) taken.push(chunk);
+    const all = Buffer.concat(taken);
+    if (request.service === "receive-pack") return asked.pipe({ status: 204, headers: {} });
+    let sent = 0;
+    await asked.pipe({ status: 200, headers: { "content-type": "application/x-git-upload-pack-result" } }, {
+      read: () => Promise.resolve(sent < all.length ? all.subarray(sent, sent += 300_000).map(byte => byte ^ 0xff) : undefined),
+      cancel: () => {},
+    });
+    return undefined;
+  });
+  const asking = await endpoint(t);
+  const sent = randomBytes(5 * 1024 * 1024);
+  let offset = 0;
+  const answer = await asking.pipe(answering.address(), relay("upload-pack"), { read: () => Promise.resolve(offset < sent.length ? sent.subarray(offset, offset += 1_000_000) : undefined), cancel: () => {} });
+  assert.deepEqual([answer.status, answer.headers], [200, { "content-type": "application/x-git-upload-pack-result" }]);
+  const got: Uint8Array[] = [];
+  for (let chunk = await answer.body.read(); chunk; chunk = await answer.body.read()) got.push(chunk);
+  assert.ok(Buffer.concat(got).equals(Buffer.from(sent.map(byte => byte ^ 0xff))), "5 MiB went out and came back whole, which no answer of the other kinds may hold");
+  const empty = await asking.pipe(answering.address(), relay("receive-pack"), new Uint8Array([1, 2, 3]));
+  assert.deepEqual([empty.status, empty.headers, await empty.body.read()], [204, {}, undefined]);
+  await assert.rejects(asking.pipe(answering.address(), relay("info-refs")), refused(403, /Not for you/), "a refusal comes as the head, and no bytes after it");
+  await assert.rejects(asking.pipe(answering.address(), relay("lfs-batch")), refused(500, /gave no answer/));
+  await assert.rejects(asking.pipe(asking.address(), relay("upload-pack")), refused(400), "an endpoint doesn't ask itself");
+  assert.equal(parseMeshRequest({ ...relay("upload-pack"), command: { old: "0".repeat(40), new: "1".repeat(40), ref: "refs/heads/x y" } }), null);
+  assert.equal(parseMeshRequest({ ...relay("upload-pack"), service: "archive" }), null);
+  assert.equal(parseMeshRequest({ ...relay("upload-pack"), repository: "aa" }), null);
+  assert.deepEqual(parseMeshRequest({ type: "through", action: "check", ...through, writes: true }), { type: "through", action: "check", ...through, writes: true });
+  assert.equal(parseMeshRequest({ type: "through", action: "token", ...through }), null);
 });
 
 async function watched(asker: Host, at: Host, session: string, done: (view: SessionView) => boolean, base?: { view: SessionView; revision: string }): Promise<{ view: SessionView; frames: string[] }> {
@@ -575,6 +649,20 @@ test("a session's host keeps its title, how it shows tool output, whether it is 
   ], "its host recorded who changed it, newest first, and every member reads that");
   assert.ok(events.every(event => /^[A-Za-z0-9_-]{16}$/.test(event.id) && Number.isFinite(Date.parse(event.createdAt))));
 
+  const running = async () => (await a.sessions.authority().workspace(ws)).extensions.filter(item => item.enabled).map(item => item.source);
+  assert.deepEqual((await running()).sort(), [...starterWorkspaceExtensions].sort(), "a host tells a session's runner the extensions its workspace's log accepted");
+  assert.deepEqual(await b.logs.offerExtension(ws, { source: "npm:cc-safety-net@2.7.2" }), { workspace: ws, offered: true, accepted: false, extension: { source: "npm:cc-safety-net@2.7.2", tools: "automatic", settings: {} } });
+  await until(async () => (await a.logs.store.workspace(ws))?.offers.find(offer => offer.member === b.person && offeredExtension(offer)), found => found !== undefined, "the host hearing of the member's extension");
+  assert.ok(!(await running()).includes("npm:cc-safety-net@2.7.2"), "a member's extension runs nowhere until an owner or admin accepts it");
+  await assert.rejects(b.logs.offerExtension(ws, { source: "npm:cc-safety-net" }), refused(400), "an extension is pinned to an exact version");
+  const node = (await a.logs.store.workspace(ws))!.offers.find(offer => offeredExtension(offer)?.source === "piki:node")!;
+  await a.logs.answerOffer(ws, node.id, "disabled");
+  assert.ok(!(await running()).includes("piki:node"));
+  assert.equal((await said(b, "submit", { content: "TEST_BASH echo hello", requestId: "no node" }))[0], 200);
+  await settled(b, a, id, /Denied: node is not available/);
+  await a.logs.answerOffer(ws, node.id, "accepted");
+  assert.ok((await running()).includes("piki:node"), "and what it disabled, its sessions lose until it is accepted again");
+
   await a.logs.setSessionSetting(ws, "transcripts", { toolOutput: "brief" });
   await a.logs.setSessionSetting(ws, "attachments", { maxFileBytes: 1024 * 1024 });
   await a.logs.setSessionSetting(ws, "cache-warming", { mode: "streaming" });
@@ -605,7 +693,7 @@ test("work goes on until a removal reaches the host, which then ends the watches
   const id = sessionId();
   assert.deepEqual(await a.sessions.share(ws, true), { workspace: ws, offered: true, accepted: false }, "a member offers their host, and doesn't accept it");
   await assert.rejects(b.sessions.startAt(to, { workspace: ws, session: id, title: "Before", model: faux }), refused(403, /no owner or admin accepted/), "an offer nobody accepted shares nothing");
-  const offered = await until(async () => (await o.logs.store.workspace(ws))?.offers ?? [], offers => offers.length === 1, "the owner's host hearing of the offer");
+  const offered = await until(async () => ((await o.logs.store.workspace(ws))?.offers ?? []).filter(offer => offer.name.startsWith("host.")), offers => offers.length === 1, "the owner's host hearing of the offer");
   assert.deepEqual(offered.map(offer => [offer.member, offer.value, offer.answer]), [[a.person, { kind: "host", device: a.device }, undefined]]);
   await assert.rejects(b.logs.answerOffer(ws, offered[0]!.id, "accepted"), refused(403), "a collaborator answers no offer");
   await o.logs.answerOffer(ws, offered[0]!.id, "accepted");
@@ -839,6 +927,66 @@ test("a host keeps its person's credentials, and gives them to the sessions it r
   assert.deepEqual((await store.list()).map(item => item.id).sort(), [narrow.id, plain.id].sort(), "a file that isn't a credential, or names another, is none");
 });
 
+test("a person's devices keep tokens on their hosts, and the hosts that person trusts pass them to each other and to no other", bounded, async t => {
+  const [a, b, c, stranger] = await Promise.all([host(t, "First host"), host(t, "Second host"), host(t, "Third host"), host(t, "Someone else's")]);
+  for (const other of [b, c]) {
+    const code = decodeMeshCode(await a.logs.enrolCode());
+    assert.ok(code?.kind === "enrol");
+    assert.equal(await other.logs.enrolWith(code), a.person);
+  }
+  await until(async () => (await a.logs.me()).state.devices.filter(device => device.address).length, count => count === 3, "each host signing where it is reached");
+  await Promise.all([b, c].map(other => other.logs.pull(a.address(), [a.person])));
+  const ask = async (from: Host, to: Host, action: Parameters<typeof askOwn>[3], body?: unknown, person = a.person) => {
+    const answer = await askOwn(from.endpoint, person, to.address(), action, body);
+    return [answer.status, answer.body] as const;
+  };
+  const kept = async (mesh: Host) => (await mesh.sessions.credentials.list()).map(item => [item.host, item.token, item.origin === a.device ? "first" : item.origin === b.device ? "second" : item.origin]);
+  const token = `ghp_${"a".repeat(36)}`;
+
+  assert.deepEqual(await ask(b, a, "credentials"), [200, { credentials: [], trusted: false }]);
+  await assert.rejects(ask(stranger, a, "credentials"), refused(403, /doesn't list this device/), "nobody else's device is answered");
+  await assert.rejects(ask(stranger, a, "credentials", undefined, stranger.person), refused(404, /another person's/));
+  assert.deepEqual(await ask(b, a, "credential-add", { host: "github.com" }), [400, { error: "A credential is a host and a token, with a provider, an account's name, a user name and repositories where they are needed" }]);
+  assert.equal((await ask(b, a, "credential-add", { host: "github.com", token: "with a space" }))[0], 400);
+  const added = await ask(b, a, "credential-add", { host: "github.com", token, account: "ada" });
+  const id = (added[1] as { credential: { id: string } }).credential.id;
+  assert.deepEqual(added, [200, { credential: { id, provider: "github", host: "github.com", account: "ada", createdAt: (added[1] as { credential: { createdAt: string } }).credential.createdAt, origin: a.device } }],
+    "a host answers with what it keeps, and never with the token");
+  assert.ok(!JSON.stringify(await ask(c, a, "credentials")).includes(token));
+  assert.deepEqual(await kept(a), [["github.com", token, "first"]]);
+  await a.sessions.own.sync();
+  assert.deepEqual([await kept(b), await kept(c)], [[], []], "a host its person doesn't trust is passed nothing");
+
+  await a.logs.set(trustedHostKey(a.device), true);
+  await a.logs.set(trustedHostKey(b.device), true);
+  await a.logs.set(trustedHostKey(stranger.device), true);
+  assert.deepEqual(trustedHosts((await a.logs.me()).state).sort(), [a.device, b.device].sort(), "only a person's own hosts are ones they trust");
+  await Promise.all([b, c].map(other => other.logs.pull(a.address(), [a.person])));
+  await a.sessions.own.sync();
+  assert.deepEqual([await kept(b), await kept(c)], [[["github.com", token, "first"]], []], "the hosts a person trusts keep the same tokens");
+  assert.deepEqual(await ask(c, a, "credentials-sync", { credentials: [], removed: {} }), [403, { error: "Credentials go between the hosts their person trusts with them, and this isn't between two of those" }]);
+  assert.equal((await ask(b, a, "credentials-sync", { credentials: [{ id: "zz" }], removed: {} }))[0], 400);
+
+  const own = `glpat-${"b".repeat(20)}`;
+  const second = ((await ask(a, b, "credential-add", { host: "gitlab.com", token: own }))[1] as { credential: { id: string } }).credential.id;
+  await b.sessions.own.sync();
+  assert.deepEqual(await kept(a), [["github.com", token, "first"], ["gitlab.com", own, "second"]], "whichever of them a token was given to");
+
+  assert.deepEqual(await ask(b, a, "credential-remove", { id }), [200, { removed: true, withdrawn: 0 }]);
+  assert.deepEqual(await ask(b, a, "credential-remove", { id }), [404, { error: "This host keeps no credential with that ID" }]);
+  await a.sessions.own.sync();
+  assert.deepEqual(await kept(b), [["gitlab.com", own, "second"]], "a token forgotten on one is forgotten on the others");
+  await b.sessions.own.sync();
+  assert.deepEqual(await kept(a), [["gitlab.com", own, "second"]], "and doesn't come back from one that still had it");
+
+  await a.logs.set(trustedHostKey(a.device), null);
+  await a.sessions.own.sync();
+  assert.deepEqual(await kept(a), [], "a host that is no longer trusted forgets what another gave it");
+  assert.deepEqual(await kept(b), [["gitlab.com", own, "second"]], "and the host it was given to keeps it");
+  assert.equal(second.length, 16);
+  assert.equal((await stat(join(b.directory, "mesh", "credentials", `${second}.json`))).mode & 0o777, 0o600);
+});
+
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {
   const [a, b] = await Promise.all([host(t, "Host", { serves: true }), host(t, "Cy")]);
   const run = async (mesh: Host, ...args: string[]) => {
@@ -850,7 +998,7 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   await joins(a, ws, b, "member");
   assert.match(await run(a, "sessions", "Team"), new RegExp(`^Host ${a.device} keeps 0 sessions of that workspace\\.\\n$`));
   assert.match(await run(b, "sessions", "Team", "--host", a.device.slice(0, 8)), /keeps 0 sessions of that workspace\.\nIt takes no session from you/);
-  assert.equal(await run(a, "offers", "Team"), "Its members offer it nothing.\n");
+  assert.equal(await run(a, "offers", "Team"), "Its members offer it no host and no credential. \"pikibun mesh extensions\" lists its extensions.\n");
   assert.match(await run(a, "share", "Team"), /may now start them on this host/);
   assert.deepEqual(await a.sessions.shared(), [ws]);
   await a.logs.set("name", "Ada");
@@ -910,7 +1058,7 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   assert.match(await run(a, "disable", "Team", credentialId.slice(0, 8)), /^Disabled the credential for github\.com as ada\./);
   await assert.rejects(run(a, "lend", "Team", "nowhere.example.org"), /keeps no such credential/);
   assert.match(await run(a, "lend", "Team", "gitlab.example.org", "--withdraw"), /^Withdrew that credential from the workspace/);
-  assert.match(await run(a, "credential", credentialId, "--remove"), /^Forgot that credential\. The sessions this host runs use it no more\. Withdrew it from 1 workspace it was lent to\.\n$/);
+  assert.match(await run(a, "credential", credentialId, "--remove"), /^Forgot that credential\. The sessions this host runs use it no more, and the hosts you trust forget it as they hear of it\. Withdrew it from 1 workspace it was lent to\.\n$/);
   assert.ok(!(await run(a, "offers", "Team")).includes("credential for"), "a credential that was forgotten is offered to nobody");
   await assert.rejects(run(a, "credential", credentialId, "--remove"), /keeps no credential with that ID/);
   assert.equal((await a.sessions.credentials.list()).length, 1);
@@ -943,25 +1091,13 @@ test("pikibun mesh shares a host with a workspace, lists its sessions and sets a
   assert.match(await run(a, "allowed"), /^Nothing: this host's logs refuse nothing/);
 });
 
-class IdleSocket extends EventTarget implements ConnectorSocket {
-  readonly readyState = 0;
-  readonly bufferedAmount = 0;
-  readonly protocol = "opencara-pi-v1";
-  send(): void {}
-  close(): void {}
-}
-
-test("a connector serves the mesh's sessions from a directory of their own, with no Pikibun server reached", sessions, async t => {
+test("a host serves the mesh's sessions from a directory of their own", sessions, async t => {
   const dataDir = await temporary(t);
-  await writeConnectorState(dataDir, { connectorId: "fixture-connector", token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
   const seen = Promise.withResolvers<MeshAddress>();
-  const calls: string[] = [];
   const connector = createConnector({
-    dataDir, server: "https://control.fixture.invalid", capabilities: { platform: "linux", sandbox: false, productionShell: false }, gpu: null, hardware: null, allowFaux: true, unsandboxed: true,
+    dataDir, allowFaux: true, unsandboxed: true,
     localModels: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
-    acquireLease: () => Promise.resolve(() => Promise.resolve()), createSocket: () => new IdleSocket(),
-    runtimeFactory: () => Promise.reject(new Error("This fixture never connects")),
-    fetch: input => { calls.push(String(input)); return Promise.reject(new Error("This fixture calls no server")); },
+    acquireLease: () => Promise.resolve(() => Promise.resolve()),
     mesh: loopback, onMeshAddress: address => seen.resolve(address),
   });
   void connector.start().catch(() => {});
@@ -982,6 +1118,5 @@ test("a connector serves the mesh's sessions from a directory of their own, with
   const view = await settled(peer, Object.assign(mesh!, { directory: dataDir }), id, /Deterministic test provider result/);
   assert.equal(view.owner.id, peer.person);
   assert.equal((await stat(join(dataDir, "mesh", "runner", "sessions", id, "binding.json"))).isFile(), true);
-  await assert.rejects(stat(join(dataDir, "runner")), /ENOENT/, "the Pikibun server's sessions are elsewhere, and none was made");
-  assert.deepEqual(calls, [], "nothing of it asked a Pikibun server");
+  await assert.rejects(stat(join(dataDir, "runner")), /ENOENT/, "a Pikibun server's sessions were elsewhere, and none was made");
 });

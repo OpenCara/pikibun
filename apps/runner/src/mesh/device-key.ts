@@ -1,7 +1,7 @@
 import { open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { base64url, fromBase64url, IDENTITY_KEY, publicKeyOf } from "../../../../packages/shared/src/identity.js";
-import { createFilled } from "../identity.js";
+import { createFilled } from "../private-file.js";
 import { exactMode, OPEN_FILE } from "../platform.js";
 
 const DEVICE_FILE = "device.json";

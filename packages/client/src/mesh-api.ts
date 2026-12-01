@@ -13,11 +13,18 @@ import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHos
 import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
-import { managesOffers, offeredCredential, offeredHost } from "../../shared/src/mesh-offers";
+import { extensionOfferName, managesOffers, offeredCredential, offeredExtension, offeredHost } from "../../shared/src/mesh-offers";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
-import { gitProviders, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
+import { gitProviderHosts, gitProviders, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
+import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
+import type { OwnHost } from "./mesh-client";
+import type { LocalModelSummary } from "../../shared/src/connector";
+import type { HostConfig } from "../../shared/src/host-config";
+import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
+import type { HostHardware } from "../../shared/src/hardware";
+import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
 
 export * from "./mesh-names";
 
@@ -26,6 +33,8 @@ const CODE_MINUTES = 15;
 const LISTED_MS = 2_000;
 const ASK_MS = 8_000;
 const AWAY_MS = 30_000;
+const DESCRIBED_MS = 5_000;
+const DESCRIBE_MS = 4_000;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
 
 export interface MeshDoorOptions {
@@ -320,7 +329,238 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return slug;
   }
 
+  const safeOfferName = (source: string): string => {
+    try { return extensionOfferName(source); } catch { throw invalid("That isn't an extension's source: npm:<package>@<version>, git:<https URL>@<commit>, or one of Pikibun's own."); }
+  };
+
+  interface KeptAccount extends GitAccount { repositories?: string[]; username?: string; hosts: string[] }
+
+  async function ownAsk(host: OwnHost, action: Parameters<MeshClient["askOwn"]>[1], body?: unknown): Promise<Record<string, unknown>> {
+    let answer;
+    try { answer = await client.askOwn(host.device, action, body, { timeoutMs: askMs }); }
+    catch (error) {
+      if (error instanceof MeshError) throw new ApiError(error.status, error.status === 502 || error.status === 504 ? "host_unreachable" : "refused", error.message);
+      throw error;
+    }
+    const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
+    if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : `${host.name} refused that.`);
+    return said;
+  }
+
+  const described = new Map<string, { at: number; found: Promise<Record<string, unknown> | undefined> }>();
+
+  function describedHost(host: OwnHost): Promise<Record<string, unknown> | undefined> {
+    const known = described.get(host.device);
+    if (known && now() - known.at < DESCRIBED_MS) return known.found;
+    const found = !host.address ? Promise.resolve(undefined) : client.askOwn(host.device, "host", undefined, { timeoutMs: Math.min(askMs, DESCRIBE_MS) })
+      .then(answer => (answer.status === 200 && answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : undefined), () => undefined);
+    described.set(host.device, { at: now(), found });
+    return found;
+  }
+
+  async function withSettings(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
+    const own = new Map((await client.ownHosts()).map(host => [host.device, host]));
+    return Promise.all(rows.map(async row => {
+      const host = own.get(row.id);
+      const said = host ? await describedHost(host) : undefined;
+      if (!said) return row;
+      const sandboxed = said.sandbox === true && said.unsandboxed !== true;
+      return {
+        ...row, online: true, ...(said.config && typeof said.config === "object" ? { config: said.config as HostConfig } : {}),
+        ...(Array.isArray(said.disabledModels) ? { disabledModels: said.disabledModels as LocalModelSummary[] } : {}),
+        ...(models && Array.isArray(said.models) ? { models: said.models as LocalModelSummary[] } : {}),
+        ...(typeof said.version === "string" ? { version: said.version } : {}),
+        ...(said.hardware && typeof said.hardware === "object" ? { hardware: { ...(said.hardware as HostHardware), reportedAt: new Date(now()).toISOString() } } : {}),
+        ...(sandboxed ? { hostSessions: true as const, hostCommandAccess: "owner" as const } : {}),
+        capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
+          ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true, hostDirectories: true, hostDirectoryBrowser: true,
+          ...(sandboxed ? { ownerHostSessions: true } : {}) },
+      };
+    }));
+  }
+
+  async function ownHost(device: string | undefined): Promise<OwnHost> {
+    const host = (await client.ownHosts()).find(item => item.device === device);
+    if (!host) throw new ApiError(403, "refused", "A host's settings are its own person's: it answers them for that person's devices alone.");
+    return host;
+  }
+
+  async function keptAccounts(): Promise<{ accounts: KeptAccount[]; hosts: OwnHost[]; unreachable: string[] }> {
+    const hosts = await client.ownHosts();
+    const accounts = new Map<string, KeptAccount>();
+    const unreachable: string[] = [];
+    await Promise.all(hosts.map(async host => {
+      if (!host.address) { unreachable.push(host.name); return; }
+      let said: Record<string, unknown>;
+      try { said = await ownAsk(host, "credentials"); }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        unreachable.push(host.name);
+        return;
+      }
+      for (const item of Array.isArray(said.credentials) ? said.credentials as Record<string, unknown>[] : []) {
+        if (!item || typeof item.id !== "string" || !/^[0-9a-f]{16}$/.test(item.id) || typeof item.host !== "string" || typeof item.account !== "string"
+          || !(gitProviders as readonly unknown[]).includes(item.provider)) continue;
+        const known = accounts.get(item.id);
+        if (known) { known.hosts.push(host.device); continue; }
+        accounts.set(item.id, {
+          id: item.id, provider: item.provider as GitProvider, host: item.host, organization: "", login: item.account, createdAt: typeof item.createdAt === "string" ? item.createdAt : null,
+          ...(Array.isArray(item.repositories) ? { repositories: item.repositories.filter((name): name is string => typeof name === "string") } : {}),
+          ...(typeof item.username === "string" ? { username: item.username } : {}), hosts: [host.device],
+        });
+      }
+    }));
+    const listed = [...accounts.values()].sort((left, right) => (left.host < right.host ? -1 : left.host > right.host ? 1 : left.id < right.id ? -1 : 1));
+    return { accounts: listed, hosts, unreachable: unreachable.sort() };
+  }
+
+  async function keepAccount(body: Record<string, unknown>): Promise<KeptAccount> {
+    const provider = body.provider === undefined ? undefined : body.provider as GitProvider;
+    if (provider !== undefined && !(gitProviders as readonly unknown[]).includes(provider)) throw invalid(`A provider is one of ${gitProviders.join(", ")}.`);
+    const fixed = provider ? gitProviderHosts[provider].fixed : null;
+    const host = typeof body.host === "string" && body.host.trim() ? body.host.trim() : fixed;
+    if (!host || typeof body.token !== "string" || !body.token.trim()) throw invalid("A Git account is a host and a token made there.");
+    const hosts = (await client.ownHosts()).filter(item => item.address);
+    const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+    if (!chosen) throw new ApiError(409, "no_host", "A token is kept by one of your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+    const organization = typeof body.organization === "string" ? body.organization.trim() : "";
+    const username = typeof body.username === "string" && body.username.trim() ? body.username.trim() : undefined;
+    const said = await ownAsk(chosen, "credential-add", {
+      host, token: body.token, ...(provider ? { provider } : {}), ...(username ? { username } : {}),
+      ...(typeof body.account === "string" && body.account.trim() ? { account: body.account.trim() } : organization ? { account: organization } : username ? { account: username } : {}),
+      ...(organization ? { repositories: [`${organization}/*`] } : Array.isArray(body.repositories) ? { repositories: body.repositories } : {}),
+    });
+    const made = said.credential as Record<string, unknown> | undefined;
+    if (!made || typeof made.id !== "string") throw new ApiError(502, "invalid_answer", `${chosen.name}'s answer wasn't understood.`);
+    return { id: made.id, provider: made.provider as GitProvider, host: String(made.host), organization: "", login: String(made.account), createdAt: typeof made.createdAt === "string" ? made.createdAt : null, hosts: [chosen.device] };
+  }
+
+  async function forgetAccount(id: string): Promise<number> {
+    const { accounts, hosts } = await keptAccounts();
+    const kept = accounts.find(account => account.id === id);
+    if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
+    let removed = 0;
+    for (const device of kept.hosts) {
+      await ownAsk(hosts.find(host => host.device === device)!, "credential-remove", { id });
+      removed++;
+    }
+    return removed;
+  }
+
+  async function accountRepositories(id: string): Promise<Record<string, unknown>> {
+    const { accounts, hosts } = await keptAccounts();
+    const kept = accounts.find(account => account.id === id);
+    if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
+    return ownAsk(hosts.find(host => host.device === kept.hosts[0])!, "credential-repositories", { id });
+  }
+
   const handlers: Record<string, (request: Asked) => Promise<unknown>> = {
+    "GET /api/git/accounts": async () => {
+      const kept = await keptAccounts();
+      return { accounts: kept.accounts, hosts: kept.hosts.map(host => ({ id: host.device, name: host.name, trusted: host.trusted, reached: Boolean(host.address) && !kept.unreachable.includes(host.name) })) };
+    },
+    "POST /api/git/accounts": async ({ body }) => ({ account: await keepAccount(body) }),
+    "PUT /api/git/accounts/github": async ({ body }) => ({ account: await keepAccount({ ...body, provider: "github" }) }),
+    "DELETE /api/git/accounts/github": async () => {
+      let removed = 0;
+      for (const account of (await keptAccounts()).accounts) if (account.provider === "github") removed += await forgetAccount(account.id);
+      return { ok: true, removed };
+    },
+    "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
+    "GET /api/git/accounts/:account/repositories": async ({ params }) => accountRepositories(params.account!),
+    "GET /api/trusted-hosts": async () => ({ hosts: (await client.ownHosts()).filter(host => host.trusted).map(host => ({ connectorId: host.device, trustedAt: "" })) }),
+    "PUT /api/trusted-hosts/:host": async ({ params }) => {
+      await client.trustHost(key(params.host, "A host"), true);
+      return { ok: true };
+    },
+    "DELETE /api/trusted-hosts/:host": async ({ params }) => {
+      await client.trustHost(key(params.host, "A host"), false);
+      return { ok: true };
+    },
+    "GET /api/workspaces/:workspace/extensions": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const hosts = (await client.hosts(held.id)).map(host => ({ id: host.device, name: host.name, ownerId: host.person, ownerName: host.owner ?? shortId(host.person) }));
+      const offered = held.state.offers.flatMap(offer => {
+        const extension = offeredExtension(offer);
+        return extension ? [{ id: offer.id, source: extension.source, memberId: offer.member, state: offer.answer ?? "offered", mine: offer.member === person }] : [];
+      });
+      return { extensions: await client.extensions(held.id), hosts, admin: managesOffers(held.state, person), offered };
+    },
+    "PUT /api/workspaces/:workspace/extensions": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const { enabled, ...extension } = body;
+      const source = typeof extension.source === "string" ? extension.source : "";
+      const before = held.state.offers.filter(offer => offeredExtension(offer)?.source === source || (offeredExtension(offer) && offer.name === safeOfferName(source)));
+      const offered = await client.offerExtension(held.id, extension);
+      if (managesOffers(held.state, person)) {
+        const after = await state(held.id);
+        const mine = after.state.offers.find(offer => offer.member === person && offer.name === safeOfferName(source));
+        if (mine && enabled === false) await client.answerOffer(held.id, mine.id, "disabled");
+        for (const other of before) if (other.member !== person && other.answer !== "disallowed" && mine) await client.answerOffer(held.id, other.id, "disallowed");
+      }
+      forget(held.id);
+      return { extensions: await client.extensions(held.id), offered };
+    },
+    "DELETE /api/workspaces/:workspace/extensions": async ({ params, query }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const name = safeOfferName(query.get("source") ?? "");
+      const standing = held.state.offers.filter(offer => offer.name === name && offeredExtension(offer));
+      if (!standing.length) throw new ApiError(404, "not_found", "That workspace has no such extension.");
+      for (const offer of standing) {
+        if (offer.member === person) await client.offerExtension(held.id, offeredExtension(offer), false);
+        else if (managesOffers(held.state, person)) await client.answerOffer(held.id, offer.id, "disallowed");
+        else throw new ApiError(403, "refused", "Only whoever offered an extension withdraws it. An owner or admin disables or disallows it.");
+      }
+      forget(held.id);
+      return { extensions: await client.extensions(held.id) };
+    },
+    "GET /api/workspaces/:workspace/connections": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const connections: (WorkspaceConnection & { state: string; writes: boolean; mine: boolean })[] = [];
+      for (const offer of held.state.offers) {
+        const lent = offeredCredential(offer);
+        if (!lent) continue;
+        connections.push({
+          id: offer.id, workspaceId: held.id, family: "git", provider: lent.provider as WorkspaceConnection["provider"], host: lent.host, organization: "", name: lent.account,
+          createdBy: offer.member, createdAt: "", updatedAt: "", sources: 0, state: offer.answer ?? "offered", writes: lent.writes, mine: offer.member === person,
+        });
+      }
+      return { connections };
+    },
+    "POST /api/workspaces/:workspace/connections": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const kept = typeof body.accountId === "string" ? (await keptAccounts()).accounts.find(account => account.id === body.accountId) : await keepAccount(body);
+      if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
+      const lent = await client.lendCredential(held.id, {
+        id: kept.id, provider: kept.provider, host: kept.host, account: kept.login, ...(kept.repositories?.length ? { repositories: kept.repositories } : {}), writes: body.readOnly === false,
+      }, true);
+      forget(held.id);
+      return { lent };
+    },
+    "DELETE /api/workspaces/:workspace/connections/:connection": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const offer = held.state.offers.find(item => item.id === params.connection);
+      const lent = offer && offeredCredential(offer);
+      if (!offer || !lent) throw new ApiError(404, "not_found", "That workspace was lent no such account.");
+      if (offer.member !== person) throw new ApiError(403, "refused", "Only whoever lent an account takes it back. An owner or admin disables or disallows it.");
+      const withdrawn = await client.lendCredential(held.id, { id: lent.id }, false);
+      forget(held.id);
+      return { withdrawn };
+    },
+    "GET /api/workspaces/:workspace/connections/:connection/repositories": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const offer = held.state.offers.find(item => item.id === params.connection);
+      const lent = offer && offeredCredential(offer);
+      if (!offer || !lent) throw new ApiError(404, "not_found", "That workspace was lent no such account.");
+      if (offer.member !== person) throw new ApiError(403, "refused", "Only its lender's hosts read with a lent account, so only its lender lists what it reaches.");
+      return accountRepositories(lent.id);
+    },
     "GET /api/me": async () => ({ user: profile(await identity()) }),
     "PATCH /api/me": async ({ body }) => {
       const before = profile(await identity());
@@ -445,8 +685,21 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           capabilities: { platform: "", sandbox: false, productionShell: false }, role: "owner", mesh: { state: device.address ? "unasked" : "unaddressed", creates: false },
         });
       }
-      return { connectors: [...hosts.values()] };
+      return { connectors: await withSettings([...hosts.values()], true) };
     },
+    "PATCH /api/connectors/:host/config": async ({ params, body }) => {
+      const host = await ownHost(params.host);
+      const said = await ownAsk(host, "host-config", body);
+      described.delete(host.device);
+      return { config: said.config };
+    },
+    "PATCH /api/connectors/:host/models": async ({ params, body }) => {
+      const host = await ownHost(params.host);
+      const said = await ownAsk(host, "host-model", body);
+      described.delete(host.device);
+      return { models: said.models, disabledModels: said.disabledModels };
+    },
+    "GET /api/connectors/:host/directories": async ({ params, query }) => ({ directories: (await ownAsk(await ownHost(params.host), "host-directories", { path: query.get("path") || "~" })).listing }),
     "DELETE /api/connectors/:host": async ({ params }) => {
       const mine = await identity();
       if (!mine.devices.some(device => device.key === params.host && device.kind === "host")) throw new ApiError(403, "refused", "A host is removed by its own person: it is one of their devices.");
@@ -511,7 +764,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { person } = await identity();
       const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
       const hosts = new Map((await client.hosts(held.id)).map(host => [host.device, host]));
-      const offers: MeshOffer[] = held.state.offers.map(offer => {
+      const offers: MeshOffer[] = held.state.offers.filter(offer => !offeredExtension(offer)).map(offer => {
         const device = offeredHost(offer);
         const host = device ? hosts.get(device) : undefined;
         const lent = offeredCredential(offer);
@@ -534,7 +787,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/workspaces/:workspace/connectors": async ({ params }) => {
       const held = await state(params.workspace!);
-      return { connectors: (await asked(held.id)).map(found => hostRow(found, held.id)) };
+      return { connectors: await withSettings((await asked(held.id)).map(found => hostRow(found, held.id)), false) };
     },
     "GET /api/workspaces/:workspace/models": async ({ params }) => {
       const held = await state(params.workspace!);
@@ -556,13 +809,16 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const held = await state(text(body.workspaceId, "The workspace", 64));
       const model = MODEL_NAME.exec(text(body.modelId, "The model", 400));
       if (!model) throw invalid("A model is named by its host, its provider and its ID.");
-      for (const key of ["hostEnvironment", "hostDirectory", "repositories", "parentSessionId"]) {
-        if (body[key] !== undefined && body[key] !== false) throw new ApiError(501, "waits", meshRefusal(findMeshRow("PATCH", "/api/connectors/h/config")!));
-      }
+      if (Array.isArray(body.repositories) ? body.repositories.length > 0 : body.repositories !== undefined) throw new ApiError(501, "waits", "A session of the mesh clones its workspace's repositories itself: none is chosen for it when it starts.");
+      if (body.parentSessionId !== undefined) throw new ApiError(501, "waits", meshRefusal(findMeshRow("POST", "/api/sessions/s/fork")!));
+      const onHost = body.hostEnvironment === true;
+      if (body.hostDirectory !== undefined && (!onHost || typeof body.hostDirectory !== "string" || !validHostDirectory(body.hostDirectory))) throw invalid(`A session's folder is ${hostDirectoryRule}, of a session that runs directly on its host.`);
       const host = (await client.hosts(held.id)).find(item => item.device === model[1]);
       if (!host?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
       const title = (typeof body.title === "string" ? body.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "") || "New session";
-      const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! } });
+      const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! },
+        ...(onHost ? { onHost: true as const } : {}), ...(onHost && typeof body.hostDirectory === "string" ? { directory: body.hostDirectory } : {}),
+        ...(body.generateTitle === true ? { name: true as const } : {}) });
       forget(held.id);
       const { person } = await identity();
       const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
@@ -592,7 +848,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/sessions/:session/artifacts": async ({ params, query }) => {
       const version = query.get("version");
       if ((query.get("name") === null) !== (version === null) || (version !== null && !/^\d{1,4}$/.test(version))) throw invalid("Expected an artifact's name and version, or neither to list them.");
-      return act(params.session!, "artifacts", version === null ? {} : { name: query.get("name"), version: Number(version) });
+      const answer = await act(params.session!, "artifacts", version === null ? {} : { name: query.get("name"), version: Number(version) });
+      if (version === null) {
+        const artifacts = checkArtifactList(answer.artifacts);
+        if (!artifacts) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't a list of artifacts.");
+        return { artifacts };
+      }
+      const artifact = checkArtifact(answer.artifact, { name: query.get("name")!, version: Number(version) });
+      if (!artifact) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't the artifact asked for.");
+      return { artifact };
     },
     "GET /api/sessions/:session/resources": async ({ params }) => act(params.session!, "resources", {}),
     "POST /api/sessions/:session/uploads": async ({ params, body }) => act(params.session!, "upload", body),

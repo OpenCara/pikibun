@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONNECTOR_ENVIRONMENT, HostWorkspace, chosenWorktree, hostOwnersSession, ownerHostEnvironment } from "../apps/runner/src/host-workspace.js";
 import { withholdProgramResumeToken } from "../apps/runner/src/program-resume.js";
-import { serverEnvironment, stringVars } from "../apps/server/src/config.js";
 import { runHostShell } from "../apps/runner/src/host-shell.js";
 import { Sandbox, type SandboxAuthorize } from "../apps/runner/src/sandbox.js";
 import { isolatedWorkspace } from "../apps/runner/src/workspace.js";
 import type { SessionRepository } from "../packages/shared/src/repositories.js";
 import type { RunnerBinding } from "../packages/shared/src/types.js";
 
+const withheld = ["SESSION_SECRET", "GITHUB_CLIENT_SECRET", "RUNNER_SHARED_SECRET", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL"];
 const hostMode = { skip: !["linux", "darwin", "win32"].includes(process.platform) || spawnSync("git", ["--version"]).status !== 0 };
 const printWorkingDirectory = process.platform === "win32" ? 'cygpath -w "$PWD"' : "pwd";
 const authorize: SandboxAuthorize = async () => {};
@@ -125,7 +125,7 @@ test("approved unsandboxed commands run in the worktree without the connector en
   assert.ok(snapshot.some(file => file.path === "owner.gitconfig"));
 });
 
-test("the host owner's own session runs in the owner's own environment, without Pikibun's or the server's configuration", hostMode, async t => {
+test("the host owner's own session runs in the owner's own environment, without Pikibun's own variables or the ones its host withholds", hostMode, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-host-owner-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const home = join(directory, "owner home");
@@ -145,7 +145,7 @@ test("the host owner's own session runs in the owner's own environment, without 
   const own = binding("host-owner");
   own.session.connectorId = "host";
   own.session.connectorOwnerId = own.owner.id;
-  const workspace = new HostWorkspace(own, join(directory, "session"), { ownerEnvironment: true, privateEnvironment: serverEnvironment });
+  const workspace = new HostWorkspace(own, join(directory, "session"), { ownerEnvironment: true, privateEnvironment: withheld });
   t.after(() => workspace.close());
   await workspace.initialize();
   const show = `echo "$HOME|$SSH_AUTH_SOCK|${Object.keys(planted).map(name => `\${${name}:-unset}`).join("|")}|$APP_TEAM"; git who`;
@@ -191,30 +191,19 @@ test("only the host owner's own sessions run in the owner's environment", () => 
   assert.equal(hostOwnersSession(session()), false, "a session on the server's own runner");
 });
 
-test("the server's list of its own environment names every variable the server reads", async () => {
-  const read = new Set<string>();
-  for (const entry of await readdir("apps/server/src", { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
-    const source = await readFile(join(entry.parentPath, entry.name), "utf8");
-    for (const match of source.matchAll(/process(?:Env|\.env)\.([A-Z][A-Z0-9_]+)/g)) read.add(match[1]!);
-  }
-  assert.ok(read.has("AWS_SECRET_ACCESS_KEY") && read.has("DATABASE_URL"), "the scan finds what the server reads");
-  for (const name of [...read, ...stringVars]) assert.ok(serverEnvironment.includes(name), `the server reads ${name}, which serverEnvironment leaves out`);
-});
-
-test("the owner's environment leaves out Pikibun's variables always, and the server's when the connector runs in its process", () => {
+test("the owner's environment leaves out Pikibun's variables always, and the ones its host is told to withhold", () => {
   const identity = { ownerId: "test:alice", githubLogin: "alice", gitName: "Alice Owner", gitEmail: "alice@example.test", home: "/session/home",
     worktree: "/session/worktree", env: {} };
   const owners = { HOME: "/home/alice", SSH_AUTH_SOCK: "/run/agent", AWS_PROFILE: "work", AWS_SECRET_ACCESS_KEY: "alice-aws", AZURE_CLIENT_SECRET: "alice-azure",
     GH_TOKEN: "alice-gh", LOCAL_BIN: "/home/alice/bin" };
   const pikibun = { PIKIBUN_TOKEN: "x", RUNNER_SHARED_SECRET: "x", CONTROL_PLANE_URL: "x", GIT_DIR: "/repo/.git", GIT_WORK_TREE: "/repo", GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "core.x", GIT_CONFIG_VALUE_0: "y", OSC7577_TOKEN: "terminal" };
-  const server = Object.fromEntries(serverEnvironment.map(name => [name, "server"]));
+  const server = Object.fromEntries(withheld.map(name => [name, "withheld"]));
   const alone = ownerHostEnvironment(identity, { ...owners, ...pikibun });
-  for (const [name, value] of Object.entries(owners)) assert.equal(alone[name], value, `a connector of its own keeps the owner's ${name}`);
+  for (const [name, value] of Object.entries(owners)) assert.equal(alone[name], value, `a host keeps the owner's ${name}`);
   for (const name of Object.keys(pikibun)) assert.equal(alone[name], undefined, `${name} is Pikibun's or a repository's, never the owner's commands'`);
-  const inServer = ownerHostEnvironment(identity, { ...owners, ...server, ...pikibun }, serverEnvironment);
-  for (const name of serverEnvironment) assert.equal(inServer[name], undefined, `${name} of the server's process reaches the owner's commands`);
+  const inServer = ownerHostEnvironment(identity, { ...owners, ...server, ...pikibun }, withheld);
+  for (const name of withheld) assert.equal(inServer[name], undefined, `${name}, which the host withholds, reaches the owner's commands`);
   for (const name of ["HOME", "SSH_AUTH_SOCK", "AWS_PROFILE", "AZURE_CLIENT_SECRET", "GH_TOKEN"]) assert.equal(inServer[name], owners[name as keyof typeof owners]);
   assert.ok(!CONNECTOR_ENVIRONMENT.test("AZURE_CLIENT_SECRET") && !CONNECTOR_ENVIRONMENT.test("LOCAL_BIN"), "the owner's own names are kept");
 });
@@ -223,7 +212,7 @@ test("the connector takes a resuming terminal's token (OSC 7577) out of its own 
   const env: NodeJS.ProcessEnv = { OSC7577_TOKEN: "terminal", PATH: "/usr/bin" };
   withholdProgramResumeToken(env);
   assert.deepEqual(env, { PATH: "/usr/bin" });
-  for (const entry of ["packages/cli/src/cli.ts", "apps/runner/src/index.ts"]) {
+  for (const entry of ["packages/cli/src/cli.ts"]) {
     assert.match(await readFile(entry, "utf8"), /^withholdProgramResumeToken\(\);$/m, `${entry} withholds the token as it starts`);
   }
 });

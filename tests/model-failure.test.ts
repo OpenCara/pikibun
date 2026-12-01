@@ -5,8 +5,6 @@ import type { Message } from "@earendil-works/pi-ai";
 import { compactionEnabled, compactsAfterFailure, contextTokens, LARGE_CONTEXT_TOKENS, modelFailureCause } from "../apps/runner/src/model-failure.js";
 import { entryView, failureView } from "../apps/runner/src/session/entries.js";
 import type { Run } from "../apps/runner/src/session.js";
-import { entryError, sharedView } from "../apps/server/src/session-links.js";
-import type { EntryView, SessionView } from "../packages/shared/src/types.js";
 
 test("only Pi's own fixed texts for a stream that ended early are recognized, never other provider text", () => {
   for (const detail of [
@@ -63,11 +61,3 @@ test("a failed attempt and a failed run say it was a dropped stream, and whether
   assert.deepEqual(failureView(run, 3).error, { provider: "anthropic", modelId: "m", cause: "incomplete_stream", compacting: true });
 });
 
-test("share links and other sessions' reads keep a known cause and drop anything else in its place", () => {
-  assert.deepEqual(entryError({ provider: "anthropic", cause: "incomplete_stream", compacting: true }), { provider: "anthropic", cause: "incomplete_stream", compacting: true });
-  assert.deepEqual(entryError({ provider: "anthropic", cause: "sk-secret", compacting: "yes" } as unknown as NonNullable<EntryView["error"]>), { provider: "anthropic" });
-  const base = { sessionId: "s", owner: { id: "o", displayName: "Owner", gitName: "Owner", gitEmail: "o@example.test", githubLogin: null },
-    approvals: [], busy: false, conversations: [{ id: "0", mode: "write" }] };
-  const entries = [{ id: "0:1", kind: "workspace.run-failure", role: "assistant", text: "", conversationId: "0", error: { provider: "anthropic", cause: "incomplete_stream" } }];
-  assert.deepEqual(sharedView({ ...base, entries } as unknown as SessionView).entries[0]?.error, { provider: "anthropic", cause: "incomplete_stream" });
-});

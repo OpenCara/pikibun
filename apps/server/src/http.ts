@@ -1,14 +1,9 @@
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AppContext, Env } from './types';
-import { GitTransferError } from '../../../packages/shared/src/git-transfer.js';
 
 export function fail(status: ContentfulStatusCode, code: string, message: string): never {
   throw new HTTPException(status, { res: Response.json({ error: message, code }, { status }) });
-}
-export function failTransfer(error: unknown): never {
-  if (error instanceof GitTransferError) fail(error.status as ContentfulStatusCode, error.code, error.message);
-  throw error;
 }
 export async function jsonObject(c: AppContext, maxBytes = 65536): Promise<Record<string, unknown>> {
   const type = c.req.header('content-type')?.split(';')[0]?.trim();
@@ -59,13 +54,13 @@ export function userIdentifier(value: unknown, field = 'userId'): string {
 export const PASSWORD_USERNAME = /^[a-z0-9][a-z0-9_-]{2,38}$/;
 export const PASSWORD_USER_ID = /^password:[a-z0-9][a-z0-9_-]{2,38}$/;
 export function passwordAuthEnabled(env: Env): boolean {
-  return env.PASSWORD_AUTH === 'true' && !localMode(env);
+  return env.PASSWORD_AUTH === 'true';
 }
-export type SignupMode = 'open' | 'invite' | 'off';
-export const signupModes: readonly SignupMode[] = ['open', 'invite', 'off'];
+export type SignupMode = 'open' | 'off';
+export const signupModes: readonly SignupMode[] = ['open', 'off'];
 export function signupMode(env: Env, method: 'github' | 'password'): SignupMode {
   if (signupModes.includes(env.SIGNUP as SignupMode)) return env.SIGNUP as SignupMode;
-  return method === 'github' ? 'open' : 'invite';
+  return method === 'github' ? 'open' : 'off';
 }
 export function now(): string { return new Date().toISOString(); }
 export function id(): string { return crypto.randomUUID(); }
@@ -74,19 +69,9 @@ export function testMode(env: Env): boolean {
   return env.TEST_AUTH_ENABLED === 'true' &&
     !!env.TEST_AUTH_SECRET && env.TEST_AUTH_SECRET.length >= 32 && Number.isFinite(expiry) && expiry > Date.now();
 }
-export function localMode(env: Env): boolean {
-  return env.LOCAL_MODE === 'true' && !!env.LOCAL_CLAIM_SECRET && /^[A-Za-z0-9_-]{43}$/.test(env.LOCAL_CLAIM_SECRET);
-}
-export const LOCAL_OWNER_ID = /^(?:github:[1-9][0-9]{0,19}|password:[a-z0-9][a-z0-9_-]{2,38})$/;
-export const LOCAL_OWNER_ACCOUNT = `((auth_kind = 'github' AND github_id IS NOT NULL) OR (auth_kind = 'password' AND id LIKE 'password:%'))`;
-export function localOwnerQuery(env: Env): { sql: string; params: string[] } {
-  return env.LOCAL_OWNER_ID && LOCAL_OWNER_ID.test(env.LOCAL_OWNER_ID)
-    ? { sql: `SELECT id FROM users WHERE id = ? AND ${LOCAL_OWNER_ACCOUNT}`, params: [env.LOCAL_OWNER_ID] }
-    : { sql: `SELECT id FROM users WHERE ${LOCAL_OWNER_ACCOUNT} ORDER BY created_at, id LIMIT 1`, params: [] };
-}
 const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
 export function loopbackHttp(env: Env, url: URL): boolean {
-  return url.protocol === 'http:' && LOOPBACK_HOSTNAMES.includes(url.hostname) && (testMode(env) || localMode(env));
+  return url.protocol === 'http:' && LOOPBACK_HOSTNAMES.includes(url.hostname) && testMode(env);
 }
 export function appOrigin(env: Env): string {
   let url: URL;

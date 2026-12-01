@@ -216,3 +216,114 @@ test("an archived session's files are packed by its owner, or by its host a week
   const last = ((await said("activity", {}))[1] as { events: { action: string; actorId: string; detail: Record<string, unknown> }[] }).events[0]!;
   assert.deepEqual([last.action, last.actorId, last.detail.automatic], ["session.packed", a.person, true], "recorded as its owner's, and as automatic");
 });
+
+test("a session on one member's host reads and pushes with a credential another member lent, through the lender's host, which keeps the token", sandboxed, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-git-through-")));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  const projects = join(directory, "projects");
+  const bare = join(projects, "acme", "app.git");
+  await mkdir(join(projects, "acme"), { recursive: true });
+  const work = join(directory, "work");
+  await mkdir(work);
+  git(work, "init", "-q", "-b", "main");
+  await writeFile(join(work, "README.md"), "Read through another host\n");
+  git(work, "add", "README.md");
+  git(work, "commit", "-q", "-m", "First");
+  git(directory, "clone", "-q", "--bare", work, bare);
+  git(bare, "config", "http.receivepack", "true");
+  const token = "ghp_the_lenders_token";
+  const authorization = `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  const server = await startGitHttpServer(projects, { authorization });
+  t.after(() => server.close());
+  const real = globalThis.fetch;
+  const asked: { path: string; authorized: boolean }[] = [];
+  const opened: string[] = [];
+  globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.host === "api.github.com") {
+      if (new Headers(init?.headers).get("authorization") !== `Bearer ${token}`) return Promise.resolve(Response.json({ message: "Bad credentials" }, { status: 401 }));
+      if (init?.method === "POST" && url.pathname === "/repos/acme/app/issues") {
+        opened.push(String(init.body));
+        return Promise.resolve(Response.json({ number: 7 }, { status: 201 }));
+      }
+      return Promise.resolve(Response.json(url.pathname.startsWith("/search/") ? { total_count: 0, items: [] } : [], { status: 200 }));
+    }
+    if (url.host !== "github.com") return real(input, init);
+    asked.push({ path: `${url.pathname}${url.search}`, authorized: new Headers(init?.headers).get("authorization") === authorization });
+    return real(`${server.url(url.pathname.slice(1))}${url.search}`, init);
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = real; });
+
+  const [lender, runs, laptop, outsider] = await Promise.all([host(t, "The lender's host", false), host(t, "The host that runs it", true), host(t, "Its person's laptop", false), host(t, "A member whose host isn't shared", false)]);
+  const enrolment = decodeMeshCode(await runs.logs.enrolCode());
+  assert.ok(enrolment?.kind === "enrol");
+  assert.equal(await laptop.logs.enrolWith(enrolment), runs.person);
+  const ws = await lender.logs.foundWorkspace("Team");
+  for (const member of [runs, outsider]) {
+    const code = decodeMeshCode(await lender.logs.inviteCode(ws, "collaborator"));
+    assert.ok(code?.kind === "join");
+    await member.logs.join(code);
+  }
+  await until(() => lender.logs.members(ws), members => members.filter(member => member.devices > 0).length === 3, "the members joining");
+  await lender.logs.setWorkspace(ws, repositorySettingKey("00000000000000bb"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "acme/app" }));
+  assert.deepEqual(await runs.sessions.share(ws, true), { workspace: ws, offered: true, accepted: false });
+  const offer = await until(async () => (await lender.logs.store.workspace(ws))?.offers.find(item => item.member === runs.person), found => found !== undefined, "the lender's host hearing of the offered host");
+  await lender.logs.answerOffer(ws, offer!.id, "accepted");
+  const credential = await lender.sessions.credentials.add({ host: "github.com", token, account: "ada" });
+  const lend = (writes: boolean) => lender.logs.lendCredential(ws, { id: credential.id, provider: credential.provider, host: credential.host, account: credential.account, writes }, true);
+  await lend(false);
+  await laptop.sync();
+  await runs.sync();
+
+  const id = `s${"3".repeat(32)}`;
+  await until(() => laptop.sessions.startAt(runs.address(), { workspace: ws, session: id, title: "Elsewhere", model: faux }).then(() => true, () => false), started => started, "the session starting on the shared host", 100);
+  const said = async (command: string): Promise<string> => {
+    const before = (await laptop.sessions.actAt(runs.address(), id, "view", {})).body as { view: SessionView };
+    const count = before.view.entries.length;
+    await laptop.sessions.actAt(runs.address(), id, "submit", { content: `TEST_BASH ${command}`, requestId: `r${Date.now()}${Math.random()}` });
+    const view = await until(async () => ((await laptop.sessions.actAt(runs.address(), id, "view", {})).body as { view: SessionView }).view,
+      found => !found.busy && found.entries.length > count + 1, `the answer to ${command.slice(0, 40)}`);
+    return texts({ ...view, entries: view.entries.slice(count) });
+  };
+
+  const cloned = await said("git clone -q https://github.com/acme/app.git app 2>&1; echo cloned=$?; cat app/README.md");
+  assert.match(cloned, /cloned=0/, cloned);
+  assert.match(cloned, /Read through another host/, cloned);
+  assert.ok(asked.some(item => item.path.includes("git-upload-pack")) && asked.every(item => item.authorized), "the lender's host reads the repository, with the token it keeps");
+  assert.deepEqual(await runs.sessions.credentials.list(), [], "the host that runs the session keeps no token");
+  assert.ok(!cloned.includes(token));
+
+  const branch = sessionBranchName("Elsewhere", id);
+  const unpushed = await said(`cd app && git switch -q -c ${branch} && echo work > work.txt && git add work.txt && git commit -q -m Work && git push -q origin ${branch} 2>&1; echo pushed=$?`);
+  assert.match(unpushed, /pushed=[1-9]/, unpushed);
+  assert.throws(() => git(bare, "rev-parse", "--verify", branch), "one lent to read pushes nothing through the lender's host either");
+  await lend(true);
+  await runs.sync();
+  const pushed = await until(() => said(`cd app && git push -q origin ${branch} 2>&1; echo pushed=$?`), answer => /pushed=0/.test(answer), "the push once the credential is lent to push", 6);
+  assert.match(pushed, /pushed=0/, pushed);
+  assert.equal(git(bare, "log", "--format=%s", "-1", branch), "Work", "the session's own branch is on the provider");
+  const elsewhere = await said("cd app && git push origin HEAD:main 2>&1; echo pushed=$?");
+  assert.match(elsewhere, /pushed=[1-9]/, elsewhere);
+  assert.equal(git(bare, "log", "--format=%s", "-1", "main"), "First", "and no other branch is");
+  const hidden = await said("cd app && env | grep -c ghp_ ; grep -rc ghp_ .git/config; true");
+  assert.ok(!hidden.includes(token), hidden);
+
+  const hosted = (await runs.sessions.hosted(ws)).find(item => item.id === id)!;
+  const session = { id, workspace: ws, owner: hosted.owner, title: hosted.title, createdAt: hosted.createdAt, model: hosted.model, branch };
+  assert.deepEqual(await runs.sessions.githubIssue(session, { sessionId: id, actorId: runs.person, approvalId: "a1", repository: "acme/app", title: "Found on the way", body: "Opened through the lender's host" } as never),
+    { number: 7, url: "https://github.com/acme/app/issues/7" }, "the GitHub tools go through the lender's host too");
+  assert.deepEqual(opened.map(body => JSON.parse(body) as unknown), [{ title: "Found on the way", body: "Opened through the lender's host" }]);
+
+  const through = { person: outsider.person, workspace: ws, session: id, owner: outsider.person, repository: "00000000000000bb" };
+  const check = await outsider.endpoint.ask(lender.address(), { type: "through", action: "check", ...through }, "session");
+  assert.equal(check.status, 200, "a member's own host is carried for that member's own sessions");
+  const refused = (status: number, said: RegExp) => (error: unknown) => (error as { status?: number }).status === status && said.test(String((error as Error).message));
+  await assert.rejects(outsider.endpoint.ask(lender.address(), { type: "through", action: "check", ...through, owner: runs.person }, "session"), refused(403, /from its own person only/),
+    "and not for another member's, since no owner or admin accepted it for the workspace");
+  await assert.rejects(outsider.endpoint.ask(lender.address(), { type: "through", action: "check", ...through, person: runs.person }, "session"), refused(404, /no such workspace/), "a host speaks for its own person");
+  await assert.rejects(outsider.endpoint.ask(lender.address(), { type: "through", action: "check", ...through, repository: "00000000000000cc" }, "session"), refused(404, /not one of this workspace's/));
+  await assert.rejects(outsider.endpoint.pipe(lender.address(), { type: "relay", service: "receive-pack", ...through, branch: "main", command: { old: "0".repeat(40), new: "1".repeat(40), ref: "refs/heads/main" } }),
+    refused(403, /its own branch only/));
+  await lender.logs.lendCredential(ws, { id: credential.id }, false);
+  await assert.rejects(outsider.endpoint.ask(lender.address(), { type: "through", action: "check", ...through }, "session"), refused(403, /uses no credential of its person's for that/), "a withdrawn credential carries nothing");
+});

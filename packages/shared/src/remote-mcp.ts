@@ -17,10 +17,6 @@ export const remoteMcpAnswerBytes = 1024 * 1024 + remoteMcpLimits.servers * (rem
 
 export interface RemoteMcpToolsLeftOut { overLimit: number; unusable: number }
 
-export interface RemoteMcpHttpRequest { url: string; method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body: string; timeoutMs: number; maxBytes: number; expectId?: number }
-export interface RemoteMcpHttpResponse { status: number; headers: Record<string, string>; body: string }
-export type RemoteMcpTransport = (request: RemoteMcpHttpRequest) => Promise<RemoteMcpHttpResponse>;
-
 export interface RemoteMcpTool {
   name: string;
   description: string;
@@ -30,10 +26,6 @@ export interface RemoteMcpTool {
 
 export const remoteMcpSignInAsValues = ["workspace", "members", "members-then-workspace"] as const;
 export type RemoteMcpSignInAs = typeof remoteMcpSignInAsValues[number];
-
-export function isRemoteMcpSignInAs(value: unknown): value is RemoteMcpSignInAs {
-  return typeof value === "string" && (remoteMcpSignInAsValues as readonly string[]).includes(value);
-}
 
 export const remoteMcpSignInAsOptions: readonly { value: RemoteMcpSignInAs; label: string; hint: string }[] = Object.freeze([
   { value: "workspace", label: "The workspace's sign-in", hint: "Every member's sessions call it with the sign-in kept here, as one account" },
@@ -99,15 +91,6 @@ export interface McpConnection {
   updatedAt: string;
 }
 
-export function remoteMcpSharedPrefix(name: string, taken: readonly string[]): string {
-  const base = (name.toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^[0-9]+/, "") || "mcp").slice(0, 16);
-  if (!taken.includes(base)) return base;
-  for (let suffix = 2; ; suffix++) {
-    const candidate = `${base.slice(0, 16 - String(suffix).length)}${suffix}`;
-    if (!taken.includes(candidate)) return candidate;
-  }
-}
-
 export interface RemoteMcpServerSummary {
   prefix: string;
   name: string;
@@ -139,14 +122,6 @@ export function parseRemoteMcpServers(value: unknown): RemoteMcpServerSummary[] 
     servers.push({ prefix, name: line || prefix });
   }
   return servers;
-}
-
-export function remoteMcpUrl(value: unknown): string {
-  if (typeof value !== "string" || value.length > remoteMcpLimits.url) throw new Error("url must be an https:// address of at most 2048 characters");
-  let url: URL;
-  try { url = new URL(value); } catch { throw new Error("url must be an https:// address"); }
-  if (url.protocol !== "https:" || url.username || url.password || url.hash) throw new Error("url must be an https:// address without credentials or a fragment");
-  return url.href;
 }
 
 export function remoteMcpHeaders(value: unknown): Record<string, string> {
@@ -233,10 +208,6 @@ export const REMOTE_MCP_DEVICE_CLIENT_ID = /^[\x21-\x7e]{1,255}$/;
 
 export const REMOTE_MCP_APP_LINK = "pikibun://mcp/sign-in";
 const APP_SIGN_IN_CODE = /^[A-Za-z0-9_-]{43}$/;
-
-export function remoteMcpAppLink(server: string, code: string): string {
-  return `${REMOTE_MCP_APP_LINK}?${new URLSearchParams({ server, code }).toString()}`;
-}
 
 export function parseRemoteMcpAppCode(input: string): { server: string | null; code: string } | null {
   const text = input.trim();

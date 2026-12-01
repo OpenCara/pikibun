@@ -52,9 +52,6 @@ const companionTypes: Readonly<Record<string, MediaLinkType>> = Object.freeze({
 
 export const modelFormats = Object.freeze(Object.keys(mediaTypes).filter(extension => mediaTypes[extension]!.kind === "model"));
 
-export const mediaFormatsText = "images (PNG, JPEG, GIF, WebP), videos (MP4, MOV, WebM, Ogg), audio (MP3, M4A, AAC, WAV, Ogg, Opus, FLAC) "
-  + "and 3D models (glTF and GLB, OBJ, FBX, STL, PLY, COLLADA, 3MF, USDZ, 3DS, VRML)";
-
 export const mediaLimits = {
   chunkBytes: 1024 * 1024,
   linkSeconds: 60 * 60,

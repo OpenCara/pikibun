@@ -6,14 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { writeConnectorState } from "../apps/runner/src/connector.js";
 import { unsandboxedWarning } from "../apps/runner/src/connect-setup.js";
+import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { STDIO_FRAME, type HostEvent } from "../packages/shared/src/app-host-protocol.js";
 import { acquireRunnerLease } from "../apps/runner/src/lease.js";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const cli = join(repository, "packages/cli/src/cli.ts");
-const pairing = { id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", code: "Z3AQnmLC6x9-xm2HZqXObhdMmKQhqLOKk3ST1ZuBYIw" };
 
 async function launch(stateDir: string, home: string) {
   const child = spawn(process.execPath, ["--import", "tsx", cli, "host", "--stdio", "--state-dir", stateDir], {
@@ -70,9 +69,7 @@ test("pikibun host --stdio speaks the host's protocol over stdin and stdout, and
   assert.ok(inspected.type === "result" && inspected.ok && inspected.inspection);
   assert.equal(inspected.inspection.stateDir, join(home, "state"));
   assert.deepEqual(inspected.inspection.models.map(model => model.provider), ["faux"]);
-  assert.equal(inspected.inspection.pairedServer, undefined);
-  const start = await host.request({ type: "start", server: "https://pikibun.example", allowFaux: true, unsandboxedConsent: true });
-  assert.equal(start.type === "result" && !start.ok ? start.error.code : undefined, "not-paired");
+  assert.equal(inspected.inspection.identity, undefined, "a host that never started is nobody's device, and has no key");
   closed = true;
   assert.equal(await host.close(), 0);
 });
@@ -85,13 +82,11 @@ test("the host refuses malformed requests and reports what this machine would ru
     for (const malformed of [
       { type: "inspect", id: 1, extra: true },
       { type: "launch", id: 2 },
-      { type: "start", id: 3, server: "" },
-      { type: "start", id: 4, server: "https://pikibun.example", pairing: { id: "not-a-pairing-id", code: pairing.code } },
-      { type: "start", id: 5, server: "https://pikibun.example", pairing: { ...pairing, code: "short" } },
-      { type: "view", id: 6, sessionId: "../session" },
-      { type: "view", id: 7, sessionId: "session", since: "not-a-revision" },
-      { type: "entries", id: 8, sessionId: "session", conversation: "0", before: "0:1", limit: 0 },
-      { type: "entries", id: 9, sessionId: "session", conversation: "0", before: "0:1" },
+      { type: "start", id: 3, enrol: "" },
+      { type: "start", id: 4, server: "https://pikibun.example" },
+      { type: "start", id: 5, pairing: { id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", code: "Z3AQnmLC6x9-xm2HZqXObhdMmKQhqLOKk3ST1ZuBYIw" } },
+      { type: "view", id: 6, sessionId: "session" },
+      { type: "entries", id: 8, sessionId: "session", conversation: "0", before: "0:1", limit: 5 },
       { type: "stop", id: -1 },
     ]) {
       host.send(malformed);
@@ -106,16 +101,11 @@ test("the host refuses malformed requests and reports what this machine would ru
       await host.next(event => isError(event) && !earlier.has(event));
     }
 
-    for (const read of [{ type: "view", sessionId: "session" }, { type: "entries", sessionId: "session", conversation: "0", before: "0:1", limit: 5 }]) {
-      const unread = await host.request(read);
-      assert.equal(unread.type === "result" && !unread.ok ? unread.error.code : undefined, "not-running", "Nothing to read sessions from before the host runs");
-    }
-
     const inspected = await host.request({ type: "inspect", allowFaux: true });
     assert.ok(inspected.type === "result" && inspected.ok && inspected.inspection);
     const inspection = inspected.inspection;
     assert.equal(inspection.stateDir, stateDir);
-    assert.equal(inspection.pairedServer, undefined);
+    assert.equal(inspection.identity, undefined);
     assert.deepEqual(inspection.models.map(model => `${model.provider}/${model.modelId}`), ["faux/fixture"]);
     if (process.platform === "darwin") assert.equal(inspection.mode, "unsandboxed");
     assert.equal(inspection.unsandboxedWarning, inspection.mode === "unsandboxed" ? unsandboxedWarning() : undefined);
@@ -124,14 +114,13 @@ test("the host refuses malformed requests and reports what this machine would ru
   }
 });
 
-test("starting needs consent where unsandboxed, a pairing, and the paired server; the CLI's lease is reported as such", async t => {
-  if (process.platform !== "darwin" && process.platform !== "linux") { t.skip("the connector runs on macOS and Linux"); return; }
+test("starting needs consent where unsandboxed, and another host's lease on the state directory is reported as such", async t => {
+  if (process.platform !== "darwin" && process.platform !== "linux") { t.skip("the host runs on macOS and Linux"); return; }
   const stateDir = await realpath(await mkdtemp(join(tmpdir(), "pikibun-app-host-")));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
   const host = await launch(stateDir, stateDir);
-  const start = (fields: Record<string, unknown>) => host.request({ type: "start", server: "http://127.0.0.1:9", allowFaux: true, allowInsecureLoopback: true, unsandboxedConsent: true, ...fields });
   const code = async (fields: Record<string, unknown>) => {
-    const result = await start(fields);
+    const result = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true, ...fields });
     return result.type === "result" && !result.ok ? result.error.code : "ok";
   };
   try {
@@ -139,11 +128,6 @@ test("starting needs consent where unsandboxed, a pairing, and the paired server
     if (inspected.type === "result" && inspected.ok && inspected.inspection?.mode === "unsandboxed") {
       assert.equal(await code({ unsandboxedConsent: false }), "consent-required");
     }
-    assert.equal(await code({}), "not-paired");
-    await writeConnectorState(stateDir, { connectorId: "app-host-test", token: "t".repeat(43), controlPlaneUrl: "http://127.0.0.1:9" }, true);
-    assert.equal(await code({ pairing }), "already-paired");
-    assert.equal(await code({ server: "http://127.0.0.1:10" }), "server-mismatch");
-
     const release = await acquireRunnerLease(stateDir, () => {});
     try {
       assert.equal(await code({}), "ok");
@@ -153,41 +137,66 @@ test("starting needs consent where unsandboxed, a pairing, and the paired server
       assert.match(failed.error.message, /pikibun connect/);
       await host.next(event => event.type === "status" && event.state === "stopped");
     } finally { await release(); }
-    assert.ok(!JSON.stringify(host.events).includes(pairing.code));
   } finally {
     await host.close();
   }
 });
 
-test("asked to start with no server, the host serves the mesh alone: it needs no pairing, and says whose device it is", async t => {
-  if (process.platform !== "darwin" && process.platform !== "linux") { t.skip("the connector runs on macOS and Linux"); return; }
-  const stateDir = await realpath(await mkdtemp(join(tmpdir(), "pikibun-app-host-alone-")));
+test("the host serves the mesh and says whose device it is: a code from one of a person's devices makes it theirs, and no other person's after", { timeout: 120_000 }, async t => {
+  if (process.platform !== "darwin" && process.platform !== "linux") { t.skip("the host runs on macOS and Linux"); return; }
+  const stateDir = await realpath(await mkdtemp(join(tmpdir(), "pikibun-app-host-mesh-")));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
+  const device = async (name: string) => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-app-host-peer-")));
+    const mesh = await HostMesh.start(directory, { relays: "none", bind: "127.0.0.1:0", name });
+    t.after(async () => { await mesh.close(); await rm(directory, { recursive: true, force: true }); });
+    return mesh;
+  };
+  const mine = await device("The app's device");
+  const stranger = await device("Someone else's");
   const host = await launch(stateDir, stateDir);
-  try {
-    const refused = await host.request({ type: "start", pairing, allowFaux: true, unsandboxedConsent: true });
-    assert.deepEqual(refused.type === "result" && !refused.ok && refused.error, { code: "setup", message: "A pairing code is a Pikibun server's: name the server it is from." });
-    const started = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true });
-    assert.ok(started.type === "result" && started.ok, JSON.stringify(started));
-    const connected = await host.next(event => event.type === "status" && event.state === "connected");
-    assert.ok(connected.type === "status" && connected.server === undefined && connected.connectorId === undefined, JSON.stringify(connected));
-    const starting = host.events.find(event => event.type === "status" && event.state === "starting");
-    assert.ok(starting?.type === "status" && starting.server === undefined);
-    await host.next(event => event.type === "log" && /^It is a device of person [A-Za-z0-9_-]{43}, and keeps 0 workspaces you are in\./.test(event.message));
-    const logged = host.events.flatMap(event => (event.type === "log" ? [event.message] : []));
-    assert.ok(logged.some(message => message.startsWith("This host is paired with no Pikibun server")) && logged.some(message => message.startsWith("Mesh endpoint: device ")), logged.join("\n"));
-    assert.ok(!logged.some(message => /Connected to|Settings \u203a Hosts/.test(message)), logged.join("\n"));
-    assert.ok(!host.events.some(event => event.type === "status" && (event.state === "connecting" || event.state === "disconnected")), "it connects to nothing");
-    const again = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true });
-    assert.equal(again.type === "result" && !again.ok ? again.error.code : undefined, "already-running");
-    const unread = await host.request({ type: "view", sessionId: "session" });
-    assert.equal(unread.type === "result" && !unread.ok ? unread.error.code : undefined, "not-running", "the app's own reading is of a Pikibun server's sessions, and it serves none");
-    const inspected = await host.request({ type: "inspect", allowFaux: true });
-    assert.equal(inspected.type === "result" && inspected.ok ? inspected.inspection?.pairedServer : "unread", undefined, "and it made no pairing");
+  const stop = async () => {
     const stopped = await host.request({ type: "stop" });
     assert.ok(stopped.type === "result" && stopped.ok, JSON.stringify(stopped));
+    await host.next(event => event.type === "status" && event.state === "stopped" && host.events.indexOf(event) > host.events.findLastIndex(earlier => earlier.type === "status" && earlier.state === "connected"));
+  };
+  try {
+    const malformed = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true, enrol: "not-a-code" });
+    assert.ok(malformed.type === "result" && malformed.ok, "the code is read as the host starts");
+    const refused = await host.next(event => event.type === "failed");
+    assert.deepEqual(refused.type === "failed" && refused.error, { code: "setup", message: "That isn't a code that enrols a device." });
     await host.next(event => event.type === "status" && event.state === "stopped");
-    assert.ok(!host.events.some(event => event.type === "failed"), JSON.stringify(host.events.filter(event => event.type === "failed")));
+    const before = await host.request({ type: "inspect", allowFaux: true });
+    assert.ok(before.type === "result" && before.ok && before.inspection);
+    assert.deepEqual(Object.keys(before.inspection.identity ?? {}), ["device"], "it has its key by now, and is nobody's device yet");
+
+    const started = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true, enrol: await mine.logs.enrolCode() });
+    assert.ok(started.type === "result" && started.ok, JSON.stringify(started));
+    const connected = await host.next(event => event.type === "status" && event.state === "connected");
+    assert.ok(connected.type === "status" && connected.identity?.person === mine.person && /^[A-Za-z0-9_-]{43}$/.test(connected.identity.device), JSON.stringify(connected));
+    await host.next(event => event.type === "log" && event.message.startsWith(`It is a device of person ${mine.person}, and keeps 0 workspaces you are in.`));
+    const logged = host.events.flatMap(event => (event.type === "log" ? [event.message] : []));
+    assert.ok(logged.some(message => message.startsWith("This host serves Pikibun's peer-to-peer network")) && logged.some(message => message.startsWith("Mesh endpoint: device ")), logged.join("\n"));
+    assert.deepEqual((await mine.logs.me()).state.devices.map(item => item.key).sort(), [mine.device, connected.identity.device].sort(), "the person's log lists it");
+    const again = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true });
+    assert.equal(again.type === "result" && !again.ok ? again.error.code : undefined, "already-running");
+    const inspected = await host.request({ type: "inspect", allowFaux: true });
+    assert.deepEqual(inspected.type === "result" && inspected.ok ? inspected.inspection?.identity : undefined, { device: connected.identity.device, person: mine.person });
+    await stop();
+
+    const other = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true, enrol: await stranger.logs.enrolCode() });
+    assert.ok(other.type === "result" && other.ok);
+    const another = await host.next(event => event.type === "failed" && event !== refused);
+    assert.equal(another.type === "failed" ? another.error.code : undefined, "another-person");
+    await host.next(event => event.type === "status" && event.state === "stopped" && host.events.indexOf(event) > host.events.indexOf(another));
+    assert.equal((await stranger.logs.me()).state.devices.length, 1, "nothing was signed into the other person's log");
+
+    const same = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true, enrol: await mine.logs.enrolCode() });
+    assert.ok(same.type === "result" && same.ok);
+    const back = await host.next(event => event.type === "status" && event.state === "connected" && event !== connected);
+    assert.ok(back.type === "status" && back.identity?.person === mine.person, "a code of the person it is already a device of changes nothing");
+    await stop();
+    assert.equal(host.events.filter(event => event.type === "failed").length, 2, JSON.stringify(host.events.filter(event => event.type === "failed")));
   } finally {
     await host.close();
   }
@@ -228,7 +237,7 @@ test("pikibun host is only for the app: without --stdio it says to run pikibun c
   const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", cli, ...args], { cwd: repository, encoding: "utf8" });
   const bare = run("host");
   assert.equal(bare.status, 1);
-  assert.match(bare.stderr, /run by the Pikibun app, over --stdio\. To connect this computer from a terminal, run "pikibun connect"/);
+  assert.match(bare.stderr, /run by the Pikibun app, over --stdio\. To run this computer's host from a terminal, run "pikibun connect"/);
   const help = run("host", "--help");
   assert.equal(help.status, 0);
   assert.match(help.stdout, /^Usage: pikibun host --stdio/);

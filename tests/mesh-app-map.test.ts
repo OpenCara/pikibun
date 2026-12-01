@@ -136,7 +136,7 @@ test("a name is found by its method and path, the plainest row first", () => {
   assert.equal(findMeshRow("GET", "/api/sessions/s1/nothing"), undefined);
   assert.equal(findMeshRow("GET", "/api/sessions"), meshMap.find(row => row.method === "GET" && row.path === "/api/sessions"));
   assert.equal(findMeshRow("DELETE", "/api/sessions"), undefined, "a name is a method too");
-  assert.equal(meshRefusal(findMeshRow("GET", "/api/workspaces/w1/extensions")!), `A workspace's extensions: not on the mesh yet (${meshSteps["6"]}).`);
+  assert.equal(meshRefusal(findMeshRow("GET", "/api/workspaces/w1/memory")!), `A workspace's memory: not on the mesh yet (${meshSteps["6"]}).`);
   assert.match(meshRefusal(findMeshRow("POST", "/api/auth/password/login")!), /^Signing in with a password went with the Pikibun server: a device is enrolled by a code/);
 });
 

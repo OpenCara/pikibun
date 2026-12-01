@@ -8,14 +8,14 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { createConnector, writeConnectorState, type ConnectorSocket } from "../apps/runner/src/connector.js";
-import { ALONE, aloneNotice } from "../apps/runner/src/connect-setup.js";
+import { createConnector } from "../apps/runner/src/connector.js";
+import { SERVING, hostNotice } from "../apps/runner/src/connect-setup.js";
 import { connectMain } from "../apps/runner/src/connect-cli.js";
 import { ImportedMembers } from "../apps/runner/src/imported-members.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { adoptedBinding, hostedSession, RunnerRuntime, serverMade, serverMadeSessions } from "../apps/runner/src/mesh/runtime.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
-import { ConnectorSetupError, RunnerError, validateBinding } from "../apps/runner/src/protocol.js";
+import { ConnectorSetupError, validateBinding } from "../apps/runner/src/protocol.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { actOnSession, RunnerService } from "../apps/runner/src/server.js";
 import { WORK_MARKER, type RunnerConfig } from "../apps/runner/src/session.js";
@@ -183,38 +183,23 @@ test("a session a Pikibun server made is given a record of the mesh: its log, it
   assert.equal(adoptedBinding({ ...made, session: { ...made.session, title: " " } }, to).session.title, "Untitled session");
 });
 
-class IdleSocket extends EventTarget implements ConnectorSocket {
-  readonly readyState = 0;
-  readonly bufferedAmount = 0;
-  readonly protocol = "opencara-pi-v1";
-  send(): void {}
-  close(): void {}
-}
-
 test("a host starts with no pairing and no Pikibun server, and serves the mesh's sessions", sessions, async t => {
   const dataDir = await temporary(t);
-  const identityDir = join(await temporary(t), "identity");
   const calls: string[] = [];
-  const start = () => createConnector({
-    dataDir, identityDir, capabilities: { platform: process.platform, sandbox: false, productionShell: false }, gpu: null, hardware: null, allowFaux: true, unsandboxed: true, localModels: models,
-    createSocket: () => { calls.push("socket"); return new IdleSocket(); }, runtimeFactory: () => { calls.push("runtime"); return Promise.reject(new Error("A host alone serves no Pikibun server")); },
-    fetch: input => { calls.push(String(input)); return Promise.reject(new Error("A host alone calls no Pikibun server")); },
-    mesh: loopback,
-  });
+  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL) => { calls.push(String(input instanceof Request ? input.url : input)); return Promise.reject(new Error("A host calls no Pikibun server")); });
+  const start = () => createConnector({ dataDir, allowFaux: true, unsandboxed: true, localModels: models, browser: { supported: false }, tunnel: { supported: false }, mesh: loopback });
   const connector = start();
   let stopped = false;
   t.after(() => (stopped ? undefined : connector.stop()));
   await connector.start();
-  assert.deepEqual([connector.alone, connector.connectorId], [true, undefined]);
   const mesh = connector.mesh!;
   assert.equal(mesh.sessions.serving, true);
-  assert.match(await aloneNotice(mesh), new RegExp(`^It is a device of person ${mesh.person}, and keeps 0 workspaces you are in\\. "pikibun mesh create NAME" founds one`));
+  assert.match(await hostNotice(mesh), new RegExp(`^It is a device of person ${mesh.person}, and keeps 0 workspaces you are in\\. "pikibun mesh create NAME" founds one`));
   await assert.rejects(stat(join(dataDir, "connector.json")), /ENOENT/, "it has no pairing, and makes none");
-  await assert.rejects(stat(identityDir), /ENOENT/, "nor the identity that marked a Pikibun server's portable sessions");
 
   assert.match(await run(dataDir, "status"), new RegExp(`One of the devices of person ${mesh.person}\\n[^]*\\nAddress mesh1\\.`));
   const ws = workspaceId(await run(dataDir, "create", "Team"));
-  assert.match(await aloneNotice(mesh), /keeps 1 workspace you are in\.$/);
+  assert.match(await hostNotice(mesh), /keeps 1 workspace you are in\.$/);
   const peer = await host(t, "Peer");
   await joins(peer, await run(dataDir, "invite", "Team", "--role", "collaborator"));
   assert.match(await run(dataDir, "share", "Team"), /may now start them on this host/);
@@ -226,7 +211,7 @@ test("a host starts with no pairing and no Pikibun server, and serves the mesh's
   assert.match(await run(dataDir, "sessions", "Team"), /keeps 1 session of that workspace:\n {2}With no Pikibun server\n/);
   assert.match(await run(dataDir, "adopt"), /^This host keeps 0 sessions that a Pikibun server made, in /);
   await assert.rejects(stat(join(dataDir, "runner")), /ENOENT/, "it keeps no Pikibun server's sessions");
-  assert.deepEqual(calls, [], "it opened no connection to a Pikibun server, and asked none anything");
+  assert.deepEqual(calls, [], "it asked no Pikibun server anything");
 
   stopped = true;
   await connector.stop();
@@ -235,16 +220,34 @@ test("a host starts with no pairing and no Pikibun server, and serves the mesh's
   await again.start();
   assert.equal(again.mesh!.person, mesh.person, "it is the same person's device when it starts again");
   assert.deepEqual((await again.mesh!.sessions.hosted(ws)).map(session => session.id), [id]);
-
-  const elsewhere = createConnector({ dataDir: await temporary(t), server: "https://pikibun.example", localModels: models, unsandboxed: true, acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: loopback });
-  await assert.rejects(elsewhere.start(), (error: unknown) => error instanceof ConnectorSetupError && /requires --server and --pairing-id/.test(error.message), "a Pikibun server without a pairing is neither");
 });
 
-test("pikibun connect with no pairing asks nothing, says that it serves the mesh alone and whose device it is, and stops when told", { timeout: 120_000, skip: sessions.skip }, async t => {
+test("pikibun mesh host shows and changes a host's own settings, whether it is running or not", sessions, async t => {
+  const dataDir = await temporary(t);
+  assert.match(await run(dataDir, "host"), /^This host's settings \("pikibun mesh host NAME VALUE" changes one\):\n {2}commandTimeoutSeconds {4}3600\n/);
+  assert.match(await run(dataDir, "host", "commandTimeoutSeconds", "900"), /^Set commandTimeoutSeconds\. Sessions on this host pick it up within a minute\.\n$/);
+  await assert.rejects(run(dataDir, "host", "commandTimeoutSeconds", "5"), /between 30 and 3600 seconds/);
+  await assert.rejects(run(dataDir, "host", "commandTimeoutSeconds", "soon"), /A setting's value is JSON/);
+  await assert.rejects(run(dataDir, "host", "pairing", "true"), /Invalid host configuration/);
+  await assert.rejects(run(dataDir, "model", "faux-1", "off"), /model takes PROVIDER\/MODEL and on or off/);
+  assert.match(await run(dataDir, "model", "faux/faux-1", "off"), /^This host no longer offers faux\/faux-1/);
+  assert.match(await run(dataDir, "host"), /\n {2}commandTimeoutSeconds {4}900\n[^]*\nTurned off: faux\/faux-1\.\n$/);
+
+  const connector = createConnector({ dataDir, allowFaux: true, unsandboxed: true, localModels: models, browser: { supported: false }, tunnel: { supported: false }, hardware: null, mesh: loopback });
+  t.after(() => connector.stop());
+  await connector.start();
+  assert.match(await run(dataDir, "host"), /\n {2}commandTimeoutSeconds {4}900\n[^]*\nIt offers 0 models\.\nTurned off: faux\/faux-1\.\n$/, "a running host answers with what it kept while it was stopped");
+  assert.deepEqual(await connector.mesh!.sessions.host!.describe().then(said => [said.config.commandTimeoutSeconds, said.models.length, said.disabledModels.map(model => model.modelId)]), [900, 0, ["faux-1"]]);
+  assert.match(await run(dataDir, "model", "faux/faux-1", "on"), /^This host offers faux\/faux-1 again\.\n$/);
+  await run(dataDir, "host", "cacheWarming", "false");
+  assert.match(await run(dataDir, "host"), /\n {2}cacheWarming {13}false\n[^]*\nIt offers 1 model: faux\/faux-1\.\n$/);
+});
+
+test("pikibun connect asks nothing, says that it serves the mesh and whose device it is, and stops when told; a pairing is refused, and said to be gone", { timeout: 120_000, skip: sessions.skip }, async t => {
   const home = await temporary(t);
   const stateDir = join(home, "state");
   await assert.rejects(connectMain(["--allow-faux", "--unsafe-no-sandbox", "--state-dir", stateDir, "--server", "https://pikibun.example"]),
-    (error: unknown) => error instanceof ConnectorSetupError && /--server names a Pikibun server to pair this machine with[^]*Without --server, this host serves Pikibun's peer-to-peer network with no Pikibun server/.test(error.message));
+    (error: unknown) => error instanceof ConnectorSetupError && /^--server is gone with the Pikibun server\. A host pairs with nothing now: it serves Pikibun's peer-to-peer network, and "pikibun mesh join CODE"/.test(error.message));
   const child = spawn(process.execPath, ["--import", "tsx", cli, "connect", "--allow-faux", "--unsafe-no-sandbox", "--state-dir", stateDir, "--relay", "none"], {
     cwd: repository, stdio: ["ignore", "ignore", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
   });
@@ -253,14 +256,14 @@ test("pikibun connect with no pairing asks nothing, says that it serves the mesh
   const lines: string[] = [];
   createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", line => { lines.push(line); });
   await until(() => Promise.resolve(lines), found => found.some(line => line.startsWith("It is a device of person ")), "the host saying whose device it is", 1200);
-  assert.ok(lines.includes(ALONE), lines.join("\n"));
+  assert.ok(lines.includes(SERVING), lines.join("\n"));
   assert.ok(lines.some(line => line.startsWith("Mesh endpoint: device ")) && lines.some(line => /recovery code/.test(line)), lines.join("\n"));
   assert.ok(!lines.some(line => /Pairing code|Local connector: (connecting|connected)|Settings > Hosts/.test(line)), `it asked for no pairing and connected to nothing:\n${lines.join("\n")}`);
   assert.match(await run(stateDir, "status"), /One of the devices of person [A-Za-z0-9_-]{43}\n[^]*\nRunning as process \d+/);
   await assert.rejects(stat(join(home, ".local", "share", "pikibun", "server")), /ENOENT/, "it started no Pikibun of this computer's own either");
   child.kill("SIGTERM");
   assert.equal(await exited, 0);
-  assert.ok(lines.includes("Local connector: stopped"), lines.join("\n"));
+  assert.ok(lines.includes("The host stopped."), lines.join("\n"));
 });
 
 async function serverLeft(t: TestContext): Promise<{ directory: string; ids: Record<"fay" | "bo" | "cy" | "di" | "other" | "busy", string> }> {
@@ -457,102 +460,6 @@ test("a session stays, with the reason said, where another connection of the com
   assert.ok(given.includes(`owned there by github:1\n    stays: this host doesn't offer its model now (faux/faux-2)\n`), given);
   assert.match(given, /\nGave 1 session to the people their owners became\. 2 stay as that Pikibun server left them/);
   assert.deepEqual((await a.sessions.hosted(ws)).map(session => session.id), [ids.plain]);
-});
-
-class WelcomedSocket extends EventTarget implements ConnectorSocket {
-  readyState = 0;
-  readonly bufferedAmount = 0;
-  readonly protocol = "opencara-pi-v1";
-  constructor() {
-    super();
-    setTimeout(() => {
-      this.readyState = 1;
-      this.dispatchEvent(new Event("open"));
-      this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "welcome", connectorId: CONNECTOR, connectionToken: "fixture_only_connection_token_0123456789abcdef" }) }));
-    }, 10);
-  }
-  send(): void {}
-  close(): void {
-    if (this.readyState === 3) return;
-    this.readyState = 3;
-    this.dispatchEvent(new Event("close"));
-  }
-}
-
-test("a paired host that is serving its Pikibun server gives a session that server has open, and the server's runner opens it no more", sessions, async t => {
-  const left = await serverLeft(t);
-  const { ids } = left;
-  await writeConnectorState(left.directory, { connectorId: CONNECTOR, token: "fixture_only_connector_token_0123456789abcdef", controlPlaneUrl: "https://control.fixture.invalid" });
-  const served = Promise.withResolvers<RunnerService>();
-  const connector = createConnector({
-    dataDir: left.directory, capabilities: { platform: process.platform, sandbox: false, productionShell: false }, gpu: null, hardware: null, allowFaux: true, unsandboxed: true, localModels: models,
-    acquireLease: () => Promise.resolve(() => Promise.resolve()), createSocket: () => new WelcomedSocket(), reconnectDelayMs: 1000,
-    browser: { supported: false }, tunnel: { supported: false },
-    runtimeFactory: async config => {
-      const service = new RunnerService({
-        dataDir: config.dataDir, allowFaux: true, unsandboxed: true, authorize: allow, ...(config.resolveModels ? { resolveModels: config.resolveModels } : {}),
-        ...(config.controlPlaneUrl ? { controlPlaneUrl: config.controlPlaneUrl } : {}), ...(config.sharedSecret ? { sharedSecret: config.sharedSecret } : {}),
-        ...(config.connectorId ? { connectorId: config.connectorId } : {}), ...(config.withheld ? { withheld: config.withheld } : {}),
-      });
-      await service.initialize();
-      served.resolve(service);
-      return { fetch: () => Response.json({ ok: true }), close: () => service.close(), release: session => service.release(session) };
-    },
-    fetch: input => {
-      const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
-      if (path === "/api/connectors/self/config") return Promise.resolve(Response.json({ config: { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off" } }));
-      if (path === "/api/connectors/self/extensions") return Promise.resolve(Response.json({ requests: [] }));
-      if (path === "/api/connectors/self/manifest") return Promise.resolve(Response.json({ ok: true }));
-      return Promise.resolve(Response.json({ error: "Not found" }, { status: 404 }));
-    },
-    mesh: loopback,
-  });
-  t.after(() => connector.stop());
-  await connector.start();
-  assert.deepEqual([connector.alone, connector.connectorId], [false, CONNECTOR]);
-  const service = await served.promise;
-  const open = await service.get(ids.fay);
-  assert.match(texts(await open.view()), /fay wrote this on the Pikibun server/, "the Pikibun server's runner has the session open, as after a request of its relay");
-  await service.get(ids.busy);
-
-  const ws = workspaceId(await run(left.directory, "import", await exported(left.directory, team)));
-  const given = await run(left.directory, "adopt", ws, "--give");
-  assert.ok(given.includes(`  Fay's notes\n    ${ids.fay}, started 2026-10-01T09:00:00.000Z, owned there by github:1\n    given to person ${connector.mesh!.person}\n`), given);
-  assert.ok(given.includes(`  Fay's long run\n    ${ids.busy}, started 2026-10-01T09:00:00.000Z, owned there by github:1\n    stays: it is working. Stop it, or wait for it to finish\n`), given);
-  await assert.rejects(service.get(ids.fay), (error: unknown) => error instanceof RunnerError && error.status === 404, "the Pikibun server's runner no longer has it");
-  assert.equal((await service.get(ids.busy)).binding.session.workspaceId, TEAM, "and still serves the one that stayed");
-  assert.deepEqual((await connector.mesh!.sessions.hosted(ws)).map(session => session.id), [ids.fay]);
-  const peer = await host(t, "Peer");
-  await joins(peer, await run(left.directory, "invite", ws, "--role", "viewer"));
-  const view = await peer.sessions.actAt(connector.mesh!.address(), ids.fay, "view", {});
-  assert.match(texts((view.body as { view: SessionView }).view), /fay wrote this on the Pikibun server/, "a member of the workspace reads it over the mesh");
-});
-
-test("the Pikibun server's runner lets go of a session that is being given, and of none that is working", sessions, async t => {
-  const left = await serverLeft(t);
-  const leaving = new Set<string>();
-  const service = serverRunner(left.directory, { withheld: id => leaving.has(id) });
-  await service.initialize();
-  t.after(() => service.close());
-  const session = await service.get(left.ids.bo);
-  await service.release(left.ids.bo);
-  assert.notEqual(await service.get(left.ids.bo), session, "a session that was let go of is opened afresh");
-  await service.release(left.ids.cy);
-  leaving.add(left.ids.bo);
-  await assert.rejects(service.get(left.ids.bo), (error: unknown) => error instanceof RunnerError && error.status === 410 && /being given to its workspace in Pikibun's network/.test(error.message));
-  await assert.rejects(service.localView(left.ids.bo, {}), (error: unknown) => error instanceof RunnerError && error.status === 410);
-  leaving.delete(left.ids.bo);
-  const busy = await service.get(left.ids.busy);
-  const working = (error: unknown) => error instanceof RunnerError && error.status === 409 && /is working/.test(error.message);
-  await assert.rejects(service.release(left.ids.busy), working, "one its host marked as working");
-  assert.equal(await service.get(left.ids.busy), busy, "and it stays open");
-  const held = serverBinding(left.ids.di, TEAM, di, "Di's review");
-  const running = await service.get(left.ids.di);
-  await actOnSession(service, running, "submit", await ticket(held, "submit"), () => ({ content: "TEST_HOLD 3000", requestId: "held", admissionId: randomBytes(32).toString("base64url") }));
-  await assert.rejects(service.release(left.ids.di), working, "nor one that is in the middle of a run");
-  await until(() => running.view(), view => !view.busy, "the run ending");
-  await service.release(left.ids.di);
-  assert.notEqual(await service.get(left.ids.di), running);
 });
 
 test("a session in the sandbox is given with its files, a packed one still packed, and one that runs on the host itself only to the host's own person", sandboxed, async t => {

@@ -400,6 +400,22 @@ export class GitHubApi {
     return this.#refused(response, result, `GitHub did not merge ${fullName}#${pull}`);
   }
 
+  async repositories(most = 300): Promise<{ repositories: { id: string; fullName: string; defaultBranch: string; private: boolean }[]; truncated: boolean }> {
+    const found: { id: string; fullName: string; defaultBranch: string; private: boolean }[] = [];
+    let truncated = false;
+    for (let page = 1; found.length < most; page++) {
+      const result = await this.get(`/user/repos?per_page=100&sort=pushed&page=${page}`, 4 * 1024 * 1024);
+      if (!Array.isArray(result.value)) throw new RunnerError(502, "GitHub returned an unexpected response");
+      for (const item of result.value.map(record)) {
+        const fullName = string(item.full_name);
+        if (/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(fullName)) found.push({ id: String(integer(item.id) ?? fullName), fullName, defaultBranch: string(item.default_branch) || "main", private: item.private === true });
+      }
+      if (result.value.length < 100 || result.last === null || page >= result.last) break;
+      truncated = found.length >= most;
+    }
+    return { repositories: found.slice(0, most), truncated: truncated || found.length > most };
+  }
+
   async defaultBranch(fullName: string): Promise<string> {
     const branch = record((await this.get(`/repos/${fullName}`, 1024 * 1024)).value).default_branch;
     if (typeof branch !== "string" || !branch) throw new RunnerError(502, "GitHub returned an unexpected repository");
