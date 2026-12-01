@@ -1,4 +1,5 @@
-import { cleanup, openUrl, signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
+import { openExternal } from "../lib/links";
 import type { McpDeviceSignIn } from "../../../../packages/shared/src/remote-mcp";
 import { ApiError, segment } from "../shared";
 import { session } from "../lib/auth";
@@ -61,7 +62,7 @@ export function deviceSignIn(done: () => void, signedInNotice: (name: string) =>
     const under = { name, path, signIn };
     const token = generation;
     current.set(under);
-    void openUrl(signIn.verificationUriComplete ?? signIn.verificationUri).catch(() => undefined);
+    openExternal(signIn.verificationUriComplete ?? signIn.verificationUri);
     later(signIn.interval, () => void poll(token, under));
   }
   function Panel() {
@@ -83,7 +84,7 @@ export function deviceSignIn(done: () => void, signedInNotice: (name: string) =>
               <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                 <View style={{ flex: 1, minWidth: 180 }}><Small>{`No page opened? Open ${under().signIn.verificationUri} and enter the code.`}</Small></View>
                 <Button small variant="outline" label="Open page" testID="mcp-device-open"
-                  onPress={() => void openUrl(under().signIn.verificationUriComplete ?? under().signIn.verificationUri).catch(() => undefined)} />
+                  onPress={() => openExternal(under().signIn.verificationUriComplete ?? under().signIn.verificationUri)} />
               </View>
             </View>
           </CardBody>

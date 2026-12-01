@@ -65,7 +65,7 @@ import type {
   GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, GitPushOperation,
   PushCompleteRequest, PushCompletionResult, PushCredential, PushCredentialRequest, SubmitResult,
 } from "../../../../packages/shared/src/types.js";
-import { sessionBranch } from "../../../../packages/shared/src/git-push.js";
+import { PushRequestError, readPushCommands, sessionBranch, sessionBranchRefusal, validSessionBranch } from "../../../../packages/shared/src/git-push.js";
 import { repositoryPath } from "../../../../packages/shared/src/repositories.js";
 import { OwnRequests } from "./own.js";
 import { meshBody, pipedHeaders, webBody } from "./through.js";
@@ -916,22 +916,37 @@ export class MeshSessions {
     const push = request.service === "receive-refs" || request.service === "receive-pack";
     const lent = await this.#lends(peer, request, push);
     if ((request.service === "lfs-batch" || request.service === "lfs-object") && !lent.repository.lfs) throw new MeshError(403, "Git LFS is off for that repository in this workspace");
+    const carried = asked.raw();
+    let body = request.service === "info-refs" || request.service === "receive-refs" ? undefined : webBody(carried);
     if (push) {
       const branch = request.branch ?? "";
-      const own = `pikibun/`;
-      if (!branch.startsWith(own) || !branch.endsWith(request.session.replace(/[^0-9a-f]/gi, "").slice(0, 12).toLowerCase()) || (request.command && request.command.ref !== `refs/heads/${branch}`)) {
-        throw new MeshError(403, "Through another host's credential, a session pushes its own branch only");
+      const ownBranch = "Through another host's credential, a session pushes its own branch only";
+      const refuse = (status: number, message: string): never => { carried.cancel(); throw new MeshError(status, message); };
+      if (!validSessionBranch(branch, request.session) && branch !== `pikibun/${request.session}`) refuse(403, ownBranch);
+      if (request.service === "receive-pack") {
+        if (!request.command || request.command.ref !== `refs/heads/${branch}`) refuse(403, ownBranch);
+        let parsed: Awaited<ReturnType<typeof readPushCommands>> | undefined;
+        try { parsed = await readPushCommands(body!); }
+        catch (error) {
+          if (error instanceof PushRequestError) refuse(400, error.message);
+          throw error;
+        }
+        const commands = parsed!.commands;
+        const refusal = commands.length ? sessionBranchRefusal(commands, branch) : ownBranch;
+        if (refusal) refuse(403, refusal);
+        const [first] = commands;
+        if (first!.old !== request.command!.old || first!.new !== request.command!.new) refuse(403, ownBranch);
+        body = parsed!.body;
       }
     }
     this.#allow({ person: lent.host, device: peer }, lent.workspace.id, `through:${request.service}`);
     const expiresAt = new Date(this.#now() + 60 * 60_000).toISOString();
     const direct = new DirectGit({ grant: () => Promise.resolve({ direct: true, remote: meshRepositoryRemote(lent.repository), authorization: gitAuthorization(lent.credential), kind: "owner-account", expiresAt, cacheSeconds: 0 }) });
-    const carried = asked.raw();
     const forwarded: RelayRequest = {
       bindingId: lent.repository.id, service: request.service, ...(request.userAgent ? { userAgent: request.userAgent } : {}), ...(request.gitProtocol ? { gitProtocol: request.gitProtocol } : {}),
       ...(request.contentType ? { contentType: request.contentType } : {}), ...(request.contentEncoding ? { contentEncoding: request.contentEncoding } : {}),
       ...(request.command ? { command: request.command } : {}),
-      ...(request.service === "info-refs" || request.service === "receive-refs" ? {} : { body: webBody(carried) }),
+      ...(body ? { body } : {}),
     };
     let response: Response | undefined;
     try { response = await direct.forward(forwarded); }

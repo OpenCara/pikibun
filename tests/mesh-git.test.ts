@@ -324,6 +324,19 @@ test("a session on one member's host reads and pushes with a credential another 
   await assert.rejects(outsider.endpoint.ask(lender.address(), { type: "through", action: "check", ...through, repository: "00000000000000cc" }, "session"), refused(404, /not one of this workspace's/));
   await assert.rejects(outsider.endpoint.pipe(lender.address(), { type: "relay", service: "receive-pack", ...through, branch: "main", command: { old: "0".repeat(40), new: "1".repeat(40), ref: "refs/heads/main" } }),
     refused(403, /its own branch only/));
+  const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+  const pushing = (...lines: string[]) => new TextEncoder().encode(`${lines.map((line, index) => pkt(`${line}${index ? "" : "\0report-status"}\n`)).join("")}0000`);
+  const tip = git(bare, "rev-parse", branch);
+  const zero = "0".repeat(40);
+  const own = { old: tip, new: "1".repeat(40), ref: `refs/heads/${branch}` };
+  const relayed = (fields: Record<string, unknown>, body: Uint8Array) => outsider.endpoint.pipe(lender.address(), { type: "relay", service: "receive-pack", ...through, branch, command: own, ...fields } as never, body);
+  await assert.rejects(relayed({ branch: "pikibun/main", session: "z", command: undefined }, pushing(`${zero} ${"1".repeat(40)} refs/heads/main`)), refused(403, /its own branch only/),
+    "a branch and a session the asker names that match nothing a session pushes, with no command, carry nothing");
+  await assert.rejects(relayed({}, pushing(`${zero} ${"1".repeat(40)} refs/tags/v1`)), refused(403, /Tags can't be pushed/), "the pack's own commands are read: a tag inside is refused");
+  await assert.rejects(relayed({}, pushing(`${tip} ${"1".repeat(40)} refs/heads/${branch}`, `${zero} ${"2".repeat(40)} refs/heads/main`)), refused(403, /Only this session's branch/), "as is another branch beside its own");
+  await assert.rejects(relayed({ command: { ...own, new: zero } }, pushing(`${tip} ${zero} refs/heads/${branch}`)), refused(403, /can't be deleted/), "and deleting its own branch");
+  await assert.rejects(relayed({}, pushing(`${tip} ${"3".repeat(40)} refs/heads/${branch}`)), refused(403, /its own branch only/), "and a pack whose command isn't the one named");
+  assert.equal(git(bare, "rev-parse", branch), tip, "none of it reached the provider");
   await lender.logs.lendCredential(ws, { id: credential.id }, false);
   await assert.rejects(outsider.endpoint.ask(lender.address(), { type: "through", action: "check", ...through }, "session"), refused(403, /uses no credential of its person's for that/), "a withdrawn credential carries nothing");
 });
