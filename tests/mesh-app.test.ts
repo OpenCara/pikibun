@@ -15,7 +15,9 @@ import { createMeshDoor, parseMeshSessionName, type MeshDeviceRow, type MeshDoor
 import type { MeshOffer } from "../packages/client/src/mesh-names.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { meshMap } from "../packages/client/src/mesh-map.js";
+import { sessionBranchName } from "../packages/shared/src/git-push.js";
 import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
+import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import { memberTools } from "../packages/shared/src/mesh-sessions.js";
 import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import type { ToolGroupSettings } from "../packages/shared/src/tool-groups.js";
@@ -426,8 +428,106 @@ test("a person's session runs directly on their own sandboxed host, in the folde
   await bo.client.join(await mine.logs.inviteCode(ws, "collaborator"));
   await mine.sessions.share(ws, true);
   const theirs = await until(() => bo.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the member being offered the shared host's models");
-  await assert.rejects(post(bo.api, "/api/sessions", { workspaceId: ws, modelId: theirs.models[0]!.id, hostEnvironment: true }), refused(403, "refused", /for the host's own person alone/));
+  const onTheHost = () => post<{ session: SessionRecord }>(bo.api, "/api/sessions", { workspaceId: ws, modelId: theirs.models[0]!.id, title: "Theirs, on the host", hostEnvironment: true });
+  await assert.rejects(onTheHost(), refused(403, "refused", /for the host's own person, and for a member that person granted sessions on the host/));
   assert.equal((await bo.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === mine.device)?.hostSessions, undefined, "and nobody else is offered it");
+
+  const boPerson = (await bo.client.logs.me()).person;
+  const sandboxed = (await post<{ session: SessionRecord }>(bo.api, "/api/sessions", { workspaceId: ws, modelId: theirs.models[0]!.id, title: "Theirs" })).session;
+  const authority = mine.sessions.authority();
+  const asks = (host: boolean, hostSessions = false) => authority.authorize({ sessionId: parseMeshSessionName(sandboxed.id)!.session, actorId: boPerson, ownerId: boPerson, permission: "write", host, ...(hostSessions ? { hostSessions } : {}) });
+  assert.deepEqual(await asks(true, true), { allowed: true, policyVersion: 1, ownerId: boPerson }, "a member's session runs no host commands unless the host's person granted them");
+  const grants = `/api/connectors/${mine.device}/host-grants/${ws}`;
+  await assert.rejects(put(bo.api, grants, { level: "auto" }), refused(403, "refused"), "only a host's own person grants anything on it");
+  await assert.rejects(put(ana.api, grants, { level: "auto", expiresAt: "2020-01-01T00:00:00.000Z" }), refused(400, "refused", /still to come/));
+  await assert.rejects(put(ana.api, grants, { level: "auto", more: true }), refused(400, "invalid_input"));
+  const until2100 = "2100-01-01T00:00:00.000Z";
+  await put(ana.api, grants, { userId: boPerson, level: "auto", expiresAt: until2100 });
+  const granted = async () => (await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === mine.device)!.hostGrants!;
+  assert.deepEqual((await granted()).map(grant => [grant.workspaceId, grant.userId, grant.level, grant.hostSessions, grant.expiresAt]), [[ws, boPerson, "auto", undefined, until2100]]);
+  assert.deepEqual(await asks(true, true), { allowed: true, policyVersion: 1, ownerId: boPerson, hostCommands: "auto" }, "with a grant their session runs host commands, and no session on the host");
+  assert.deepEqual(await asks(false), { allowed: true, policyVersion: 1, ownerId: boPerson }, "which is said only where a host command is what is asked about");
+  await assert.rejects(onTheHost(), refused(403, "refused"));
+  await put(ana.api, grants, { userId: boPerson, level: "auto", hostSessions: true });
+  assert.deepEqual((await granted()).map(grant => [grant.userId, grant.hostSessions, grant.expiresAt]), [[boPerson, true, null]], "a grant for the same member replaces the one they had");
+  await assert.rejects(onTheHost(), refused(403, "refused"), "sessions on the host are for others only where the host's settings take them");
+  await ana.api(`/api/connectors/${mine.device}/config`, { method: "PATCH", body: { hostSessions: true } });
+  assert.deepEqual(await asks(true, true), { allowed: true, policyVersion: 1, ownerId: boPerson, hostCommands: "auto", hostSessions: true });
+  const theirsOnHost = (await onTheHost()).session;
+  await post(bo.api, `/api/sessions/${theirsOnHost.id}/submit`, { content: "TEST_IDENTITY", requestId: "granted" });
+  await until(() => bo.api<{ view: SessionView }>(`/api/sessions/${theirsOnHost.id}/view`), found => !found.view.busy && /Deterministic test provider result/.test(found.view.entries.map(entry => entry.text).join("\n")), "the granted member's session on the host answering");
+  await mine.sessions.share(ws, false);
+  assert.deepEqual(await asks(true, true), { allowed: true, policyVersion: 1, ownerId: boPerson }, "a grant counts only while the host is shared with the workspace");
+  await mine.sessions.share(ws, true);
+  await put(ana.api, grants, { level: "auto" });
+  assert.equal((await granted()).length, 2, "a grant for every member stands beside one member's");
+  await ana.api(`${grants}?userId=${boPerson}`, { method: "DELETE" });
+  assert.deepEqual(await asks(true, true), { allowed: true, policyVersion: 1, ownerId: boPerson, hostCommands: "auto" }, "what is left is the grant every member has: host commands, and no sessions on the host");
+  await ana.api(grants, { method: "DELETE" });
+  assert.deepEqual([await granted(), await asks(true, true)], [[], { allowed: true, policyVersion: 1, ownerId: boPerson }]);
+  await assert.rejects(onTheHost(), refused(403, "refused"));
+});
+
+test("the pull request a session opened is kept by its host, shown with the session, and looked at again while it is open", sessions, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-pull-")));
+  await chmod(directory, 0o700);
+  let clock = Date.now();
+  const mesh = await HostMesh.start(directory, {
+    ...loopback, syncMs: 3_600_000, name: "Host", now: () => clock,
+    sessions: (authority, device) => new RunnerRuntime({
+      directory: join(directory, "mesh", "runner"), device,
+      models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+      runner: { allowFaux: true, unsandboxed: true },
+    }, authority),
+  });
+  t.after(async () => { await mesh.close(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await mesh.logs.enrolCode());
+  const ws = await mesh.logs.foundWorkspace("Team");
+  await mesh.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "owner/repo" }));
+  await mesh.sessions.credentials.add({ host: "github.com", token: "ghp_the_hosts_token", account: "ada" });
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "Add the widget" })).session;
+  assert.equal(made.pullRequest, undefined);
+  const id = parseMeshSessionName(made.id)!.session;
+  const hosted = { id, workspace: ws, owner: mesh.person, title: made.title, createdAt: made.createdAt, model: faux, branch: sessionBranchName(made.title, id) };
+  const repo = "https://api.github.com/repos/owner/repo";
+  const sha = "c".repeat(40);
+  let state: Record<string, unknown> = { state: "open", draft: true, merged: false };
+  const asked: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = `${init?.method ?? "GET"} ${String(input)}`;
+    asked.push(call);
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer ghp_the_hosts_token");
+    if (call === `GET ${repo}`) return Response.json({ id: 7, full_name: "owner/repo", default_branch: "main" });
+    if (call === `GET ${repo}/branches/${hosted.branch}`) return Response.json({ name: hosted.branch, commit: { sha } });
+    if (call === `POST ${repo}/pulls`) return Response.json({ number: 31, html_url: "https://github.com/owner/repo/pull/31", draft: true, node_id: "PR_node31" }, { status: 201 });
+    if (call === `GET ${repo}/pulls/31`) return Response.json(state);
+    throw new Error(`unexpected GitHub call ${call}`);
+  });
+  const authority = mesh.sessions.authority();
+  const given = await authority.pushCredential(hosted, { sessionId: id, approvalId: "tool-1", actorId: mesh.person, admissionId: "admission",
+    operation: { kind: "git.push", repository: "owner/repo", directory: "repo", branch: hosted.branch, commit: sha, pullRequest: { title: "Add the widget", body: "Because", draft: true } } });
+  assert.deepEqual(await authority.pushComplete(hosted, { sessionId: id, approvalId: "tool-1", credentialId: given.credentialId, outcome: "pushed", tip: sha }),
+    { pullRequest: { url: "https://github.com/owner/repo/pull/31", number: 31, created: true, draft: true } });
+
+  const listed = async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id)!;
+  assert.deepEqual((await listed()).pullRequest, { url: "https://github.com/owner/repo/pull/31", number: 31, state: "draft" }, "the session is listed with the pull request its host opened");
+  assert.ok(!asked.includes(`GET ${repo}/pulls/31`), "a pull request the host just opened isn't asked about again at once");
+  clock += 6 * 60_000;
+  state = { state: "open", draft: false, merged: false };
+  await until(listed, found => found.pullRequest?.state === "open", "the host seeing that the pull request is ready for review");
+  clock += 6 * 60_000;
+  state = { state: "closed", draft: false, merged: true };
+  await until(listed, found => found.pullRequest?.state === "merged", "the host seeing that the pull request was merged");
+  const looks = asked.filter(call => call === `GET ${repo}/pulls/31`).length;
+  clock += 60 * 60_000;
+  await listed();
+  await listed();
+  assert.equal(asked.filter(call => call === `GET ${repo}/pulls/31`).length, looks, "one that was merged or closed isn't asked about again");
+  const events = (await ana.api<{ events: { action: string }[] }>(`/api/sessions/${made.id}/audit`)).events.map(event => event.action).reverse();
+  assert.deepEqual(events, ["session.created", "session.pull_request.opened", "session.pull_request.open", "session.pull_request.merged"]);
 });
 
 test("a person keeps tokens on their hosts from an app, trusts hosts with them, and lends one to a workspace", bounded, async t => {
@@ -592,8 +692,8 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual(models, [{ id: `${shared.device}/faux/faux-1`, workspaceId: ws, name: fauxModel.name, provider: "faux", modelId: "faux-1", connectorId: shared.device, connectorOwnerId: shared.person }]);
   assert.deepEqual((await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.map(item => item.name).sort(), ["Away host", "Shared host"]);
 
-  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "On the host itself", hostEnvironment: true }), refused(403, "refused", /for the host's own person alone/));
-  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "Of another one", parentSessionId: "s1" }), refused(501, "waits"));
+  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "On the host itself", hostEnvironment: true }), refused(403, "refused", /for the host's own person, and for a member that person granted/));
+  await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "Of another one", parentSessionId: "s1" }), refused(501, "waits", /nothing starts one for another/));
   const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: models[0]!.id, title: "From the door", generateTitle: true, trustedConnectorId: shared.device })).session;
   const name = parseMeshSessionName(made.id);
   assert.ok(name && name.host === shared.device && /^s[0-9a-f]{32}$/.test(name.session), "a session's name in the app is its ID and its host's key");
@@ -624,6 +724,7 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual(await ana.api(`/api/sessions/${made.id}/artifacts`), { artifacts: [] });
   const first = view.entries.find(entry => entry.role === "user")!;
   await assert.rejects(ana.api(`/api/sessions/${made.id}/entries?conversation=${first.conversationId ?? "0"}&before=nothing&limit=50`), refused(404, "refused"));
+
   assert.ok("stopped" in await post<Record<string, unknown>>(ana.api, `/api/sessions/${made.id}/stop`));
 
   assert.deepEqual((await ana.api<{ grants: { userId: string; sessionRole: string | null; workspaceRole?: string }[] }>(`/api/sessions/${made.id}/grants`)).grants.map(grant => [grant.userId, grant.workspaceRole]),
@@ -681,6 +782,18 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   await until(async () => watched.view(), found => Boolean(found && found.entries.length > view.entries.length), "the live session catching up once the app is in front again");
   await watched.live.loadOlder(first.conversationId ?? "0");
   watched.live.stop();
+  await assert.rejects(post(reader.api, `/api/sessions/${made.id}/fork`, { entryId: first.id }), refused(403, "refused", /viewer of a workspace starts no sessions/));
+  const reply = [...view.entries].reverse().find(entry => entry.role === "assistant")!;
+  const whole = (await ana.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`)).view.entries.length;
+  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/fork`, { entryId: reply.id, more: 1 }), refused(400, "invalid_input"));
+  const forked = (await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/fork`, { entryId: reply.id, title: "From the reply" })).session;
+  assert.deepEqual([forked.title, forked.connectorId, forked.ownerId, forked.id === made.id], ["From the reply", shared.device, person, false], "a fork is a session of whoever forked, on the same host");
+  const copied = await shown(ana, forked.id, found => found.entries.length > 0);
+  assert.deepEqual(copied.entries.filter(entry => entry.role === "user").map(entry => entry.text), view.entries.filter(entry => entry.role === "user").map(entry => entry.text), "with the conversation up to the entry");
+  assert.equal((await ana.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`)).view.entries.length, whole, "and the session it was forked from is as it was");
+  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/fork`, { entryId: "no-such-entry" }), refused(400, "refused"));
+  const afterFork = (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
+  assert.deepEqual(afterFork.filter(item => item.status !== "archived").map(item => item.id).sort(), [made.id, forked.id].sort(), "a fork that failed is left archived, not as a session to work in");
 
   const lost = live(ana, `${name!.session}.${away.device}`);
   t.after(() => lost.live.stop());

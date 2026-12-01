@@ -52,11 +52,30 @@ start it, in a folder of the host they name: the request to start a session says
 the app's new-session page offers it, with the folders browsed from the host. The session's files are then the
 person's own, and its commands run as the computer's user.
 
-- **Only the host's own person**: another member's request is refused, whatever the workspace or the host's
-  settings say. On a Pikibun server a host's owner could grant members that; here nobody can.
+- **The host's own person**, and a member that person granted sessions on the host
+  ([below](#host-commands-for-other-members)), where the host's `hostSessions` setting is on. Anyone else's
+  request is refused.
 - **A host with no sandbox** refuses it: every session there already runs on the computer, each in a folder of
   its own under the host's state, and the request would change nothing.
 - **The folder** is an absolute path or one in the user's home. The host's own state is never one.
+
+## Host commands for other members
+
+A host command runs on the computer itself, as its user, outside the sandbox: the tools of the host's extensions
+are the usual ones. They run in the sessions and messages of the host's own person. For anyone else they are
+refused, unless that person granted them:
+
+- A grant names a workspace and either one member or every member of it, may let them start
+  [sessions on the computer itself](#a-session-on-the-computer-itself) too, and may end at a time. It is kept in
+  the host's file, with its settings, and in no log.
+- It counts only while the host is shared with that workspace by an accepted offer, and for a member who isn't a
+  viewer. The host looks at its grants each time a session asks whether a host command may run, so a grant that
+  ended, was removed, or whose host stopped being shared stops counting at the next command.
+- Only the host's own person grants and removes them: from the app's Settings › Hosts, which asks the host, or
+  with `pikibun mesh host-commands WORKSPACE [MEMBER]` on the host.
+
+**Proposed**: that grants are the host's own and unsigned. Nobody but the host decides by them, so they need no
+log; a member can't see from their own device why a host refuses them, and is told by the refusal.
 
 ## Who changes them
 
@@ -75,8 +94,7 @@ A change takes effect at once for the browser, cloudflared and the extensions th
 session's next reading of the settings for the rest; the repository cache changes at the host's next start.
 
 **Proposed**: that nobody but a host's own person changes its settings. A Pikibun server let a host's owner name
-other people as its admins, and grant members of a workspace the host's commands; neither is carried over, and
-the app's rows for them say so. And that a browser enrolled as one of the person's devices changes them too, as
+other people as its admins; that isn't carried over, and the app's rows for it say so. And that a browser enrolled as one of the person's devices changes them too, as
 it adds and forgets credentials.
 
 ## What was checked
@@ -88,6 +106,10 @@ it adds and forgets credentials.
 - `tests/mesh-app.test.ts`, in the Linux sandbox: a person's session started on their own host wrote a file in
   the folder they chose, one that didn't ask ran in the sandbox, and another member's request was refused; a host
   with no sandbox offers and takes none.
+- `tests/mesh-app.test.ts`, in the Linux sandbox: a member's session is told it may run no host command; with a
+  grant it may, and starts no session on the host; with one that includes sessions it does once the host's
+  setting takes them, and that session answered; a grant stops counting when the host stops being shared, and
+  when it is removed; only the host's person grants.
 - `tests/mesh-host-alone.test.ts`: `pikibun mesh host` and `pikibun mesh model` on a host that is stopped and on
   one that is running, which answers with what was kept while it was stopped.
 - `apps/nsh/tests`: the app's host pages, on a stand-in for the mesh.
@@ -95,7 +117,9 @@ it adds and forgets credentials.
 ## Not built, not checked
 
 - **Build caches**, and a host's own Git credentials for pushes (`gitCredentials`).
-- **Admins of a host, and host commands for members** (above).
+- **Admins of a host** (above).
+- **A host command a granted member's session ran**: the checks are of what the host answers a session that asks,
+  and of a granted member's session starting on the host. No extension's tool was run by one.
 - **A host's extensions page**: what is installed on a host, and asking it to install or remove one.
 - **Renaming a host**: a device's name is the one it was enrolled with.
 - **No setting's effect on a running session was measured**: the checks are of what the host keeps and tells. The

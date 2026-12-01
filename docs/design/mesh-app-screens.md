@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now read from or signed into the logs, 40 are asked of a host, 2 are kept on the device, 48 are gone, and 85 wait (9 for the rest of step 5, 54 for step 6, 14 for step 7, 8 for an open question). 11 are new, and all of those are the logs'.
+The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now read from or signed into the logs, 43 are asked of a host, 2 are kept on the device, 48 are gone, and 82 wait (4 for the rest of step 5, 54 for step 6, 14 for step 7, 10 for an open question). 11 are new, and all of those are the logs'.
 
 ### Asked of the logs this device keeps (55)
 
@@ -80,7 +80,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `PUT /api/workspaces/:workspace/repositories/:repository/lfs` | Git LFS for one of a workspace's repositories, in its setting |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
-### Asked of a host (40)
+### Asked of a host (43)
 
 | The app asks | What it is |
 |---|---|
@@ -118,7 +118,9 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `GET /api/sessions/:session/audit` | A session's activity: what its host recorded of who changed it |
 | `PATCH /api/connectors/:host/config` | A host's own settings, which the host keeps and changes for its own person's devices |
 | `PATCH /api/connectors/:host/models` | Which of its models a host offers, which it keeps and changes for its own person's devices |
+| `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it |
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
+| `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
 
 ### Kept on this device (2)
 
@@ -164,7 +166,7 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 
-### Waiting (85)
+### Waiting (82)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -182,10 +184,8 @@ The table has 230 names. 219 are ones the app asked a Pikibun server: 44 are now
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Step 6 |
 | `GET /api/workspaces/:workspace/export` | A workspace's export | Step 7 |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
-| `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | Step 5 |
-| `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands for members a host's person grants them to | Step 5 |
+| `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | An open question |
 | `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Step 6 |
-| `POST /api/sessions/:session/fork` | Forking a session | Step 5 |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Step 5 |
 | `POST /api/sessions/:session/migrate`<br>`GET /api/sessions/:session/migrations`<br>`POST /api/sessions/:session/migrations/:migration/cancel` | Moving a session to another host | Step 5 |
 | `POST /api/sessions/:session/backup`<br>`GET /api/sessions/:session/backups`<br>`GET /api/sessions/:session/backups/:backup/download`<br>`POST /api/sessions/:session/backups/:backup/restore` | A session's backups | Step 7 |

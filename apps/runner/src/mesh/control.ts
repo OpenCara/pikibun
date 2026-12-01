@@ -29,6 +29,7 @@ export type MeshCommand =
   | { type: "host" }
   | { type: "host-config"; change: Record<string, Json> }
   | { type: "host-model"; provider: string; modelId: string; enabled: boolean }
+  | { type: "host-grant"; workspace: string; person?: string; hostSessions?: boolean; expiresAt?: string; remove?: boolean }
   | { type: "enrol-code"; browser?: boolean }
   | { type: "join"; code: string }
   | { type: "recover"; code: string; person: string; from: string }
@@ -74,16 +75,24 @@ async function hosted(logs: HostLogs, sessions: MeshSessions, workspace: string,
 }
 
 export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given?: MeshSessions): Promise<unknown> {
-  if (command.type === "host" || command.type === "host-config" || command.type === "host-model") {
+  if (command.type === "host" || command.type === "host-config" || command.type === "host-model" || command.type === "host-grant") {
     const host = given?.host;
     const settings = new HostSettings(logs.directory);
+    if (command.type === "host-grant") {
+      const followed = (await logs.workspaces()).find(item => item.id === command.workspace || item.name === command.workspace);
+      if (!followed) throw new MeshError(404, "This host keeps no such workspace");
+      const named = { workspace: followed.id, ...(command.person ? { person: command.person } : {}) };
+      if (command.remove) return { grants: await (host ? host.revoke(named) : settings.revoke(named)) };
+      const grant = { ...named, ...(command.hostSessions ? { hostSessions: true } : {}), ...(command.expiresAt ? { expiresAt: command.expiresAt } : {}) };
+      return { grants: await (host ? host.grant(grant) : settings.grant(grant)) };
+    }
     if (command.type === "host-config") return { config: host ? await host.configure(command.change) : await settings.change(command.change) };
     if (command.type === "host-model") {
       await (host ? host.model(command.provider, command.modelId, command.enabled) : settings.setModel(command.provider, command.modelId, command.enabled));
       return { provider: command.provider, modelId: command.modelId, enabled: command.enabled };
     }
     if (host) return host.describe();
-    return { config: await settings.config(), disabled: [...await settings.disabled()].map(key => (JSON.parse(key) as string[]).join("/")) };
+    return { config: await settings.config(), disabled: [...await settings.disabled()].map(key => (JSON.parse(key) as string[]).join("/")), grants: await settings.grants() };
   }
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
   if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt") {

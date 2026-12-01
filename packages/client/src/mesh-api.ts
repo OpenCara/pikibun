@@ -216,7 +216,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       id: name, workspaceId: summary.workspace, ownerId: summary.owner, ...(names.get(summary.owner) ? { ownerName: names.get(summary.owner)! } : {}), agentVersionId: "mesh", title: summary.title,
       policyVersion: 1, status: summary.archived ? "archived" : "ready", createdAt: summary.createdAt, permissions: memberSessionPermissions(held, person, { owner: summary.owner, grants: {} }),
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
-      ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}),
+      ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
     };
     records.set(name, made);
     return made;
@@ -372,9 +372,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         ...(typeof said.version === "string" ? { version: said.version } : {}),
         ...(said.hardware && typeof said.hardware === "object" ? { hardware: { ...(said.hardware as HostHardware), reportedAt: new Date(now()).toISOString() } } : {}),
         ...(sandboxed ? { hostSessions: true as const, hostCommandAccess: "owner" as const } : {}),
+        hostGrants: (Array.isArray(said.grants) ? said.grants as { workspace?: unknown; person?: unknown; hostSessions?: unknown; expiresAt?: unknown; createdAt?: unknown }[] : [])
+          .flatMap(grant => (typeof grant?.workspace === "string" && typeof grant.createdAt === "string" ? [{
+            workspaceId: grant.workspace, userId: typeof grant.person === "string" ? grant.person : null, level: "auto" as const, ...(grant.hostSessions === true ? { hostSessions: true as const } : {}),
+            expiresAt: typeof grant.expiresAt === "string" ? grant.expiresAt : null, createdBy: row.ownerId, createdAt: grant.createdAt,
+          }] : [])),
         capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
           ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true, hostDirectories: true, hostDirectoryBrowser: true,
-          ...(sandboxed ? { ownerHostSessions: true } : {}) },
+          hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, ...(sandboxed ? { ownerHostSessions: true } : {}) },
       };
     }));
   }
@@ -699,6 +704,22 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       described.delete(host.device);
       return { models: said.models, disabledModels: said.disabledModels };
     },
+    "PUT /api/connectors/:host/host-grants/:workspace": async ({ params, body }) => {
+      if (Object.keys(body).some(name => !["userId", "level", "hostSessions", "expiresAt"].includes(name)) || (body.level !== undefined && body.level !== "auto")) throw invalid("A grant takes a member, whether it lets them start sessions on the host, and when it ends.");
+      const host = await ownHost(params.host);
+      const held = await state(params.workspace!);
+      const said = await ownAsk(host, "host-grant", { workspace: held.id, ...(body.userId === undefined || body.userId === null ? {} : { person: body.userId }),
+        ...(body.hostSessions === true ? { hostSessions: true } : {}), ...(body.expiresAt === undefined || body.expiresAt === null ? {} : { expiresAt: body.expiresAt }) });
+      described.delete(host.device);
+      return { grants: said.grants };
+    },
+    "DELETE /api/connectors/:host/host-grants/:workspace": async ({ params, query }) => {
+      const host = await ownHost(params.host);
+      const held = await state(params.workspace!);
+      const said = await ownAsk(host, "host-grant-remove", { workspace: held.id, ...(query.get("userId") ? { person: query.get("userId") } : {}) });
+      described.delete(host.device);
+      return { grants: said.grants };
+    },
     "GET /api/connectors/:host/directories": async ({ params, query }) => ({ directories: (await ownAsk(await ownHost(params.host), "host-directories", { path: query.get("path") || "~" })).listing }),
     "DELETE /api/connectors/:host": async ({ params }) => {
       const mine = await identity();
@@ -810,7 +831,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const model = MODEL_NAME.exec(text(body.modelId, "The model", 400));
       if (!model) throw invalid("A model is named by its host, its provider and its ID.");
       if (Array.isArray(body.repositories) ? body.repositories.length > 0 : body.repositories !== undefined) throw new ApiError(501, "waits", "A session of the mesh clones its workspace's repositories itself: none is chosen for it when it starts.");
-      if (body.parentSessionId !== undefined) throw new ApiError(501, "waits", meshRefusal(findMeshRow("POST", "/api/sessions/s/fork")!));
+      if (body.parentSessionId !== undefined) throw new ApiError(501, "waits", "A session of the mesh has no session it was started under: nothing starts one for another yet.");
       const onHost = body.hostEnvironment === true;
       if (body.hostDirectory !== undefined && (!onHost || typeof body.hostDirectory !== "string" || !validHostDirectory(body.hostDirectory))) throw invalid(`A session's folder is ${hostDirectoryRule}, of a session that runs directly on its host.`);
       const host = (await client.hosts(held.id)).find(item => item.device === model[1]);
@@ -823,6 +844,28 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { person } = await identity();
       const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
       return { session: record(summary, { host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names) };
+    },
+    "POST /api/sessions/:session/fork": async ({ params, body }) => {
+      if (Object.keys(body).some(key => key !== "entryId" && key !== "title")) throw invalid("A fork takes the entry it is made at and, with it, a title.");
+      const entry = text(body.entryId, "The entry", 64);
+      const at = await locate(params.session!);
+      const { person } = await identity();
+      for (const workspace of await workspaces()) {
+        if (!(await client.hosts(workspace.id)).some(item => item.device === at.host.device)) continue;
+        const answer = await listSessions(client.endpoint, person, at.address, workspace.id, { timeoutMs: askMs }).catch((error: unknown) => {
+          if (error instanceof MeshError && error.status === 404) return undefined;
+          throw error;
+        });
+        const source = answer?.sessions.find(item => item.id === at.session);
+        if (!answer || !source) continue;
+        const title = (typeof body.title === "string" ? body.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "") || source.title;
+        const summary = await client.start(at.address, { workspace: answer.workspace, title, model: source.model, fork: { session: at.session, entry } });
+        forget(answer.workspace);
+        const held = await state(answer.workspace);
+        const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
+        return { session: record(summary, { host: at.host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names) };
+      }
+      throw new ApiError(404, "not_found", "This host has no such session for you to fork.");
     },
     "GET /api/sessions/:session": async ({ params }) => ({ session: await found(params.session!) }),
     "GET /api/sessions/:session/view": async ({ params, query }) => act(params.session!, "view", { ...(query.get("since") ? { since: query.get("since") } : {}), ...(query.get("brief") === "1" ? { brief: true } : {}) }),

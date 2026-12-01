@@ -172,6 +172,13 @@ Credentials:
                           minute; the repository cache changes at its next start
   model PROVIDER/MODEL on|off
                           Offer one of this host's models, or stop offering it
+  host-commands WORKSPACE [MEMBER]
+                          Let the members of a workspace this host is shared with,
+                          or one of them, run host commands in their own sessions
+                          and messages: commands that run on this computer as its
+                          user, outside the sandbox. With --sessions, they may also
+                          start sessions directly on it. With --days N, for that
+                          long. With --remove, take it back
   trust [HOST]            Trust one of your hosts, this one unless named, with your
                           credentials: the hosts you trust pass them to each other, so
                           a token kept by one is kept by all of them. With --untrust,
@@ -482,7 +489,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
-    "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" },
+    "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
     set: { type: "string", multiple: true }, integrity: { type: "string" },
   } });
   const values = {
@@ -749,6 +756,22 @@ export async function meshMain(given: string[], write: Write = text => { process
     if (described.models) write(`It offers ${described.models.length} model${described.models.length === 1 ? "" : "s"}${described.models.length ? `: ${described.models.map(model => `${model.provider}/${model.modelId}`).join(", ")}` : ""}.\n`);
     const off = described.disabledModels?.map(model => `${model.provider}/${model.modelId}`) ?? described.disabled ?? [];
     if (off.length) write(`Turned off: ${off.join(", ")}.\n`);
+    const grants = (described as { grants?: { workspace: string; person?: string; hostSessions?: true; expiresAt?: string }[] }).grants ?? [];
+    for (const grant of grants) {
+      write(`Host commands: ${grant.person ? grant.person.slice(0, 8) : "every member"} of workspace ${grant.workspace.slice(0, 8)}${grant.hostSessions ? ", with sessions on the host" : ""}${grant.expiresAt ? `, until ${grant.expiresAt}` : ""}.\n`);
+    }
+    return;
+  }
+  if (command === "host-commands" && (takes(1) || takes(2))) {
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    const member = takes(2) ? match(await logs.members(workspace), rest[1]!, item => [item.person, item.name], "member") : undefined;
+    const whom = member ? (member.name ?? member.person.slice(0, 8)) : "every member of that workspace";
+    const days = values.days === undefined ? undefined : whole(values.days, 7, "days", 3650);
+    const { grants } = await refusing(() => act<{ grants: unknown[] }>(context, { type: "host-grant", workspace, ...(member ? { person: member.person } : {}),
+      ...(values.remove ? { remove: true } : {}), ...(values.sessions ? { hostSessions: true } : {}), ...(days ? { expiresAt: new Date(Date.now() + days * 86_400_000).toISOString() } : {}) }, "none"));
+    write(values.remove ? `${member ? `${whom} runs` : "The members of that workspace run"} no host commands here by that grant any more. This host keeps ${grants.length} grant${grants.length === 1 ? "" : "s"}.\n`
+      : `${whom[0]!.toUpperCase()}${whom.slice(1)} may run host commands on this computer in their own sessions and messages, outside the sandbox, as its user${values.sessions ? ", and start sessions directly on it" : ""}${days ? `, for ${days} day${days === 1 ? "" : "s"}` : ""}.\n`
+        + "It counts while this host is shared with that workspace and they aren't a viewer of it. \"pikibun mesh host-commands WORKSPACE [MEMBER] --remove\" takes it back.\n");
     return;
   }
   if (command === "model" && takes(2)) {

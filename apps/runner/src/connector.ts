@@ -238,6 +238,7 @@ export class LocalConnector {
         return {
           config: await settings.config(), models: all.filter(model => !disabled(model)), disabledModels: all.filter(disabled),
           platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
+          grants: await settings.grants(),
         };
       },
       configure: async change => {
@@ -246,6 +247,9 @@ export class LocalConnector {
         return config;
       },
       model: (provider, modelId, enabled) => settings.setModel(provider, modelId, enabled),
+      grant: input => settings.grant(input),
+      revoke: input => settings.revoke(input),
+      granted: (workspaces, person) => settings.granted(workspaces, person),
       directories: path => listHostDirectories(path, { refused: [this.options.dataDir, ...(this.directory ? [this.directory] : [])] }),
     };
   }

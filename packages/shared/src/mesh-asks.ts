@@ -14,6 +14,7 @@ export interface SessionStart {
   onHost?: true;
   directory?: string;
   name?: true;
+  fork?: { session: string; entry: string };
 }
 
 export interface SessionWatch {

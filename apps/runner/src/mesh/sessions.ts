@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import {
-  importedMember, meshLimits,
-  type ImportSource, type MeshAddress, type MeshFrame, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  importedMember, meshLimits, parseMeshSessionPull,
+  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshFrame, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
   type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -96,10 +96,23 @@ interface KeptSession {
   grants: Record<string, SessionRole>;
   title?: string;
   naming?: true;
+  pull?: KeptPull;
   brief?: true;
   archivedAt?: string;
   packedAt?: string;
   events: SessionEvent[];
+}
+
+interface KeptPull extends MeshSessionPull { repository: string; checkedAt: string }
+
+const PULL_CHECK_MS = 5 * 60_000;
+
+function keptPull(value: unknown): KeptPull | undefined {
+  const input = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  const pull = input ? parseMeshSessionPull({ url: input.url, number: input.number, state: input.state }) : null;
+  if (!input || !pull || typeof input.repository !== "string" || !pull.url.toLowerCase().startsWith(`https://github.com/${input.repository.toLowerCase()}/pull/`)
+    || typeof input.checkedAt !== "string" || input.checkedAt.length > 40 || !Number.isFinite(Date.parse(input.checkedAt))) return undefined;
+  return { ...pull, repository: input.repository, checkedAt: input.checkedAt };
 }
 
 function sessionTitle(value: unknown): string | undefined {
@@ -116,6 +129,8 @@ function keptSession(value: unknown): KeptSession {
   const title = sessionTitle(input.title);
   if (title) kept.title = title;
   if (input.naming === true && !title) kept.naming = true;
+  const pull = keptPull(input.pull);
+  if (pull) kept.pull = pull;
   if (input.brief === true) kept.brief = true;
   for (const key of ["archivedAt", "packedAt"] as const) {
     const at = input[key];
@@ -211,6 +226,7 @@ export class MeshSessions {
   readonly #changing = new Map<string, Promise<void>>();
   readonly #stopping = new AbortController();
   readonly #namings = new Set<Promise<void>>();
+  readonly #pullChecks = new Set<string>();
   readonly #now: () => number;
   readonly #served: ServerSessions;
   #adopting: Promise<unknown> = Promise.resolve();
@@ -709,12 +725,14 @@ export class MeshSessions {
     const pull = operation.pullRequest;
     if (!pull) {
       const linked = await api.openBranchPullRequest(repository.fullName, operation.branch).catch(() => null);
-      return linked ? { pullRequest: { ...linked, created: false } } : {};
+      if (linked && operation.branch === sessionBranch(session)) await this.#keepPull(session, repository.fullName, linked, false);
+      return linked ? { pullRequest: { url: linked.url, number: linked.number, created: false } } : {};
     }
     if (await api.branchTip(repository.fullName, operation.branch) !== request.tip) throw new RunnerError(409, "The pushed branch moved; the pull request was not opened");
     const base = pull.base ?? await api.defaultBranch(repository.fullName);
     if (base === operation.branch) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
     const opened = await api.openPullRequest(repository.fullName, { head: operation.branch, base, title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
+    await this.#keepPull(session, repository.fullName, opened, opened.created);
     return { pullRequest: { url: opened.url, number: opened.number, created: opened.created, ...(pull.draft === undefined ? {} : { draft: opened.draft }) } };
   }
 
@@ -727,8 +745,17 @@ export class MeshSessions {
     const judged = await this.#judge({ person: request.actorId }, hosted, request.permission);
     if (!judged.decision.allowed || !judged.workspace) return refused;
     this.#allow({ person: request.actorId }, judged.workspace.id, `${ACTED}${request.permission}`, hosted, judged.standing);
-    const own = request.host === true && request.actorId === (await this.logs.me()).person;
-    return { allowed: true, policyVersion: 1, ownerId: hosted.owner, ...(own ? { hostCommands: "auto" as const } : {}), ...(own && request.hostSessions ? { hostSessions: true as const } : {}) };
+    const own = request.actorId === (await this.logs.me()).person;
+    const granted = request.host === true && !own ? await this.#granted(judged.workspace, request.actorId, hosted.workspace) : undefined;
+    const commands = request.host === true && (own || granted?.commands === true);
+    return { allowed: true, policyVersion: 1, ownerId: hosted.owner, ...(commands ? { hostCommands: "auto" as const } : {}),
+      ...(commands && request.hostSessions && (own || granted?.sessions === true) ? { hostSessions: true as const } : {}) };
+  }
+
+  async #granted(workspace: Followed, person: string, started?: string): Promise<{ commands: boolean; sessions: boolean }> {
+    const none = { commands: false, sessions: false };
+    if (!this.host || !startsSessions(workspace.state, person) || !hostShared(workspace.state, (await this.logs.me()).person, this.logs.device)) return none;
+    return this.host.granted([...new Set([workspace.id, ...(started ? [started] : [])])], person);
   }
 
   async answer(request: MeshSessionRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
@@ -751,7 +778,37 @@ export class MeshSessions {
     return {
       id: hosted.id, workspace, owner: hosted.owner, title: plain(kept.title ?? hosted.title, 200, "Untitled session"), createdAt: hosted.createdAt, model: hosted.model,
       ...(kept.archivedAt ? { archived: true as const } : {}), ...(kept.packedAt ? { packed: true as const } : {}), ...(kept.brief ? { brief: true as const } : {}),
+      ...(kept.pull ? { pull: { url: kept.pull.url, number: kept.pull.number, state: kept.pull.state } } : {}),
     };
+  }
+
+  async #keepPull(session: HostedSession, repository: string, pull: { url: string; number: number; draft?: boolean }, opened: boolean): Promise<void> {
+    await this.#oneAtATime(session.id, async () => {
+      const now = await this.#record(session.id);
+      const state = pull.draft ? "draft" as const : "open" as const;
+      const next: KeptPull = { url: pull.url, number: pull.number, state, repository, checkedAt: new Date(this.#now()).toISOString() };
+      if (!parseMeshSessionPull({ url: next.url, number: next.number, state })) return;
+      if (now.pull?.url === next.url && now.pull.state === state) return;
+      const changed = { ...now, pull: next };
+      await this.#saveRecord(session.id, now.pull?.url === next.url && !opened ? changed : this.#noted(changed, session.owner, opened ? "session.pull_request.opened" : "session.pull_request.linked", { url: next.url }));
+    }).catch(error => this.#failures.report(`Session ${session.id}: keeping its pull request failed`, error));
+  }
+
+  #lookAtPull(session: HostedSession, followed: Followed, kept: KeptSession): void {
+    const pull = kept.pull;
+    if (!pull || pull.state === "merged" || pull.state === "closed" || this.#pullChecks.has(session.id) || this.#now() - Date.parse(pull.checkedAt) < PULL_CHECK_MS) return;
+    this.#pullChecks.add(session.id);
+    void (async () => {
+      const repository = workspaceRepositories(followed.state.settings).find(item => item.provider === "github" && item.fullName.toLowerCase() === pull.repository.toLowerCase());
+      const credential = repository && await this.#credentialFor(session, followed.state, repository, false);
+      const state = credential ? await new GitHubApi(credential.token).pullState(pull.repository, pull.number).catch(() => undefined) : undefined;
+      await this.#oneAtATime(session.id, async () => {
+        const now = await this.#record(session.id);
+        if (now.pull?.url !== pull.url) return;
+        const next = { ...now, pull: { ...now.pull, ...(state ? { state } : {}), checkedAt: new Date(this.#now()).toISOString() } };
+        await this.#saveRecord(session.id, state && state !== now.pull.state ? this.#noted(next, session.owner, `session.pull_request.${state}`, { url: pull.url }) : next);
+      });
+    })().catch(error => this.#failures.report(`Session ${session.id}: looking at its pull request failed`, error)).finally(() => { this.#pullChecks.delete(session.id); });
   }
 
   async hosted(workspace: string): Promise<MeshSessionSummary[]> {
@@ -759,7 +816,9 @@ export class MeshSessions {
     if (!followed) throw new MeshError(404, NO_WORKSPACE);
     const sessions: MeshSessionSummary[] = [];
     for (const hosted of await this.#serving().sessions()) {
-      if (sessions.length < meshLimits.sessions && await this.#current(hosted.workspace) === followed.id) sessions.push(await this.#summary(hosted, followed.id));
+      if (sessions.length >= meshLimits.sessions || await this.#current(hosted.workspace) !== followed.id) continue;
+      sessions.push(await this.#summary(hosted, followed.id));
+      this.#lookAtPull(hosted, followed, await this.#record(hosted.id));
     }
     return sessions;
   }
@@ -868,11 +927,17 @@ export class MeshSessions {
     if (!(await runtime.models()).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
     const user = await this.logs.store.user(asker.person);
     const host = await this.logs.me();
-    if (request.onHost && asker.person !== host.person) {
-      throw new MeshError(403, "A session runs directly on a host's computer for the host's own person alone: another member's runs in its sandbox");
+    if (request.onHost && asker.person !== host.person && !(await this.#granted(workspace, asker.person)).sessions) {
+      throw new MeshError(403, "A session runs directly on a host's computer for the host's own person, and for a member that person granted sessions on the host: another member's runs in its sandbox");
     }
     if (request.onHost && this.host?.unsandboxed !== false) {
       throw new MeshError(409, this.host ? "This host has no sandbox, so every session on it already runs directly on its computer, each in a folder of its own" : "This host runs no session directly on its computer");
+    }
+    const source = request.fork ? await runtime.session(request.fork.session) : undefined;
+    if (request.fork) {
+      const judged = source && await this.#judge(asker, source, "read", false, false);
+      if (!source || !judged?.workspace || judged.workspace.id !== workspace.id || !judged.decision.allowed) throw new MeshError(404, "This host has no such session of this workspace to fork, or you may not read it");
+      if ((await this.#record(source.id)).packedAt) throw new MeshError(409, "That session's files are packed. Unarchive it to fork it");
     }
     const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
     this.#starting.set(request.session, planned);
@@ -884,9 +949,16 @@ export class MeshSessions {
         ...(request.onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
       });
       this.#allow(asker, workspace.id, STARTED, hosted);
+      if (request.fork) {
+        try { await runtime.act(hosted.id, "fork", asker.person, { sourceSessionId: request.fork.session, entryId: request.fork.entry }); }
+        catch (error) {
+          await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), archivedAt: new Date(this.#now()).toISOString() }, asker.person, "session.fork.failed")));
+          throw error;
+        }
+      }
       const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
       await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(brief ? { brief: true as const } : {}),
-        ...(request.name ? { naming: true as const } : {}) }, asker.person, "session.created")));
+        ...(request.name ? { naming: true as const } : {}) }, asker.person, request.fork ? "session.forked" : "session.created", request.fork ? { from: request.fork.session } : {})));
       return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id) } };
     } catch (error) {
       if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));

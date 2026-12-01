@@ -74,10 +74,12 @@ export class OwnRequests {
       if (credential.provider !== "github") throw new RunnerError(501, "An account's repositories are listed for github.com alone: add a repository by its address");
       return new GitHubApi(credential.token).repositories();
     }
-    if (action === "host" || action === "host-config" || action === "host-model" || action === "host-directories") {
+    if (action === "host" || action === "host-config" || action === "host-model" || action === "host-directories" || action === "host-grant" || action === "host-grant-remove") {
       const host = this.host;
       if (!host) throw new RunnerError(501, "This host runs no sessions, so it has no settings of its own");
       if (action === "host") return host.describe();
+      if (action === "host-grant") return { grants: await host.grant(body) };
+      if (action === "host-grant-remove") return { grants: await host.revoke(body) };
       if (action === "host-config") return { config: await host.configure(body) };
       if (action === "host-model") {
         const input = fields(body, ["provider", "modelId", "enabled"]);

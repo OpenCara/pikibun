@@ -67,7 +67,7 @@ export interface MeshBody {
   cancel(): void;
 }
 
-export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories"] as const;
+export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
 export interface MeshModel { provider: string; modelId: string; name: string }
@@ -82,6 +82,19 @@ export interface MeshSessionSummary {
   archived?: true;
   packed?: true;
   brief?: true;
+  pull?: MeshSessionPull;
+}
+
+export const meshPullStates = ["draft", "open", "merged", "closed"] as const;
+export interface MeshSessionPull { url: string; number: number; state: (typeof meshPullStates)[number] }
+
+const PULL_URL = /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}\/pull\/([1-9][0-9]{0,9})$/;
+
+export function parseMeshSessionPull(value: unknown): MeshSessionPull | null {
+  const input = record(value);
+  if (!input || !only(input, ["url", "number", "state"]) || typeof input.url !== "string" || input.url.length > 300 || !Number.isSafeInteger(input.number)
+    || PULL_URL.exec(input.url)?.[1] !== String(input.number) || !(meshPullStates as readonly unknown[]).includes(input.state)) return null;
+  return { url: input.url, number: input.number as number, state: input.state as MeshSessionPull["state"] };
 }
 
 export const meshSessionMarks = ["archived", "packed", "brief"] as const;
@@ -98,7 +111,7 @@ export type MeshRequest =
   | { type: "enrol"; secret: string; kind: (typeof enrolledKinds)[number]; name: string }
   | { type: "join"; secret: string; person: string; address: MeshAddress }
   | { type: "sessions"; person: string; workspace: string }
-  | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true }
+  | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string } }
   | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
   | { type: "session-watch"; person: string; session: string; since?: string; brief?: true }
   | { type: "own"; person: string; action: MeshOwnAction; body?: true }
@@ -307,12 +320,15 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)) {
     return { type: "sessions", person: input.person, workspace: input.workspace };
   }
-  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name", "fork"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
     && text(input.session, SESSION_ID) && text(input.title, SESSION_TITLE) && input.title.trim().length > 0 && (input.onHost === undefined || input.onHost === true) && (input.name === undefined || input.name === true)
     && (input.directory === undefined || (input.onHost === true && validHostDirectory(input.directory)))) {
     const model = parseModelChoice(input.model);
-    if (model) {
-      return { type: "session-create", person: input.person, workspace: input.workspace, session: input.session, title: input.title, model,
+    const from = input.fork === undefined ? undefined : record(input.fork);
+    const fork = from && only(from, ["session", "entry"]) && text(from.session, HOSTED_SESSION_ID) && typeof from.entry === "string" && /^[^\x00-\x1f\x7f]{1,64}$/.test(from.entry)
+      ? { session: from.session, entry: from.entry } : undefined;
+    if (model && (input.fork === undefined || fork)) {
+      return { type: "session-create", person: input.person, workspace: input.workspace, session: input.session, title: input.title, model, ...(fork ? { fork } : {}),
         ...(input.onHost === true ? { onHost: true as const } : {}), ...(typeof input.directory === "string" ? { directory: input.directory } : {}),
         ...(input.name === true ? { name: true as const } : {}) };
     }
@@ -361,15 +377,16 @@ function parseModelChoice(value: unknown): { provider: string; modelId: string }
 
 export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | null {
   const input = record(value);
-  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
+  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks, "pull"]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
     || typeof input.id !== "string" || !HOSTED_SESSION_ID.test(input.id)
     || typeof input.workspace !== "string" || !LOG_ID.test(input.workspace) || typeof input.owner !== "string" || !LOG_ID.test(input.owner)
     || typeof input.title !== "string" || !SESSION_TITLE.test(input.title) || typeof input.createdAt !== "string" || !TIMESTAMP.test(input.createdAt)) return null;
   const model = parseModelChoice(input.model);
-  if (!model) return null;
+  const pull = input.pull === undefined ? undefined : parseMeshSessionPull(input.pull);
+  if (!model || pull === null) return null;
   return {
     id: input.id, workspace: input.workspace, owner: input.owner, title: input.title, createdAt: input.createdAt, model,
-    ...Object.fromEntries(meshSessionMarks.filter(mark => input[mark] === true).map(mark => [mark, true as const])),
+    ...Object.fromEntries(meshSessionMarks.filter(mark => input[mark] === true).map(mark => [mark, true as const])), ...(pull ? { pull } : {}),
   };
 }
 

@@ -441,7 +441,15 @@ export class GitHubApi {
     return { url: url.href, number: item.number as number, draft: item.draft === true, node: item.node_id };
   }
 
-  async openBranchPullRequest(fullName: string, head: string): Promise<{ url: string; number: number } | null> {
+  async pullState(fullName: string, number: number): Promise<"draft" | "open" | "merged" | "closed"> {
+    const item = record((await this.get(`/repos/${fullName}/pulls/${number}`, 1024 * 1024)).value);
+    if (item.merged === true || typeof item.merged_at === "string") return "merged";
+    if (item.state === "closed") return "closed";
+    if (item.state !== "open") throw new RunnerError(502, "GitHub returned an unexpected pull request");
+    return item.draft === true ? "draft" : "open";
+  }
+
+  async openBranchPullRequest(fullName: string, head: string): Promise<{ url: string; number: number; draft: boolean } | null> {
     const owner = fullName.split("/")[0]!;
     const { value } = await this.get(`/repos/${fullName}/pulls?state=open&sort=created&direction=desc&per_page=10&head=${encodeURIComponent(`${owner}:${head}`)}`);
     if (!Array.isArray(value)) return null;
@@ -451,8 +459,8 @@ export class GitHubApi {
       const source = from && typeof from === "object" ? from as Record<string, unknown> : {};
       const repository = source.repo && typeof source.repo === "object" ? source.repo as Record<string, unknown> : {};
       if (source.ref !== head || String(repository.full_name ?? "").toLowerCase() !== fullName.toLowerCase()) continue;
-      const { url, number } = this.#pull(item);
-      return { url, number };
+      const { url, number, draft } = this.#pull(item);
+      return { url, number, draft };
     }
     return null;
   }

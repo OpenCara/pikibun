@@ -196,13 +196,13 @@ const hostSettings = "Other people who manage a host: a host answers for its set
 waits("open", "PATCH", C, "Renaming a host: no operation of a person's log renames a device");
 host("PATCH", `${C}/config`, "A host's own settings, which the host keeps and changes for its own person's devices");
 host("PATCH", `${C}/models`, "Which of its models a host offers, which it keeps and changes for its own person's devices");
-waits("5", "PUT DELETE", `${C}/admins/:person`, hostSettings);
-waits("5", "PUT DELETE", `${C}/host-grants/:workspace`, "Host commands for members a host's person grants them to");
+waits("open", "PUT DELETE", `${C}/admins/:person`, hostSettings);
+host("PUT DELETE", `${C}/host-grants/:workspace`, "Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it");
 waits("6", "GET PATCH", `${C}/extensions`, "A host's extensions");
 waits("6", "POST", `${C}/extensions/requests`, "A host's extensions");
 host("GET", `${C}/directories`, "Browsing the directories of one of the person's own hosts");
 
-waits("5", "POST", `${S}/fork`, "Forking a session");
+host("POST", `${S}/fork`, "A session started on the same host with another's conversation up to an entry");
 waits("5", "POST", `${S}/media`, "Playing a video or a sound from a session's files");
 waits("5", "POST", `${S}/migrate`, "Moving a session to another host");
 waits("5", "GET", `${S}/migrations`, "Moving a session to another host");

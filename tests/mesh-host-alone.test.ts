@@ -231,6 +231,11 @@ test("pikibun mesh host shows and changes a host's own settings, whether it is r
   await assert.rejects(run(dataDir, "host", "pairing", "true"), /Invalid host configuration/);
   await assert.rejects(run(dataDir, "model", "faux-1", "off"), /model takes PROVIDER\/MODEL and on or off/);
   assert.match(await run(dataDir, "model", "faux/faux-1", "off"), /^This host no longer offers faux\/faux-1/);
+  await run(dataDir, "create", "Team");
+  assert.match(await run(dataDir, "host-commands", "Team", "--sessions", "--days", "3"), /^Every member of that workspace may run host commands on this computer in their own sessions and messages, outside the sandbox, as its user, and start sessions directly on it, for 3 days\.\n/);
+  assert.match(await run(dataDir, "host"), /\nHost commands: every member of workspace [A-Za-z0-9_-]{8}, with sessions on the host, until 2\d{3}-[^\n]*\.\n$/);
+  await assert.rejects(run(dataDir, "host-commands", "Nowhere"), /No workspace|no such workspace|matches/i);
+  assert.match(await run(dataDir, "host-commands", "Team", "--remove"), /^The members of that workspace run no host commands here by that grant any more\. This host keeps 0 grants\.\n$/);
   assert.match(await run(dataDir, "host"), /\n {2}commandTimeoutSeconds {4}900\n[^]*\nTurned off: faux\/faux-1\.\n$/);
 
   const connector = createConnector({ dataDir, allowFaux: true, unsandboxed: true, localModels: models, browser: { supported: false }, tunnel: { supported: false }, hardware: null, mesh: loopback });
