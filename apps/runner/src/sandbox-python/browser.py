@@ -325,9 +325,19 @@ class Chrome:
         if session:
             message['sessionId'] = session
         data = json.dumps(message).encode() + b'\0'
-        while data:
-            written = os.write(self.writer, data)
-            data = data[written:]
+        try:
+            while data:
+                written = os.write(self.writer, data)
+                data = data[written:]
+        except BrokenPipeError:
+            gone = True
+            try:
+                self.process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                gone = False
+            if not gone:
+                raise
+            raise BrowserError('the browser closed: ' + self.tail() + self.sandbox_hint())
         return self.next_id
 
     def post(self, method: str, params: Optional[Dict[str, Any]] = None, session: Optional[str] = None) -> None:
