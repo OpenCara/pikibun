@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { runMeshCommand } from "../apps/runner/src/mesh/control.js";
+import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
@@ -42,12 +44,12 @@ async function temporary(t: TestContext): Promise<string> {
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, options: { serves?: boolean } = {}): Promise<Host> {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-client-host-")));
+async function host(t: TestContext, name: string, options: { serves?: boolean; enrol?: string; directory?: string } = {}): Promise<Host> {
+  const directory = options.directory ?? await realpath(await mkdtemp(join(tmpdir(), "mesh-client-host-")));
   await chmod(directory, 0o700);
   const remove = () => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const mesh = await HostMesh.start(directory, {
-    ...loopback, syncMs: 3_600_000, name,
+    ...loopback, syncMs: 3_600_000, name, ...(options.enrol ? { enrol: options.enrol } : {}),
     ...(options.serves ? {
       sessions: (authority, device) => new RunnerRuntime({
         directory: join(directory, "mesh", "runner"), device,
@@ -161,6 +163,66 @@ test("an app makes its key, is nobody's until a code from a host enrols it, and 
   const removed = await until(() => again.identity(), found => found?.enrolled === false, "the app hearing that its person removed it");
   assert.deepEqual(removed?.devices.map(device => device.key), [laptop.device]);
   await assert.rejects(again.rename(ws, "Taken"), refused(403));
+});
+
+const addressOf = async (client: MeshClient, device: string) => (await client.identity())?.devices.find(item => item.key === device)?.address;
+const listed = (client: MeshClient, workspace: string, device: string) => until(() => client.sessions(workspace, { timeoutMs: 5_000 }),
+  hosts => hosts.some(item => item.host.device === device && item.state === "listed"), "the app listing the host's sessions, which is what shows it online");
+
+test("a host enrolled by an app's code tells the app where it is reached, and keeps its person's workspaces, so the app finds it online", sessions, async t => {
+  const phone = await app(t, "Fay's phone");
+  const { person } = await phone.found();
+  const ws = await phone.foundWorkspace("Team");
+
+  const laptop = await host(t, "Laptop", { serves: true });
+  assert.deepEqual(await runMeshCommand(laptop.logs, { type: "join", code: await phone.enrolCode() }), { person, introduced: true },
+    "pikibun mesh join through a running host answers once the app holds the address the host signed: an app has none of its own in the log, so nothing else would tell it");
+  assert.equal((await addressOf(phone, laptop.device))?.device, laptop.device);
+  assert.deepEqual((await laptop.logs.workspaces()).map(item => item.id), [ws], "the host is given its person's workspaces as it is enrolled");
+  await listed(phone, ws, laptop.device);
+
+  const desk = await host(t, "Desk", { serves: true, enrol: await phone.enrolCode() });
+  assert.deepEqual((await desk.logs.workspaces()).map(item => item.id), [ws], "a host started with the app's code, as the desktop app's Local hosts start, is given the workspaces too");
+  await until(() => addressOf(phone, desk.device), address => address?.device === desk.device, "the app taking the address of a host that refused its requests while it was starting");
+  await listed(phone, ws, desk.device);
+});
+
+test("a host that pikibun mesh join enrolled with no host running tells the app the address it is reached at when it starts later, with no other host to pass it on", sessions, async t => {
+  const phone = await app(t, "Fay's phone");
+  const { person } = await phone.found();
+  const ws = await phone.foundWorkspace("Team");
+  const directory = await temporary(t);
+  let said = "";
+  await meshMain(["join", await phone.enrolCode(), "--state-dir", directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => { said += text; }, 20_000);
+  assert.match(said, new RegExp(`now a device of person ${person}`));
+  assert.doesNotMatch(said, /didn't take the address/);
+  const tower = (await phone.identity())!.devices.find(item => item.kind === "host")!;
+  assert.ok(tower.address, "pikibun mesh join with no host running stays open until the app took the address, before it closes the host it started");
+  const later = await host(t, "Tower", { serves: true, directory });
+  assert.equal(later.device, tower.key);
+  assert.notDeepEqual(later.address(), tower.address, "started again, it is reached at another port");
+  await until(() => addressOf(phone, later.device), address => JSON.stringify(address) === JSON.stringify(later.address()), "the app taking the address the host signed as it started again");
+  await listed(phone, ws, later.device);
+  await later.close();
+  const again = await host(t, "Tower", { serves: true, directory });
+  await until(() => addressOf(phone, again.device), address => JSON.stringify(address) === JSON.stringify(again.address()), "and each time it starts");
+  await listed(phone, ws, again.device);
+});
+
+test("a host that an app enrolled before it told the app its address is shown online once pikibun mesh join runs again with a new code", sessions, async t => {
+  const phone = await app(t, "Fay's phone");
+  const { person } = await phone.found();
+  const ws = await phone.foundWorkspace("Team");
+  const laptop = await host(t, "Laptop", { serves: true });
+  await laptop.logs.enrolWith(decodeMeshCode(await phone.enrolCode()) as Extract<NonNullable<ReturnType<typeof decodeMeshCode>>, { kind: "enrol" }>);
+  await laptop.logs.publish(laptop.address());
+  await delay(500);
+  assert.equal(await addressOf(phone, laptop.device), undefined, "enrolled as a host was before this was fixed, the app never got its address");
+
+  assert.deepEqual(await runMeshCommand(laptop.logs, { type: "join", code: await phone.enrolCode() }), { person, introduced: true }, "joining the same person again enrols nothing");
+  assert.equal((await laptop.logs.me()).state.devices.filter(device => device.key === laptop.device).length, 1);
+  assert.equal((await addressOf(phone, laptop.device))?.device, laptop.device);
+  await listed(phone, ws, laptop.device);
 });
 
 test("an app founds a person and a workspace, admits a host's person by a code it answers itself, changes their role, and comes back by its recovery code", bounded, async t => {

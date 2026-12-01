@@ -1,6 +1,6 @@
 import { settingKey, settingValue, type Json } from "./log-rules.js";
 import {
-  encodeMeshCode, invitedRoles, logDigest, meshLimits,
+  encodeMeshCode, invitedRoles, logDigest, meshLimits, parseMeshAddress,
   type LogSummary, type MeshAddress, type MeshCode, type MeshLogRequest, type MeshRequest, type MeshResponse,
 } from "./mesh.js";
 import { MeshError, type MeshAsked, type MeshEndpoint, type MeshReport } from "./mesh-endpoint.js";
@@ -29,6 +29,7 @@ import type { WorkspaceRole } from "./types.js";
 
 const PERSON_FILE = "person.json";
 const FOLLOW_FILE = "follow.json";
+const ENROLLER_FILE = "enroller.json";
 const OFFER_MINUTES = 15;
 const BROWSER_DAYS = 7;
 const ANNOUNCE_TIMEOUT = 8_000;
@@ -37,6 +38,8 @@ const JOIN_TIMEOUT = 60_000;
 const SYNC_PEERS = 8;
 const ATTENDED_LOGS = 1024;
 const KEPT_RETRY_MS = 200;
+const INTRODUCE_MS = 20_000;
+const INTRODUCE_RETRY_MS = 500;
 const EXPIRY_STAGGER_MS = 3600 * 1000;
 const ANSWER_BUDGET = Math.floor(meshLimits.answerBytes * 0.8);
 const NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
@@ -639,6 +642,45 @@ export class MeshLogs {
     await this.pull(code.address, [code.person]);
     await this.#adopt(code.person);
     return code.person;
+  }
+
+  async enrolledBy(address: MeshAddress): Promise<void> {
+    await this.keep.write(ENROLLER_FILE, JSON.stringify({ version: 1, address }));
+  }
+
+  async #enroller(): Promise<MeshAddress | undefined> {
+    try {
+      const value = JSON.parse(await this.keep.read(ENROLLER_FILE) ?? "null") as { version?: unknown; address?: unknown } | null;
+      return value?.version === 1 ? parseMeshAddress(value.address) ?? undefined : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async introduce(given?: MeshAddress, timeoutMs = INTRODUCE_MS): Promise<boolean> {
+    if (given) await this.enrolledBy(given);
+    const to = given ?? await this.#enroller();
+    if (!to) return true;
+    const { person } = await this.me();
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const signed = (await this.store.entries(person)).filter(entry => entry.operation.device === this.device && entry.operation.action.type === "address").at(-1)?.id;
+      if (signed && await this.#holds(to, person, signed)) return true;
+      if (this.#closed || Date.now() >= deadline) return false;
+      if (signed) await this.#tell([to], [person]).catch(() => undefined);
+      await new Promise(resolve => { setTimeout(resolve, INTRODUCE_RETRY_MS); });
+    }
+  }
+
+  async #holds(at: MeshAddress, log: string, id: string): Promise<boolean> {
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.#reach().ask(at, { type: "log-ids", log, ...(after === undefined ? {} : { after }) }, "log-ids", { timeoutMs: ANNOUNCE_TIMEOUT }).catch(() => undefined);
+      if (!page) return false;
+      if (page.ids.includes(id)) return true;
+      if (!page.more || !page.ids.length) return false;
+      after = page.ids.at(-1);
+    }
   }
 
   async recover(code: string, person: string, from: MeshAddress): Promise<string> {
