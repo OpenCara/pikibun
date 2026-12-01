@@ -1,10 +1,18 @@
 import nshProcess from "process";
 import { expect, open, test } from "nsh/test";
 
-interface Asked { code?: string; workspace?: string; host?: string; said?: string; answer?: string }
+interface Asked { built?: true; code?: string; workspace?: string; host?: string; said?: string; answer?: string }
 
 const asked = JSON.parse(nshProcess.env.PIKIBUN_MESH_APP || "{}") as Asked;
 const live = asked.code ? test : test.skip;
+const first = asked.built ? test : test.skip;
+
+first("the app itself, built with iroh, opens on the screen that asks whose device it is, and not on one that says it has no way onto the mesh", async () => {
+  const app = await open("../App.tsx", { network: "live", width: 1200, height: 800 });
+  await app.waitFor("id:enrol-code", { timeout: 120_000 });
+  expect(app.texts()).toContain("Whose device is this?");
+  expect(app.shows("id:mesh-unavailable")).toBe(false);
+}, 420_000);
 
 live("the app itself, with iroh linked, is enrolled by a host's code, shows its person's workspace and host, and starts a session whose answer it follows where the host starts one", async () => {
   const app = await open("../App.tsx", { network: "live", width: 1200, height: 800 });

@@ -480,7 +480,9 @@ transport the shared endpoint is written to, the mesh's own client, and the door
 - **Its relays are iroh's public ones.** Nothing in the app names others yet.
 
 Run, on Linux: `pnpm test:mesh-native --app` starts a host with a workspace and a model that needs no key, builds
-the app's headless runner with the module, and drives the app's own screens: it asks whose device it is, is
+the app with the module by opening it once on its first screen, and only then asks the host for a code and drives
+the app's own screens (a code that enrols a device lasts fifteen minutes, and a first build on a runner may take longer: one
+run of this in CI built for sixteen, and failed on a code that had expired): it asks whose device it is, is
 enrolled by the host's code, shows the workspace and the host, starts a session and shows its answer; the host's log
 then lists one app, and the host keeps the session. `--target tui` does the same in a terminal host built with the
 module. The workflow runs both on Linux, macOS and Windows, where it stops before the session, which a host there

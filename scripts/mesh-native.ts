@@ -137,16 +137,23 @@ async function appItself(rust: string): Promise<number> {
     await started.host.logs.set("name", "Ada");
     const workspace = await started.host.logs.foundWorkspace("Analytical Engine");
     await started.host.sessions.share(workspace, true);
+    const script = join(resolve("scripts"), "nsh.mjs");
+    const tested = (file: string, given: Record<string, unknown>): Promise<number> => {
+      const child = spawn(process.execPath, [script, "test", file, ...(target ? ["--target", target] : []), ...args], {
+        stdio: ["ignore", "inherit", "inherit"],
+        env: { ...process.env, NO_COLOR: "1", PIKIBUN_NSH_MESH: "1", RUSTUP_TOOLCHAIN: rust, PIKIBUN_MESH_APP: JSON.stringify(given), ...(updateLocks ? { PIKIBUN_NSH_UPDATE_LOCKS: "1" } : {}) },
+      });
+      return new Promise<number>((done, fail) => { child.on("error", fail); child.on("exit", code => done(code ?? 1)); });
+    };
+    const built = await tested("tests/mesh-engine.test.tsx", { built: true });
+    if (built !== 0) return built;
+    const stored = await tested("tests/mesh-storage.test.tsx", {});
+    if (stored !== 0) return stored;
     const code = await started.host.logs.enrolCode();
     const said = "TEST_IDENTITY from the app on Native Shell";
     const starts = process.platform !== "win32";
     const given = { code, workspace: "Analytical Engine", host: "The app's host", ...(starts ? { said, answer: "This is not an LLM." } : {}) };
-    const script = join(resolve("scripts"), "nsh.mjs");
-    const child = spawn(process.execPath, [script, "test", "tests/mesh-engine.test.tsx", ...(target ? ["--target", target] : []), ...args], {
-      stdio: ["ignore", "inherit", "inherit"],
-      env: { ...process.env, NO_COLOR: "1", PIKIBUN_NSH_MESH: "1", RUSTUP_TOOLCHAIN: rust, PIKIBUN_MESH_APP: JSON.stringify(given), ...(updateLocks ? { PIKIBUN_NSH_UPDATE_LOCKS: "1" } : {}) },
-    });
-    const ended = await new Promise<number>((done, fail) => { child.on("error", fail); child.on("exit", code => done(code ?? 1)); });
+    const ended = await tested("tests/mesh-engine.test.tsx", given);
     if (ended !== 0) return ended;
     const { state } = await started.host.logs.me();
     const apps = state.devices.filter(item => item.kind === "app");
