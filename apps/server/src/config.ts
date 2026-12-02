@@ -1,9 +1,11 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { adminUserId } from './authority/index.js';
 import { openDatabase } from './db/index.js';
 import type { Env } from './types.js';
 import { webBuild } from './static.js';
+import type { MeshRelays } from '../../../packages/shared/src/mesh-endpoint.js';
+import { consoleRelays } from './mesh/console.js';
 
 export interface ServerConfig {
   env: Env;
@@ -13,11 +15,33 @@ export interface ServerConfig {
   staticDir: string;
   preview?: { origin: string; staticDir: string };
   databaseUrl: string;
+  mesh?: MeshConsoleConfig;
+}
+
+export interface MeshConsoleConfig {
+  directory: string;
+  name: string;
+  relays: MeshRelays;
 }
 
 export class ConfigurationError extends Error {}
 
 export const defaultDatabaseUrl = 'sqlite:///data/pikibun.sqlite';
+export const defaultMeshDirectory = '/data/mesh';
+const MESH_NAME = /^[^\x00-\x1f\x7f]{1,64}$/;
+
+function meshConsoleConfig(processEnv: NodeJS.ProcessEnv, origin: string): MeshConsoleConfig | undefined {
+  const on = processEnv.MESH_CONSOLE ?? 'off';
+  if (!['on', 'off'].includes(on)) throw new ConfigurationError('MESH_CONSOLE must be "on" or "off".');
+  if (on === 'off') return undefined;
+  const directory = processEnv.MESH_DIR || defaultMeshDirectory;
+  if (!isAbsolute(directory)) throw new ConfigurationError('MESH_DIR must be an absolute path, such as /data/mesh.');
+  const name = (processEnv.MESH_CONSOLE_NAME || `Pikibun console (${new URL(origin).host})`).trim().slice(0, 64);
+  if (!MESH_NAME.test(name)) throw new ConfigurationError('MESH_CONSOLE_NAME must be a name of 1 to 64 printable characters.');
+  let relays: MeshRelays;
+  try { relays = consoleRelays(processEnv.MESH_RELAYS); } catch (error) { throw new ConfigurationError((error as Error).message); }
+  return { directory, name, relays };
+}
 export const stringVars = [
   'APP_ORIGIN', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'TEST_AUTH_ENABLED', 'TEST_AUTH_SECRET', 'TEST_AUTH_EXPIRES_AT', 'ADMIN_USER_IDS', 'PASSWORD_AUTH', 'SIGNUP', 'PIKIBUN_VERSION',
 ] as const;
@@ -80,9 +104,11 @@ export async function loadConfig(processEnv: NodeJS.ProcessEnv = process.env): P
   const trustProxyValue = processEnv.TRUST_PROXY ?? 'false';
   if (!['true', 'false'].includes(trustProxyValue)) throw new ConfigurationError('TRUST_PROXY must be "true" or "false".');
   const databaseUrl = processEnv.DATABASE_URL || defaultDatabaseUrl;
+  const mesh = meshConsoleConfig(processEnv, env.APP_ORIGIN);
   env.DB = await openDatabase(databaseUrl);
   return {
     env, port, databaseUrl,
+    ...(mesh ? { mesh } : {}),
     hosts: listenHosts,
     trustProxy: trustProxyValue === 'true',
     staticDir,

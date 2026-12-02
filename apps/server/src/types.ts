@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import type { UserProfile } from '../../../packages/shared/src/types';
 import type { Database } from './db/types.js';
+import type { MeshConsoleLike } from './mesh/console.js';
 
 export interface Env {
   DB: Database;
@@ -15,6 +16,8 @@ export interface Env {
   ADMIN_USER_IDS?: string;
   PASSWORD_AUTH?: string;
   SIGNUP?: string;
+  MESH?: MeshConsoleLike;
+  MESH_UNAVAILABLE?: string;
 }
 export interface AuthIdentity {
   userId: string;

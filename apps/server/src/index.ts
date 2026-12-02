@@ -6,6 +6,8 @@ import { fail, passwordAuthEnabled, signupMode, testMode } from './http.js';
 import { compression } from './compression.js';
 import { failedRequests } from './log.js';
 import { buildVersion, validVersion } from '../../../packages/shared/src/version.js';
+import { registerMeshConsole } from './mesh/routes.js';
+import { registerConsolePage } from './mesh/page.js';
 
 export const app = new Hono<AppEnv>();
 
@@ -35,14 +37,17 @@ app.get('/api/health', c => c.json({ ok: true,
   testMode: testMode(c.env),
   passwordAuth: passwordAuthEnabled(c.env),
   codeSignIn: true,
+  meshConsole: !!c.env.MESH,
   githubSignup: signupMode(c.env, 'github'),
   ...(passwordAuthEnabled(c.env) ? { passwordSignup: signupMode(c.env, 'password') } : {}),
 }));
 registerAuth(app);
 registerPasswordAuth(app);
 registerAppCodes(app);
+registerConsolePage(app);
 app.use('/api/*', authenticate, csrfGuard);
 registerAdmin(app);
+registerMeshConsole(app);
 app.all('/api/*', () => fail(404, 'not_found', 'API route not found.'));
 
 export default app;
