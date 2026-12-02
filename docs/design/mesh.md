@@ -134,7 +134,10 @@ proposed here and still to be confirmed.
    that depends on those sets up its own. A host without a public address, a domain name and a certificate can
    still relay, by a plain HTTP address or through a tunnel; in the one such case measured, the peers stayed on the
    relay. Each device signs "reach me through this relay" into its user's log and an invite link carries the first
-   address, so iroh's hosted lookup service isn't used.
+   address, so iroh's hosted lookup service isn't used. **Later, proposed**: the owner asked for a relay of the
+   project's own at `relay.pikibun.com`, which hosts and apps now list first among the public relays, before iroh's,
+   and for hosts that answer the devices on their own networks that look for them, with a token that connects one
+   ([Hosts on a device's networks](mesh-nearby.md)).
 
 10. **A browser is a peer with a device key of its own.** A person enrols it from a device they already have, by
     scanning a code. Its key is limited in what it may do (the other hosts enforce that), expires, and can never enrol
@@ -464,6 +467,9 @@ it.
   called through it ([connections](mesh-connections.md)); a session moved between two hosts, and its backups on
   its owner's host or with a storage provider ([moving a session](mesh-moves.md)); and which GitHub account a
   person says is theirs ([claims](mesh-claims.md)).
+- **Hosts found nearby**: a host answers the devices on its networks (LAN, Tailscale, ZeroTier) that look for it, and
+  connects one by its token: an app that is nobody's becomes its person's device, and one that is somebody's adds a
+  new host to its person's; and the public relays, Pikibun's first ([Hosts on a device's networks](mesh-nearby.md)).
 - **The Pikibun server**: deleted but for signing in, which decision 13's account will use
   ([what went with it](#what-went-with-the-pikibun-server)). What is left keeps accounts and nothing else: no
   workspace, session, host or credential.
@@ -480,8 +486,9 @@ under what it didn't check, and [the pull request](https://github.com/OpenCara/p
   had the identity key sign each device key; that statement is gone.
 - **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key
   (`packages/shared/src/mesh-endpoint.ts`, and `host.ts` in `apps/runner/src/mesh`), and stop if they can't: a host
-  [does nothing else](mesh-host-alone.md#a-host-that-starts-alone). An endpoint uses iroh's public
-  relays, or the ones `--relay` or `PIKIBUN_MESH_RELAYS` name (`none` for no relay),
+  [does nothing else](mesh-host-alone.md#a-host-that-starts-alone). A host's and a native app's endpoint uses the
+  public relays, Pikibun's and iroh's ([which](mesh-nearby.md#the-public-relays)), or the ones `--relay` or
+  `PIKIBUN_MESH_RELAYS` name (`none` for no relay, `iroh` for iroh's alone),
   and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its
   direct addresses (`MeshAddress` in `packages/shared/src/mesh.ts`).
 - **Requests.** One protocol, `pikibun/mesh/1`. A request is one JSON message on a stream of its own and its answer

@@ -1,0 +1,354 @@
+import assert from "node:assert/strict";
+import test, { after, type TestContext } from "node:test";
+import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { meshDiscovery, serveNearby } from "../apps/runner/src/mesh/nearby.js";
+import { discoveredText, meshMain, tokenText } from "../apps/runner/src/mesh-cli.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { decodeMeshCode, parseMeshRequest } from "../packages/shared/src/mesh.js";
+import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { randomBytes } from "../packages/shared/src/mesh-keys.js";
+import {
+  findNearby, HOST_TOKEN, hostToken, NEARBY_PATH, nearbyAnswer, nearbyHostAllowed, nearbySweep, nearbyTarget, newHostToken, parseNearbyAnswer, privateAddress, reachedAt, tailscalePeers,
+  type NearbyHost,
+} from "../packages/shared/src/mesh-nearby.js";
+import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
+
+const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
+const bounded = { timeout: 120_000 };
+const nearby = { port: 0, host: "127.0.0.1" } as const;
+const device = "A".repeat(43);
+
+setTimeout(() => { process.stderr.write("tests/mesh-nearby.test.ts: still running after 300s\n"); process.exit(1); }, 300_000).unref();
+after(() => { setTimeout(() => { process.stderr.write("tests/mesh-nearby.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
+
+type Host = HostMesh & { directory: string };
+
+async function host(t: TestContext, name: string, options: { nearby?: boolean; now?: () => number } = {}): Promise<Host> {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-nearby-host-")));
+  await chmod(directory, 0o700);
+  const remove = () => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const mesh = await HostMesh.start(directory, { ...loopback, syncMs: 3_600_000, name, ...(options.nearby === false ? {} : { nearby }), ...(options.now ? { now: options.now } : {}) }).catch(async (error: unknown) => {
+    await remove();
+    throw error;
+  });
+  t.after(async () => {
+    await mesh.close();
+    await remove();
+  });
+  return Object.assign(mesh, { directory });
+}
+
+async function app(t: TestContext, name: string): Promise<MeshClient> {
+  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name, ...loopback, background: false });
+  t.after(() => client.close());
+  return client;
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string): Promise<T> {
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await new Promise(resolve => { setTimeout(resolve, 50); });
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
+
+function get(port: number, options: { path?: string; method?: string; host?: string } = {}): Promise<{ status: number; body: string } | "closed"> {
+  return new Promise(resolve => {
+    const asked = request({ host: "127.0.0.1", port, path: options.path ?? NEARBY_PATH, method: options.method ?? "GET", ...(options.host ? { headers: { host: options.host } } : {}) }, response => {
+      let body = "";
+      response.setEncoding("utf8");
+      response.on("data", chunk => { body += chunk; });
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+    });
+    asked.on("error", () => resolve("closed"));
+    asked.end();
+  });
+}
+
+test("what a host answers, and what of it is believed, is read strictly", () => {
+  const address = { device, direct: ["192.168.1.20:4433"] };
+  const answer = nearbyAnswer({ device, name: "Ada's\nlaptop", address, token: true });
+  assert.deepEqual(answer, { type: "pikibun-host", version: 1, device, name: "Ada's laptop", address, token: true });
+  assert.deepEqual(parseNearbyAnswer(JSON.parse(JSON.stringify(answer))), { device, name: "Ada's laptop", address, token: true });
+  for (const invalid of [null, [], { ...answer, more: 1 }, { ...answer, version: 2 }, { ...answer, type: "host" }, { ...answer, device: "short" }, { ...answer, name: "" }, { ...answer, name: "a\nb" },
+    { ...answer, token: "yes" }, { ...answer, address: { device: "B".repeat(43) } }, { ...answer, address: { device, direct: ["nowhere"] } }]) {
+    assert.equal(parseNearbyAnswer(invalid), null, JSON.stringify(invalid));
+  }
+});
+
+test("only private networks' addresses are answered, and only for a name a page can't have rebound", () => {
+  for (const ip of ["10.0.0.1", "172.16.4.2", "172.31.255.255", "192.168.1.5", "100.64.0.1", "100.101.102.103", "169.254.1.1", "127.0.0.1", "::1", "::ffff:192.168.1.5",
+    "fd7a:115c:a1e0::1", "fc12::1", "fe80::1%en0", "[fd00::2]"]) assert.ok(privateAddress(ip), ip);
+  for (const ip of [undefined, "", "8.8.8.8", "172.32.0.1", "100.128.0.1", "1.1.1.1", "2001:db8::1", "::ffff:8.8.8.8", "not an address", "256.1.1.1", "1:2:3:4:5:6:7:8:9"]) {
+    assert.ok(!privateAddress(ip), String(ip));
+  }
+  for (const header of [undefined, "", "192.168.1.5:47474", "[fd7a:115c:a1e0::1]:47474", "localhost:47474", "my-pc", "my-pc:47474", "my-pc.tail1234.ts.net", "nas.local.", "box.lan", "printer.home.arpa"]) {
+    assert.ok(nearbyHostAllowed(header), String(header));
+  }
+  for (const header of ["evil.example:47474", "rebind.attacker.com", "a b", "[not-v6]"]) assert.ok(!nearbyHostAllowed(header), header);
+});
+
+test("the addresses swept are a private network's neighbours, and a name or an address is asked as given", () => {
+  const swept = nearbySweep(["192.168.1.20:5000", "100.101.102.103:5000", "[fd7a::1]:5000", "8.8.8.8:1", "127.0.0.1:2"]);
+  assert.equal(swept.length, 253, "a /24 around the private address, but this device's own, and nothing around a Tailscale, public or loopback one");
+  assert.ok(swept.includes("192.168.1.1") && swept.includes("192.168.1.254") && !swept.includes("192.168.1.20") && !swept.includes("192.168.1.0") && !swept.includes("192.168.1.255"));
+  assert.equal(nearbySweep(["10.147.17.5"], 16).length, 1021, "a wider network is swept no wider than a /22 around this device");
+  assert.equal(nearbySweep(["10.0.0.1", "10.0.1.1", "10.0.2.1", "10.0.3.1", "10.0.4.1"]).length, 4 * 253, "and at most four of them");
+  assert.equal(nearbyTarget(" My-PC.tail1234.ts.net. "), "my-pc.tail1234.ts.net");
+  assert.equal(nearbyTarget("[fd7a:115c:a1e0::1]"), "fd7a:115c:a1e0::1");
+  assert.equal(nearbyTarget("10.147.17.5"), "10.147.17.5");
+  for (const invalid of ["", "http://host", "a b", "-bad", "x".repeat(300), "1:2:3"]) assert.equal(nearbyTarget(invalid), null, invalid);
+  const status = {
+    Self: { TailscaleIPs: ["100.64.0.1"] },
+    Peer: {
+      a: { HostName: "nas", Online: true, TailscaleIPs: ["100.101.1.2", "fd7a:115c:a1e0::2"] },
+      b: { HostName: "off", Online: false, TailscaleIPs: ["100.101.1.3"] },
+      c: { HostName: "v6", TailscaleIPs: ["fd7a:115c:a1e0::4"] },
+      d: { HostName: "unknown", TailscaleIPs: ["100.101.1.5"] },
+    },
+  };
+  assert.deepEqual(tailscalePeers(status), ["100.101.1.2", "100.101.1.5"]);
+  assert.deepEqual(tailscalePeers({}), []);
+  assert.deepEqual(tailscalePeers("not json"), []);
+});
+
+test("a host's token is five groups of five, read back however it was typed", () => {
+  const made = new Set(Array.from({ length: 50 }, newHostToken));
+  assert.equal(made.size, 50);
+  for (const token of made) {
+    assert.match(token, HOST_TOKEN);
+    assert.equal(hostToken(token.toUpperCase().replace(/-/g, " ")), token);
+  }
+  assert.equal(hostToken("abcde fghjk mnpqr stvwx yz012"), "abcde-fghjk-mnpqr-stvwx-yz012");
+  assert.equal(hostToken("ABCDE-FGHJK-MNPQR-STVWX-YZO1I"), "abcde-fghjk-mnpqr-stvwx-yz011", "O, I and L are read as the digits they look like");
+  for (const invalid of [undefined, 5, "", "abcde-fghjk", "abcde-fghjk-mnpqr-stvwx-yz01u", "abcde-fghjk-mnpqr-stvwx-yz0123", "x".repeat(100)]) assert.equal(hostToken(invalid), undefined, String(invalid));
+  const code = "mesh-enrol1.x";
+  assert.equal(parseMeshRequest({ type: "adopt", secret: newHostToken(), code }), null, "an adoption carries a code that enrols a device");
+  assert.deepEqual(parseMeshRequest({ type: "host-token", proof: "p".repeat(43) }), { type: "host-token", proof: "p".repeat(43) });
+  for (const invalid of [{ type: "host-token" }, { type: "host-token", proof: newHostToken() }, { type: "host-token", proof: "p".repeat(43), token: "x" }]) assert.equal(parseMeshRequest(invalid), null);
+});
+
+test("discovery is on unless PIKIBUN_MESH_DISCOVERY turns it off", () => {
+  for (const on of [undefined, "", "on", "1", "yes"]) assert.ok(meshDiscovery(on), String(on));
+  for (const off of ["off", "OFF", "0", "false", "no", "none"]) assert.ok(!meshDiscovery(off), off);
+});
+
+test("several sweeps ask each address once, find each host once, and take the other ports where one answers", async () => {
+  const asked: string[] = [];
+  const one = nearbyAnswer({ device, name: "One", address: { device, direct: ["10.0.0.7:4433"] }, token: true });
+  const other = "B".repeat(43);
+  const two = nearbyAnswer({ device: other, name: "Two", address: { device: other }, token: false });
+  const found = await findNearby({
+    swept: ["10.0.0.7", "10.0.0.8", "10.0.0.7"], named: ["nas.local"], port: 47474, ports: 2, timeoutMs: 100,
+    ask: async url => {
+      asked.push(url);
+      if (url === `http://10.0.0.7:47474${NEARBY_PATH}` || url === `http://10.0.0.7:47475${NEARBY_PATH}`) return one;
+      if (url === `http://nas.local:47475${NEARBY_PATH}`) return two;
+      if (url.includes("10.0.0.8")) throw new Error("unreachable");
+      return undefined;
+    },
+  });
+  assert.deepEqual(found.map(item => [item.name, item.at, item.token]), [["One", "10.0.0.7:47474", true], ["Two", "nas.local:47475", false]]);
+  assert.deepEqual(asked.sort(), [
+    `http://10.0.0.7:47474${NEARBY_PATH}`, `http://10.0.0.7:47475${NEARBY_PATH}`, `http://10.0.0.8:47474${NEARBY_PATH}`,
+    `http://nas.local:47474${NEARBY_PATH}`, `http://nas.local:47475${NEARBY_PATH}`,
+  ]);
+  assert.deepEqual(reachedAt(found[0] as NearbyHost), ["10.0.0.7:4433"]);
+  assert.deepEqual(reachedAt({ device, name: "Liar", token: true, at: "192.168.1.5:47474", address: { device, direct: ["8.8.8.8:4433", "192.168.9.9:4433", "192.168.1.5:4433"] } }),
+    ["192.168.1.5:4433", "192.168.9.9:4433"], "only private addresses are dialled, the one it answered at first");
+});
+
+test("a host answers devices on its networks with its key, name and address, and nothing else", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const port = laptop.nearbyPort!;
+  assert.ok(port > 0);
+  const answered = await get(port);
+  assert.ok(answered !== "closed" && answered.status === 200);
+  const parsed = parseNearbyAnswer(JSON.parse(answered.body));
+  assert.deepEqual(parsed, { device: laptop.device, name: "Laptop", address: laptop.address(), token: true });
+  assert.ok(!JSON.stringify(answered.body).includes(laptop.person), "it doesn't say whose device it is");
+  assert.deepEqual(await get(port, { path: "/" }), { status: 404, body: "" });
+  assert.deepEqual(await get(port, { method: "POST" }), { status: 404, body: "" });
+  assert.equal(await get(port, { host: "rebind.attacker.example" }), "closed", "a name that isn't a private network's is a page that rebound it");
+  const token = await laptop.logs.hostToken();
+  assert.match(token!, HOST_TOKEN);
+  assert.equal(await laptop.logs.hostToken(true), token, "the token is made once, and kept");
+
+  const second = await serveNearby(() => laptop.nearbyAnswer(), { port, ports: 2, host: "127.0.0.1" });
+  t.after(() => second?.close());
+  assert.equal(second?.port, port + 1, "a second host on one computer answers on the next port");
+  const found = await findNearby({ named: ["127.0.0.1"], port, ports: 2, timeoutMs: 2_000 });
+  assert.deepEqual(found.map(item => [item.device, item.at]), [[laptop.device, `127.0.0.1:${port}`]], "and the same host found twice is listed once");
+
+  const quiet = await host(t, "Quiet", { nearby: false });
+  assert.equal(quiet.nearbyPort, undefined);
+  assert.equal(await quiet.logs.hostToken(), undefined, "a host that doesn't answer makes no token until asked");
+});
+
+test("an app that is nobody's finds a host nearby and becomes one of its person's devices with the host's token, as often as it is given", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  await laptop.logs.set("name", "Fay");
+  const ws = await laptop.logs.foundWorkspace("Team");
+  const token = (await laptop.logs.hostToken())!;
+  const phone = await app(t, "Fay's phone");
+  const listed = await phone.nearby({ named: ["127.0.0.1"], port: laptop.nearbyPort!, ports: 1, timeoutMs: 2_000 });
+  assert.deepEqual(listed.map(item => [item.device, item.name, item.whose, item.token]), [[laptop.device, "Laptop", "other", true]]);
+
+  await assert.rejects(phone.enrolByToken(listed[0]!.address, "not a token"), refused(400, /isn't a host's token/));
+  await assert.rejects(phone.enrolByToken(listed[0]!.address, newHostToken()), refused(403, /isn't this host's token/));
+  assert.equal(await phone.identity(), undefined);
+  assert.equal(await phone.enrolByToken(listed[0]!.address, token.toUpperCase()), laptop.person);
+  assert.deepEqual((await laptop.logs.me()).state.devices.map(item => [item.key, item.kind]), [[laptop.device, "host"], [phone.device, "app"]]);
+  assert.deepEqual((await phone.workspaces()).map(item => [item.id, item.role]), [[ws, "owner"]], "it was given its person's workspaces as it was enrolled");
+  assert.deepEqual((await phone.nearby({ named: ["127.0.0.1"], port: laptop.nearbyPort!, ports: 1 })).map(item => item.whose), ["yours"]);
+  await assert.rejects(phone.enrolByToken(listed[0]!.address, token), refused(409, /already/), "a device of somebody's adds a host instead");
+
+  const tablet = await app(t, "Fay's tablet");
+  assert.equal(await tablet.enrolByToken(laptop.address(), token), laptop.person, "the token works again");
+
+  const fresh = (await laptop.logs.setHostToken("new"))!;
+  assert.notEqual(fresh, token);
+  const late = await app(t, "Late");
+  await assert.rejects(late.enrolByToken(laptop.address(), token), refused(403), "a new token ends the old one");
+  await laptop.logs.setHostToken("off");
+  assert.equal(await laptop.logs.hostToken(true), undefined, "a token turned off isn't made again by itself");
+  await assert.rejects(late.enrolByToken(laptop.address(), fresh), refused(403), "and none works");
+  const answer = parseNearbyAnswer(await (await fetch(`http://127.0.0.1:${laptop.nearbyPort}${NEARBY_PATH}`)).json());
+  assert.equal(answer?.token, false, "the host says it takes no token");
+});
+
+test("an app that is somebody's adds a host it finds to its person's devices with the host's token, where the host's own identity would lose nothing", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const team = await laptop.logs.foundWorkspace("Team");
+  const phone = await app(t, "Phone");
+  await phone.enrol(await laptop.logs.enrolCode());
+  const spare = await host(t, "Spare");
+  const before = spare.person;
+  assert.notEqual(before, laptop.person);
+  const token = (await spare.logs.hostToken())!;
+
+  const nobody = await app(t, "Nobody's");
+  await assert.rejects(nobody.addHost(spare.address(), token), refused(409, /nobody's yet/));
+  await assert.rejects(phone.addHost(spare.address(), newHostToken()), refused(403, /isn't this host's token/));
+  assert.equal((await spare.logs.me()).person, before, "a wrong token changes nothing");
+  const opened = await phone.identity();
+  assert.equal(opened?.devices.length, 2);
+
+  assert.equal(await phone.addHost(spare.address(), token), laptop.person);
+  assert.equal((await spare.logs.me()).person, laptop.person, "the host is now a device of the app's person");
+  const devices = (await phone.identity())!.devices.map(item => [item.key, item.kind]);
+  assert.deepEqual(devices, [[laptop.device, "host"], [phone.device, "app"], [spare.device, "host"]]);
+  await until(async () => (await spare.logs.workspaces()).map(item => item.id), ids => ids.includes(team), "the host fetching the workspaces of the identity it joined");
+  await until(async () => (await phone.identity())?.devices.find(item => item.key === spare.device)?.address, Boolean, "the host telling the app where it is reached");
+  const renewed = (await spare.logs.hostToken())!;
+  assert.ok(renewed !== undefined && renewed !== token, "the host made itself a new token as it joined");
+  const latecomer = await app(t, "Latecomer");
+  await assert.rejects(latecomer.enrolByToken(spare.address(), token), refused(403), "so the token shown before enrols nobody into the identity it joined");
+  assert.equal(await phone.addHost(spare.address(), renewed), laptop.person, "adding it again changes nothing");
+
+  const shared = await host(t, "Shared");
+  await app(t, "Shared's app").then(async other => other.enrolByToken(shared.address(), (await shared.logs.hostToken())!));
+  await assert.rejects(phone.addHost(shared.address(), (await shared.logs.hostToken())!), refused(409, /other devices/), "a host whose identity has other devices stays theirs");
+
+  const member = await host(t, "Member");
+  const ws = await member.logs.foundWorkspace("Club");
+  const friend = await host(t, "Friend", { nearby: false });
+  const invitation = decodeMeshCode(await member.logs.inviteCode(ws, "member"));
+  assert.ok(invitation?.kind === "join");
+  await friend.logs.join(invitation);
+  await assert.rejects(phone.addHost(member.address(), (await member.logs.hostToken())!), refused(409, /workspace Club with other people/), "nor does one in a workspace with others");
+});
+
+test("a host's token works for a day unless kept, and the host makes another when asked or when it starts", bounded, async t => {
+  let clock = Date.now();
+  const laptop = await host(t, "Laptop", { now: () => clock });
+  const first = (await laptop.logs.hostTokenInfo())!;
+  assert.equal(Date.parse(first.expiresAt!) - clock, 24 * 3600_000);
+  clock += 25 * 3600_000;
+  assert.equal(await laptop.logs.hostToken(), undefined, "a day on, it works no more");
+  assert.equal((await laptop.nearbyAnswer()).token, false, "and the host says it takes none");
+  const second = (await laptop.logs.hostToken(true))!;
+  assert.ok(second && second !== first.token, "asked, it makes another");
+  const kept = (await laptop.logs.setHostToken("new", { keep: true }))!;
+  clock += 1000 * 3600_000;
+  assert.equal(await laptop.logs.hostToken(), kept, "one made to keep doesn't expire");
+});
+
+test("an impostor that answers in a host's name is given neither its token nor anything that would let it enrol", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const token = (await laptop.logs.hostToken())!;
+  const seen: unknown[] = [];
+  const impostor = await MeshEndpoint.open({
+    transport: irohTransport(), secret: randomBytes(32), ...loopback,
+    handle: request => {
+      seen.push(request);
+      if (request.type === "host-token") return { type: "host-token", proof: request.proof };
+      if (request.type === "enrol" || request.type === "adopt") return { type: "enrolled", person: laptop.person };
+      throw new MeshError(404, "Nothing here");
+    },
+  });
+  t.after(() => impostor.close());
+  const nobody = await app(t, "Nobody's");
+  await assert.rejects(nobody.enrolByToken(impostor.address(), token), refused(502, /doesn't know this token/));
+  const phone = await app(t, "Phone");
+  await phone.enrol(await laptop.logs.enrolCode());
+  await assert.rejects(phone.addHost(impostor.address(), token), refused(502, /doesn't know this token/));
+  assert.deepEqual(seen.map(item => (item as { type: string }).type), ["host-token", "host-token"], "it was asked to prove the token, and given nothing after");
+  assert.ok(!JSON.stringify(seen).includes(token), "and never the token itself");
+  const proof = (seen[0] as { proof: string }).proof;
+  const thief = await app(t, "Thief");
+  await assert.rejects(thief.logs.enrolAt(laptop.address(), proof), refused(403), "what it was given proves the token for that impostor and that app alone");
+  assert.equal(await nobody.identity(), undefined);
+});
+
+test("a host found nearby is dialled at the address it was found at, even where its log names nowhere", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const phone = await app(t, "Phone");
+  await assert.rejects(phone.endpoint.ping({ device: laptop.device }, { timeoutMs: 5_000 }), refused(502, /nowhere to reach/));
+  await phone.nearby({ named: ["127.0.0.1"], port: laptop.nearbyPort!, ports: 1 });
+  phone.endpoint.hint(laptop.device, ["8.8.8.8"]);
+  const answer = await phone.endpoint.ping({ device: laptop.device }, { timeoutMs: 10_000 });
+  assert.ok(answer.milliseconds >= 0);
+});
+
+test("pikibun mesh token shows the token, and while the host runs a code that does the same from anywhere", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  let output = "";
+  await meshMain(["token", "--state-dir", laptop.directory], text => { output += text; });
+  const token = (await laptop.logs.hostToken())!;
+  assert.ok(output.startsWith(`${token}\n`), output);
+  assert.match(output, /It works until \d{4}-/);
+  const code = /mesh-enrol1\.\S+/.exec(output)?.[0];
+  const decoded = decodeMeshCode(code);
+  assert.ok(decoded?.kind === "enrol" && decoded.secret === token && decoded.person === laptop.person && decoded.address.device === laptop.device);
+  const phone = await app(t, "Phone");
+  assert.equal(await phone.enrol(code!), laptop.person, "the code enrols an app like any other");
+  const other = await app(t, "Other");
+  assert.equal(await other.enrol(code!), laptop.person, "and again, as the token does");
+
+  output = "";
+  await meshMain(["token", "--state-dir", laptop.directory, "--new"], text => { output += text; });
+  const fresh = (await laptop.logs.hostToken())!;
+  assert.notEqual(fresh, token);
+  assert.ok(output.startsWith(`${fresh}\n`) && output.includes("no longer works"));
+  output = "";
+  await meshMain(["token", "--state-dir", laptop.directory, "--off"], text => { output += text; });
+  assert.match(output, /token is off/);
+  await assert.rejects(meshMain(["token", "--state-dir", laptop.directory, "--new", "--off"], () => {}), /goes with neither/);
+  await assert.rejects(meshMain(["token", "--state-dir", laptop.directory, "--keep", "--off"], () => {}), /goes with neither/);
+  output = "";
+  await meshMain(["token", "--state-dir", laptop.directory, "--keep"], text => { output += text; });
+  assert.match(output, /doesn't expire/);
+  assert.equal((await laptop.logs.hostTokenInfo())?.expiresAt, undefined);
+  assert.match(tokenText("abcde-fghjk-mnpqr-stvwx-yz012", undefined), /While the host runs/);
+  assert.match(discoveredText([], new Set()), /No host answered/);
+  assert.match(discoveredText([{ device, name: "Mine", address: { device }, token: true, at: "10.0.0.2:47474" }], new Set([device])), /Mine: one of your devices/);
+});

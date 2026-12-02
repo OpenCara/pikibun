@@ -24,9 +24,11 @@ npx pikibun@latest mesh name "Ada"          # the name others see for you
 npx pikibun@latest mesh create "My team"    # found a workspace, as its first owner
 npx pikibun@latest mesh enrol               # a code that makes an app or another host one of your devices
 npx pikibun@latest mesh enrol --browser     # one for Pikibun in a browser, for seven days
+npx pikibun@latest mesh token               # this host's token, for an app that finds it on the same network
+npx pikibun@latest mesh discover            # the hosts on this computer's networks (LAN, Tailscale, ZeroTier)
 ```
 
-Paste the code on the app's first screen, and start a session on this host. To make this host a device of an identity you already have, or to join a workspace, use a code someone showed you: `npx pikibun@latest mesh join CODE`.
+Paste the code on the app's first screen, and start a session on this host. Or, on the same Wi-Fi, LAN, tailnet or ZeroTier network, choose **Look for hosts** there and give the host's token: the host answers devices that look for it on TCP port 47474, to private networks' addresses only, unless started with `--no-discovery`. To make this host a device of an identity you already have, or to join a workspace, use a code someone showed you: `npx pikibun@latest mesh join CODE`.
 
 Keep `connect` running, for example in `tmux` or under your service manager: sessions on the host work only while it runs. Its state is in `~/.local/share/pikibun/connector` (`--state-dir` chooses another directory). `--server`, `--pairing-id` and `--force` are refused: a host pairs with nothing. `pikibun serve` and `pikibun identity` are gone with the Pikibun server; [Moving from a Pikibun server](https://github.com/OpenCara/pikibun/blob/main/docs/local.md) says how a workspace and its sessions come over.
 
@@ -46,7 +48,7 @@ npx pikibun@latest mesh ping ADDRESS                            # reach another 
 
 `npx pikibun mesh --help` lists every command: devices, roles, handing a workspace over, offers and their answers, extensions, skills and plugins, the MCP servers and document accounts this host keeps and lends, where it saves backups, which GitHub account is yours, this host's own settings and models, host commands for other members, and importing a Pikibun server's export. The commands act through the running host where there is one. A code works once, for fifteen minutes, and only while the host that showed it is running.
 
-The relays are iroh's public ones unless `--relay URL` (repeatable) or `PIKIBUN_MESH_RELAYS` (comma-separated) names others; `none` uses no relay, and then only peers that can reach one of the host's own addresses find it. A relay sees who talks to whom, never what. See [Hosts](https://github.com/OpenCara/pikibun/blob/main/docs/hosts.md).
+The relays are the public ones, Pikibun's (`relay.pikibun.com`) and iroh's, unless `--relay URL` (repeatable) or `PIKIBUN_MESH_RELAYS` (comma-separated) names others; `iroh` uses iroh's alone, and `none` no relay, and then only peers that can reach one of the host's own addresses find it. A relay sees who talks to whom, never what. See [Hosts](https://github.com/OpenCara/pikibun/blob/main/docs/hosts.md).
 
 Run `npx pikibun connect --help` for all options.
 

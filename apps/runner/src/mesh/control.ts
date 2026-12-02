@@ -33,6 +33,7 @@ export type MeshCommand =
   | { type: "host-model"; provider: string; modelId: string; enabled: boolean }
   | { type: "host-grant"; workspace: string; person?: string; hostSessions?: boolean; expiresAt?: string; remove?: boolean }
   | { type: "enrol-code"; browser?: boolean }
+  | { type: "host-token"; change?: "new" | "off"; keep?: boolean }
   | { type: "join"; code: string }
   | { type: "recover"; code: string; person: string; from: string }
   | { type: "remove-device"; device: string; recovery?: string }
@@ -205,6 +206,13 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     return { offer: found[0], ...await logs.answerOffer(command.workspace, found[0]!.id, command.answer as OfferAnswer | null) };
   }
   if (command.type === "enrol-code") return { code: await logs.enrolCode(command.browser === true ? "browser" : "device") };
+  if (command.type === "host-token") {
+    if (command.change === "off") await logs.setHostToken("off");
+    else if (command.change === "new" || command.keep) await logs.setHostToken("new", { keep: command.keep === true });
+    const info = command.change === "off" ? undefined : await logs.hostTokenInfo(true);
+    const code = info && logs.reachable ? await logs.hostTokenCode(info.token).catch(() => undefined) : undefined;
+    return { token: info?.token ?? null, ...(info?.expiresAt ? { expiresAt: info.expiresAt } : {}), ...(code ? { code } : {}) };
+  }
   if (command.type === "join") {
     const code = decodeMeshCode(command.code);
     if (!code) throw new MeshError(400, "That isn't a code from \"pikibun mesh enrol\" or \"pikibun mesh invite\"");

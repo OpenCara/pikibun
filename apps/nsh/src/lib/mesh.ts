@@ -1,11 +1,11 @@
 import { host, platform } from "nsh";
-import type { FollowedView, MeshIdentity } from "../../../../packages/client/src/mesh-client";
-import { decodeMeshCode } from "../../../../packages/shared/src/mesh";
+import type { FollowedView, MeshIdentity, NearbyListing } from "../../../../packages/client/src/mesh-client";
+import { decodeMeshCode, type MeshAddress } from "../../../../packages/shared/src/mesh";
 import { ApiError, type Api } from "../shared";
 import { engineMesh } from "./mesh-engine";
 import { inTerminal } from "./terminal";
 
-export type { FollowedView, MeshIdentity };
+export type { FollowedView, MeshIdentity, NearbyListing };
 
 export interface AppMesh {
   kind: "app" | "browser";
@@ -15,6 +15,9 @@ export interface AppMesh {
   enrol(code: string): Promise<string>;
   found(): Promise<{ person: string; recoveryCode: string }>;
   recover(code: string, person: string, from: string): Promise<string>;
+  nearby?(named: readonly string[]): Promise<NearbyListing[]>;
+  enrolByToken?(address: MeshAddress, token: string): Promise<string>;
+  addHost?(address: MeshAddress, token: string): Promise<string>;
   follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
   onChange(listener: () => void): () => void;
 }

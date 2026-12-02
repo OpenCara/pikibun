@@ -15,7 +15,7 @@ Two things set it apart:
 
 And around them:
 
-- **Your machines, your models.** Sessions run on members' own hosts with the models and credentials configured in Pi there. A host opens an [endpoint](docs/hosts.md#the-hosts-endpoint) that others reach directly where their networks allow, and through a relay otherwise: no inbound port to open, and no tunnel.
+- **Your machines, your models.** Sessions run on members' own hosts with the models and credentials configured in Pi there. A host opens an [endpoint](docs/hosts.md#the-hosts-endpoint) that others reach directly where their networks allow, and through a relay otherwise: no inbound port to open, and no tunnel. The app [finds the hosts](docs/hosts.md#finding-a-host-on-your-network-and-its-token) on its LAN, tailnet or ZeroTier network, and connects to one with its token.
 - **Isolated work.** Each session clones its workspace's repositories into its own sandbox, whose only way out is a proxy that follows the workspace's network policy and adds a token only where the host may use one. On your own host you can start a session [directly on the computer](docs/hosts.md#sessions-on-the-host) instead, as you, with your files, credentials and network.
 - **Tool groups decide.** A session runs at once the tools of its owner's tool group, which workspace owners and admins choose, and refuses everything else; nothing waits for anyone's approval. A **Read only** message changes nothing, and what runs on a host's own machine runs only for its person and members they granted host commands.
 - **Built for teams.** Workspace roles (viewer, member, collaborator, admin, owner) set what each person can do, with the workspace's owners and admins managing every session in it, and session roles add more for one session at a time. A session's agent can start, message and read the other sessions of its host, and a host wakes a session on a schedule.
@@ -99,7 +99,7 @@ Team roles:
 - Committers and reviewers: [members of OpenCara](https://github.com/orgs/OpenCara/people). Every change from anyone else is reviewed in a pull request.
 - Approvers, who approve each signing request: [owners of OpenCara](https://github.com/orgs/OpenCara/people?query=role%3Aowner).
 
-Privacy: the apps connect to the hosts of your workspaces, to the relays that carry those connections where there is no direct path (iroh's public relays unless you name others; a relay sees who talks to whom, never what), and to the sites you choose to open from them. They send no telemetry, and transfer no information to any other networked system unless you ask them to. Your sessions, their files and your tokens are on the hosts that run them.
+Privacy: the apps connect to the hosts of your workspaces, to the relays that carry those connections where there is no direct path (Pikibun's and iroh's public relays unless you name others; a relay sees who talks to whom, never what), to the computers on their own networks when you ask them to look for hosts there, and to the sites you choose to open from them. They send no telemetry, and transfer no information to any other networked system unless you ask them to. Your sessions, their files and your tokens are on the hosts that run them.
 
 ## License
 

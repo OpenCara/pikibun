@@ -26,6 +26,8 @@ const PROVE_TIMEOUT = 15_000;
 const PROOF_MS = connectionProofLimits.seconds * 1000;
 const CHALLENGE_MS = connectionProofLimits.challengeSeconds * 1000;
 const RENEW_MS = connectionProofLimits.renewSeconds * 1000;
+const HINT_MS = 60 * 60_000;
+const HINTS = 256;
 const CLOSED = 0;
 const REFUSED = 1;
 const NEWLINE = 10;
@@ -219,6 +221,7 @@ export class MeshEndpoint {
   readonly device: string;
   readonly #links = new Map<MeshConnection, Link>();
   readonly #dialed = new Map<string, Promise<Link>>();
+  readonly #hints = new Map<string, { direct: string[]; until: number }>();
   readonly #report: MeshReport;
   readonly #called: string;
   readonly #serving: Promise<void>;
@@ -264,6 +267,22 @@ export class MeshEndpoint {
       found.push({ device: proven ? link.proven!.device : link.key, connection: link.key, proven });
     }
     return found;
+  }
+
+  hint(device: string, direct: readonly string[], forMs = HINT_MS): void {
+    const found = [...new Set(direct)].filter(item => validDirectAddress(item) && !/^(?:0\.0\.0\.0|\[::\]):/.test(item)).slice(0, meshLimits.directAddresses);
+    if (!found.length || device === this.device) return;
+    this.#hints.delete(device);
+    this.#hints.set(device, { direct: found, until: this.#now() + forMs });
+    while (this.#hints.size > HINTS) this.#hints.delete(this.#hints.keys().next().value!);
+  }
+
+  #hinted(device: string): string[] {
+    const hint = this.#hints.get(device);
+    if (!hint) return [];
+    if (hint.until > this.#now()) return hint.direct;
+    this.#hints.delete(device);
+    return [];
   }
 
   reaches(key: string): boolean {
@@ -509,8 +528,9 @@ export class MeshEndpoint {
       this.#forget(to.device, pooled);
     }
     for (const link of this.#links.values()) if (!link.dialled && link.key === to.device && !link.gone.signal.aborted) return { link, reused: true };
-    if (!to.relay && !to.direct?.length) throw new MeshError(502, "That peer isn't connected, and its address names nowhere to reach it");
-    const dialing = this.endpoint.connect({ key: fromBase64url(to.device), ...(to.relay ? { relay: to.relay } : {}), direct: to.direct ?? [] }).then(async connection => {
+    const direct = [...new Set([...(to.direct ?? []), ...this.#hinted(to.device)])];
+    if (!to.relay && !direct.length) throw new MeshError(502, "That peer isn't connected, and its address names nowhere to reach it");
+    const dialing = this.endpoint.connect({ key: fromBase64url(to.device), ...(to.relay ? { relay: to.relay } : {}), direct }).then(async connection => {
       if (this.#closing) {
         end(connection);
         throw new MeshError(503, "The mesh endpoint is closed");

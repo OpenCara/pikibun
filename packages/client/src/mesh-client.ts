@@ -10,8 +10,9 @@ import type { NetworkPolicy } from "../../shared/src/network";
 import type { OfferAnswer, WorkspaceOffer } from "../../shared/src/workspace-log";
 import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
 import type { Json } from "../../shared/src/log-rules";
+import { findNearby, hostToken, nearbySweep, reachedAt, type NearbyAsk, type NearbyHost } from "../../shared/src/mesh-nearby";
 import {
-  decodeMeshAddress, decodeMeshCode, invitedRoles, isMeshSessionRequest,
+  decodeMeshAddress, decodeMeshCode, invitedRoles, isMeshSessionRequest, parseMeshAddress,
   type MeshAddress, type MeshModel, type MeshOwnAction, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary,
 } from "../../shared/src/mesh";
 import { askOwn, askSession, listSessions, newSessionId, startSession, watchSession, type SessionWatch, type WatchedFrame } from "../../shared/src/mesh-asks";
@@ -102,6 +103,12 @@ export interface HostSessions {
   creates: boolean;
   models: MeshModel[];
   error?: { status: number; message: string };
+}
+
+export interface NearbyListing extends NearbyHost {
+  whose: "yours" | "member" | "other";
+  person?: string;
+  personName?: string;
 }
 
 export interface FollowedView {
@@ -256,6 +263,56 @@ export class MeshClient {
       await this.logs.syncWith(decoded.address).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
       return person;
     })());
+  }
+
+  async enrolByToken(at: MeshAddress | string, token: string): Promise<string> {
+    const address = typeof at === "string" ? decodeMeshAddress(at) : parseMeshAddress(at);
+    if (!address) throw new MeshError(400, "That isn't a mesh address");
+    const secret = hostToken(token);
+    if (!secret) throw new MeshError(400, "That isn't a host's token: \"pikibun mesh token\" on the host shows it, as five groups of five letters and digits");
+    if (this.options.kind === "browser") throw new MeshError(400, "A host's token enrols a host or an app, not a browser: enrol a browser with a code from one of your devices");
+    if (await this.logs.known()) throw new MeshError(409, "This device is one of a person's devices already: add the host to your devices with its token instead");
+    return this.#done((async () => {
+      const person = await this.logs.enrolAt(address, await this.logs.tokenAt(address, secret));
+      await this.logs.syncWith(address).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
+      return person;
+    })());
+  }
+
+  async addHost(at: MeshAddress | string, token: string): Promise<string> {
+    const address = typeof at === "string" ? decodeMeshAddress(at) : parseMeshAddress(at);
+    if (!address) throw new MeshError(400, "That isn't a mesh address");
+    const secret = hostToken(token);
+    if (!secret) throw new MeshError(400, "That isn't a host's token: \"pikibun mesh token\" on the host shows it, as five groups of five letters and digits");
+    if (this.options.kind === "browser") throw new MeshError(400, "A browser adds no host to its person's devices: do it from the app or on the host");
+    if (!await this.logs.known()) throw new MeshError(409, "This device is nobody's yet: connect to the host with its token to become one of its person's devices");
+    const person = await this.#done(this.logs.adoptAt(address, secret));
+    this.#soon();
+    return person;
+  }
+
+  async nearby(options: { named?: readonly string[]; swept?: readonly string[]; ask?: NearbyAsk; port?: number; ports?: number; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<NearbyListing[]> {
+    const swept = [...nearbySweep(this.endpoint.address().direct ?? []), ...(options.swept ?? [])];
+    const found = await findNearby({
+      swept, named: options.named ?? [], ...(options.ask ? { ask: options.ask } : {}), ...(options.port ? { port: options.port } : {}), ...(options.ports ? { ports: options.ports } : {}),
+      ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}), ...(options.signal ? { signal: options.signal } : {}),
+    });
+    const whose = new Map<string, { person: string; yours: boolean; name?: string }>();
+    const person = await this.logs.known();
+    if (person) {
+      const people = new Set([person]);
+      for (const workspace of await this.logs.workspaces()) for (const member of await this.logs.people(workspace.id)) people.add(member);
+      for (const member of people) {
+        const user = await this.logs.store.user(member).catch(() => undefined);
+        const name = typeof user?.settings.name === "string" ? user.settings.name : undefined;
+        for (const device of user?.devices ?? []) if (!whose.has(device.key) || member === person) whose.set(device.key, { person: member, yours: member === person, ...(name ? { name } : {}) });
+      }
+    }
+    return found.filter(host => host.device !== this.device).map(host => {
+      this.endpoint.hint(host.device, reachedAt(host));
+      const known = whose.get(host.device);
+      return { ...host, whose: known ? (known.yours ? "yours" : "member") : "other", ...(known && !known.yours ? { person: known.person, ...(known.name ? { personName: known.name } : {}) } : {}) };
+    });
   }
 
   async found(): Promise<{ person: string; recoveryCode: string }> {

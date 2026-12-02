@@ -1,10 +1,11 @@
 import { settingKey, settingValue, type Json } from "./log-rules.js";
 import {
-  encodeMeshCode, invitedRoles, logDigest, meshLimits, parseMeshAddress,
+  decodeMeshCode, encodeMeshCode, invitedRoles, logDigest, meshLimits, parseMeshAddress,
   type LogSummary, type MeshAddress, type MeshCode, type MeshLogRequest, type MeshRequest, type MeshResponse,
 } from "./mesh.js";
 import { MeshError, type MeshAsked, type MeshEndpoint, type MeshReport } from "./mesh-endpoint.js";
 import { newRecoveryCode, randomToken, recoverySigner, sha256, type DeviceSigner, type MeshKeys } from "./mesh-keys.js";
+import { HOST_TOKEN, newHostToken, TOKEN_PROOF, tokenProof } from "./mesh-nearby.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
@@ -30,6 +31,9 @@ import type { WorkspaceRole } from "./types.js";
 const PERSON_FILE = "person.json";
 const FOLLOW_FILE = "follow.json";
 const ENROLLER_FILE = "enroller.json";
+const HOST_TOKEN_FILE = "host-token.json";
+const ADOPT_TIMEOUT = 90_000;
+const TOKEN_HOURS = 24;
 const OFFER_MINUTES = 15;
 const BROWSER_DAYS = 7;
 const ANNOUNCE_TIMEOUT = 8_000;
@@ -47,6 +51,7 @@ const NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 export interface Offer {
   kind: "enrol" | "join";
   expiresAt: string;
+  token?: boolean;
   browser?: boolean;
   workspace?: string;
   role?: (typeof invitedRoles)[number];
@@ -130,6 +135,8 @@ export class MeshLogs {
   get device(): string { return this.signer.device; }
 
   get kind(): DeviceKind { return this.options.kind; }
+
+  get reachable(): boolean { return this.endpoint !== undefined; }
 
   #reach(): MeshEndpoint {
     if (!this.endpoint) throw new MeshError(503, `This needs the ${this.#self}'s endpoint, which isn't open`);
@@ -349,6 +356,8 @@ export class MeshLogs {
       return { type: "kept", logs: kept };
     }
     if (request.type === "enrol") return this.#enrol(request, peer, proven);
+    if (request.type === "adopt") return this.#adopted(request, peer, proven);
+    if (request.type === "host-token") return this.#tokenAnswer(request.proof, peer, proven);
     return this.#admit(request, peer, proven ? { device: connection } : request.address, connection, proven);
   }
 
@@ -366,7 +375,78 @@ export class MeshLogs {
     return await this.keep.read(await offerFile(secret)).catch(() => undefined) !== undefined;
   }
 
-  async #take(secret: string, kind: Offer["kind"]): Promise<Offer> {
+  async #savedToken(): Promise<{ token?: string; expiresAt?: string; off?: true; expired?: true } | undefined> {
+    if (this.options.kind !== "host") return undefined;
+    try {
+      const value = JSON.parse(await this.keep.read(HOST_TOKEN_FILE) ?? "null") as { version?: unknown; token?: unknown; off?: unknown; expiresAt?: unknown } | null;
+      if (value?.version !== 1) return undefined;
+      if (value.off === true) return { off: true };
+      if (typeof value.token !== "string" || !HOST_TOKEN.test(value.token)) return undefined;
+      if (value.expiresAt === undefined) return { token: value.token };
+      if (typeof value.expiresAt !== "string" || !(Date.parse(value.expiresAt) > this.#now())) return { expired: true };
+      return { token: value.token, expiresAt: value.expiresAt };
+    } catch {
+      return undefined;
+    }
+  }
+
+  #tokenFile(keep: boolean): string {
+    const now = this.#now();
+    return JSON.stringify({ version: 1, token: newHostToken(), createdAt: new Date(now).toISOString(), ...(keep ? {} : { expiresAt: new Date(now + TOKEN_HOURS * 3600_000).toISOString() }) });
+  }
+
+  async hostTokenInfo(make = false): Promise<{ token: string; expiresAt?: string } | undefined> {
+    if (this.options.kind !== "host") throw new MeshError(400, "Only a host has a token");
+    const saved = await this.#savedToken();
+    if (saved?.token || saved?.off || !make) return saved?.token ? { token: saved.token, ...(saved.expiresAt ? { expiresAt: saved.expiresAt } : {}) } : undefined;
+    if (saved?.expired) await this.keep.write(HOST_TOKEN_FILE, this.#tokenFile(false));
+    else await this.keep.create(HOST_TOKEN_FILE, this.#tokenFile(false));
+    const made = await this.#savedToken();
+    return made?.token ? { token: made.token, ...(made.expiresAt ? { expiresAt: made.expiresAt } : {}) } : undefined;
+  }
+
+  async hostToken(make = false): Promise<string | undefined> {
+    return (await this.hostTokenInfo(make))?.token;
+  }
+
+  async setHostToken(change: "new" | "off", options: { keep?: boolean } = {}): Promise<string | undefined> {
+    if (this.options.kind !== "host") throw new MeshError(400, "Only a host has a token");
+    await this.keep.write(HOST_TOKEN_FILE, change === "off" ? JSON.stringify({ version: 1, off: true, at: new Date(this.#now()).toISOString() }) : this.#tokenFile(options.keep === true));
+    return (await this.#savedToken())?.token;
+  }
+
+  async hostTokenCode(token: string): Promise<string> {
+    const { person } = await this.me();
+    return encodeMeshCode({ kind: "enrol", address: this.#reach().address(), secret: token, person });
+  }
+
+  async #tokenIs(secret: string, peer: string): Promise<boolean> {
+    if (!HOST_TOKEN.test(secret) && !TOKEN_PROOF.test(secret)) return false;
+    const token = (await this.#savedToken())?.token;
+    if (token === undefined) return false;
+    const expected = HOST_TOKEN.test(secret) ? token : await tokenProof(token, this.device, peer, "asker");
+    return base64url(await sha256(expected)) === base64url(await sha256(secret));
+  }
+
+  async #tokenAnswer(proof: string, peer: string, proven: boolean): Promise<MeshResponse> {
+    if (this.options.kind !== "host") throw new MeshError(404, `A ${this.#self} has no token: only a host has one`);
+    if (proven) throw new MeshError(403, "A host's token is for a host or an app, not a browser");
+    const token = (await this.#savedToken())?.token;
+    if (!TOKEN_PROOF.test(proof) || token === undefined || !await this.#tokenIs(proof, peer)) throw new MeshError(403, "That isn't this host's token, or its token was turned off");
+    return { type: "host-token", proof: await tokenProof(token, this.device, peer, "host") };
+  }
+
+  async tokenAt(address: MeshAddress, token: string): Promise<string> {
+    const proof = await tokenProof(token, address.device, this.device, "asker");
+    const answer = await this.#reach().ask(address, { type: "host-token", proof }, "host-token", { timeoutMs: ANNOUNCE_TIMEOUT });
+    if (answer.proof !== await tokenProof(token, address.device, this.device, "host")) {
+      throw new MeshError(502, "That host doesn't know this token: it isn't the host the token is from, whatever name it gave");
+    }
+    return proof;
+  }
+
+  async #take(secret: string, kind: Offer["kind"], peer: string): Promise<Offer> {
+    if (kind === "enrol" && await this.#tokenIs(secret, peer)) return { kind, expiresAt: new Date(this.#now() + 60_000).toISOString(), token: true };
     const name = await offerFile(secret);
     const refused = new MeshError(403, "That code isn't valid here, was used already, or is too old. Ask for a new one");
     let offer: (Offer & { version?: unknown }) | null;
@@ -381,7 +461,8 @@ export class MeshLogs {
     if ((request.kind === "browser") !== proven) {
       throw new MeshError(403, proven ? "A connection that proved a browser's key enrols that browser, and nothing else" : "A browser is enrolled on a connection that proved its key, which this one didn't");
     }
-    const offer = await this.#take(request.secret, "enrol");
+    const offer = await this.#take(request.secret, "enrol", peer);
+    if (offer.token && proven) throw new MeshError(403, "A host's token enrols a host or an app, not a browser. Ask one of your devices for a code that enrols a browser");
     if ((offer.browser === true) !== proven) {
       throw new MeshError(403, proven ? "That code enrols a host or an app, not a browser. Ask for one that enrols a browser" : "That code enrols a browser, and nothing else. Ask for one that enrols a host or an app");
     }
@@ -394,7 +475,7 @@ export class MeshLogs {
 
   async #admit(request: Extract<MeshRequest, { type: "join" }>, peer: string, from: MeshAddress, connection: string, proven: boolean): Promise<MeshResponse> {
     if (request.address.device !== connection) throw new MeshError(400, "That address isn't the asking device's own");
-    const offer = await this.#take(request.secret, "join");
+    const offer = await this.#take(request.secret, "join", peer);
     const { person } = await this.me();
     await this.pull(from, [request.person]);
     const joining = await this.store.user(request.person);
@@ -406,6 +487,40 @@ export class MeshLogs {
     }
     void this.announce([workspace]);
     return { type: "joined", workspace, role };
+  }
+
+  async #adopted(request: Extract<MeshRequest, { type: "adopt" }>, peer: string, proven: boolean): Promise<MeshResponse> {
+    if (this.options.kind !== "host") throw new MeshError(404, `A ${this.#self} isn't added to anyone's devices by a token: only a host is`);
+    if (proven) throw new MeshError(403, "A browser adds no host to its person's devices");
+    const code = decodeMeshCode(request.code);
+    if (code?.kind !== "enrol" || code.address.device !== peer) throw new MeshError(400, "That code isn't one the asking device showed");
+    if (!await this.#tokenIs(request.secret, peer)) throw new MeshError(403, "That isn't this host's token, or its token was turned off");
+    const { person, state } = await this.me();
+    if (person === code.person) {
+      this.#settleAdoption(code.address);
+      return { type: "enrolled", person };
+    }
+    if (state.devices.some(device => device.key !== this.device)) {
+      throw new MeshError(409, "This host's identity has other devices, which would lose it. Enrol your device as one of that identity's with the host's token instead, or run pikibun mesh join on the host");
+    }
+    for (const log of await this.store.logs()) {
+      if (log.kind !== "workspace") continue;
+      const workspace = await this.store.workspace(log.id);
+      if (workspace?.roles[person] && (await this.people(log.id, workspace)).some(other => other !== person && workspace.roles[other])) {
+        throw new MeshError(409, `This host's identity is in the workspace ${workspace.name} with other people, who would lose it. Run pikibun mesh join on the host if that is meant`);
+      }
+    }
+    const joined = await this.enrolWith(code);
+    await this.enrolledBy(code.address);
+    await this.setHostToken("new").catch(error => this.#report("Replacing this host's token after it joined another identity failed", error));
+    this.#settleAdoption(code.address);
+    return { type: "enrolled", person: joined };
+  }
+
+  #settleAdoption(from: MeshAddress): void {
+    void this.syncWith(from).catch(error => { if (!(error instanceof MeshError)) throw error; })
+      .then(() => this.introduce(from))
+      .catch(error => this.#report("Fetching the workspaces of the identity this host joined failed", error));
   }
 
   async #signed<T>(work: () => Promise<T>): Promise<T> {
@@ -637,11 +752,27 @@ export class MeshLogs {
   }
 
   async enrolWith(code: Extract<MeshCode, { kind: "enrol" }>): Promise<string> {
-    const answer = await this.#reach().ask(code.address, { type: "enrol", secret: code.secret, kind: this.options.kind, name: this.#deviceName() }, "enrolled", { timeoutMs: JOIN_TIMEOUT });
-    if (answer.person !== code.person) throw new MeshError(502, `The other device enrolled this ${this.#self} for another person than the code names`);
-    await this.pull(code.address, [code.person]);
-    await this.#adopt(code.person);
-    return code.person;
+    return this.enrolAt(code.address, code.secret, code.person);
+  }
+
+  async enrolAt(address: MeshAddress, secret: string, expected?: string): Promise<string> {
+    const answer = await this.#reach().ask(address, { type: "enrol", secret, kind: this.options.kind, name: this.#deviceName() }, "enrolled", { timeoutMs: JOIN_TIMEOUT });
+    if (expected !== undefined && answer.person !== expected) throw new MeshError(502, `The other device enrolled this ${this.#self} for another person than the code names`);
+    await this.pull(address, [answer.person]);
+    await this.#adopt(answer.person);
+    return answer.person;
+  }
+
+  async adoptAt(address: MeshAddress, token: string): Promise<string> {
+    const { person } = await this.me();
+    const proof = await this.tokenAt(address, token);
+    const code = await this.enrolCode();
+    let answer: Extract<MeshResponse, { type: "enrolled" }>;
+    try { answer = await this.#reach().ask(address, { type: "adopt", secret: proof, code }, "enrolled", { timeoutMs: ADOPT_TIMEOUT }); }
+    finally { await this.keep.remove(await offerFile(decodeMeshCode(code)!.secret)).catch(() => false); }
+    if (answer.person !== person) throw new MeshError(502, "The host answered that it is another person's device than yours");
+    await this.pull(address, [person]).catch(() => 0);
+    return person;
   }
 
   async enrolledBy(address: MeshAddress): Promise<void> {

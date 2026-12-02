@@ -77,6 +77,49 @@ describe("a device that is nobody's yet", () => {
     await app.waitFor("id:enrol-form");
     expect(app.texts().some(text => text.includes("A browser is enrolled for seven days."))).toBe(true);
     expect(app.shows("id:found-open")).toBe(false);
+    expect(app.shows("id:nearby-hosts")).toBe(false);
+  });
+
+  test("finds the hosts on its networks when asked, and becomes one of a host's person's devices with that host's token", async () => {
+    const nas = { device: "h".repeat(43), name: "Ada's NAS", address: { device: "h".repeat(43), direct: ["192.168.1.20:5000"] }, token: true, at: "192.168.1.20:47474", whose: "other" };
+    const locked = { ...nas, device: "q".repeat(43), address: { device: "q".repeat(43) }, name: "Locked box", token: false, at: "100.101.1.2:47474" };
+    const token = "abcde-fghjk-mnpqr-stvwx-yz012";
+    const app = await nobody({
+      [`POST ${ORIGIN}/api/stand-in/nearby`]: { body: [nas, locked] },
+      [`POST ${ORIGIN}/api/stand-in/enrol-token`]: { body: {} },
+    });
+    await app.waitFor("id:nearby-look");
+    expect(app.requests().some(item => item.url.endsWith("/api/stand-in/nearby"))).toBe(false);
+    await app.type("id:nearby-named", "my-pc.tail1234.ts.net");
+    await app.press("id:nearby-look");
+    await app.waitFor(`id:nearby-host-${nas.device}`);
+    await app.waitFor(`id:nearby-host-${locked.device}`);
+    expect(app.texts()).toContain("Takes no token");
+    expect(app.shows(`id:nearby-connect-${locked.device}`)).toBe(false);
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/nearby`)).toEqual({ named: ["my-pc.tail1234.ts.net"] });
+    await app.press(`id:nearby-connect-${nas.device}`);
+    await app.waitFor("id:nearby-token");
+    await app.type("id:nearby-token", token);
+    await app.press("id:nearby-token-connect");
+    await app.waitFor("text:Fix the flaky login test");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/enrol-token`)).toEqual({ address: nas.address, token });
+  });
+
+  test("says why a host refused its token, and stays nobody's", async () => {
+    const nas = { device: "h".repeat(43), name: "Ada's NAS", address: { device: "h".repeat(43) }, token: true, at: "192.168.1.20:47474", whose: "other" };
+    const app = await nobody({
+      [`POST ${ORIGIN}/api/stand-in/nearby`]: { body: [nas] },
+      [`POST ${ORIGIN}/api/stand-in/enrol-token`]: { status: 403, body: { error: { code: "refused", message: "That code isn't valid here, was used already, or is too old. Ask for a new one" } } },
+    });
+    await app.waitFor("id:nearby-look");
+    await app.press("id:nearby-look");
+    await app.waitFor(`id:nearby-connect-${nas.device}`);
+    await app.press(`id:nearby-connect-${nas.device}`);
+    await app.type("id:nearby-token", "wrong-token-xxxxx-xxxxx-xxxxx");
+    await app.press("id:nearby-token-connect");
+    await app.waitFor("id:nearby-connect-problem");
+    expect(app.shows("id:session-row-s1")).toBe(false);
+    expect(app.shows("id:enrol-form")).toBe(true);
   });
 
   test("a device that was removed says so, and asks for a code again", async () => {

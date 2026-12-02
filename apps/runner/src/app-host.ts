@@ -9,6 +9,7 @@ import type { HostError, HostErrorCode, HostEvent, HostIdentity, HostInspection,
 import { RunnerLeaseBusyError } from "./lease.js";
 import { buildVersion } from "../../../packages/shared/src/version.js";
 import { AnotherPerson, hostIdentity, meshAnnouncer, meshRelays } from "./mesh/host.js";
+import { meshDiscovery } from "./mesh/nearby.js";
 import { ConnectorSetupError } from "./protocol.js";
 import { meshLimits } from "../../../packages/shared/src/mesh.js";
 import { LoginError, LoginSession, loginProviders, piLogin, runLogin } from "./pi-login.js";
@@ -106,7 +107,7 @@ async function start(request: Start): Promise<void> {
   const connector = createConnector({
     dataDir: stateDir, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),
     allowFaux: request.allowFaux,
-    mesh: { relays, ...(request.enrol !== undefined ? { enrol: request.enrol } : {}), ...(request.name?.trim() ? { name: request.name.trim() } : {}) }, onMeshAddress: meshAnnouncer(line => log("info", line), relays, stateDir),
+    mesh: { relays, nearby: meshDiscovery(), ...(request.enrol !== undefined ? { enrol: request.enrol } : {}), ...(request.name?.trim() ? { name: request.name.trim() } : {}) }, onMeshAddress: meshAnnouncer(line => log("info", line), relays, stateDir),
     onStatus: state => {
       if (running?.connector !== connector || state !== "stopped") return;
       const expected = running.stopRequested;
