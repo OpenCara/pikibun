@@ -5,6 +5,7 @@ This file is maintained by a daily scheduled session, which distils lessons from
 ## Words and architecture
 
 - Say "Pikibun server" or "host", never just "server": people ask which one is meant.
+- On the mesh, use the words of [How it works](how-it-works.md): a **peer** is any device in the network; a **host** is a peer that runs agents; a **client** is a peer that runs none (an app or a browser) and only sends messages and shows results; a **relay** is the server two peers talk through when they can't connect directly. Keep "device" for a peer as one of its person's keys (enrolment, a person's log), and "relay" for iroh's: name the Pikibun server's relay or the Git relay in full.
 - Hosts send the whole transcript; redaction and brief mode run on the Pikibun server, redaction first. Anything derived from a tool result there must be built from the redacted text.
 - Hosts update their connectors slowly. Keep on the host only what nothing else can recover, and put logic that changes often in the Pikibun server or the client.
 - When a feature needs a new connector as well as a new server, keep older hosts working (a fallback, or a refusal before anything is created) and tell the person that hosts must update to get it.
