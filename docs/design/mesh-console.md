@@ -102,5 +102,7 @@ it, its person's and a member's devices listed with their workspaces, a host's p
 host stopped, its key and person kept across a restart, its removal by a device of its person, the routes refused to
 anyone but an administrator, and its settings. By hand, in Chromium: the bundled server (`pnpm build:server`) with
 four hosts on one computer in two workspaces, one of them stopped, signed in with a password, the machines and
-networks shown, and a wrong code refused on the enrol screen. Not checked: two computers, a relay, and the Docker
-image with iroh's binding installed in it, which CI's `image` job builds and starts with the console off.
+networks shown, and a wrong code refused on the enrol screen. The Docker image: CI's `image` job starts it a second
+time with `MESH_CONSOLE=on` and fails unless iroh's binding loads, `/api/health` says the console is up, and its
+device key is in the data volume; `tests/mesh-console.test.ts` checks that the image's build has every file of the
+host's code the server bundles. Not checked: two computers, a relay, and enrolling the image's console by a code.
