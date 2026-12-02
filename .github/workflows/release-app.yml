@@ -421,677 +421,680 @@ jobs:
           path: ${{ runner.temp }}/release/*
           if-no-files-found: error
 
-  linux:
-    needs: [check, ci]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .cache/nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-      - name: Version
-        env:
-          TAG_VERSION: ${{ needs.check.outputs.version }}
-        run: |
-          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
-          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
-      - name: Stamp the version into the app
-        run: node scripts/app-version.mjs "$VERSION"
-      # What Native Shell's Linux runner is built against. The runner is this job's own, so it needs the C library of
-      # this runner's Ubuntu or a newer one.
-      - name: GTK and WebKitGTK
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
-      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
-      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
-      - name: The Rust toolchain the mesh's module pins
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --no-self-update
-      - uses: ./.github/actions/cargo
-        with:
-          cache: release-app-linux
-          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      # The app's directory (the runner, its bundle, a .desktop file and the icon) as a .tar.gz.
-      - name: Package
-        run: |
-          node scripts/nsh.mjs package App.tsx --target linux --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
-          mkdir -p "$RUNNER_TEMP/release"
-          mv "$RUNNER_TEMP/app/Pikibun.tar.gz" "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz"
-      # The layout the app's own update unpacks and swaps in (LINUX_INSTALL in apps/nsh/src/lib/update-scripts.ts).
-      - uses: ./.github/actions/cargo/save
-        with:
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - name: The tarball has the app's folder as the update expects it
-        run: |
-          listing=$(tar -tzvf "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz")
-          echo "$listing" | awk '$NF == "Pikibun/Pikibun" && $1 ~ /^-..x/ { found = 1 } END { exit !found }' \
-            || { echo "::error::The tarball has no executable Pikibun/Pikibun, which the app's update starts."; exit 1; }
-          echo "$listing" | awk '$NF == "Pikibun/nsh/" { found = 1 } END { exit !found }' \
-            || { echo "::error::The tarball has no Pikibun/nsh/ folder, by which the app's update knows its folder."; exit 1; }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: app-linux
-          path: ${{ runner.temp }}/release/*
-          if-no-files-found: error
-
-  android:
-    needs: [check, ci]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest # With the Android SDK (ANDROID_HOME), its NDK and a JDK, which packaging needs.
-    timeout-minutes: 60
-    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .cache/nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-      - name: Version
-        env:
-          TAG_VERSION: ${{ needs.check.outputs.version }}
-        run: |
-          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
-          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
-      - name: Signing configured
-        id: signing
-        env:
-          EVENT: ${{ github.ref_type == 'tag' && 'push' || github.event_name }}
-          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
-        run: |
-          missing=()
-          for name in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS; do [ "${!name}" = true ] || missing+=("$name"); done
-          if [ ${#missing[@]} -eq 0 ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          elif [ ${#missing[@]} -eq 3 ] && [ "$EVENT" = push ]; then
-            echo "::error::A release's APK is signed with the release key: set ${missing[*]} in the release environment."
-            exit 1
-          elif [ ${#missing[@]} -eq 3 ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Not a release: the APK is signed with a throwaway key."
-          else
-            echo "::error::Android signing is partly configured; missing: ${missing[*]}."
-            exit 1
-          fi
-      - name: Stamp the version into the app
-        run: node scripts/app-version.mjs "$VERSION"
-      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
-      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
-      - name: The Rust toolchain the mesh's module pins
-        env:
-          TARGETS: aarch64-linux-android armv7-linux-androideabi
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-          targets=""
-          for target in $TARGETS; do targets="$targets --target $target"; done
-          rustup toolchain install "$channel" --profile minimal --no-self-update $targets
-      - uses: ./.github/actions/cargo
-        with:
-          cache: release-app-android
-          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - name: Package
-        env:
-          SIGNED: ${{ steps.signing.outputs.configured }}
-          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          keystore="$RUNNER_TEMP/release.jks"
-          trap 'rm -f "$keystore"' EXIT
-          if [ "$SIGNED" = true ]; then
-            printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$keystore"
-            alias="$ANDROID_KEY_ALIAS"
-          else
-            # Not a release: a throwaway key, so the signing below runs as a release's does.
-            alias=test
-            NSH_KEYSTORE_PASSWORD=$(openssl rand -hex 16)
-            export NSH_KEYSTORE_PASSWORD
-            keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -alias "$alias" -keyalg RSA -keysize 2048 -validity 1 \
-              -dname "CN=Pikibun test signing" -storepass:env NSH_KEYSTORE_PASSWORD -keypass:env NSH_KEYSTORE_PASSWORD
-          fi
-          expected=$(keytool -list -v -keystore "$keystore" -alias "$alias" -storepass:env NSH_KEYSTORE_PASSWORD \
-            | awk '$1 == "SHA256:" && !found { print $2; found = 1 }' | tr -d ':' | tr 'A-F' 'a-f')
-          [ -n "$expected" ] || { echo "::error::The keystore has no key $alias."; exit 1; }
-          node scripts/nsh.mjs package App.tsx --target android --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app" \
-            --keystore "$keystore" --key-alias "$alias"
-          apk=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.apk' | head -n1)
-          [ -n "$apk" ] || { echo "::error::nsh package wrote no APK."; exit 1; }
-          # Signed with that key, not the debug one.
-          build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)"
-          "$build_tools/apksigner" verify --verbose "$apk"
-          # "Signer #1 certificate SHA-256 digest: …", or by scheme, "V3.0 Signer: certificate SHA-256 digest: …".
-          certificates=$("$build_tools/apksigner" verify --print-certs "$apk" 2> /dev/null)
-          echo "$certificates"
-          signers=$(printf '%s\n' "$certificates" | awk '/Signer.* certificate SHA-256 digest: / { print $NF }' | sort -u)
-          if [ "$signers" != "$expected" ]; then
-            echo "::error::The APK is signed by ${signers:-no certificate apksigner names}, not the keystore's key $alias ($expected)."
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/release"
-          mv "$apk" "$RUNNER_TEMP/release/Pikibun-$VERSION-android.apk"
-      - uses: ./.github/actions/cargo/save
-        with:
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: app-android
-          path: ${{ runner.temp }}/release/*
-          if-no-files-found: error
-
-  # Not a release asset: an App Store build installs only through TestFlight or the App Store.
-  #
-  # App Store Connect takes only apps built with the current SDK (iOS 26) and with the build keys Xcode writes in
-  # Info.plist (DT*, and arm64 in UIRequiredDeviceCapabilities). Up to 0.5 NSH's prebuilt iPhone runner was linked
-  # with the iOS 18.5 SDK and `nsh package` wrote none of those keys, so this job built the runner from NSH's source and
-  # added the keys itself. Since 0.6 the prebuilt runner is linked with the iOS 26 SDK (longbridge/nsh#2089) and
-  # `nsh package` writes the keys from this runner's Xcode before it signs (longbridge/nsh#2137); the export compliance
-  # answer comes from nsh.json's `ios.infoPlist`. The job only checks that each still holds before the upload.
-  #
-  # The iPhone app alone links a second Rust module, nsh-extra's `push`, for notifications while it is closed (#537):
-  # scripts/nsh.mjs adds it for `--target ios` (NSH_TARGET_MODULES) beside the mesh's, with a lock file of its own
-  # (apps/nsh/locks/ios.Cargo.lock). The module adds the `remote-notification` background mode; the `aps-environment`
-  # entitlement comes from the provisioning profile.
-  ios:
-    needs: [check, ci]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
-    runs-on: macos-latest
-    timeout-minutes: 90
-    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
-    steps:
-      - name: Signing configured
-        id: signing
-        env:
-          IOS_CERTIFICATE_P12: ${{ secrets.IOS_CERTIFICATE_P12 != '' }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD != '' }}
-          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE != '' }}
-          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY != '' }}
-          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID != '' }}
-          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID != '' }}
-        run: |
-          missing=()
-          for name in IOS_CERTIFICATE_P12 IOS_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE APP_STORE_CONNECT_API_KEY APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID; do
-            [ "${!name}" = true ] || missing+=("$name")
-          done
-          if [ ${#missing[@]} -eq 0 ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          elif [ "$IOS_CERTIFICATE_P12" != true ] && [ "$IOS_PROVISIONING_PROFILE" != true ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::iOS signing is not configured: the app is packaged unsigned to check it builds, and nothing goes to TestFlight."
-          else
-            echo "::error::iOS signing is partly configured; missing: ${missing[*]}."
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .cache/nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-      - name: Version
-        env:
-          TAG_VERSION: ${{ needs.check.outputs.version }}
-        run: |
-          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
-          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
-      - name: Install the signing certificate and profile
-        if: steps.signing.outputs.configured == 'true'
-        env:
-          IOS_CERTIFICATE_P12: ${{ secrets.IOS_CERTIFICATE_P12 }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
-        run: |
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          keychain_password=$(uuidgen)
-          printf '%s' "$IOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/distribution.p12"
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/distribution.p12" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
-          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          rm "$RUNNER_TEMP/distribution.p12"
-          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Apple Distribution[^"]*\)".*/\1/p' | head -n1)
-          [ -n "$identity" ] || { echo "::error::IOS_CERTIFICATE_P12 holds no Apple Distribution identity."; exit 1; }
-          echo "IOS_IDENTITY=$identity" >> "$GITHUB_ENV"
-          printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
-      - name: Xcode
-        run: xcodebuild -version
-      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
-      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
-      - name: The Rust toolchain the mesh's module pins
-        env:
-          TARGETS: aarch64-apple-ios
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-          targets=""
-          for target in $TARGETS; do targets="$targets --target $target"; done
-          rustup toolchain install "$channel" --profile minimal --no-self-update $targets
-      - uses: ./.github/actions/cargo
-        with:
-          cache: release-app-ios
-          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - name: Stamp the version into the app
-        run: node scripts/app-version.mjs "$VERSION"
-      - name: Package
-        env:
-          SIGNED: ${{ steps.signing.outputs.configured }}
-        run: |
-          signing=()
-          [ "$SIGNED" = true ] && signing=(--sign "$IOS_IDENTITY" --profile "$RUNNER_TEMP/profile.mobileprovision")
-          node scripts/nsh.mjs package App.tsx --target ios --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app" "${signing[@]}"
-          ls -la "$RUNNER_TEMP/app"
-      # What Cargo resolved, where the build stopped over crates other than the pinned ones: this target's lock file
-      # is made on a Mac, or taken from here.
-      - uses: ./.github/actions/cargo/save
-        with:
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: failure()
-        with:
-          name: ios-cargo-lock
-          path: apps/nsh/.nsh/rust/Cargo.lock
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
-      # What Xcode writes and App Store Connect requires, which `nsh package` writes since 0.6: the SDK and Xcode the app
-      # was built with, and that it is 64-bit. And the export compliance answer (nsh.json's `ios.infoPlist`): the app
-      # uses no encryption but the system's (HTTPS), which is exempt. Without it every build waits in App Store Connect
-      # as Missing Compliance, and TestFlight's testers get none until someone answers by hand (0.10.1 to 0.15.0 waited
-      # so). Read from the package as it is uploaded, never changed: a change would break its signature.
-      # A signed package is checked in the .ipa the upload sends, which it must have; an unsigned one has only the .app.
-      # And what pushed notifications need (#537): the `remote-notification` background mode, which `nsh package` adds
-      # from nsh-extra's metadata, and in a signed app the `aps-environment` entitlement, which only a provisioning
-      # profile made with Push Notifications on for the App ID grants. Without it the app registers with nobody, and
-      # says so under Settings → Notifications.
-      - name: The SDK and Info.plist App Store Connect requires
-        env:
-          SIGNED: ${{ steps.signing.outputs.configured }}
-        run: |
-          ipa=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.ipa' | head -n1)
-          if [ "$SIGNED" = true ] && [ -z "$ipa" ]; then
-            echo "::error::nsh package wrote no .ipa to upload."
-            exit 1
-          fi
-          if [ -n "$ipa" ]; then
-            rm -rf "$RUNNER_TEMP/ipa-check" && mkdir -p "$RUNNER_TEMP/ipa-check"
-            ditto -x -k "$ipa" "$RUNNER_TEMP/ipa-check"
-            app=$(find "$RUNNER_TEMP/ipa-check/Payload" -maxdepth 1 -name '*.app' | head -n1)
-          else
-            app=$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' | head -n1)
-          fi
-          [ -n "$app" ] || { echo "::error::nsh package wrote no app to check."; exit 1; }
-          plist="$app/Info.plist"
-          executable="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
-          sdk=$(xcrun vtool -show-build "$executable" | awk '$1 == "sdk" {print $2; exit}')
-          [[ "$sdk" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "::error::Couldn't read the iOS SDK the app's runner ($executable) was built with."; exit 1; }
-          echo "The app's runner is built with the iOS $sdk SDK."
-          if [ "${sdk%%.*}" -lt 26 ]; then
-            echo "::error::The app's runner was built with the iOS $sdk SDK; App Store Connect needs iOS 26 or later."
-            exit 1
-          fi
-          plutil -lint "$plist"
-          plutil -p "$plist" | grep -E 'DT|BuildMachine|UIRequired|arm64|ITSAppUsesNonExemptEncryption' || true
-          missing=()
-          for key in BuildMachineOSBuild DTCompiler DTPlatformBuild DTPlatformName DTPlatformVersion DTSDKBuild DTSDKName DTXcode DTXcodeBuild; do
-            /usr/libexec/PlistBuddy -c "Print :$key" "$plist" > /dev/null 2>&1 || missing+=("$key")
-          done
-          /usr/libexec/PlistBuddy -c "Print :UIRequiredDeviceCapabilities" "$plist" 2>/dev/null | grep -qx '[[:space:]]*arm64' \
-            || missing+=("arm64 in UIRequiredDeviceCapabilities")
-          [ "$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$plist" 2>/dev/null)" = false ] \
-            || missing+=("ITSAppUsesNonExemptEncryption = false")
-          if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::The iOS package's Info.plist lacks what App Store Connect requires: ${missing[*]}."
-            exit 1
-          fi
-          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$plist" 2>/dev/null | grep -qx '[[:space:]]*remote-notification' \
-            || { echo "::error::The iOS package's Info.plist has no remote-notification in UIBackgroundModes: nsh-extra's push module was not linked (NSH_TARGET_MODULES in scripts/nsh.mjs)."; exit 1; }
-          if [ "$SIGNED" = true ]; then
-            entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -p - 2>/dev/null || true)
-            echo "$entitlements" | grep -E 'aps-environment|application-identifier' || true
-            echo "$entitlements" | grep -q '"aps-environment" => "production"' \
-              || { echo "::error::The signed app has no aps-environment entitlement for production, so it gets no pushed notifications: turn Push Notifications on for the App ID com.pikibun.app, make its App Store provisioning profile again, and set it as IOS_PROVISIONING_PROFILE."; exit 1; }
-          fi
-      # Every app-v tag goes to TestFlight; submitting a build for App Store review stays manual. App Store Connect
-      # takes each version's build numbers only increasing: this workflow's run number. Apple's upload service fails
-      # now and then (a 504 on a file part, as app-v0.16.0's first attempt met), so the upload is tried up to three
-      # times. An attempt that Apple refuses as a build it already has means an earlier one (this run's, or a re-run's
-      # first run's) landed after all.
-      - name: Upload to TestFlight
-        if: steps.signing.outputs.configured == 'true' && github.ref_type == 'tag'
-        env:
-          API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
-          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-        run: |
-          ipa=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.ipa' | head -n1)
-          [ -n "$ipa" ] || { echo "::error::nsh package wrote no .ipa."; exit 1; }
-          mkdir -p "$HOME/.appstoreconnect/private_keys"
-          printf '%s\n' "$API_KEY" > "$HOME/.appstoreconnect/private_keys/AuthKey_$API_KEY_ID.p8"
-          set -o pipefail
-          log="$RUNNER_TEMP/altool.log"
-          for attempt in 1 2 3; do
-            if xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID" 2>&1 | tee "$log"; then
-              exit 0
-            fi
-            if grep -qE 'Redundant Binary Upload|already uploaded a build' "$log"; then
-              echo "::notice::App Store Connect already has build $BUILD of $APP_VERSION: an earlier upload landed."
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              echo "::warning::Upload attempt $attempt failed; trying again in $((attempt * 60)) seconds."
-              sleep $((attempt * 60))
-            fi
-          done
-          echo "::error::The upload to TestFlight failed three times."
-          exit 1
-      - name: Remove the signing material
-        if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
-          rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/profile.mobileprovision"
-
-  # The terminal app's six hosts, each built on a runner of its kind: Native Shell's terminal host with the mesh's
-  # module (apps/nsh/tui, with plain Cargo: Native Shell's CLI runs on three of the six). A host built for another
-  # computer than its job's fails here, and again where it is packed.
-  tui-host:
-    needs: [check, ci]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - host: linux-x64
-            os: ubuntu-latest
-          - host: linux-arm64
-            os: ubuntu-24.04-arm
-          - host: darwin-arm64
-            os: macos-latest
-          - host: darwin-x64
-            os: macos-15-intel
-          - host: win32-x64
-            os: windows-latest
-          - host: win32-arm64
-            os: windows-11-arm
-            rust-host: aarch64-pc-windows-msvc
-    name: tui-host (${{ matrix.host }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-      - name: The Rust toolchain the mesh's module pins
-        env:
-          RUST_HOST: ${{ matrix.rust-host }}
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-          [ -z "$RUST_HOST" ] || rustup set default-host "$RUST_HOST"
-          rustup toolchain install "$channel" --profile minimal --no-self-update
-          RUSTUP_TOOLCHAIN="$channel" rustc --version --verbose
-      # huacnlee/cargo has no build for Windows on Arm: that host is built with rustup's cargo, from scratch.
-      - uses: ./.github/actions/cargo
-        if: matrix.host != 'win32-arm64'
-        with:
-          cache: release-app-tui-host-${{ matrix.host }}
-          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - name: Build the host
-        run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
-      # Packed, so that the host keeps its executable bit, which an artifact's files lose.
-      - uses: ./.github/actions/cargo/save
-        if: matrix.host != 'win32-arm64'
-        with:
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - name: It is this job's host
-        env:
-          HOST: ${{ matrix.host }}
-        run: |
-          cd "$RUNNER_TEMP"
-          ls -l tui-hosts/*
-          [ -d "tui-hosts/$HOST" ] || { echo "::error::This runner built a host for $(ls tui-hosts), not for $HOST."; exit 1; }
-          tar -czf "tui-host-$HOST.tar.gz" -C tui-hosts "$HOST"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: tui-host-${{ matrix.host }}
-          path: ${{ runner.temp }}/tui-host-${{ matrix.host }}.tar.gz
-          if-no-files-found: error
-          retention-days: 14
-
-  # The terminal app's npm packages, at the app's version (docs/design/tui.md): @pikibun/tui, the app's bundle and its
-  # launcher, and @pikibun/tui-<platform>-<arch>, the host tui-host built for each platform. The bundle is built to
-  # load the mesh's module, which takes the Rust toolchain too, for the program that says what the module offers.
-  # Packed here, where the hosts keep their executable bit, which an artifact would lose; npm-tui publishes the
-  # tarballs.
-  tui:
-    needs: [check, ci, tui-host]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .cache/nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-      - name: Version
-        env:
-          TAG_VERSION: ${{ needs.check.outputs.version }}
-        run: |
-          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Stamp the version into the app
-        run: node scripts/app-version.mjs "$VERSION"
-      - name: The Rust toolchain the mesh's module pins
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --no-self-update
-      - uses: ./.github/actions/cargo
-        with:
-          cache: release-app-tui
-          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: tui-host-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/tui-host-archives
-      - name: The six hosts
-        run: |
-          mkdir -p "$RUNNER_TEMP/tui-hosts"
-          for file in "$RUNNER_TEMP"/tui-host-archives/*.tar.gz; do tar -xzf "$file" -C "$RUNNER_TEMP/tui-hosts"; done
-          ls -l "$RUNNER_TEMP"/tui-hosts/*
-      - name: Build the packages
-        run: node packages/tui/scripts/build.mjs --version "$VERSION" --hosts all --built "$RUNNER_TEMP/tui-hosts"
-      - uses: ./.github/actions/cargo/save
-        with:
-          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-          r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      - name: Pack them
-        run: |
-          mkdir -p "$RUNNER_TEMP/npm-tui"
-          for dir in packages/tui/dist/hosts/* packages/tui/dist/tui; do
-            (cd "$dir" && npm pack --pack-destination "$RUNNER_TEMP/npm-tui")
-          done
-          ls -l "$RUNNER_TEMP/npm-tui"
-          [ "$(ls "$RUNNER_TEMP/npm-tui"/*.tgz | wc -l)" = 7 ] || { echo "::error::Expected 7 tarballs: @pikibun/tui and its 6 hosts."; exit 1; }
-      - name: Each host is executable in its tarball
-        run: |
-          for file in "$RUNNER_TEMP"/npm-tui/pikibun-tui-[a-z]*.tgz; do
-            tar -tzvf "$file" | awk '$NF ~ /^package\/bin\/nsh-tui-host(\.exe)?$/ && $1 ~ /^-..x/ { found = 1 } END { exit !found }' \
-              || { echo "::error::$file has no executable package/bin/nsh-tui-host."; exit 1; }
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: npm-tui
-          path: ${{ runner.temp }}/npm-tui/*.tgz
-          if-no-files-found: error
-
-  # What npm would install on each kind of computer, unpacked from the tarballs and started on a terminal kept in
-  # memory: the app has made its device's key within a minute only where its host carries the mesh's module and its
-  # bundle loads it. Nothing is published before each of the six did.
-  tui-start:
-    needs: [check, ci, tui]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - host: linux-x64
-            os: ubuntu-latest
-          - host: linux-arm64
-            os: ubuntu-24.04-arm
-          - host: darwin-arm64
-            os: macos-latest
-          - host: darwin-x64
-            os: macos-15-intel
-          - host: win32-x64
-            os: windows-latest
-          - host: win32-arm64
-            os: windows-11-arm
-    name: tui-start (${{ matrix.host }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          sparse-checkout: |
-            .node-version
-            packages/tui/scripts
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: npm-tui
-          path: npm-tui
-      - name: The app starts with this computer's host and makes its device's key
-        env:
-          HOST: ${{ matrix.host }}
-        run: |
-          mkdir -p unpacked/tui "unpacked/hosts/$HOST"
-          tar -xzf npm-tui/pikibun-tui-[0-9]*.tgz -C unpacked/tui --strip-components=1
-          tar -xzf npm-tui/pikibun-tui-"$HOST"-[0-9]*.tgz -C "unpacked/hosts/$HOST" --strip-components=1
-          node packages/tui/scripts/start.mjs --packages unpacked --host "$HOST"
-
-  # The hosts first, then @pikibun/tui, which names them: an install never finds its host missing from the registry.
-  # A re-run skips what the registry already has. npm auth: a trusted publisher on npmjs.com for this workflow file
-  # (release-app.yml) and environment `release` for each of the seven packages, or the NPM_TOKEN secret.
-  npm-tui:
-    if: github.ref_type == 'tag'
-    needs: [check, tui, tui-start]
-    runs-on: ubuntu-latest
-    environment: release
-    permissions:
-      contents: read
-      id-token: write # npm trusted publishing and provenance
-    steps:
-      # Only for .node-version: the tarballs come from the tui job's artifact.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          sparse-checkout: .node-version
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-          registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: npm-tui
-          path: npm-tui
-      - name: Publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          DIST_TAG: ${{ needs.check.outputs.prerelease == 'true' && 'next' || 'latest' }}
-        run: |
-          shopt -s nullglob
-          # ./ keeps npm from reading npm-tui/<file> as a GitHub owner/repo shorthand.
-          main=(./npm-tui/pikibun-tui-[0-9]*.tgz)
-          [ ${#main[@]} -eq 1 ] || { echo "::error::Expected one @pikibun/tui tarball, found ${#main[@]}."; exit 1; }
-          hosts=()
-          for file in ./npm-tui/pikibun-tui-*.tgz; do [ "$file" = "${main[0]}" ] || hosts+=("$file"); done
-          for file in "${hosts[@]}" "${main[0]}"; do
-            id=$(tar -xzOf "$file" package/package.json | node -p 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); `${m.name}@${m.version}`')
-            if npm view "$id" version > /dev/null 2>&1; then
-              echo "$id is on npm already."
-              continue
-            fi
-            npm publish "$file" --provenance --access public --tag "$DIST_TAG"
-          done
+  # Paused for now: only the macOS (arm64) and Windows (x64) builds run. The Linux, Android, iOS and terminal app
+  # (tui-host, tui, tui-start, npm-tui) jobs below are commented out; uncomment them, and restore github-release's
+  # needs and the Linux update it signs, to bring them back.
+#  linux:
+#    needs: [check, ci]
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    runs-on: ubuntu-latest
+#    timeout-minutes: 60
+#    steps:
+#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+#        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
+#        with:
+#          fetch-depth: 0
+#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#        with:
+#          node-version-file: .node-version
+#      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+#        with:
+#          path: .cache/nsh
+#          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+#      - name: Version
+#        env:
+#          TAG_VERSION: ${{ needs.check.outputs.version }}
+#        run: |
+#          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
+#          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
+#      - name: Stamp the version into the app
+#        run: node scripts/app-version.mjs "$VERSION"
+#      # What Native Shell's Linux runner is built against. The runner is this job's own, so it needs the C library of
+#      # this runner's Ubuntu or a newer one.
+#      - name: GTK and WebKitGTK
+#        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+#      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+#      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+#      - name: The Rust toolchain the mesh's module pins
+#        run: |
+#          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+#          rustup toolchain install "$channel" --profile minimal --no-self-update
+#      - uses: ./.github/actions/cargo
+#        with:
+#          cache: release-app-linux
+#          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      # The app's directory (the runner, its bundle, a .desktop file and the icon) as a .tar.gz.
+#      - name: Package
+#        run: |
+#          node scripts/nsh.mjs package App.tsx --target linux --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
+#          mkdir -p "$RUNNER_TEMP/release"
+#          mv "$RUNNER_TEMP/app/Pikibun.tar.gz" "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz"
+#      # The layout the app's own update unpacks and swaps in (LINUX_INSTALL in apps/nsh/src/lib/update-scripts.ts).
+#      - uses: ./.github/actions/cargo/save
+#        with:
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - name: The tarball has the app's folder as the update expects it
+#        run: |
+#          listing=$(tar -tzvf "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz")
+#          echo "$listing" | awk '$NF == "Pikibun/Pikibun" && $1 ~ /^-..x/ { found = 1 } END { exit !found }' \
+#            || { echo "::error::The tarball has no executable Pikibun/Pikibun, which the app's update starts."; exit 1; }
+#          echo "$listing" | awk '$NF == "Pikibun/nsh/" { found = 1 } END { exit !found }' \
+#            || { echo "::error::The tarball has no Pikibun/nsh/ folder, by which the app's update knows its folder."; exit 1; }
+#      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+#        with:
+#          name: app-linux
+#          path: ${{ runner.temp }}/release/*
+#          if-no-files-found: error
+#
+#  android:
+#    needs: [check, ci]
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    runs-on: ubuntu-latest # With the Android SDK (ANDROID_HOME), its NDK and a JDK, which packaging needs.
+#    timeout-minutes: 60
+#    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
+#    steps:
+#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+#        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
+#        with:
+#          fetch-depth: 0
+#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#        with:
+#          node-version-file: .node-version
+#      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+#        with:
+#          path: .cache/nsh
+#          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+#      - name: Version
+#        env:
+#          TAG_VERSION: ${{ needs.check.outputs.version }}
+#        run: |
+#          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
+#          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
+#      - name: Signing configured
+#        id: signing
+#        env:
+#          EVENT: ${{ github.ref_type == 'tag' && 'push' || github.event_name }}
+#          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
+#          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+#          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+#        run: |
+#          missing=()
+#          for name in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS; do [ "${!name}" = true ] || missing+=("$name"); done
+#          if [ ${#missing[@]} -eq 0 ]; then
+#            echo "configured=true" >> "$GITHUB_OUTPUT"
+#          elif [ ${#missing[@]} -eq 3 ] && [ "$EVENT" = push ]; then
+#            echo "::error::A release's APK is signed with the release key: set ${missing[*]} in the release environment."
+#            exit 1
+#          elif [ ${#missing[@]} -eq 3 ]; then
+#            echo "configured=false" >> "$GITHUB_OUTPUT"
+#            echo "::notice::Not a release: the APK is signed with a throwaway key."
+#          else
+#            echo "::error::Android signing is partly configured; missing: ${missing[*]}."
+#            exit 1
+#          fi
+#      - name: Stamp the version into the app
+#        run: node scripts/app-version.mjs "$VERSION"
+#      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+#      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+#      - name: The Rust toolchain the mesh's module pins
+#        env:
+#          TARGETS: aarch64-linux-android armv7-linux-androideabi
+#        run: |
+#          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+#          targets=""
+#          for target in $TARGETS; do targets="$targets --target $target"; done
+#          rustup toolchain install "$channel" --profile minimal --no-self-update $targets
+#      - uses: ./.github/actions/cargo
+#        with:
+#          cache: release-app-android
+#          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - name: Package
+#        env:
+#          SIGNED: ${{ steps.signing.outputs.configured }}
+#          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+#          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+#          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+#        run: |
+#          keystore="$RUNNER_TEMP/release.jks"
+#          trap 'rm -f "$keystore"' EXIT
+#          if [ "$SIGNED" = true ]; then
+#            printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$keystore"
+#            alias="$ANDROID_KEY_ALIAS"
+#          else
+#            # Not a release: a throwaway key, so the signing below runs as a release's does.
+#            alias=test
+#            NSH_KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+#            export NSH_KEYSTORE_PASSWORD
+#            keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -alias "$alias" -keyalg RSA -keysize 2048 -validity 1 \
+#              -dname "CN=Pikibun test signing" -storepass:env NSH_KEYSTORE_PASSWORD -keypass:env NSH_KEYSTORE_PASSWORD
+#          fi
+#          expected=$(keytool -list -v -keystore "$keystore" -alias "$alias" -storepass:env NSH_KEYSTORE_PASSWORD \
+#            | awk '$1 == "SHA256:" && !found { print $2; found = 1 }' | tr -d ':' | tr 'A-F' 'a-f')
+#          [ -n "$expected" ] || { echo "::error::The keystore has no key $alias."; exit 1; }
+#          node scripts/nsh.mjs package App.tsx --target android --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app" \
+#            --keystore "$keystore" --key-alias "$alias"
+#          apk=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.apk' | head -n1)
+#          [ -n "$apk" ] || { echo "::error::nsh package wrote no APK."; exit 1; }
+#          # Signed with that key, not the debug one.
+#          build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)"
+#          "$build_tools/apksigner" verify --verbose "$apk"
+#          # "Signer #1 certificate SHA-256 digest: …", or by scheme, "V3.0 Signer: certificate SHA-256 digest: …".
+#          certificates=$("$build_tools/apksigner" verify --print-certs "$apk" 2> /dev/null)
+#          echo "$certificates"
+#          signers=$(printf '%s\n' "$certificates" | awk '/Signer.* certificate SHA-256 digest: / { print $NF }' | sort -u)
+#          if [ "$signers" != "$expected" ]; then
+#            echo "::error::The APK is signed by ${signers:-no certificate apksigner names}, not the keystore's key $alias ($expected)."
+#            exit 1
+#          fi
+#          mkdir -p "$RUNNER_TEMP/release"
+#          mv "$apk" "$RUNNER_TEMP/release/Pikibun-$VERSION-android.apk"
+#      - uses: ./.github/actions/cargo/save
+#        with:
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+#        with:
+#          name: app-android
+#          path: ${{ runner.temp }}/release/*
+#          if-no-files-found: error
+#
+#  # Not a release asset: an App Store build installs only through TestFlight or the App Store.
+#  #
+#  # App Store Connect takes only apps built with the current SDK (iOS 26) and with the build keys Xcode writes in
+#  # Info.plist (DT*, and arm64 in UIRequiredDeviceCapabilities). Up to 0.5 NSH's prebuilt iPhone runner was linked
+#  # with the iOS 18.5 SDK and `nsh package` wrote none of those keys, so this job built the runner from NSH's source and
+#  # added the keys itself. Since 0.6 the prebuilt runner is linked with the iOS 26 SDK (longbridge/nsh#2089) and
+#  # `nsh package` writes the keys from this runner's Xcode before it signs (longbridge/nsh#2137); the export compliance
+#  # answer comes from nsh.json's `ios.infoPlist`. The job only checks that each still holds before the upload.
+#  #
+#  # The iPhone app alone links a second Rust module, nsh-extra's `push`, for notifications while it is closed (#537):
+#  # scripts/nsh.mjs adds it for `--target ios` (NSH_TARGET_MODULES) beside the mesh's, with a lock file of its own
+#  # (apps/nsh/locks/ios.Cargo.lock). The module adds the `remote-notification` background mode; the `aps-environment`
+#  # entitlement comes from the provisioning profile.
+#  ios:
+#    needs: [check, ci]
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    runs-on: macos-latest
+#    timeout-minutes: 90
+#    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
+#    steps:
+#      - name: Signing configured
+#        id: signing
+#        env:
+#          IOS_CERTIFICATE_P12: ${{ secrets.IOS_CERTIFICATE_P12 != '' }}
+#          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD != '' }}
+#          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE != '' }}
+#          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY != '' }}
+#          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID != '' }}
+#          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID != '' }}
+#        run: |
+#          missing=()
+#          for name in IOS_CERTIFICATE_P12 IOS_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE APP_STORE_CONNECT_API_KEY APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID; do
+#            [ "${!name}" = true ] || missing+=("$name")
+#          done
+#          if [ ${#missing[@]} -eq 0 ]; then
+#            echo "configured=true" >> "$GITHUB_OUTPUT"
+#          elif [ "$IOS_CERTIFICATE_P12" != true ] && [ "$IOS_PROVISIONING_PROFILE" != true ]; then
+#            echo "configured=false" >> "$GITHUB_OUTPUT"
+#            echo "::warning::iOS signing is not configured: the app is packaged unsigned to check it builds, and nothing goes to TestFlight."
+#          else
+#            echo "::error::iOS signing is partly configured; missing: ${missing[*]}."
+#            exit 1
+#          fi
+#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+#        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
+#        with:
+#          fetch-depth: 0
+#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#        with:
+#          node-version-file: .node-version
+#      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+#        with:
+#          path: .cache/nsh
+#          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+#      - name: Version
+#        env:
+#          TAG_VERSION: ${{ needs.check.outputs.version }}
+#        run: |
+#          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
+#          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
+#      - name: Install the signing certificate and profile
+#        if: steps.signing.outputs.configured == 'true'
+#        env:
+#          IOS_CERTIFICATE_P12: ${{ secrets.IOS_CERTIFICATE_P12 }}
+#          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+#          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+#        run: |
+#          keychain="$RUNNER_TEMP/signing.keychain-db"
+#          keychain_password=$(uuidgen)
+#          printf '%s' "$IOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/distribution.p12"
+#          security create-keychain -p "$keychain_password" "$keychain"
+#          security set-keychain-settings -lut 21600 "$keychain"
+#          security unlock-keychain -p "$keychain_password" "$keychain"
+#          security import "$RUNNER_TEMP/distribution.p12" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+#          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" > /dev/null
+#          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+#          rm "$RUNNER_TEMP/distribution.p12"
+#          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Apple Distribution[^"]*\)".*/\1/p' | head -n1)
+#          [ -n "$identity" ] || { echo "::error::IOS_CERTIFICATE_P12 holds no Apple Distribution identity."; exit 1; }
+#          echo "IOS_IDENTITY=$identity" >> "$GITHUB_ENV"
+#          printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
+#      - name: Xcode
+#        run: xcodebuild -version
+#      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+#      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+#      - name: The Rust toolchain the mesh's module pins
+#        env:
+#          TARGETS: aarch64-apple-ios
+#        run: |
+#          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+#          targets=""
+#          for target in $TARGETS; do targets="$targets --target $target"; done
+#          rustup toolchain install "$channel" --profile minimal --no-self-update $targets
+#      - uses: ./.github/actions/cargo
+#        with:
+#          cache: release-app-ios
+#          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - name: Stamp the version into the app
+#        run: node scripts/app-version.mjs "$VERSION"
+#      - name: Package
+#        env:
+#          SIGNED: ${{ steps.signing.outputs.configured }}
+#        run: |
+#          signing=()
+#          [ "$SIGNED" = true ] && signing=(--sign "$IOS_IDENTITY" --profile "$RUNNER_TEMP/profile.mobileprovision")
+#          node scripts/nsh.mjs package App.tsx --target ios --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app" "${signing[@]}"
+#          ls -la "$RUNNER_TEMP/app"
+#      # What Cargo resolved, where the build stopped over crates other than the pinned ones: this target's lock file
+#      # is made on a Mac, or taken from here.
+#      - uses: ./.github/actions/cargo/save
+#        with:
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+#        if: failure()
+#        with:
+#          name: ios-cargo-lock
+#          path: apps/nsh/.nsh/rust/Cargo.lock
+#          include-hidden-files: true
+#          if-no-files-found: ignore
+#          retention-days: 7
+#      # What Xcode writes and App Store Connect requires, which `nsh package` writes since 0.6: the SDK and Xcode the app
+#      # was built with, and that it is 64-bit. And the export compliance answer (nsh.json's `ios.infoPlist`): the app
+#      # uses no encryption but the system's (HTTPS), which is exempt. Without it every build waits in App Store Connect
+#      # as Missing Compliance, and TestFlight's testers get none until someone answers by hand (0.10.1 to 0.15.0 waited
+#      # so). Read from the package as it is uploaded, never changed: a change would break its signature.
+#      # A signed package is checked in the .ipa the upload sends, which it must have; an unsigned one has only the .app.
+#      # And what pushed notifications need (#537): the `remote-notification` background mode, which `nsh package` adds
+#      # from nsh-extra's metadata, and in a signed app the `aps-environment` entitlement, which only a provisioning
+#      # profile made with Push Notifications on for the App ID grants. Without it the app registers with nobody, and
+#      # says so under Settings → Notifications.
+#      - name: The SDK and Info.plist App Store Connect requires
+#        env:
+#          SIGNED: ${{ steps.signing.outputs.configured }}
+#        run: |
+#          ipa=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.ipa' | head -n1)
+#          if [ "$SIGNED" = true ] && [ -z "$ipa" ]; then
+#            echo "::error::nsh package wrote no .ipa to upload."
+#            exit 1
+#          fi
+#          if [ -n "$ipa" ]; then
+#            rm -rf "$RUNNER_TEMP/ipa-check" && mkdir -p "$RUNNER_TEMP/ipa-check"
+#            ditto -x -k "$ipa" "$RUNNER_TEMP/ipa-check"
+#            app=$(find "$RUNNER_TEMP/ipa-check/Payload" -maxdepth 1 -name '*.app' | head -n1)
+#          else
+#            app=$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' | head -n1)
+#          fi
+#          [ -n "$app" ] || { echo "::error::nsh package wrote no app to check."; exit 1; }
+#          plist="$app/Info.plist"
+#          executable="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+#          sdk=$(xcrun vtool -show-build "$executable" | awk '$1 == "sdk" {print $2; exit}')
+#          [[ "$sdk" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "::error::Couldn't read the iOS SDK the app's runner ($executable) was built with."; exit 1; }
+#          echo "The app's runner is built with the iOS $sdk SDK."
+#          if [ "${sdk%%.*}" -lt 26 ]; then
+#            echo "::error::The app's runner was built with the iOS $sdk SDK; App Store Connect needs iOS 26 or later."
+#            exit 1
+#          fi
+#          plutil -lint "$plist"
+#          plutil -p "$plist" | grep -E 'DT|BuildMachine|UIRequired|arm64|ITSAppUsesNonExemptEncryption' || true
+#          missing=()
+#          for key in BuildMachineOSBuild DTCompiler DTPlatformBuild DTPlatformName DTPlatformVersion DTSDKBuild DTSDKName DTXcode DTXcodeBuild; do
+#            /usr/libexec/PlistBuddy -c "Print :$key" "$plist" > /dev/null 2>&1 || missing+=("$key")
+#          done
+#          /usr/libexec/PlistBuddy -c "Print :UIRequiredDeviceCapabilities" "$plist" 2>/dev/null | grep -qx '[[:space:]]*arm64' \
+#            || missing+=("arm64 in UIRequiredDeviceCapabilities")
+#          [ "$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$plist" 2>/dev/null)" = false ] \
+#            || missing+=("ITSAppUsesNonExemptEncryption = false")
+#          if [ ${#missing[@]} -gt 0 ]; then
+#            echo "::error::The iOS package's Info.plist lacks what App Store Connect requires: ${missing[*]}."
+#            exit 1
+#          fi
+#          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$plist" 2>/dev/null | grep -qx '[[:space:]]*remote-notification' \
+#            || { echo "::error::The iOS package's Info.plist has no remote-notification in UIBackgroundModes: nsh-extra's push module was not linked (NSH_TARGET_MODULES in scripts/nsh.mjs)."; exit 1; }
+#          if [ "$SIGNED" = true ]; then
+#            entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -p - 2>/dev/null || true)
+#            echo "$entitlements" | grep -E 'aps-environment|application-identifier' || true
+#            echo "$entitlements" | grep -q '"aps-environment" => "production"' \
+#              || { echo "::error::The signed app has no aps-environment entitlement for production, so it gets no pushed notifications: turn Push Notifications on for the App ID com.pikibun.app, make its App Store provisioning profile again, and set it as IOS_PROVISIONING_PROFILE."; exit 1; }
+#          fi
+#      # Every app-v tag goes to TestFlight; submitting a build for App Store review stays manual. App Store Connect
+#      # takes each version's build numbers only increasing: this workflow's run number. Apple's upload service fails
+#      # now and then (a 504 on a file part, as app-v0.16.0's first attempt met), so the upload is tried up to three
+#      # times. An attempt that Apple refuses as a build it already has means an earlier one (this run's, or a re-run's
+#      # first run's) landed after all.
+#      - name: Upload to TestFlight
+#        if: steps.signing.outputs.configured == 'true' && github.ref_type == 'tag'
+#        env:
+#          API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+#          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+#          API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+#        run: |
+#          ipa=$(find "$RUNNER_TEMP/app" -maxdepth 2 -name '*.ipa' | head -n1)
+#          [ -n "$ipa" ] || { echo "::error::nsh package wrote no .ipa."; exit 1; }
+#          mkdir -p "$HOME/.appstoreconnect/private_keys"
+#          printf '%s\n' "$API_KEY" > "$HOME/.appstoreconnect/private_keys/AuthKey_$API_KEY_ID.p8"
+#          set -o pipefail
+#          log="$RUNNER_TEMP/altool.log"
+#          for attempt in 1 2 3; do
+#            if xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID" 2>&1 | tee "$log"; then
+#              exit 0
+#            fi
+#            if grep -qE 'Redundant Binary Upload|already uploaded a build' "$log"; then
+#              echo "::notice::App Store Connect already has build $BUILD of $APP_VERSION: an earlier upload landed."
+#              exit 0
+#            fi
+#            if [ "$attempt" -lt 3 ]; then
+#              echo "::warning::Upload attempt $attempt failed; trying again in $((attempt * 60)) seconds."
+#              sleep $((attempt * 60))
+#            fi
+#          done
+#          echo "::error::The upload to TestFlight failed three times."
+#          exit 1
+#      - name: Remove the signing material
+#        if: always()
+#        run: |
+#          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+#          rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/profile.mobileprovision"
+#
+#  # The terminal app's six hosts, each built on a runner of its kind: Native Shell's terminal host with the mesh's
+#  # module (apps/nsh/tui, with plain Cargo: Native Shell's CLI runs on three of the six). A host built for another
+#  # computer than its job's fails here, and again where it is packed.
+#  tui-host:
+#    needs: [check, ci]
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    strategy:
+#      fail-fast: false
+#      matrix:
+#        include:
+#          - host: linux-x64
+#            os: ubuntu-latest
+#          - host: linux-arm64
+#            os: ubuntu-24.04-arm
+#          - host: darwin-arm64
+#            os: macos-latest
+#          - host: darwin-x64
+#            os: macos-15-intel
+#          - host: win32-x64
+#            os: windows-latest
+#          - host: win32-arm64
+#            os: windows-11-arm
+#            rust-host: aarch64-pc-windows-msvc
+#    name: tui-host (${{ matrix.host }})
+#    runs-on: ${{ matrix.os }}
+#    timeout-minutes: 75
+#    defaults:
+#      run:
+#        shell: bash
+#    steps:
+#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#        with:
+#          node-version-file: .node-version
+#      - name: The Rust toolchain the mesh's module pins
+#        env:
+#          RUST_HOST: ${{ matrix.rust-host }}
+#        run: |
+#          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+#          [ -z "$RUST_HOST" ] || rustup set default-host "$RUST_HOST"
+#          rustup toolchain install "$channel" --profile minimal --no-self-update
+#          RUSTUP_TOOLCHAIN="$channel" rustc --version --verbose
+#      # huacnlee/cargo has no build for Windows on Arm: that host is built with rustup's cargo, from scratch.
+#      - uses: ./.github/actions/cargo
+#        if: matrix.host != 'win32-arm64'
+#        with:
+#          cache: release-app-tui-host-${{ matrix.host }}
+#          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - name: Build the host
+#        run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
+#      # Packed, so that the host keeps its executable bit, which an artifact's files lose.
+#      - uses: ./.github/actions/cargo/save
+#        if: matrix.host != 'win32-arm64'
+#        with:
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - name: It is this job's host
+#        env:
+#          HOST: ${{ matrix.host }}
+#        run: |
+#          cd "$RUNNER_TEMP"
+#          ls -l tui-hosts/*
+#          [ -d "tui-hosts/$HOST" ] || { echo "::error::This runner built a host for $(ls tui-hosts), not for $HOST."; exit 1; }
+#          tar -czf "tui-host-$HOST.tar.gz" -C tui-hosts "$HOST"
+#      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+#        with:
+#          name: tui-host-${{ matrix.host }}
+#          path: ${{ runner.temp }}/tui-host-${{ matrix.host }}.tar.gz
+#          if-no-files-found: error
+#          retention-days: 14
+#
+#  # The terminal app's npm packages, at the app's version (docs/design/tui.md): @pikibun/tui, the app's bundle and its
+#  # launcher, and @pikibun/tui-<platform>-<arch>, the host tui-host built for each platform. The bundle is built to
+#  # load the mesh's module, which takes the Rust toolchain too, for the program that says what the module offers.
+#  # Packed here, where the hosts keep their executable bit, which an artifact would lose; npm-tui publishes the
+#  # tarballs.
+#  tui:
+#    needs: [check, ci, tui-host]
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    runs-on: ubuntu-latest
+#    timeout-minutes: 45
+#    steps:
+#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+#        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
+#        with:
+#          fetch-depth: 0
+#      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#        with:
+#          node-version-file: .node-version
+#          cache: pnpm
+#      - run: pnpm install --frozen-lockfile
+#      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+#        with:
+#          path: .cache/nsh
+#          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+#      - name: Version
+#        env:
+#          TAG_VERSION: ${{ needs.check.outputs.version }}
+#        run: |
+#          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
+#          echo "VERSION=$version" >> "$GITHUB_ENV"
+#      - name: Stamp the version into the app
+#        run: node scripts/app-version.mjs "$VERSION"
+#      - name: The Rust toolchain the mesh's module pins
+#        run: |
+#          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+#          rustup toolchain install "$channel" --profile minimal --no-self-update
+#      - uses: ./.github/actions/cargo
+#        with:
+#          cache: release-app-tui
+#          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+#        with:
+#          pattern: tui-host-*
+#          merge-multiple: true
+#          path: ${{ runner.temp }}/tui-host-archives
+#      - name: The six hosts
+#        run: |
+#          mkdir -p "$RUNNER_TEMP/tui-hosts"
+#          for file in "$RUNNER_TEMP"/tui-host-archives/*.tar.gz; do tar -xzf "$file" -C "$RUNNER_TEMP/tui-hosts"; done
+#          ls -l "$RUNNER_TEMP"/tui-hosts/*
+#      - name: Build the packages
+#        run: node packages/tui/scripts/build.mjs --version "$VERSION" --hosts all --built "$RUNNER_TEMP/tui-hosts"
+#      - uses: ./.github/actions/cargo/save
+#        with:
+#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+#          r2-bucket: ${{ vars.R2_BUCKET }}
+#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+#      - name: Pack them
+#        run: |
+#          mkdir -p "$RUNNER_TEMP/npm-tui"
+#          for dir in packages/tui/dist/hosts/* packages/tui/dist/tui; do
+#            (cd "$dir" && npm pack --pack-destination "$RUNNER_TEMP/npm-tui")
+#          done
+#          ls -l "$RUNNER_TEMP/npm-tui"
+#          [ "$(ls "$RUNNER_TEMP/npm-tui"/*.tgz | wc -l)" = 7 ] || { echo "::error::Expected 7 tarballs: @pikibun/tui and its 6 hosts."; exit 1; }
+#      - name: Each host is executable in its tarball
+#        run: |
+#          for file in "$RUNNER_TEMP"/npm-tui/pikibun-tui-[a-z]*.tgz; do
+#            tar -tzvf "$file" | awk '$NF ~ /^package\/bin\/nsh-tui-host(\.exe)?$/ && $1 ~ /^-..x/ { found = 1 } END { exit !found }' \
+#              || { echo "::error::$file has no executable package/bin/nsh-tui-host."; exit 1; }
+#          done
+#      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+#        with:
+#          name: npm-tui
+#          path: ${{ runner.temp }}/npm-tui/*.tgz
+#          if-no-files-found: error
+#
+#  # What npm would install on each kind of computer, unpacked from the tarballs and started on a terminal kept in
+#  # memory: the app has made its device's key within a minute only where its host carries the mesh's module and its
+#  # bundle loads it. Nothing is published before each of the six did.
+#  tui-start:
+#    needs: [check, ci, tui]
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    strategy:
+#      fail-fast: false
+#      matrix:
+#        include:
+#          - host: linux-x64
+#            os: ubuntu-latest
+#          - host: linux-arm64
+#            os: ubuntu-24.04-arm
+#          - host: darwin-arm64
+#            os: macos-latest
+#          - host: darwin-x64
+#            os: macos-15-intel
+#          - host: win32-x64
+#            os: windows-latest
+#          - host: win32-arm64
+#            os: windows-11-arm
+#    name: tui-start (${{ matrix.host }})
+#    runs-on: ${{ matrix.os }}
+#    timeout-minutes: 15
+#    defaults:
+#      run:
+#        shell: bash
+#    steps:
+#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+#        with:
+#          sparse-checkout: |
+#            .node-version
+#            packages/tui/scripts
+#          sparse-checkout-cone-mode: false
+#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#        with:
+#          node-version-file: .node-version
+#      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+#        with:
+#          name: npm-tui
+#          path: npm-tui
+#      - name: The app starts with this computer's host and makes its device's key
+#        env:
+#          HOST: ${{ matrix.host }}
+#        run: |
+#          mkdir -p unpacked/tui "unpacked/hosts/$HOST"
+#          tar -xzf npm-tui/pikibun-tui-[0-9]*.tgz -C unpacked/tui --strip-components=1
+#          tar -xzf npm-tui/pikibun-tui-"$HOST"-[0-9]*.tgz -C "unpacked/hosts/$HOST" --strip-components=1
+#          node packages/tui/scripts/start.mjs --packages unpacked --host "$HOST"
+#
+#  # The hosts first, then @pikibun/tui, which names them: an install never finds its host missing from the registry.
+#  # A re-run skips what the registry already has. npm auth: a trusted publisher on npmjs.com for this workflow file
+#  # (release-app.yml) and environment `release` for each of the seven packages, or the NPM_TOKEN secret.
+#  npm-tui:
+#    if: github.ref_type == 'tag'
+#    needs: [check, tui, tui-start]
+#    runs-on: ubuntu-latest
+#    environment: release
+#    permissions:
+#      contents: read
+#      id-token: write # npm trusted publishing and provenance
+#    steps:
+#      # Only for .node-version: the tarballs come from the tui job's artifact.
+#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+#        with:
+#          sparse-checkout: .node-version
+#          sparse-checkout-cone-mode: false
+#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#        with:
+#          node-version-file: .node-version
+#          registry-url: https://registry.npmjs.org
+#      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+#        with:
+#          name: npm-tui
+#          path: npm-tui
+#      - name: Publish
+#        env:
+#          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+#          DIST_TAG: ${{ needs.check.outputs.prerelease == 'true' && 'next' || 'latest' }}
+#        run: |
+#          shopt -s nullglob
+#          # ./ keeps npm from reading npm-tui/<file> as a GitHub owner/repo shorthand.
+#          main=(./npm-tui/pikibun-tui-[0-9]*.tgz)
+#          [ ${#main[@]} -eq 1 ] || { echo "::error::Expected one @pikibun/tui tarball, found ${#main[@]}."; exit 1; }
+#          hosts=()
+#          for file in ./npm-tui/pikibun-tui-*.tgz; do [ "$file" = "${main[0]}" ] || hosts+=("$file"); done
+#          for file in "${hosts[@]}" "${main[0]}"; do
+#            id=$(tar -xzOf "$file" package/package.json | node -p 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); `${m.name}@${m.version}`')
+#            if npm view "$id" version > /dev/null 2>&1; then
+#              echo "$id is on npm already."
+#              continue
+#            fi
+#            npm publish "$file" --provenance --access public --tag "$DIST_TAG"
+#          done
 
   # One release for every platform's files; a re-run replaces them.
   github-release:
     if: github.ref_type == 'tag'
-    needs: [check, windows, macos, linux, android]
+    needs: [check, windows, macos] # linux, android: paused for now
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -1116,7 +1119,7 @@ jobs:
         run: |
           shopt -s nullglob
           files=()
-          for suffix in macos-arm64.dmg windows-x64-setup.exe linux-x86_64.tar.gz; do
+          for suffix in macos-arm64.dmg windows-x64-setup.exe; do # linux-x86_64.tar.gz: paused for now
             found=(assets/*-"$suffix")
             [ ${#found[@]} -eq 1 ] || { echo "::error::Expected one *-$suffix to sign, found ${#found[@]}."; exit 1; }
             files+=("${found[0]}")
