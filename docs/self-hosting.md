@@ -1,6 +1,6 @@
 # The account service
 
-Pikibun needs no server ([how it works](how-it-works.md)). This page is about what is left of the one it had, in `apps/server` and the Docker image: it serves the web app's files, and signs people in with GitHub or a username and password. It keeps accounts and nothing else: no workspace, session, host or credential.
+Pikibun needs no server ([how it works](how-it-works.md)). This page is about what is left of the one it had, in `apps/server` and the Docker image: it serves the web app's files, and signs people in with GitHub or a username and password. It keeps accounts and nothing else: no workspace, session, host or credential. Optionally it is also [a console of your mesh](#the-mesh-console), as a device of your identity.
 
 Nobody needs to run it. The sign-in is kept for an account that is to hold a person's encrypted backup ([decision 13](design/mesh.md#decisions)), which isn't built, and no screen of the app signs in. The web app is plain files that anything can serve; this serves them with the headers they need.
 
@@ -35,8 +35,15 @@ Read once at start-up from the environment ([`apps/server/.env.example`](../apps
 | `SIGNUP` | `open` (anyone who reaches it) or `off` (only `ADMIN_USER_IDS`'s GitHub accounts and `--create-admin`). Unset: GitHub open and passwords off, except in the image, which sets `off` |
 | `ADMIN_USER_IDS` | The administrators, such as `github:12345,password:alice`: they list accounts and suspend one |
 | `TEST_AUTH_ENABLED`, `TEST_AUTH_SECRET`, `TEST_AUTH_EXPIRES_AT` | Loopback development only |
+| `MESH_CONSOLE`, `MESH_DIR`, `MESH_RELAYS`, `MESH_CONSOLE_NAME` | The [mesh console](#the-mesh-console): `on` to run it, where it keeps its device key and logs (`/data/mesh`), its relays, and its name |
 
 `LOCAL_MODE`, `SESSION_SECRET`, `VAULT_KEY`, `GIT_DIRECT`, the storage and workspace database settings and `SIGNUP=invite` went with what they configured; an environment that still sets them is not refused, and `SIGNUP=invite` is.
+
+## The mesh console
+
+With `MESH_CONSOLE=on`, the server is also a management console of your mesh, as Tailscale's admin console is of a tailnet: an administrator opens `<APP_ORIGIN>/console`, pastes a code one of their devices shows (`pikibun mesh enrol`), and the server joins their identity as a device. From then on it lists every machine of theirs and of their workspaces' members, which hosts answer and how (directly or through a relay, on the LAN, Tailscale, ZeroTier or the internet), when each was last seen, and each workspace's members and hosts. It is a peer and not an authority: hosts never ask it anything, and they work the same while it is down. What it costs, and what it doesn't do yet: [its design note](design/mesh-console.md).
+
+The image ships iroh's Node.js binding for it. Keep `MESH_DIR` on the data volume: it holds a device key of the administrator's identity, which their other devices remove if the server is lost.
 
 ## Administration
 
@@ -46,7 +53,7 @@ node dist/server/main.js --reset-password USERNAME   # a new password for an acc
 node dist/server/main.js --migrate-only              # apply the database's migrations and stop
 ```
 
-An administrator's sign-in reaches `/api/admin/overview` (how many accounts, how many suspended), `/api/admin/users`, and `/api/admin/users/:id/suspend` and `unsuspend`. No page of the app shows them: administering workspaces, sessions and hosts went with the server that kept them.
+An administrator's sign-in reaches `/api/admin/overview` (how many accounts, how many suspended), `/api/admin/users`, and `/api/admin/users/:id/suspend` and `unsuspend`; and the mesh console's `/api/admin/mesh`, `/api/admin/mesh/enrol` and `/api/admin/mesh/sync`, which `/console` shows. No page of the app shows the account routes: administering workspaces, sessions and hosts went with the server that kept them.
 
 ## Not built, not checked
 

@@ -1,6 +1,12 @@
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer } from 'node:net';
 import { createAdaptorServer } from '@hono/node-server';
-import type { ServerConfig } from './config.js';
+import type { MeshConsoleConfig, ServerConfig } from './config.js';
+import { MeshConsole } from './mesh/console.js';
+import { createRequire } from 'node:module';
+import { irohTransportOf, type Iroh } from '../../runner/src/mesh/iroh-transport.js';
+import { FailureLog } from '../../runner/src/failure-log.js';
+import type { MeshTransport } from '../../../packages/shared/src/mesh-transport.js';
+import type { MeshReport } from '../../../packages/shared/src/mesh-endpoint.js';
 import type { Database } from './db/types.js';
 import { lockInstance, type InstanceLock } from './db/index.js';
 import { trustForwardedHeaders } from './forwarded.js';
@@ -59,15 +65,56 @@ export interface RunningServer {
   lost: Promise<Error>;
 }
 
-export async function startServer(config: ServerConfig): Promise<RunningServer> {
+export interface StartOptions {
+  meshTransport?: () => MeshTransport;
+  meshBind?: string;
+}
+
+function serverIroh(): MeshTransport {
+  let iroh: Iroh;
+  try { iroh = createRequire(import.meta.url)('@number0/iroh') as Iroh; } catch (error) {
+    throw new Error(`iroh's Node.js binding (@number0/iroh) can't be loaded beside the server on ${process.platform} ${process.arch}: the image ships it, and a server run from the repository has it once pnpm install ran`, { cause: error });
+  }
+  return irohTransportOf(iroh);
+}
+
+function consoleReporter(): MeshReport {
+  const failures = new FailureLog(line => console.error(`pikibun: mesh console: ${line}`));
+  return (context, error) => failures.report(context, error);
+}
+
+async function openMeshConsole(config: MeshConsoleConfig, options: StartOptions): Promise<{ opened?: MeshConsole; error?: string }> {
+  try {
+    const transport = (options.meshTransport ?? serverIroh)();
+    const opened = await MeshConsole.open({
+      ...config, transport, report: consoleReporter(),
+      ...(options.meshBind ? { bind: options.meshBind } : {}),
+    });
+    console.log(`pikibun: mesh console is device ${opened.device} (${config.name}), keeping ${config.directory}`);
+    return { opened };
+  } catch (error) {
+    const reason = `The console couldn't start: ${(error instanceof Error ? error.message : String(error)).replace(/\.+$/, '')}`;
+    console.error(`pikibun: ${reason}. Signing in and the web app run without it.`);
+    return { error: reason };
+  }
+}
+
+export async function startServer(config: ServerConfig, options: StartOptions = {}): Promise<RunningServer> {
   const { env, hosts, port, trustProxy, staticDir, preview } = config;
-  const previewEnv = preview ? { ...env, APP_ORIGIN: preview.origin } : undefined;
-  const environment = (url: string) => preview && new URL(url).origin === preview.origin ? previewEnv! : env;
   let instanceLock: InstanceLock;
   try { instanceLock = await lockThenMigrate(env.DB); } catch (error) {
     await env.DB.close();
     throw error;
   }
+  let meshConsole: MeshConsole | undefined;
+  if (config.mesh) {
+    const { opened, error } = await openMeshConsole(config.mesh, options);
+    meshConsole = opened;
+    if (opened) env.MESH = opened;
+    else env.MESH_UNAVAILABLE = error!;
+  }
+  const previewEnv = preview ? { ...env, APP_ORIGIN: preview.origin } : undefined;
+  const environment = (url: string) => preview && new URL(url).origin === preview.origin ? previewEnv! : env;
 
   const serveStatic = createStaticHandler(staticDir);
   const servePreview = preview ? createStaticHandler(preview.staticDir) : undefined;
@@ -106,6 +153,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     }
   } catch (error) {
     for (const listener of [server, ...extra]) if (listener.listening) listener.close();
+    await meshConsole?.close();
     await instanceLock.release();
     await env.DB.close();
     throw error;
@@ -123,6 +171,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         const closed = new Promise<void>(resolve => server.close(() => resolve()));
         if ('closeAllConnections' in server) server.closeAllConnections();
         await closed;
+        await meshConsole?.close();
         await instanceLock.release();
         await env.DB.close();
       })();

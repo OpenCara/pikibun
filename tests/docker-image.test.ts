@@ -46,7 +46,9 @@ test("the Docker image signs people in with a password, and takes no new account
     assert.equal(health.passwordAuth, true);
     assert.equal(health.githubSignup, "off");
     assert.equal(health.passwordSignup, "off");
-    assert.deepEqual(Object.keys(health).sort(), ["codeSignIn", "databaseConfigured", "databaseProvider", "githubConfigured", "githubSignup", "ok", "passwordAuth", "passwordSignup", "testMode", "version"],
+    assert.equal(health.meshConsole, false, "and is no device of anyone's until its operator turns the mesh console on");
+    assert.equal(config.mesh, undefined);
+    assert.deepEqual(Object.keys(health).sort(), ["codeSignIn", "databaseConfigured", "databaseProvider", "githubConfigured", "githubSignup", "meshConsole", "ok", "passwordAuth", "passwordSignup", "testMode", "version"],
       "what is left of the Pikibun server signs people in, and says nothing of hosts, sessions or storage");
   } finally {
     await config.env.DB.close();

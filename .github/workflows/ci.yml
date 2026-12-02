@@ -368,7 +368,16 @@ jobs:
           curl -fsS -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: preview.pikibun.example' http://127.0.0.1:8787/ | grep -q '<base href="/">'
           curl -fsS -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: pikibun.example' http://127.0.0.1:8787/api/health | grep -q '"databaseProvider":"sqlite"'
           curl -fsS -H 'X-Forwarded-Proto: https' http://127.0.0.1:8787/ | grep -qi '<!doctype html'
+          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"meshConsole":false'
           docker rm -f pikibun
+          # The mesh console (docs/design/mesh-console.md): iroh's binding, installed beside the bundle, loads in the
+          # image and opens the console's endpoint, which keeps its device key in the data volume.
+          docker run -d --name pikibun-console -p 8788:8787 -e APP_ORIGIN=http://127.0.0.1:8788 -e MESH_CONSOLE=on -e MESH_RELAYS=none pikibun:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8788/api/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8788/api/health | grep -q '"meshConsole":true' || { docker logs pikibun-console; exit 1; }
+          curl -fsS http://127.0.0.1:8788/console | grep -q 'console.js'
+          docker exec pikibun-console test -s /data/mesh/device.json
+          docker rm -f pikibun-console
 
   # The one result: every job passed, or was skipped as the changes didn't need it.
   verify:
