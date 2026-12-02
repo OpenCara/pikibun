@@ -1,7 +1,7 @@
 import { View } from "nsh";
 import type { ConnectorInfo } from "../../../packages/shared/src/connector";
 import { hardwareSummary } from "../../../packages/shared/src/hardware";
-import { meshLinkMethod, meshLinkSummary, meshNetworkNames, relayName, type MeshLink } from "../../../packages/shared/src/mesh-network";
+import { meshLinkMethod, meshLinkSummary, meshNetworkNames, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
 import { createResource, type Resource } from "./lib/resource";
 import type { MeshHost } from "./shared";
 import type { Tone } from "./theme";
@@ -35,8 +35,13 @@ export function linkHint(connector: ConnectorInfo): string {
   return link ? `${meshLinkSummary(link)} · ` : "";
 }
 
+const networkPlaces: Record<Exclude<MeshNetwork, "internet">, string> = { local: "this computer", lan: "a local network", tailscale: "a Tailscale network", zerotier: "a ZeroTier network" };
+
 function networkHint(link: MeshLink): string {
-  if (link.method === "relay") return "Over the internet, to the relay and from it to the host";
+  if (link.method === "relay") {
+    return !link.network || link.network === "internet" ? "Over the internet, to the relay and from it to the host"
+      : `The relay's address is on ${networkPlaces[link.network]}: this device and the host each reach the relay there`;
+  }
   switch (link.network) {
     case "local": return "The host runs on this computer";
     case "lan": return "A local network this device shares with the host: its Wi-Fi or LAN";

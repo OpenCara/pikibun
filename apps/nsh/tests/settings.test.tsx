@@ -313,7 +313,8 @@ describe("settings", () => {
     const lan = { ...host, mesh: { state: "listed", creates: true, link: { method: "direct", network: "lan", address: "192.168.1.20:41234", rttMs: 3 } } };
     const relayed = { ...host, id: "c2", name: "far-box", mesh: { state: "listed", creates: true, link: { method: "relay", network: "internet", address: "https://relay.pikibun.com/", rttMs: 84 } } };
     const away = { ...host, id: "c3", name: "away-box", online: false, mesh: { state: "unreachable", creates: false, link: { method: "direct", network: "lan" } } };
-    const app = await openSettings("hosts", { [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [lan, relayed, away] } } });
+    const office = { ...host, id: "c4", name: "office-box", mesh: { state: "listed", creates: true, link: { method: "relay", network: "lan", address: "http://192.168.1.2:3340/" } } };
+    const app = await openSettings("hosts", { [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [lan, relayed, away, office] } } });
     await app.waitFor("id:host-row-c3");
     const texts = () => app.texts().join("\n");
     expect(texts()).toContain("LAN · Direct, 3 ms · 1 model");
@@ -329,6 +330,12 @@ describe("settings", () => {
     await app.waitFor("id:host-connection");
     expect(app.texts()).toContain("Internet");
     expect(texts()).toContain("Through the relay relay.pikibun.com");
+    expect(texts()).toContain("Over the internet, to the relay and from it to the host");
+    await app.press("id:hosts-back");
+    await app.press("id:host-row-c4");
+    await app.waitFor("id:host-network");
+    expect(texts()).toContain("The relay's address is on a local network");
+    expect(texts()).not.toContain("Over the internet, to the relay");
     await app.press("id:hosts-back");
     await app.press("id:host-row-c3");
     await app.waitFor("id:host-detail");
