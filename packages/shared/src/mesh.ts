@@ -120,6 +120,7 @@ export type MeshRequest =
   | { type: "kept" }
   | { type: "enrol"; secret: string; kind: (typeof enrolledKinds)[number]; name: string }
   | { type: "join"; secret: string; person: string; address: MeshAddress }
+  | { type: "adopt"; secret: string; code: string }
   | { type: "sessions"; person: string; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
     from?: MeshParcelSource }
@@ -146,14 +147,14 @@ export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
 export type MeshLentRequest = Extract<MeshRequest, { type: "lent" }>;
 export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", ...meshSessionRequestTypes, "own", "through", "relay", "bundle", "parcel", "lent"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", ...meshSessionRequestTypes, "own", "through", "relay", "bundle", "parcel", "lent"];
 
 export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent"];
 
 export const meshPipeRequestTypes: readonly MeshRequest["type"][] = ["relay"];
 
 export function meshSlowRequest(request: MeshRequest): boolean {
-  if (request.type === "parcel") return true;
+  if (request.type === "parcel" || request.type === "adopt") return true;
   if (request.type === "lent") return request.action === "mcp-call" || request.action === "source-read";
   if (request.type === "session-create") return request.from !== undefined;
   if (request.type === "session") return request.action === "handover" || request.action === "backup";
@@ -279,6 +280,7 @@ export type MeshCode =
   | { kind: "join"; address: MeshAddress; secret: string; workspace: string };
 
 const CODE_PREFIX = { enrol: "mesh-enrol1.", join: "mesh-join1." } as const;
+const CODE_LENGTH = CODE_PREFIX.enrol.length + Math.ceil((meshLimits.addressBytes + 256) * 4 / 3);
 
 export function encodeMeshCode(code: MeshCode): string {
   const address = parseMeshAddress(code.address);
@@ -345,6 +347,8 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
     const address = parseMeshAddress(input.address);
     if (address) return { type: "join", secret: input.secret, person: input.person, address };
   }
+  if (input.type === "adopt" && only(input, ["type", "secret", "code"]) && text(input.secret, NONCE) && typeof input.code === "string" && input.code.length <= CODE_LENGTH
+    && decodeMeshCode(input.code)?.kind === "enrol") return { type: "adopt", secret: input.secret, code: input.code };
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)) {
     return { type: "sessions", person: input.person, workspace: input.workspace };
   }

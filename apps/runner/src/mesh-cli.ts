@@ -33,6 +33,8 @@ import { deviceKey, savedDeviceKey } from "./mesh/device-key.js";
 import { HostMesh, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
 import { irohTransport, meshReporter } from "./mesh/iroh.js";
 import { HostLogs } from "./mesh/logs.js";
+import { discover } from "./mesh/nearby.js";
+import { nearbyTarget, type NearbyHost } from "../../../packages/shared/src/mesh-nearby.js";
 import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
 import { ConnectorSetupError } from "./protocol.js";
 
@@ -50,6 +52,15 @@ This host:
   ping ADDRESS            Reach another host at the address its "pikibun mesh status"
                           shows, and say whether that went directly or through a relay
   sync                    Fetch what its peers have that it lacks, now
+  token                   Show this host's token. A device that finds this host on the
+                          same network (its LAN, a Tailscale or ZeroTier network)
+                          connects with it: an app that is nobody's device yet becomes
+                          one of yours, and one that is somebody's adds this host to
+                          their devices. While the host runs, also a code that does the
+                          same from anywhere. --new makes a new one, --off turns it off
+  discover                Look for hosts on this computer's networks: its LAN and
+                          ZeroTier networks, the Tailscale peers "tailscale status"
+                          lists, and each --at ADDRESS or name
 
 You and your devices:
   devices                 Your devices, oldest first: an older one outranks a newer one
@@ -296,15 +307,21 @@ Options:
   --browser               With enrol: the code enrols a browser, and nothing else
   --host DEVICE           With sessions: the device key, or its start, of a member's host
   --count N               With ping: how many times to ask, a second apart (default 4)
-  --timeout SECONDS       With ping: how long to wait for each answer (default 10)
+  --timeout SECONDS       With ping: how long to wait for each answer (default 10).
+                          With discover: for each address asked (default 1)
+  --new, --off            With token: make a new one, or turn it off
+  --at ADDRESS            With discover: also ask this address or name, such as a
+                          Tailscale or ZeroTier one (repeatable)
+  --no-tailscale          With discover: don't ask "tailscale status" for peers
   --help                  Show this help
 
 A code works once, for 15 minutes, and only while the host that showed it is running:
 where no host runs, "enrol" and "invite" wait for it to be used.
 
-A host uses iroh's public relays unless PIKIBUN_MESH_RELAYS, or "pikibun connect --relay",
-names others: https:// addresses, or http:// for a relay without a certificate ("none"
-for no relay: peers that can reach one of the host's own addresses still find it).
+A host uses the public relays, Pikibun's (relay.pikibun.com) and iroh's, unless
+PIKIBUN_MESH_RELAYS, or "pikibun connect --relay", names others: https:// addresses, or
+http:// for a relay without a certificate ("iroh" for iroh's alone; "none" for no relay:
+peers that can reach one of the host's own addresses still find it).
 `;
 
 const WAIT_FOR_CODE_MS = 15 * 60_000;
@@ -486,6 +503,31 @@ async function formerMember(context: Context, logs: HostLogs, workspace: string,
 
 const counted = (count: number, what: string): string => `${count} ${what}${count === 1 ? "" : "s"}`;
 
+export function tokenText(token: string | null, code: string | undefined, change?: "new" | "off"): string {
+  if (token === null) {
+    return "This host's token is off: nobody connects to it with one. Devices on its networks still find it (\"pikibun connect --no-discovery\" stops that).\n"
+      + "\"pikibun mesh token --new\" makes a new one.\n";
+  }
+  return `${token}\n\n${change === "new" ? "This is a new token: the one before it no longer works. " : ""}`
+    + "An app that finds this host on its network (on the same LAN, Tailscale or ZeroTier network) connects with it: under Hosts on this network, on its first screen\n"
+    + "or in Settings → Hosts. An app that is nobody's device yet becomes one of yours; one that is somebody's adds this host to their devices, if this host\n"
+    + "has no other device and shares no workspace with anyone. It works as often as it is given, until \"pikibun mesh token --new\" or --off:\n"
+    + "keep it as you would a password.\n"
+    + (code ? `\nFrom anywhere this host is reached, through its relay too, this code does the same as the token:\n${code}\n` : "\nWhile the host runs, this command also shows a code that does the same from anywhere, through its relay.\n");
+}
+
+export function discoveredText(found: readonly NearbyHost[], own: ReadonlySet<string>): string {
+  if (!found.length) {
+    return "No host answered. A host answers where it runs (\"pikibun connect\", or the app's host) without --no-discovery, on TCP port 47474 to 47477:\n"
+      + "a firewall between the two computers may hold that back. Name a host with --at to ask it directly.\n";
+  }
+  return found.map(host => {
+    const where = host.address.relay ? `, and through ${host.address.relay}` : "";
+    const whose = own.has(host.device) ? "one of your devices" : host.token ? "takes its token" : "its token is off";
+    return `${host.name}: ${whose}\n  device ${host.device}\n  found at ${host.at}${where}\n`;
+  }).join("");
+}
+
 export function adoptionText(adoption: Adoption): string {
   const { sessions } = adoption;
   const lines = [`${adoption.name} (${adoption.workspace}) was imported from ${adoption.source.server}, where it was workspace ${adoption.source.workspace},`,
@@ -578,7 +620,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
-    lark: { type: "boolean" },
+    lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -1247,6 +1289,25 @@ export async function meshMain(given: string[], write: Write = text => { process
     const { workspace } = await workspaceOf(context, rest[0]!);
     await act(context, { type: "rename", workspace, name: rest[1]! }, "none");
     write(`The workspace is now named ${rest[1]}.\n`);
+    return;
+  }
+  if (command === "token" && takes(0)) {
+    if (values.new && values.off) throw new ConnectorSetupError("Choose one of --new and --off.");
+    await mine(context);
+    const change = values.new ? "new" as const : values.off ? "off" as const : undefined;
+    const made = await act<{ token: string | null; code?: string }>(context, { type: "host-token", ...(change ? { change } : {}) }, "none");
+    write(tokenText(made.token, made.code, change));
+    return;
+  }
+  if (command === "discover" && takes(0)) {
+    const seconds = whole(values.timeout, 1, "timeout", 30);
+    const targets = (values.at ?? []).map(named);
+    const unknown = targets.find(item => nearbyTarget(item) === null);
+    if (unknown !== undefined) throw new ConnectorSetupError(`--at takes an address or a name, such as 192.168.1.20 or my-pc.tailnet.ts.net; this isn't one: ${unknown.slice(0, 100)}`);
+    write("Looking on this computer's networks" + (values["no-tailscale"] ? "" : ", and at the Tailscale peers it lists") + (targets.length ? `, and at ${targets.join(", ")}` : "") + "...\n");
+    const found = await discover({ named: targets, tailscale: values["no-tailscale"] !== true, timeoutMs: seconds * 1000 });
+    const own = await reader(context.directory).then(async kept => (kept ? new Set((await kept.logs.me()).state.devices.map(device => device.key)) : new Set<string>()), () => new Set<string>());
+    write(discoveredText(found, own));
     return;
   }
   throw new ConnectorSetupError(`Unknown mesh command: ${[command, ...rest].join(" ")}. Run "pikibun mesh --help".`);

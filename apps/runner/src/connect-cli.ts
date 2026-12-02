@@ -6,6 +6,7 @@ import { createConnector } from "./connector.js";
 import { SERVING, hostNotice, assertConnectorPlatform, assertPrerequisites, checkPrerequisites, defaultStateDir, loadConnectorModels, unsandboxedWarning, verifySandboxIsolation, isolationMessage } from "./connect-setup.js";
 import { ConnectorSetupError } from "./protocol.js";
 import { meshAnnouncer, meshRelays } from "./mesh/host.js";
+import { meshDiscovery } from "./mesh/nearby.js";
 import type { ResourceConfig } from "./resources.js";
 import { DEFAULT_WINDOWS_LIMITS, validWindowsLimits, windowsRuntimeDirectory, type SandboxBackendConfig } from "./sandbox-backend.js";
 
@@ -35,8 +36,16 @@ This machine's own setup, when the defaults don't fit:
   --state-dir PATH         This host's private state (default ~/.local/share/pikibun/connector)
   --relay URL              A relay other peers reach this host through where there is
                            no direct path: an https:// address, or http:// for a relay
-                           without a certificate (repeatable; "none" for no relay).
-                           Default: PIKIBUN_MESH_RELAYS, else iroh's public relays
+                           without a certificate (repeatable; "none" for no relay,
+                           "iroh" for iroh's public relays alone). Default:
+                           PIKIBUN_MESH_RELAYS, else the public relays: Pikibun's
+                           (relay.pikibun.com) and iroh's
+  --no-discovery           Don't answer the devices on this computer's networks (LAN,
+                           Tailscale, ZeroTier) that look for hosts. By default this
+                           host answers them on TCP port 47474 (or the next free of
+                           47475 to 47477), with its device key, name and address,
+                           to addresses of private networks only. Also
+                           PIKIBUN_MESH_DISCOVERY=off
   --bind ADDRESS           The address and port its endpoint listens on (default: any
                            address, on a port the system picks)
   --pi-agent-dir PATH      Pi config/auth directory (default: Pi's own getAgentDir())
@@ -156,7 +165,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: {
     help: { type: "boolean" }, server: { type: "string" }, "pairing-id": { type: "string" }, force: { type: "boolean" },
     "state-dir": { type: "string" }, "identity-dir": { type: "string" }, "pi-agent-dir": { type: "string" }, model: { type: "string", multiple: true },
-    relay: { type: "string", multiple: true }, bind: { type: "string" },
+    relay: { type: "string", multiple: true }, bind: { type: "string" }, "no-discovery": { type: "boolean" },
     resources: { type: "string" }, "build-caches": { type: "string" }, "allow-insecure-loopback": { type: "boolean" },
     "allow-faux": { type: "boolean" }, "allow-test-shell": { type: "boolean" }, "unsafe-no-sandbox": { type: "boolean" }, "sessions-leave-sandbox": { type: "boolean" }, "no-remote-installs": { type: "boolean" },
     "managed-extensions": { type: "boolean" }, "auto-cache-extensions": { type: "boolean" },
@@ -201,7 +210,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   if (unsandboxed) await confirmUnsandboxed();
   const isolation = !unsandboxed && !sandboxBackend ? await verifySandboxIsolation() : undefined;
   const connector = createConnector({
-    dataDir, mesh: { relays, ...(values.bind ? { bind: values.bind } : {}) }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }, relays, dataDir),
+    dataDir, mesh: { relays, ...(values.bind ? { bind: values.bind } : {}), nearby: values["no-discovery"] !== true && meshDiscovery() }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }, relays, dataDir),
     localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}),
     remoteExtensionInstalls: values["no-remote-installs"] !== true,
     ...(values["managed-extensions"] || values["no-managed-extensions"] ? { managedExtensions: values["managed-extensions"] === true } : {}),

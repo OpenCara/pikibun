@@ -1,7 +1,10 @@
 import type { HostFacet } from "./host-settings.js";
 import type { RemoteMcpTransport } from "../../../../packages/shared/src/remote-mcp.js";
 import { readFile, rm } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { nearbyAnswer, type NearbyAnswer } from "../../../../packages/shared/src/mesh-nearby.js";
+import { publicRelays } from "../../../../packages/shared/src/mesh-relays.js";
 import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
 import { MeshEndpoint, MeshError, type MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys.js";
@@ -15,6 +18,7 @@ import { deviceKey, savedDeviceKey } from "./device-key.js";
 import { irohTransport, meshReporter, type Iroh } from "./iroh.js";
 import { HostLogs, recoverySaved } from "./logs.js";
 import type { ServerSessions, SessionAuthority, SessionRuntime } from "./runtime.js";
+import { serveNearby, type NearbyServeOptions, type NearbyServing } from "./nearby.js";
 import { MeshSessions } from "./sessions.js";
 import { fileLogStore } from "./storage.js";
 
@@ -41,6 +45,7 @@ export interface HostMeshOptions {
   enrol?: string;
   host?: HostFacet;
   mcp?: RemoteMcpTransport;
+  nearby?: boolean | Omit<NearbyServeOptions, "log">;
   now?(): number;
 }
 
@@ -57,8 +62,9 @@ export interface MeshStatus {
 
 export function meshRelays(given?: readonly string[], env: string | undefined = process.env[MESH_RELAYS_ENV]): MeshRelays {
   const values = given?.length ? [...given] : (env ?? "").split(",").map(value => value.trim()).filter(Boolean);
-  if (!values.length) return "default";
+  if (!values.length || (values.length === 1 && values[0] === "public")) return publicRelays();
   if (values.length === 1 && values[0] === "none") return "none";
+  if (values.length === 1 && values[0] === "iroh") return "default";
   const invalid = values.find((value): boolean => !validRelayUrl(value));
   if (invalid !== undefined) throw new ConnectorSetupError(`A relay is an https:// address (http:// for one without a certificate), or "none" for no relay at all; this isn't one: ${invalid.replace(/[^\x21-\x7e]/g, "").slice(0, 100)}`);
   return values;
@@ -134,6 +140,7 @@ export class HostMesh {
   #introduceAgain = false;
   #warnUnintroduced = false;
   #runtime?: SessionRuntime;
+  #nearby?: NearbyServing;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: HostLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
     private readonly hooks: HostMeshHooks) {
@@ -187,6 +194,7 @@ export class HostMesh {
       mesh.#warnUnintroduced = options.enrol !== undefined;
       mesh.#record(pending.at(-1) ?? endpoint.address());
       await mesh.#recording;
+      if (options.nearby) await mesh.#serveNearby(options.nearby === true ? {} : options.nearby, options.name);
       if (options.background !== false) mesh.#background(directory, options.syncMs ?? SYNC_MS);
       return mesh;
     } catch (error) {
@@ -198,7 +206,24 @@ export class HostMesh {
 
   get device(): string { return this.endpoint.device; }
 
+  get nearbyPort(): number | undefined { return this.#nearby?.port; }
+
   address(): MeshAddress { return this.endpoint.address(); }
+
+  async #serveNearby(options: Omit<NearbyServeOptions, "log">, fallback: string | undefined): Promise<void> {
+    try {
+      await this.logs.hostToken(true);
+      this.#nearby = await serveNearby(() => this.nearbyAnswer(fallback), { ...options, ...(this.hooks.log ? { log: this.hooks.log } : {}) });
+    } catch (error) {
+      this.#failures.report("Answering the devices on this host's networks failed", error);
+    }
+  }
+
+  async nearbyAnswer(fallback?: string): Promise<NearbyAnswer> {
+    const { state } = await this.logs.me();
+    const name = state.devices.find(device => device.key === this.device)?.name ?? fallback ?? hostname();
+    return nearbyAnswer({ device: this.device, name, address: this.endpoint.address(), token: await this.logs.hostToken() !== undefined });
+  }
 
   #background(directory: string, every: number): void {
     this.#control = new MeshControl(meshDirectory(directory), this.logs, this.sessions, this.hooks.log);
@@ -251,6 +276,7 @@ export class HostMesh {
     this.#control?.stop();
     for (const timer of this.#timers) clearTimeout(timer);
     this.logs.close();
+    await this.#nearby?.close();
     await this.sessions.close();
     await this.endpoint.close();
     await this.#recording;
