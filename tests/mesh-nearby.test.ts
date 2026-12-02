@@ -350,5 +350,7 @@ test("pikibun mesh token shows the token, and while the host runs a code that do
   assert.equal((await laptop.logs.hostTokenInfo())?.expiresAt, undefined);
   assert.match(tokenText("abcde-fghjk-mnpqr-stvwx-yz012", undefined), /While the host runs/);
   assert.match(discoveredText([], new Set()), /No host answered/);
-  assert.match(discoveredText([{ device, name: "Mine", address: { device }, token: true, at: "10.0.0.2:47474" }], new Set([device])), /Mine: one of your devices/);
+  assert.match(discoveredText([{ device, name: "Mine", address: { device }, token: true, at: "10.0.0.2:47474" }], new Set([device])), /Mine: one of your devices\n.*\n {2}found at 10\.0\.0\.2:47474 \(LAN\)\n/);
+  assert.match(discoveredText([{ device, name: "Tail", address: { device }, token: true, at: "100.101.102.103:47474" }], new Set()), /found at 100\.101\.102\.103:47474 \(Tailscale\)/);
+  assert.match(discoveredText([{ device, name: "Zt", address: { device }, token: true, at: "10.147.17.5:47474" }], new Set(), [{ network: "zerotier", cidr: "10.147.17.1/24" }]), /found at 10\.147\.17\.5:47474 \(ZeroTier\)/);
 });

@@ -171,6 +171,40 @@ for one at `relay.pikibun.com`.
 - **Not set up.** `relay.pikibun.com` didn't resolve when this was built. Until it is served (an iroh relay of the
   same major version, with a certificate for that name, TCP 80 and 443 and UDP 7842 open), every peer uses iroh's.
 
+## Which network a host is reached on, and how
+
+Asked for after the above: each host's **network type** and **connection method**, in the app and on the command line
+(`packages/shared/src/mesh-network.ts`).
+
+- **The method is iroh's**: the path a connection has selected is direct (an IP path) or through a relay. A
+  connection's path (`MeshConnection.path`) now carries the other side's address on it too: an IP address and port,
+  or the relay's URL. The Node binding gives it as `remoteAddr`; the app's native module reads it from the selected
+  path's `remote_addr`; the browser's WebAssembly module doesn't give it, and a browser is always relayed. The
+  endpoint keeps only an address that parses as one (`pathAddress`), whatever the transport said.
+- **The network is read from that address**, since iroh doesn't name one: `127.0.0.0/8` and `::1` are this computer;
+  Tailscale's `100.64.0.0/10` and `fd7a:115c:a1e0::/48` are Tailscale; ZeroTier's IPv6 addresses (its 6PLANE
+  `fc00::/8`, and its RFC 4193 addresses, `fd` with `99:93` after the network's ID) are ZeroTier; the other private
+  ranges (RFC 1918, link-local, `fc00::/7`) are a LAN; anything else is the internet. A name found nearby goes by its
+  suffix (`.ts.net` Tailscale, `.zt` ZeroTier, `.local` and the like a LAN), and a single label says nothing.
+- **ZeroTier's IPv4 addresses are a private range of the network's choosing**, so by address alone they read as a
+  LAN. Where the device can list its interfaces (the command line, from Node's `networkInterfaces`), an address
+  inside the subnet of an interface named as ZeroTier names it (`zt*` on Linux, `feth*` on a Mac, `ZeroTier …` on
+  Windows), and likewise `tailscale*`. A hint wider than a `/8` is ignored. The app has no such list, and says LAN.
+  `100.64.0.0/10` is also carriers' shared address space, which a direct path between two peers rarely crosses, so
+  it is taken as Tailscale.
+- **A relayed connection is on the internet**, unless its relay's URL names a private address.
+- **What is shown is the connection this device holds now.** The app's door asks its endpoint for the path of the
+  connection it holds to each host it lists (`MeshEndpoint.path`, the one it dialled before one it accepted), just
+  after asking the host for its sessions or settings, and adds it to the host's row as `mesh.link`. A host it holds
+  no connection to, and one that is offline, say nothing of it. iroh may move a connection from the relay to a direct
+  path a few seconds after it opens, and the list refreshes every 10 seconds, so the first look may say Relay.
+- **Where it shows**: in **Settings → Hosts**, at the start of each connected host's row (its own, and those shared
+  with you), and as **Network** and **Connection** rows on its page; in the hosts found nearby, the network of the
+  address each answered at; in `pikibun mesh ping`, for each answer; and in `pikibun mesh discover`, for each host.
+
+Nothing here is new to whoever can see it: the address is the device's own peer's, and the row is shown only to the
+person whose device holds the connection.
+
 ## What it doesn't protect against
 
 - **Whoever is on a host's network learns that a Pikibun host runs there**, its key, its device name and its
@@ -220,3 +254,6 @@ for one at `relay.pikibun.com`.
 - **A host's own discovery of hosts**, and joining a host to another person's by its token from the command line.
 - **ZeroTier's own peers' list**: a network wider than the /24 around the device is found only by an address named.
 - **IPv6 sweeps**: only IPv6 addresses named are asked.
+- **The network and method against real networks**: the classification is checked on addresses
+  (`tests/mesh-network.test.ts`), and a path's address only over loopback. The native module's address on its path
+  was compiled by CI, not run against a host; and no relayed path was seen to give its relay's URL.

@@ -846,6 +846,10 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual(before.map(item => [item.name, item.online, item.mesh.state, item.mesh.creates, item.workspaceIds]).sort(),
     [["Away host", false, "unreachable", false, []], ["Shared host", true, "listed", false, []]], "a host that isn't there is named and said to be unreachable, and one that takes no sessions from this person says so");
   assert.match(before.find(item => item.name === "Away host")!.mesh.said ?? "", /\S/);
+  const link = before.find(item => item.name === "Shared host")!.mesh.link;
+  assert.deepEqual([link?.method, link?.network, link?.address === shared.address().direct?.[0], typeof link?.rttMs], ["direct", "local", true, "number"],
+    "the host reached is said to be reached directly, on which network, and at which address");
+  assert.equal(before.find(item => item.name === "Away host")!.mesh.link, undefined, "and one that isn't reached says nothing of how");
   assert.deepEqual(await ana.api(`/api/workspaces/${ws}/models`), { models: [] });
   await shared.sessions.share(ws, true);
   await until(() => ana.client.hosts(ws), found => found.some(item => item.offer === "accepted"), "the app hearing that the host is the workspace's");

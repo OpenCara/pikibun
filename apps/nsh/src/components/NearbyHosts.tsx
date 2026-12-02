@@ -1,5 +1,6 @@
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { meshNetworkNames, meshNetworkOf } from "../../../../packages/shared/src/mesh-network";
 import type { AppMesh, NearbyListing } from "../lib/mesh";
 import { createAction } from "../lib/resource";
 import { palette, radius, text } from "../theme";
@@ -10,7 +11,10 @@ const inputStyle = () => ({
   backgroundColor: palette().surface, borderColor: palette().borderStrong, color: palette().text, placeholderColor: palette().faint,
 });
 
-const where = (host: NearbyListing) => `At ${host.at}${host.address.relay ? ", and through its relay from anywhere" : ""}`;
+const where = (host: NearbyListing) => {
+  const network = meshNetworkOf(host.at);
+  return `${network ? `${meshNetworkNames[network]} · ` : ""}At ${host.at}${host.address.relay ? ", and through its relay from anywhere" : ""}`;
+};
 
 export const nearbyIntro = {
   enrol: "Hosts on this device's networks (its Wi-Fi or LAN, and Tailscale or ZeroTier networks) answer here. Connect to one with its token, which pikibun mesh token shows on the host: this device becomes one of that host's person's devices.",

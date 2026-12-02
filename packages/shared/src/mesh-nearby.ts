@@ -1,6 +1,7 @@
 import { base64url, IDENTITY_KEY } from "./identity.js";
 import { parseMeshAddress, type MeshAddress } from "./mesh.js";
 import { randomBytes, sha256 } from "./mesh-keys.js";
+import { hextets, octets } from "./mesh-network.js";
 
 export const NEARBY_PORT = 47474;
 export const NEARBY_PORTS = 4;
@@ -38,8 +39,6 @@ export type NearbyAsk = (url: string, timeoutMs: number) => Promise<unknown>;
 
 const DEVICE_NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 const HOST_NAME = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$/;
-const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-const IPV6 = /^[0-9a-f:.]{2,45}$/i;
 const LOCAL_SUFFIXES = [".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net", ".beta.tailscale.net", ".zt", ".localdomain"];
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -62,32 +61,6 @@ export function parseNearbyAnswer(value: unknown): Omit<NearbyHost, "at"> | null
   const address = parseMeshAddress(input.address);
   if (!address || address.device !== input.device) return null;
   return { device: input.device, name: input.name, address, token: input.token };
-}
-
-function octets(ip: string): number[] | null {
-  const found = IPV4.exec(ip);
-  if (!found) return null;
-  const parts = found.slice(1, 5).map(Number);
-  return parts.every((part, index) => part <= 255 && String(part) === found[index + 1]) ? parts : null;
-}
-
-function hextets(ip: string): number[] | null {
-  let text = ip.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
-  if (!IPV6.test(text) || !text.includes(":")) return null;
-  const embedded = /(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text);
-  if (embedded) {
-    const four = octets(embedded[1]!);
-    if (!four) return null;
-    text = `${text.slice(0, -embedded[1]!.length)}${((four[0]! << 8) | four[1]!).toString(16)}:${((four[2]! << 8) | four[3]!).toString(16)}`;
-  }
-  const halves = text.split("::");
-  if (halves.length > 2) return null;
-  const head = halves[0] ? halves[0].split(":") : [];
-  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
-  if ([...head, ...tail].some(part => !/^[0-9a-f]{1,4}$/.test(part))) return null;
-  const missing = 8 - head.length - tail.length;
-  if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
-  return [...head, ...Array<string>(halves.length === 2 ? missing : 0).fill("0"), ...tail].map(part => Number.parseInt(part, 16));
 }
 
 function privateV4([a, b]: number[]): boolean {

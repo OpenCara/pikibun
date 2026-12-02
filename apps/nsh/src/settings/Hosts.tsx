@@ -6,7 +6,7 @@ import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
-import { ConnectionStatus, createConnections, HostCapabilities, hostTone } from "../hosts";
+import { ConnectionStatus, createConnections, HostCapabilities, HostLinkRows, hostTone, linkHint } from "../hosts";
 import { CheckControl, Field, TextField } from "../form";
 import {
   Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyField, EmptyState, Feedback, FormSheet, Note, ResourceState, Row, Section, Small, StatusDot,
@@ -17,7 +17,7 @@ import { HostExtensionsSection } from "./host-extensions";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
 
-const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. Status refreshes every 10 seconds.";
+const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. A connected host's row says which network this device reaches it on (this computer, a LAN, Tailscale, ZeroTier or the internet) and how: directly, or through a relay. Status refreshes every 10 seconds.";
 
 const count = (value: number, singular: string, plural: string) => `${value} ${value === 1 ? singular : plural}`;
 const modelCount = (connector: ConnectorInfo) => {
@@ -47,7 +47,7 @@ function HostList(props: { connectors: ConnectorInfo[]; loading: boolean; error:
             <Each of={props.connectors} key={connector => connector.id}>
               {connector => (
                 <Row testID={`host-row-${connector().id}`} leading={<StatusDot tone={hostTone(connector())} />} title={connector().name} chevron
-                  hint={`${connector().role === "admin" ? `${connector().ownerName}'s host, you are an admin · ` : ""}${modelCount(connector())} · ${connector().workspaceIds.length ? `Shared with ${count(connector().workspaceIds.length, "workspace", "workspaces")}` : "Private"}`}
+                  hint={`${connector().role === "admin" ? `${connector().ownerName}'s host, you are an admin · ` : ""}${linkHint(connector())}${modelCount(connector())} · ${connector().workspaceIds.length ? `Shared with ${count(connector().workspaceIds.length, "workspace", "workspaces")}` : "Private"}`}
                   trailing={<ConnectionStatus connector={connector()} />}
                   onPress={() => props.go({ name: "settings", section: "hosts", id: connector().id })} />
               )}
@@ -114,7 +114,7 @@ function WorkspaceSharedHosts(props: { workspace: Workspace; trust: Trust }) {
       <If when={resource.data() && !shared().length}><Row title={props.workspace.name} hint="No hosts shared with you here" /></If>
       <Each of={shared()} key={connector => connector.id}>
         {connector => (
-          <CollapsibleRow leading={<StatusDot tone={hostTone(connector())} />} title={connector().name} hint={`${connector().ownerName} · ${props.workspace.name}`}
+          <CollapsibleRow leading={<StatusDot tone={hostTone(connector())} />} title={connector().name} hint={`${connector().ownerName} · ${linkHint(connector())}${props.workspace.name}`}
             trailing={<ConnectionStatus connector={connector()} />}>
             <HostCapabilities connector={connector()} />
             <Small>{connector().models.length ? connector().models.map(model => model.name).join(", ") : "No models offered"}</Small>
@@ -216,6 +216,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
         <View style={{ gap: 8 }}>
           <Card>
             <Row title="Status" trailing={<ConnectionStatus connector={connector()} />} />
+            <HostLinkRows connector={connector()} />
             <If when={owner() && !connector().online}>
               <Row title={connector().revokedAt ? "Pair again" : "Reconnect host"}
                 hint={connector().revokedAt ? "Revoked credentials cannot be reused; create a new pairing" : "Restart the saved connection on your host machine"}

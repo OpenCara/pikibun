@@ -1,6 +1,7 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
 import { decodeMeshCode, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { listSessions } from "../../shared/src/mesh-asks";
+import { meshLink } from "../../shared/src/mesh-network";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
 import type { MeshKeep } from "../../shared/src/mesh-storage";
@@ -515,11 +516,18 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return { ...fields, modelId: fields.modelId.slice(device.length + 1) };
   }
 
+  async function withLink(row: MeshHost): Promise<MeshHost> {
+    const path = await client.endpoint.path(row.id).catch(() => undefined);
+    if (!path) return row;
+    return { ...row, mesh: { ...row.mesh, link: meshLink(path) } };
+  }
+
   async function withSettings(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
     const own = new Map((await client.ownHosts()).map(host => [host.device, host]));
-    return Promise.all(rows.map(async row => {
-      const host = own.get(row.id);
+    return Promise.all(rows.map(async listed => {
+      const host = own.get(listed.id);
       const said = host ? await describedHost(host) : undefined;
+      const row = await withLink(listed);
       if (!said) return row;
       const sandboxed = said.sandbox === true && said.unsandboxed !== true;
       return {

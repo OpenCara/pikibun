@@ -265,8 +265,12 @@ test("pikibun mesh shows a host's key, whose device it is and its address, and r
 
   const reached = await run("ping", address!, "--count", "1");
   assert.ok(reached.startsWith(`Reaching device ${mesh.device}\n`), reached);
-  assert.match(reached, /\n {2}1: answered in \d+ ms, directly\nAnswered 1 of 1\.\n$/);
+  assert.match(reached, /\n {2}1: answered in \d+ ms, directly on this computer \(127\.0\.0\.1:\d+\)\nAnswered 1 of 1\.\n$/);
   assert.equal(reachedLine(2, 310, { kind: "relay", rttMs: 300 }), "  2: answered in 310 ms, through a relay");
+  assert.equal(reachedLine(3, 320, { kind: "relay", address: "https://relay.pikibun.com/" }), "  3: answered in 320 ms, through the relay relay.pikibun.com");
+  assert.equal(reachedLine(4, 9, { kind: "direct", address: "192.168.1.20:41234" }), "  4: answered in 9 ms, directly over the LAN (192.168.1.20:41234)");
+  assert.equal(reachedLine(5, 9, { kind: "direct", address: "10.147.17.5:41234" }, [{ network: "zerotier", cidr: "10.147.17.9/24" }]), "  5: answered in 9 ms, directly over ZeroTier (10.147.17.5:41234)");
+  assert.equal(reachedLine(6, 9, { kind: "unknown" }), "  6: answered in 9 ms, by a path iroh didn't name");
 
   await assert.rejects(run("ping", "mesh1.nothing"), (error: unknown) => error instanceof ConnectorSetupError && /isn't a mesh address/.test(error.message));
   await assert.rejects(run("ping", encodeMeshAddress({ device: mesh.device })), /nowhere to reach it/);

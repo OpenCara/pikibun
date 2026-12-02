@@ -19,8 +19,8 @@ function stream(native: NativeStream): MeshStream {
 }
 
 function pathOf(native: NativeConnection): MeshPath {
-  const { kind, rttMs } = native.path();
-  return { kind: kind === "direct" || kind === "relay" ? kind : "unknown", ...(typeof rttMs === "number" ? { rttMs } : {}) };
+  const { kind, rttMs, address } = native.path() as { kind: string; rttMs?: number | null; address?: string | null };
+  return { kind: kind === "direct" || kind === "relay" ? kind : "unknown", ...(typeof rttMs === "number" ? { rttMs } : {}), ...(typeof address === "string" ? { address } : {}) };
 }
 
 function connection(native: NativeConnection): MeshConnection {

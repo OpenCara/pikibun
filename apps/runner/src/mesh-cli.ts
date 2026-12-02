@@ -1,7 +1,7 @@
 import { importedSettings } from "../../../packages/shared/src/mesh-import.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, unlink } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -35,6 +35,7 @@ import { irohTransport, meshReporter } from "./mesh/iroh.js";
 import { HostLogs } from "./mesh/logs.js";
 import { discover } from "./mesh/nearby.js";
 import { nearbyTarget, type NearbyHost } from "../../../packages/shared/src/mesh-nearby.js";
+import { meshInterfaces, meshLink, meshLinkSentence, meshNetworkNames, meshNetworkOf, type MeshInterface } from "../../../packages/shared/src/mesh-network.js";
 import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
 import { ConnectorSetupError } from "./protocol.js";
 
@@ -50,7 +51,9 @@ This host:
   status                  Its device key, whose device it is and, while it runs, the
                           address other peers reach it at
   ping ADDRESS            Reach another host at the address its "pikibun mesh status"
-                          shows, and say whether that went directly or through a relay
+                          shows, and say whether that went directly (and over which
+                          network: the LAN, Tailscale, ZeroTier or the internet) or
+                          through a relay
   sync                    Fetch what its peers have that it lacks, now
   token                   Show this host's token. A device that finds this host on the
                           same network (its LAN, a Tailscale or ZeroTier network)
@@ -338,9 +341,8 @@ export function allowedLine(item: Refused): string {
   return `${item.person}${item.device ? `, from device ${item.device}` : ""}\n    ${what}${item.session ? ` in session ${item.session}` : ""}: ${item.count} time${item.count === 1 ? "" : "s"}, from ${item.first} until ${item.last}\n    now ${why}${change}\n`;
 }
 
-export function reachedLine(index: number, milliseconds: number, path: MeshPath): string {
-  const how = path.kind === "direct" ? "directly" : path.kind === "relay" ? "through a relay" : "by a path iroh didn't name";
-  return `  ${index}: answered in ${milliseconds} ms, ${how}`;
+export function reachedLine(index: number, milliseconds: number, path: MeshPath, interfaces: readonly MeshInterface[] = []): string {
+  return `  ${index}: answered in ${milliseconds} ms, ${meshLinkSentence(meshLink(path, interfaces))}`;
 }
 
 function stateDirectory(given: string | undefined): string {
@@ -409,7 +411,7 @@ async function ping(target: MeshAddress, count: number, timeoutMs: number, write
       try {
         const answer = await mesh.ping(target, { timeoutMs });
         reached++;
-        write(`${reachedLine(index, answer.milliseconds, answer.path)}\n`);
+        write(`${reachedLine(index, answer.milliseconds, answer.path, meshInterfaces(networkInterfaces()))}\n`);
       } catch (error) {
         last = error instanceof MeshError ? error.message : "The peer couldn't be reached";
         write(`  ${index}: ${last}\n`);
@@ -520,7 +522,7 @@ export function tokenText(token: string | null, code: string | undefined, change
     + (code ? `\nFrom anywhere this host is reached, through its relay too, this code does the same as the token:\n${code}\n` : "\nWhile the host runs, this command also shows a code that does the same from anywhere, through its relay.\n");
 }
 
-export function discoveredText(found: readonly NearbyHost[], own: ReadonlySet<string>): string {
+export function discoveredText(found: readonly NearbyHost[], own: ReadonlySet<string>, interfaces: readonly MeshInterface[] = []): string {
   if (!found.length) {
     return "No host answered. A host answers where it runs (\"pikibun connect\", or the app's host) without --no-discovery, on TCP port 47474 to 47477:\n"
       + "a firewall between the two computers may hold that back. Name a host with --at to ask it directly.\n";
@@ -528,7 +530,8 @@ export function discoveredText(found: readonly NearbyHost[], own: ReadonlySet<st
   return found.map(host => {
     const where = host.address.relay ? `, and through ${host.address.relay}` : "";
     const whose = own.has(host.device) ? "one of your devices" : host.token ? "takes its token" : "its token is off";
-    return `${host.name}: ${whose}\n  device ${host.device}\n  found at ${host.at}${where}\n`;
+    const network = meshNetworkOf(host.at, interfaces);
+    return `${host.name}: ${whose}\n  device ${host.device}\n  found at ${host.at}${network ? ` (${meshNetworkNames[network]})` : ""}${where}\n`;
   }).join("");
 }
 
@@ -1311,7 +1314,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     write("Looking on this computer's networks" + (values["no-tailscale"] ? "" : ", and at the Tailscale peers it lists") + (targets.length ? `, and at ${targets.join(", ")}` : "") + "...\n");
     const found = await discover({ named: targets, tailscale: values["no-tailscale"] !== true, timeoutMs: seconds * 1000 });
     const own = await reader(context.directory).then(async kept => (kept ? new Set((await kept.logs.me()).state.devices.map(device => device.key)) : new Set<string>()), () => new Set<string>());
-    write(discoveredText(found, own));
+    write(discoveredText(found, own, meshInterfaces(networkInterfaces())));
     return;
   }
   throw new ConnectorSetupError(`Unknown mesh command: ${[command, ...rest].join(" ")}. Run "pikibun mesh --help".`);

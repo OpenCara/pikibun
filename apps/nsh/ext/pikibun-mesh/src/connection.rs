@@ -1,4 +1,7 @@
-use iroh::endpoint::{Connection, VarInt};
+use iroh::{
+    TransportAddr,
+    endpoint::{Connection, VarInt},
+};
 use nsh_core::prelude::*;
 
 use crate::{
@@ -14,6 +17,9 @@ pub struct MeshPath {
     /// Its round trip in milliseconds, where known.
     #[prop(skip_none)]
     pub rtt_ms: Option<f64>,
+    /// The other side's address on it: an IP address and port, or the relay's URL.
+    #[prop(skip_none)]
+    pub address: Option<String>,
 }
 
 /// A connection to a peer, whose key iroh proved.
@@ -68,8 +74,13 @@ impl MeshConnection {
             Some(path) => MeshPath {
                 kind: if path.is_relay() { "relay" } else if path.is_ip() { "direct" } else { "unknown" }.to_owned(),
                 rtt_ms: Some((path.rtt().as_secs_f64() * 1000.0).round()),
+                address: match path.remote_addr() {
+                    TransportAddr::Ip(socket) => Some(socket.to_string()),
+                    TransportAddr::Relay(url) => Some(url.as_str().to_owned()),
+                    _ => None,
+                },
             },
-            None => MeshPath { kind: "unknown".to_owned(), rtt_ms: None },
+            None => MeshPath { kind: "unknown".to_owned(), rtt_ms: None, address: None },
         }
     }
 

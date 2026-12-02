@@ -5,6 +5,7 @@ import {
   validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshEndpointRequest, type MeshFrame, type MeshHandledRequest, type MeshRequest, type MeshResponse,
 } from "./mesh.js";
+import { pathAddress } from "./mesh-network.js";
 import { connectionProofLimits, newProofNonce, verifyConnectionProof, type ConnectionChallenge, type ConnectionProof } from "./mesh-proof.js";
 import type {
   MeshConnection, MeshIncoming, MeshPath, MeshRecvStream, MeshRelays, MeshSendStream, MeshStream, MeshTransport, MeshTransportEndpoint, MeshWatch,
@@ -187,7 +188,8 @@ async function pathOf(connection: MeshConnection): Promise<MeshPath> {
   try {
     const path = await within(connection.path(), PATH_TIMEOUT);
     const kind = path.kind === "direct" || path.kind === "relay" ? path.kind : "unknown";
-    return { kind, ...(typeof path.rttMs === "number" && Number.isFinite(path.rttMs) ? { rttMs: Math.round(path.rttMs) } : {}) };
+    const address = pathAddress(kind, path.address);
+    return { kind, ...(typeof path.rttMs === "number" && Number.isFinite(path.rttMs) ? { rttMs: Math.round(path.rttMs) } : {}), ...(address ? { address } : {}) };
   } catch {
     return { kind: "unknown" };
   }
@@ -283,6 +285,15 @@ export class MeshEndpoint {
     if (hint.until > this.#now()) return hint.direct;
     this.#hints.delete(device);
     return [];
+  }
+
+  async path(device: string): Promise<MeshPath | undefined> {
+    let found: Link | undefined;
+    for (const link of this.#links.values()) {
+      if (link.gone.signal.aborted || (link.key !== device && link.proven?.device !== device)) continue;
+      if (!found || (link.dialled && !found.dialled)) found = link;
+    }
+    return found ? pathOf(found.connection) : undefined;
   }
 
   reaches(key: string): boolean {
