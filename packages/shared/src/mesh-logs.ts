@@ -33,6 +33,7 @@ const FOLLOW_FILE = "follow.json";
 const ENROLLER_FILE = "enroller.json";
 const HOST_TOKEN_FILE = "host-token.json";
 const ADOPT_TIMEOUT = 90_000;
+const TOKEN_HOURS = 24;
 const OFFER_MINUTES = 15;
 const BROWSER_DAYS = 7;
 const ANNOUNCE_TIMEOUT = 8_000;
@@ -374,30 +375,43 @@ export class MeshLogs {
     return await this.keep.read(await offerFile(secret)).catch(() => undefined) !== undefined;
   }
 
-  async #savedToken(): Promise<{ token?: string; off?: true } | undefined> {
+  async #savedToken(): Promise<{ token?: string; expiresAt?: string; off?: true; expired?: true } | undefined> {
     if (this.options.kind !== "host") return undefined;
     try {
-      const value = JSON.parse(await this.keep.read(HOST_TOKEN_FILE) ?? "null") as { version?: unknown; token?: unknown; off?: unknown } | null;
+      const value = JSON.parse(await this.keep.read(HOST_TOKEN_FILE) ?? "null") as { version?: unknown; token?: unknown; off?: unknown; expiresAt?: unknown } | null;
       if (value?.version !== 1) return undefined;
       if (value.off === true) return { off: true };
-      return typeof value.token === "string" && HOST_TOKEN.test(value.token) ? { token: value.token } : undefined;
+      if (typeof value.token !== "string" || !HOST_TOKEN.test(value.token)) return undefined;
+      if (value.expiresAt === undefined) return { token: value.token };
+      if (typeof value.expiresAt !== "string" || !(Date.parse(value.expiresAt) > this.#now())) return { expired: true };
+      return { token: value.token, expiresAt: value.expiresAt };
     } catch {
       return undefined;
     }
   }
 
-  async hostToken(make = false): Promise<string | undefined> {
-    if (this.options.kind !== "host") throw new MeshError(400, "Only a host has a token");
-    const saved = await this.#savedToken();
-    if (saved?.token || saved?.off || !make) return saved?.token;
-    await this.keep.create(HOST_TOKEN_FILE, JSON.stringify({ version: 1, token: newHostToken(), createdAt: new Date(this.#now()).toISOString() }));
-    return (await this.#savedToken())?.token;
+  #tokenFile(keep: boolean): string {
+    const now = this.#now();
+    return JSON.stringify({ version: 1, token: newHostToken(), createdAt: new Date(now).toISOString(), ...(keep ? {} : { expiresAt: new Date(now + TOKEN_HOURS * 3600_000).toISOString() }) });
   }
 
-  async setHostToken(change: "new" | "off"): Promise<string | undefined> {
+  async hostTokenInfo(make = false): Promise<{ token: string; expiresAt?: string } | undefined> {
     if (this.options.kind !== "host") throw new MeshError(400, "Only a host has a token");
-    const at = new Date(this.#now()).toISOString();
-    await this.keep.write(HOST_TOKEN_FILE, JSON.stringify(change === "off" ? { version: 1, off: true, at } : { version: 1, token: newHostToken(), createdAt: at }));
+    const saved = await this.#savedToken();
+    if (saved?.token || saved?.off || !make) return saved?.token ? { token: saved.token, ...(saved.expiresAt ? { expiresAt: saved.expiresAt } : {}) } : undefined;
+    if (saved?.expired) await this.keep.write(HOST_TOKEN_FILE, this.#tokenFile(false));
+    else await this.keep.create(HOST_TOKEN_FILE, this.#tokenFile(false));
+    const made = await this.#savedToken();
+    return made?.token ? { token: made.token, ...(made.expiresAt ? { expiresAt: made.expiresAt } : {}) } : undefined;
+  }
+
+  async hostToken(make = false): Promise<string | undefined> {
+    return (await this.hostTokenInfo(make))?.token;
+  }
+
+  async setHostToken(change: "new" | "off", options: { keep?: boolean } = {}): Promise<string | undefined> {
+    if (this.options.kind !== "host") throw new MeshError(400, "Only a host has a token");
+    await this.keep.write(HOST_TOKEN_FILE, change === "off" ? JSON.stringify({ version: 1, off: true, at: new Date(this.#now()).toISOString() }) : this.#tokenFile(options.keep === true));
     return (await this.#savedToken())?.token;
   }
 
@@ -495,6 +509,7 @@ export class MeshLogs {
     }
     const joined = await this.enrolWith(code);
     await this.enrolledBy(code.address);
+    await this.setHostToken("new").catch(error => this.#report("Replacing this host's token after it joined another identity failed", error));
     return { type: "enrolled", person: joined };
   }
 

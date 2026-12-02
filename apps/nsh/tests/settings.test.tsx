@@ -299,6 +299,7 @@ describe("settings", () => {
     expect(app.shows(`id:nearby-connect-${friend.device}`)).toBe(false);
     await app.press(`id:nearby-connect-${spare.device}`);
     await app.waitFor("id:nearby-token");
+    expect(app.texts().some(text => text.includes("run pikibun mesh join with it on Spare"))).toBe(true);
     await app.type("id:nearby-token", token);
     await app.press("id:nearby-token-connect");
     await app.waitFor("id:nearby-connected");

@@ -74,6 +74,9 @@ export function NearbyHosts(props: { mesh: AppMesh; mode: "enrol" | "add"; conne
                   : `On ${host().name}, pikibun mesh token shows it. Connect only to a host that is yours, or whose person you are: this device then acts as them.`}</Small>
                 <Button testID="nearby-token-connect" variant="primary" block icon="key" label={connecting.busy() ? "Connecting" : props.mode === "add" ? `Add ${host().name}` : `Connect to ${host().name}`}
                   busy={connecting.busy()} disabled={connecting.busy() || !token().trim()} onPress={() => connect(host())} />
+                <If when={props.mode === "add"}>
+                  <Small testID="nearby-join-instead">{`Or, without its token: show a code under Settings → Profile → Devices → Enrol a device, and run pikibun mesh join with it on ${host().name}. A code works once, for fifteen minutes, and leaves nothing on the host.`}</Small>
+                </If>
               </View>
             </If>
           </View>

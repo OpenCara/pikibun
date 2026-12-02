@@ -213,22 +213,24 @@ export async function findNearby(search: NearbySearch): Promise<NearbyHost[]> {
   const timeoutMs = search.timeoutMs ?? nearbyLimits.timeoutMs;
   const named = [...new Set((search.named ?? []).map(nearbyTarget).filter((item): item is string => item !== null))].slice(0, nearbyLimits.named);
   const swept = [...new Set((search.swept ?? []).map(nearbyTarget).filter((item): item is string => item !== null && !named.includes(item)))];
-  const queue: { target: string; port: number; first: boolean }[] = [
-    ...named.flatMap(target => Array.from({ length: ports }, (_, index) => ({ target, port: base + index, first: false }))),
-    ...swept.map(target => ({ target, port: base, first: true })),
+  let order = 0;
+  const queue: { target: string; port: number; first: boolean; order: number }[] = [
+    ...named.flatMap(target => Array.from({ length: ports }, (_, index) => ({ target, port: base + index, first: false, order: order++ }))),
+    ...swept.map(target => ({ target, port: base, first: true, order: order++ })),
   ];
-  const found = new Map<string, NearbyHost>();
+  const found = new Map<string, NearbyHost & { order: number }>();
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       if (search.signal?.aborted || found.size >= nearbyLimits.hosts) return;
       const answer = parseNearbyAnswer(await ask(nearbyUrl(next.target, next.port), timeoutMs).catch(() => undefined));
       if (!answer) continue;
-      if (next.first) for (let index = 1; index < ports; index++) queue.push({ target: next.target, port: base + index, first: false });
-      if (!found.has(answer.device)) found.set(answer.device, { ...answer, at: next.target.includes(":") ? `[${next.target}]:${next.port}` : `${next.target}:${next.port}` });
+      if (next.first) for (let index = 1; index < ports; index++) queue.push({ target: next.target, port: base + index, first: false, order: order++ });
+      const known = found.get(answer.device);
+      if (!known || next.order < known.order) found.set(answer.device, { ...answer, at: next.target.includes(":") ? `[${next.target}]:${next.port}` : `${next.target}:${next.port}`, order: next.order });
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(search.concurrency ?? nearbyLimits.concurrency, 128)) }, worker));
-  return [...found.values()].sort((left, right) => left.name.localeCompare(right.name) || left.device.localeCompare(right.device));
+  return [...found.values()].map(({ device, name, address, token, at }) => ({ device, name, address, token, at })).sort((left, right) => left.name.localeCompare(right.name) || left.device.localeCompare(right.device));
 }
 
 export function reachedAt(host: NearbyHost): string[] {

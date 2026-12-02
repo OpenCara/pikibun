@@ -94,14 +94,17 @@ other host has one once `pikibun mesh token` is run on it: five groups of five l
 random bits, in Crockford's alphabet so that `O`, `I` and `L` read as the digits they look like. It is kept in the
 host's state (`mesh/host-token.json`, `0600` in the host's `0700` directory, as its recovery code is), and in no log.
 
-- `pikibun mesh token` shows it, and while the host runs, a code (`mesh-enrol1.…`) that carries the host's address,
-  its person and the token. **Unlike every other code, it works as often as it is used**: it is how a device that
-  isn't on the host's network connects to it, through its relay.
+- **It works for a day** (**proposed**), as often as it is given within it. After that the host says it takes no
+  token, and makes a new one when it next starts or `pikibun mesh token` is run. `pikibun mesh token --keep` makes
+  one that doesn't expire, for a host whose owner wants one standing.
+- `pikibun mesh token` shows it and when it ends, and while the host runs, a code (`mesh-enrol1.…`) that carries the
+  host's address, its person and the token. **Unlike every other code, it works as often as it is used** while the
+  token does: it is how a device that isn't on the host's network connects to it, through its relay.
 - `pikibun mesh token --new` makes another, and the one before it stops working at once. `--off` turns it off: the
   host says so in its answer, and nobody connects with a token until `--new`.
-- **The token is a standing secret**, as a password is: whoever has it becomes a device of the host's person, with
-  every right a device has, until they are removed. Devices enrolled with it stay enrolled after `--new`; `pikibun mesh
-  devices` and `remove` deal with them.
+- **The token is a password while it lasts**: whoever has it becomes a device of the host's person, with every right
+  a device has, until they are removed. Devices enrolled with it stay enrolled after it ends; `pikibun mesh devices`
+  and `remove` deal with them.
 
 ### Proving it, both ways
 
@@ -131,6 +134,14 @@ host's key, and is answered only by the host with that key.
   where that identity would lose nothing** (**proposed**): where the host is its person's only device, and its person
   shares no workspace with anyone. Otherwise it refuses, and says to connect the app with the token instead, or to run
   `pikibun mesh join` on the host. A code the app made and the host didn't use is deleted when the host refuses.
+  **Once it has joined, the host makes itself a new token**: the one shown on its screen while it was a new
+  identity's would otherwise go on enrolling devices into the identity it joined.
+- **Which way to add a new host.** Two ways do the same, and the app offers both. The token, given in the app, is
+  quick to type and needs nothing run on the host. A code from the app (**Settings → Profile → Devices**), given to
+  `pikibun mesh join` on the host, works once and for fifteen minutes, and leaves nothing standing on the host, so it
+  is the one to prefer where pasting into the host is easy. Both need someone at the host's console: one to read the
+  token, the other to type the code. The secret always comes from the side that already holds the identity being
+  joined, and a host never looks for apps: an app holds no listening port, and a phone's or a page's can't be reached.
 - **A host of another identity, found by an app that is somebody's, offers nothing else.** Nothing here makes one
   person a member of another's workspace: that is an invitation's.
 
@@ -165,9 +176,9 @@ for one at `relay.pikibun.com`.
 - **Whoever is on a host's network learns that a Pikibun host runs there**, its key, its device name and its
   addresses, as a printer's or a NAS's name is learned. Its person isn't said. A host started with `--no-discovery`
   isn't found, and is reached as before.
-- **A token is a password.** Whoever reads it on the host's screen, or from its state directory, can make themselves
-  a device of its person, and take a new host for their own. It is shown only to the host's own user, and kept as
-  the device key is.
+- **A token is a password for a day.** Whoever reads it on the host's screen, or from its state directory, can make
+  themselves a device of its person until it ends, and take a new host for their own. It is shown only to the host's
+  own user, and kept as the device key is. One made with `--keep` lasts until it is replaced.
 - **A device on the network can answer in a host's name.** It gets nothing for it ([proving it](#proving-it-both-ways)),
   and the list shows its name as given: the app tells it apart from a known host only by its key.
 - **A sweep looks like a scan** to a network's monitoring. It is asked for, and bounded.
@@ -185,10 +196,12 @@ for one at `relay.pikibun.com`.
   for a second app, a new token ending the old, and one turned off ending both.
 - An app that is somebody's adding a new host, and refused for a host whose identity has another device, one in a
   workspace with others, a wrong token, and an app that is nobody's.
+- A token's day: past it the host takes none and says so, makes another when asked, and one made to keep lasts.
+- After an adoption, the token shown before enrols nobody, and the host's new one is what it takes.
 - An impostor that answers `host-token` in a host's name, given nothing after, never the token, and what it was
   given refused by the real host.
 - A host found nearby dialled at the address it answered with, where the address given named nowhere.
-- `pikibun mesh token`, its code enrolling two apps, `--new` and `--off`.
+- `pikibun mesh token`, when it ends, its code enrolling two apps, `--new`, `--keep` and `--off`.
 - `tests/mesh.test.ts`: the relays a host uses, and that iroh's four are the ones its binding names.
 - The app's tests (`apps/nsh/tests`, on a stand-in for its mesh): the first screen looks for nothing until asked,
   lists the hosts found with the one that takes no token said so, sends the token of the one chosen and the names

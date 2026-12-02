@@ -127,8 +127,9 @@ A device is enrolled, and a workspace joined, by a code that an enrolled device 
   is used.
 - **With the recovery code**, a host enrols itself (`pikibun mesh recover`), from the log any host of one of the
   person's workspaces keeps.
-- **A host's token is a code that doesn't run out** (proposed): it enrols a host or an app as often as it is given,
-  until it is replaced or turned off, and lets an app that is somebody's add a new host to its person's devices. It
+- **A host's token is a code that lasts a day** (proposed), or until it is replaced or turned off, unless kept: it
+  enrols a host or an app as often as it is given, and lets an app that is somebody's add a new host to its person's
+  devices, after which the host makes itself a new one. It
   is proven rather than sent (`host-token`), and an adoption is its own request (`adopt`)
   ([how, and why](mesh-nearby.md#a-hosts-token)).
 
