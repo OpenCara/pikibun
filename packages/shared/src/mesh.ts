@@ -121,6 +121,7 @@ export type MeshRequest =
   | { type: "enrol"; secret: string; kind: (typeof enrolledKinds)[number]; name: string }
   | { type: "join"; secret: string; person: string; address: MeshAddress }
   | { type: "adopt"; secret: string; code: string }
+  | { type: "host-token"; proof: string }
   | { type: "sessions"; person: string; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
     from?: MeshParcelSource }
@@ -147,7 +148,7 @@ export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
 export type MeshLentRequest = Extract<MeshRequest, { type: "lent" }>;
 export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", ...meshSessionRequestTypes, "own", "through", "relay", "bundle", "parcel", "lent"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", ...meshSessionRequestTypes, "own", "through", "relay", "bundle", "parcel", "lent"];
 
 export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent"];
 
@@ -178,6 +179,7 @@ export type MeshResponse =
   | { type: "ok" }
   | { type: "kept"; logs: string[] }
   | { type: "enrolled"; person: string }
+  | { type: "host-token"; proof: string }
   | { type: "joined"; workspace: string; role: (typeof invitedRoles)[number] }
   | { type: "sessions"; workspace: string; sessions: MeshSessionSummary[]; creates: boolean; models: MeshModel[] }
   | { type: "session"; status: number; body: unknown }
@@ -349,6 +351,7 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   }
   if (input.type === "adopt" && only(input, ["type", "secret", "code"]) && text(input.secret, NONCE) && typeof input.code === "string" && input.code.length <= CODE_LENGTH
     && decodeMeshCode(input.code)?.kind === "enrol") return { type: "adopt", secret: input.secret, code: input.code };
+  if (input.type === "host-token" && only(input, ["type", "proof"]) && text(input.proof, DIGEST)) return { type: "host-token", proof: input.proof };
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)) {
     return { type: "sessions", person: input.person, workspace: input.workspace };
   }
@@ -494,6 +497,7 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
     return { type: "log-ops", entries: [...input.entries] as unknown[] };
   }
   if (input.type === "enrolled" && only(input, ["type", "person"]) && typeof input.person === "string" && LOG_ID.test(input.person)) return { type: "enrolled", person: input.person };
+  if (input.type === "host-token" && only(input, ["type", "proof"]) && typeof input.proof === "string" && DIGEST.test(input.proof)) return { type: "host-token", proof: input.proof };
   if (input.type === "joined" && only(input, ["type", "workspace", "role"]) && typeof input.workspace === "string" && LOG_ID.test(input.workspace) && (invitedRoles as readonly unknown[]).includes(input.role)) {
     return { type: "joined", workspace: input.workspace, role: input.role as (typeof invitedRoles)[number] };
   }

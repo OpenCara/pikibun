@@ -10,7 +10,8 @@ import { meshDiscovery, serveNearby } from "../apps/runner/src/mesh/nearby.js";
 import { discoveredText, meshMain, tokenText } from "../apps/runner/src/mesh-cli.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { decodeMeshCode, parseMeshRequest } from "../packages/shared/src/mesh.js";
-import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { randomBytes } from "../packages/shared/src/mesh-keys.js";
 import {
   findNearby, HOST_TOKEN, hostToken, NEARBY_PATH, nearbyAnswer, nearbyHostAllowed, nearbySweep, nearbyTarget, newHostToken, parseNearbyAnswer, privateAddress, reachedAt, tailscalePeers,
   type NearbyHost,
@@ -122,6 +123,8 @@ test("a host's token is five groups of five, read back however it was typed", ()
   for (const invalid of [undefined, 5, "", "abcde-fghjk", "abcde-fghjk-mnpqr-stvwx-yz01u", "abcde-fghjk-mnpqr-stvwx-yz0123", "x".repeat(100)]) assert.equal(hostToken(invalid), undefined, String(invalid));
   const code = "mesh-enrol1.x";
   assert.equal(parseMeshRequest({ type: "adopt", secret: newHostToken(), code }), null, "an adoption carries a code that enrols a device");
+  assert.deepEqual(parseMeshRequest({ type: "host-token", proof: "p".repeat(43) }), { type: "host-token", proof: "p".repeat(43) });
+  for (const invalid of [{ type: "host-token" }, { type: "host-token", proof: newHostToken() }, { type: "host-token", proof: "p".repeat(43), token: "x" }]) assert.equal(parseMeshRequest(invalid), null);
 });
 
 test("discovery is on unless PIKIBUN_MESH_DISCOVERY turns it off", () => {
@@ -189,7 +192,7 @@ test("an app that is nobody's finds a host nearby and becomes one of its person'
   assert.deepEqual(listed.map(item => [item.device, item.name, item.whose, item.token]), [[laptop.device, "Laptop", "other", true]]);
 
   await assert.rejects(phone.enrolByToken(listed[0]!.address, "not a token"), refused(400, /isn't a host's token/));
-  await assert.rejects(phone.enrolByToken(listed[0]!.address, newHostToken()), refused(403, /isn't valid here/));
+  await assert.rejects(phone.enrolByToken(listed[0]!.address, newHostToken()), refused(403, /isn't this host's token/));
   assert.equal(await phone.identity(), undefined);
   assert.equal(await phone.enrolByToken(listed[0]!.address, token.toUpperCase()), laptop.person);
   assert.deepEqual((await laptop.logs.me()).state.devices.map(item => [item.key, item.kind]), [[laptop.device, "host"], [phone.device, "app"]]);
@@ -244,6 +247,33 @@ test("an app that is somebody's adds a host it finds to its person's devices wit
   assert.ok(invitation?.kind === "join");
   await friend.logs.join(invitation);
   await assert.rejects(phone.addHost(member.address(), (await member.logs.hostToken())!), refused(409, /workspace Club with other people/), "nor does one in a workspace with others");
+});
+
+test("an impostor that answers in a host's name is given neither its token nor anything that would let it enrol", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const token = (await laptop.logs.hostToken())!;
+  const seen: unknown[] = [];
+  const impostor = await MeshEndpoint.open({
+    transport: irohTransport(), secret: randomBytes(32), ...loopback,
+    handle: request => {
+      seen.push(request);
+      if (request.type === "host-token") return { type: "host-token", proof: request.proof };
+      if (request.type === "enrol" || request.type === "adopt") return { type: "enrolled", person: laptop.person };
+      throw new MeshError(404, "Nothing here");
+    },
+  });
+  t.after(() => impostor.close());
+  const nobody = await app(t, "Nobody's");
+  await assert.rejects(nobody.enrolByToken(impostor.address(), token), refused(502, /doesn't know this token/));
+  const phone = await app(t, "Phone");
+  await phone.enrol(await laptop.logs.enrolCode());
+  await assert.rejects(phone.addHost(impostor.address(), token), refused(502, /doesn't know this token/));
+  assert.deepEqual(seen.map(item => (item as { type: string }).type), ["host-token", "host-token"], "it was asked to prove the token, and given nothing after");
+  assert.ok(!JSON.stringify(seen).includes(token), "and never the token itself");
+  const proof = (seen[0] as { proof: string }).proof;
+  const thief = await app(t, "Thief");
+  await assert.rejects(thief.logs.enrolAt(laptop.address(), proof), refused(403), "what it was given proves the token for that impostor and that app alone");
+  assert.equal(await nobody.identity(), undefined);
 });
 
 test("a host found nearby is dialled at the address it was found at, even where its log names nowhere", bounded, async t => {

@@ -1,6 +1,6 @@
-import { IDENTITY_KEY } from "./identity.js";
+import { base64url, IDENTITY_KEY } from "./identity.js";
 import { parseMeshAddress, type MeshAddress } from "./mesh.js";
-import { randomBytes } from "./mesh-keys.js";
+import { randomBytes, sha256 } from "./mesh-keys.js";
 
 export const NEARBY_PORT = 47474;
 export const NEARBY_PORTS = 4;
@@ -246,6 +246,12 @@ export function newHostToken(): string {
   const bytes = randomBytes(TOKEN_GROUPS * TOKEN_GROUP);
   const characters = Array.from(bytes, byte => TOKEN_ALPHABET[byte & 31]!);
   return Array.from({ length: TOKEN_GROUPS }, (_, index) => characters.slice(index * TOKEN_GROUP, index * TOKEN_GROUP + TOKEN_GROUP).join("")).join("-");
+}
+
+export const TOKEN_PROOF = /^[A-Za-z0-9_-]{43}$/;
+
+export async function tokenProof(token: string, host: string, asker: string, side: "asker" | "host"): Promise<string> {
+  return base64url(await sha256(`pikibun-host-token/1\n${side}\n${token}\n${host}\n${asker}`));
 }
 
 export function hostToken(text: unknown): string | undefined {

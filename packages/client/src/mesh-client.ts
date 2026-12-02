@@ -273,7 +273,7 @@ export class MeshClient {
     if (this.options.kind === "browser") throw new MeshError(400, "A host's token enrols a host or an app, not a browser: enrol a browser with a code from one of your devices");
     if (await this.logs.known()) throw new MeshError(409, "This device is one of a person's devices already: add the host to your devices with its token instead");
     return this.#done((async () => {
-      const person = await this.logs.enrolAt(address, secret);
+      const person = await this.logs.enrolAt(address, await this.logs.tokenAt(address, secret));
       await this.logs.syncWith(address).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
       return person;
     })());
