@@ -1,6 +1,7 @@
 import { cleanup, effect, platform, Scroll, signal, Text, untracked, UrlScheme, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
-import { auth, enrolDevice, foundPerson, refreshIdentity, restore, session } from "../lib/auth";
+import { NearbyHosts } from "../components/NearbyHosts";
+import { auth, enrolByToken, enrolDevice, foundPerson, refreshIdentity, restore, session } from "../lib/auth";
 import { writeClipboard } from "../lib/clipboard";
 import { parseMeshLink, type MeshLink } from "../lib/mesh";
 import { pageRoute } from "../lib/page";
@@ -100,6 +101,14 @@ export function Enrol() {
           <Button testID="enrol-device" variant="primary" large block icon="key" label={action.busy() && !founding() ? "Enrolling" : "Enrol this device"} busy={action.busy() && !founding()}
             disabled={action.busy() || !usable()} onPress={enrol} />
         </View>
+        <If when={mesh()?.kind === "app" && mesh()?.nearby && !opened()}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <View style={{ flex: 1, height: 1, backgroundColor: palette().border }} />
+            <Small>or connect to a host nearby</Small>
+            <View style={{ flex: 1, height: 1, backgroundColor: palette().border }} />
+          </View>
+          <NearbyHosts mesh={mesh()!} mode="enrol" connect={(host, token) => enrolByToken(host.address, token)} />
+        </If>
         <If when={mesh()?.kind === "app"}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <View style={{ flex: 1, height: 1, backgroundColor: palette().border }} />

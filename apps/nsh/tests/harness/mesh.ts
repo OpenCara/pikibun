@@ -1,4 +1,4 @@
-import type { AppMesh, FollowedView, MeshIdentity, MeshOpener } from "../../src/lib/mesh";
+import type { AppMesh, FollowedView, MeshIdentity, MeshOpener, NearbyListing } from "../../src/lib/mesh";
 import { provideMesh } from "../../src/lib/mesh";
 import { ApiError, type Api } from "../../src/shared";
 import { ORIGIN, user } from "../fixtures";
@@ -133,6 +133,20 @@ export function standInMesh(options: StandIn = {}): MeshOpener {
         return () => { listeners.delete(listener); };
       },
     };
+    if (mesh.kind !== "browser") {
+      mesh.nearby = named => answer<NearbyListing[]>("/api/stand-in/nearby", { method: "POST", body: { named } });
+      mesh.enrolByToken = async (address, token) => {
+        await answer("/api/stand-in/enrol-token", { method: "POST", body: { address, token } });
+        enrolled = true;
+        changed();
+        return user.id;
+      };
+      mesh.addHost = async (address, token) => {
+        await answer("/api/stand-in/add-host", { method: "POST", body: { address, token } });
+        changed();
+        return user.id;
+      };
+    }
     return mesh;
   };
 }

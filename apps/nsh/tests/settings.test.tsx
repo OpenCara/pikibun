@@ -277,8 +277,34 @@ describe("settings", () => {
     await app.press("id:pair-host");
     await app.waitFor("id:pair-host-sheet");
     await app.waitFor("id:pair-command");
-    expect(app.texts().some(text => text.includes("It becomes yours by a code one of your devices shows."))).toBe(true);
+    expect(app.texts().some(text => text.includes("It becomes yours by a code one of your devices shows, or, on this device's network, by its token"))).toBe(true);
     expect(app.requests().some(item => item.url.endsWith("/api/connectors/pairings"))).toBe(false);
+  });
+
+  test("Hosts lists the hosts on this device's networks, and adds another identity's to yours with its token", async () => {
+    const mine = { device: "m".repeat(43), name: "ada-mac", address: { device: "m".repeat(43) }, token: true, at: "192.168.1.10:47474", whose: "yours" };
+    const friend = { device: "f".repeat(43), name: "Bob's box", address: { device: "f".repeat(43) }, token: true, at: "192.168.1.11:47474", whose: "member", person: "b".repeat(43), personName: "Bob" };
+    const spare = { device: "s".repeat(43), name: "Spare", address: { device: "s".repeat(43), direct: ["10.147.17.5:4000"] }, token: true, at: "10.147.17.5:47474", whose: "other" };
+    const token = "abcde-fghjk-mnpqr-stvwx-yz012";
+    const app = await openSettings("hosts", {
+      [`POST ${ORIGIN}/api/stand-in/nearby`]: { body: [mine, friend, spare] },
+      [`POST ${ORIGIN}/api/stand-in/add-host`]: { body: {} },
+    });
+    await app.waitFor("id:hosts-nearby");
+    await app.press("id:nearby-look");
+    await app.waitFor(`id:nearby-host-${spare.device}`);
+    expect(app.texts()).toContain("Yours");
+    expect(app.texts()).toContain("Bob's");
+    expect(app.shows(`id:nearby-connect-${mine.device}`)).toBe(false);
+    expect(app.shows(`id:nearby-connect-${friend.device}`)).toBe(false);
+    await app.press(`id:nearby-connect-${spare.device}`);
+    await app.waitFor("id:nearby-token");
+    await app.type("id:nearby-token", token);
+    await app.press("id:nearby-token-connect");
+    await app.waitFor("id:nearby-connected");
+    expect(app.texts()).toContain("Spare is one of your hosts now.");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/add-host`)).toEqual({ address: spare.address, token });
+    expect(app.shows(`id:nearby-connect-${spare.device}`)).toBe(false);
   });
 
   test("a host's owner renames it from its page", async () => {

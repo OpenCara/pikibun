@@ -14,6 +14,7 @@ import {
 import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
 import { HostExtensionsSection } from "./host-extensions";
+import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
 
 const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. Status refreshes every 10 seconds.";
@@ -54,6 +55,13 @@ function HostList(props: { connectors: ConnectorInfo[]; loading: boolean; error:
           </If>
         </ResourceState>
       </Section>
+      <If when={session().mesh.nearby && session().mesh.addHost}>
+        <Section title="On this network" testID="hosts-nearby" info="Hosts that answer on this device's networks: its Wi-Fi or LAN, and the Tailscale and ZeroTier networks it is on. Yours are reached directly where they are found, before their relay.">
+          <View style={{ padding: 2 }}>
+            <NearbyHosts mesh={session().mesh} mode="add" connect={(host, token) => session().mesh.addHost!(host.address, token).then(() => undefined)} connected={() => props.refresh()} />
+          </View>
+        </Section>
+      </If>
       <SharedWithYou />
       <PairHostSheet open={pairing()} onClose={() => pairing.set(false)} refresh={props.refresh} go={props.go} />
     </SectionPage>
@@ -125,7 +133,7 @@ function PairHostSheet(props: { open: boolean; onClose: () => void; refresh: () 
   const done = () => { props.refresh(); props.onClose(); };
   return (
     <FormSheet open={props.open} wide title="Add a host" onClose={props.onClose} testID="pair-host-sheet" footer={<Button variant="primary" label="Done" onPress={done} />}>
-      <Note>A host is one of a person's devices: a computer that runs the pikibun connector and the agents. It isn't paired with anything. It becomes yours by a code one of your devices shows.</Note>
+      <Note>A host is one of a person's devices: a computer that runs the pikibun connector and the agents. It isn't paired with anything. It becomes yours by a code one of your devices shows, or, on this device's network, by its token under On this network.</Note>
       <Field label="1. Here, show a code">
         <Button small variant="outline" icon="key" label="Open Devices" onPress={() => { props.onClose(); props.go({ name: "settings", section: "profile" }); }} />
       </Field>

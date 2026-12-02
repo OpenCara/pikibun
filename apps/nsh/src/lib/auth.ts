@@ -1,6 +1,7 @@
 import { signal, untracked, type Accessor } from "nsh";
 import { errorMessage, type Api, type UserProfile } from "../shared";
 import { clearDrafts } from "./drafts";
+import type { MeshAddress } from "../../../../packages/shared/src/mesh";
 import { openMesh, type AppMesh } from "./mesh";
 
 export type AuthState =
@@ -86,6 +87,13 @@ function nobody(): AppMesh {
 export async function enrolDevice(code: string): Promise<void> {
   const mesh = nobody();
   await mesh.enrol(code);
+  await settle(mesh);
+}
+
+export async function enrolByToken(address: MeshAddress, token: string): Promise<void> {
+  const mesh = nobody();
+  if (!mesh.enrolByToken) throw new Error("This build of Pikibun can't connect to a host by its token.");
+  await mesh.enrolByToken(address, token);
   await settle(mesh);
 }
 

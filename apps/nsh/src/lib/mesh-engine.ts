@@ -6,8 +6,10 @@ import { MeshClient } from "../../../../packages/client/src/mesh-client";
 import { base64url } from "../../../../packages/shared/src/identity";
 import { keptName, storedLogName, type LogStorage, type MeshKeep, type MeshStorage } from "../../../../packages/shared/src/mesh-storage";
 import type { MeshConnection, MeshPath, MeshStream, MeshTransport, MeshTransportEndpoint } from "../../../../packages/shared/src/mesh-transport";
+import { publicRelays } from "../../../../packages/shared/src/mesh-relays";
 import type { AppMesh } from "./mesh";
 import { loadNativeMesh } from "./mesh-module";
+import { tailscaleAddresses } from "./nearby";
 
 interface NativeStream {
   write(bytes: Uint8Array): Promise<void>;
@@ -351,12 +353,15 @@ export async function engineMesh(name: string): Promise<AppMesh> {
   const native = await nativeMesh();
   const storage = await engineStorage();
   const client = await MeshClient.open({
-    transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: "default",
+    transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: publicRelays(),
   });
   const door = createMeshDoor({ client, keep: storage.keep });
   return {
     kind: "app", device: client.device, api: door.api,
     identity: () => client.identity(), enrol: code => client.enrol(code), found: () => client.found(), recover: (code, person, from) => client.recover(code, person, from),
+    nearby: async named => client.nearby({ named, swept: await tailscaleAddresses().catch(() => []) }),
+    enrolByToken: (address, token) => client.enrolByToken(address, token),
+    addHost: (address, token) => client.addHost(address, token),
     async follow(session, shown, options) {
       const end = await door.follow(session, shown, { signal: options.signal, ...(options.from ? { from: options.from } : {}) });
       return { status: end.status, reason: end.reason };
