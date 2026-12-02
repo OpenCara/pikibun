@@ -23,6 +23,17 @@ It asks nothing, and prints that it serves Pikibun's network, its device key, an
 
 `pikibun mesh --help` lists every command. They act through the running host where there is one.
 
+## Finding a host on your network, and its token
+
+A running host answers the devices on its networks that look for hosts: its Wi-Fi or LAN, and the Tailscale and ZeroTier networks it is on ([the design](design/mesh-nearby.md)). It answers on TCP port 47474 (or the next free of 47475 to 47477), to addresses of private networks only, with its device key, its name and where it is reached, and never says whose it is. `pikibun connect --no-discovery`, or `PIKIBUN_MESH_DISCOVERY=off` for the app's hosts, stops that.
+
+- **Its token.** Such a host has a **token**, five groups of five letters and digits that `pikibun mesh token` shows. Treat it as a password. `--new` replaces it, and `--off` turns it off.
+- **Connecting an app.** In the app, **Look for hosts** lists the hosts that answer: on its first screen, and under **Settings → Hosts → On this network**. Name a host there too, by its address or its Tailscale name (`my-pc`, or `my-pc.tail1234.ts.net`): a phone finds a host over Tailscale only so, and a desktop app also asks `tailscale status` for its peers. Choose one and give its token. An app that is nobody's device yet becomes one of that host's person's devices. An app that is already yours adds the host to your devices, if the host has no other device and shares no workspace with anyone, as a computer just started with `pikibun connect` doesn't; the host then drops the identity it made for itself.
+- **From anywhere.** While the host runs, `pikibun mesh token` also shows a code that does what the token does, through the host's relay too, and as often as it is used: paste it where the app asks for a code, or give it to `pikibun mesh join` on another host.
+- **On the command line**, `pikibun mesh discover` lists the hosts that answer on this computer's networks, with `--at ADDRESS` (repeatable) for one to ask directly.
+
+The app never sends the token itself: it asks the host to prove that it knows it first, so a device that answers in a host's name learns nothing it can use.
+
 ## Models
 
 A host offers the models matched by `enabledModels` in Pi's `settings.json` (the same patterns Pi uses for model cycling, such as `"anthropic/*"`), or every authenticated Pi model when that list is unset; `--model PROVIDER/MODEL` (repeatable) overrides both. A host offers at most 200 models. Each model starts at the reasoning level Pi gives it. If Pi's `models.json` is invalid (a typo such as `"contextWindow": "32000"`), the host starts without that file's models and prints `Pi's models.json error:` with the reason, as Pi does.
@@ -312,8 +323,8 @@ By default each session downloads its clones itself. With **Repository cache** s
 
 Hosts, apps and browsers reach each other by key, over [iroh](https://www.iroh.computer). When a host starts it opens its **endpoint** in that network, and stops if it can't.
 
-- **What it opens.** A UDP socket on a port the system picks, and an outbound connection to a **relay**. Two peers talk directly where their networks allow, and through the relay otherwise; the relay sees who talks to whom and never what, since everything is encrypted between the two endpoints. Nothing needs to be opened in a firewall. The relays are iroh's public ones (`*.relay.n0.iroh.link`); `--relay URL` (repeatable), or `PIKIBUN_MESH_RELAYS` for the app's hosts (comma-separated), names others: `https://` addresses, or `http://` for a relay that has no certificate, which then shows the network between who talks to whom, as the relay itself sees. `none` uses no relay, so that only peers that can reach one of the host's own addresses find it. A host's address is given to a peer whole (its key, its relay and its own addresses): iroh's lookup service isn't used.
-- **Who it answers.** Anyone who has its address, for a ping. Its person's and its workspaces' logs, only to the devices those logs name. A session, only what the workspace's log lets the asking person do, decided at each request.
+- **What it opens.** A UDP socket on a port the system picks, and an outbound connection to a **relay**. Two peers talk directly where their networks allow, and through the relay otherwise; the relay sees who talks to whom and never what, since everything is encrypted between the two endpoints. Nothing needs to be opened in a firewall. The relays are the public ones: Pikibun's (`relay.pikibun.com`, once it is served) and iroh's (`*.relay.n0.iroh.link`); a host keeps the one that answers first as its home, and its address names it. `--relay URL` (repeatable), or `PIKIBUN_MESH_RELAYS` for the app's hosts (comma-separated), names others (`iroh` for iroh's alone): `https://` addresses, or `http://` for a relay that has no certificate, which then shows the network between who talks to whom, as the relay itself sees. `none` uses no relay, so that only peers that can reach one of the host's own addresses find it. A host's address is given to a peer whole (its key, its relay and its own addresses): iroh's lookup service isn't used.
+- **Who it answers.** Anyone who has its address, for a ping. Anyone on its private networks, with its key, name and address, on port 47474 ([above](#finding-a-host-on-your-network-and-its-token)), unless started with `--no-discovery`. Its person's and its workspaces' logs, only to the devices those logs name. A session, only what the workspace's log lets the asking person do, decided at each request.
 - **What uses it.** Hosts sync logs through it, apps ask it for sessions and follow them, and hosts ask each other to make a call with a token one of them keeps.
 
 `pikibun mesh status` shows a host's device key, whose device it is and, while the host runs, its address. `pikibun mesh ping ADDRESS`, on another computer, reaches the host by that address and says for each answer whether it came directly or through a relay. iroh starts on the relay and moves to a direct path where the two networks allow one, usually within a few seconds, so the later answers show which it settled on.
@@ -325,7 +336,8 @@ Hosts, apps and browsers reach each other by key, over [iroh](https://www.iroh.c
 | `--state-dir PATH` | The host's state (default `~/.local/share/pikibun/connector`) |
 | `--pi-agent-dir PATH` | Pi's configuration and auth directory (default: Pi's own) |
 | `--model PROVIDER/MODEL` | Offer this model (repeatable) instead of `enabledModels` |
-| `--relay URL` | A relay peers reach this host's [endpoint](#the-hosts-endpoint) through (repeatable; `none` for no relay). Default: `PIKIBUN_MESH_RELAYS`, else iroh's public relays |
+| `--relay URL` | A relay peers reach this host's [endpoint](#the-hosts-endpoint) through (repeatable; `none` for no relay, `iroh` for iroh's alone). Default: `PIKIBUN_MESH_RELAYS`, else the public relays, Pikibun's and iroh's |
+| `--no-discovery` | Don't answer the devices on this computer's networks that [look for hosts](#finding-a-host-on-your-network-and-its-token) |
 | `--bind ADDRESS` | The address and port its endpoint listens on (default: any address, on a port the system picks) |
 | `--resources PATH` | Operator-provisioned resource limits that let commands run in every session |
 | `--no-extension-models` | Never load an extension's model providers into the host, whatever its settings say |
