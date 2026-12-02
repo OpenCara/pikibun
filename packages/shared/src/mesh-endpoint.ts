@@ -291,7 +291,7 @@ export class MeshEndpoint {
     let found: Link | undefined;
     for (const link of this.#links.values()) {
       if (link.gone.signal.aborted || (link.key !== device && link.proven?.device !== device)) continue;
-      if (!found || (link.dialled && !found.dialled)) found = link;
+      if (!found || link.dialled || !found.dialled) found = link;
     }
     return found ? pathOf(found.connection) : undefined;
   }

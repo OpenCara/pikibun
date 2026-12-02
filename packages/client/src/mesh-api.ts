@@ -517,17 +517,20 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function withLink(row: MeshHost): Promise<MeshHost> {
-    const path = await client.endpoint.path(row.id).catch(() => undefined);
+    const path = row.online ? await client.endpoint.path(row.id).catch(() => undefined) : undefined;
     if (!path) return row;
     return { ...row, mesh: { ...row.mesh, link: meshLink(path) } };
   }
 
   async function withSettings(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
+    return Promise.all((await withDescriptions(rows, models)).map(withLink));
+  }
+
+  async function withDescriptions(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
     const own = new Map((await client.ownHosts()).map(host => [host.device, host]));
-    return Promise.all(rows.map(async listed => {
-      const host = own.get(listed.id);
+    return Promise.all(rows.map(async row => {
+      const host = own.get(row.id);
       const said = host ? await describedHost(host) : undefined;
-      const row = await withLink(listed);
       if (!said) return row;
       const sandboxed = said.sandbox === true && said.unsandboxed !== true;
       return {

@@ -194,7 +194,7 @@ Asked for after the above: each host's **network type** and **connection method*
   it is taken as Tailscale.
 - **A relayed connection is on the internet**, unless its relay's URL names a private address.
 - **What is shown is the connection this device holds now.** The app's door asks its endpoint for the path of the
-  connection it holds to each host it lists (`MeshEndpoint.path`, the one it dialled before one it accepted), just
+  connection it holds to each host it lists (`MeshEndpoint.path`: the newest it dialled, else the newest it accepted), just
   after asking the host for its sessions or settings, and adds it to the host's row as `mesh.link`. A host it holds
   no connection to, and one that is offline, say nothing of it. iroh may move a connection from the relay to a direct
   path a few seconds after it opens, and the list refreshes every 10 seconds, so the first look may say Relay.
