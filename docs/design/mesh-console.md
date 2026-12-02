@@ -19,7 +19,9 @@ not an authority:
 - It is enrolled by a code from a device its person already has, as any app is ([codes](mesh-hosts.md#codes)), and
   holds a device key of its own (`device.json` in `MESH_DIR`, `0600`).
 - It keeps its person's log and the logs of their workspaces, and syncs them with their hosts every five minutes, as
-  an app does ([the app's side](mesh-apps.md)).
+  an app does ([the app's side](mesh-apps.md)). It is that app's side: `MeshClient` of `packages/client`, which the
+  server may import for it (`tests/package-boundaries.test.ts`), on files where an app keeps memory or a page's
+  storage.
 - What it may change, once it changes anything ([below](#not-built)), is what its person may, signed by its key and
   judged by every host under the same rules. Hosts never ask it anything, and nothing stops when it is down.
 

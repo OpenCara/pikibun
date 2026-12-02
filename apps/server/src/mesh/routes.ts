@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { MeshError } from '../../../../packages/shared/src/mesh-endpoint.js';
 import type { ConsoleOverview } from '../../../../packages/shared/src/mesh-console.js';
-import { auditStatement } from '../authority/audit.js';
+import { auditStatement } from '../authority/index.js';
 import { fail } from '../http.js';
 import { body, fields, text } from '../schemas.js';
 import type { AppEnv, Env } from '../types.js';
