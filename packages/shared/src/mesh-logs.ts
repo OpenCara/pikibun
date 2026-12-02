@@ -496,7 +496,10 @@ export class MeshLogs {
     if (code?.kind !== "enrol" || code.address.device !== peer) throw new MeshError(400, "That code isn't one the asking device showed");
     if (!await this.#tokenIs(request.secret, peer)) throw new MeshError(403, "That isn't this host's token, or its token was turned off");
     const { person, state } = await this.me();
-    if (person === code.person) return { type: "enrolled", person };
+    if (person === code.person) {
+      this.#settleAdoption(code.address);
+      return { type: "enrolled", person };
+    }
     if (state.devices.some(device => device.key !== this.device)) {
       throw new MeshError(409, "This host's identity has other devices, which would lose it. Enrol your device as one of that identity's with the host's token instead, or run pikibun mesh join on the host");
     }
@@ -510,7 +513,14 @@ export class MeshLogs {
     const joined = await this.enrolWith(code);
     await this.enrolledBy(code.address);
     await this.setHostToken("new").catch(error => this.#report("Replacing this host's token after it joined another identity failed", error));
+    this.#settleAdoption(code.address);
     return { type: "enrolled", person: joined };
+  }
+
+  #settleAdoption(from: MeshAddress): void {
+    void this.syncWith(from).catch(error => { if (!(error instanceof MeshError)) throw error; })
+      .then(() => this.introduce(from))
+      .catch(error => this.#report("Fetching the workspaces of the identity this host joined failed", error));
   }
 
   async #signed<T>(work: () => Promise<T>): Promise<T> {

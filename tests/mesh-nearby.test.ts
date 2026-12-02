@@ -49,6 +49,15 @@ async function app(t: TestContext, name: string): Promise<MeshClient> {
   return client;
 }
 
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string): Promise<T> {
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await new Promise(resolve => { setTimeout(resolve, 50); });
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
 const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
 
 function get(port: number, options: { path?: string; method?: string; host?: string } = {}): Promise<{ status: number; body: string } | "closed"> {
@@ -153,6 +162,8 @@ test("several sweeps ask each address once, find each host once, and take the ot
     `http://nas.local:47474${NEARBY_PATH}`, `http://nas.local:47475${NEARBY_PATH}`,
   ]);
   assert.deepEqual(reachedAt(found[0] as NearbyHost), ["10.0.0.7:4433"]);
+  assert.deepEqual(reachedAt({ device, name: "Liar", token: true, at: "192.168.1.5:47474", address: { device, direct: ["8.8.8.8:4433", "192.168.9.9:4433", "192.168.1.5:4433"] } }),
+    ["192.168.1.5:4433", "192.168.9.9:4433"], "only private addresses are dialled, the one it answered at first");
 });
 
 test("a host answers devices on its networks with its key, name and address, and nothing else", bounded, async t => {
@@ -216,6 +227,7 @@ test("an app that is nobody's finds a host nearby and becomes one of its person'
 
 test("an app that is somebody's adds a host it finds to its person's devices with the host's token, where the host's own identity would lose nothing", bounded, async t => {
   const laptop = await host(t, "Laptop");
+  const team = await laptop.logs.foundWorkspace("Team");
   const phone = await app(t, "Phone");
   await phone.enrol(await laptop.logs.enrolCode());
   const spare = await host(t, "Spare");
@@ -234,6 +246,8 @@ test("an app that is somebody's adds a host it finds to its person's devices wit
   assert.equal((await spare.logs.me()).person, laptop.person, "the host is now a device of the app's person");
   const devices = (await phone.identity())!.devices.map(item => [item.key, item.kind]);
   assert.deepEqual(devices, [[laptop.device, "host"], [phone.device, "app"], [spare.device, "host"]]);
+  await until(async () => (await spare.logs.workspaces()).map(item => item.id), ids => ids.includes(team), "the host fetching the workspaces of the identity it joined");
+  await until(async () => (await phone.identity())?.devices.find(item => item.key === spare.device)?.address, Boolean, "the host telling the app where it is reached");
   const renewed = (await spare.logs.hostToken())!;
   assert.ok(renewed !== undefined && renewed !== token, "the host made itself a new token as it joined");
   const latecomer = await app(t, "Latecomer");
@@ -300,6 +314,7 @@ test("a host found nearby is dialled at the address it was found at, even where 
   const phone = await app(t, "Phone");
   await assert.rejects(phone.endpoint.ping({ device: laptop.device }, { timeoutMs: 5_000 }), refused(502, /nowhere to reach/));
   await phone.nearby({ named: ["127.0.0.1"], port: laptop.nearbyPort!, ports: 1 });
+  phone.endpoint.hint(laptop.device, ["8.8.8.8"]);
   const answer = await phone.endpoint.ping({ device: laptop.device }, { timeoutMs: 10_000 });
   assert.ok(answer.milliseconds >= 0);
 });

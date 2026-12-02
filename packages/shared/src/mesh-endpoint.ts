@@ -271,8 +271,8 @@ export class MeshEndpoint {
 
   hint(device: string, direct: readonly string[], forMs = HINT_MS): void {
     const found = [...new Set(direct)].filter(item => validDirectAddress(item) && !/^(?:0\.0\.0\.0|\[::\]):/.test(item)).slice(0, meshLimits.directAddresses);
-    this.#hints.delete(device);
     if (!found.length || device === this.device) return;
+    this.#hints.delete(device);
     this.#hints.set(device, { direct: found, until: this.#now() + forMs });
     while (this.#hints.size > HINTS) this.#hints.delete(this.#hints.keys().next().value!);
   }

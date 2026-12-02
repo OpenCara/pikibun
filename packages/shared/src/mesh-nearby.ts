@@ -235,7 +235,7 @@ export async function findNearby(search: NearbySearch): Promise<NearbyHost[]> {
 
 export function reachedAt(host: NearbyHost): string[] {
   const at = addressOnly(host.at);
-  const direct = host.address.direct ?? [];
+  const direct = (host.address.direct ?? []).filter(item => privateAddress(addressOnly(item)));
   return [...direct.filter(item => addressOnly(item) === at), ...direct.filter(item => addressOnly(item) !== at)];
 }
 
