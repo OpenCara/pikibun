@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
-import { chmod, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -234,6 +236,23 @@ test("the console's page and its script are served to anyone, under the server's
   assert.doesNotThrow(() => new Function(source.replace(/^\s*import\b.*$/gm, "")), "the script parses");
   for (const path of ["/api/admin/mesh", "/api/admin/mesh/enrol", "/api/admin/mesh/sync", "/api/auth/password/login", "/api/auth/csrf"]) assert.ok(source.includes(`"${path}"`), path);
   assert.match((await f.request("GET", "/console/console.css")).headers.get("content-type") ?? "", /text\/css/);
+});
+
+test("the image's build has every file of the host's code that the server bundles, and no other", async () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const result = await build({
+    entryPoints: [`${root}apps/server/src/main.ts`], bundle: true, platform: "node", format: "esm", write: false, metafile: true, logLevel: "silent",
+    external: ["pg-native", "bufferutil", "utf-8-validate", "@number0/iroh"], absWorkingDir: root,
+  });
+  const bundled = Object.keys(result.metafile.inputs).filter(input => input.startsWith("apps/runner/")).sort();
+  assert.ok(bundled.includes("apps/runner/src/mesh/iroh-transport.ts"), "the server bundles iroh's transport");
+  assert.ok(!bundled.includes("apps/runner/src/protocol.ts"), "and not the connector's protocol, which would bring half the host with it");
+  const dockerfile = (await readFile(`${root}Dockerfile`, "utf8")).replace(/\\\r?\n/g, " ");
+  const copied = [...dockerfile.matchAll(/^COPY (?!--)(.+) (\S+)$/gm)].flatMap(([, sources, target]) =>
+    sources!.split(/\s+/).filter(source => source.startsWith("apps/runner/")).map(source => target!.endsWith("/") ? `${target}${source.split("/").at(-1)}` : source));
+  const included = (await readFile(`${root}.dockerignore`, "utf8")).split(/\r?\n/).filter(line => line.startsWith("!apps/runner/")).map(line => line.slice(1));
+  assert.deepEqual([...copied].sort(), bundled, "the Dockerfile copies them");
+  assert.deepEqual([...included].sort(), bundled, ".dockerignore lets them through");
 });
 
 test("the console is configured by MESH_CONSOLE, MESH_DIR, MESH_RELAYS and MESH_CONSOLE_NAME, and is off unless asked for", async () => {

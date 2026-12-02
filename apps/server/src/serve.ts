@@ -3,8 +3,10 @@ import { createAdaptorServer } from '@hono/node-server';
 import type { MeshConsoleConfig, ServerConfig } from './config.js';
 import { MeshConsole } from './mesh/console.js';
 import { createRequire } from 'node:module';
-import { irohTransport, meshReporter, type Iroh } from '../../runner/src/mesh/iroh.js';
+import { irohTransportOf, type Iroh } from '../../runner/src/mesh/iroh-transport.js';
+import { FailureLog } from '../../runner/src/failure-log.js';
 import type { MeshTransport } from '../../../packages/shared/src/mesh-transport.js';
+import type { MeshReport } from '../../../packages/shared/src/mesh-endpoint.js';
 import type { Database } from './db/types.js';
 import { lockInstance, type InstanceLock } from './db/index.js';
 import { trustForwardedHeaders } from './forwarded.js';
@@ -73,14 +75,19 @@ function serverIroh(): MeshTransport {
   try { iroh = createRequire(import.meta.url)('@number0/iroh') as Iroh; } catch (error) {
     throw new Error(`iroh's Node.js binding (@number0/iroh) can't be loaded beside the server on ${process.platform} ${process.arch}: the image ships it, and a server run from the repository has it once pnpm install ran`, { cause: error });
   }
-  return irohTransport(iroh);
+  return irohTransportOf(iroh);
+}
+
+function consoleReporter(): MeshReport {
+  const failures = new FailureLog(line => console.error(`pikibun: mesh console: ${line}`));
+  return (context, error) => failures.report(context, error);
 }
 
 async function openMeshConsole(config: MeshConsoleConfig, options: StartOptions): Promise<{ opened?: MeshConsole; error?: string }> {
   try {
     const transport = (options.meshTransport ?? serverIroh)();
     const opened = await MeshConsole.open({
-      ...config, transport, report: meshReporter(line => console.error(`pikibun: mesh console: ${line}`)),
+      ...config, transport, report: consoleReporter(),
       ...(options.meshBind ? { bind: options.meshBind } : {}),
     });
     console.log(`pikibun: mesh console is device ${opened.device} (${config.name}), keeping ${config.directory}`);

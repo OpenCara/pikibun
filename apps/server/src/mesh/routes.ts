@@ -3,12 +3,14 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { MeshError } from '../../../../packages/shared/src/mesh-endpoint.js';
 import type { ConsoleOverview } from '../../../../packages/shared/src/mesh-console.js';
 import { auditStatement } from '../authority/audit.js';
-import { fail, jsonObject, text } from '../http.js';
+import { fail } from '../http.js';
+import { body, fields, text } from '../schemas.js';
 import type { AppEnv, Env } from '../types.js';
 import type { MeshConsoleLike } from './console.js';
 
 const CODE_LIMIT = 4096;
 const PASSED_ON: readonly number[] = [400, 403, 404, 409, 410, 429];
+const enrolBody = fields({ code: text('code', CODE_LIMIT).transform(code => code.trim()) }, 'Send the code one of your devices shows, as code.', { required: ['code'] });
 
 export const CONSOLE_OFF = 'The console is off: set MESH_CONSOLE=on and restart the server (docs/design/mesh-console.md).';
 
@@ -33,7 +35,7 @@ export function registerMeshConsole(app: Hono<AppEnv>): void {
   });
   app.post('/api/admin/mesh/enrol', async c => {
     const mesh = meshConsole(c.env);
-    const code = text((await jsonObject(c, CODE_LIMIT + 256)).code, 'code', CODE_LIMIT).trim();
+    const { code } = await body(c, enrolBody, { maxBytes: CODE_LIMIT + 256 });
     const { person } = await meshCall(() => mesh.enrol(code));
     await c.env.DB.batch([auditStatement(c.env, c.get('auth').userId, 'mesh.console.enrolled', null, null, { person })]);
     return c.json(await meshCall(() => mesh.overview()));
