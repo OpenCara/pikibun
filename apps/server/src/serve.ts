@@ -2,7 +2,8 @@ import { createServer as createNetServer, type AddressInfo, type Server as NetSe
 import { createAdaptorServer } from '@hono/node-server';
 import type { MeshConsoleConfig, ServerConfig } from './config.js';
 import { MeshConsole } from './mesh/console.js';
-import { irohTransport, meshReporter } from '../../runner/src/mesh/iroh.js';
+import { createRequire } from 'node:module';
+import { irohTransport, meshReporter, type Iroh } from '../../runner/src/mesh/iroh.js';
 import type { MeshTransport } from '../../../packages/shared/src/mesh-transport.js';
 import type { Database } from './db/types.js';
 import { lockInstance, type InstanceLock } from './db/index.js';
@@ -67,9 +68,17 @@ export interface StartOptions {
   meshBind?: string;
 }
 
+function serverIroh(): MeshTransport {
+  let iroh: Iroh;
+  try { iroh = createRequire(import.meta.url)('@number0/iroh') as Iroh; } catch (error) {
+    throw new Error(`iroh's Node.js binding (@number0/iroh) can't be loaded beside the server on ${process.platform} ${process.arch}: the image ships it, and a server run from the repository has it once pnpm install ran`, { cause: error });
+  }
+  return irohTransport(iroh);
+}
+
 async function openMeshConsole(config: MeshConsoleConfig, options: StartOptions): Promise<{ opened?: MeshConsole; error?: string }> {
   try {
-    const transport = (options.meshTransport ?? irohTransport)();
+    const transport = (options.meshTransport ?? serverIroh)();
     const opened = await MeshConsole.open({
       ...config, transport, report: meshReporter(line => console.error(`pikibun: mesh console: ${line}`)),
       ...(options.meshBind ? { bind: options.meshBind } : {}),
@@ -77,7 +86,7 @@ async function openMeshConsole(config: MeshConsoleConfig, options: StartOptions)
     console.log(`pikibun: mesh console is device ${opened.device} (${config.name}), keeping ${config.directory}`);
     return { opened };
   } catch (error) {
-    const reason = `The console couldn't start: ${error instanceof Error ? error.message : String(error)}`;
+    const reason = `The console couldn't start: ${(error instanceof Error ? error.message : String(error)).replace(/\.+$/, '')}`;
     console.error(`pikibun: ${reason}. Signing in and the web app run without it.`);
     return { error: reason };
   }

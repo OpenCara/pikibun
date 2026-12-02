@@ -43,7 +43,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 24px; display: grid; gap: 20p
 .tabs { display: flex; gap: 4px; } .tabs button { border-radius: 999px; }
 .tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 button, input, textarea { font: inherit; color: inherit; }
-button { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button { white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .6; cursor: default; }
 input, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
@@ -67,7 +67,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: upp
 const js = `
 const main = document.getElementById("main");
 const who = document.getElementById("who");
-const state = { csrf: "", data: null, filter: "all", search: "", busy: false, message: "", error: "", timer: 0 };
+const state = { csrf: "", code: "", data: null, filter: "all", search: "", busy: false, message: "", error: "", timer: 0 };
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -110,7 +110,7 @@ function relayHost(url) { try { return new URL(url).host; } catch { return url; 
 function linkText(machine) {
   const link = machine.link;
   if (!link) return machine.kind === "host" ? "" : "Signs no address: it dials out";
-  const where = link.network ? networkNames[link.network] + " · " : "";
+  const where = (machine.status === "offline" ? "Last: " : "") + (link.network ? networkNames[link.network] + " · " : "");
   const how = link.method === "relay" ? "Relay" + (link.address ? " through " + relayHost(link.address) : "") : link.method === "direct" ? "Direct" + (link.address ? " (" + link.address + ")" : "") : "Unknown path";
   return where + how;
 }
@@ -140,10 +140,11 @@ function render() {
 function stat(value, label) { return el("div", { class: "stat" }, el("b", {}, value), el("span", {}, label)); }
 
 function enrolCard(self) {
-  const code = el("textarea", { placeholder: "mesh-enrol1.…", required: true, "aria-label": "Enrolment code" });
+  const code = el("textarea", { placeholder: "mesh-enrol1.…", required: true, "aria-label": "Enrolment code", oninput: event => { state.code = event.target.value; } });
+  code.value = state.code;
   const form = el("form", { onsubmit: async event => {
     event.preventDefault();
-    await act(async () => { state.data = await api("POST", "/api/admin/mesh/enrol", { code: code.value.trim() }); state.message = "The console is now a device of " + (state.data.console.personName || "your identity") + "."; });
+    await act(async () => { state.data = await api("POST", "/api/admin/mesh/enrol", { code: code.value.trim() }); state.code = ""; state.message = "The console is now a device of " + (state.data.console.personName || "your identity") + "."; });
   } }, code, el("div", {}, el("button", { class: "primary", type: "submit", disabled: state.busy }, state.busy ? "Enrolling…" : "Enrol the console")));
   return el("div", { class: "card" },
     el("h2", {}, "Add this server to your mesh"),
@@ -203,6 +204,7 @@ const offerNames = { offered: "waiting", accepted: "accepted", disabled: "disabl
 
 function networksCard(networks, machines) {
   const status = Object.fromEntries(machines.map(item => [item.device, item.status]));
+  const yours = new Set(machines.filter(item => item.yours).map(item => item.device));
   return el("div", { class: "card" },
     el("h2", {}, "Networks"),
     el("p", { class: "muted" }, "Your workspaces: who is in each, and the hosts offered to it. Every member's devices keep the same signed log and decide from it."),
@@ -214,7 +216,7 @@ function networksCard(networks, machines) {
         el("span", { class: "muted small" }, (roleNames[member.role] || member.role) + " · " + member.devices + (member.devices === 1 ? " device" : " devices"))))),
       el("div", { class: "small muted", style: "margin-top:8px" }, "Hosts · " + network.hosts.length + (network.pendingOffers ? " · " + network.pendingOffers + " offers waiting for an answer" : "")),
       el("ul", {}, ...network.hosts.map(host => el("li", {}, el("span", {}, el("span", { class: "dot " + (status[host.device] || "unaddressed") }), host.name),
-        el("span", { class: "muted small" }, host.offer ? offerNames[host.offer] : "not offered"))))))) : el("p", { class: "muted" }, "No workspaces yet."));
+        el("span", { class: "muted small" }, host.offer ? offerNames[host.offer] : yours.has(host.device) ? "yours: takes your sessions" : "not offered"))))))) : el("p", { class: "muted" }, "No workspaces yet."));
 }
 
 async function act(work) {
@@ -238,10 +240,10 @@ function signInCard(health) {
   return el("div", { class: "card" }, ...parts);
 }
 
-async function load() {
+async function load(periodic) {
   try { state.data = await api("GET", "/api/admin/mesh"); state.error = ""; }
   catch (error) { state.error = error.message; }
-  const typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+  const typing = periodic && document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
   if (!state.busy && !typing) render();
 }
 
@@ -260,8 +262,8 @@ async function start() {
   who.replaceChildren(el("span", {}, user.displayName || user.id), el("button", { onclick: async () => { await api("POST", "/api/auth/logout").catch(() => {}); state.csrf = ""; start(); } }, "Sign out"));
   if (!user.instanceAdmin) { main.replaceChildren(el("div", { class: "card" }, el("h2", {}, "Not an administrator"), el("p", { class: "muted" }, "Your account isn't listed in this server's ADMIN_USER_IDS."))); return; }
   state.csrf = (await api("GET", "/api/auth/csrf")).csrfToken;
-  await load();
-  state.timer = setInterval(load, 15000);
+  await load(false);
+  state.timer = setInterval(() => load(true), 15000);
 }
 
 start();

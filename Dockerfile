@@ -76,6 +76,12 @@ ARG PIKIBUN_VERSION=
 ENV PIKIBUN_VERSION=${PIKIBUN_VERSION}
 # dist/server/migrations is produced by `pnpm build:server`; the server resolves it next to the bundle.
 COPY --from=build /app/dist ./dist
+# iroh's Node.js binding, the one package the bundle loads from beside it, for the mesh console (MESH_CONSOLE=on,
+# docs/design/mesh-console.md): a native module for the image's platform, at the version package.json pins.
+COPY --from=build /app/package.json /tmp/root-package.json
+RUN npm install --no-save --no-package-lock --omit=dev --ignore-scripts \
+    "@number0/iroh@$(node -p 'require("/tmp/root-package.json").dependencies["@number0/iroh"]')" \
+  && rm /tmp/root-package.json && npm cache clean --force
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME /data

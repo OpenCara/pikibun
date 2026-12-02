@@ -473,6 +473,9 @@ it.
 - **The Pikibun server**: deleted but for signing in, which decision 13's account will use
   ([what went with it](#what-went-with-the-pikibun-server)). What is left keeps accounts and nothing else: no
   workspace, session, host or credential.
+- **The server as a console** (proposed, its first part built): with `MESH_CONSOLE=on` the server joins an
+  administrator's identity as a device, keeps their logs, checks which hosts answer, and shows machines and networks
+  as Tailscale's admin console does, deciding nothing ([The server as a management console](mesh-console.md)).
 
 Nothing was run between two computers, with a real model, a real forge, or a released build: each note lists that
 under what it didn't check, and [the pull request](https://github.com/OpenCara/pikibun/pull/593) gathers it.

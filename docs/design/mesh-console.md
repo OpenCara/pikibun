@@ -99,5 +99,8 @@ it carries requests between Pikibun's own devices, not a network card's packets.
 
 `tests/mesh-console.test.ts`, on one computer with no relay: a console that is nobody's until a host's code enrols
 it, its person's and a member's devices listed with their workspaces, a host's ping online and then offline once the
-host stopped, and the routes refused to anyone but an administrator. Not checked: two computers, a relay, the image
-with iroh's binding in it beyond CI's start, and the page in a browser beyond its own script loading.
+host stopped, its key and person kept across a restart, its removal by a device of its person, the routes refused to
+anyone but an administrator, and its settings. By hand, in Chromium: the bundled server (`pnpm build:server`) with
+four hosts on one computer in two workspaces, one of them stopped, signed in with a password, the machines and
+networks shown, and a wrong code refused on the enrol screen. Not checked: two computers, a relay, and the Docker
+image with iroh's binding installed in it, which CI's `image` job builds and starts with the console off.
