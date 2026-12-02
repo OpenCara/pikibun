@@ -250,7 +250,13 @@ test("the image's build has every file of the host's code that the server bundle
   const dockerfile = (await readFile(`${root}Dockerfile`, "utf8")).replace(/\\\r?\n/g, " ");
   const copied = [...dockerfile.matchAll(/^COPY (?!--)(.+) (\S+)$/gm)].flatMap(([, sources, target]) =>
     sources!.split(/\s+/).filter(source => source.startsWith("apps/runner/")).map(source => target!.endsWith("/") ? `${target}${source.split("/").at(-1)}` : source));
-  const included = (await readFile(`${root}.dockerignore`, "utf8")).split(/\r?\n/).filter(line => line.startsWith("!apps/runner/")).map(line => line.slice(1));
+  const ignore = (await readFile(`${root}.dockerignore`, "utf8")).split(/\r?\n/);
+  assert.ok(!ignore.includes("apps/runner"), "apps/runner's contents are left out, not the directory, which nothing below it could be let back out of");
+  const included = ignore.filter(line => line.startsWith("!apps/runner/") && line.endsWith(".ts")).map(line => line.slice(1));
+  for (const file of included) {
+    const parents = file.split("/").slice(2, -1).map((_, index, parts) => `apps/runner/${parts.slice(0, index + 1).join("/")}`);
+    for (const parent of parents) assert.ok(ignore.includes(`!${parent}`) && ignore.includes(`${parent}/*`), `.dockerignore lets ${parent} through and leaves out the rest of it`);
+  }
   assert.deepEqual([...copied].sort(), bundled, "the Dockerfile copies them");
   assert.deepEqual([...included].sort(), bundled, ".dockerignore lets them through");
 });

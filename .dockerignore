@@ -8,9 +8,13 @@ node_modules
 dist
 coverage
 tests
-apps/runner
+apps/runner/*
+!apps/runner/src
+apps/runner/src/*
 !apps/runner/src/failure-log.ts
 !apps/runner/src/private-file.ts
+!apps/runner/src/mesh
+apps/runner/src/mesh/*
 !apps/runner/src/mesh/iroh-transport.ts
 !apps/runner/src/mesh/storage.ts
 apps/nsh/.nsh
