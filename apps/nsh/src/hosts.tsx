@@ -1,9 +1,11 @@
 import { View } from "nsh";
 import type { ConnectorInfo } from "../../../packages/shared/src/connector";
 import { hardwareSummary } from "../../../packages/shared/src/hardware";
+import { meshLinkMethod, meshLinkSummary, meshNetworkNames, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
 import { createResource, type Resource } from "./lib/resource";
+import type { MeshHost } from "./shared";
 import type { Tone } from "./theme";
-import { Badge, Banner, CollapsibleRow, Note } from "./ui";
+import { Badge, Banner, CollapsibleRow, Note, Row, Small } from "./ui";
 
 export function createConnections(path: () => string | null): Resource<{ connectors: ConnectorInfo[] }> {
   return createResource<{ connectors: ConnectorInfo[] }>(path, 10_000);
@@ -22,6 +24,54 @@ export function hostTone(connector: ConnectorInfo): Tone {
 
 export function ConnectionStatus(props: { connector: ConnectorInfo }) {
   return <Badge tone={hostTone(props.connector)} dot={hostState(props.connector) === "Online"}>{hostState(props.connector)}</Badge>;
+}
+
+export function hostLink(connector: ConnectorInfo): MeshLink | undefined {
+  return connector.online ? (connector as Partial<MeshHost>).mesh?.link : undefined;
+}
+
+export function linkHint(connector: ConnectorInfo): string {
+  const link = hostLink(connector);
+  return link ? `${meshLinkSummary(link)} · ` : "";
+}
+
+const networkPlaces: Record<Exclude<MeshNetwork, "internet">, string> = { local: "this computer", lan: "a local network", tailscale: "a Tailscale network", zerotier: "a ZeroTier network" };
+
+function networkHint(link: MeshLink): string {
+  if (link.method === "relay") {
+    return !link.network || link.network === "internet" ? "Over the internet, to the relay and from it to the host"
+      : `The relay's address is on ${networkPlaces[link.network]}: this device and the host each reach the relay there`;
+  }
+  switch (link.network) {
+    case "local": return "The host runs on this computer";
+    case "lan": return "A local network this device shares with the host: its Wi-Fi or LAN";
+    case "tailscale": return "A Tailscale network this device and the host are both on";
+    case "zerotier": return "A ZeroTier network this device and the host are both on";
+    case "internet": return "The internet: the two found a direct path through their routers";
+    default: return "The host's address doesn't say which network it is on";
+  }
+}
+
+function methodHint(link: MeshLink): string {
+  if (link.method === "direct") return `Straight to the host${link.address ? ` at ${link.address}` : ""}, encrypted end to end`;
+  if (link.method === "relay") {
+    const relay = relayName(link.address);
+    return `Through ${relay ? `the relay ${relay}` : "a relay"}, as no direct path was found (yet): it carries the encrypted traffic, and sees who talks to whom, never what`;
+  }
+  return "iroh didn't say which path the connection uses";
+}
+
+export function HostLinkRows(props: { connector: ConnectorInfo }) {
+  return (
+    <If when={hostLink(props.connector)}>
+      {link => (
+        <>
+          <Row testID="host-network" title="Network" hint={networkHint(link())} trailing={<Small>{link().network ? meshNetworkNames[link().network!] : "Unknown"}</Small>} />
+          <Row testID="host-connection" title="Connection" hint={methodHint(link())} trailing={<Small>{meshLinkMethod(link())}</Small>} />
+        </>
+      )}
+    </If>
+  );
 }
 
 export function HostCapabilities(props: { connector: ConnectorInfo }) {

@@ -3,6 +3,7 @@ export type MeshRelays = "default" | "none" | readonly string[];
 export interface MeshPath {
   kind: "direct" | "relay" | "unknown";
   rttMs?: number;
+  address?: string;
 }
 
 export interface MeshReach {

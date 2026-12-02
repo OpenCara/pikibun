@@ -293,6 +293,7 @@ describe("settings", () => {
     await app.waitFor("id:hosts-nearby");
     await app.press("id:nearby-look");
     await app.waitFor(`id:nearby-host-${spare.device}`);
+    expect(app.texts().some(text => text.startsWith("LAN · At 192.168.1.10:47474"))).toBe(true);
     expect(app.texts()).toContain("Yours");
     expect(app.texts()).toContain("Bob's");
     expect(app.shows(`id:nearby-connect-${mine.device}`)).toBe(false);
@@ -306,6 +307,39 @@ describe("settings", () => {
     expect(app.texts()).toContain("Spare is one of your hosts now.");
     expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/add-host`)).toEqual({ address: spare.address, token });
     expect(app.shows(`id:nearby-connect-${spare.device}`)).toBe(false);
+  });
+
+  test("Hosts says which network each connected host is reached on, and whether directly or through a relay", async () => {
+    const lan = { ...host, mesh: { state: "listed", creates: true, link: { method: "direct", network: "lan", address: "192.168.1.20:41234", rttMs: 3 } } };
+    const relayed = { ...host, id: "c2", name: "far-box", mesh: { state: "listed", creates: true, link: { method: "relay", network: "internet", address: "https://relay.pikibun.com/", rttMs: 84 } } };
+    const away = { ...host, id: "c3", name: "away-box", online: false, mesh: { state: "unreachable", creates: false, link: { method: "direct", network: "lan" } } };
+    const office = { ...host, id: "c4", name: "office-box", mesh: { state: "listed", creates: true, link: { method: "relay", network: "lan", address: "http://192.168.1.2:3340/" } } };
+    const app = await openSettings("hosts", { [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [lan, relayed, away, office] } } });
+    await app.waitFor("id:host-row-c3");
+    const texts = () => app.texts().join("\n");
+    expect(texts()).toContain("LAN · Direct, 3 ms · 1 model");
+    expect(texts()).toContain("Internet · Relay through relay.pikibun.com, 84 ms · 1 model");
+    expect(app.texts().some(text => text.startsWith("1 model"))).toBe(true);
+    await app.press("id:host-row-c1");
+    await app.waitFor("id:host-network");
+    expect(app.texts()).toContain("LAN");
+    expect(app.texts()).toContain("Direct, 3 ms");
+    expect(texts()).toContain("Straight to the host at 192.168.1.20:41234");
+    await app.press("id:hosts-back");
+    await app.press("id:host-row-c2");
+    await app.waitFor("id:host-connection");
+    expect(app.texts()).toContain("Internet");
+    expect(texts()).toContain("Through the relay relay.pikibun.com");
+    expect(texts()).toContain("Over the internet, to the relay and from it to the host");
+    await app.press("id:hosts-back");
+    await app.press("id:host-row-c4");
+    await app.waitFor("id:host-network");
+    expect(texts()).toContain("The relay's address is on a local network");
+    expect(texts()).not.toContain("Over the internet, to the relay");
+    await app.press("id:hosts-back");
+    await app.press("id:host-row-c3");
+    await app.waitFor("id:host-detail");
+    expect(app.shows("id:host-network")).toBe(false);
   });
 
   test("a host's owner renames it from its page", async () => {

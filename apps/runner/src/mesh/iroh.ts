@@ -73,7 +73,7 @@ class IrohConnection implements MeshConnection {
     try {
       const selected = this.connection.paths().find(path => path.isSelected);
       if (!selected) return Promise.resolve({ kind: "unknown" });
-      return Promise.resolve({ kind: selected.isRelay ? "relay" : selected.isIp ? "direct" : "unknown", rttMs: selected.rttMs });
+      return Promise.resolve({ kind: selected.isRelay ? "relay" : selected.isIp ? "direct" : "unknown", rttMs: selected.rttMs, ...(selected.remoteAddr ? { address: selected.remoteAddr } : {}) });
     } catch {
       return Promise.resolve({ kind: "unknown" });
     }

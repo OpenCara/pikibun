@@ -1,4 +1,5 @@
 import type { ConnectorInfo } from "../../shared/src/connector";
+import type { MeshLink } from "../../shared/src/mesh-network";
 import type { Workspace, WorkspaceRole } from "../../shared/src/types";
 
 const SESSION_NAME = /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.([A-Za-z0-9_-]{43})$/;
@@ -41,6 +42,7 @@ export interface MeshHostState {
   creates: boolean;
   said?: string;
   offers?: Record<string, MeshOfferState>;
+  link?: MeshLink;
 }
 
 export interface MeshOffer {
