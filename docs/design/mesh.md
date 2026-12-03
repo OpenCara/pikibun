@@ -353,7 +353,8 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
 | 7f | Whatever the [open questions](#open-questions) settle on: notifications pushed to a phone, incoming webhooks, share links |
 
 7a comes first, since 7b and 7c keep and show what it makes; 7d and 7e stand on nothing in step 7. 7a is built
-([A person's backup](mesh-backup.md)); the rest isn't.
+([A person's backup](mesh-backup.md)), and 7d on hosts, with `relay.pikibun.com`'s deploy written and not served
+([Relays of our own](mesh-relays.md)); the rest isn't.
 
 ### Against the first proposal
 
@@ -487,6 +488,9 @@ it.
 - **Step 7, a person's backup**: one file sealed with a passphrase, holding a person's ID, their recovery code,
   their log and their workspaces' logs, made on any of their devices and restored on a new host or app with no
   other device of theirs up (`pikibun mesh backup` and `restore`; [A person's backup](mesh-backup.md)).
+- **Step 7, relays of our own**: a host with a public address serves iroh's relay beside its endpoint, for the
+  devices of its person and of its workspaces' members, and uses it first (`pikibun connect --serve-relay`); and what
+  `relay.pikibun.com` needs to be served, which it isn't ([Relays of our own](mesh-relays.md)).
 - **Hosts found nearby**: a host answers the devices on its networks (LAN, Tailscale, ZeroTier) that look for it, and
   connects one by its token: an app that is nobody's becomes its person's device, and one that is somebody's adds a
   new host to its person's; and the public relays, Pikibun's first ([Hosts on a device's networks](mesh-nearby.md)).

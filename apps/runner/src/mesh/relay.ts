@@ -219,6 +219,9 @@ export const relayMissing = (binary: string, reason: string): ConnectorSetupErro
 export async function serveRelay(directory: string, options: RelayServeOptions, admits: (device: string) => Promise<boolean>, log: LogLine = stderrLine): Promise<ServedRelay> {
   const plan = relayPlan(options);
   const binary = options.binary || process.env[IROH_RELAY_ENV] || "iroh-relay";
+  if (await listening(plan.http)) {
+    throw new ConnectorSetupError(`Something already listens on ${plan.http}, where the relay is to: a relay an earlier start of this host left running, or another server. Stop it, then start the host again.`);
+  }
   const home = join(directory, RELAY_DIRECTORY);
   await mkdir(plan.secure && !plan.certificate ? join(home, "certificates") : home, { recursive: true, mode: 0o700 });
   const token = randomBytes(32).toString("base64url");

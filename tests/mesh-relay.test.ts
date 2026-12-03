@@ -302,9 +302,19 @@ test("a relay with a certificate given in files serves HTTPS with it, and binds 
   assert.equal(await udpTaken(quic), false);
 });
 
-test("a host told to serve a relay it can't start says how to install it, and starts nothing", bounded, async () => {
+test("a host told to serve a relay it can't start says how to install it, or that its port is taken, and starts nothing", bounded, async () => {
   const directory = await made();
   await assert.rejects(HostMesh.start(directory, { relays: "none", bind: "127.0.0.1:0", background: false, relay: { url: `http://127.0.0.1:${await freePort()}`, binary: join(directory, "no-iroh-relay") } }),
     (error: unknown) => error instanceof ConnectorSetupError && error.message.includes(IROH_RELAY_INSTALL) && error.message.includes("--iroh-relay"));
   await assert.rejects(readFile(join(directory, "mesh.json")), "no endpoint was opened");
+
+  const taken = createServer();
+  await new Promise<void>(resolve => taken.listen(0, "127.0.0.1", resolve));
+  const port = (taken.address() as { port: number }).port;
+  try {
+    await assert.rejects(HostMesh.start(directory, { relays: "none", bind: "127.0.0.1:0", background: false, relay: { url: `http://127.0.0.1:${port}`, bind: "127.0.0.1", binary: join(directory, "no-iroh-relay") } }),
+      (error: unknown) => error instanceof ConnectorSetupError && /already listens on 127\.0\.0\.1:\d+.*left running/.test(error.message));
+  } finally {
+    await new Promise(resolve => taken.close(resolve));
+  }
 });
