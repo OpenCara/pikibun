@@ -25,7 +25,7 @@ function add(fate: MeshFate, methods: string, path: string, what: string, more: 
 
 const logs = (methods: string, path: string, what: string, added?: true) => add("logs", methods, path, what, added ? { added } : {});
 const host = (methods: string, path: string, what: string) => add("host", methods, path, what);
-const device = (methods: string, path: string, what: string) => add("device", methods, path, what);
+const device = (methods: string, path: string, what: string, added?: true) => add("device", methods, path, what, added ? { added } : {});
 const gone = (methods: string, path: string, what: string, instead: string) => add("gone", methods, path, what, { instead });
 const waits = (step: MeshStep, methods: string, path: string, what: string) => add("waits", methods, path, what, { step });
 
@@ -41,6 +41,7 @@ logs("PUT DELETE", "/api/me/claims/github", "Which GitHub account a person says 
 logs("POST", "/api/me/devices/codes", "A code that enrols another device, which this device answers for", true);
 logs("POST", "/api/codes/open", "Whether a code this device showed is still unused", true);
 logs("GET DELETE", "/api/me/recovery", "The recovery code, on the device that made the person, until it is forgotten there", true);
+logs("GET POST", "/api/me/backup", "A person's backup: what one would hold, and making one on this device, sealed with a passphrase the device never keeps", true);
 logs("PUT DELETE", `${C}/shares/:workspace`, "Offering one of the person's hosts to a workspace, and withdrawing that: an offer in the workspace's log, accepted with it where the person is an owner or admin");
 logs("GET", `${W}/offers`, "What a workspace's members offer it, and what its owners and admins answered", true);
 logs("PUT", `${W}/offers/:offer`, "An owner's or admin's answer to an offer: accepted, disabled or disallowed", true);
@@ -107,8 +108,9 @@ host("POST", `${S}/tunnel/stop`, "Taking a session's tunnel offline");
 host("POST", `${S}/sudo`, "A session's sudo prompt, answered by its host's own person in their own session");
 host("GET", `${S}/audit`, "A session's activity: what its host recorded of who changed it");
 
-device("PUT", "/api/workspaces/order", "The order of the workspaces in the list, kept on this device until a person's private preferences go between their devices");
-device("PUT", `${W}/hidden`, "Hiding a workspace from the list, kept on this device until a person's private preferences go between their devices");
+device("PUT", "/api/workspaces/order", "The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
+device("PUT", `${W}/hidden`, "Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
+device("GET PUT", "/api/me/preferences", "A person's private preferences (the theme, the language, the order of the workspaces and which are hidden): kept on this device and passed to their own hosts, in no log", true);
 
 const pasted = "a token made on GitHub is pasted in (/api/git/accounts/github): nobody runs the GitHub app a device code would sign in to";
 gone("POST", "/api/git/accounts/github/device", "Signing in to GitHub by a code shown on a device", pasted);

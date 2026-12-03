@@ -355,10 +355,11 @@ export async function engineMesh(name: string): Promise<AppMesh> {
   const client = await MeshClient.open({
     transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: publicRelays(),
   });
-  const door = createMeshDoor({ client, keep: storage.keep });
+  const door = createMeshDoor({ client });
   return {
     kind: "app", device: client.device, api: door.api,
     identity: () => client.identity(), enrol: code => client.enrol(code), found: () => client.found(), recover: (code, person, from) => client.recover(code, person, from),
+    restore: async (sealed, passphrase) => (await client.restore(sealed, passphrase)).person,
     nearby: async named => client.nearby({ named, swept: await tailscaleAddresses().catch(() => []) }),
     enrolByToken: (address, token) => client.enrolByToken(address, token),
     addHost: (address, token) => client.addHost(address, token),

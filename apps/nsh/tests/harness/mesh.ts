@@ -134,6 +134,12 @@ export function standInMesh(options: StandIn = {}): MeshOpener {
       },
     };
     if (mesh.kind !== "browser") {
+      mesh.restore = async (sealed, passphrase) => {
+        await answer("/api/stand-in/restore", { method: "POST", body: { sealed, passphrase } });
+        enrolled = true;
+        changed();
+        return user.id;
+      };
       mesh.nearby = named => answer<NearbyListing[]>("/api/stand-in/nearby", { method: "POST", body: { named } });
       mesh.enrolByToken = async (address, token) => {
         await answer("/api/stand-in/enrol-token", { method: "POST", body: { address, token } });

@@ -26,6 +26,71 @@ async function openWorkspace(app: { waitFor(target: string): Promise<unknown>; p
 }
 
 describe("settings", () => {
+  const PASSPHRASE = "correct horse battery staple";
+  const made = { backup: "{\"format\":\"pikibun-backup\"}\n", name: "pikibun-backup-2026-12-03.json", madeAt: "2026-12-03T10:00:00.000Z", bytes: 29, holds: { workspaces: 1, people: 2, preferences: true } };
+
+  test("Profile's backup is sealed with a passphrase typed twice, handed to the share sheet, and leaves a place for the account", async () => {
+    const app = await openSettings("profile", { [`POST ${ORIGIN}/api/me/backup`]: { body: made } });
+    await app.onShare({ action: "shared" });
+    await app.waitFor("id:backup-passphrase");
+    expect(app.shows("id:backup-recovery-code")).toBe(false);
+    expect(app.shows("id:backup-account")).toBe(true);
+    expect(app.texts().some(text => text.includes("The app doesn't sign in to an account yet."))).toBe(true);
+    await app.type("id:backup-passphrase", "short");
+    await app.waitFor("id:backup-problem");
+    expect(app.texts().some(text => text.includes("at least 12 characters"))).toBe(true);
+    await app.clear("id:backup-passphrase");
+    await app.type("id:backup-passphrase", PASSPHRASE);
+    await app.type("id:backup-passphrase-again", "another passphrase");
+    await app.waitUntil(() => app.texts().some(text => text.includes("The two passphrases differ.")));
+    await app.clear("id:backup-passphrase-again");
+    await app.type("id:backup-passphrase-again", PASSPHRASE);
+    await app.waitUntil(() => !app.shows("id:backup-problem"));
+    await app.press("id:backup-make");
+    await app.waitUntil(() => app.texts().some(text => text.includes("was handed to where you chose")));
+    expect(app.texts().some(text => text.includes("A backup of your recovery code and your log, 1 workspace with 2 other members, your private preferences was made."))).toBe(true);
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup`)).toEqual({ passphrase: PASSPHRASE });
+    expect(app.shares().length).toBe(1);
+    const shared = app.shares()[0]!;
+    expect(shared.title).toBe("pikibun-backup-2026-12-03.json");
+    expect(shared.files.length ? shared.files[0]!.endsWith("pikibun-backup-2026-12-03.json") : shared.text === made.backup).toBe(true);
+  });
+
+  test("Profile's backup that couldn't be saved is offered to copy, so that nothing has to be typed again", async () => {
+    const app = await open("../TestApp.tsx", {
+      network: server({ [`POST ${ORIGIN}/api/me/backup`]: { body: made } }), storage: signedIn, platform: "macos", width: 1280, height: 820,
+      modules: { nsh: { "Share.available": () => true, "Share.show": () => { throw new Error("the share sheet broke"); } } },
+    });
+    await app.waitFor("id:session-row-s1");
+    await app.press("id:open-settings");
+    await app.press("id:settings-section-profile");
+    await app.waitFor("id:backup-passphrase");
+    await app.type("id:backup-passphrase", PASSPHRASE);
+    await app.type("id:backup-passphrase-again", PASSPHRASE);
+    await app.press("id:backup-make");
+    await app.waitFor("id:backup-copy");
+    expect(app.texts().some(text => text.includes("Saving pikibun-backup-2026-12-03.json failed (the share sheet broke)"))).toBe(true);
+    await app.press("id:backup-copy");
+    await app.waitUntil(() => app.clipboard() === made.backup);
+  });
+
+  test("Profile's backup asks for the recovery code where the device keeps none, and keeps the file where nothing shares it, or offers it to copy", async () => {
+    const code = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ";
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/backup`]: { body: { recovery: true, kept: false, workspaces: 1, preferences: false } },
+      [`POST ${ORIGIN}/api/me/backup`]: { body: made },
+    });
+    await app.waitFor("id:backup-recovery-code");
+    await app.type("id:backup-passphrase", PASSPHRASE);
+    await app.type("id:backup-passphrase-again", PASSPHRASE);
+    await app.type("id:backup-recovery-code", code);
+    await app.press("id:backup-make");
+    await app.waitUntil(() => app.texts().some(text => text.includes("was written to this app's data folder") || text.includes("copy it, and keep it as a file")));
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup`)).toEqual({ passphrase: PASSPHRASE, recoveryCode: code });
+    expect(app.shares()).toEqual([]);
+    expect(app.shows("id:backup-copy")).toBe(app.texts().some(text => text.includes("copy it, and keep it as a file")));
+  });
+
   test("Profile saves the name others read, and lists the person's devices and connected accounts", async () => {
     const app = await openSettings("profile");
     await app.waitFor("id:settings-profile");

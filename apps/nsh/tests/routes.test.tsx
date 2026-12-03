@@ -69,6 +69,28 @@ describe("on a device", () => {
     expect(again.shows("text:Pikibun")).toBe(true);
   });
 
+  test("theme and language: a person's private preferences, taken from their other devices and given to them", async () => {
+    const puts = (app: { requests(): { method: string; url: string; body?: string | null }[] }) =>
+      app.requests().filter(item => item.method === "PUT" && item.url === `${ORIGIN}/api/me/preferences`).map(item => JSON.parse(item.body ?? "{}"));
+    const theirs = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/me/preferences`]: { body: { preferences: { theme: "pikibun", language: "ja" } } } }), storage: signedIn });
+    await theirs.waitUntil(() => theirs.storage()["pikibun.appearance"] === "pikibun" && theirs.storage()["pikibun.language"] === "ja");
+    expect(puts(theirs)).toEqual([]);
+    theirs.dispose();
+    const cleared = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/me/preferences`]: { body: { preferences: { theme: null } } } }),
+      storage: { ...signedIn, "pikibun.appearance": "dark" } });
+    await cleared.waitUntil(() => cleared.storage()["pikibun.appearance"] === undefined);
+    cleared.dispose();
+    const mine = await open("../TestApp.tsx", { network: server(), storage: { ...signedIn, "pikibun.appearance": "dark" } });
+    await mine.waitUntil(() => puts(mine).length > 0);
+    expect(puts(mine)).toEqual([{ theme: "dark" }]);
+    await mine.press("id:open-settings");
+    await mine.press("id:settings-section-appearance");
+    await mine.waitFor("id:appearance-shared");
+    await mine.press("text:Light");
+    await mine.waitUntil(() => puts(mine).length > 1);
+    expect(puts(mine)[1]).toEqual({ theme: "light" });
+  });
+
   test("language: the device's first, chosen in Appearance, kept on the device", async () => {
     const chinese = await open("../TestApp.tsx", { network: server(), storage: signedIn, locale: "zh-CN" });
     await chinese.press("id:open-settings");

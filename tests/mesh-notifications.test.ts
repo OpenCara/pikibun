@@ -63,10 +63,9 @@ async function host(t: TestContext, name: string, options: Pick<HostMeshOptions,
 interface App extends MeshDoor { client: MeshClient }
 
 async function app(t: TestContext, name: string): Promise<App> {
-  const storage = memoryStorage();
-  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false });
+  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name, ...loopback, background: false });
   t.after(() => client.close());
-  return { client, ...createMeshDoor({ client, keep: storage.keep, askMs: 3_000 }) };
+  return { client, ...createMeshDoor({ client, askMs: 3_000 }) };
 }
 
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 600): Promise<T> {

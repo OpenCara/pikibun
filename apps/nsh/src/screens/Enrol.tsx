@@ -1,8 +1,10 @@
 import { cleanup, effect, platform, Scroll, signal, Text, untracked, UrlScheme, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import { NearbyHosts } from "../components/NearbyHosts";
-import { auth, enrolByToken, enrolDevice, foundPerson, refreshIdentity, restore, session } from "../lib/auth";
+import { backupLimits, checkBackup } from "../../../../packages/shared/src/mesh-backup";
+import { auth, enrolByToken, enrolDevice, foundPerson, refreshIdentity, restore, restoreBackup, session } from "../lib/auth";
 import { writeClipboard } from "../lib/clipboard";
+import { pickTextFile } from "../lib/files";
 import { parseMeshLink, type MeshLink } from "../lib/mesh";
 import { pageRoute } from "../lib/page";
 import { createAction } from "../lib/resource";
@@ -68,6 +70,25 @@ export function Enrol() {
     void action.run(() => enrolDevice(found.code));
   };
   const found = () => void action.run(async () => { madeRecoveryCode.set(await foundPerson()); });
+  const restoring = signal(false);
+  const backup = signal<{ name: string; text: string } | null>(null);
+  const passphrase = signal("");
+  const pickBackup = () => void action.run(async () => {
+    const picked = await pickTextFile(backupLimits.bytes);
+    if (!picked) return;
+    backup.set(null);
+    try { checkBackup(picked.text); } catch (error) { throw new Error(`${picked.name}: ${error instanceof Error ? error.message : "that isn't a Pikibun backup"}.`); }
+    backup.set(picked);
+  });
+  const restoreFrom = () => {
+    const picked = backup();
+    if (!picked || !passphrase() || untracked(action.busy)) return;
+    void action.run(async () => {
+      await restoreBackup(picked.text, passphrase());
+      passphrase.set("");
+    });
+  };
+  const closeRestore = () => { restoring.set(false); backup.set(null); passphrase.set(""); action.clear(); };
 
   return (
     <If when={state().status !== "unavailable"}
@@ -124,6 +145,26 @@ export function Enrol() {
               </>}>
               Do this only if you have no other device with Pikibun. It makes a new person with this device as its first, who is in no workspace: someone you already are elsewhere is not found again by it.
             </Banner>
+          </If>
+        </If>
+        <If when={mesh()?.kind === "app" && mesh()?.restore && !opened()}>
+          <If when={restoring()}
+            else={<Button testID="restore-open" block variant="outline" icon="archive" label="Restore from a backup" disabled={action.busy()}
+              onPress={() => { restoring.set(true); founding.set(false); action.clear(); }} />}>
+            <View testID="restore-form" style={{ gap: 8, borderWidth: 1, borderColor: palette().border, borderRadius: radius.medium, padding: 12 }}>
+              <Text role="header" style={{ fontSize: text.reading, color: palette().text }}>Restore from a backup</Text>
+              <Small>
+                A backup is the file Pikibun made under Settings → Profile → Backup, or pikibun mesh backup on a host. Its recovery code makes this device one of its person's devices, with their workspaces, and no other device of theirs needs to be up.
+              </Small>
+              <Button testID="restore-pick" variant="outline" icon="file" label={backup()?.name ?? "Choose the backup file"} disabled={action.busy()} onPress={pickBackup} />
+              <Input testID="restore-passphrase" value={passphrase()} onChange={event => passphrase.set(event.value)} masked autoCapitalize="none" autoCorrect={false} autoComplete="off"
+                placeholder="Its passphrase" accessibilityLabel="The passphrase the backup was sealed with" style={inputStyle()} onSubmit={restoreFrom} />
+              <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+                <Button testID="restore-cancel" small variant="ghost" label="Cancel" disabled={action.busy()} onPress={closeRestore} />
+                <Button testID="restore-start" small variant="primary" label={action.busy() ? "Restoring" : "Restore"} busy={action.busy()}
+                  disabled={action.busy() || !backup() || !passphrase()} onPress={restoreFrom} />
+              </View>
+            </View>
           </If>
         </If>
         <If when={action.error()}>{problem => <Banner testID="enrol-problem" tone="danger">{problem()}</Banner>}</If>

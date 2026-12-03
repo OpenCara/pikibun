@@ -15,6 +15,7 @@ export interface AppMesh {
   enrol(code: string): Promise<string>;
   found(): Promise<{ person: string; recoveryCode: string }>;
   recover(code: string, person: string, from: string): Promise<string>;
+  restore?(sealed: string, passphrase: string): Promise<string>;
   nearby?(named: readonly string[]): Promise<NearbyListing[]>;
   enrolByToken?(address: MeshAddress, token: string): Promise<string>;
   addHost?(address: MeshAddress, token: string): Promise<string>;

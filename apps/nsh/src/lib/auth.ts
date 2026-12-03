@@ -104,6 +104,13 @@ export async function foundPerson(): Promise<string> {
   return made.recoveryCode;
 }
 
+export async function restoreBackup(sealed: string, passphrase: string): Promise<void> {
+  const mesh = nobody();
+  if (!mesh.restore) throw new Error("A browser isn't restored from a backup: enrol it with a code from one of your devices.");
+  await mesh.restore(sealed, passphrase);
+  await settle(mesh);
+}
+
 export async function refreshIdentity(): Promise<void> {
   const state = untracked(authState);
   if (state.status === "signedIn" || state.status === "nobody") await settle(state.mesh);
