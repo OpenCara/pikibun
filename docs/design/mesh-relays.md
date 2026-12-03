@@ -164,7 +164,8 @@ changes nothing that passes.
   was admitted kept for its few seconds.
 - Against the binary: a host serving its relay names it in its address; its loopback answer refuses a request without
   the relay's secret; a member's host, using that relay alone, reaches it by its key and relay with no direct
-  address; a stranger's is turned away; a relay open to everyone carries a stranger; the relay ends with the host.
+  address; a stranger's is turned away, and the same stranger gets through once the host has a code open; a relay
+  open to everyone carries a stranger; the relay ends with the host.
 - A relay with a certificate from files (made by the test for `localhost`) serves HTTPS with that certificate and
   listens for QUIC address discovery, and stops listening when closed.
 - A host told to serve a relay whose binary is missing says how to install it, and opens no endpoint; one whose

@@ -261,6 +261,9 @@ test("a host serves iroh's relay, names it in its address, admits its members' d
 
   const stranger = await started(t, await made(), { relays: [`${url}/`] });
   await assert.rejects(stranger.endpoint.ping(onRelay, { timeoutMs: 6_000 }), MeshError, "a stranger's device is turned away by the relay, and can't reach the host through it");
+  await ada.logs.enrolCode();
+  const opened = await until(() => stranger.endpoint.ping(onRelay, { timeoutMs: 5_000 }).catch(() => undefined), reached => reached !== undefined, "the stranger reaching Ada while her code is open", 20);
+  assert.ok(opened, "the same stranger gets through once the host has a code open, so it was the relay that turned it away");
 
   await ada.close();
   assert.equal(await tcpListening(port), false, "the relay ends with the host");
