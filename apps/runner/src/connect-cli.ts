@@ -7,6 +7,7 @@ import { SERVING, hostNotice, assertConnectorPlatform, assertPrerequisites, chec
 import { ConnectorSetupError } from "./protocol.js";
 import { meshAnnouncer, meshRelays } from "./mesh/host.js";
 import { meshDiscovery } from "./mesh/nearby.js";
+import { IROH_RELAY_INSTALL, relayPlan, type RelayServeOptions } from "./mesh/relay.js";
 import type { ResourceConfig } from "./resources.js";
 import { DEFAULT_WINDOWS_LIMITS, validWindowsLimits, windowsRuntimeDirectory, type SandboxBackendConfig } from "./sandbox-backend.js";
 
@@ -48,6 +49,21 @@ This machine's own setup, when the defaults don't fit:
                            PIKIBUN_MESH_DISCOVERY=off
   --bind ADDRESS           The address and port its endpoint listens on (default: any
                            address, on a port the system picks)
+
+Serving a relay of its own, on a computer with a public address (docs/relays.md):
+  --serve-relay URL        Run iroh's relay beside this host, at the address peers reach
+                           it at: https://NAME with a certificate (TCP 80 and 443, and
+                           UDP 7842 for its address discovery), or http://ADDRESS:PORT
+                           without one. This host uses it first, so its address names it
+  --relay-contact EMAIL    Have Let's Encrypt certify the relay's name, with this contact
+  --relay-cert FILE        Or give its certificate (PEM, the chain), and with it
+  --relay-key FILE         its private key (PEM); both are read again as they change
+  --relay-access WHO       members (default): only the devices of this host's person and
+                           of its workspaces' members, and anyone while a code this host
+                           made is unused; everyone: any peer. A browser connects through
+                           a relay only where it is open to everyone
+  --iroh-relay PATH        iroh's relay binary (default: IROH_RELAY, else iroh-relay on
+                           PATH). Install it: ${IROH_RELAY_INSTALL}
   --pi-agent-dir PATH      Pi config/auth directory (default: Pi's own getAgentDir())
   --model PROVIDER/MODEL   Offer this configured local model (repeatable); without it,
                            the models matched by enabledModels in Pi's settings.json are
@@ -133,6 +149,25 @@ function experimentalBackend(dataDir: string, values: { "memory-limit"?: string;
   }
 }
 
+export function servedRelay(values: { "serve-relay"?: string; "relay-contact"?: string; "relay-cert"?: string; "relay-key"?: string; "relay-access"?: string; "iroh-relay"?: string }): RelayServeOptions | undefined {
+  const url = values["serve-relay"];
+  if (url === undefined) {
+    const stray = (["relay-contact", "relay-cert", "relay-key", "relay-access", "iroh-relay"] as const).filter(name => values[name] !== undefined);
+    if (stray.length) throw new ConnectorSetupError(`${stray.map(name => `--${name}`).join(", ")} ${stray.length === 1 ? "goes" : "go"} with --serve-relay.`);
+    return undefined;
+  }
+  const access = values["relay-access"];
+  if (access !== undefined && access !== "members" && access !== "everyone") throw new ConnectorSetupError("--relay-access is members or everyone.");
+  if ((values["relay-cert"] === undefined) !== (values["relay-key"] === undefined)) throw new ConnectorSetupError("--relay-cert and --relay-key go together: the certificate and its private key.");
+  const options: RelayServeOptions = {
+    url, ...(access ? { access } : {}), ...(values["iroh-relay"] ? { binary: values["iroh-relay"] } : {}),
+    ...(values["relay-contact"] !== undefined ? { contact: values["relay-contact"] } : {}),
+    ...(values["relay-cert"] !== undefined ? { certificate: { cert: resolve(values["relay-cert"]), key: resolve(values["relay-key"]!) } } : {}),
+  };
+  relayPlan(options);
+  return options;
+}
+
 export async function confirmUnsandboxed(): Promise<void> {
   process.stderr.write(unsandboxedWarning());
   if (!process.stdin.isTTY || !process.stderr.isTTY) {
@@ -166,6 +201,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     help: { type: "boolean" }, server: { type: "string" }, "pairing-id": { type: "string" }, force: { type: "boolean" },
     "state-dir": { type: "string" }, "identity-dir": { type: "string" }, "pi-agent-dir": { type: "string" }, model: { type: "string", multiple: true },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, "no-discovery": { type: "boolean" },
+    "serve-relay": { type: "string" }, "relay-contact": { type: "string" }, "relay-cert": { type: "string" }, "relay-key": { type: "string" }, "relay-access": { type: "string" }, "iroh-relay": { type: "string" },
     resources: { type: "string" }, "build-caches": { type: "string" }, "allow-insecure-loopback": { type: "boolean" },
     "allow-faux": { type: "boolean" }, "allow-test-shell": { type: "boolean" }, "unsafe-no-sandbox": { type: "boolean" }, "sessions-leave-sandbox": { type: "boolean" }, "no-remote-installs": { type: "boolean" },
     "managed-extensions": { type: "boolean" }, "auto-cache-extensions": { type: "boolean" },
@@ -196,6 +232,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   }
   if (values["allow-test-shell"] && !values["allow-faux"]) throw new ConnectorSetupError("--allow-test-shell requires --allow-faux.");
   const relays = meshRelays(values.relay);
+  const relay = servedRelay(values);
   const dataDir = values["state-dir"] ?? defaultStateDir();
   assertPrerequisites(await checkPrerequisites(unsandboxed, experimental ? { stateDir: dataDir } : undefined), unsandboxed,
     " Without bubblewrap you can run --unsafe-no-sandbox instead; read its warning first.");
@@ -210,7 +247,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   if (unsandboxed) await confirmUnsandboxed();
   const isolation = !unsandboxed && !sandboxBackend ? await verifySandboxIsolation() : undefined;
   const connector = createConnector({
-    dataDir, mesh: { relays, ...(values.bind ? { bind: values.bind } : {}), nearby: values["no-discovery"] !== true && meshDiscovery() }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }, relays, dataDir),
+    dataDir, mesh: { relays, ...(values.bind ? { bind: values.bind } : {}), ...(relay ? { relay } : {}), nearby: values["no-discovery"] !== true && meshDiscovery() }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }, relays, dataDir),
     localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}),
     remoteExtensionInstalls: values["no-remote-installs"] !== true,
     ...(values["managed-extensions"] || values["no-managed-extensions"] ? { managedExtensions: values["managed-extensions"] === true } : {}),

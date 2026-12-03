@@ -19,6 +19,7 @@ import { irohTransport, meshReporter, type Iroh } from "./iroh.js";
 import { HostLogs, recoverySaved } from "./logs.js";
 import type { ServerSessions, SessionAuthority, SessionRuntime } from "./runtime.js";
 import { serveNearby, type NearbyServeOptions, type NearbyServing } from "./nearby.js";
+import { ownRelayFirst, relayAdmission, serveRelay, type RelayServeOptions, type ServedRelay } from "./relay.js";
 import { MeshSessions } from "./sessions.js";
 import type { PushSend } from "./notifications.js";
 import { fileLogStore } from "./storage.js";
@@ -47,6 +48,7 @@ export interface HostMeshOptions {
   host?: HostFacet;
   mcp?: RemoteMcpTransport;
   nearby?: boolean | Omit<NearbyServeOptions, "log">;
+  relay?: RelayServeOptions;
   now?(): number;
   push?: PushSend;
 }
@@ -143,6 +145,7 @@ export class HostMesh {
   #warnUnintroduced = false;
   #runtime?: SessionRuntime;
   #nearby?: NearbyServing;
+  #relay?: ServedRelay;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: HostLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
     private readonly hooks: HostMeshHooks) {
@@ -156,8 +159,12 @@ export class HostMesh {
     let logs: HostLogs | undefined;
     let sessions: MeshSessions | undefined;
     let imported: ImportedMembers | undefined;
+    let admits: ((device: string) => Promise<boolean>) | undefined;
+    const served = options.relay ? await serveRelay(meshDirectory(directory), options.relay,
+      device => device === key.publicKey ? Promise.resolve(true) : admits ? admits(device) : Promise.resolve(false), hooks.log) : undefined;
+    const relays = served ? ownRelayFirst(served.url, options.relays) : options.relays;
     const endpoint = await MeshEndpoint.open({
-      transport: irohTransport(options.iroh), secret: key.secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
+      transport: irohTransport(options.iroh), secret: key.secret, ...(relays !== undefined ? { relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
       report: meshReporter(hooks.log), ...(options.now ? { now: options.now } : {}),
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
       handle: (request, peer, asked) => {
@@ -173,6 +180,9 @@ export class HostMesh {
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
       },
+    }).catch(async (error: unknown) => {
+      await served?.close();
+      throw error;
     });
     let runtime: SessionRuntime | undefined;
     try {
@@ -187,12 +197,17 @@ export class HostMesh {
         { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}), ...(options.host ? { host: options.host } : {}), ...(options.mcp ? { mcp: options.mcp } : {}),
           ...(options.push ? { push: options.push } : {}) });
       reviewing.sessions = sessions;
+      if (served) {
+        admits = relayAdmission(logs, join(meshDirectory(directory), "offers"), options.now ? { now: options.now } : {});
+        (hooks.log ?? stderrLine)(`Serving iroh's relay at ${served.url} beside this host, ${served.access === "everyone" ? "for anyone" : "for the devices of its person and of its workspaces' members"}; this host uses it first.`);
+      }
       if (options.sessions) {
         runtime = await options.sessions(sessions.authority(), key.publicKey);
         await sessions.serve(runtime);
       }
       const mesh = new HostMesh(endpoint, logs, sessions, person, join(directory, STATUS_FILE), hooks);
       mesh.#runtime = runtime;
+      mesh.#relay = served;
       started = mesh;
       if (options.background !== false) void runtime?.resume?.().catch(error => mesh.#failures.report("Resuming the mesh's sessions failed", error));
       mesh.#warnUnintroduced = options.enrol !== undefined;
@@ -203,6 +218,7 @@ export class HostMesh {
       return mesh;
     } catch (error) {
       await endpoint.close();
+      await served?.close();
       await runtime?.close().catch(() => {});
       throw error;
     }
@@ -211,6 +227,8 @@ export class HostMesh {
   get device(): string { return this.endpoint.device; }
 
   get nearbyPort(): number | undefined { return this.#nearby?.port; }
+
+  get relay(): ServedRelay | undefined { return this.#relay; }
 
   address(): MeshAddress { return this.endpoint.address(); }
 
@@ -283,6 +301,7 @@ export class HostMesh {
     await this.#nearby?.close();
     await this.sessions.close();
     await this.endpoint.close();
+    await this.#relay?.close();
     await this.#recording;
     await this.#syncing;
     await this.#introducing;

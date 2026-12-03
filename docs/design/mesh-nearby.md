@@ -170,6 +170,7 @@ for one at `relay.pikibun.com`.
   find a direct path ([what iroh costs](mesh.md#what-iroh-costs)).
 - **Not set up.** `relay.pikibun.com` didn't resolve when this was built. Until it is served (an iroh relay of the
   same major version, with a certificate for that name, TCP 80 and 443 and UDP 7842 open), every peer uses iroh's.
+  What it needs to be served, and a runbook, came with part 7d ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)).
 
 ## Which network a host is reached on, and how
 
