@@ -285,4 +285,15 @@ test("a session's host tells its owner and its latest sender: in their feeds, an
     "a host tells of sessions only in a workspace both people are in");
   await assert.rejects(bo.client.askOwn(laptop.device, "notify-config"), (error: unknown) => error instanceof MeshError && error.status === 404, "another person's host isn't one of Bo's");
   assert.equal(serverPushes.pushed.length, serverBefore + 1, "nothing was pushed for those");
+
+  const tell = () => status(askNotifications(box.endpoint, box.person, laptop.address(), "push", { workspace: ws, session: "s1", kind: "finished", title: "Again" }));
+  const answers: number[] = [];
+  for (let index = 0; index < 31; index++) answers.push(await tell());
+  assert.deepEqual([answers.slice(0, 30).every(code => code === 200), answers[30]], [true, 429], "a fellow member's host tells another host of at most thirty notifications in ten minutes");
+
+  await laptop.sessions.notifications.perform("notify-preferences", { preferences: defaultNotificationPreferences, at: "2020-01-01T00:00:00.000Z" }, laptop.device);
+  await server.sessions.notifications.perform("notify-preferences", { preferences: { ...defaultNotificationPreferences, failed: false }, at: new Date(Date.now() + 60_000).toISOString() }, server.device);
+  assert.deepEqual((await ana.api<NotificationConfig>("/api/notifications/config")).preferences, { ...defaultNotificationPreferences, failed: false }, "the newest choice wins");
+  await until(async () => ((await laptop.sessions.notifications.perform("notify-config", undefined, laptop.device)) as NotificationConfig).preferences.failed, failed => failed === false,
+    "a host that missed a change being given it");
 });

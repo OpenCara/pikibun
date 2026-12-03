@@ -26,6 +26,8 @@ const SENDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 const PUSH_TIMEOUT_MS = 10_000;
 const TOLD_HOSTS = 8;
 const TOLD_TIMEOUT_MS = 10_000;
+const TOLD_WINDOW_MS = 10 * 60_000;
+const TOLD_MOST = 30;
 const CONTACT_ENV = "PIKIBUN_WEB_PUSH_CONTACT";
 const CONTACT = "https://github.com/OpenCara/pikibun";
 const FEED_CURSOR = /^[0-9a-z]{10}-[A-Za-z0-9_-]{0,12}$/;
@@ -97,6 +99,7 @@ export class HostNotifications {
   readonly #feeds = new Map<string, FeedItem[]>();
   readonly #activities = new Map<string, SessionActivity>();
   readonly #senders = new Map<string, { person: string; at: number }>();
+  readonly #told = new Map<string, number[]>();
   readonly #send: PushSend;
   readonly #contact: string;
   #kept?: Promise<Kept>;
@@ -281,6 +284,10 @@ export class HostNotifications {
       || (input.kind !== "approval" && input.kind !== "finished" && input.kind !== "failed") || typeof input.title !== "string") throw new RunnerError(400, "A notification names its workspace, its session, what happened and the session's title");
     const workspace = await this.host.shares(request.person, input.workspace);
     if (workspace === undefined) throw new RunnerError(403, "This host's person shares no such workspace with that host's");
+    const recent = (this.#told.get(peer) ?? []).filter(at => this.now() - at < TOLD_WINDOW_MS);
+    if (recent.length >= TOLD_MOST) throw new RunnerError(429, "That host told this one of too many notifications lately");
+    this.#told.set(peer, [...recent, this.now()]);
+    if (this.#told.size > PEOPLE_KEPT) this.#told.delete(this.#told.keys().next().value!);
     return { web: await this.#pushOwn(input.kind, `${input.session}.${peer}`, plain(input.title, 200) || "Untitled session", workspace) };
   }
 

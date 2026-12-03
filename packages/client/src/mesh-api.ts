@@ -662,6 +662,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }
     const preferences = newest?.preferences ?? { ...defaultNotificationPreferences };
     notifyPreferences = { at: now(), preferences };
+    if (newest) {
+      const at = new Date(newest.at).toISOString();
+      for (const item of found) {
+        if (item.said.preferencesAt === at) continue;
+        void ownAsk(item.host, "notify-preferences", { preferences, at }).catch(() => undefined);
+      }
+    }
     return preferences;
   }
 
