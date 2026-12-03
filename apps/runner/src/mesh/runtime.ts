@@ -17,7 +17,7 @@ import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import {
   retiredToolNames, toolNames, type GitHubCommentRequest, type GitHubIssueRequest, type GitHubIssueResult, type GitHubIssueView, type GitHubMergeRequest, type GitHubMergeResult, type GitHubReadRequest,
   type PushCompleteRequest, type PushCompletionResult, type PushCredential, type PushCredentialRequest,
-  type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type ScheduleToolRequest, type ScheduleToolResult, type SessionView,
+  type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type ScheduleToolRequest, type ScheduleToolResult, type SessionActivity, type SessionView,
 } from "../../../../packages/shared/src/types.js";
 import type { LogLine } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
@@ -70,6 +70,7 @@ export interface SessionAuthority {
   githubIssue(session: HostedSession, request: GitHubIssueRequest): Promise<GitHubIssueResult>;
   pushCredential(session: HostedSession, request: PushCredentialRequest): Promise<PushCredential>;
   pushComplete(session: HostedSession, request: PushCompleteRequest): Promise<PushCompletionResult>;
+  activity?(session: HostedSession, activity: SessionActivity): void;
 }
 
 export interface SessionStart {
@@ -255,6 +256,7 @@ export class RunnerRuntime implements SessionRuntime {
       githubIssue: async request => authority.githubIssue(await this.#hostedBy(request.sessionId), request),
       schedules: async request => authority.schedules(await this.#hostedBy(request.sessionId), request), crossSessions: async request => authority.crossSessions(await this.#hostedBy(request.sessionId), request),
       brokered: async (route, request) => authority.brokered(await this.#hostedBy(String(request.sessionId)), route, request),
+      ...(authority.activity ? { activityChanged: (session: string, activity: SessionActivity) => { void this.#hostedBy(session).then(hosted => authority.activity?.(hosted, activity), () => {}); } } : {}),
     };
     this.#service = new RunnerService(config, options.log);
   }

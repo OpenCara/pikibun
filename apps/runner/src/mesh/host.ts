@@ -21,6 +21,7 @@ import type { ServerSessions, SessionAuthority, SessionRuntime } from "./runtime
 import { serveNearby, type NearbyServeOptions, type NearbyServing } from "./nearby.js";
 import { ownRelayFirst, relayAdmission, serveRelay, type RelayServeOptions, type ServedRelay } from "./relay.js";
 import { MeshSessions } from "./sessions.js";
+import type { PushSend } from "./notifications.js";
 import { fileLogStore } from "./storage.js";
 
 const STATUS_FILE = "mesh.json";
@@ -49,6 +50,7 @@ export interface HostMeshOptions {
   nearby?: boolean | Omit<NearbyServeOptions, "log">;
   relay?: RelayServeOptions;
   now?(): number;
+  push?: PushSend;
 }
 
 export interface HostMeshHooks {
@@ -169,6 +171,7 @@ export class HostMesh {
         if (!logs || !sessions || !imported || !started) throw new MeshError(503, "This host is still starting");
         if (isMeshSessionRequest(request)) return sessions.answer(request, peer, asked);
         if (request.type === "own") return sessions.own.answer(request, peer, asked);
+        if (request.type === "notifications") return sessions.notifications.answer(request, peer, asked);
         if (request.type === "through") return sessions.through(request, peer, asked);
         if (request.type === "relay") return sessions.relay(request, peer, asked);
         if (request.type === "bundle") return sessions.bundle(request, peer, asked);
@@ -191,7 +194,8 @@ export class HostMesh {
       const person = await logs.person();
       imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));
       sessions = new MeshSessions(meshDirectory(directory), logs, endpoint,
-        { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}), ...(options.host ? { host: options.host } : {}), ...(options.mcp ? { mcp: options.mcp } : {}) });
+        { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}), ...(options.host ? { host: options.host } : {}), ...(options.mcp ? { mcp: options.mcp } : {}),
+          ...(options.push ? { push: options.push } : {}) });
       reviewing.sessions = sessions;
       if (served) {
         admits = relayAdmission(logs, join(meshDirectory(directory), "offers"), options.now ? { now: options.now } : {});

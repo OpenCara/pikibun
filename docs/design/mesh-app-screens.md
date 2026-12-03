@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 64 are asked of a host, 2 are kept on the device, 52 are gone, and 58 wait (10 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 19 are new, and all of those are the logs'.
+The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 71 are asked of a host, 2 are kept on the device, 52 are gone, and 51 wait (3 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 19 are new, and all of those are the logs'.
 
 ### Asked of the logs this device keeps (69)
 
@@ -89,7 +89,7 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `PUT, DELETE /api/workspaces/:workspace/mcp-servers/:connection` | Lending an MCP server to a workspace, and taking it back: an offer in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
-### Asked of a host (64)
+### Asked of a host (71)
 
 | The app asks | What it is |
 |---|---|
@@ -145,6 +145,13 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `POST /api/sessions/:session/backups/:backup/restore` | A session made again from a backup, on the host the first is on or another |
 | `GET /api/sessions/:session/connections` | The sessions a session started and the messages between it and others, on its host |
 | `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |
+| `GET /api/notifications/config` | A person's notification preferences and the browsers told of them, kept by their own hosts, with the Web Push key of the one that pushes to their browsers |
+| `PUT /api/notifications/preferences` | Which events a person is told of, and whether sessions' titles show, kept by each of their own hosts |
+| `POST /api/notifications/devices` | A browser's push subscription, kept by one of its person's own hosts, which sends it Web Push itself. The iPhone and iPad app is refused: nothing pushes to it |
+| `DELETE /api/notifications/devices/:device` | Removing a browser's push subscription from the host that keeps it |
+| `POST /api/notifications/test` | A test notification, pushed by the person's own hosts to their browsers |
+| `POST /api/notifications/handled` | Which notifications this device took from a feed, told to the hosts that keep them |
+| `GET /api/notifications/feed` | What the sessions a person owns or last sent a message to need of them, read from each host that runs them |
 
 ### Kept on this device (2)
 
@@ -194,7 +201,7 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (58)
+### Waiting (51)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -216,7 +223,6 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `GET /api/sessions/:session/export` | A session's export | Step 7 |
 | `GET /api/sessions/:session/pull-request` | A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state | Nothing planned |
 | `PUT /api/sessions/:session/audience-sharing`<br>`GET, PUT, DELETE /api/sessions/:session/link`<br>`GET /api/shared`<br>`GET /api/shared/view`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
-| `GET /api/notifications/config`<br>`PUT /api/notifications/preferences`<br>`POST /api/notifications/devices`<br>`DELETE /api/notifications/devices/:device`<br>`POST /api/notifications/test`<br>`POST /api/notifications/handled`<br>`GET /api/notifications/feed` | Notifications | Step 7 |
 <!-- the map ends -->
 
 ## The screens
@@ -236,7 +242,7 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | Joining a workspace by a link (`#/join/…`) | Joining by a code, pasted or opened as a link |
 | Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts and MCP connections: kept by the person's own hosts and asked of them ([connections](mesh-connections.md)), with fewer fields than these screens were written for. Environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
 | Settings › Password | Gone |
-| Settings › Notifications, and showing them | Wait for step 7 |
+| Settings › Notifications, and showing them | The preferences and the browsers told: kept by the person's own hosts. Showing them: the feeds of the hosts that run the sessions, and Web Push from the person's own hosts ([notifications](mesh-notifications.md)). The iPhone app's pushes while closed: not built |
 | Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. Trusting one of one's own hosts with one's tokens: a setting of the person's log ([the hosts a person trusts](mesh-credentials.md#the-hosts-a-person-trusts)); nobody's token goes to another person's host. A person's own host's configuration, compaction, models and host command access: [the host's own, asked of it](mesh-host-settings.md). Its admins, its extensions and renaming it: not built |
 | Settings › Workspaces | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups, its repositories, its network policy, what its members offer it, its extensions, the accounts lent to it, and its settings for transcripts, attached files, cache warming, automatic packing and the sessions that sessions start: the logs. Deleting and restoring, the invite link, requests to join, adding a member by an ID, push identities and GitHub reach: gone. Sources and MCP servers: what members lend it, from its log ([connections](mesh-connections.md)); adding one as its owner did on a Pikibun server is not built. The database, build caches, memory, schedules, presets and the export: [not built](mesh.md#what-went-with-the-pikibun-server) |
 | Settings › Sharing MCP servers | Not built |
