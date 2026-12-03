@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import test, { after, type TestContext } from "node:test";
+import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { app } from "../apps/server/src/index.js";
+import { ACCOUNT_BACKUP_BYTES } from "../apps/server/src/authority/index.js";
+import type { Env } from "../apps/server/src/types.js";
+import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { meshMain } from "../apps/runner/src/mesh-cli.js";
+import { AccountBackups, accountCodeLink, accountOrigin, codeSignIn, githubSignInFinish, githubSignInStart, passwordSignIn, type AccountFetch } from "../packages/shared/src/mesh-account.js";
+import { backupLimits, sealBackup, type PersonBackup } from "../packages/shared/src/mesh-backup.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { newRecoveryCode } from "../packages/shared/src/mesh-keys.js";
+import type { AppSignInCode } from "../packages/shared/src/types.js";
+import { testDatabase } from "./helpers/accounts.js";
+
+const origin = "http://localhost:8787";
+const password = "correct horse battery";
+const PASSPHRASE = "a passphrase that isn't the password";
+const bounded = { timeout: 120_000 };
+
+setTimeout(() => { process.stderr.write("tests/mesh-account.test.ts: still running after 300s\n"); process.exit(1); }, 300_000).unref();
+after(() => { setTimeout(() => { process.stderr.write("tests/mesh-account.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
+
+const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
+
+async function service(t: TestContext) {
+  const { db, sqlite } = await testDatabase();
+  t.after(() => db.close());
+  const env: Env = { DB: db, APP_ORIGIN: origin, TEST_AUTH_ENABLED: "true", TEST_AUTH_SECRET: "mesh-account-test-secret-not-for-deployment",
+    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(), GITHUB_CLIENT_ID: "client", GITHUB_CLIENT_SECRET: "secret", PASSWORD_AUTH: "true", SIGNUP: "open" };
+  const fetcher: AccountFetch = async (url, init) => app.request(url, init, env);
+  const request = (method: string, path: string, init: { headers?: Record<string, string>; body?: unknown } = {}) =>
+    app.request(path, { method, headers: { ...(init.body === undefined ? {} : { "Content-Type": "application/json" }), ...init.headers },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body) }, env);
+  const signUp = async (username: string) => assert.equal((await request("POST", "/api/auth/password/signup", { headers: { Origin: origin }, body: { username, password } })).status, 201);
+  return { env, sqlite, fetcher, request, signUp };
+}
+
+async function directory(t: TestContext): Promise<string> {
+  const made = await realpath(await mkdtemp(join(tmpdir(), "mesh-account-")));
+  await chmod(made, 0o700);
+  t.after(() => rm(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  return made;
+}
+
+function fabricated(): PersonBackup {
+  const person = "P".repeat(43);
+  return { person, recoveryCode: newRecoveryCode(), madeAt: "2026-12-03T00:00:00.000Z", madeBy: "D".repeat(43), logs: [{ log: person, kind: "user", entries: [{ any: "thing" }] }] };
+}
+
+test("an account keeps one sealed backup, which only its own sign-ins read, replace and delete", bounded, async t => {
+  const s = await service(t);
+  assert.equal((await (await s.request("GET", "/api/health")).json() as { backups?: boolean }).backups, true);
+  await s.signUp("fay");
+  await s.signUp("cyril");
+  const fay = new AccountBackups(await passwordSignIn(origin, "fay", password, "Fay's laptop", s.fetcher), s.fetcher);
+  const cy = new AccountBackups(await passwordSignIn(origin, "cyril", password, "Cy's box", s.fetcher), s.fetcher);
+  await assert.rejects(passwordSignIn(origin, "fay", "not the password at all", "x", s.fetcher), refused(401));
+  assert.equal((await fay.who()).id, "password:fay");
+
+  assert.equal(await fay.get(), undefined);
+  const sealed = await sealBackup(fabricated(), PASSPHRASE, { iterations: backupLimits.iterations.fewest });
+  const saved = await fay.save(sealed);
+  assert.equal(saved.size, sealed.length);
+  const kept = await fay.get();
+  assert.deepEqual(kept, { sealed, size: sealed.length, savedAt: saved.savedAt });
+  assert.equal(await cy.get(), undefined, "another account sees nothing of it");
+  const second = await sealBackup(fabricated(), PASSPHRASE, { iterations: backupLimits.iterations.fewest });
+  await fay.save(second);
+  assert.equal((await fay.get())?.sealed, second, "a backup replaces the one before");
+  assert.equal(s.sqlite.prepare("SELECT COUNT(*) AS n FROM identity_backups").get()!.n, 1);
+
+  const put = (headers: Record<string, string>, body: unknown) => s.request("PUT", "/api/me/backup", { headers, body });
+  const bearer = { Authorization: `Bearer ${fay.session.token}` };
+  assert.equal((await put(bearer, { sealed: "nonsense" })).status, 400, "the service reads a backup's header, and takes nothing else");
+  assert.equal((await put(bearer, { sealed: JSON.stringify({ format: "pikibun-backup", version: 2 }) })).status, 400);
+  assert.equal((await put(bearer, { sealed, more: 1 })).status, 400);
+  assert.equal((await put(bearer, { sealed: `${sealed}${" ".repeat(ACCOUNT_BACKUP_BYTES)}` })).status, 413);
+  assert.equal((await put({}, { sealed })).status, 401);
+  assert.equal((await s.request("GET", "/api/me/backup")).status, 401);
+  const browser = await s.request("POST", "/api/auth/password/login", { headers: { Origin: origin }, body: { username: "fay", password } });
+  const cookie = browser.headers.get("set-cookie")!.split(";")[0]!;
+  assert.equal((await put({ Cookie: cookie, Origin: origin }, { sealed })).status, 403, "a browser's sign-in needs its CSRF token to change it");
+  assert.equal((await s.request("GET", "/api/me/backup", { headers: { Cookie: cookie } })).status, 200);
+
+  assert.equal(await fay.remove(), true);
+  assert.equal(await fay.remove(), false);
+  assert.equal(await fay.get(), undefined);
+  const actions = s.sqlite.prepare("SELECT action FROM audit WHERE actor_id = 'password:fay' AND action LIKE 'account.backup.%' ORDER BY created_at").all().map(row => row.action);
+  assert.deepEqual(actions.sort(), ["account.backup.deleted", "account.backup.saved", "account.backup.saved"]);
+  await fay.signOut();
+  await assert.rejects(fay.get(), refused(401));
+});
+
+test("a host signs in with GitHub through a page that shows a code only it can use, or with a code made where the person is signed in", bounded, async t => {
+  const s = await service(t);
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "https://github.com/login/oauth/access_token") return Response.json({ access_token: "gho_1", token_type: "bearer" });
+    if (url === "https://api.github.com/user") return Response.json({ id: 4242, login: "Fay", name: "Fay" });
+    if (url === "https://api.github.com/user/emails?per_page=100") return Response.json([{ email: "fay@example.test", verified: true, primary: true }]);
+    throw new Error(`Unexpected request ${url}`);
+  });
+  const started = await githubSignInStart(origin);
+  const start = await s.fetcher(started.url, { method: "GET" });
+  assert.equal(start.status, 302);
+  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+  const stateCookie = start.headers.get("set-cookie")!.split(";")[0]!;
+  const callback = await s.request("GET", `/api/auth/github/callback?code=github-code&state=${state}`, { headers: { Cookie: stateCookie } });
+  const page = new URL(callback.headers.get("location")!);
+  assert.equal(page.pathname, "/api/auth/native/done");
+  const html = await (await s.request("GET", `${page.pathname}${page.search}`)).text();
+  const code = page.searchParams.get("code")!;
+  assert.ok(html.includes(code), "the page shows the code");
+  assert.ok(!(await (await s.request("GET", "/api/auth/native/done?code=%3Cscript%3E")).text()).includes("<script>"), "and nothing else it is given");
+  await assert.rejects(githubSignInFinish(origin, code, "the-wrong-verifier-of-at-least-forty-three-characters", "Laptop", s.fetcher), refused(400));
+  const again = await githubSignInStart(origin);
+  const start2 = await s.fetcher(again.url, { method: "GET" });
+  const state2 = new URL(start2.headers.get("location")!).searchParams.get("state")!;
+  const callback2 = await s.request("GET", `/api/auth/github/callback?code=github-code&state=${state2}`, { headers: { Cookie: start2.headers.get("set-cookie")!.split(";")[0]! } });
+  const code2 = new URL(callback2.headers.get("location")!).searchParams.get("code")!;
+  const github = await githubSignInFinish(origin, ` ${code2}\n`, again.verifier, "Laptop", s.fetcher);
+  assert.equal(github.user.id, "github:4242");
+  assert.equal(await new AccountBackups(github, s.fetcher).get(), undefined);
+
+  await s.signUp("fay");
+  const browser = await s.request("POST", "/api/auth/password/login", { headers: { Origin: origin }, body: { username: "fay", password } });
+  const cookie = browser.headers.get("set-cookie")!.split(";")[0]!;
+  const csrf = (await (await s.request("GET", "/api/auth/csrf", { headers: { Cookie: cookie } })).json() as { csrfToken: string }).csrfToken;
+  const made = await (await s.request("POST", "/api/me/app-codes", { headers: { Cookie: cookie, Origin: origin, "X-CSRF-Token": csrf }, body: { currentPassword: password } })).json() as AppSignInCode;
+  const link = accountCodeLink(made.link);
+  assert.deepEqual(link, { origin, code: made.code });
+  assert.equal(accountCodeLink("https://example.com/?code=x"), undefined);
+  const byCode = await codeSignIn(link!.origin, link!.code, "Laptop", s.fetcher);
+  assert.equal(byCode.user.id, "password:fay");
+  assert.equal(accountOrigin("localhost:8787"), "https://localhost:8787");
+  assert.throws(() => accountOrigin("http://example.com"), refused(400));
+});
+
+test("the command line signs a host in, keeps its backup in the account, and restores it on a new host", { timeout: 180_000 }, async t => {
+  const s = await service(t);
+  await s.signUp("fay");
+  const laptopDirectory = await directory(t);
+  const laptop = await HostMesh.start(laptopDirectory, { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, name: "Laptop" });
+  t.after(() => laptop.close());
+  const ws = await laptop.logs.foundWorkspace("Team");
+  let given = password;
+  const run = async (dir: string, ...args: string[]) => {
+    let output = "";
+    await meshMain([...args, "--state-dir", dir, "--relay", "none", "--bind", "127.0.0.1:0"], text => { output += text; }, 20_000, () => Promise.resolve(`${given}\n`), s.fetcher);
+    return output;
+  };
+
+  assert.match(await run(laptopDirectory, "account"), /isn't signed in to an account/);
+  await assert.rejects(run(laptopDirectory, "account", "backup"), /isn't signed in to an account/);
+  given = "wrong password entirely";
+  await assert.rejects(run(laptopDirectory, "account", "sign-in", origin, "--username", "fay"), /password/i);
+  given = password;
+  assert.match(await run(laptopDirectory, "account", "sign-in", origin, "--username", "fay"), /^Signed in to http:\/\/localhost:8787 as fay, until /);
+  const file = join(laptopDirectory, "mesh", "account.json");
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.ok(!(await readFile(file, "utf8")).includes(password), "the password isn't kept, only the sign-in it gave");
+  assert.match(await run(laptopDirectory, "account"), /keeps no backup yet/);
+  given = PASSPHRASE;
+  assert.match(await run(laptopDirectory, "account", "backup"), /keeps a backup of person .* now[^]*never sees: don't make it your account's password/);
+  assert.match(await run(laptopDirectory, "account"), /It keeps a backup of \d+ bytes, saved on /);
+  await laptop.close();
+
+  const fresh = await directory(t);
+  await assert.rejects(run(fresh, "account", "restore"), /isn't signed in/);
+  given = password;
+  await run(fresh, "account", "sign-in", origin, "--username", "fay");
+  given = "not the passphrase";
+  await assert.rejects(run(fresh, "account", "restore"), /doesn't open this backup/);
+  given = PASSPHRASE;
+  assert.match(await run(fresh, "account", "restore"), new RegExp(`^This host is now a device of person ${laptop.person}, from the backup http://localhost:8787 keeps`));
+  assert.match(await run(fresh, "workspaces"), new RegExp(`Team: you are an owner, 1 member\\n {2}${ws}`));
+  assert.match(await run(fresh, "account", "forget"), /keeps no backup of yours now/);
+  assert.match(await run(fresh, "account", "forget"), /kept no backup of yours/);
+  assert.match(await run(fresh, "account", "sign-out"), /Signed out of http:\/\/localhost:8787/);
+  assert.match(await run(fresh, "account"), /isn't signed in/);
+  await assert.rejects(run(fresh, "account", "nonsense"), /An account command is one of/);
+});

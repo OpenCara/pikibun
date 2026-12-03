@@ -1,7 +1,7 @@
 import { importedSettings } from "../../../packages/shared/src/mesh-import.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, unlink } from "node:fs/promises";
-import { homedir, networkInterfaces } from "node:os";
+import { homedir, hostname, networkInterfaces } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -11,6 +11,9 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced, Restored } from "../../../packages/shared/src/mesh-logs.js";
+import { accountCodeLink, AccountBackups, accountOrigin, codeSignIn, githubSignInFinish, githubSignInStart, passwordSignIn, type AccountFetch, type AccountSession } from "../../../packages/shared/src/mesh-account.js";
+import { FileKeep } from "./mesh/storage.js";
+import { createInterface } from "node:readline/promises";
 import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
 import { offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
@@ -95,6 +98,18 @@ You and your devices:
   restore FILE            Make this host one of your devices from a backup, by the
                           recovery code in it, with no other device of yours needed;
                           it keeps the workspaces the backup holds
+
+Your account (optional: an account service keeps your backup, sealed with a passphrase
+it never sees):
+  account                 The account this host is signed in to, and the backup it keeps
+  account sign-in URL     Sign in to the account service at URL: with GitHub in a browser,
+                          with --username NAME and its password, or, given a
+                          pikibun://auth/code link made where you are signed in, by it
+  account backup          Seal a backup, as "backup" does, and keep it in the account, in
+                          place of the one before
+  account restore         Restore from the backup the account keeps, as "restore" does
+  account forget          Delete the backup the account keeps
+  account sign-out        Sign this host out; the backup stays
 
 Workspaces:
   workspaces              The workspaces this host keeps
@@ -315,7 +330,8 @@ Options:
   --as WHO                With import: who you were there, likewise
   --give                  With adopt: give the sessions that can be given
   --recovery-code CODE    With remove, recover and backup: your recovery code
-  --passphrase-file PATH  With backup and restore: a file that holds the passphrase.
+  --passphrase-file PATH  With backup and restore, and theirs under account: a file
+                          that holds the passphrase.
                           Without it, the passphrase is asked for, or read from
                           standard input where that isn't a terminal
   --forget                With recovery: delete the saved copy. With allowed: empty the list
@@ -688,6 +704,113 @@ async function restoreBackup(context: Context, backup: PersonBackup): Promise<Re
   });
 }
 
+const ACCOUNT_FILE = "account.json";
+
+function accountKeep(context: Context): FileKeep {
+  return new FileKeep(meshDirectory(context.directory));
+}
+
+async function signedIn(context: Context): Promise<AccountSession | undefined> {
+  try {
+    const value = JSON.parse(await accountKeep(context).read(ACCOUNT_FILE) ?? "null") as ({ version?: unknown } & Partial<AccountSession>) | null;
+    if (value?.version !== 1 || typeof value.origin !== "string" || typeof value.token !== "string" || typeof value.expiresAt !== "string" || !value.user) return undefined;
+    return { origin: value.origin, token: value.token, expiresAt: value.expiresAt, user: value.user };
+  } catch {
+    return undefined;
+  }
+}
+
+async function account(context: Context, fetcher: AccountFetch): Promise<AccountBackups> {
+  const found = await signedIn(context);
+  if (!found) throw new ConnectorSetupError("This host isn't signed in to an account: \"pikibun mesh account sign-in URL\" signs it in.");
+  if (!(Date.parse(found.expiresAt) > Date.now())) throw new ConnectorSetupError(`This host's sign-in to ${found.origin} has ended: "pikibun mesh account sign-in ${found.origin}" signs it in again.`);
+  return new AccountBackups(found, fetcher);
+}
+
+const accountName = (user: AccountSession["user"]): string => user.username ?? user.displayName ?? user.id;
+
+async function asked(input: () => Promise<string>, question: string, secret: boolean): Promise<string> {
+  if (input !== standardInput || !process.stdin.isTTY) return (await input()).replace(/\r?\n$/, "");
+  if (secret) return hidden(question);
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  try { return (await prompt.question(question)).trim(); }
+  finally { prompt.close(); }
+}
+
+interface AccountValues { username?: string; "recovery-code"?: string; "passphrase-file"?: string }
+
+async function accountCommand(context: Context, rest: readonly string[], values: AccountValues, input: () => Promise<string>, fetcher: AccountFetch): Promise<void> {
+  const [what, ...more] = rest;
+  const write = context.write;
+  if (what === undefined) {
+    const found = await signedIn(context);
+    if (!found) {
+      write("This host isn't signed in to an account. An account keeps your backup, sealed with a passphrase it never sees: \"pikibun mesh account sign-in URL\" signs in.\n");
+      return;
+    }
+    write(`Signed in to ${found.origin} as ${accountName(found.user)}, until ${found.expiresAt}.\n`);
+    const kept = await refusing(async () => (await account(context, fetcher)).get());
+    write(kept ? `It keeps a backup of ${kept.size} bytes, saved on ${kept.savedAt}.\n` : "It keeps no backup yet: \"pikibun mesh account backup\" saves one.\n");
+    return;
+  }
+  if (what === "sign-in" && more.length === 1) {
+    const name = hostname();
+    const link = accountCodeLink(more[0]!);
+    let session: AccountSession;
+    if (link) session = await refusing(() => codeSignIn(link.origin, link.code, name, fetcher));
+    else if (values.username !== undefined) {
+      const origin = await refusing(async () => accountOrigin(more[0]!));
+      const password = await asked(input, `Password of ${values.username} at ${origin}: `, true);
+      session = await refusing(() => passwordSignIn(origin, values.username!, password, name, fetcher));
+    } else {
+      const started = await refusing(() => githubSignInStart(more[0]!));
+      write(`Open this page, sign in with GitHub, and give the code it then shows:\n${started.url}\n`);
+      const code = await asked(input, "Code: ", false);
+      session = await refusing(() => githubSignInFinish(more[0]!, code, started.verifier, name, fetcher));
+    }
+    await accountKeep(context).write(ACCOUNT_FILE, JSON.stringify({ version: 1, ...session }));
+    write(`Signed in to ${session.origin} as ${accountName(session.user)}, until ${session.expiresAt}.\n`
+      + "\"pikibun mesh account backup\" keeps your backup there; \"pikibun mesh account restore\" restores it on a new host.\n");
+    return;
+  }
+  if (what === "sign-out" && !more.length) {
+    const found = await signedIn(context);
+    if (found) await refusing(() => new AccountBackups(found, fetcher).signOut()).catch(() => {});
+    await accountKeep(context).remove(ACCOUNT_FILE);
+    write(found ? `Signed out of ${found.origin}. The backup it keeps stays there.\n` : "This host wasn't signed in to an account.\n");
+    return;
+  }
+  if (what === "backup" && !more.length) {
+    const backups = await account(context, fetcher);
+    const { logs } = await mine(context);
+    const made = await refusing(() => logs.backup(values["recovery-code"]));
+    const sealed = await refusing(async () => sealBackup(made, await passphraseOf(values["passphrase-file"], input, true)));
+    const saved = await refusing(() => backups.save(sealed));
+    write(`${backups.session.origin} keeps a backup of person ${made.person} now, saved on ${saved.savedAt}, in place of any before it.\n`
+      + "It is sealed with your passphrase, which the account service never sees: don't make it your account's password. Without the passphrase nobody restores it, the service included.\n"
+      + "On a new host, \"pikibun mesh account sign-in\" and then \"pikibun mesh account restore\" make it one of your devices.\n");
+    return;
+  }
+  if (what === "restore" && !more.length) {
+    const backups = await account(context, fetcher);
+    const kept = await refusing(() => backups.get());
+    if (!kept) throw new ConnectorSetupError(`${backups.session.origin} keeps no backup for this account.`);
+    const backup = await refusing(async () => openBackup(kept.sealed, await passphraseOf(values["passphrase-file"], input, false)));
+    const restored = await restoreBackup(context, backup);
+    write(`This host is now a device of person ${restored.person}, from the backup ${backups.session.origin} keeps, made on ${backup.madeAt}.\n`
+      + `It keeps ${counted(restored.workspaces.length, "workspace")} you have a role in from it; "pikibun mesh workspaces" lists them.\n`
+      + (restored.skipped.length ? `${counted(restored.skipped.length, "log")} of it couldn't be kept.\n` : "")
+      + `${reached(restored.told)}\n`);
+    return;
+  }
+  if (what === "forget" && !more.length) {
+    const backups = await account(context, fetcher);
+    write(await refusing(() => backups.remove()) ? `${backups.session.origin} keeps no backup of yours now.\n` : `${backups.session.origin} kept no backup of yours.\n`);
+    return;
+  }
+  throw new ConnectorSetupError("An account command is one of: account, account sign-in URL, account sign-out, account backup, account restore, account forget.");
+}
+
 async function standardInput(): Promise<string> {
   if (process.stdin.isTTY) throw new ConnectorSetupError("Give the token on standard input (for example: gh auth token | pikibun mesh credential github.com), or name a file that holds it with --token-file.");
   const chunks: Buffer[] = [];
@@ -700,7 +823,8 @@ async function standardInput(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export async function meshMain(given: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS, input: () => Promise<string> = standardInput): Promise<void> {
+export async function meshMain(given: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS, input: () => Promise<string> = standardInput,
+  fetcher: AccountFetch = fetch): Promise<void> {
   const args = given.map(arg => (/^-[^-]/.test(arg) ? `${DASHED}${arg}` : arg));
   const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
@@ -798,6 +922,7 @@ export async function meshMain(given: string[], write: Write = text => { process
       + `${reached(restored.told)}\n`);
     return;
   }
+  if (command === "account") return accountCommand(context, rest, values, input, fetcher);
   if (command === "workspaces" && takes(0)) {
     const { logs } = await mine(context);
     const found = await logs.workspaces();
