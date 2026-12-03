@@ -4,7 +4,6 @@ import { listSessions } from "../../shared/src/mesh-asks";
 import { meshLink } from "../../shared/src/mesh-network";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
-import type { MeshKeep } from "../../shared/src/mesh-storage";
 import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
@@ -31,11 +30,12 @@ import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
 import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
+import { preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
 
 export * from "./mesh-names";
 
-const PREFERENCES = "preferences.json";
 const CODE_MINUTES = 15;
+const PREFERENCES_MS = 60_000;
 const LISTED_MS = 2_000;
 const ASK_MS = 8_000;
 const AWAY_MS = 30_000;
@@ -47,7 +47,6 @@ const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+
 
 export interface MeshDoorOptions {
   client: MeshClient;
-  keep: Pick<MeshKeep, "read" | "write">;
   askMs?: number;
   now?: () => number;
 }
@@ -115,7 +114,7 @@ function parameters(pattern: string, path: string): Record<string, string> {
 }
 
 export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
-  const { client, keep } = options;
+  const { client } = options;
   const now = options.now ?? Date.now;
   const askMs = options.askMs ?? ASK_MS;
   const answers = new Map<string, { at: number; pending: boolean; away: boolean; found: Promise<HostSessions> }>();
@@ -134,13 +133,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function preferences(): Promise<{ order: string[]; hidden: string[] }> {
-    try {
-      const saved = JSON.parse(await keep.read(PREFERENCES) ?? "{}") as { order?: unknown; hidden?: unknown } | null;
-      const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 1024) : []);
-      return { order: strings(saved?.order), hidden: strings(saved?.hidden) };
-    } catch {
-      return { order: [], hidden: [] };
-    }
+    const saved = await client.preferences();
+    return { order: saved.workspaceOrder ?? [], hidden: saved.hiddenWorkspaces ?? [] };
+  }
+
+  let sharedAt = -Infinity;
+
+  function workspaceIds(value: unknown): string[] {
+    const ids = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && /^[A-Za-z0-9_-]{43}$/.test(item)) : [];
+    return [...new Set(ids)].slice(0, preferenceLimits.workspaces);
   }
 
   async function state(workspace: string): Promise<{ id: string; state: WorkspaceLogState }> {
@@ -958,6 +959,37 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { made: mine.recovery, kept: mine.recoverySaved, ...(code ? { code } : {}) };
     },
     "DELETE /api/me/recovery": async () => ({ forgotten: await client.forgetRecoveryCode() }),
+    "GET /api/me/backup": async () => {
+      const mine = await identity();
+      const workspaces = (await client.workspaces()).filter(item => item.role && !item.continued).length;
+      return { recovery: mine.recovery, kept: mine.recoverySaved, workspaces, preferences: Object.keys(await client.preferences()).length > 0 };
+    },
+    "POST /api/me/backup": async ({ body }) => {
+      if (Object.keys(body).some(field => field !== "passphrase" && field !== "recoveryCode")) throw invalid("A backup is made with a passphrase, and the recovery code where this device keeps none.");
+      if (typeof body.passphrase !== "string") throw invalid("A backup is sealed with a passphrase.");
+      if (body.recoveryCode !== undefined && (typeof body.recoveryCode !== "string" || body.recoveryCode.length > 200)) throw invalid("A recovery code is 32 letters and digits, in groups of four.");
+      const recoveryCode = typeof body.recoveryCode === "string" && body.recoveryCode.trim() ? body.recoveryCode : undefined;
+      const { sealed, backup } = await client.sealedBackup(body.passphrase, recoveryCode);
+      const workspaces = backup.logs.filter(log => log.kind === "workspace").length;
+      const people = backup.logs.filter(log => log.kind === "user").length - 1;
+      return {
+        backup: sealed, name: `pikibun-backup-${backup.madeAt.slice(0, 10)}.json`, madeAt: backup.madeAt, bytes: new TextEncoder().encode(sealed).length,
+        holds: { workspaces, people, preferences: backup.preferences !== undefined },
+      };
+    },
+    "GET /api/me/preferences": async () => {
+      await identity();
+      if (now() - sharedAt > PREFERENCES_MS) {
+        sharedAt = now();
+        void client.sharePreferences().catch(() => undefined);
+      }
+      return { preferences: await client.preferences() };
+    },
+    "PUT /api/me/preferences": async ({ body }) => {
+      await identity();
+      for (const field of Object.keys(body)) if (!(preferenceNames as readonly string[]).includes(field)) throw invalid(`A person's private preferences are ${preferenceNames.join(", ")}.`);
+      return { preferences: await client.setPreferences(body) };
+    },
     "POST /api/sync": async () => {
       forget();
       return client.sync();
@@ -1383,15 +1415,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { ok: true };
     },
     "PUT /api/workspaces/order": async ({ body }) => {
-      const ids = Array.isArray(body.workspaceIds) ? body.workspaceIds.filter((id): id is string => typeof id === "string").slice(0, 1024) : [];
-      await keep.write(PREFERENCES, JSON.stringify({ ...await preferences(), order: ids }));
+      await client.setPreferences({ workspaceOrder: workspaceIds(body.workspaceIds) });
       return { workspaces: await workspaces() };
     },
     "PUT /api/workspaces/:workspace/hidden": async ({ params, body }) => {
+      const held = await state(params.workspace!);
       const saved = await preferences();
-      const hidden = saved.hidden.filter(id => id !== params.workspace);
-      if (body.hidden === true) hidden.push(params.workspace!);
-      await keep.write(PREFERENCES, JSON.stringify({ ...saved, hidden }));
+      const hidden = saved.hidden.filter(id => id !== held.id && id !== params.workspace);
+      if (body.hidden === true) hidden.push(held.id);
+      await client.setPreferences({ hiddenWorkspaces: workspaceIds(hidden) });
       return { workspaces: await workspaces() };
     },
   };

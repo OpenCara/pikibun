@@ -34,6 +34,8 @@ import { deviceKey, savedDeviceKey } from "./mesh/device-key.js";
 import { HostMesh, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
 import { irohTransport, meshReporter } from "./mesh/iroh.js";
 import { HostLogs } from "./mesh/logs.js";
+import { FileKeep } from "./mesh/storage.js";
+import { MeshPreferences } from "../../../packages/shared/src/mesh-preferences.js";
 import { discover } from "./mesh/nearby.js";
 import { nearbyTarget, type NearbyHost } from "../../../packages/shared/src/mesh-nearby.js";
 import { meshInterfaces, meshLink, meshLinkSentence, meshNetworkNames, meshNetworkOf, type MeshInterface } from "../../../packages/shared/src/mesh-network.js";
@@ -680,7 +682,9 @@ async function restoreBackup(context: Context, backup: PersonBackup): Promise<Re
   return refusing(async () => {
     if (await runningHost(context.directory)) {
       const kept = await keepBackup(meshLogStore(context.directory), backup);
-      return await askHost(meshDirectory(context.directory), { type: "restore", code: backup.recoveryCode, person: backup.person, ...kept }) as Restored;
+      const restored = await askHost(meshDirectory(context.directory), { type: "restore", code: backup.recoveryCode, person: backup.person, ...kept }) as Restored;
+      if (backup.preferences) await new MeshPreferences(new FileKeep(meshDirectory(context.directory))).merge(backup.person, backup.preferences);
+      return restored;
     }
     const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), ...(context.bind ? { bind: context.bind } : {}), background: false });
     try { return await mesh.logs.restore(backup); }
@@ -783,6 +787,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     const saved = await logs.savedRecovery(made.person);
     write(`Wrote a backup of person ${made.person} to ${path}, sealed with your passphrase.\n`
       + `It holds your recovery code, your log, and the logs of ${counted(workspaces, "workspace")} and of ${counted(made.logs.length - workspaces - 1, "other member")} of them, as this host has them now.\n`
+      + (made.preferences ? "It holds your private preferences too: the theme, the language and the order of your workspaces, as your devices last gave them to this host.\n" : "")
       + "Keep it, and the passphrase, somewhere that isn't this computer: whoever opens it can remove any of your devices and enrol new ones.\n"
       + "On a new host, \"pikibun mesh restore FILE\" makes it one of your devices.\n"
       + (saved ? "This host still keeps your recovery code: \"pikibun mesh recovery --forget\" deletes it here.\n" : ""));

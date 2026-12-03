@@ -4,6 +4,7 @@ import { MeshError } from "./mesh-endpoint.js";
 import { normalRecoveryCode, randomBytes, recoverySigner, webKeys, type MeshKeys } from "./mesh-keys.js";
 import { logLimits, OPERATION_ID, verifyOperation, type LogEntry } from "./mesh-log.js";
 import type { LogStore } from "./mesh-log-store.js";
+import { parseKeptPreferences, type KeptPreferences } from "./mesh-preferences.js";
 import { judgeUser, userLog, type UserAction, type UserLogState } from "./user-log.js";
 
 export const BACKUP_FORMAT = "pikibun-backup";
@@ -30,6 +31,7 @@ export interface PersonBackup {
   madeAt: string;
   madeBy: string;
   logs: BackupLog[];
+  preferences?: KeptPreferences;
 }
 
 export interface KeptBackup {
@@ -49,6 +51,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const SEALED_KEYS = ["cipher", "format", "kdf", "sealed", "version"];
 const CONTENT_KEYS = ["logs", "madeAt", "madeBy", "person", "recoveryCode", "version"];
+const WITH_PREFERENCES = ["logs", "madeAt", "madeBy", "person", "preferences", "recoveryCode", "version"];
 
 function owned(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const copy = new Uint8Array(new ArrayBuffer(bytes.length));
@@ -142,8 +145,11 @@ export function isBackup(text: string): boolean {
 export function parsePersonBackup(value: unknown): PersonBackup {
   const input = record(value);
   const invalid = (): never => { throw new MeshError(400, "That backup's contents aren't what a backup holds"); };
-  if (!input || !exactly(input, CONTENT_KEYS) || input.version !== BACKUP_VERSION) invalid();
-  const { person, recoveryCode, madeAt, madeBy, logs } = input!;
+  const given = input ? Object.fromEntries(Object.entries(input).filter(([, item]) => item !== undefined)) : undefined;
+  if (!given || !(exactly(given, CONTENT_KEYS) || exactly(given, WITH_PREFERENCES)) || given.version !== BACKUP_VERSION) invalid();
+  const { person, recoveryCode, madeAt, madeBy, logs } = given!;
+  const preferences = given!.preferences === undefined ? undefined : parseKeptPreferences(given!.preferences);
+  if (given!.preferences !== undefined && !preferences) invalid();
   if (typeof person !== "string" || !OPERATION_ID.test(person) || typeof recoveryCode !== "string" || !normalRecoveryCode(recoveryCode)) invalid();
   if (typeof madeAt !== "string" || !ISO_TIME.test(madeAt) || typeof madeBy !== "string" || !IDENTITY_KEY.test(madeBy)) invalid();
   if (!Array.isArray(logs) || !logs.length || logs.length > backupLimits.logs) invalid();
@@ -156,7 +162,10 @@ export function parsePersonBackup(value: unknown): PersonBackup {
     return { log: log!.log as string, kind: log!.kind as LogKindName, entries: log!.entries as unknown[] };
   });
   if (!parsed.some(item => item.log === person && item.kind === "user")) invalid();
-  return { person: person as string, recoveryCode: groupedRecoveryCode(recoveryCode as string), madeAt: madeAt as string, madeBy: madeBy as string, logs: parsed };
+  return {
+    person: person as string, recoveryCode: groupedRecoveryCode(recoveryCode as string), madeAt: madeAt as string, madeBy: madeBy as string, logs: parsed,
+    ...(preferences && Object.keys(preferences).length ? { preferences } : {}),
+  };
 }
 
 export async function openBackup(text: string, passphrase: string): Promise<PersonBackup> {

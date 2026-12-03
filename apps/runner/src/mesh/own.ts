@@ -2,6 +2,7 @@ import { askOwn } from "../../../../packages/shared/src/mesh-asks.js";
 import { MeshError, type MeshAsked, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
 import { credentialOfferName } from "../../../../packages/shared/src/mesh-offers.js";
+import { parseKeptPreferences } from "../../../../packages/shared/src/mesh-preferences.js";
 import { deviceStanding } from "../../../../packages/shared/src/mesh-sessions.js";
 import { trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import type { MeshOwnRequest, MeshResponse } from "../../../../packages/shared/src/mesh.js";
@@ -26,6 +27,8 @@ export class OwnRequests {
   #trusted?: boolean;
   #syncing?: Promise<void>;
   #again?: Promise<void>;
+  #sharing?: Promise<void>;
+  #shareAgain?: Promise<void>;
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
@@ -78,6 +81,14 @@ export class OwnRequests {
       if (!credential) throw new RunnerError(404, "This host keeps no credential with that ID");
       if (credential.provider !== "github") throw new RunnerError(501, "An account's repositories are listed for github.com alone: add a repository by its address");
       return new GitHubApi(credential.token).repositories();
+    }
+    if (action === "preferences") {
+      const theirs = parseKeptPreferences(fields(body, ["preferences"])?.preferences);
+      if (!theirs) throw new RunnerError(400, "That isn't a person's private preferences");
+      const { person } = await this.logs.me();
+      const merged = await this.logs.preferences.merge(person, theirs);
+      if (merged.changed) void this.sharePreferences(peer);
+      return { preferences: merged.kept };
     }
     if (this.more?.handles(action)) return this.more.perform(action, body);
     if (action === "claim-github" || action === "claims-check") {
@@ -158,7 +169,40 @@ export class OwnRequests {
     return { removed: true, withdrawn };
   }
 
+  sharePreferences(except?: string): Promise<void> {
+    if (this.#sharing) {
+      this.#shareAgain ??= this.#sharing.then(() => {
+        this.#shareAgain = undefined;
+        return this.sharePreferences();
+      });
+      return this.#shareAgain;
+    }
+    const sharing = this.#share(except).catch(error => { this.failures.report("Passing private preferences between this person's hosts failed", error); return false; })
+      .finally(() => { this.#sharing = undefined; });
+    this.#sharing = sharing.then(() => undefined);
+    return sharing.then(again => (again ? this.sharePreferences() : undefined));
+  }
+
+  async #share(except?: string): Promise<boolean> {
+    if (!this.endpoint) return false;
+    const me = await this.logs.me();
+    let again = false;
+    for (const device of me.state.devices) {
+      if (device.kind !== "host" || device.key === this.logs.device || device.key === except || !device.address) continue;
+      try {
+        const answer = await askOwn(this.endpoint, me.person, device.address, "preferences", { preferences: await this.logs.preferences.kept(me.person) }, { timeoutMs: SYNC_TIMEOUT });
+        if (answer.status !== 200) continue;
+        const theirs = parseKeptPreferences(fields(answer.body, ["preferences"])?.preferences);
+        if (theirs && (await this.logs.preferences.merge(me.person, theirs)).changed) again = true;
+      } catch (error) {
+        if (!(error instanceof MeshError)) throw error;
+      }
+    }
+    return again;
+  }
+
   sync(): Promise<void> {
+    void this.sharePreferences();
     if (this.#syncing) {
       this.#again ??= this.#syncing.then(() => {
         this.#again = undefined;
