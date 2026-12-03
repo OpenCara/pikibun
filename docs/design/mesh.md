@@ -427,7 +427,7 @@ as what, is the owner's to decide.
 | Playing a video or a sound from a session's files | Nothing |
 | A host's admins; a host's extensions page; renaming a host | `pikibun extensions` on the host; a device keeps the name it was enrolled with |
 | The administration pages, and suspending an account | Removing a member is the log's; the account service lists and suspends accounts |
-| Automatic backups, downloading one, and exports of a session and of a workspace | [A session's backups](mesh-moves.md#backups), made when its owner asks. The rest is step 7 |
+| Automatic backups, and downloading one | [A session's backups](mesh-moves.md#backups), made when its owner asks; [exports](mesh-exports.md) of a session and of a workspace, which a person keeps |
 | Notifications pushed to the iPhone app through Expo | [Notifications](mesh-notifications.md#the-phone-apps) while the app is open, and Web Push to a browser |
 | A page for someone who is no member (share links) | An [open question](#open-questions) |
 
@@ -460,7 +460,7 @@ Workspaces, members, roles, settings and credentials move; sessions are already 
 
 ## What is built
 
-Steps 1 to 6 are on the cut-over's branch. Each part has a note of its own, which says what was checked and what
+Steps 1 to 6, and step 7 but for what waits for the owner, are on `main`. Each part has a note of its own, which says what was checked and what
 wasn't; this is the list of them. The endpoint and the device key, which the rest stands on, are described below
 it.
 
