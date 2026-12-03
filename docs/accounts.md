@@ -9,6 +9,10 @@ Pikibun has no accounts to sign in to. You are a set of devices: hosts, apps and
 
 Whichever made the identity saved its **recovery code**. Write it down, then delete it there: `pikibun mesh recovery` and `pikibun mesh recovery --forget` on a host, or **Settings → Profile → Recovery code** in the app, which reminds you until you have. The code is made once and can't be changed. It outranks every device: with it you remove any of them, and make a new host yours when the others are lost (`pikibun mesh recover PERSON ADDRESS --recovery-code CODE`). Without it, nobody removes your oldest device.
 
+## A backup of your identity
+
+`pikibun mesh backup FILE` on a host writes one file, sealed with a passphrase you choose (twelve characters at least), that holds your ID, your recovery code, your log and your workspaces' logs. `pikibun mesh restore FILE` on a new host makes it one of your devices from that file alone, with no other device of yours running, and gives it your workspaces back. Whoever opens the file holds your recovery code, so keep it, and the passphrase, apart and off your computers; once you have one, `pikibun mesh recovery --forget` deletes the code where the host still keeps it. A backup made before stays good, since the code never changes. The app has no screen for backups yet ([how they work](design/mesh-backup.md)).
+
 ## More devices
 
 **Settings → Profile → Devices** lists your devices, and shows a code that enrols another as text, a link and a QR code; on a host, `pikibun mesh enrol` does. A code works once, for fifteen minutes, and only while the device that showed it stays open.
@@ -32,4 +36,4 @@ Environment variables for your sessions, document accounts and MCP connections [
 
 ## Signing in with GitHub or a password
 
-Nothing you do in Pikibun needs it. [What is left of the Pikibun server](self-hosting.md) still signs people in with GitHub or a username and password, for an account that is to keep an encrypted backup of your identity ([decision 13](design/mesh.md#decisions)). That backup isn't built, and no screen of the app signs in.
+Nothing you do in Pikibun needs it. [What is left of the Pikibun server](self-hosting.md) still signs people in with GitHub or a username and password, for an account that is to keep the encrypted backup of your identity ([decision 13](design/mesh.md#decisions)). Keeping it there isn't built, and no screen of the app signs in: keep the file yourself, as above.

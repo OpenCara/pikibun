@@ -1,6 +1,6 @@
 # Pikibun as a mesh, without a server
 
-Status: steps 1 to 6 of seven are built, on the branch of [the cut-over](#the-cut-over), which isn't merged
+Status: steps 1 to 6 of seven are built, and the first part of step 7, on the branch of [the cut-over](#the-cut-over), which isn't merged
 ([What is built](#what-is-built), and [what went with the Pikibun server](#what-went-with-the-pikibun-server) and
 wasn't built again). Everything the first proposal (#591) named as the mesh's own is among them
 ([against the first proposal](#against-the-first-proposal)). The direction is the project owner's, from a design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
@@ -164,8 +164,9 @@ proposed here and still to be confirmed.
     code, a copy of their log and their private preferences, as one file. The file is encrypted on the device, with
     a passphrase the service never sees, so the service holds nothing it can use and decides nothing: no host asks
     it who may do what, and Pikibun works the same for someone who never signs in. Such a person is told to keep
-    the same file themselves. The project runs that service, from what the Pikibun server's sign-in is today. Not
-    built: it is part of step 7 ([The cut-over](#the-cut-over)). To settle then: the passphrase can't be the
+    the same file themselves. The project runs that service, from what the Pikibun server's sign-in is today. The
+    file, kept by its owner, is built ([A person's backup](mesh-backup.md)); the account isn't, and is part 7b of
+    [step 7](#step-7-in-parts). To settle then: the passphrase can't be the
     account's password, which a password sign-in shows the service, unless the device derives the two from one
     secret and sends only the one for signing in; and what the service learns anyway (who has an account, when a
     backup was saved, how large it is).
@@ -183,7 +184,7 @@ proposed here and still to be confirmed.
 | The audit log | Each host's record of what it ran, and the logs themselves |
 | Schedules and messages between sessions | The session's host, for its own sessions ([how](mesh-between-sessions.md)) |
 | A host's settings, its models, and who runs host commands on it | The host itself, for its own person's devices ([how](mesh-host-settings.md)) |
-| Backups | A session's: sent host to host and kept by a host of its owner's, in its own state or with the storage provider set on it ([how](mesh-moves.md)). A person's identity: step 7 |
+| Backups | A session's: sent host to host and kept by a host of its owner's, in its own state or with the storage provider set on it ([how](mesh-moves.md)). A person's identity: one file sealed with a passphrase, kept by its owner ([how](mesh-backup.md)), or in an account (step 7) |
 | Notifications, share links, OAuth redirects, webhooks | Open ([Open questions](#open-questions)) |
 
 ## What it doesn't protect against
@@ -194,8 +195,8 @@ proposed here and still to be confirmed.
   the lender's own host, which checks the log itself. A host's own record of what it ran is its own word.
 - **Whoever serves the web page can act as the browser's key** while the page is open (decision 10).
 - **Relays learn who talks to whom**, and a relay's owner can refuse service to a peer.
-- **A lost key is lost.** Recovery is only what decisions 2 and 5 provide, and the backup of decision 13 once it is
-  built: a forgotten passphrase leaves that backup unreadable to everyone.
+- **A lost key is lost.** Recovery is only what decisions 2 and 5 provide, and the backup of decision 13: a
+  forgotten passphrase leaves that backup unreadable to everyone, and whoever learns it holds the recovery code.
 
 ## What was measured
 
@@ -351,7 +352,8 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
 | 7e | Exports: a session's, from its host, and a workspace's, from its log and what its members' hosts keep of it |
 | 7f | Whatever the [open questions](#open-questions) settle on: notifications pushed to a phone, incoming webhooks, share links |
 
-7a comes first, since 7b and 7c keep and show what it makes; 7d and 7e stand on nothing in step 7. 7a is being built.
+7a comes first, since 7b and 7c keep and show what it makes; 7d and 7e stand on nothing in step 7. 7a is built
+([A person's backup](mesh-backup.md)); the rest isn't.
 
 ### Against the first proposal
 
@@ -482,6 +484,9 @@ it.
   called through it ([connections](mesh-connections.md)); a session moved between two hosts, and its backups on
   its owner's host or with a storage provider ([moving a session](mesh-moves.md)); and which GitHub account a
   person says is theirs ([claims](mesh-claims.md)).
+- **Step 7, a person's backup**: one file sealed with a passphrase, holding a person's ID, their recovery code,
+  their log and their workspaces' logs, made on any of their devices and restored on a new host or app with no
+  other device of theirs up (`pikibun mesh backup` and `restore`; [A person's backup](mesh-backup.md)).
 - **Hosts found nearby**: a host answers the devices on its networks (LAN, Tailscale, ZeroTier) that look for it, and
   connects one by its token: an app that is nobody's becomes its person's device, and one that is somebody's adds a
   new host to its person's; and the public relays, Pikibun's first ([Hosts on a device's networks](mesh-nearby.md)).
