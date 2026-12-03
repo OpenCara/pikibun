@@ -6,8 +6,8 @@ two files' forms, how a session's is cut to fit and how a workspace's is read ag
 `pikibun mesh export` and the copy `pikibun mesh import` founds are in `apps/runner/src/mesh-cli.ts`, with the
 `export` and `copy` commands in `apps/runner/src/mesh/control.ts` and `foundCopy` in
 `packages/shared/src/mesh-logs.ts`. The app's door answers both names (`packages/client/src/mesh-api.ts`), and its
-buttons save the file (`apps/nsh/src/lib/exports.ts`, through `saveTextFile` in `apps/nsh/src/lib/files.ts`, which a
-person's backup in the app saves with too). Every choice
+buttons save the file (`apps/nsh/src/lib/exports.ts`, in a browser through `saveTextFile` in
+`apps/nsh/src/lib/files.ts`, which a person's backup in the app saves with too). Every choice
 here that changes who may read what is marked **Proposed**: it is built that way, and it is the owner's to confirm.
 
 ## Why
@@ -141,8 +141,9 @@ The buttons that asked the Pikibun server work again: **Export** under **Details
 everyone who reads the session, and **Data export** under **Settings → Workspaces**, now for every member. In a
 browser the file is downloaded. The native apps write it to `exports` in their data folder and open the system's
 share sheet where there is one (iOS, Android, macOS), and say where the file is; for that the app asks for the
-`share` capability and for that folder. They save it as a person's backup is saved in the app, by the same function,
-in a folder of its own.
+`share` capability and for that folder. A browser downloads it as a person's backup is downloaded in the app
+(`page.saveFile`). A native app that can't write the file says why (a full disk, say), and one whose share sheet
+fails says where the file was saved.
 
 ```
 pikibun mesh export WORKSPACE FILE                       the workspace's export
@@ -193,7 +194,8 @@ the host's endpoint for the time it takes. A host exports its own sessions only 
 `tests/mesh-app-map.test.ts` checks the map and this design's table of it. In the app's own tests, headless:
 **Export** in a session's panel on the web build hands the file to the page to download (`apps/nsh/tests/panel.test.tsx`),
 and **Data export** of a workspace on macOS writes it to `exports` in the app's data folder and gives it to the share
-sheet, both stood in for (`apps/nsh/tests/settings.test.tsx`).
+sheet, says why when the disk is full, and says where it was saved when the share sheet fails, each stood in for
+(`apps/nsh/tests/settings.test.tsx`).
 
 ## Not checked
 

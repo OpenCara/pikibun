@@ -1,4 +1,8 @@
-import { saveTextFile, type SavedFile } from "./files";
+import { mkdir, writeFile } from "fs/promises";
+import nshProcess from "process";
+import { platform, Share } from "nsh";
+import { savedFolder, saveTextFile, type SavedFile } from "./files";
+import { pageAvailable } from "./page";
 
 export const EXPORTS_FOLDER = "exports";
 
@@ -8,9 +12,15 @@ export function exportText(value: unknown): string {
 
 export async function saveExport(name: string, text: string): Promise<SavedFile> {
   if (!/^[A-Za-z0-9._-]{1,120}$/.test(name)) throw new Error("An export's file name is letters, digits, dots and dashes.");
-  const saved = await saveTextFile(name, text, "application/json", EXPORTS_FOLDER);
-  if (saved.how === "unsaved") throw new Error(`This device couldn't save ${name}: it has no folder to save it in, and no share sheet.`);
-  return saved;
+  if (pageAvailable()) return saveTextFile(name, text, "application/json", EXPORTS_FOLDER);
+  const folder = savedFolder(nshProcess.dataDir, EXPORTS_FOLDER);
+  if (!folder) throw new Error("This app has no folder to save the export in.");
+  await mkdir(folder, { recursive: true });
+  const path = `${folder}${platform.os === "windows" ? "\\" : "/"}${name}`;
+  await writeFile(path, text);
+  if (!await Share.available().catch(() => false)) return { how: "kept", name, path };
+  const shown = await Share.show({ title: name, files: [path] }).catch(() => undefined);
+  return shown?.action === "shared" ? { how: "shared", name, path } : { how: "kept", name, path };
 }
 
 export function savedText(saved: SavedFile): string {

@@ -45,6 +45,24 @@ describe("settings", () => {
     expect(shared).toEqual([{ title: "pikibun-workspace-analytical-engine-w1.json", files: ["/data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json"] }]);
   });
 
+  test("Workspaces says why an export couldn't be written, and that a share sheet that failed leaves it saved", async () => {
+    const made = { format: "pikibun-mesh-workspace-export", version: 1, workspace: { id: "w1", name: "Analytical Engine" } };
+    let full = true;
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/export`]: { body: { export: made, name: "pikibun-workspace-analytical-engine-w1.json" } } }, {
+      modules: {
+        "fs/promises": { mkdir: () => undefined, writeFile: () => { if (full) throw new Error("ENOSPC: no space left on device"); } },
+        process: { "default.dataDir": "/data/pikibun" },
+        nsh: { "Share.available": () => true, "Share.show": () => { throw new Error("the share sheet broke"); } },
+      },
+    });
+    await openWorkspace(app);
+    await app.press("id:workspace-export-button");
+    await app.waitUntil(() => app.texts().some(text => text.includes("no space left on device")));
+    full = false;
+    await app.press("id:workspace-export-button");
+    await app.waitFor("text:Saved as /data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json.");
+  });
+
   const PASSPHRASE = "correct horse battery staple";
   const made = { backup: "{\"format\":\"pikibun-backup\"}\n", name: "pikibun-backup-2026-12-03.json", madeAt: "2026-12-03T10:00:00.000Z", bytes: 29, holds: { workspaces: 1, people: 2, preferences: true } };
 
