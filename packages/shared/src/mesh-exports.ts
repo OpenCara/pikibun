@@ -79,7 +79,7 @@ export type SessionExportParts = Omit<SessionExport, "format" | "version" | "con
 
 export function sessionExport(parts: SessionExportParts, most: number = exportLimits.sessionBytes): SessionExport {
   const { view, ...rest } = parts;
-  const shell = { format: SESSION_EXPORT, version: 1 as const, ...rest };
+  const shell = { format: SESSION_EXPORT as typeof SESSION_EXPORT, version: 1 as const, ...rest };
   const widest = view.conversations.map(item => ({ id: item.id, mode: item.mode, ...(item.actorId ? { actorId: item.actorId } : {}), entries: Number.MAX_SAFE_INTEGER, left: Number.MAX_SAFE_INTEGER }));
   const base = bytes({ ...shell, conversations: widest, entries: [], left: Number.MAX_SAFE_INTEGER });
   if (base > most) throw new MeshError(413, "This session's record is too large to export, even without its conversation");

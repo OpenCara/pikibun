@@ -25,7 +25,7 @@ export const sessionActionPermissions: Readonly<Record<MeshSessionAction, Permis
   submit: "write", stop: "write", files: "write", changes: "write", revert: "write", upload: "write", image: "write",
   restart: "manage", grants: "manage", grant: "manage",
   rename: "manage", output: "manage", archive: "manage", unarchive: "read", pack: "read", sudo: "write", tunnel: "write", activity: "read", connections: "read", schedules: "read", schedule: "write",
-  handover: "manage", backup: "manage",
+  handover: "manage", backup: "manage", export: "read",
 };
 
 export const ownerSessionActions: readonly MeshSessionAction[] = ["restart", "pack", "sudo", "handover", "backup"];

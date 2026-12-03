@@ -39,6 +39,7 @@ const functions = new Map([
   ["page.base", () => (page ? new URL(".", location.href.split("#")[0]).href.replace(/\/$/, "") : "")],
   ...["open", "identity", "enrol", "found", "recover", "api", "follow", "unfollow"].map(name => [`mesh.${name}`, args => meshCall(name, args)]),
   ["page.pickFiles", args => pickFiles(args)],
+  ["page.download", args => download(args)],
   ["page.encodeImage", args => encodeImage(args)],
   ["page.notifications.support", args => notificationSupport(args?.webPushKey)],
   ["page.notifications.permit", () => notificationPermission()],
@@ -116,6 +117,22 @@ function base64(bytes) {
   let binary = "";
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
   return btoa(binary);
+}
+
+function download(args) {
+  if (!page || typeof document === "undefined") return false;
+  const { name, text, type } = args ?? {};
+  if (typeof name !== "string" || !/^[A-Za-z0-9._-]{1,120}$/.test(name) || typeof text !== "string") return false;
+  const url = URL.createObjectURL(new Blob([text], { type: typeof type === "string" ? type : "application/octet-stream" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.style.display = "none";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return true;
 }
 
 function pickFiles(args) {

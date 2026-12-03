@@ -16,7 +16,8 @@ import { repositoryFromAddress, sameRepository, workspaceRepositories } from "..
 import { gitProviders, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { offerAnswers, type MemberRole, type OfferAnswer } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
-import { createFilled } from "../private-file.js";
+import { createFilled, writePrivate } from "../private-file.js";
+import { checkSessionExport, workspaceExport, workspaceHosts, type CopiedWorkspace, type ExportedHost, type SessionExport, type WorkspaceHostRef } from "../../../../packages/shared/src/mesh-exports.js";
 import { ImportedMembers } from "../imported-members.js";
 import type { HostLogs } from "./logs.js";
 import { MeshSessions } from "./sessions.js";
@@ -28,6 +29,8 @@ const STALE_MS = 10 * 60_000;
 const ASK_STALE_MS = 2 * 60_000;
 const FILE_LIMIT = 2 * 1024 * 1024;
 const ASK = /^([A-Za-z0-9_-]{22})\.ask\.json$/;
+const LISTED_MS = 10_000;
+const EXPORT_MS = 75_000;
 
 export type MeshCommand =
   | { type: "host" }
@@ -72,6 +75,8 @@ export type MeshCommand =
   | { type: "offers"; workspace: string }
   | { type: "answer"; workspace: string; offer: string; answer: string | null }
   | { type: "hosted"; workspace: string; host?: string }
+  | { type: "export"; workspace: string; file: string; session?: string; host?: string }
+  | { type: "copy"; name: string; settings: Record<string, Json>; extensions: CopiedWorkspace["extensions"] }
   | { type: "allowed"; forget?: boolean }
   | { type: "sync" };
 
@@ -88,6 +93,55 @@ async function hosted(logs: HostLogs, sessions: MeshSessions, workspace: string,
   if (found.length !== 1) throw new MeshError(404, found.length ? "More than one host of that workspace's members matches: give more of its device key" : "No host of that workspace's members matches that device key, or it has signed no address yet");
   const listed = await sessions.listAt(found[0]!, workspace);
   return { sessions: listed.sessions, creates: listed.creates, models: listed.models, device: found[0]!.device };
+}
+
+async function hostListing(logs: HostLogs, sessions: MeshSessions, workspace: string, host: WorkspaceHostRef): Promise<ExportedHost> {
+  const base = { device: host.device, name: host.name, person: host.person };
+  if (host.device === logs.device) return sessions.serving ? { ...base, state: "listed", sessions: await sessions.hosted(workspace) } : { ...base, state: "stopped", sessions: [] };
+  if (!host.address) return { ...base, state: "unaddressed", sessions: [] };
+  try {
+    return { ...base, state: "listed", sessions: (await sessions.listAt(host.address, workspace, { timeoutMs: LISTED_MS })).sessions };
+  } catch (error) {
+    if (!(error instanceof MeshError)) throw error;
+    return { ...base, state: error.status === 502 || error.status === 503 || error.status === 504 ? "unreachable" : "refused", said: error.message, sessions: [] };
+  }
+}
+
+async function exported(logs: HostLogs, sessions: MeshSessions, command: Extract<MeshCommand, { type: "export" }>): Promise<unknown> {
+  const workspace = await logs.current(command.workspace);
+  let text: string;
+  let summary: Record<string, unknown>;
+  if (command.session !== undefined) {
+    const named = command.host;
+    let made: SessionExport;
+    if (named === undefined || named === logs.device) {
+      if (!sessions.serving) throw new MeshError(409, "This host exports its own sessions while it runs (\"pikibun connect\", or the app's host): name another host that keeps the session with --host");
+      made = await sessions.exportSession((await logs.me()).person, command.session);
+    } else {
+      const found = (await workspaceHosts(logs, workspace)).filter(host => host.device === named || (named.length >= 4 && host.device.startsWith(named)));
+      if (found.length !== 1) throw new MeshError(404, found.length ? "More than one host of that workspace's members matches: give more of its device key" : "No host of that workspace's members matches that device key");
+      if (!found[0]!.address) throw new MeshError(502, "That host hasn't said where it is reached");
+      const answer = await sessions.actAt(found[0]!.address, command.session, "export", undefined, { timeoutMs: EXPORT_MS });
+      const said = answer.body && typeof answer.body === "object" ? (answer.body as { error?: unknown }).error : undefined;
+      if (answer.status >= 400) throw new MeshError(answer.status, typeof said === "string" ? said : "The session's host refused that");
+      const checked = checkSessionExport(answer.body, command.session);
+      if (!checked) throw new MeshError(502, "The session's host answered with something that isn't its export");
+      made = checked;
+    }
+    text = `${JSON.stringify(made, null, 2)}\n`;
+    summary = { kind: "session", title: made.session.title, host: made.host.device, entries: made.entries.length, left: made.left };
+  } else {
+    const hosts = await Promise.all((await workspaceHosts(logs, workspace)).map(host => hostListing(logs, sessions, workspace, host)));
+    const made = await workspaceExport(logs, workspace, hosts);
+    text = `${JSON.stringify(made, null, 2)}\n`;
+    summary = {
+      kind: "workspace", name: made.workspace.name, members: made.members.length, operations: made.history.length, hosts: hosts.length,
+      listed: hosts.filter(host => host.state === "listed").length, sessions: hosts.reduce((sum, host) => sum + host.sessions.length, 0),
+    };
+  }
+  try { await writePrivate(command.file, text, "replace"); }
+  catch { throw new MeshError(400, `${command.file} can't be written`); }
+  return { ...summary, file: command.file, bytes: Buffer.byteLength(text) };
 }
 
 export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given?: MeshSessions): Promise<unknown> {
@@ -111,6 +165,8 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     return { config: await settings.config(), disabled: [...await settings.disabled()].map(key => (JSON.parse(key) as string[]).join("/")), grants: await settings.grants() };
   }
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
+  if (command.type === "export") return exported(logs, given ?? new MeshSessions(logs.directory, logs, undefined), command);
+  if (command.type === "copy") return logs.foundCopy(command.name, command.settings, command.extensions);
   if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "adopt") return command.workspace === undefined ? sessions.serverMade() : sessions.adoption(command.workspace, command.give === true);

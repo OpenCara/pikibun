@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 64 are asked of a host, 2 are kept on the device, 52 are gone, and 58 wait (10 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 19 are new, and all of those are the logs'.
+The table has 245 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 65 are asked of a host, 2 are kept on the device, 52 are gone, and 56 wait (7 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 19 are new, and all of those are the logs'.
 
-### Asked of the logs this device keeps (69)
+### Asked of the logs this device keeps (70)
 
 | The app asks | What it is |
 |---|---|
@@ -88,8 +88,9 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `GET /api/workspaces/:workspace/mcp-servers` | The MCP servers members lend a workspace: offers in its log, each called through its lender's host |
 | `PUT, DELETE /api/workspaces/:workspace/mcp-servers/:connection` | Lending an MCP server to a workspace, and taking it back: an offer in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
+| `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (64)
+### Asked of a host (65)
 
 | The app asks | What it is |
 |---|---|
@@ -143,6 +144,7 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `POST /api/sessions/:session/backup` | A session's backup, made by its host and kept by a host of its owner's, in its own state or with the storage provider set on it |
 | `GET /api/sessions/:session/backups` | A session's backups, asked of its owner's hosts |
 | `POST /api/sessions/:session/backups/:backup/restore` | A session made again from a backup, on the host the first is on or another |
+| `GET /api/sessions/:session/export` | A session's export, made by its host for whoever may read the session: its conversation, its record, its activity, and the messages and schedules it has |
 | `GET /api/sessions/:session/connections` | The sessions a session started and the messages between it and others, on its host |
 | `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |
 
@@ -194,26 +196,23 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (58)
+### Waiting (56)
 
 | The app asks | What it is | For |
 |---|---|---|
 | `POST /api/mcp-servers/oauth/app/finish`<br>`GET, POST, PUT, PATCH /api/mcp-connections/*`<br>`DELETE /api/mcp-connections/:connection/*` | A person's remote MCP servers and their sign-ins | Nothing planned |
 | `PUT /api/workspaces/:workspace/repositories/:repository/:setting` | Who pushes to a repository's default branch, and whose account reads it | Nothing planned |
 | `POST /api/workspaces/:workspace/mcp-servers`<br>`GET, POST, PATCH /api/workspaces/:workspace/mcp-servers/*`<br>`DELETE /api/workspaces/:workspace/mcp-servers/:connection/*` | A workspace's MCP servers | Nothing planned |
-| `GET, PUT, DELETE /api/workspaces/:workspace/database`<br>`POST /api/workspaces/:workspace/database/import`<br>`PUT, DELETE /api/workspaces/:workspace/database/consent` | A workspace's database | Nothing planned |
-| `PUT /api/workspaces/:workspace/database/automatic-backups` | A workspace's database | Step 7 |
+| `GET, PUT, DELETE /api/workspaces/:workspace/database`<br>`POST /api/workspaces/:workspace/database/import`<br>`PUT /api/workspaces/:workspace/database/automatic-backups`<br>`PUT, DELETE /api/workspaces/:workspace/database/consent` | A workspace's database | Nothing planned |
 | `GET /api/workspaces/:workspace/build-caches`<br>`PUT, DELETE /api/workspaces/:workspace/build-caches/:cache` | A workspace's build caches | Nothing planned |
 | `GET, PUT /api/workspaces/:workspace/memory`<br>`POST /api/workspaces/:workspace/memory/notes` | A workspace's memory | Nothing planned |
 | `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run` | A workspace's schedules across its hosts: each host keeps and runs its own sessions' schedules, which a session's panel lists | Nothing planned |
 | `GET /api/workspaces/:workspace/auto-mode`<br>`GET, PUT /api/workspaces/:workspace/auto-mode/models` | Choosing a host and a model automatically | Nothing planned |
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Nothing planned |
-| `GET /api/workspaces/:workspace/export` | A workspace's export | Step 7 |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
 | `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | An open question |
 | `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Nothing planned |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Nothing planned |
-| `GET /api/sessions/:session/export` | A session's export | Step 7 |
 | `GET /api/sessions/:session/pull-request` | A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state | Nothing planned |
 | `PUT /api/sessions/:session/audience-sharing`<br>`GET, PUT, DELETE /api/sessions/:session/link`<br>`GET /api/shared`<br>`GET /api/shared/view`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
 | `GET /api/notifications/config`<br>`PUT /api/notifications/preferences`<br>`POST /api/notifications/devices`<br>`DELETE /api/notifications/devices/:device`<br>`POST /api/notifications/test`<br>`POST /api/notifications/handled`<br>`GET /api/notifications/feed` | Notifications | Step 7 |

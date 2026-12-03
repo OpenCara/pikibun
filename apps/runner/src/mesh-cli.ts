@@ -2,7 +2,7 @@ import { importedSettings } from "../../../packages/shared/src/mesh-import.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Json } from "../../../packages/shared/src/log-rules.js";
@@ -24,6 +24,7 @@ import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../
 import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/network.js";
 import type { WorkspaceOffer } from "../../../packages/shared/src/workspace-log.js";
 import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
+import { copiedWorkspace, exportLimits, isWorkspaceExport } from "../../../packages/shared/src/mesh-exports.js";
 import { defaultStateDir } from "./connect-setup.js";
 import { writePrivate } from "./private-file.js";
 import { importedFrom, importFile, ImportedMembers } from "./imported-members.js";
@@ -122,7 +123,16 @@ Workspaces:
   import FILE             Found a workspace from the file a Pikibun server exported,
                           with you as its first owner, and list whom to invite. You
                           are recorded as who its owner there became, or as --as WHO
-                          of its members ("none" for nobody)
+                          of its members ("none" for nobody). Given a workspace's
+                          export from "pikibun mesh export", found a new workspace
+                          with its settings and extensions, as a copy of it
+  export WORKSPACE FILE   Write the workspace's export to FILE, as JSON: its members
+                          and roles, its settings, what its members offer it and the
+                          answers, the history of its log, and the sessions each of
+                          its members' hosts lists. With --session ID, write that
+                          session's export instead: its conversation, its record and
+                          its activity, from this host, or from the member's host
+                          --host names
   imported WORKSPACE      Who each member of the Pikibun server's workspace that
                           WORKSPACE was imported from became here
   imported WORKSPACE WHO MEMBER
@@ -314,13 +324,15 @@ Options:
                           their ID, login or name there
   --as WHO                With import: who you were there, likewise
   --give                  With adopt: give the sessions that can be given
+  --session ID            With export: the session to export
   --recovery-code CODE    With remove, recover and backup: your recovery code
   --passphrase-file PATH  With backup and restore: a file that holds the passphrase.
                           Without it, the passphrase is asked for, or read from
                           standard input where that isn't a terminal
   --forget                With recovery: delete the saved copy. With allowed: empty the list
   --browser               With enrol: the code enrols a browser, and nothing else
-  --host DEVICE           With sessions: the device key, or its start, of a member's host
+  --host DEVICE           With sessions, and export --session: the device key, or its
+                          start, of a member's host
   --count N               With ping: how many times to ask, a second apart (default 4)
   --timeout SECONDS       With ping: how long to wait for each answer (default 10).
                           With discover: for each address asked (default 1)
@@ -518,6 +530,21 @@ async function formerMember(context: Context, logs: HostLogs, workspace: string,
 
 const counted = (count: number, what: string): string => `${count} ${what}${count === 1 ? "" : "s"}`;
 
+interface ExportSummary {
+  kind: "session" | "workspace";
+  file: string;
+  bytes: number;
+  title?: string;
+  entries?: number;
+  left?: number;
+  name?: string;
+  members?: number;
+  operations?: number;
+  hosts?: number;
+  listed?: number;
+  sessions?: number;
+}
+
 export function tokenText(token: string | null, code: string | undefined, change?: "new" | "off", expiresAt?: string): string {
   if (token === null) {
     return "This host's token is off: nobody connects to it with one. Devices on its networks still find it (\"pikibun connect --no-discovery\" stops that).\n"
@@ -705,7 +732,7 @@ export async function meshMain(given: string[], write: Write = text => { process
   const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
-    host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" },
+    host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" }, session: { type: "string" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
     "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, stop: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
@@ -911,11 +938,46 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(`This host follows ${rest[1]}.\n`);
     return;
   }
+  if (command === "export" && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const path = resolve(rest[1]!);
+    if (values.host !== undefined && values.session === undefined) throw new ConnectorSetupError("--host names the host that keeps a session: it goes with --session.");
+    if (!(await stat(dirname(path)).catch(() => undefined))?.isDirectory()) throw new ConnectorSetupError(`${dirname(path)} isn't a folder to write the export in.`);
+    const made = await act<ExportSummary>(context, { type: "export", workspace, file: path, ...(values.session === undefined ? {} : { session: values.session }),
+      ...(values.host === undefined ? {} : { host: values.host }) }, "dial");
+    if (made.kind === "session") {
+      write(`Wrote the export of the session "${made.title}" to ${path}: ${made.entries} ${made.entries === 1 ? "entry" : "entries"} of its conversation, with its record and its activity.\n`
+        + (made.left ? `Its ${made.left} earliest ${made.left === 1 ? "entry was" : "entries were"} left out: an export holds at most 24 MiB.\n` : ""));
+    } else {
+      write(`Wrote the export of ${made.name} to ${path}: ${counted(made.members!, "member")}, ${counted(made.operations!, "operation")} of its log, and ${counted(made.sessions!, "session")}`
+        + ` listed by ${made.listed} of its ${counted(made.hosts!, "host")}.\n`
+        + (made.listed! < made.hosts! ? "The hosts that didn't answer are named in it, with no sessions.\n" : ""));
+    }
+    write("It is JSON, which any text editor opens. Keep it where only you read it: it holds what you may read of the workspace.\n");
+    return;
+  }
   if (command === "import" && takes(1)) {
     const path = resolve(rest[0]!);
     const size = await stat(path).then(found => found.size, () => -1);
-    if (size < 0 || size > workspaceExportLimits.bytes) throw new ConnectorSetupError(size < 0 ? `${path} can't be read.` : "That file is too large to be a workspace's export.");
+    if (size < 0 || size > Math.max(workspaceExportLimits.bytes, exportLimits.workspaceBytes)) throw new ConnectorSetupError(size < 0 ? `${path} can't be read.` : "That file is too large to be a workspace's export.");
     const text = await readFile(path, "utf8");
+    const read = await Promise.resolve(text).then(JSON.parse).catch(() => null) as unknown;
+    if (isWorkspaceExport(read)) {
+      if (values.as !== undefined) throw new ConnectorSetupError("--as says who you were on a Pikibun server: a workspace's export from the mesh names its members as they are.");
+      const copy = await refusing(async () => copiedWorkspace(read));
+      const made = await act<{ workspace: string; settings: number; extensions: number }>(context, { type: "copy", name: copy.name, settings: copy.settings, extensions: copy.extensions }, "none");
+      const short = made.workspace.slice(0, 8);
+      write(`Founded workspace ${copy.name}, with you as its first owner, as a copy of workspace ${copy.from} as it was exported on ${copy.exportedAt}.\n  ${made.workspace}\n`
+        + `Carried into its log: ${counted(made.settings, "setting")} and ${counted(made.extensions, "extension")}.\n`
+        + (copy.left.length ? `Not carried, as no log takes them: ${copy.left.join(", ")}.\n` : "")
+        + "What its members offered of their own (hosts, credentials, MCP servers, documents, skills and plugins) isn't carried: each offers it again. Its sessions stay with the workspace they were made in.\n");
+      const { person } = await mine(context);
+      const others = copy.members.filter(member => member.person !== person);
+      write(others.length ? `Its ${others.length} other member${others.length === 1 ? " joins" : "s join"} by a code each ("pikibun mesh invite ${short} --role ROLE"):\n` : "It had no other member.\n");
+      for (const member of others) write(`  ${member.role.padEnd(12)} ${member.name ?? "(no name)"}\n               ${member.person}\n`);
+      return;
+    }
+    if (size > workspaceExportLimits.bytes) throw new ConnectorSetupError("That file is too large to be a workspace's export.");
     let exported;
     try { exported = parseWorkspaceExport(JSON.parse(text)); }
     catch {

@@ -31,6 +31,7 @@ import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
 import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
+import { checkSessionExport, sessionExportName, workspaceExport, workspaceExportName, type ExportedHost } from "../../shared/src/mesh-exports";
 
 export * from "./mesh-names";
 
@@ -1276,6 +1277,20 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         { timeoutMs: MOVE_MS });
       const session = await made(summary, target, held);
       return { session, restore: { status: "completed", sourceSessionId: params.session, backupId: kept.backup.id, targetSessionId: session.id } };
+    },
+    "GET /api/sessions/:session/export": async ({ params }) => {
+      const at = await locate(params.session!);
+      const made = checkSessionExport(await slowly(at, "export", undefined), at.session);
+      if (!made) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't its export.");
+      return { export: made, name: sessionExportName(at.session) };
+    },
+    "GET /api/workspaces/:workspace/export": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const hosts: ExportedHost[] = (await asked(held.id)).map(found => ({
+        device: found.host.device, name: found.host.name, person: found.host.person, state: found.state, ...(found.error ? { said: found.error.message } : {}), sessions: found.sessions,
+      }));
+      const made = await workspaceExport(client.logs, held.id, hosts, now());
+      return { export: made, name: workspaceExportName(made.workspace.name, held.id) };
     },
     "GET /api/sessions/:session/schedules": async ({ params }) => {
       const at = await locate(params.session!);

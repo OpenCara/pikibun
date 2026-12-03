@@ -74,6 +74,7 @@ import type { RelayRequest } from "../egress.js";
 import { servesOn } from "../../../../packages/shared/src/mesh-trust.js";
 import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
+import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
 
 const ALLOWED_FILE = "allowed.json";
 const SESSIONS_DIRECTORY = "sessions";
@@ -1535,6 +1536,10 @@ export class MeshSessions {
       return this.#send(asker, hosted, judged, action, input.to as string | undefined, input.conversationOnly === true);
     }
     if (action === "connections") return this.#between.connections(hosted, asker.person);
+    if (action === "export") {
+      if (input && !only()) throw new RunnerError(400, "A session's export takes nothing");
+      return this.#exported(asker.person, hosted, judged);
+    }
     if (action === "schedules") return this.#schedules.listing(hosted, asker.person);
     if (action === "schedule") {
       const op = input?.op;
@@ -1567,6 +1572,45 @@ export class MeshSessions {
     const answer = await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body);
     if ((action === "submit" || action === "ask") && kept.naming && typeof input?.content === "string" && namesSession(input.content)) this.#nameLater(hosted, input.content);
     return shapedAnswer(action, answer);
+  }
+
+  async exportSession(person: string, session: string): Promise<SessionExport> {
+    const hosted = await this.#serving().session(session);
+    const judged = hosted && await this.#judge({ person }, hosted, sessionActionPermissions.export);
+    if (!hosted || !judged?.workspace || judged.decision.refusal === "member") throw new MeshError(404, NO_SESSION);
+    if (!judged.decision.allowed) throw new MeshError(403, refusalText(judged.decision, "export"));
+    return this.#exported(person, hosted, judged);
+  }
+
+  async #exported(person: string, hosted: HostedSession, judged: Judged): Promise<SessionExport> {
+    const kept = await this.#record(hosted.id);
+    const view = this.#views.whole(await this.#rawView(hosted.id), { brief: kept.brief === true, writes: hasPermission(judged.decision.permissions, "write") });
+    const me = await this.logs.me();
+    const roles = hasPermission(judged.decision.permissions, "manage")
+      ? Object.entries(kept.grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) : undefined;
+    const connections = await this.#between.connections(hosted, person).catch(() => ({ children: [], messages: [] }));
+    const schedules = ((await this.#schedules.listing(hosted, person).catch(() => undefined))?.schedules ?? []).map(({ canManage: _manage, ...schedule }) => schedule);
+    const activity = kept.events.map(event => ({ id: event.id, actorId: event.actor, action: event.action, detail: event.detail ?? {}, createdAt: event.at }));
+    const named = new Set<string>([hosted.owner, person, me.person, ...activity.map(event => event.actorId), ...(roles ?? []).map(role => role.member)]);
+    for (const entry of view.entries) if (typeof entry.actorId === "string") named.add(entry.actorId);
+    for (const conversation of view.conversations) if (conversation.actorId) named.add(conversation.actorId);
+    const people: Record<string, string> = {};
+    for (const id of [...named].sort()) {
+      const name = OPERATION_ID.test(id) ? plain((await this.logs.store.user(id))?.settings.name, 100, "") : "";
+      if (name) people[id] = name;
+    }
+    return sessionExport({
+      exportedAt: new Date(this.#now()).toISOString(), exportedBy: person,
+      host: { device: this.logs.device, name: plain(me.state.devices.find(device => device.key === this.logs.device)?.name, 100, "This host"), person: me.person },
+      workspace: { id: judged.workspace!.id, name: judged.workspace!.state.name },
+      session: {
+        id: hosted.id, title: plain(kept.title ?? hosted.title, 200, "Untitled session"), owner: hosted.owner, createdAt: hosted.createdAt, model: hosted.model,
+        ...(kept.archivedAt ? { archivedAt: kept.archivedAt } : {}), ...(kept.packedAt ? { packedAt: kept.packedAt } : {}), ...(kept.brief ? { brief: true as const } : {}),
+        ...(kept.pull ? { pull: { url: kept.pull.url, number: kept.pull.number, state: kept.pull.state } } : {}), ...(kept.parent ? { parent: kept.parent } : {}),
+      },
+      people, ...(view.agent ? { agent: view.agent } : {}), ...(view.usage ? { usage: view.usage } : {}), view,
+      ...(roles ? { roles } : {}), activity, connections, schedules,
+    });
   }
 
   async #send(asker: Asker, hosted: HostedSession, judged: Judged, action: "handover" | "backup", to: string | undefined, conversationOnly: boolean): Promise<unknown> {

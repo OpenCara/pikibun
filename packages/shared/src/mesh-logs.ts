@@ -21,6 +21,7 @@ import { bundleLimits, type BundleKind } from "./mesh-bundles.js";
 import { extensionLimits, parseWorkspaceExtension } from "./host-extensions.js";
 import { pikiExtensions } from "./piki-extensions.js";
 import { importedExtensionOffers, importedSettings } from "./mesh-import.js";
+import { copiedSettings } from "./mesh-exports.js";
 import {
   meshRepositoryValue, meshWorkspaceLimits, NETWORK_SETTING, networkSettingValue, parseMeshRepository, repositorySettingKey, sameRepository, workspaceRepositories, type MeshRepository,
   sessionSettingChange, sessionSettingKey, type SessionSettingName, type SessionSettings,
@@ -1011,6 +1012,19 @@ export class MeshLogs {
       offers: imported.extensions.length ? importedExtensionOffers(imported.extensions, person, () => randomToken(32)) : starterExtensionOffers(person, () => randomToken(32)),
     });
     return founding.id;
+  }
+
+  async foundCopy(name: string, settings: Readonly<Record<string, Json>>, extensions: (OfferedExtension & { enabled: boolean })[]): Promise<{ workspace: string; settings: number; extensions: number }> {
+    this.#full("A browser's key founds no workspace from an export: use one of your other devices");
+    if (!NAME.test(name) || !name.trim()) throw new MeshError(400, "A workspace's name is 1 to 100 characters");
+    const { person } = await this.me();
+    const { founding, later } = copiedSettings(settings);
+    const made = await this.#signed(() => this.store.sign(this.signer, "workspace", { actor: person }, {
+      type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: randomToken(18), name, founder: person,
+      ...(Object.keys(founding).length ? { settings: founding } : {}), offers: importedExtensionOffers(extensions, person, () => randomToken(32)),
+    }));
+    for (const [key, value] of later) await this.#signed(() => this.store.sign(this.signer, "workspace", { log: made.id, actor: person }, { type: "setting", key, value }));
+    return { workspace: made.id, settings: Object.keys(founding).length + later.length, extensions: extensions.length };
   }
 
   async foundWorkspace(name: string): Promise<string> {
