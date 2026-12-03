@@ -3,7 +3,7 @@ import { IMPORT_SOURCE_SETTING, IMPORTED_MEMBER_SETTING, meshLimits, type MeshAd
 import { MeshError } from "./mesh-endpoint.js";
 import { OPERATION_ID } from "./mesh-log.js";
 import type { MeshLogs } from "./mesh-logs.js";
-import { extensionOfferName, offeredExtension, type OfferedExtension } from "./mesh-offers.js";
+import { workspaceExtensions, type OfferedExtension } from "./mesh-offers.js";
 import { workspaceRoles, type EntryView, type SessionView, type WorkspaceRole } from "./types.js";
 import type { WorkspaceOffer } from "./workspace-log.js";
 
@@ -73,6 +73,7 @@ export interface SessionExport {
   activity: ExportedEvent[];
   connections: unknown;
   schedules: unknown[];
+  incomplete?: string[];
 }
 
 export type SessionExportParts = Omit<SessionExport, "format" | "version" | "conversations" | "entries" | "left"> & { view: Pick<SessionView, "entries" | "conversations"> };
@@ -231,22 +232,19 @@ export function copiedWorkspace(value: unknown): CopiedWorkspace {
     if (settingKey(key) && setting !== null && settingValue(setting)) settings[key] = setting;
     else left.push(key);
   }
-  const extensions: CopiedWorkspace["extensions"] = [];
-  const named = new Set<string>();
-  for (const item of input.offers) {
-    const offer = record(item);
-    if (!offer || typeof offer.name !== "string" || (offer.answer !== "accepted" && offer.answer !== "disabled")) continue;
-    const extension = offeredExtension({ name: offer.name, value: offer.value as Json });
-    if (!extension || named.has(extensionOfferName(extension.source))) continue;
-    named.add(extensionOfferName(extension.source));
-    extensions.push({ ...extension, enabled: offer.answer === "accepted" });
-  }
   const members: CopiedWorkspace["members"] = [];
   for (const item of input.members) {
     const member = record(item);
     if (!member || typeof member.person !== "string" || !OPERATION_ID.test(member.person) || !(workspaceRoles as readonly unknown[]).includes(member.role)) continue;
     members.push({ person: member.person, ...(typeof member.name === "string" && NAME.test(member.name) ? { name: member.name } : {}), role: member.role as WorkspaceRole });
   }
+  const offers: WorkspaceOffer[] = input.offers.flatMap(item => {
+    const offer = record(item);
+    if (!offer || typeof offer.id !== "string" || typeof offer.member !== "string" || typeof offer.name !== "string") return [];
+    return [{ id: offer.id, member: offer.member, name: offer.name, value: offer.value as Json, ...(offer.answer === "accepted" || offer.answer === "disabled" ? { answer: offer.answer } : {}) }];
+  });
+  const roles = Object.fromEntries(members.map(member => [member.person, member.role]));
+  const extensions = workspaceExtensions({ offers, roles }).map(({ source, tools, settings, integrity, enabled }) => ({ source, tools, settings, ...(integrity ? { integrity } : {}), enabled }));
   return { name: about.name, from: about.id, exportedAt: input.exportedAt, settings, extensions, members, left: left.sort() };
 }
 

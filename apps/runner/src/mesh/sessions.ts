@@ -1588,8 +1588,10 @@ export class MeshSessions {
     const me = await this.logs.me();
     const roles = hasPermission(judged.decision.permissions, "manage")
       ? Object.entries(kept.grants).sort(([left], [right]) => (left < right ? -1 : 1)).map(([member, role]) => ({ member, role })) : undefined;
-    const connections = await this.#between.connections(hosted, person).catch(() => ({ children: [], messages: [] }));
-    const schedules = ((await this.#schedules.listing(hosted, person).catch(() => undefined))?.schedules ?? []).map(({ canManage: _manage, ...schedule }) => schedule);
+    const incomplete: string[] = [];
+    const connections = await this.#between.connections(hosted, person).catch(() => { incomplete.push("connections"); return { children: [], messages: [] }; });
+    const listing = await this.#schedules.listing(hosted, person).catch(() => { incomplete.push("schedules"); return undefined; });
+    const schedules = (listing?.schedules ?? []).map(({ canManage: _manage, ...schedule }) => schedule);
     const activity = kept.events.map(event => ({ id: event.id, actorId: event.actor, action: event.action, detail: event.detail ?? {}, createdAt: event.at }));
     const named = new Set<string>([hosted.owner, person, me.person, ...activity.map(event => event.actorId), ...(roles ?? []).map(role => role.member)]);
     for (const entry of view.entries) if (typeof entry.actorId === "string") named.add(entry.actorId);
@@ -1609,7 +1611,7 @@ export class MeshSessions {
         ...(kept.pull ? { pull: { url: kept.pull.url, number: kept.pull.number, state: kept.pull.state } } : {}), ...(kept.parent ? { parent: kept.parent } : {}),
       },
       people, ...(view.agent ? { agent: view.agent } : {}), ...(view.usage ? { usage: view.usage } : {}), view,
-      ...(roles ? { roles } : {}), activity, connections, schedules,
+      ...(roles ? { roles } : {}), activity, connections, schedules, ...(incomplete.length ? { incomplete } : {}),
     });
   }
 

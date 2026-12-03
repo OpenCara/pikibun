@@ -141,6 +141,7 @@ test("a workspace's export is read again as a copy: its settings and the extensi
       [`${IMPORTED_MEMBER_SETTING}${"a".repeat(64)}`]: { member: "github:1", person: owner }, "Not A Key": true, "big.value": "x".repeat(17 * 1024),
     },
     offers: [
+      { id: identity("0"), member: identity("m"), name: extensionOfferName(node.source), value: extensionOfferValue(node), answer: "disabled", by: owner },
       { id: identity("1"), member: owner, name: extensionOfferName(node.source), value: extensionOfferValue(node), answer: "accepted", by: owner },
       { id: identity("2"), member: identity("m"), name: extensionOfferName("npm:left-pad@1.3.0"), value: extensionOfferValue({ source: "npm:left-pad@1.3.0", tools: "automatic", settings: {} }) },
       { id: identity("3"), member: identity("m"), name: "host.x", value: { kind: "host", device: identity("h") }, answer: "accepted", by: owner },
@@ -151,7 +152,9 @@ test("a workspace's export is read again as a copy: its settings and the extensi
   assert.deepEqual([copy.name, copy.from, copy.exportedAt], ["Team", identity("w"), "2026-12-03T00:00:00.000Z"]);
   assert.deepEqual(copy.settings, { [toolGroupKey("readers")]: { name: "Readers", tools: ["read"] } });
   assert.deepEqual(copy.left, ["Not A Key", "big.value"]);
-  assert.deepEqual(copy.extensions, [{ ...node, enabled: true }], "an offer nobody answered, and anything but an extension, isn't carried");
+  assert.deepEqual(copy.extensions, [{ ...node, enabled: true }], "an offer nobody answered, and anything but an extension, isn't carried; of two offers of one extension, the accepted one counts, as in the log");
+  assert.deepEqual(copiedWorkspace({ ...exported, offers: exported.offers.slice(0, 1) }).extensions, [{ ...node, enabled: false }]);
+  assert.deepEqual(copiedWorkspace({ ...exported, members: exported.members.slice(0, 1) }).extensions, [{ ...node, enabled: true }], "an offer by someone who is no member counts for nothing");
   assert.deepEqual(copy.members.map(member => [member.person, member.role, member.name]), [[owner, "owner", "Fay"], [identity("m"), "member", undefined]]);
   assert.throws(() => copiedWorkspace({ ...exported, version: 2 }), refused(400, /newer Pikibun/));
   assert.throws(() => copiedWorkspace({ ...exported, format: "pikibun-workspace-export-v1" }), refused(400, /isn't a workspace's export/));
@@ -189,6 +192,7 @@ test("a session's host exports it to whoever may read it, the command line write
   assert.match(texts({ entries: viewer.entries } as SessionView), /TEST_WRITE notes\.txt/);
   assert.ok(!JSON.stringify(viewer).includes(token) && JSON.stringify(viewer).includes("[redacted]"), "a secret is hidden before the export leaves the host");
   assert.equal(viewer.roles, undefined, "the session's roles only for whoever manages it");
+  assert.equal(viewer.incomplete, undefined, "every part of it was read");
   assert.equal(viewer.people[b.person], "Cy");
   assert.deepEqual(viewer.activity.map(event => event.action), ["session.created", "session.role.given"], "its activity, oldest first");
   assert.equal(viewer.conversations.reduce((sum, item) => sum + item.entries, 0), viewer.entries.length);

@@ -44,6 +44,7 @@ wrong ID is told.
 | `roles` | The session roles given on its host, for whoever manages the session |
 | `activity` | What its host recorded of who changed it, oldest first ([the record](mesh-sessions.md#what-a-host-keeps-of-a-session)) |
 | `connections`, `schedules` | The sessions it started and the messages between it and others, and its schedules ([between sessions](mesh-between-sessions.md)) |
+| `incomplete` | Where one of those two couldn't be read, its name: the file is still written, with that part empty, and says so rather than look like a session that has none |
 
 - **It is what the asker may read, shaped on the host**, by the function that shapes a view
   ([what a host sends](mesh-sessions.md#what-a-host-sends)): secrets redacted, for the owner too; tool output brief
@@ -117,8 +118,9 @@ What a copy carries, **Proposed**:
   The first 256 are in its founding, the most a founding holds, and the rest are set right after it. A setting no log
   takes (a key that isn't one, a value over 16 KiB) is named and left. Tool groups that name members count again
   once those members join, since a person's ID is the same in every workspace.
-- **The extensions** whose offer an owner or admin accepted or disabled, offered again by whoever imports, answered as
-  they were.
+- **The extensions** whose offer an owner or admin accepted or disabled, by someone still a member, offered again by
+  whoever imports, answered as they were. Where two members offered one extension, the copy has it as the log does,
+  by the same function (`workspaceExtensions`): an accepted offer counts over a disabled one.
 - **Nothing else.** Members join by a code each: the command lists them with the roles they had, and
   `pikibun mesh invite` makes the codes. What members offered of their own (a host, a credential, an MCP server, a
   document, a skill or a plugin) goes through their own hosts, and each offers it again. Sessions stay with the
@@ -172,7 +174,8 @@ the host's endpoint for the time it takes. A host exports its own sessions only 
   the bound is a session's answer less 64 KiB; what isn't an export of that session isn't taken for one; `export`
   needs `read` and parses as a request; the map has both names and every database name waits for nothing planned.
 - A workspace's export read as a copy keeps its settings, but the import's records, names the settings no log takes,
-  carries the extensions answered and not one nobody answered nor any other offer, lists its members; a newer
+  carries the extensions answered and not one nobody answered nor any other offer, counts an accepted offer of an
+  extension over a disabled one and none from someone who is no member, lists its members; a newer
   version, another format and a name of two lines are refused; 300 settings split at 256.
 - Hosts, in a session run on a host without the sandbox: a viewer exports a session they read, its secret hidden,
   without its roles, with its activity oldest first and the names of the people in it; its owner's has its roles;
