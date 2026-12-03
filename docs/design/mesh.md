@@ -1,6 +1,7 @@
 # Pikibun as a mesh, without a server
 
-Status: steps 1 to 6 of seven are built, and the first part of step 7, on the branch of [the cut-over](#the-cut-over), which isn't merged
+Status: steps 1 to 6 of seven are built, and the parts of step 7 that need no decision of the owner's
+([Step 7 in parts](#step-7-in-parts)), on `main`, where [the cut-over](#the-cut-over) merged
 ([What is built](#what-is-built), and [what went with the Pikibun server](#what-went-with-the-pikibun-server) and
 wasn't built again). Everything the first proposal (#591) named as the mesh's own is among them
 ([against the first proposal](#against-the-first-proposal)). The direction is the project owner's, from a design discussion; which decisions they took and which are only proposed here is said under [Decisions](#decisions).
@@ -357,8 +358,9 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
 
 - 7a ([A person's backup](mesh-backup.md))
 - 7b ([A person's backup, kept by their account](mesh-account-backup.md))
-- 7c, but for keeping a backup in the account from the app, which signs in nowhere yet
-  ([Backups in the app, and a person's private preferences](mesh-preferences.md))
+- 7c ([Backups in the app, and a person's private preferences](mesh-preferences.md)); the app keeps a backup in the
+  account through one of its person's hosts that is signed in to it
+  ([from the app](mesh-account-backup.md#from-the-app))
 - 7d on hosts, with `relay.pikibun.com`'s deploy written and not served ([Relays of our own](mesh-relays.md))
 - 7f in part: notifications, with webhooks and share links proposed
   ([Notifications, webhooks and share links](mesh-notifications.md))

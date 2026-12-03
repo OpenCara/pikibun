@@ -83,6 +83,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/me/preferences`]: { body: { preferences: {} } },
     [`PUT ${ORIGIN}/api/me/preferences`]: (request: Request) => ({ body: { preferences: JSON.parse(request.body ?? "{}") } }),
     [`GET ${ORIGIN}/api/me/backup`]: { body: { recovery: true, kept: true, workspaces: 1, preferences: false } },
+    [`GET ${ORIGIN}/api/me/backup/account`]: { body: { account: null, hosts: 1, unreachable: [] } },
     [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [{ id: "d1", name: "Ada's iPhone", createdAt: "2026-11-01T10:00:00.000Z", expiresAt: "2026-12-01T10:00:00.000Z" }] } },
     [`GET ${ORIGIN}/api/join-requests`]: { body: { requests: [] } },
     [`PATCH ${ORIGIN}/api/me`]: (request: Request) => ({ body: { user: { ...user, ...JSON.parse(request.body ?? "{}") } } }),

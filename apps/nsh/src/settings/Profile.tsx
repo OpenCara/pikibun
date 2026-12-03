@@ -151,6 +151,11 @@ function RecoverySection() {
 }
 
 interface BackupState { recovery: boolean; kept: boolean; workspaces: number; preferences: boolean }
+interface AccountState {
+  account: { host: string; hostName: string; origin: string; expiresAt: string | null; user: { id?: string; username?: string; displayName?: string } | null; backup: { size: number; savedAt: string } | null; backupError?: string } | null;
+  hosts: number;
+  unreachable: string[];
+}
 interface MadeBackup { backup: string; name: string; madeAt: string; bytes: number; holds: { workspaces: number; people: number; preferences: boolean } }
 
 const PASSPHRASE_SHORTEST = 12;
@@ -165,6 +170,7 @@ function savedText(saved: SavedFile): string {
 
 function BackupSection() {
   const state = createResource<BackupState>(() => "/api/me/backup");
+  const account = createResource<AccountState>(() => "/api/me/backup/account");
   const action = createAction();
   const passphrase = signal("");
   const again = signal("");
@@ -191,6 +197,30 @@ function BackupSection() {
       made.set({ text: savedText(saved), holds: answer.holds, ...(saved.how === "unsaved" ? { unsaved: saved.text } : {}) });
     });
   };
+  const keep = () => {
+    const kept = account.data()?.account;
+    if (!kept || kept.backupError || !ready() || action.busy()) return;
+    let told = "";
+    void action.run(async () => {
+      if (kept.backup && !await confirm({ title: "Replace the backup your account keeps?", confirmLabel: "Replace it", destructive: true,
+        message: `${kept.origin} keeps a backup saved on ${timestamp(kept.backup.savedAt)}. This one takes its place, and that one can't be restored afterwards.` })) return;
+      made.set(null);
+      let saved: { origin: string; savedAt: string };
+      try {
+        saved = await session().api<{ origin: string; savedAt: string }>("/api/me/backup/account", { method: "POST",
+          body: { host: kept.host, passphrase: passphrase(), ...(state.data()?.kept ? {} : { recoveryCode: code() }), ...(kept.backup ? { replace: true } : {}) } });
+      } catch (error) {
+        await account.refresh();
+        throw error;
+      }
+      passphrase.set("");
+      again.set("");
+      code.set("");
+      await account.refresh();
+      told = `${saved.origin} keeps your backup now, saved on ${timestamp(saved.savedAt)}. It can't open it: keep the passphrase yourself.`;
+    }, () => told);
+  };
+  const accountName = (kept: NonNullable<AccountState["account"]>) => kept.user?.username ?? kept.user?.displayName ?? kept.user?.id ?? "your account";
   const holds = (what: MadeBackup["holds"]) => [
     "your recovery code and your log",
     `${what.workspaces} workspace${what.workspaces === 1 ? "" : "s"} with ${what.people} other member${what.people === 1 ? "" : "s"}`,
@@ -223,8 +253,17 @@ function BackupSection() {
             </View>
           </CardBody>
         </If>
-        <Row testID="backup-account" title="Keep it in your account"
-          hint="The app doesn't sign in to an account yet. On a host, pikibun mesh account sign-in, then pikibun mesh account backup, keeps one there." />
+        <If when={account.data()?.account}
+          else={<Row testID="backup-account" title="Keep it in your account"
+            hint={account.loading() && !account.data() ? "Asking your hosts whether one is signed in to an account"
+              : `None of your hosts${account.data()?.unreachable.length ? ` that answered (${account.data()!.unreachable.join(", ")} didn't)` : ""} is signed in to an account service. On one, "pikibun mesh account sign-in URL" signs it in, and this device can then keep a backup there through it.`} />}>
+          {kept => (
+            <Row testID="backup-account" title={`In your account at ${kept().origin}`}
+              hint={`Through ${kept().hostName}, signed in as ${accountName(kept())}. ${kept().backupError ? `Whether it keeps a backup couldn't be read (${kept().backupError}), so this device keeps none there until it can.` : kept().backup ? `It keeps a backup saved on ${timestamp(kept().backup!.savedAt)}.` : "It keeps no backup yet."} The service never sees the passphrase: don't make it your account's password.`}
+              trailing={<Button testID="backup-keep" small variant="outline" label={kept().backup ? "Replace it with a new one" : "Keep one there"}
+                disabled={action.busy() || !ready() || !!kept().backupError} onPress={keep} />} />
+          )}
+        </If>
       </ResourceState>
       <If when={made()}>
         {current => (
@@ -234,7 +273,7 @@ function BackupSection() {
           </CardBody>
         )}
       </If>
-      <If when={action.error()}><CardBody><Feedback error={action.error()} /></CardBody></If>
+      <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
     </Section>
   );
 }
