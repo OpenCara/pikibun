@@ -72,11 +72,43 @@ describe("a device that is nobody's yet", () => {
     expect(app.texts()).not.toContain(recovery);
   });
 
+  test("restores a person from a backup file and its passphrase, and says why a file or a passphrase didn't do", async () => {
+    const sealed = JSON.stringify({ cipher: { iv: "J9oP96T-T8hD7jQT", name: "AES-GCM" }, format: "pikibun-backup", kdf: { hash: "SHA-256", iterations: 600000, name: "PBKDF2", salt: "6mzIvd03xVGgOxcVX8ltVw" }, sealed: "CB2h83HUhmqSn9sRc4oAsGHTrM8pzhxz83Cn6a_n-kBpss5pXB7D9_LXTVYL6BcI", version: 1 });
+    const passphrase = "correct horse battery staple";
+    const app = await nobody({
+      [`POST ${ORIGIN}/api/stand-in/restore`]: (request: { body?: string | null }) => (JSON.parse(request.body ?? "{}").passphrase === passphrase ? { body: {} }
+        : { status: 403, body: { error: { code: "refused", message: "That passphrase doesn't open this backup, or the file was changed after it was made" } } }),
+    });
+    let picked = { name: "notes.txt", data: new TextEncoder().encode("not a backup") };
+    app.onPick(() => [picked]);
+    await app.waitFor("id:restore-open");
+    expect(app.shows("id:restore-form")).toBe(false);
+    await app.press("id:restore-open");
+    await app.waitFor("id:restore-form");
+    await app.press("id:restore-pick");
+    await app.waitFor("id:enrol-problem");
+    expect(app.texts().some(text => text.includes("notes.txt: That isn't a Pikibun backup"))).toBe(true);
+    picked = { name: "fay.json", data: new TextEncoder().encode(sealed) };
+    await app.press("id:restore-pick");
+    await app.waitFor("text:fay.json");
+    await app.type("id:restore-passphrase", "the wrong passphrase");
+    await app.press("id:restore-start");
+    await app.waitUntil(() => app.texts().some(text => text.includes("doesn't open this backup")));
+    expect(app.shows("id:session-row-s1")).toBe(false);
+    await app.clear("id:restore-passphrase");
+    await app.type("id:restore-passphrase", passphrase);
+    await app.press("id:restore-start");
+    await app.waitFor("text:Fix the flaky login test");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/restore`)).toEqual({ sealed, passphrase: "the wrong passphrase" });
+    expect(app.picks()[0]!.kind).toBe("files");
+  });
+
   test("a browser is enrolled for seven days, and starts nobody", async () => {
     const app = await nobody({}, { browser: true });
     await app.waitFor("id:enrol-form");
     expect(app.texts().some(text => text.includes("A browser is enrolled for seven days."))).toBe(true);
     expect(app.shows("id:found-open")).toBe(false);
+    expect(app.shows("id:restore-open")).toBe(false);
     expect(app.shows("id:nearby-hosts")).toBe(false);
   });
 

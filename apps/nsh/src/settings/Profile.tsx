@@ -157,8 +157,9 @@ const PASSPHRASE_SHORTEST = 12;
 
 function savedText(saved: SavedFile): string {
   if (saved.how === "downloaded") return `Your browser saved ${saved.name}, in its downloads.`;
-  if (saved.how === "shared") return `${saved.name} was handed to where you chose. A copy is kept in this app's data folder: ${saved.path}`;
-  return `${saved.name} was written to this app's data folder: ${saved.path}. Copy it somewhere that isn't this device.`;
+  if (saved.how === "shared") return `${saved.name} was handed to where you chose.${saved.path ? ` A copy is kept in this app's data folder: ${saved.path}` : ""}`;
+  if (saved.how === "kept") return `${saved.name} was written to this app's data folder: ${saved.path}. Copy it somewhere that isn't this device.`;
+  return `This app has no folder to write ${saved.name} to, and nothing to hand it to: copy it, and keep it as a file named so.`;
 }
 
 function BackupSection() {
@@ -167,7 +168,7 @@ function BackupSection() {
   const passphrase = signal("");
   const again = signal("");
   const code = signal("");
-  const made = signal<{ text: string; holds: MadeBackup["holds"] } | null>(null);
+  const made = signal<{ text: string; holds: MadeBackup["holds"]; unsaved?: string } | null>(null);
   const problem = () => {
     if (!passphrase()) return "";
     if ([...passphrase().normalize("NFC")].length < PASSPHRASE_SHORTEST) return `A passphrase is at least ${PASSPHRASE_SHORTEST} characters long.`;
@@ -184,7 +185,7 @@ function BackupSection() {
       again.set("");
       code.set("");
       const saved = await saveTextFile(answer.name, answer.backup);
-      made.set({ text: savedText(saved), holds: answer.holds });
+      made.set({ text: savedText(saved), holds: answer.holds, ...(saved.how === "unsaved" ? { unsaved: saved.text } : {}) });
     });
   };
   const holds = (what: MadeBackup["holds"]) => [
@@ -222,7 +223,12 @@ function BackupSection() {
         <Row testID="backup-account" title="Keep it in your account" hint={meshRefusal({ method: "PUT", path: "/api/me/backup", fate: "waits", step: "7", what: "Keeping a backup in a Pikibun account" })} />
       </ResourceState>
       <If when={made()}>
-        {current => <CardBody><Feedback notice={`A backup of ${holds(current().holds)} was made. ${current().text}`} /></CardBody>}
+        {current => (
+          <CardBody>
+            <Feedback notice={`A backup of ${holds(current().holds)} was made. ${current().text}`} />
+            <If when={current().unsaved}>{text => <CopyButton testID="backup-copy" value={text()} label="Copy the backup" />}</If>
+          </CardBody>
+        )}
       </If>
       <If when={action.error()}><CardBody><Feedback error={action.error()} /></CardBody></If>
     </Section>

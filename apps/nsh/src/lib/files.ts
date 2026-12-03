@@ -6,10 +6,12 @@ import { pageAvailable, pickFilesInPage } from "./page";
 
 export type SavedFile =
   | { how: "downloaded"; name: string }
-  | { how: "shared"; name: string; path: string }
-  | { how: "kept"; name: string; path: string };
+  | { how: "shared"; name: string; path?: string }
+  | { how: "kept"; name: string; path: string }
+  | { how: "unsaved"; name: string; text: string };
 
 export const SAVED_FOLDER = "backups";
+const SHARED_TEXT_BYTES = 1024 * 1024;
 
 const separator = () => (platform.os === "windows" ? "\\" : "/");
 
@@ -17,21 +19,32 @@ export function savedFolder(dataDir: string | null | undefined = nshProcess.data
   return dataDir ? `${dataDir.replace(/[\\/]+$/, "")}${separator()}${SAVED_FOLDER}` : null;
 }
 
+async function written(name: string, text: string): Promise<string | null> {
+  const folder = savedFolder();
+  if (!folder) return null;
+  try {
+    await mkdir(folder, { recursive: true });
+    const path = `${folder}${separator()}${name}`;
+    await writeFile(path, text);
+    return path;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveTextFile(name: string, text: string, type = "application/json"): Promise<SavedFile> {
   if (pageAvailable()) {
     await host.call("page.saveFile", { name, text, type }, { timeout: 0 });
     return { how: "downloaded", name };
   }
-  const folder = savedFolder();
-  if (!folder) throw new Error("This app has no folder to write the file to.");
-  await mkdir(folder, { recursive: true });
-  const path = `${folder}${separator()}${name}`;
-  await writeFile(path, text);
-  if (await Share.available().catch(() => false)) {
-    const shared = await Share.show({ title: name, files: [path] });
-    if (shared.action === "shared") return { how: "shared", name, path };
+  const path = await written(name, text);
+  const shares = await Share.available().catch(() => false);
+  if (path) {
+    if (shares && (await Share.show({ title: name, files: [path] })).action === "shared") return { how: "shared", name, path };
+    return { how: "kept", name, path };
   }
-  return { how: "kept", name, path };
+  if (shares && new TextEncoder().encode(text).length <= SHARED_TEXT_BYTES && (await Share.show({ title: name, text })).action === "shared") return { how: "shared", name };
+  return { how: "unsaved", name, text };
 }
 
 export async function pickTextFile(maxBytes: number): Promise<{ name: string; text: string } | null> {

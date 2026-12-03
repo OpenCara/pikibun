@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 64 are asked of a host, 2 are kept on the device, 52 are gone, and 58 wait (10 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 19 are new, and all of those are the logs'.
+The table has 249 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 64 are asked of a host, 2 are kept on the device, 52 are gone, and 58 wait (10 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 23 are new: 21 the logs' and 2 the device's.
 
-### Asked of the logs this device keeps (69)
+### Asked of the logs this device keeps (71)
 
 | The app asks | What it is |
 |---|---|
@@ -52,6 +52,7 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `POST /api/me/devices/codes` | A code that enrols another device, which this device answers for (new) |
 | `POST /api/codes/open` | Whether a code this device showed is still unused (new) |
 | `GET, DELETE /api/me/recovery` | The recovery code, on the device that made the person, until it is forgotten there (new) |
+| `GET, POST /api/me/backup` | A person's backup: what one would hold, and making one on this device, sealed with a passphrase the device never keeps (new) |
 | `PUT, DELETE /api/connectors/:host/shares/:workspace` | Offering one of the person's hosts to a workspace, and withdrawing that: an offer in the workspace's log, accepted with it where the person is an owner or admin |
 | `GET /api/workspaces/:workspace/offers` | What a workspace's members offer it, and what its owners and admins answered (new) |
 | `PUT /api/workspaces/:workspace/offers/:offer` | An owner's or admin's answer to an offer: accepted, disabled or disallowed (new) |
@@ -146,12 +147,13 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `GET /api/sessions/:session/connections` | The sessions a session started and the messages between it and others, on its host |
 | `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |
 
-### Kept on this device (2)
+### Kept on this device (4)
 
 | The app asks | What it is |
 |---|---|
-| `PUT /api/workspaces/order` | The order of the workspaces in the list, kept on this device until a person's private preferences go between their devices |
-| `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, kept on this device until a person's private preferences go between their devices |
+| `PUT /api/workspaces/order` | The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
+| `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
+| `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden): kept on this device and passed to their own hosts, in no log (new) |
 
 ### Gone with the Pikibun server (52)
 
