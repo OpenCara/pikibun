@@ -743,7 +743,7 @@ async function accountCommand(context: Context, rest: readonly string[], values:
       return;
     }
     write(`Signed in to ${found.origin} as ${accountName(found.user)}, until ${found.expiresAt}.\n`);
-    const kept = await refusing(async () => (await account(context, fetcher)).get());
+    const kept = await refusing(async () => (await account(context, fetcher)).summary());
     write(kept ? `It keeps a backup of ${kept.size} bytes, saved on ${kept.savedAt}.\n` : "It keeps no backup yet: \"pikibun mesh account backup\" saves one.\n");
     return;
   }
@@ -784,7 +784,7 @@ async function accountCommand(context: Context, rest: readonly string[], values:
     const backups = await account(context, fetcher);
     const { logs } = await mine(context);
     const made = await refusing(() => logs.backup(values["recovery-code"]));
-    const existing = await refusing(() => backups.get());
+    const existing = await refusing(() => backups.summary());
     if (existing && !values.replace) {
       throw new ConnectorSetupError(`${backups.session.origin} already keeps a backup, saved on ${existing.savedAt}. --replace puts this one in its place; on a new host, "pikibun mesh account restore" first.`);
     }

@@ -147,6 +147,17 @@ export class AccountBackups {
     }
   }
 
+  async summary(): Promise<{ size: number; savedAt: string } | undefined> {
+    try {
+      const found = await ask<{ size?: unknown; savedAt?: unknown }>(this.fetcher, `${this.session.origin}/api/me/backup/summary`, { method: "GET", headers: this.#headers() });
+      if (typeof found.savedAt !== "string" || typeof found.size !== "number") throw new MeshError(502, "The account service's answer about its backup isn't one");
+      return { size: found.size, savedAt: found.savedAt };
+    } catch (error) {
+      if (error instanceof MeshError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
   async save(sealed: string): Promise<{ size: number; savedAt: string }> {
     checkBackup(sealed);
     return ask(this.fetcher, `${this.session.origin}/api/me/backup`, { method: "PUT", headers: this.#headers({ "Content-Type": "application/json" }), body: JSON.stringify({ sealed }) });

@@ -18,7 +18,8 @@ it who may do what, and Pikibun works the same for someone who never signs in.
 ## What the service keeps
 
 - **One backup per account**, the file a device sealed ([its format](mesh-backup.md#the-file)), replaced as a
-  whole by the next one. `GET`, `PUT` and `DELETE /api/me/backup`, behind the service's own sign-in.
+  whole by the next one. `GET`, `PUT` and `DELETE /api/me/backup`, behind the service's own sign-in, and
+  `GET /api/me/backup/summary` for its size and when it was saved without the file.
 - **It reads the header and nothing else**: it refuses what isn't a backup, or a version it doesn't know, so that a
   device isn't handed back something it can't open. The rest is sealed with a passphrase the service never sees.
 - **At most 16 MiB**, a quarter of what a file may be: an account service holds many accounts in one database. A
@@ -82,7 +83,9 @@ with `pikibun mesh account sign-in`, and the app works through it.
 
 - **Settings → Profile → Backup** asks each of the person's hosts whether it is signed in (`account`, one of a host's
   own requests, which it answers for its own person's devices alone), and names the first that is, the account and
-  the backup it keeps.
+  the backup it keeps. A host that is signed in says so even where the service doesn't answer about the backup, with
+  why, so that a slow or failing service never reads as no account. The app waits 20 seconds for it, and 90 for a
+  save, which goes from the host to the service.
 - **Keeping one there** seals the backup on the device, as making the file does, and hands the sealed text to that
   host (`account-backup`), which saves it with its session. The passphrase stays on the device: the host, though
   it is the person's own, gets only what the service gets. A backup the account keeps is replaced only once the
@@ -117,7 +120,7 @@ with `pikibun mesh account sign-in`, and the app works through it.
   out where the service can't be told keeps the session, and trying again ends it; a new host signs in, refuses a wrong passphrase, restores from it and keeps the workspace;
   forgetting it twice; signing out.
 - From the app, through a host: no host signed in, and keeping refused; once the host signs in, the account and its
-  empty backup are named; a short passphrase and a host that isn't the person's are refused; a backup sealed on the
+  empty backup are named; a service that fails to say what it keeps leaves the host named as signed in, with why; a short passphrase and a host that isn't the person's are refused; a backup sealed on the
   app is kept, named, refused again without replacing, then replaced; what the account keeps opens with the
   passphrase as that person's backup, made by the app. The screen (`apps/nsh/tests/settings.test.tsx`): with no
   host signed in it says how to sign one in; with one, it names it, asks before replacing, and keeps it.

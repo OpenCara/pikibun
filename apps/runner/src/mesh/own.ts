@@ -66,13 +66,14 @@ export class OwnRequests {
     const backups = new AccountBackups(current);
     try {
       if (action === "account") {
-        const kept = await backups.get();
-        return { signedIn: true, origin: current.origin, user: current.user, expiresAt: current.expiresAt, backup: kept ? { size: kept.size, savedAt: kept.savedAt } : null };
+        const signed = { signedIn: true, origin: current.origin, user: current.user, expiresAt: current.expiresAt };
+        try { return { ...signed, backup: await backups.summary() ?? null }; }
+        catch (error) { return { ...signed, backup: null, backupError: error instanceof Error ? error.message : String(error) }; }
       }
       const input = fields(body, ["sealed", "replace"]);
       if (!input || typeof input.sealed !== "string" || (input.replace !== undefined && typeof input.replace !== "boolean")) throw new RunnerError(400, "A backup is kept as its sealed file, and whether it replaces the one kept");
       if (input.replace !== true) {
-        const kept = await backups.get();
+        const kept = await backups.summary();
         if (kept) throw new RunnerError(409, `${current.origin} already keeps a backup, saved on ${kept.savedAt}: replace it to put this one in its place`);
       }
       return { origin: current.origin, ...await backups.save(input.sealed) };

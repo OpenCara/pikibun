@@ -45,7 +45,8 @@ const ASK_MS = 8_000;
 const AWAY_MS = 30_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
-const ACCOUNT_MS = 10_000;
+const ACCOUNT_MS = 20_000;
+const ACCOUNT_SAVE_MS = 90_000;
 const MOVE_MS = 5 * 60_000;
 const CLAIMS_MS = 10 * 60_000;
 const PREFERENCES_MS = 60_000;
@@ -1171,7 +1172,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/me/backup/account": async () => {
       await identity();
       const hosts = (await client.ownHosts()).filter(host => host.address);
-      const answers = await Promise.all(hosts.map(async host => ({ host, said: await ownAsk(host, "account", undefined, Math.min(askMs, ACCOUNT_MS)).catch(() => undefined) })));
+      const answers = await Promise.all(hosts.map(async host => ({ host, said: await ownAsk(host, "account", undefined, Math.max(askMs, ACCOUNT_MS)).catch(() => undefined) })));
       const signed = answers.find(answer => answer.said?.signedIn === true);
       const said = signed?.said;
       const backup = said?.backup && typeof said.backup === "object" ? said.backup as { size?: unknown; savedAt?: unknown } : undefined;
@@ -1180,6 +1181,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           host: signed.host.device, hostName: signed.host.name, origin: said.origin, expiresAt: typeof said.expiresAt === "string" ? said.expiresAt : null,
           user: said.user && typeof said.user === "object" ? said.user : null,
           backup: backup && typeof backup.savedAt === "string" ? { size: Number(backup.size), savedAt: backup.savedAt } : null,
+          ...(typeof said.backupError === "string" ? { backupError: said.backupError } : {}),
         } : null,
         hosts: hosts.length, unreachable: answers.filter(answer => !answer.said).map(answer => answer.host.name),
       };
@@ -1197,7 +1199,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (new TextEncoder().encode(sealed).length > meshLimits.bodyBytes - 4096) {
         throw new ApiError(413, "too_large", `That backup is larger than a host takes from this app (${meshLimits.bodyBytes / 1024 / 1024} MiB): save it as a file, or keep it in the account from the host with "pikibun mesh account backup".`);
       }
-      const saved = await ownAsk(host, "account-backup", { sealed, ...(body.replace === true ? { replace: true } : {}) });
+      const saved = await ownAsk(host, "account-backup", { sealed, ...(body.replace === true ? { replace: true } : {}) }, Math.max(askMs, ACCOUNT_SAVE_MS));
       return { origin: saved.origin, size: saved.size, savedAt: saved.savedAt };
     },
     "GET /api/me/preferences": async () => {

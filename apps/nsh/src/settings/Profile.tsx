@@ -152,7 +152,7 @@ function RecoverySection() {
 
 interface BackupState { recovery: boolean; kept: boolean; workspaces: number; preferences: boolean }
 interface AccountState {
-  account: { host: string; hostName: string; origin: string; expiresAt: string | null; user: { id?: string; username?: string; displayName?: string } | null; backup: { size: number; savedAt: string } | null } | null;
+  account: { host: string; hostName: string; origin: string; expiresAt: string | null; user: { id?: string; username?: string; displayName?: string } | null; backup: { size: number; savedAt: string } | null; backupError?: string } | null;
   hosts: number;
   unreachable: string[];
 }
@@ -253,7 +253,7 @@ function BackupSection() {
               : `None of your hosts${account.data()?.unreachable.length ? ` that answered (${account.data()!.unreachable.join(", ")} didn't)` : ""} is signed in to an account service. On one, "pikibun mesh account sign-in URL" signs it in, and this device can then keep a backup there through it.`} />}>
           {kept => (
             <Row testID="backup-account" title={`In your account at ${kept().origin}`}
-              hint={`Through ${kept().hostName}, signed in as ${accountName(kept())}. ${kept().backup ? `It keeps a backup saved on ${timestamp(kept().backup!.savedAt)}.` : "It keeps no backup yet."} The service never sees the passphrase: don't make it your account's password.`}
+              hint={`Through ${kept().hostName}, signed in as ${accountName(kept())}. ${kept().backupError ? `Whether it keeps a backup couldn't be read (${kept().backupError}).` : kept().backup ? `It keeps a backup saved on ${timestamp(kept().backup!.savedAt)}.` : "It keeps no backup yet."} The service never sees the passphrase: don't make it your account's password.`}
               trailing={<Button testID="backup-keep" small variant="outline" label={kept().backup ? "Replace it with a new one" : "Keep one there"}
                 disabled={action.busy() || !ready()} onPress={keep} />} />
           )}

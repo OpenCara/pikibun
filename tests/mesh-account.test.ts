@@ -71,6 +71,8 @@ test("an account keeps one sealed backup, which only its own sign-ins read, repl
   assert.equal(saved.size, sealed.length);
   const kept = await fay.get();
   assert.deepEqual(kept, { sealed, size: sealed.length, savedAt: saved.savedAt });
+  assert.deepEqual(await fay.summary(), { size: sealed.length, savedAt: saved.savedAt }, "its size and time, without the file");
+  assert.equal(await cy.summary(), undefined);
   assert.equal(await cy.get(), undefined, "another account sees nothing of it");
   const second = await sealBackup(fabricated(), PASSPHRASE, { iterations: backupLimits.iterations.fewest });
   await fay.save(second);
@@ -206,7 +208,12 @@ test("an app keeps a backup it seals in the account one of its person's hosts is
   const s = await service(t);
   await s.signUp("fay");
   const real = globalThis.fetch;
-  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith(origin) ? s.fetcher(String(input), init ?? {}) : real(input, init)));
+  let failing = false;
+  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).startsWith(origin)) return real(input, init);
+    if (failing && String(input).endsWith("/api/me/backup/summary")) return Promise.resolve(Response.json({ error: "Unavailable." }, { status: 503 }));
+    return s.fetcher(String(input), init ?? {});
+  });
   const laptopDirectory = await directory(t);
   const laptop = await HostMesh.start(laptopDirectory, { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, name: "Laptop" });
   t.after(() => laptop.close());
@@ -225,6 +232,10 @@ test("an app keeps a backup it seals in the account one of its person's hosts is
   await meshMain(["account", "sign-in", origin, "--username", "fay", "--state-dir", laptopDirectory, "--relay", "none"], () => {}, 20_000, () => Promise.resolve(`${password}\n`), s.fetcher);
   const signed = await door.api<{ account: { host: string; hostName: string; origin: string; user: { username?: string }; backup: unknown } }>("/api/me/backup/account");
   assert.deepEqual([signed.account.host, signed.account.hostName, signed.account.origin, signed.account.user.username, signed.account.backup], [laptop.device, "Laptop", origin, "fay", null]);
+  failing = true;
+  const unsure = await door.api<{ account: { host: string; backup: unknown; backupError?: string } | null }>("/api/me/backup/account");
+  assert.deepEqual([unsure.account?.host, unsure.account?.backup, unsure.account?.backupError], [laptop.device, null, "Unavailable"], "a service that doesn't answer about the backup leaves the host signed in");
+  failing = false;
   await assert.rejects(keep({ host: laptop.device, passphrase: "too short", recoveryCode: code }), (error: unknown) => error instanceof ApiError && error.status === 400);
   await assert.rejects(keep({ host: "nobody", passphrase: PASSPHRASE, recoveryCode: code }), (error: unknown) => error instanceof ApiError && error.status === 403);
   const saved = await keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code });
