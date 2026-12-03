@@ -16,9 +16,9 @@ const events: { key: keyof NotificationPreferences; title: string; hint: string 
 ];
 
 const supportHints = {
-  push: "This browser shows notifications even when no Pikibun tab is open.",
+  push: "This browser shows notifications even when no Pikibun tab is open, pushed by one of your hosts while it is on.",
   page: "This browser shows notifications while a Pikibun tab is open.",
-  app: "This app shows notifications while it's open, also behind other windows. Pressing one opens its session.",
+  app: "This app shows notifications while it's open, also behind other windows, asking the hosts that run your sessions. Pressing one opens its session.",
   remote: "This app gets notifications while it's closed too, unless a browser or desktop app of yours showed them first. Pressing one opens its session.",
 };
 
@@ -45,7 +45,7 @@ export function Notifications(_props: SectionProps) {
   effect(() => {
     const loaded = config.data();
     if (!loaded) return;
-    void deviceSupport(loaded.webPushKey).then(value => support.set(value));
+    void deviceSupport(loaded.webPushKey, loaded.pushesToPhones === true).then(value => support.set(value));
   });
   const blocked = () => support()?.kind !== "unsupported" && support()?.permission === "denied";
   function toggleDevice(next: boolean) {
@@ -83,9 +83,9 @@ export function Notifications(_props: SectionProps) {
   return (
     <SectionPage testID="settings-notifications">
       <Section title="This device" info={<View style={{ gap: 8 }}>
-        <Note>Pikibun tells you when one of your sessions finishes or fails: sessions you own, and those you sent the latest message to.</Note>
-        <Note>Turn notifications on in each browser or app where you want them. Browsers get them through their push service (Google's, Mozilla's, Apple's or Microsoft's), encrypted so that only your browser can read them. The apps ask Pikibun for them while they're open.</Note>
-        <Note>The iPhone and iPad app also gets them while it's closed, through Expo's and Apple's push services, which can read them. They come last: half a minute after the others, and only when no browser or desktop app of yours showed the notification by then.</Note>
+        <Note>The host that runs a session tells you when it waits for you, finishes or fails: sessions you own, and those you sent the latest message to.</Note>
+        <Note>Turn notifications on in each browser or app where you want them. One of your own hosts pushes to your browsers through their push service (Google's, Mozilla's, Apple's or Microsoft's), encrypted so that only your browser can read them. The apps ask the hosts for them while they're open.</Note>
+        <Note>Nothing pushes to the iPhone and iPad app while it's closed: that needs a sender with the project's key for Apple's push service, which no host has.</Note>
       </View>}>
         <ResourceState inline loading={config.loading() && !config.data()} error={config.error()} retry={config.refresh}>
           <If when={support()}>
@@ -100,7 +100,7 @@ export function Notifications(_props: SectionProps) {
         </ResourceState>
         <If when={device.error() || device.notice()}><CardBody><Feedback error={device.error()} notice={device.notice()} /></CardBody></If>
       </Section>
-      <Section title="Notify me when" info="These apply to every device you turned notifications on for.">
+      <Section title="Notify me when" info="Your own hosts keep these, for every device you turned notifications on for.">
         <ResourceState inline loading={config.loading() && !config.data()} error={config.error()} retry={config.refresh}>
           <Each of={events} key={event => event.key}>
             {event => (
@@ -112,7 +112,7 @@ export function Notifications(_props: SectionProps) {
         </ResourceState>
         <If when={preferences.error()}><CardBody><Feedback error={preferences.error()} /></CardBody></If>
       </Section>
-      <Section title="Devices" info="The browsers and the iPhone and iPad apps that get your notifications even when Pikibun isn't open. Signing out of one stops its notifications."
+      <Section title="Devices" info="The browsers your hosts push your notifications to, even when Pikibun isn't open. Removing one of your devices stops its notifications."
         action={<Button small variant="outline" icon="bell" label="Send a test" disabled={devices.busy()} onPress={sendTest} />}>
         <If when={config.data()?.devices.length} else={<Row title="No devices yet" hint={support()?.kind === "unsupported" ? "Turn notifications on in Pikibun on the web, or in a browser" : "Turn notifications on above"} />}>
           <Each of={config.data()?.devices ?? []} key={item => item.id}>
