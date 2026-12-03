@@ -338,6 +338,21 @@ Pikibun server ([below](#what-went-with-the-pikibun-server)); 6g
 6g to 6i were added after the server was deleted, to cover what the first proposal named
 ([below](#against-the-first-proposal)). Each note says what of its part isn't built.
 
+### Step 7 in parts
+
+Step 7 gathers what had no step of its own. Its parts, proposed here:
+
+| Part | What |
+|---|---|
+| 7a | A person's backup: one file, sealed with a passphrase on the device that makes it, holding their ID, their recovery code, their log, and the logs of their workspaces with their members' own; restored on a new host, which the recovery code enrols with no other device online (decision 13, the half its owner keeps) |
+| 7b | The account that keeps it: the account service stores one sealed file per account, and the device derives the password it signs in with and the passphrase that seals from one secret, so that the service never learns the second (decision 13, the other half) |
+| 7c | The app: making a backup and restoring one, on its first screen and in Settings → Profile, as a file or in the account; and a person's private preferences, which go between their own devices and into the backup |
+| 7d | Relays of our own: a host with a public address, a domain name and a certificate serves iroh's relay beside its endpoint, for its workspaces' devices, and names it in its address (decision 9); and `relay.pikibun.com` served |
+| 7e | Exports: a session's, from its host, and a workspace's, from its log and what its members' hosts keep of it |
+| 7f | Whatever the [open questions](#open-questions) settle on: notifications pushed to a phone, incoming webhooks, share links |
+
+7a comes first, since 7b and 7c keep and show what it makes; 7d and 7e stand on nothing in step 7. 7a is being built.
+
 ### Against the first proposal
 
 The first proposal (#591) listed what the mesh was to do. This is that list, with where each is.
