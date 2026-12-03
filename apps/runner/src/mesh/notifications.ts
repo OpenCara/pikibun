@@ -319,10 +319,17 @@ export class HostNotifications {
       if (!input || typeof input.endpoint !== "string") throw new RunnerError(400, "A browser is told of notifications through its push subscription: its endpoint and keys");
       if (!allowedPushEndpoint(input.endpoint)) throw new RunnerError(400, "This browser's push service isn't one a host sends to");
       if (!validP256Point(p256dh) || !/^[A-Za-z0-9_-]{22}$/.test(auth)) throw new RunnerError(400, "That subscription's keys aren't a browser's");
-      const made: Subscription = { id: randomBytes(12).toString("base64url"), device: peer, endpoint: input.endpoint, p256dh, auth, name: plain(input.name, 100) || null, createdAt: new Date(this.now()).toISOString() };
+      const endpoint = input.endpoint;
+      const name = plain(input.name, 100) || null;
       await this.#vapid();
-      const kept = await this.#save(next => { next.subscriptions = [...next.subscriptions.filter(item => item.endpoint !== made.endpoint), made].slice(-SUBSCRIPTIONS); });
-      const device = kept.subscriptions.find(item => item.id === made.id)!;
+      let id = "";
+      const kept = await this.#save(next => {
+        const before = next.subscriptions.find(item => item.endpoint === endpoint && item.device === peer);
+        const made: Subscription = before ? { ...before, p256dh, auth, name } : { id: randomBytes(12).toString("base64url"), device: peer, endpoint, p256dh, auth, name, createdAt: new Date(this.now()).toISOString() };
+        id = made.id;
+        next.subscriptions = before ? next.subscriptions.map(item => (item === before ? made : item)) : [...next.subscriptions.filter(item => item.endpoint !== endpoint), made].slice(-SUBSCRIPTIONS);
+      });
+      const device = kept.subscriptions.find(item => item.id === id)!;
       return { device: { id: device.id, kind: "web", name: device.name, createdAt: device.createdAt, device: device.device } };
     }
     if (action === "notify-unsubscribe") {

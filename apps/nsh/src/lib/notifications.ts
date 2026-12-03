@@ -234,7 +234,7 @@ function deliver(userId: string, pushing: (push: PushModule | null) => void): ()
     } catch {
       support = { kind: "page" };
     }
-    if (!stopped && (support.kind === "page" || (support.kind === "app" && support.permission === "granted"))) void poll();
+    if (!stopped && (support.kind === "page" || ((support.kind === "app" || support.kind === "push") && support.permission === "granted"))) void poll();
   })();
   return () => {
     stopped = true;

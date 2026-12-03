@@ -203,6 +203,8 @@ test("a session's host tells its owner and its latest sender: in their feeds, an
   const anaBrowser = browser("https://fcm.googleapis.com/fcm/send/ana-browser");
   const registered = (await post<{ device: NotificationDevice }>(ana.api, "/api/notifications/devices", anaBrowser.subscription)).device;
   assert.deepEqual([registered.kind, registered.name, registered.current], ["web", "Firefox on Linux", true]);
+  const again = (await post<{ device: NotificationDevice }>(ana.api, "/api/notifications/devices", { ...anaBrowser.subscription, name: "Firefox again" })).device;
+  assert.deepEqual([again.id, again.name, again.createdAt], [registered.id, "Firefox again", registered.createdAt], "a browser that subscribes again keeps its ID, so the one it saved stays good");
   const anaOther = browser("https://web.push.apple.com/ana-other");
   const { kind: _web, ...subscribed } = anaOther.subscription;
   const onServer = await ana.client.askOwn(server.device, "notify-subscribe", subscribed);

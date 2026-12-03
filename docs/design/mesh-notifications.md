@@ -37,8 +37,10 @@ only, as its copy of their log lists them, and a browser's only on a connection 
 only where it pushes to the phone too, which it now never does.
 
 The app reads the feeds of every host it knows: its person's own and those of its workspaces' members, at most 64,
-all at once, every 20 seconds while a page or an app is open (`GET /api/notifications/feed`, whose cursor is each
-host's cursor in one). It applies its person's preferences itself and words the notification on the device, so the
+all at once, every 20 seconds while a page is in front or an app is open (`GET /api/notifications/feed`, whose
+cursor is each host's cursor in one). A page with Web Push reads it too, since a push may not come: the page's
+notification and the pushed one carry the same tag, `session:<id>`, so the second replaces the first rather than
+showing twice. It applies its person's preferences itself and words the notification on the device, so the
 session's host needs nothing of them.
 
 The feed is kept in memory: a host that restarts forgets it, and an open app then misses what happened while it was
@@ -57,7 +59,9 @@ was made with (VAPID, [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)) and en
   of their hosts (`GET /api/notifications/config` gives that host's public key, and `POST
   /api/notifications/devices` keeps the subscription there, with `notify-subscribe`). It is bound to the device that
   subscribed, and a host pushes to it only while its person's log lists that device: a removed browser gets nothing
-  more. A host keeps at most 20, and forgets one its push service says is gone (404 or 410).
+  more. A browser subscribes again each time it opens, and keeps the ID it had, so the one it saved stays good: the
+  app turns notifications off on a browser whose saved ID its host no longer lists, taking that as the subscription
+  removed from another device. A host keeps at most 20, and forgets one its push service says is gone (404 or 410).
 - **Only to the four push services**, over HTTPS on port 443, as the server sent; never to another address a
   browser gives (`allowedPushEndpoint`).
 - **Your own hosts push to your browsers, never another person's.** A session often runs on another member's host.
@@ -156,8 +160,9 @@ only while the host is up.
 
 - **Push services learn** that a push passed, when, its size and which browser it was for; they can't read it.
 - **A member of a workspace with you can make your browsers show a notification** of their wording, about a session
-  on their host: up to 30 from each of their hosts in ten minutes. It opens that host's session, which the app reads
-  from that host as it would any.
+  on their host: up to 30 from each of their hosts in ten minutes. Your host can't check that the session exists or
+  needs you, since sessions are in no log and only the asking host would answer. It opens that host's session, which
+  the app reads from that host as it would any.
 - **A host of yours holds its VAPID key and your browsers' subscriptions**, so whoever controls it can push to them.
 - **A session's host learns which of your hosts it tells**; it reads your log anyway.
 - **Nothing is retried.** A browser whose host is off, and a feed that restarted, miss what happened then.
@@ -178,7 +183,7 @@ for the push services that keeps what was sent:
   once; `handled` takes it once. When Bo's message finishes, his own host pushes to his browser and his app's feed
   has it, and Ana is told as the owner. With finished turned off, nothing is pushed or shown. A test reaches both her
   browsers, and one whose push service says it is gone is forgotten. A subscription is removed; a phone's token, and
-  a push service that isn't one of the four, are refused. Another person's device reads no feed of hers, an app's
+  a push service that isn't one of the four, are refused; a browser that subscribes again keeps its ID. Another person's device reads no feed of hers, an app's
   `push` is refused, as is one about a workspace the two don't share, and a host's 31st in ten minutes. The newest
   preferences win, and a host that missed them is given them.
 - `tests/mesh-app-map.test.ts` and `tests/mesh-app.test.ts`: the seven names are the host's, and none waits.
@@ -191,3 +196,4 @@ for the push services that keeps what was sent:
   mesh (the app's tests run against fixtures).
 - **Expo's current rules**: the sandbox this was built in reaches no network.
 - **Two computers**, and a host restarted between an event and its reading.
+- **That a browser replaces** a page's notification with a pushed one of the same tag, rather than showing both.
