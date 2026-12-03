@@ -13,10 +13,7 @@ A session's conversation and files live on its host. A backup copies them to the
 - **Some sessions can't be backed up in full**, and the host says why: a backup holds at most 24 MiB, its conversation and files together (encoded, so somewhat less of the files themselves), and at most 10,000 files outside the session's clones, with no symlinks, special files or hardlinked files among them. The clones' local work that their origins don't have counts toward the 24 MiB (push it to keep the backup small), and so does the rest of the session's home folder. Nothing changes then: remove the files you don't need, or back up the conversation only. Until the session fits, its automatic backups fail and are retried every 15 minutes, and it can't move to another host either.
 - **Restore into new session** creates a new session from a backup, visible to the workspace's members like every session, optionally with a **New session title**, and never overwrites the source. It doesn't run any operation again, and it needs the original host to be available. Retrying reuses the same request, so it opens the same restored session instead of creating another.
 
-Exports are JSON records without secrets; a session's conversation is in its backups:
-
-- Session owners export a session (details, people, pushes, backup list and activity) under **Details → Export**.
-- Workspace owners and admins export a workspace (settings, members, models, published agents, repositories, push access, its session database connection and activity, with their own sessions in full and the records of every other session there, which they manage) under **Settings → Workspaces → Data export**. The rest of another member's session (its people, approvals, pushes and activity) is in its owner's export of it.
+Exports are JSON files without secrets. In the mesh, anyone who reads a session exports it, its conversation included, and any member exports a workspace: see [Exports](hosts.md#exports).
 
 ## Packing archived sessions
 

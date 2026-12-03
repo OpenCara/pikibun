@@ -15,12 +15,12 @@ const SHARED_TEXT_BYTES = 1024 * 1024;
 
 const separator = () => (platform.os === "windows" ? "\\" : "/");
 
-export function savedFolder(dataDir: string | null | undefined = nshProcess.dataDir): string | null {
-  return dataDir ? `${dataDir.replace(/[\\/]+$/, "")}${separator()}${SAVED_FOLDER}` : null;
+export function savedFolder(dataDir: string | null | undefined = nshProcess.dataDir, under: string = SAVED_FOLDER): string | null {
+  return dataDir ? `${dataDir.replace(/[\\/]+$/, "")}${separator()}${under}` : null;
 }
 
-async function written(name: string, text: string): Promise<string | null> {
-  const folder = savedFolder();
+async function written(name: string, text: string, under: string): Promise<string | null> {
+  const folder = savedFolder(nshProcess.dataDir, under);
   if (!folder) return null;
   try {
     await mkdir(folder, { recursive: true });
@@ -32,12 +32,12 @@ async function written(name: string, text: string): Promise<string | null> {
   }
 }
 
-export async function saveTextFile(name: string, text: string, type = "application/json"): Promise<SavedFile> {
+export async function saveTextFile(name: string, text: string, type = "application/json", under: string = SAVED_FOLDER): Promise<SavedFile> {
   if (pageAvailable()) {
     await host.call("page.saveFile", { name, text, type }, { timeout: 0 });
     return { how: "downloaded", name };
   }
-  const path = await written(name, text);
+  const path = await written(name, text, under);
   const shares = await Share.available().catch(() => false);
   if (path) {
     if (shares && (await Share.show({ title: name, files: [path] })).action === "shared") return { how: "shared", name, path };

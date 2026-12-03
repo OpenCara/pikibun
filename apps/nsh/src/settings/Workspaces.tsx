@@ -9,7 +9,7 @@ import type { WorkspaceSourceList } from "../../../../packages/shared/src/source
 import type { WorkspaceConnection } from "../../../../packages/shared/src/workspace-connections";
 import { defaultWorkspacePreset, workspacePreset, workspacePresets, type WorkspacePreset } from "../../../../packages/shared/src/workspace-presets";
 import {
-  canCreateSessions, findMeshRow, memberPerson, meshRefusal, segment, shortId, toldText, username, type MeshMember, type MeshTold, type MeshWorkspace, type Workspace, type WorkspaceMember,
+  canCreateSessions, memberPerson, segment, shortId, toldText, username, type MeshMember, type MeshTold, type MeshWorkspace, type Workspace, type WorkspaceMember,
 } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
@@ -27,6 +27,7 @@ import { Card, gitAccountLabel, GroupTitle } from "./accounts";
 import { SectionPage, type SectionProps } from "./parts";
 import { CodeCard } from "./Profile";
 import { parseMeshLink } from "../lib/mesh";
+import { exportText, saveExport, savedText } from "../lib/exports";
 import { WorkspaceDatabaseSection } from "./workspace-database";
 import { WorkspaceExtensions } from "./workspace-extensions";
 import { WorkspaceAutoModels } from "./workspace-auto-models";
@@ -133,14 +134,7 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <If when={admin()}><Presets workspace={workspace()} /></If>
       <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
       <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
-      <If when={admin()}>
-        <Section title="Data export" info={<View style={{ gap: 8 }}>
-          <Note>Downloads this workspace as JSON: its settings, members, models, published agents, repositories, push access, session database connection and activity, with your own sessions in full and the records of every other session, which owners and admins manage.</Note>
-          <Note>Secrets are never included, and a session's conversation is in its backups. The workspace owner can import exports into the workspace's session database.</Note>
-        </View>}>
-          <Row testID="workspace-export-waits" title="Workspace data" hint={meshRefusal(findMeshRow("GET", "/api/workspaces/w/export")!)} />
-        </Section>
-      </If>
+      <WorkspaceExport workspace={workspace()} />
       <Leaving workspace={workspace()} go={props.go} />
     </>
   );
@@ -206,6 +200,26 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
         {current => <SectionPage testID={`workspace-tab-${current()}`}>{pages[current()]()}</SectionPage>}
       </Each>
     </View>
+  );
+}
+
+function WorkspaceExport(props: { workspace: Workspace }) {
+  const action = createAction();
+  const saved = signal("");
+  const run = () => void action.run(async () => {
+    const made = await session().api<{ export: unknown; name: string }>(`/api/workspaces/${segment(props.workspace.id)}/export`);
+    saved.set(savedText(await saveExport(made.name, exportText(made.export))));
+  }, () => saved());
+  return (
+    <Section title="Data export" testID="workspace-export" info={<View style={{ gap: 8 }}>
+      <Note>Saves this workspace as one JSON file, made on this device: its members and their roles and devices, its settings, what its members offer it and the answers, the history of its log, and the sessions each of its members' hosts lists, as this device keeps and reaches them now.</Note>
+      <Note>A host that is off is named in it with no sessions. A session's conversation is in that session's own export. Nothing in it is a secret, and every member reads all of it already.</Note>
+      <Note>pikibun mesh import founds a new workspace from it, with its settings and extensions: members join that one by a code each.</Note>
+    </View>}>
+      <Row leading={<Icon name="archive" size={16} color={palette().muted} />} title="Workspace data" hint={action.busy() ? "Asking its hosts…" : "JSON, without secrets"}
+        trailing={<Button small variant="outline" label="Export" testID="workspace-export-button" disabled={action.busy()} onPress={run} />} />
+      <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
+    </Section>
   );
 }
 

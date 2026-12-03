@@ -86,6 +86,15 @@ An MCP server's address is `https://` and public. Signing in with OAuth opens a 
 
 A session's owner moves it to another host, or backs it up, from the app (**Details** in the session's panel). A session is made again from another's files on a Linux host with the sandbox. Backups are kept by a host of the session's owner: `pikibun mesh backups` lists the ones this host keeps, and `pikibun mesh storage` says where it saves them, which is its own state unless you name a folder or an S3 bucket ([how](design/mesh-moves.md)).
 
+## Exports
+
+An export is one JSON file you keep and read without Pikibun ([how](design/mesh-exports.md)):
+
+- **A session's**: its conversation, side asks included, with what looks like a secret hidden, and its record, its activity, its messages with other sessions and its schedules. Anyone who reads the session exports it, from the app (**Details → Export**) or with `pikibun mesh export WORKSPACE FILE --session ID`, adding `--host DEVICE` where a member's host keeps it. Its host makes it, so the host must be up. A file holds at most 24 MiB: a longer conversation leaves its earliest entries out, and the file says how many.
+- **A workspace's**: its members, roles and devices, its settings, what its members offer it and the answers, the history of its log, and the sessions each of its members' hosts lists. Any member exports it, from the app (**Settings → Workspaces →** the workspace **→ Data export**) or with `pikibun mesh export WORKSPACE FILE`. A host that is off is named in it with no sessions.
+
+`pikibun mesh import FILE` founds a new workspace from a workspace's export, with you as its first owner: its settings and the extensions its owners answered come with it, and it lists the members, who join by a code each. Their hosts, credentials and other offers, and the sessions, stay with the workspace they belong to. The command line writes an export readable by you alone; the app downloads it in a browser, and elsewhere saves it in its data folder and opens the share sheet where there is one.
+
 ## Host commands for other members
 
 Host commands (a host's extensions' tools, and the commands of sessions that run directly on it) run outside the sandbox, on your machine as your user. They run in your own sessions and messages; anyone else's are refused, unless you grant them: **Settings → Hosts →** the host **→ Host command access**, or `pikibun mesh host-commands WORKSPACE [MEMBER]` on the host, for one member or every member of a workspace the host is shared with, until a time or without one. With **Sessions on the host** (`--sessions`), they may also start their own [sessions directly on the host](#sessions-on-the-host), once its `hostSessions` setting is on. A grant stops counting at the next command once it ended, was removed, or the host stopped being shared there. Viewers hold none. Nobody but the host's own person grants anything on it.

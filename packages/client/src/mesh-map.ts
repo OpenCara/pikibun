@@ -191,7 +191,7 @@ logs("GET PUT", `${W}/network-policy`, "A workspace's network policy, a setting 
 const database = "A workspace's database";
 waits("later", "GET PUT DELETE", `${W}/database`, database);
 waits("later", "POST", `${W}/database/import`, database);
-waits("7", "PUT", `${W}/database/automatic-backups`, database);
+waits("later", "PUT", `${W}/database/automatic-backups`, database);
 waits("later", "PUT DELETE", `${W}/database/consent`, database);
 waits("later", "GET", `${W}/build-caches`, "A workspace's build caches");
 waits("later", "PUT DELETE", `${W}/build-caches/:cache`, "A workspace's build caches");
@@ -204,7 +204,7 @@ waits("later", "POST", `${W}/schedules/:schedule/run`, schedules);
 waits("later", "GET", `${W}/auto-mode`, "Choosing a host and a model automatically");
 waits("later", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model automatically");
 waits("later", "POST", `${W}/preset`, "A workspace's presets");
-waits("7", "GET", `${W}/export`, "A workspace's export");
+logs("GET", `${W}/export`, "A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list");
 
 const hostSettings = "Other people who manage a host: a host answers for its settings to its own person's devices alone";
 waits("open", "PATCH", C, "Renaming a host: no operation of a person's log renames a device");
@@ -225,7 +225,7 @@ host("POST", `${S}/backup`, "A session's backup, made by its host and kept by a 
 host("GET", `${S}/backups`, "A session's backups, asked of its owner's hosts");
 gone("GET", `${S}/backups/:backup/download`, "Downloading a session's backup", "a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage)");
 host("POST", `${S}/backups/:backup/restore`, "A session made again from a backup, on the host the first is on or another");
-waits("7", "GET", `${S}/export`, "A session's export");
+host("GET", `${S}/export`, "A session's export, made by its host for whoever may read the session: its conversation, its record, its activity, and the messages and schedules it has");
 host("GET", `${S}/connections`, "The sessions a session started and the messages between it and others, on its host");
 host("GET POST", `${S}/schedules`, "A session's schedules, kept and run by its host");
 host("PATCH DELETE", `${S}/schedules/:schedule`, "A session's schedules, kept and run by its host");

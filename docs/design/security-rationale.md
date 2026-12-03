@@ -760,6 +760,31 @@ In the app ([design](mesh-preferences.md)):
   in the app's data folder, since Native Shell has no dialog that saves where its user chooses.
 - **A browser restores nothing**, as before: it is enrolled by a code from one of its person's devices.
 
+## Exports in the mesh
+
+A session's export is made by its host, and a workspace's on the device that asks ([design](mesh-exports.md)). What
+keeps that safe:
+
+- **A session's export is decided as every session request is**, by the session's host from its logs: the device,
+  the person, their role in the log the session's own record names. It needs `read`, and someone with no role is told
+  what a wrong ID is told. **Proposed**: a Pikibun server let only the owner export; here a reader gets nothing they
+  couldn't read through `view` and `entries`, and the session's roles only where they manage it.
+- **It is shaped on the host** by the function that shapes a view: secrets redacted, for the owner too, brief tool
+  output where the session is brief, a tunnel's link only for writers, no approval or sudo prompt.
+- **It is bounded.** At most a session's answer over the mesh, 24 MiB less 64 KiB, the latest entries kept; the device
+  checks that what came back is that session's export before it saves it.
+- **A workspace's export holds what its member's device already keeps**, the log and the lists its hosts give every
+  member, and no secret, since no log holds one. **Proposed**: any member may make it, where a Pikibun server let
+  owners and admins.
+- **A copy is a new workspace.** `pikibun mesh import` founds one with its importer as first owner, who could set
+  everything it carries anyway; it drops the records that would make the copy claim a Pikibun server's sessions,
+  and carries no member, no member's offer and no session.
+- **The command line writes `0600`**, through the running host where there is one, which writes the path its own
+  user named in its control directory.
+- **Not covered:** the file is plain text, unsigned, and outlives what made it: whoever has it reads it, anyone can
+  change it, and a member removed after exporting keeps it. The app's copy stays in its data folder and wherever it
+  is shared.
+
 ## A backup kept by an account
 
 An account service keeps one sealed backup per account ([design](mesh-account-backup.md)). What keeps that safe:

@@ -362,6 +362,7 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
   account through one of its person's hosts that is signed in to it
   ([from the app](mesh-account-backup.md#from-the-app))
 - 7d on hosts, with `relay.pikibun.com`'s deploy written and not served ([Relays of our own](mesh-relays.md))
+- 7e ([Exports](mesh-exports.md))
 - 7f in part: notifications, with webhooks and share links proposed
   ([Notifications, webhooks and share links](mesh-notifications.md))
 
@@ -500,6 +501,9 @@ it.
   their log and their workspaces' logs, made on any of their devices and restored on a new host or app with no
   other device of theirs up (`pikibun mesh backup` and `restore`; [A person's backup](mesh-backup.md)); and kept
   by an account service that can't open it (`pikibun mesh account`; [kept by their account](mesh-account-backup.md)).
+- **Step 7, exports**: a session's, made by its host for whoever may read it, and a workspace's, made on the device
+  that asks from its log and its hosts' lists, which `pikibun mesh import` founds a copy from
+  (`pikibun mesh export`, and **Export** in the app; [Exports](mesh-exports.md)).
 - **Step 7, the app's backups and private preferences**: a backup made under Settings › Profile and restored on the
   app's first screen, and a person's theme, language and list of workspaces passed between their own devices by
   their own hosts, in no log, and kept in their backup ([Backups in the app](mesh-preferences.md)).
