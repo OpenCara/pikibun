@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from './types.js';
-import { authenticate, csrfGuard, registerAdmin, registerAppCodes, registerAuth, registerPasswordAuth } from './authority/index.js';
+import { authenticate, csrfGuard, registerAdmin, registerAppCodes, registerAuth, registerBackups, registerPasswordAuth } from './authority/index.js';
 import { fail, passwordAuthEnabled, signupMode, testMode } from './http.js';
 import { compression } from './compression.js';
 import { failedRequests } from './log.js';
@@ -37,6 +37,7 @@ app.get('/api/health', c => c.json({ ok: true,
   testMode: testMode(c.env),
   passwordAuth: passwordAuthEnabled(c.env),
   codeSignIn: true,
+  backups: true,
   meshConsole: !!c.env.MESH,
   githubSignup: signupMode(c.env, 'github'),
   ...(passwordAuthEnabled(c.env) ? { passwordSignup: signupMode(c.env, 'password') } : {}),
@@ -46,6 +47,7 @@ registerPasswordAuth(app);
 registerAppCodes(app);
 registerConsolePage(app);
 app.use('/api/*', authenticate, csrfGuard);
+registerBackups(app);
 registerAdmin(app);
 registerMeshConsole(app);
 app.all('/api/*', () => fail(404, 'not_found', 'API route not found.'));
