@@ -19,7 +19,8 @@ import { askOwn, askSession, listSessions, newSessionId, startSession, watchSess
 import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport } from "../../shared/src/mesh-endpoint";
 import { keySigner, newDeviceKey, randomBytes, recoverySigner, signingKey, signsAsItsDevice, type DeviceProver, type DeviceSigner, type MeshKeys } from "../../shared/src/mesh-keys";
 import { LogStore } from "../../shared/src/mesh-log-store";
-import { MeshLogs, type Announced, type KeptWorkspace, type Member } from "../../shared/src/mesh-logs";
+import { MeshLogs, type Announced, type KeptWorkspace, type Member, type Restored } from "../../shared/src/mesh-logs";
+import { openBackup, sealBackup } from "../../shared/src/mesh-backup";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
 import type { SessionView, WorkspaceRole } from "../../shared/src/types";
@@ -333,6 +334,17 @@ export class MeshClient {
       await this.logs.syncWith(address, RECOVERED_WAIT_MS).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
       return recovered;
     })());
+  }
+
+  async backup(passphrase: string, recoveryCode?: string): Promise<string> {
+    return sealBackup(await this.logs.backup(recoveryCode), passphrase);
+  }
+
+  async restore(sealed: string, passphrase: string): Promise<Restored> {
+    const backup = await openBackup(sealed, passphrase);
+    const restored = await this.#done(this.logs.restore(backup));
+    this.#soon();
+    return restored;
   }
 
   recoveryCode(): Promise<string | undefined> { return this.logs.savedRecovery(); }

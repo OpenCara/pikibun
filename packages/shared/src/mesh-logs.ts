@@ -5,6 +5,7 @@ import {
 } from "./mesh.js";
 import { MeshError, type MeshAsked, type MeshEndpoint, type MeshReport } from "./mesh-endpoint.js";
 import { newRecoveryCode, randomToken, recoverySigner, sha256, type DeviceSigner, type MeshKeys } from "./mesh-keys.js";
+import { backupLimits, groupedRecoveryCode, keepBackup, type BackupLog, type KeptBackup, type PersonBackup } from "./mesh-backup.js";
 import { HOST_TOKEN, newHostToken, TOKEN_PROOF, tokenProof } from "./mesh-nearby.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
@@ -67,6 +68,10 @@ export interface Member {
 }
 
 export interface Announced { peers: number; reached: number }
+
+export interface Restored { person: string; workspaces: string[]; skipped: string[]; told: Announced }
+
+const BROWSER_RESTORES = "A browser is enrolled by a code from one of its person's devices, not from a backup";
 
 export type MeshAsker = Pick<MeshAsked, "connection" | "proven">;
 
@@ -820,13 +825,57 @@ export class MeshLogs {
     await this.pull(from, [person]);
     const state = await this.store.user(person);
     if (!state) throw new MeshError(404, "That host doesn't keep that person's log");
+    await this.#recovered(recovery, person, state, kind);
+    void this.#tell([...new Map([...await this.audience([person]), from].map(address => [address.device, address])).values()], [person]);
+    return person;
+  }
+
+  async #recovered(recovery: DeviceSigner, person: string, state: UserLogState, kind: FullDeviceKind): Promise<void> {
     if (state.recovery !== recovery.device) throw new MeshError(403, "That isn't this person's recovery code");
     if (!state.devices.some(device => device.key === this.device)) {
       await this.#signed(() => this.store.sign(recovery, "user", { log: person }, { type: "enrol", device: this.device, kind, name: this.#deviceName() }));
     }
     await this.#adopt(person);
-    void this.#tell([...new Map([...await this.audience([person]), from].map(address => [address.device, address])).values()], [person]);
-    return person;
+  }
+
+  async backup(recoveryCode?: string): Promise<PersonBackup> {
+    const { person, state } = await this.me();
+    if (!state.recovery) throw new MeshError(409, "Your identity has no recovery code, and a backup is restored by it");
+    const code = recoveryCode ?? await this.savedRecovery(person);
+    if (!code) throw new MeshError(409, `This ${this.#self} keeps no copy of your recovery code: give it`);
+    if ((await recoverySigner(code, this.options.keys)).device !== state.recovery) throw new MeshError(403, "That isn't your recovery code");
+    const workspaces: string[] = [];
+    for (const log of await this.store.logs()) {
+      if (log.kind !== "workspace") continue;
+      const workspace = await this.store.workspace(log.id);
+      if (workspace && (workspace.roles[person] || workspace.grants[person])) workspaces.push(log.id);
+    }
+    const people = new Set([person]);
+    for (const workspace of workspaces) {
+      for (const member of await this.people(workspace)) if (await this.store.kind(member) === "user") people.add(member);
+    }
+    if (people.size + workspaces.length > backupLimits.logs) throw new MeshError(413, `A backup holds at most ${backupLimits.logs} logs, and yours would hold ${people.size + workspaces.length}`);
+    const logs: BackupLog[] = [];
+    for (const log of people) logs.push({ log, kind: "user", entries: await this.store.entries(log) });
+    for (const log of workspaces) logs.push({ log, kind: "workspace", entries: await this.store.entries(log) });
+    return { person, recoveryCode: groupedRecoveryCode(code), madeAt: new Date(this.#now()).toISOString(), madeBy: this.device, logs };
+  }
+
+  async restore(backup: PersonBackup): Promise<Restored> {
+    this.#full(BROWSER_RESTORES);
+    const kept = await keepBackup(this.store, backup, this.options.keys);
+    return this.restored(backup.recoveryCode, backup.person, kept);
+  }
+
+  async restored(code: string, person: string, kept: KeptBackup): Promise<Restored> {
+    const kind = this.#full(BROWSER_RESTORES);
+    const state = await this.store.user(person);
+    if (!state) throw new MeshError(404, `This ${this.#self} doesn't keep that person's log`);
+    await this.#recovered(await recoverySigner(code, this.options.keys), person, state, kind);
+    const workspaces: string[] = [];
+    for (const log of kept.workspaces) if ((await this.store.workspace(log))?.roles[person]) workspaces.push(log);
+    const told = await this.announce([person, ...workspaces]);
+    return { person, workspaces, skipped: kept.skipped, told };
   }
 
   async #kept(): Promise<Record<string, string[]>> {

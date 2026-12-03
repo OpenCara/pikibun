@@ -10,7 +10,8 @@ import { decodeMeshAddress, decodeMeshCode, encodeMeshAddress, type MeshAddress,
 import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared/src/mesh-endpoint.js";
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
-import type { Announced } from "../../../packages/shared/src/mesh-logs.js";
+import type { Announced, Restored } from "../../../packages/shared/src/mesh-logs.js";
+import { backupLimits, isBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
 import { offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
@@ -87,6 +88,13 @@ You and your devices:
   recover PERSON ADDRESS  Make this host a device of PERSON with --recovery-code, from
                           the log a host at ADDRESS keeps (any host of a workspace they
                           are in)
+  backup FILE             Write a backup of your identity to FILE, sealed with a
+                          passphrase: your person's ID, your recovery code, your log,
+                          and the logs of your workspaces with their members' own.
+                          With --recovery-code where this host keeps no copy of it
+  restore FILE            Make this host one of your devices from a backup, by the
+                          recovery code in it, with no other device of yours needed;
+                          it keeps the workspaces the backup holds
 
 Workspaces:
   workspaces              The workspaces this host keeps
@@ -306,7 +314,10 @@ Options:
                           their ID, login or name there
   --as WHO                With import: who you were there, likewise
   --give                  With adopt: give the sessions that can be given
-  --recovery-code CODE    With remove and recover: your recovery code
+  --recovery-code CODE    With remove, recover and backup: your recovery code
+  --passphrase-file PATH  With backup and restore: a file that holds the passphrase.
+                          Without it, the passphrase is asked for, or read from
+                          standard input where that isn't a terminal
   --forget                With recovery: delete the saved copy. With allowed: empty the list
   --browser               With enrol: the code enrols a browser, and nothing else
   --host DEVICE           With sessions: the device key, or its start, of a member's host
@@ -603,6 +614,76 @@ async function recovery(context: Context, forget: boolean): Promise<void> {
 const DASHED = "\u0000";
 const named = (value: string): string => (value.startsWith(DASHED) ? value.slice(DASHED.length) : value);
 
+async function hidden(question: string): Promise<string> {
+  const stdin = process.stdin;
+  process.stderr.write(question);
+  stdin.setRawMode(true);
+  stdin.setEncoding("utf8");
+  stdin.resume();
+  try {
+    return await new Promise<string>((done, fail) => {
+      let typed = "";
+      const read = (chunk: string) => {
+        for (const character of chunk) {
+          if (character === "\r" || character === "\n" || character === "\u0004") {
+            stdin.off("data", read);
+            done(typed);
+            return;
+          }
+          if (character === "\u0003") {
+            stdin.off("data", read);
+            fail(new ConnectorSetupError("Stopped."));
+            return;
+          }
+          if (character === "\u007f" || character === "\b") typed = [...typed].slice(0, -1).join("");
+          else if (character >= " ") typed += character;
+        }
+      };
+      stdin.on("data", read);
+    });
+  } finally {
+    stdin.setRawMode(false);
+    stdin.pause();
+    process.stderr.write("\n");
+  }
+}
+
+async function passphraseOf(file: string | undefined, input: () => Promise<string>, twice: boolean): Promise<string> {
+  const line = (text: string) => text.replace(/\r?\n$/, "");
+  if (file !== undefined) {
+    const path = resolve(file);
+    const found = await stat(path).catch(() => undefined);
+    if (!found?.isFile() || found.size > 64 * 1024) throw new ConnectorSetupError(`${path} isn't a file that holds a passphrase.`);
+    return line(await readFile(path, "utf8"));
+  }
+  if (input !== standardInput || !process.stdin.isTTY) return line(await input());
+  const typed = await hidden("Passphrase: ");
+  if (twice && await hidden("The same passphrase again: ") !== typed) throw new ConnectorSetupError("The two passphrases differ.");
+  return typed;
+}
+
+async function readBackup(file: string): Promise<{ path: string; text: string }> {
+  const path = resolve(file);
+  const found = await stat(path).catch(() => undefined);
+  if (!found?.isFile()) throw new ConnectorSetupError(`${path} can't be read.`);
+  if (found.size > backupLimits.bytes) throw new ConnectorSetupError(`${path} is larger than a backup can be.`);
+  const text = await readFile(path, "utf8");
+  if (!isBackup(text)) throw new ConnectorSetupError(`${path} isn't a Pikibun backup, or it was cut short.`);
+  return { path, text };
+}
+
+async function restoreBackup(context: Context, backup: PersonBackup): Promise<Restored> {
+  return refusing(async () => {
+    if (await runningHost(context.directory)) {
+      const kept = await keepBackup(meshLogStore(context.directory), backup);
+      return await askHost(meshDirectory(context.directory), { type: "restore", code: backup.recoveryCode, person: backup.person, ...kept }) as Restored;
+    }
+    const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), ...(context.bind ? { bind: context.bind } : {}), background: false });
+    try { return await mesh.logs.restore(backup); }
+    finally { await mesh.close(); }
+  });
+}
+
 async function standardInput(): Promise<string> {
   if (process.stdin.isTTY) throw new ConnectorSetupError("Give the token on standard input (for example: gh auth token | pikibun mesh credential github.com), or name a file that holds it with --token-file.");
   const chunks: Buffer[] = [];
@@ -627,7 +708,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
-    lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
+    "passphrase-file": { type: "string" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -686,6 +767,31 @@ export async function meshMain(given: string[], write: Write = text => { process
     if (values["recovery-code"] === undefined) throw new ConnectorSetupError("recover needs --recovery-code.");
     const recovered = await act<{ person: string }>(context, { type: "recover", code: values["recovery-code"], person: rest[0]!, from: rest[1]! }, "dial");
     write(`This host is now a device of person ${recovered.person}.\n`);
+    return;
+  }
+  if (command === "backup" && takes(1)) {
+    const { logs } = await mine(context);
+    const made = await refusing(() => logs.backup(values["recovery-code"]));
+    const sealed = await refusing(async () => sealBackup(made, await passphraseOf(values["passphrase-file"], input, true)));
+    const path = resolve(rest[0]!);
+    await writePrivate(path, sealed, "replace");
+    const workspaces = made.logs.filter(item => item.kind === "workspace").length;
+    const saved = await logs.savedRecovery(made.person);
+    write(`Wrote a backup of person ${made.person} to ${path}, sealed with your passphrase.\n`
+      + `It holds your recovery code, your log, and the logs of ${counted(workspaces, "workspace")} and of ${counted(made.logs.length - workspaces - 1, "other member")} of them, as this host has them now.\n`
+      + "Keep it, and the passphrase, somewhere that isn't this computer: whoever opens it can remove any of your devices and enrol new ones.\n"
+      + "On a new host, \"pikibun mesh restore FILE\" makes it one of your devices.\n"
+      + (saved ? "This host still keeps your recovery code: \"pikibun mesh recovery --forget\" deletes it here.\n" : ""));
+    return;
+  }
+  if (command === "restore" && takes(1)) {
+    const { path, text } = await readBackup(rest[0]!);
+    const backup = await refusing(async () => openBackup(text, await passphraseOf(values["passphrase-file"], input, false)));
+    const restored = await restoreBackup(context, backup);
+    write(`This host is now a device of person ${restored.person}, from the backup ${path} made on ${backup.madeAt}.\n`
+      + `It keeps ${counted(restored.workspaces.length, "workspace")} you have a role in from it; "pikibun mesh workspaces" lists them.\n`
+      + (restored.skipped.length ? `${counted(restored.skipped.length, "log")} of it couldn't be kept.\n` : "")
+      + `${reached(restored.told)}\n`);
     return;
   }
   if (command === "workspaces" && takes(0)) {

@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import test, { after, type TestContext } from "node:test";
+import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { meshMain } from "../apps/runner/src/mesh-cli.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { decodeMeshCode, type MeshCode } from "../packages/shared/src/mesh.js";
+import { backupLimits, isBackup, openBackup, parsePersonBackup, sealBackup, type PersonBackup } from "../packages/shared/src/mesh-backup.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { newRecoveryCode } from "../packages/shared/src/mesh-keys.js";
+import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
+
+const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
+const bounded = { timeout: 120_000 };
+const PASSPHRASE = "correct horse battery staple";
+const FEWEST = backupLimits.iterations.fewest;
+
+setTimeout(() => { process.stderr.write("tests/mesh-backup.test.ts: still running after 300s\n"); process.exit(1); }, 300_000).unref();
+after(() => { setTimeout(() => { process.stderr.write("tests/mesh-backup.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
+
+async function made(): Promise<{ directory: string; remove: () => Promise<void> }> {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-backup-")));
+  await chmod(directory, 0o700);
+  return { directory, remove: () => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) };
+}
+
+async function temporary(t: TestContext): Promise<string> {
+  const { directory, remove } = await made();
+  t.after(remove);
+  return directory;
+}
+
+async function host(t: TestContext, name: string, background = true): Promise<HostMesh & { directory: string }> {
+  const { directory, remove } = await made();
+  const mesh = await HostMesh.start(directory, { ...loopback, syncMs: 3_600_000, name, background }).catch(async (error: unknown) => {
+    await remove();
+    throw error;
+  });
+  let closing: Promise<void> | undefined;
+  const close = mesh.close.bind(mesh);
+  mesh.close = () => {
+    closing ??= close();
+    return closing;
+  };
+  t.after(async () => {
+    await mesh.close();
+    await remove();
+  });
+  return Object.assign(mesh, { directory });
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string): Promise<T> {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
+
+const invitation = (code: string) => decodeMeshCode(code) as Extract<MeshCode, { kind: "join" }>;
+
+function fabricated(): PersonBackup {
+  const person = "P".repeat(43);
+  return { person, recoveryCode: newRecoveryCode(), madeAt: "2026-12-03T00:00:00.000Z", madeBy: "D".repeat(43), logs: [{ log: person, kind: "user", entries: [{ any: "thing" }] }] };
+}
+
+test("a backup is sealed with a passphrase: nothing of it shows, and any change to it or a wrong passphrase opens nothing", bounded, async () => {
+  const made = fabricated();
+  const sealed = await sealBackup(made, PASSPHRASE, { iterations: FEWEST });
+  assert.ok(isBackup(sealed));
+  assert.ok(!sealed.includes(made.person) && !sealed.includes(made.recoveryCode) && !sealed.includes(made.madeBy), "the file says nothing of whose it is");
+  const outer = JSON.parse(sealed) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(outer).sort(), ["cipher", "format", "kdf", "sealed", "version"]);
+  assert.deepEqual([outer.format, outer.version, (outer.kdf as { iterations: number }).iterations], ["pikibun-backup", 1, FEWEST]);
+  assert.deepEqual(await openBackup(sealed, PASSPHRASE), made);
+  assert.deepEqual(await openBackup(sealed, PASSPHRASE.normalize("NFD")), made, "the passphrase is compared as Unicode text, not as the bytes typed");
+  assert.notEqual(await sealBackup(made, PASSPHRASE, { iterations: FEWEST }), sealed, "each seal has a salt and a nonce of its own");
+
+  await assert.rejects(openBackup(sealed, "not the passphrase at all"), refused(403, /doesn't open/));
+  await assert.rejects(openBackup(sealed, ""), refused(403));
+  const changed = (change: (value: Record<string, Record<string, unknown>>) => void) => {
+    const value = JSON.parse(sealed) as Record<string, Record<string, unknown>>;
+    change(value);
+    return JSON.stringify(value);
+  };
+  await assert.rejects(openBackup(changed(value => { value.kdf!.iterations = FEWEST + 1; }), PASSPHRASE), refused(403), "the header is sealed with the contents");
+  const flipped = (outer.sealed as string).startsWith("A") ? `B${(outer.sealed as string).slice(1)}` : `A${(outer.sealed as string).slice(1)}`;
+  await assert.rejects(openBackup(changed(value => { (value as Record<string, unknown>).sealed = flipped; }), PASSPHRASE), refused(403));
+  await assert.rejects(openBackup(changed(value => { value.kdf!.iterations = 1000; }), PASSPHRASE), refused(400, /isn't a Pikibun backup/), "too few rounds is no backup");
+  await assert.rejects(openBackup(changed(value => { value.kdf!.iterations = 1e9; }), PASSPHRASE), refused(400), "and too many is no backup either: opening one would never end");
+  await assert.rejects(openBackup(changed(value => { value.cipher!.iv = "AAAA"; }), PASSPHRASE), refused(400));
+  await assert.rejects(openBackup(changed(value => { (value as Record<string, unknown>).more = 1; }), PASSPHRASE), refused(400));
+  await assert.rejects(openBackup(JSON.stringify({ format: "pikibun-backup", version: 2 }), PASSPHRASE), refused(400, /newer Pikibun/));
+  await assert.rejects(openBackup("nonsense", PASSPHRASE), refused(400, /isn't a Pikibun backup/));
+  await assert.rejects(openBackup(sealed.slice(0, sealed.length / 2), PASSPHRASE), refused(400));
+  assert.ok(!isBackup("{}") && !isBackup(sealed.slice(0, 100)));
+
+  await assert.rejects(sealBackup(made, "too short"), refused(400, /at least 12 characters/));
+  await assert.rejects(sealBackup(made, PASSPHRASE, { iterations: 10 }), refused(400));
+  await assert.rejects(sealBackup({ ...made, recoveryCode: "nope" }, PASSPHRASE, { iterations: FEWEST }), refused(400));
+  await assert.rejects(sealBackup({ ...made, logs: [] }, PASSPHRASE, { iterations: FEWEST }), refused(400));
+  await assert.rejects(sealBackup({ ...made, logs: [{ log: "W".repeat(43), kind: "workspace", entries: [{}] }] }, PASSPHRASE, { iterations: FEWEST }), refused(400), "a backup holds its person's log");
+  assert.throws(() => parsePersonBackup({ ...made, version: 1, extra: true }), refused(400));
+  assert.equal(parsePersonBackup({ ...made, version: 1, recoveryCode: made.recoveryCode.toLowerCase().replaceAll("-", " ") }).recoveryCode, made.recoveryCode);
+});
+
+test("a backup restores its person on a new host with no other device of theirs running, with their workspaces, and tells the members' hosts", bounded, async t => {
+  const laptop = await host(t, "Laptop", false);
+  await laptop.logs.set("name", "Fay");
+  const ws = await laptop.logs.foundWorkspace("Team");
+  const cy = await host(t, "Cy's box", false);
+  await cy.logs.join(invitation(await laptop.logs.inviteCode(ws, "member")));
+  await until(() => laptop.logs.members(ws), found => found.length === 2, "Cy joining");
+  const solo = await host(t, "Stranger", false);
+  await solo.logs.foundWorkspace("Not Fay's");
+
+  const code = await laptop.logs.savedRecovery();
+  assert.ok(code);
+  await assert.rejects(laptop.logs.backup(newRecoveryCode()), refused(403, /isn't your recovery code/));
+  const made = await laptop.logs.backup();
+  assert.equal(made.person, laptop.person);
+  assert.equal(made.recoveryCode, code);
+  assert.equal(made.madeBy, laptop.device);
+  assert.deepEqual(made.logs.map(item => [item.log, item.kind]), [[laptop.person, "user"], [cy.person, "user"], [ws, "workspace"]], "its person's log first, then their workspaces' members', then the workspaces");
+  assert.deepEqual(made.logs[2]!.entries.length, (await laptop.logs.store.ids(ws)).length);
+  assert.equal(await laptop.logs.forgetRecovery(), true);
+  await assert.rejects(laptop.logs.backup(), refused(409, /keeps no copy of your recovery code/));
+  assert.equal((await laptop.logs.backup(code.toLowerCase())).recoveryCode, code, "a recovery code typed in another case is the same code");
+  const sealed = await sealBackup(made, PASSPHRASE, { iterations: FEWEST });
+  await laptop.close();
+
+  const spare = await host(t, "Spare", false);
+  const before = spare.person;
+  await assert.rejects(spare.logs.restore({ ...made, recoveryCode: newRecoveryCode() }), refused(400, /isn't its person's/));
+  assert.equal(await spare.logs.store.kind(laptop.person), undefined, "a backup whose code isn't its person's leaves nothing behind");
+  const restored = await spare.logs.restore(await openBackup(sealed, PASSPHRASE));
+  assert.deepEqual([restored.person, restored.workspaces, restored.skipped], [laptop.person, [ws], []]);
+  assert.deepEqual([restored.told.peers, restored.told.reached], [2, 1], "it told the hosts it knows of: the laptop, which is off, and Cy's");
+  assert.notEqual(before, laptop.person);
+  const { state } = await spare.logs.me();
+  assert.deepEqual(state.devices.map(device => [device.name, device.kind]), [["Laptop", "host"], ["Spare", "host"]]);
+  assert.deepEqual((await spare.logs.workspaces()).map(item => [item.id, item.name, item.role, item.members]), [[ws, "Team", "owner", 2]]);
+  assert.equal(await spare.logs.savedRecovery(), undefined, "the recovery code in a backup isn't saved where it is restored");
+  await until(() => cy.logs.store.user(laptop.person), found => found?.devices.length === 2, "Cy's host hearing of the device the backup enrolled");
+
+  await spare.logs.rename(ws, "Team, restored");
+  await until(() => cy.logs.workspaces(), found => found[0]?.name === "Team, restored", "what the restored device signs counting on Cy's host");
+  const again = await spare.logs.restore(await openBackup(sealed, PASSPHRASE));
+  assert.deepEqual([again.person, again.workspaces], [laptop.person, [ws]], "restoring onto a device the backup's person already has changes nothing");
+  assert.equal((await spare.logs.me()).state.devices.length, 2);
+});
+
+test("the command line writes a backup and restores it, onto a host that isn't running and onto one that is", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const ws = await laptop.logs.foundWorkspace("Team");
+  const files = await temporary(t);
+  const file = join(files, "fay.pikibun-backup");
+  let given = `${PASSPHRASE}\n`;
+  const run = async (directory: string, ...args: string[]) => {
+    let output = "";
+    await meshMain([...args, "--state-dir", directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => { output += text; }, 20_000, () => Promise.resolve(given));
+    return output;
+  };
+
+  const wrote = await run(laptop.directory, "backup", file);
+  assert.match(wrote, new RegExp(`^Wrote a backup of person ${laptop.person} to ${file.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}, sealed with your passphrase\\.\\n`));
+  assert.match(wrote, /the logs of 1 workspace and of 0 other members of them/);
+  assert.match(wrote, /still keeps your recovery code/);
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const code = await laptop.logs.savedRecovery();
+  assert.ok(code && !(await readFile(file, "utf8")).includes(code));
+  await run(laptop.directory, "recovery", "--forget");
+  await assert.rejects(run(laptop.directory, "backup", file), /keeps no copy of your recovery code: give it/);
+  assert.doesNotMatch(await run(laptop.directory, "backup", file, "--recovery-code", code), /still keeps/);
+  given = "short\n";
+  await assert.rejects(run(laptop.directory, "backup", file, "--recovery-code", code), /at least 12 characters/);
+  given = `${PASSPHRASE}\n`;
+  await laptop.close();
+
+  const fresh = await temporary(t);
+  given = "another passphrase entirely\n";
+  await assert.rejects(run(fresh, "restore", file), /doesn't open this backup/);
+  given = `${PASSPHRASE}\n`;
+  await assert.rejects(run(fresh, "restore", join(files, "absent")), /can't be read/);
+  await writeFile(join(files, "other.json"), "{\"format\":\"something else\"}");
+  await assert.rejects(run(fresh, "restore", join(files, "other.json")), /isn't a Pikibun backup/);
+  const restored = await run(fresh, "restore", file);
+  assert.match(restored, new RegExp(`^This host is now a device of person ${laptop.person}, from the backup .* made on \\d{4}-`));
+  assert.match(restored, /It keeps 1 workspace you have a role in from it/);
+  assert.match(await run(fresh, "devices"), /1\. Laptop \(host\)\n[^]*2\. .* \(host\), this host\n/);
+  assert.match(await run(fresh, "workspaces"), new RegExp(`Team: you are an owner, 1 member\\n {2}${ws}`));
+
+  const running = await host(t, "Running");
+  const passphraseFile = join(files, "passphrase.txt");
+  await writeFile(passphraseFile, `${PASSPHRASE}\r\n`);
+  given = "the input isn't read when a file is named";
+  assert.match(await run(running.directory, "restore", file, "--passphrase-file", passphraseFile), new RegExp(`^This host is now a device of person ${laptop.person}`));
+  assert.equal(running.logs.device, (await running.logs.me()).state.devices.at(-1)!.key, "the running host made itself the device");
+  assert.equal((await running.logs.me()).person, laptop.person);
+  assert.deepEqual((await running.logs.workspaces()).map(item => item.id), [ws]);
+});
+
+test("an app makes a backup with the recovery code it keeps, and another app restores it", bounded, async t => {
+  const open = async (name: string) => {
+    const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name, ...loopback, background: false });
+    t.after(() => client.close());
+    return client;
+  };
+  const tablet = await open("Tablet");
+  const made = await tablet.found();
+  const ws = await tablet.foundWorkspace("Team");
+  const sealed = await tablet.backup(PASSPHRASE);
+  assert.ok(isBackup(sealed));
+  await assert.rejects(tablet.backup("short"), refused(400));
+  const spare = await open("Spare");
+  await assert.rejects(spare.restore(sealed, "a wrong passphrase"), refused(403));
+  const restored = await spare.restore(sealed, PASSPHRASE);
+  assert.deepEqual([restored.person, restored.workspaces], [made.person, [ws]]);
+  assert.deepEqual((await spare.identity())?.devices.map(device => [device.name, device.kind, device.you]), [["Tablet", "app", false], ["Spare", "app", true]]);
+  assert.deepEqual((await spare.workspaces()).map(item => [item.id, item.role]), [[ws, "owner"]]);
+});
