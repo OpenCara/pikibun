@@ -34,7 +34,7 @@ export class OwnRequests {
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
-    private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown): Promise<unknown> },
+    private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown, peer: string): Promise<unknown> },
     private readonly claims?: HostClaims) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
@@ -92,7 +92,7 @@ export class OwnRequests {
       if (merged.changed) void this.sharePreferences(peer);
       return { preferences: merged.kept };
     }
-    if (this.more?.handles(action)) return this.more.perform(action, body);
+    if (this.more?.handles(action)) return this.more.perform(action, body, peer);
     if (action === "claim-github" || action === "claims-check") {
       if (!this.claims) throw new RunnerError(501, "This host checks no claims");
       if (action === "claim-github") {

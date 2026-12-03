@@ -172,6 +172,7 @@ export class MeshClient {
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
         if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
         if (request.type === "bundle" || request.type === "parcel" || request.type === "lent") throw new MeshError(404, "This device keeps nothing to give or to lend: ask a host");
+        if (request.type === "notifications") throw new MeshError(404, "This device sends no notifications: the host that runs a session does");
         return logs.answer(request, peer, asked);
       },
     });

@@ -75,8 +75,12 @@ export interface MeshBody {
 export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "bundle-put",
   "backups", "backup-take", "backup-hand", "backup-remove", "host-storage", "claim-github", "claims-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
-  "sources", "source-connect", "source-remove", "source-resolve", "preferences"] as const;
+  "sources", "source-connect", "source-remove", "source-resolve",
+  "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
+
+export const meshNotificationActions = ["feed", "handled", "push"] as const;
+export type MeshNotificationAction = (typeof meshNotificationActions)[number];
 
 export interface MeshModel { provider: string; modelId: string; name: string }
 
@@ -130,6 +134,7 @@ export type MeshRequest =
   | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
   | { type: "session-watch"; person: string; session: string; since?: string; brief?: true }
   | { type: "own"; person: string; action: MeshOwnAction; body?: true }
+  | { type: "notifications"; person: string; action: MeshNotificationAction; body?: true }
   | { type: "bundle"; person: string; workspace: string; digest: string }
   | ({ type: "through"; action: MeshThroughAction; writes?: true; body?: true } & MeshThrough)
   | ({ type: "relay"; service: MeshGitService; branch?: string; userAgent?: string; gitProtocol?: string; contentType?: string; contentEncoding?: string;
@@ -141,14 +146,15 @@ export const meshEndpointRequestTypes = ["ping", "challenge", "device"] as const
 export type MeshEndpointRequest = Extract<MeshRequest, { type: (typeof meshEndpointRequestTypes)[number] }>;
 export type MeshHandledRequest = Exclude<MeshRequest, MeshEndpointRequest>;
 export type MeshOwnRequest = Extract<MeshRequest, { type: "own" }>;
+export type MeshNotificationRequest = Extract<MeshRequest, { type: "notifications" }>;
 export type MeshThroughRequest = Extract<MeshRequest, { type: "through" }>;
 export type MeshRelayRequest = Extract<MeshRequest, { type: "relay" }>;
 export type MeshBundleRequest = Extract<MeshRequest, { type: "bundle" }>;
 export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
 export type MeshLentRequest = Extract<MeshRequest, { type: "lent" }>;
-export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest>;
+export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", ...meshSessionRequestTypes, "own", "through", "relay", "bundle", "parcel", "lent"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", ...meshSessionRequestTypes, "own", "notifications", "through", "relay", "bundle", "parcel", "lent"];
 
 export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent"];
 
@@ -162,7 +168,7 @@ export function meshSlowRequest(request: MeshRequest): boolean {
   return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand");
 }
 
-export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "through" || request.type === "lent") && request.body === true;
+export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent") && request.body === true;
 
 export const meshStreamRequestTypes: readonly MeshRequest["type"][] = ["session-watch"];
 
@@ -414,6 +420,10 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "own" && only(input, ["type", "person", "action"], ["body"]) && text(input.person, LOG_ID) && (meshOwnActions as readonly unknown[]).includes(input.action)
     && (input.body === undefined || input.body === true)) {
     return { type: "own", person: input.person, action: input.action as MeshOwnAction, ...(input.body === true ? { body: true as const } : {}) };
+  }
+  if (input.type === "notifications" && only(input, ["type", "person", "action"], ["body"]) && text(input.person, LOG_ID) && (meshNotificationActions as readonly unknown[]).includes(input.action)
+    && (input.body === undefined || input.body === true)) {
+    return { type: "notifications", person: input.person, action: input.action as MeshNotificationAction, ...(input.body === true ? { body: true as const } : {}) };
   }
   if (input.type === "session-watch" && only(input, ["type", "person", "session"], ["since", "brief"]) && text(input.person, LOG_ID) && text(input.session, HOSTED_SESSION_ID)
     && (input.since === undefined || text(input.since, REVISION)) && (input.brief === undefined || input.brief === true)) {
