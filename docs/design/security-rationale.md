@@ -722,6 +722,24 @@ on:
   removes everyone below admin, and names and sets up the workspace; between a browser's time and its removal
   what it signs counts; and a host learns of a removal only when the operation reaches it.
 
+## A person's backup
+
+A backup holds a person's recovery code with their logs, sealed with a passphrase ([design](mesh-backup.md)). What
+keeps that safe:
+
+- **Nothing in it can be read or changed without the passphrase.** AES-256-GCM under a key from PBKDF2-HMAC-SHA-256,
+  600,000 rounds and a random salt for each file, with the header as additional data, so changed rounds, salt or
+  nonce open nothing. The header names nobody: the person's ID is sealed with the rest.
+- **Opening is bounded.** A file is read strictly, at most 64 MiB, with 100,000 to 10,000,000 rounds, so a crafted
+  one neither runs for ever nor opens with almost no work.
+- **Restoring checks before it writes.** The person's log in it must be valid and founded, and the recovery code's
+  key the one its founding named; the logs are then judged as a peer's would be, and only the recovery key, which
+  the code alone gives, enrols the device.
+- **A device key never leaves its device**: restoring enrols a new one. The passphrase and the backup's contents never
+  pass through a running host's control directory; the recovery code does, as it does for `pikibun mesh recover`.
+- **Not covered:** whoever has the file can guess passphrases offline, and whoever opens it holds the recovery code;
+  a backup can't be revoked, since the code can't be changed; the passphrase's only rule is its length.
+
 ## Sessions over the mesh
 
 A host answers its peers' requests for the sessions it keeps for the mesh, with no Pikibun server between
