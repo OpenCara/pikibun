@@ -27,7 +27,7 @@ async function openPhone(options: Options = {}) {
     storage: { ...signedIn, ...(options.on ? { [`pikibun.notifications.${user.id}`]: "on", [`pikibun.notificationDevice.${user.id}`]: phone.id } : {}) },
     network: server({
       [`POST ${EXPO}`]: (request: Request) => ({ body: { data: { expoPushToken: expoToken((JSON.parse(request.body ?? "{}") as { deviceToken: string }).deviceToken) } } }),
-      [`GET ${ORIGIN}/api/notifications/config`]: () => ({ body: { preferences, devices: registered ? [phone] : [], webPushKey: null } }),
+      [`GET ${ORIGIN}/api/notifications/config`]: () => ({ body: { preferences, devices: registered ? [phone] : [], webPushKey: null, pushesToPhones: true } }),
       [`POST ${ORIGIN}/api/notifications/devices`]: () => { registered = true; return { status: 201, body: { device: phone } }; },
       [`DELETE ${ORIGIN}/api/notifications/devices/${phone.id}`]: () => { registered = false; return { body: { ok: true } }; },
       ...options.network,

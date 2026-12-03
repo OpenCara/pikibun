@@ -185,7 +185,8 @@ proposed here and still to be confirmed.
 | Schedules and messages between sessions | The session's host, for its own sessions ([how](mesh-between-sessions.md)) |
 | A host's settings, its models, and who runs host commands on it | The host itself, for its own person's devices ([how](mesh-host-settings.md)) |
 | Backups | A session's: sent host to host and kept by a host of its owner's, in its own state or with the storage provider set on it ([how](mesh-moves.md)). A person's identity: one file sealed with a passphrase, kept by its owner ([how](mesh-backup.md)), or by their account ([how](mesh-account-backup.md)) |
-| Notifications, share links, OAuth redirects, webhooks | Open ([Open questions](#open-questions)) |
+| Notifications | The host that runs a session: a feed its people's apps read, and Web Push from their own hosts' keys ([how](mesh-notifications.md)). Nothing pushes to the phone apps |
+| Share links, OAuth redirects, webhooks | Open ([Open questions](#open-questions)); share links and webhooks proposed ([how](mesh-notifications.md)) |
 
 ## What it doesn't protect against
 
@@ -357,6 +358,8 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
 - 7a ([A person's backup](mesh-backup.md))
 - 7b ([A person's backup, kept by their account](mesh-account-backup.md))
 - 7e ([Exports](mesh-exports.md))
+- 7f in part: notifications, with webhooks and share links proposed
+  ([Notifications, webhooks and share links](mesh-notifications.md))
 
 ### Against the first proposal
 
@@ -387,7 +390,8 @@ The first proposal (#591) listed what the mesh was to do. This is that list, wit
 | Backups sent host to host, with a storage provider set on a host | [Backups](mesh-moves.md#backups) |
 | An existing workspace moves by a founding operation written from the server's rows | [Importing](mesh-hosts.md), `pikibun mesh import` |
 
-What the first proposal left open is still open: pushed notifications, incoming webhooks, share links, a copy of a
+What the first proposal left open is still open but for notifications ([built](mesh-notifications.md), without
+pushes to the phone apps): incoming webhooks, share links, a copy of a
 session's history while its host is off, and how a log stays small ([Open questions](#open-questions)). Of the
 OAuth redirects it also left open, an MCP server's now comes back to the host; a provider that wants a client
 registered with it beforehand has no answer.
@@ -418,7 +422,8 @@ as what, is the owner's to decide.
 | Playing a video or a sound from a session's files | Nothing |
 | A host's admins; a host's extensions page; renaming a host | `pikibun extensions` on the host; a device keeps the name it was enrolled with |
 | The administration pages, and suspending an account | Removing a member is the log's; the account service lists and suspends accounts |
-| Automatic backups, downloading one, and exports of a session and of a workspace; notifications | [A session's backups](mesh-moves.md#backups), made when its owner asks. The rest is step 7 |
+| Automatic backups, downloading one, and exports of a session and of a workspace | [A session's backups](mesh-moves.md#backups), made when its owner asks. The rest is step 7 |
+| Notifications pushed to the iPhone app through Expo | [Notifications](mesh-notifications.md#the-phone-apps) while the app is open, and Web Push to a browser |
 | A page for someone who is no member (share links) | An [open question](#open-questions) |
 
 What is left of the server is **proposed** too, since the account of decision 13 isn't designed yet and this is
@@ -494,6 +499,10 @@ it.
 - **Step 7, exports**: a session's, made by its host for whoever may read it, and a workspace's, made on the device
   that asks from its log and its hosts' lists, which `pikibun mesh import` founds a copy from
   (`pikibun mesh export`, and **Export** in the app; [Exports](mesh-exports.md)).
+- **Step 7, notifications**: a session's host tells its owner and its latest sender when it waits for them, finishes
+  or fails, in a feed their apps read and by Web Push that their own hosts send with VAPID keys of their own;
+  nothing pushes to the phone apps, and incoming webhooks and share links are proposed
+  ([Notifications, webhooks and share links](mesh-notifications.md)).
 - **Hosts found nearby**: a host answers the devices on its networks (LAN, Tailscale, ZeroTier) that look for it, and
   connects one by its token: an app that is nobody's becomes its person's device, and one that is somebody's adds a
   new host to its person's; and the public relays, Pikibun's first ([Hosts on a device's networks](mesh-nearby.md)).
@@ -556,11 +565,14 @@ measurements above are what is known about that.
 ## Open questions
 
 - **Services that expect a public server.** OAuth redirect addresses (GitHub, Notion, remote MCP servers), incoming
-  webhooks and pushed notifications (Web Push needs a sender holding a key; the iPhone app is reached through Expo)
-  each need an answer. An MCP server's OAuth has one, proposed: its page comes back to the host that signs in
+  webhooks and pushes to the phone apps each need an answer. Web Push needs none: a host sends it with a key of its
+  own ([how](mesh-notifications.md#web-push)). The phone apps need a sender holding the project's key, and webhooks an
+  address anyone reaches: the options are [proposed](mesh-notifications.md#decisions-for-the-owner) for the owner.
+  An MCP server's OAuth has one, proposed: its page comes back to the host that signs in
   ([how](mesh-connections.md#signing-in-with-oauth)). A provider that only signs in clients registered with it
   beforehand, as the document providers do, has none.
-- **Share links.** A page for someone with no account needs a host that anyone can reach.
+- **Share links.** A page for someone with no account needs a host that anyone can reach, or a page served by the
+  project that reaches the host through a relay ([proposed](mesh-notifications.md#share-links-proposed)).
 - **History while a host is offline.** A session's conversation stays on its host, as today. Whether a person's other
   trusted hosts keep a copy is undecided.
 - **How the logs stay small.** A founder hands the workspace to a successor log that starts from its members and

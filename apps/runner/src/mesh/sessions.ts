@@ -68,6 +68,7 @@ import type {
 import { PushRequestError, readPushCommands, sessionBranch, sessionBranchRefusal, validSessionBranch } from "../../../../packages/shared/src/git-push.js";
 import { repositoryPath } from "../../../../packages/shared/src/repositories.js";
 import { OwnRequests } from "./own.js";
+import { HostNotifications, type PushSend } from "./notifications.js";
 import { meshBody, pipedHeaders, webBody } from "./through.js";
 import { DirectGit } from "../git-direct.js";
 import type { RelayRequest } from "../egress.js";
@@ -188,6 +189,7 @@ export interface MeshSessionsOptions {
   served?: ServerSessions;
   host?: HostFacet;
   mcp?: RemoteMcpTransport;
+  push?: PushSend;
 }
 
 export interface AdoptedSession {
@@ -288,6 +290,7 @@ export class MeshSessions {
   readonly #bundleMisses = new Map<string, number>();
   readonly #bundleFetches = new Map<string, Promise<Bundle | undefined>>();
   readonly own: OwnRequests;
+  readonly notifications: HostNotifications;
   readonly host: HostFacet | undefined;
   readonly #pushes = new Map<string, { session: string; approval: string; repository: MeshRepository; operation: GitPushOperation; at: number }>();
 
@@ -304,9 +307,27 @@ export class MeshSessions {
     this.mcp = new HostMcp(directory, this.#now, options.mcp);
     this.sources = new HostSources(directory, this.#now);
     this.host = options.host;
+    this.notifications = new HostNotifications(directory, logs, endpoint, this.#now, this.#failures, {
+      reads: async (person, session) => {
+        const judged = await this.#judge({ person }, session, "read");
+        return Boolean(judged.workspace) && judged.decision.allowed;
+      },
+      described: async session => {
+        const followed = await this.#workspace(session.workspace);
+        if (!followed) return undefined;
+        const kept = await this.#record(session.id);
+        return { title: plain(kept.title ?? session.title, 200, "Untitled session"), workspace: plain(followed.state.name, 100, "A workspace"), log: followed.id };
+      },
+      shares: async (person, workspace) => {
+        const followed = await this.#workspace(workspace);
+        const { person: mine } = await this.logs.me();
+        return followed && followed.state.roles[person] && followed.state.roles[mine] ? plain(followed.state.name, 100, "A workspace") : undefined;
+      },
+    }, options.push);
     this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, {
-      handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action),
-      perform: (action, body) => (OWN_MCP.includes(action) ? this.ownMcp(action, body) : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : this.#ownBackups(action as "backups", body)),
+      handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || this.notifications.handles(action),
+      perform: (action, body, peer) => (this.notifications.handles(action) ? this.notifications.perform(action, body, peer) : OWN_MCP.includes(action) ? this.ownMcp(action, body)
+        : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : this.#ownBackups(action as "backups", body)),
     }, this.claims);
     const between = this.#betweenHost();
     this.#between = new SessionsBetween(directory, between);
@@ -337,6 +358,7 @@ export class MeshSessions {
         if ((await this.#record(session.id)).archivedAt) throw new RunnerError(409, ARCHIVED);
         const answer = await this.#serving().act(session.id, mode, person, input) as SubmitResult;
         this.#raw.delete(session.id);
+        if (mode === "submit") this.notifications.sent(session.id, person);
         return answer;
       },
       stop: async (session, person) => {
@@ -437,7 +459,8 @@ export class MeshSessions {
       apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach),
       githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
       githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request),
-      pushCredential: (session, request) => this.pushCredential(session, request), pushComplete: (session, request) => this.pushComplete(session, request) };
+      pushCredential: (session, request) => this.pushCredential(session, request), pushComplete: (session, request) => this.pushComplete(session, request),
+      activity: (session, activity) => this.notifications.activity(session, activity) };
   }
 
   #serving(): SessionRuntime {
@@ -1570,6 +1593,7 @@ export class MeshSessions {
       return { stopped: answer.stopped };
     }
     const answer = await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body);
+    if (action === "submit") this.notifications.sent(hosted.id, asker.person);
     if ((action === "submit" || action === "ask") && kept.naming && typeof input?.content === "string" && namesSession(input.content)) this.#nameLater(hosted, input.content);
     return shapedAnswer(action, answer);
   }

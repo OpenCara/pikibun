@@ -242,14 +242,19 @@ Administration). What is left out, and why:
 
 ## Notifications while the app is closed
 
-Every build shows the account's [notifications](../../docs/notifications.md) once they are turned on under Settings
-(`src/lib/notifications.ts`), and manages the account's preferences and devices:
+Every build shows its person's [notifications](../../docs/notifications.md) once they are turned on under Settings
+(`src/lib/notifications.ts`), and manages their preferences and the browsers told, which their own hosts keep
+([the design](../../docs/design/mesh-notifications.md)):
 
-- **The web build** turns them on in the browser: Web Push through the `sw.js` the build ships, or while a tab is
-  open.
-- **The apps** show them with NSH's `Notifications` while they run: they ask the server's feed every 20 seconds, as a
+- **The web build** turns them on in the browser: Web Push from one of its person's hosts, through the `sw.js` the
+  build ships, or while a tab is open.
+- **The apps** show them with NSH's `Notifications` while they run: they ask the hosts' feeds every 20 seconds, as a
   browser tab without Web Push does. Pressing one opens its session, and one about the session in front isn't shown.
-- **The iPhone and iPad app** also gets them in the background and closed, through APNs (`src/lib/push.ts`). NSH's
+- **The iPhone and iPad app gets nothing while it is closed on the mesh.** The path below is kept, and taken only
+  where the config says `pushesToPhones`, which no host says: pushing to the app needs a sender with the project's
+  key for APNs, which is the owner's decision
+  ([the phone apps](../../docs/design/mesh-notifications.md#the-phone-apps)). As the Pikibun server had it, the app
+  got them in the background and closed, through APNs (`src/lib/push.ts`). NSH's
   `Push` (`nsh-extra`, feature `push`) registers the device and gives its APNs token. The app trades it at Expo's push
   service for an Expo push token, as `expo-notifications`' `getExpoPushTokenAsync` does (`POST
   https://exp.host/--/api/v2/push/getExpoPushToken` with the token, the app's id, the Expo project's ID, a per-install
@@ -261,11 +266,9 @@ Every build shows the account's [notifications](../../docs/notifications.md) onc
   notifications off removes the device on the server; signing out does too, with the sign-in. A device Apple or Expo
   doesn't register still gets notifications while the app is open, and Settings says why it gets none closed.
 
-A notification is one device's to show. Every client that takes one from the feed, and the service worker that shows
-a Web Push, tells the server (`POST /api/notifications/handled`), and the server pushes to the iPhone only what nobody
-took within 30 seconds ([the rule](../../docs/notifications.md#the-iphone-comes-last)). The iPhone app itself, while
-open, shows from the feed only what its own call took, and nothing the server already pushed (`pushed` in the feed),
-so a notification never shows twice on it.
+Every client that takes a notification from a feed tells the host that keeps it (`POST /api/notifications/handled`).
+Where a phone is pushed to, the iPhone app, while open, shows from the feed only what its own call took, and nothing
+already pushed (`pushed` in the feed), so a notification never shows twice on it.
 
 `nsh-extra` is a Rust module, and an app that lists one builds every target from source. So `nsh.json` lists none:
 `scripts/nsh.mjs` adds it for `--target ios` alone, and the app imports it at run time (`pushModule`), finding none

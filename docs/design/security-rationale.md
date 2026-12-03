@@ -781,6 +781,27 @@ An account service keeps one sealed backup per account ([design](mesh-account-ba
 - **Not covered:** the service holds the file and can guess passphrases offline; whoever takes over the account can
   replace or delete it; the service can lose it or refuse it.
 
+## Notifications from hosts
+
+A session's host tells its owner and its latest sender when it waits for them, finishes or fails, and their own hosts
+push to their browsers ([design](mesh-notifications.md)). What keeps that safe:
+
+- **A feed is its person's devices' alone.** The host answers `feed` and `handled` only for a device its copy of that
+  person's log lists, and a browser's only on a connection that proved its key. It holds only what it told that
+  person, about sessions the workspace's log let them read when it told them.
+- **Only your own hosts push to your browsers.** A browser's subscription goes to one of its person's hosts, with
+  `notify-subscribe`, which a host answers for its own person's devices alone; no other person's host ever holds
+  it. A host pushes to a subscription only while its person's log lists the device that made it.
+- **Pushes go to the four push services only**, over HTTPS on port 443, never to an address a browser chose, and are
+  sealed for that browser's keys ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)) and signed with the host's own
+  VAPID key, kept `0600` in its mesh directory.
+- **Another host's `push` is bounded.** It is taken only from a device of kind `host` of a person who shares a
+  workspace with the host's own, names a session on the asking host, and at most 30 in ten minutes from one host.
+- **No phone is pushed to**: no host holds the project's key for Apple's push service, and none is given one.
+- **Not covered:** a fellow member's host can make your browsers show a notification of its wording within that
+  bound; push services see that a push passed and to which browser; whoever controls one of your hosts can push to
+  the browsers subscribed with it.
+
 ## Sessions over the mesh
 
 A host answers its peers' requests for the sessions it keeps for the mesh, with no Pikibun server between
