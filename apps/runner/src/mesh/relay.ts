@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, isIP } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { IROH_RELAYS, publicRelays } from "../../../../packages/shared/src/mesh-relays.js";
+import { IROH_RELAYS } from "../../../../packages/shared/src/mesh-relays.js";
 import { validRelayUrl } from "../../../../packages/shared/src/mesh.js";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
@@ -134,10 +134,6 @@ export function ownRelayFirst(own: string, relays: MeshRelays | undefined): stri
   return [own, ...rest.filter(relay => relay !== own)];
 }
 
-export function defaultRelaysBeside(own: string): string[] {
-  return ownRelayFirst(own, publicRelays());
-}
-
 export function endpointDevice(id: string): string | undefined {
   return ENDPOINT_ID.test(id) ? Buffer.from(id, "hex").toString("base64url") : undefined;
 }
@@ -224,7 +220,7 @@ export async function serveRelay(directory: string, options: RelayServeOptions, 
   const plan = relayPlan(options);
   const binary = options.binary || process.env[IROH_RELAY_ENV] || "iroh-relay";
   const home = join(directory, RELAY_DIRECTORY);
-  await mkdir(home, { recursive: true, mode: 0o700 });
+  await mkdir(plan.secure && !plan.certificate ? join(home, "certificates") : home, { recursive: true, mode: 0o700 });
   const token = randomBytes(32).toString("base64url");
   const server = createServer();
   let accessUrl: string | undefined;

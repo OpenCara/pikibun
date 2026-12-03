@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import test, { after, type TestContext } from "node:test";
+import { generateKeyPairSync, sign, X509Certificate } from "node:crypto";
+import { createSocket } from "node:dgram";
+import { access, chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { request } from "node:https";
+import { createServer, connect } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { servedRelay } from "../apps/runner/src/connect-cli.js";
+import { HostMesh, type HostMeshOptions } from "../apps/runner/src/mesh/host.js";
+import { endpointDevice, IROH_RELAY_INSTALL, IROH_RELAY_VERSION, ownRelayFirst, relayAdmission, relayConfig, relayPlan, serveRelay } from "../apps/runner/src/mesh/relay.js";
+import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
+import { decodeMeshCode, type MeshCode } from "../packages/shared/src/mesh.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { IROH_RELAYS } from "../packages/shared/src/mesh-relays.js";
+
+const bounded = { timeout: 180_000 };
+
+setTimeout(() => { process.stderr.write("tests/mesh-relay.test.ts: still running after 420s\n"); process.exit(1); }, 420_000).unref();
+after(() => { setTimeout(() => { process.stderr.write("tests/mesh-relay.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
+
+async function findBinary(): Promise<string | undefined> {
+  const named = process.env.IROH_RELAY;
+  const candidates = named ? [named] : (process.env.PATH ?? "").split(delimiter).filter(Boolean).map(directory => join(directory, process.platform === "win32" ? "iroh-relay.exe" : "iroh-relay"));
+  for (const candidate of candidates) {
+    try { await access(candidate); return resolve(candidate); } catch { }
+  }
+  return undefined;
+}
+
+const binary = await findBinary();
+const needsRelay = { ...bounded, skip: binary ? false : `iroh's relay isn't installed (${IROH_RELAY_INSTALL}, or IROH_RELAY names it)` };
+
+const removing: string[] = [];
+after(() => Promise.all(removing.map(directory => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))));
+
+async function made(): Promise<string> {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-relay-")));
+  await chmod(directory, 0o700);
+  removing.push(directory);
+  return directory;
+}
+
+async function started(t: TestContext, directory: string, options: HostMeshOptions, lines?: string[]): Promise<HostMesh> {
+  const mesh = await HostMesh.start(directory, { bind: "127.0.0.1:0", syncMs: 3_600_000, background: false, ...options }, lines ? { log: line => { lines.push(line); } } : {});
+  let closing: Promise<void> | undefined;
+  const close = mesh.close.bind(mesh);
+  mesh.close = () => {
+    closing ??= close();
+    return closing;
+  };
+  t.after(() => mesh.close());
+  return mesh;
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 400): Promise<T> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function freeUdpPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = createSocket("udp4");
+    socket.once("error", reject);
+    socket.bind(0, "127.0.0.1", () => {
+      const { port } = socket.address();
+      socket.close(() => resolve(port));
+    });
+  });
+}
+
+function udpTaken(port: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = createSocket("udp4");
+    socket.once("error", () => { socket.close(); resolve(true); });
+    socket.bind(port, "127.0.0.1", () => { socket.close(() => resolve(false)); });
+  });
+}
+
+function tcpListening(port: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const probe = connect({ host: "127.0.0.1", port });
+    probe.once("connect", () => { probe.destroy(); resolve(true); });
+    probe.once("error", () => { probe.destroy(); resolve(false); });
+  });
+}
+
+const invitation = (code: string) => decodeMeshCode(code) as Extract<MeshCode, { kind: "join" }>;
+const hex = (device: string) => Buffer.from(device, "base64url").toString("hex");
+
+function der(tag: number, ...parts: Buffer[]): Buffer {
+  const body = Buffer.concat(parts);
+  const length = body.length < 128 ? Buffer.from([body.length]) : body.length < 256 ? Buffer.from([0x81, body.length]) : Buffer.from([0x82, body.length >> 8, body.length & 255]);
+  return Buffer.concat([Buffer.from([tag]), length, body]);
+}
+
+function selfSigned(name: string): { cert: string; key: string } {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const algorithm = der(0x30, der(0x06, Buffer.from([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])));
+  const subject = der(0x30, der(0x31, der(0x30, der(0x06, Buffer.from([0x55, 0x04, 0x03])), der(0x0c, Buffer.from(name)))));
+  const validity = der(0x30, der(0x17, Buffer.from("260101000000Z")), der(0x17, Buffer.from("360101000000Z")));
+  const names = der(0xa3, der(0x30, der(0x30, der(0x06, Buffer.from([0x55, 0x1d, 0x11])), der(0x04, der(0x30, der(0x82, Buffer.from(name)))))));
+  const body = der(0x30, der(0xa0, der(0x02, Buffer.from([2]))), der(0x02, Buffer.from([0x01])), algorithm, subject, validity, subject, publicKey.export({ type: "spki", format: "der" }), names);
+  const certificate = der(0x30, body, algorithm, der(0x03, Buffer.concat([Buffer.from([0]), sign("sha256", body, privateKey)])));
+  const lines = certificate.toString("base64").match(/.{1,64}/g)!.join("\n");
+  return { cert: `-----BEGIN CERTIFICATE-----\n${lines}\n-----END CERTIFICATE-----\n`, key: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
+}
+
+test("a relay's address says how it is served: plain HTTP, a certificate from Let's Encrypt, or one given", () => {
+  assert.deepEqual(relayPlan({ url: "http://203.0.113.5:3340" }), { url: "http://203.0.113.5:3340/", secure: false, hostname: "203.0.113.5", http: "[::]:3340", access: "members" });
+  assert.deepEqual(relayPlan({ url: "http://relay.example.com", access: "everyone", bind: "127.0.0.1" }).http, "127.0.0.1:80");
+  assert.deepEqual(relayPlan({ url: "https://relay.example.com/", contact: "ops@example.com" }), {
+    url: "https://relay.example.com/", secure: true, hostname: "relay.example.com", access: "members", http: "[::]:80", https: "[::]:443", quic: "[::]:7842", contact: "ops@example.com",
+  });
+  const given = relayPlan({ url: "https://relay.example.com:8443", certificate: { cert: "/etc/relay/fullchain.pem", key: "/etc/relay/key.pem" }, ports: { http: 8080, quic: 9000 }, bind: "0.0.0.0" });
+  assert.deepEqual([given.http, given.https, given.quic, given.contact], ["0.0.0.0:8080", "0.0.0.0:8443", "0.0.0.0:9000", undefined]);
+
+  const refused = (options: Parameters<typeof relayPlan>[0], text: RegExp) => assert.throws(() => relayPlan(options), (error: unknown) => error instanceof ConnectorSetupError && text.test(error.message));
+  refused({ url: "relay.example.com" }, /the address peers reach/);
+  refused({ url: "ftp://relay.example.com" }, /https:\/\/ or http:\/\//);
+  refused({ url: "https://relay.example.com/relay" }, /no path/);
+  refused({ url: "https://relay.example.com/?token=1" }, /no path, query/);
+  refused({ url: "https://user:secret@relay.example.com" }, /credentials/);
+  refused({ url: "https://relay.example.com" }, /needs a certificate/);
+  refused({ url: "https://relay.example.com", contact: "not an address" }, /needs a certificate/);
+  refused({ url: "https://203.0.113.5", contact: "ops@example.com" }, /not an IP address/);
+  refused({ url: "https://relay.example.com:8443", contact: "ops@example.com" }, /port 443/);
+  refused({ url: "https://relay.example.com", contact: "ops@example.com", certificate: { cert: "c", key: "k" } }, /Choose one/);
+  refused({ url: "http://relay.example.com", contact: "ops@example.com" }, /has no certificate/);
+  refused({ url: "http://relay.example.com", bind: "localhost" }, /IP address/);
+  refused({ url: "https://relay.example.com", contact: "ops@example.com", ports: { quic: 70_000 } }, /QUIC port/);
+});
+
+test("the relay's configuration is iroh's own: address discovery only with a certificate, and access answered by the host or open", () => {
+  const plain = relayConfig(relayPlan({ url: "http://203.0.113.5:3340" }), "/state/mesh/relay", "http://127.0.0.1:4000/access");
+  assert.equal(plain, 'http_bind_addr = "[::]:3340"\nenable_quic_addr_discovery = false\nenable_metrics = false\n\n[access.http]\nurl = "http://127.0.0.1:4000/access"\n');
+  assert.doesNotMatch(plain, /bearer/, "the host's secret for its answers goes in the relay's environment, not the file");
+  const acme = relayConfig(relayPlan({ url: "https://relay.example.com", contact: "ops@example.com", access: "everyone" }), "/state/mesh/relay");
+  assert.equal(acme, [
+    'http_bind_addr = "[::]:80"', "enable_quic_addr_discovery = true", "enable_metrics = false", 'access = "everyone"', "",
+    "[tls]", 'https_bind_addr = "[::]:443"', 'quic_bind_addr = "[::]:7842"', 'hostname = "relay.example.com"', 'cert_mode = "LetsEncrypt"', 'contact = "ops@example.com"',
+    'cert_dir = "/state/mesh/relay/certificates"', "prod_tls = true", "",
+  ].join("\n"));
+  const files = relayConfig(relayPlan({ url: "https://relay.example.com", certificate: { cert: 'C:\\certs\\"relay".pem', key: "/k.pem" } }), "/r", "http://127.0.0.1:1/access");
+  assert.match(files, /cert_mode = "Reloading"\nmanual_cert_path = "C:\\\\certs\\\\\\"relay\\".pem"\nmanual_key_path = "\/k.pem"/, "paths are quoted as TOML strings");
+  assert.throws(() => relayConfig(relayPlan({ url: "http://127.0.0.1:1" }), "/r"), /needs the address the host answers it at/);
+});
+
+test("a host's own relay comes first among the relays it uses; endpoint IDs are read as device keys", () => {
+  const own = "https://relay.example.com/";
+  assert.deepEqual(ownRelayFirst(own, undefined), [own]);
+  assert.deepEqual(ownRelayFirst(own, "none"), [own]);
+  assert.deepEqual(ownRelayFirst(own, "default"), [own, ...IROH_RELAYS]);
+  assert.deepEqual(ownRelayFirst(own, ["https://other.example/", own]), [own, "https://other.example/"]);
+  const device = Buffer.alloc(32, 7).toString("base64url");
+  assert.equal(endpointDevice(hex(device)), device);
+  for (const invalid of ["", "0".repeat(63), "G".repeat(64), "A".repeat(64), `${"0".repeat(64)}0`]) assert.equal(endpointDevice(invalid), undefined, invalid);
+  assert.equal(IROH_RELAY_VERSION, "1.5.0", "the version CI installs (.github/workflows/ci.yml) and the one named to people");
+});
+
+test("relay.pikibun.com's deploy runs the version CI tests, with the configuration a host writes for a relay open to everyone", async () => {
+  const root = new URL("../", import.meta.url);
+  const deployed = await readFile(new URL("deploy/relay/relay.toml", root), "utf8");
+  const contact = /^contact = "([^"]+)"$/m.exec(deployed)![1]!;
+  const plan = relayPlan({ url: "https://relay.pikibun.com", contact, access: "everyone" });
+  assert.equal(deployed, relayConfig(plan, "/var/lib/iroh-relay"));
+  assert.equal(plan.url, "https://relay.pikibun.com/");
+  assert.match(await readFile(new URL("deploy/relay/Dockerfile", root), "utf8"), new RegExp(`^ARG IROH_RELAY_VERSION=${IROH_RELAY_VERSION.replaceAll(".", "\\.")}$`, "m"));
+  assert.match(await readFile(new URL(".github/workflows/ci.yml", root), "utf8"), new RegExp(`IROH_RELAY_VERSION: ${IROH_RELAY_VERSION.replaceAll(".", "\\.")}\n`));
+});
+
+test("pikibun connect's relay options", () => {
+  assert.equal(servedRelay({}), undefined);
+  assert.deepEqual(servedRelay({ "serve-relay": "http://203.0.113.5:3340", "relay-access": "everyone", "iroh-relay": "/opt/iroh-relay" }), { url: "http://203.0.113.5:3340", access: "everyone", binary: "/opt/iroh-relay" });
+  const files = servedRelay({ "serve-relay": "https://relay.example.com", "relay-cert": "cert.pem", "relay-key": "key.pem" })!;
+  assert.ok(files.certificate!.cert.endsWith("cert.pem") && files.certificate!.cert !== "cert.pem", "the files are named from where the command ran");
+  assert.throws(() => servedRelay({ "relay-contact": "ops@example.com" }), /--relay-contact goes with --serve-relay/);
+  assert.throws(() => servedRelay({ "relay-access": "everyone", "iroh-relay": "x" }), /--relay-access, --iroh-relay go with --serve-relay/);
+  assert.throws(() => servedRelay({ "serve-relay": "http://203.0.113.5", "relay-access": "some" }), /members or everyone/);
+  assert.throws(() => servedRelay({ "serve-relay": "https://relay.example.com", "relay-cert": "cert.pem" }), /go together/);
+  assert.throws(() => servedRelay({ "serve-relay": "https://relay.example.com" }), /needs a certificate/);
+});
+
+test("a host admits to its relay its person's devices and its workspaces' members', anyone while a code of its is unused, and nobody else", bounded, async t => {
+  const ada = await started(t, await made(), { relays: "none" });
+  const workspace = await ada.logs.foundWorkspace("Engine");
+  const cy = await started(t, await made(), { relays: "none" });
+  const stranger = await started(t, await made(), { relays: "none" });
+  await cy.logs.join(invitation(await ada.logs.inviteCode(workspace, "member")));
+  let clock = Date.now();
+  const admits = relayAdmission(ada.logs, join(ada.logs.directory, "offers"), { now: () => clock, cacheMs: 0 });
+
+  assert.equal(await admits(ada.device), true, "the host itself");
+  await until(() => admits(cy.device), admitted => admitted, "Cy's host admitted as a member's");
+  assert.equal(await admits(stranger.device), false, "a stranger");
+  assert.equal(await admits(Buffer.alloc(32, 1).toString("base64url")), false);
+
+  await ada.logs.enrolCode();
+  assert.equal(await admits(stranger.device), true, "anyone, while a code this host made is unused: whoever it is for isn't known before it is used");
+  clock += 16 * 60_000;
+  assert.equal(await admits(stranger.device), false, "and not once the code is too old");
+
+  const elsewhere = await ada.logs.foundWorkspace("Elsewhere");
+  await stranger.logs.join(invitation(await ada.logs.inviteCode(elsewhere, "viewer")));
+  await until(() => admits(stranger.device), admitted => admitted, "a member of another of its workspaces admitted");
+  await ada.logs.setRole(elsewhere, (await stranger.logs.me()).person, "none");
+  assert.equal(await admits(stranger.device), false, "a member removed is refused once the host has the removal");
+  assert.equal(await admits(cy.device), true);
+
+  const cached = relayAdmission(ada.logs, join(ada.logs.directory, "offers"), { now: () => clock, cacheMs: 60_000 });
+  assert.equal(await cached(cy.device), true);
+  await ada.logs.setRole(workspace, (await cy.logs.me()).person, "none");
+  assert.equal(await cached(cy.device), true, "what was admitted is kept for a few seconds");
+  clock += 61_000;
+  assert.equal(await cached(cy.device), false);
+});
+
+test("a host serves iroh's relay, names it in its address, admits its members' devices through it and refuses a stranger's", needsRelay, async t => {
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const lines: string[] = [];
+  const adaDirectory = await made();
+  const ada = await started(t, adaDirectory, { relays: "none", relay: { url, binary: binary!, bind: "127.0.0.1" } }, lines);
+  assert.equal(ada.relay?.url, `${url}/`);
+  assert.ok(lines.some(line => line.includes(`Serving iroh's relay at ${url}/`) && line.includes("its workspaces' members")), lines.join("\n"));
+  await until(() => Promise.resolve(ada.address().relay), relay => relay === `${url}/`, "the host's address to name its own relay");
+
+  const config = await readFile(join(adaDirectory, "mesh", "relay", "relay.toml"), "utf8");
+  const answering = /url = "(http:\/\/127\.0\.0\.1:\d+\/access)"/.exec(config)![1]!;
+  const asked = (headers: Record<string, string>) => fetch(answering, { method: "POST", headers }).then(async response => [response.status, await response.text()] as const);
+  assert.deepEqual(await asked({ "x-iroh-endpoint-id": hex(ada.device) }), [403, "false"], "the host answers only the relay it started, which knows its secret");
+  assert.deepEqual(await asked({ "x-iroh-endpoint-id": hex(ada.device), authorization: "Bearer wrong" }), [403, "false"]);
+
+  const workspace = await ada.logs.foundWorkspace("Engine");
+  const cyDirectory = await made();
+  const cyFirst = await started(t, cyDirectory, { relays: "none" });
+  await cyFirst.logs.join(invitation(await ada.logs.inviteCode(workspace, "member")));
+  await until(() => ada.logs.members(workspace), found => found.length === 2, "Cy joining");
+  await cyFirst.close();
+  const cy = await started(t, cyDirectory, { relays: [`${url}/`] });
+  const onRelay = { device: ada.device, relay: `${url}/` };
+  const answer = await until(() => cy.endpoint.ping(onRelay, { timeoutMs: 5_000 }).catch(() => undefined), reached => reached !== undefined, "Cy reaching Ada through her relay", 20);
+  assert.ok(answer, "a member's device reaches the host through its relay alone");
+
+  const stranger = await started(t, await made(), { relays: [`${url}/`] });
+  await assert.rejects(stranger.endpoint.ping(onRelay, { timeoutMs: 6_000 }), MeshError, "a stranger's device is turned away by the relay, and can't reach the host through it");
+
+  await ada.close();
+  assert.equal(await tcpListening(port), false, "the relay ends with the host");
+});
+
+test("a relay open to everyone carries a stranger's connection too", needsRelay, async t => {
+  const url = `http://127.0.0.1:${await freePort()}`;
+  const ada = await started(t, await made(), { relays: "none", relay: { url, binary: binary!, bind: "127.0.0.1", access: "everyone" } });
+  await until(() => Promise.resolve(ada.address().relay), relay => relay === `${url}/`, "the host's address to name its own relay");
+  const stranger = await started(t, await made(), { relays: [`${url}/`] });
+  const reached = await until(() => stranger.endpoint.ping({ device: ada.device, relay: `${url}/` }, { timeoutMs: 5_000 }).catch(() => undefined), value => value !== undefined, "a stranger reaching the host", 20);
+  assert.ok(reached);
+});
+
+test("a relay with a certificate given in files serves HTTPS with it, and binds its QUIC port for address discovery", needsRelay, async t => {
+  const directory = await made();
+  const { cert, key } = selfSigned("localhost");
+  assert.equal(new X509Certificate(cert).subject, "CN=localhost");
+  await writeFile(join(directory, "cert.pem"), cert);
+  await writeFile(join(directory, "key.pem"), key, { mode: 0o600 });
+  const https = await freePort();
+  const quic = await freeUdpPort();
+  const served = await serveRelay(directory, {
+    url: `https://localhost:${https}`, binary: binary!, bind: "127.0.0.1", access: "everyone",
+    certificate: { cert: join(directory, "cert.pem"), key: join(directory, "key.pem") }, ports: { http: await freePort(), quic },
+  }, () => Promise.resolve(false), () => {});
+  t.after(() => served.close());
+  const shown = await until(() => new Promise<string | undefined>(resolve => {
+    const asking = request({ host: "127.0.0.1", port: https, servername: "localhost", path: "/", rejectUnauthorized: false }, response => {
+      response.resume();
+      resolve((response.socket as unknown as { getPeerCertificate(): { fingerprint256: string } }).getPeerCertificate().fingerprint256);
+    });
+    asking.once("error", () => resolve(undefined));
+    asking.end();
+  }), fingerprint => fingerprint !== undefined, "the relay to answer over HTTPS");
+  assert.equal(shown, new X509Certificate(cert).fingerprint256, "the certificate it serves is the one given");
+  assert.equal(await udpTaken(quic), true, "its QUIC address discovery listens");
+  await served.close();
+  assert.equal(await udpTaken(quic), false);
+});
+
+test("a host told to serve a relay it can't start says how to install it, and starts nothing", bounded, async () => {
+  const directory = await made();
+  await assert.rejects(HostMesh.start(directory, { relays: "none", bind: "127.0.0.1:0", background: false, relay: { url: `http://127.0.0.1:${await freePort()}`, binary: join(directory, "no-iroh-relay") } }),
+    (error: unknown) => error instanceof ConnectorSetupError && error.message.includes(IROH_RELAY_INSTALL) && error.message.includes("--iroh-relay"));
+  await assert.rejects(readFile(join(directory, "mesh.json")), "no endpoint was opened");
+});
