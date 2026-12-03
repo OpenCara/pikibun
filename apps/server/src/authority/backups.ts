@@ -25,6 +25,13 @@ async function read(c: AppContext) {
   return c.json({ sealed: row.sealed, size: Number(row.size), savedAt: row.saved_at } satisfies AccountBackup);
 }
 
+async function summary(c: AppContext) {
+  const row = await dbResult(c.env.DB.query<{ size: number; saved_at: string }>('SELECT size, saved_at FROM identity_backups WHERE user_id = ?')
+    .bind(c.get('auth').userId).first());
+  if (!row) fail(404, 'no_backup', 'This account keeps no backup.');
+  return c.json({ size: Number(row.size), savedAt: row.saved_at });
+}
+
 async function save(c: AppContext) {
   const { sealed } = await body(c, saveBody, { maxBytes: ACCOUNT_BACKUP_BYTES + 1024 });
   if (sealed.length > ACCOUNT_BACKUP_BYTES) fail(413, 'backup_too_large', `An account keeps a backup of at most ${ACCOUNT_BACKUP_BYTES / 1024 / 1024} MiB.`);
@@ -56,6 +63,7 @@ async function remove(c: AppContext) {
 
 export function registerBackups(app: Hono<AppEnv>): void {
   app.get('/api/me/backup', privateResponse, read);
+  app.get('/api/me/backup/summary', privateResponse, summary);
   app.put('/api/me/backup', privateResponse, save);
   app.delete('/api/me/backup', privateResponse, remove);
 }

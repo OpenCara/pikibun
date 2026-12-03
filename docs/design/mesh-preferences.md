@@ -34,11 +34,10 @@ Settings › Profile has a **Backup** section, between the recovery code and the
   - Native Shell (0.7.2) has no dialog that saves a file where its user chooses: the share sheet and the data folder
     are what it has. So a copy stays in the data folder after it was shared, sealed as it was saved; a later backup on
     the same day replaces it.
-- **Keeping it in an account** is a row of the section that says the app signs in to no account yet, and how a host
-  keeps one there (`pikibun mesh account`, [7b](mesh-account-backup.md)). **Not built**: signing the app in to an
-  account and saving the sealed text the section already made with `AccountBackups`
-  (`packages/shared/src/mesh-account.ts`), beside saving the file, and restoring from it on the first screen. An
-  account keeps at most 16 MiB, a quarter of what a backup may be.
+- **Keeping it in an account** is a row of the section: where one of the person's hosts is signed in to an account
+  service, it names the service and the backup it keeps, and keeps the one this device seals there through that host
+  ([from the app](mesh-account-backup.md#from-the-app)); where none is, it says how a host signs in
+  (`pikibun mesh account`). **Not built**: restoring from an account on the first screen.
 
 **Proposed**: that a browser makes a backup too, given the code, as [part 7a](mesh-backup.md#making-one) allowed; and
 that the name says the date and not the person, since a file named for its person tells whoever finds it whose it

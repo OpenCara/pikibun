@@ -66,13 +66,14 @@ describe("settings", () => {
   const PASSPHRASE = "correct horse battery staple";
   const made = { backup: "{\"format\":\"pikibun-backup\"}\n", name: "pikibun-backup-2026-12-03.json", madeAt: "2026-12-03T10:00:00.000Z", bytes: 29, holds: { workspaces: 1, people: 2, preferences: true } };
 
-  test("Profile's backup is sealed with a passphrase typed twice, handed to the share sheet, and leaves a place for the account", async () => {
+  test("Profile's backup is sealed with a passphrase typed twice, handed to the share sheet, and says how to keep one in an account", async () => {
     const app = await openSettings("profile", { [`POST ${ORIGIN}/api/me/backup`]: { body: made } });
     await app.onShare({ action: "shared" });
     await app.waitFor("id:backup-passphrase");
     expect(app.shows("id:backup-recovery-code")).toBe(false);
     expect(app.shows("id:backup-account")).toBe(true);
-    expect(app.texts().some(text => text.includes("The app doesn't sign in to an account yet."))).toBe(true);
+    await app.waitUntil(() => app.texts().some(text => text.includes("None of your hosts is signed in to an account service.")));
+    expect(app.shows("id:backup-keep")).toBe(false);
     await app.type("id:backup-passphrase", "short");
     await app.waitFor("id:backup-problem");
     expect(app.texts().some(text => text.includes("at least 12 characters"))).toBe(true);
@@ -91,6 +92,41 @@ describe("settings", () => {
     const shared = app.shares()[0]!;
     expect(shared.title).toBe("pikibun-backup-2026-12-03.json");
     expect(shared.files.length ? shared.files[0]!.endsWith("pikibun-backup-2026-12-03.json") : shared.text === made.backup).toBe(true);
+  });
+
+  test("Profile's backup is kept in the account a host of the person is signed in to, and replaces the one there only once asked", async () => {
+    const signedInAccount = (backup: { size: number; savedAt: string } | null) => ({ body: { account: { host: "h1", hostName: "Laptop", origin: "https://accounts.example", expiresAt: "2026-12-31T00:00:00.000Z",
+      user: { id: "password:ada", username: "ada" }, backup }, hosts: 1, unreachable: [] } });
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/backup/account`]: signedInAccount({ size: 2048, savedAt: "2026-12-01T10:00:00.000Z" }),
+      [`POST ${ORIGIN}/api/me/backup/account`]: { body: { origin: "https://accounts.example", size: 3000, savedAt: "2026-12-03T10:00:00.000Z" } },
+    });
+    await app.waitFor("id:backup-keep");
+    expect(app.texts().some(text => text.includes("In your account at https://accounts.example"))).toBe(true);
+    expect(app.texts().some(text => text.includes("Through Laptop, signed in as ada."))).toBe(true);
+    await app.type("id:backup-passphrase", PASSPHRASE);
+    await app.type("id:backup-passphrase-again", PASSPHRASE);
+    app.onDialog(() => "Cancel");
+    await app.press("id:backup-keep");
+    await app.waitUntil(() => app.dialogs().length > 0);
+    expect(app.dialogs()[0]!.title).toBe("Replace the backup your account keeps?");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup/account`)).toBeUndefined();
+    app.onDialog(dialog => (dialog.title === "Replace the backup your account keeps?" ? "Replace it" : null));
+    await app.press("id:backup-keep");
+    await app.waitUntil(() => app.texts().some(text => text.includes("https://accounts.example keeps your backup now")));
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup/account`)).toEqual({ host: "h1", passphrase: PASSPHRASE, replace: true });
+  });
+
+  test("Profile's backup keeps nothing in an account whose backup couldn't be read, and says why", async () => {
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/backup/account`]: { body: { account: { host: "h1", hostName: "Laptop", origin: "https://accounts.example", expiresAt: null, user: { username: "ada" }, backup: null, backupError: "Unavailable" }, hosts: 1, unreachable: [] } },
+    });
+    await app.waitFor("id:backup-keep");
+    expect(app.texts().some(text => text.includes("Whether it keeps a backup couldn't be read (Unavailable), so this device keeps none there until it can."))).toBe(true);
+    await app.type("id:backup-passphrase", PASSPHRASE);
+    await app.type("id:backup-passphrase-again", PASSPHRASE);
+    await app.waitUntil(() => app.enabled("id:backup-make"));
+    expect(app.enabled("id:backup-keep")).toBe(false);
   });
 
   test("Profile's backup that couldn't be saved is offered to copy, so that nothing has to be typed again", async () => {

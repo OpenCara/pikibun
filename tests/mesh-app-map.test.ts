@@ -29,7 +29,7 @@ function written(): string {
     `The table has ${total} names. ${before.length} are ones the app asked a Pikibun server: ${of("logs")} are now read from or signed into the logs, ${of("host")} are asked of a host, `
       + `${of("device")} are kept on the device, ${of("gone")} are gone, and ${of("waits")} wait `
       + `(${waiting("7")} for step 7, ${waiting("open")} for an open question, and ${waiting("later")} for nothing that is planned: they went with the Pikibun server). `
-      + `${total - before.length} are new: ${added("logs")} the logs' and ${added("device")} the device's.`,
+      + `${total - before.length} are new: ${added("logs")} the logs', ${added("host")} asked of a host, and ${added("device")} the device's.`,
     "",
   ];
   for (const fate of Object.keys(titles) as MeshFate[]) {
@@ -114,7 +114,7 @@ test("every name the app asks by is in the map, once, with what became of it", a
     assert.ok(row.what.length > 5 && !/\.$/.test(row.what), key);
     assert.equal(row.fate === "waits", row.step !== undefined, `${key}: what waits says for which step, and nothing else does`);
     assert.equal(row.fate === "gone", row.instead !== undefined, `${key}: what is gone says what is in its place, and nothing else does`);
-    if (row.added) assert.ok(row.fate === "logs" || row.fate === "device", `${key}: what the mesh added is the logs' or the device's`);
+    if (row.added) assert.ok(row.fate === "logs" || row.fate === "device" || row.fate === "host", `${key}: what the mesh added is the logs', a host's or the device's`);
     assert.doesNotMatch(`${row.what} ${row.instead ?? ""}`, /\b(the|a|its) server\b/i, `${key}: say "Pikibun server" or "host"`);
   }
   const unnamed: string[] = [];

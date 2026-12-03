@@ -76,7 +76,7 @@ export const meshOwnActions = ["credentials", "credential-add", "credential-remo
   "backups", "backup-take", "backup-hand", "backup-remove", "host-storage", "claim-github", "claims-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
   "sources", "source-connect", "source-remove", "source-resolve",
-  "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences"] as const;
+  "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
 export const meshNotificationActions = ["feed", "handled", "push"] as const;
