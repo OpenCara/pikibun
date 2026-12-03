@@ -778,13 +778,12 @@ async function accountCommand(context: Context, rest: readonly string[], values:
   if (what === "sign-out" && !more.length) {
     const found = await signedIn(context);
     const failed = found ? await new AccountBackups(found, fetcher).signOut().then(() => undefined, (error: unknown) => error instanceof Error ? error.message : String(error)) : undefined;
-    await accountKeep(context).remove(ACCOUNT_FILE);
-    if (!found) write("This host wasn't signed in to an account.\n");
-    else if (failed === undefined) write(`Signed out of ${found.origin}. The backup it keeps stays there.\n`);
-    else {
-      write(`This host forgot its sign-in to ${found.origin}, but the service couldn't be told (${failed}): the session may still work there until ${found.expiresAt}.\n`
-        + "Sign out of it where the account lists its signed-in devices, or sign in again here and then out.\n");
+    if (failed !== undefined) {
+      throw new ConnectorSetupError(`The service at ${found!.origin} couldn't be told (${failed}), so the session still works there, until ${found!.expiresAt}. `
+        + "This host keeps it, so that \"pikibun mesh account sign-out\" can try again.");
     }
+    await accountKeep(context).remove(ACCOUNT_FILE);
+    write(found ? `Signed out of ${found.origin}. The backup it keeps stays there.\n` : "This host wasn't signed in to an account.\n");
     return;
   }
   if (what === "backup" && !more.length) {

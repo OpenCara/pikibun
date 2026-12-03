@@ -68,8 +68,9 @@ in it.
 - `pikibun mesh account restore`: fetch it and restore it as [`restore`](mesh-backup.md#restoring) does: on a new
   host, sign in first.
 - `pikibun mesh account forget` deletes it there; `pikibun mesh account sign-out` ends the host's sign-in and leaves
-  the backup. Where the service can't be told, the host still forgets its session and says that it may work there
-  until it ends. Signing in again ends the session it replaces.
+  the backup. Where the service can't be told, the host keeps its session and says so, since a session it forgot
+  could no longer be ended from it, and the command can be run again. Signing in again ends the session it
+  replaces.
 
 ## What it doesn't protect against
 
@@ -92,7 +93,7 @@ in it.
   verifier is refused, with its own it signs in. Signing in by a code link a browser made.
 - The command line: a wrong password signs nothing in; the session is kept `0600` without the password; signing in
   again leaves one session; a backup is kept in the account, and another replaces it only with `--replace`; signing
-  out where the service can't be told says so; a new host signs in, refuses a wrong passphrase, restores from it and keeps the workspace;
+  out where the service can't be told keeps the session, and trying again ends it; a new host signs in, refuses a wrong passphrase, restores from it and keeps the workspace;
   forgetting it twice; signing out.
 
 ## Not checked, not built
