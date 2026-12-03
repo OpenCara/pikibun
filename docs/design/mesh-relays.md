@@ -58,8 +58,9 @@ binding's connections.
 
 - **Its configuration is written for each start**, to `mesh/relay/relay.toml` in the host's state (`0600`), from the
   options: iroh's own keys and nothing else, so what the file says is iroh's to document.
-- **It is kept running.** A relay that ends is started again after 5 seconds, then 10, 20, up to a minute, and the
-  wait starts over once one has run for a minute; each end is said with the last lines it wrote. A relay that can't
+- **It is kept running.** A relay that ends is started again after 5 seconds, and a start that fails is tried again
+  after 10, 20, up to a minute, for as long as the host runs; the wait starts over once one has run for a minute. Each
+  end and each failed start is said with the last lines the relay wrote. A relay that can't
   start at all, or doesn't listen within 30 seconds, stops the host from starting.
 - **It is stopped with the host**: asked to end, and killed five seconds later if it hasn't. A host whose process is
   killed leaves its relay running; the next start finds the relay's port taken, says so and starts nothing, rather
@@ -160,7 +161,7 @@ changes nothing that passes.
 - The configuration written, exactly, for each kind, with the host's secret not in it; the relays a host uses, its
   own first; endpoint IDs read as device keys.
 - Admission from the logs: the host, a member's host, a stranger refused; the stranger admitted while an enrolment
-  code is open and refused once it is too old; a member of another workspace admitted, refused once removed; and what
+  code is open and refused once it is too old; a code found among more than a thousand old ones; a member of another workspace admitted, refused once removed; and what
   was admitted kept for its few seconds.
 - Against the binary: a host serving its relay names it in its address; its loopback answer refuses a request without
   the relay's secret; a member's host, using that relay alone, reaches it by its key and relay with no direct
@@ -168,6 +169,8 @@ changes nothing that passes.
   open to everyone carries a stranger; the relay ends with the host.
 - A relay with a certificate from files (made by the test for `localhost`) serves HTTPS with that certificate and
   listens for QUIC address discovery, and stops listening when closed.
+- A relay killed is started again; a start that fails then is tried again, and what the relay said is in the host's
+  log (a script stands in for the binary there, on Linux and macOS).
 - A host told to serve a relay whose binary is missing says how to install it, and opens no endpoint; one whose
   relay's port is taken says so.
 - `relay.pikibun.com`'s configuration against the code's, and the version in the Dockerfile and in CI.

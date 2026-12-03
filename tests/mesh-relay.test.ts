@@ -216,6 +216,13 @@ test("a host admits to its relay its person's devices and its workspaces' member
   assert.equal(await admits(stranger.device), true, "anyone, while a code this host made is unused: whoever it is for isn't known before it is used");
   clock += 16 * 60_000;
   assert.equal(await admits(stranger.device), false, "and not once the code is too old");
+  clock = Date.now();
+  const offers = join(ada.logs.directory, "offers");
+  await Promise.all(Array.from({ length: 1_100 }, (_, index) => writeFile(join(offers, `old-${index}.json`), JSON.stringify({ version: 1, kind: "enrol", expiresAt: "2026-01-01T00:00:00.000Z" }))));
+  assert.equal(await admits(stranger.device), false);
+  await ada.logs.enrolCode();
+  assert.equal(await admits(stranger.device), true, "a code is found among more old ones than are read at once");
+  clock += 16 * 60_000;
 
   const elsewhere = await ada.logs.foundWorkspace("Elsewhere");
   await stranger.logs.join(invitation(await ada.logs.inviteCode(elsewhere, "viewer")));
@@ -303,6 +310,31 @@ test("a relay with a certificate given in files serves HTTPS with it, and binds 
   assert.equal(await udpTaken(quic), true, "its QUIC address discovery listens");
   await served.close();
   assert.equal(await udpTaken(quic), false);
+});
+
+test("a relay that ends is started again, and again after a start that failed", { ...needsRelay, skip: needsRelay.skip || (process.platform === "win32" ? "a shell script stands in for the binary" : false) }, async () => {
+  const directory = await made();
+  const wrapper = join(directory, "iroh-relay-wrapper");
+  const pidFile = join(directory, "pid");
+  const failFile = join(directory, "fail");
+  await writeFile(wrapper, `#!/bin/sh\nif [ -e '${failFile}' ]; then echo 'told to fail' >&2; exit 3; fi\necho $$ > '${pidFile}'\nexec '${binary}' "$@"\n`, { mode: 0o755 });
+  const port = await freePort();
+  const lines: string[] = [];
+  const served = await serveRelay(directory, { url: `http://127.0.0.1:${port}`, binary: wrapper, bind: "127.0.0.1", access: "everyone", restartMs: 200 }, () => Promise.resolve(false), line => { lines.push(line); });
+  try {
+    const first = Number((await readFile(pidFile, "utf8")).trim());
+    await writeFile(failFile, "");
+    process.kill(first, "SIGKILL");
+    await until(() => Promise.resolve(lines.join("\n")), said => said.includes("didn't start again"), "a restart that failed");
+    assert.match(lines[0]!, /ended \(SIGKILL\); starting it again in 0\.2s/);
+    assert.match(lines.join("\n"), /told to fail/, "what the relay said is in the host's log");
+    await rm(failFile);
+    await until(async () => Number((await readFile(pidFile, "utf8").catch(() => "0")).trim()), pid => pid !== first && pid > 0, "the relay started again");
+    await until(() => tcpListening(port), up => up, "the relay listening again");
+  } finally {
+    await served.close();
+  }
+  assert.equal(await tcpListening(port), false);
 });
 
 test("a host told to serve a relay it can't start says how to install it, or that its port is taken, and starts nothing", bounded, async () => {

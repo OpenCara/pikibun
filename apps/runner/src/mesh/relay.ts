@@ -28,7 +28,8 @@ const RESTART_MS = 5_000;
 const RESTART_MAX_MS = 60_000;
 const STEADY_MS = 60_000;
 const ADMITTED_MS = 5_000;
-const OFFERS_READ = 256;
+const OFFERS_READ = 1_024;
+const OFFERS_REMEMBERED = 65_536;
 const OUTPUT_KEPT = 4_000;
 const ENDPOINT_ID = /^[0-9a-f]{64}$/;
 
@@ -47,6 +48,7 @@ export interface RelayServeOptions {
   access?: RelayAccess;
   bind?: string;
   ports?: { http?: number; quic?: number };
+  restartMs?: number;
 }
 
 export interface RelayPlan {
@@ -138,13 +140,16 @@ export function endpointDevice(id: string): string | undefined {
   return ENDPOINT_ID.test(id) ? Buffer.from(id, "hex").toString("base64url") : undefined;
 }
 
-async function codeOutstanding(directory: string, now: number): Promise<boolean> {
+async function codeOutstanding(directory: string, now: number, expired: Set<string>): Promise<boolean> {
   let names: string[];
-  try { names = (await readdir(directory)).filter(name => name.endsWith(".json")).slice(0, OFFERS_READ); } catch { return false; }
-  for (const name of names) {
+  try { names = (await readdir(directory)).filter(name => name.endsWith(".json") && !expired.has(name)); } catch { return false; }
+  if (expired.size > OFFERS_REMEMBERED) expired.clear();
+  for (const name of names.slice(0, OFFERS_READ)) {
     try {
       const offer = JSON.parse(await readFile(join(directory, name), "utf8")) as { version?: unknown; expiresAt?: unknown };
-      if (offer?.version === 1 && typeof offer.expiresAt === "string" && Date.parse(offer.expiresAt) > now) return true;
+      if (offer?.version !== 1 || typeof offer.expiresAt !== "string") continue;
+      if (Date.parse(offer.expiresAt) > now) return true;
+      expired.add(name);
     } catch { }
   }
   return false;
@@ -154,6 +159,7 @@ export function relayAdmission(logs: Pick<MeshLogs, "device" | "me" | "store">, 
   const now = options.now ?? Date.now;
   const keep = options.cacheMs ?? ADMITTED_MS;
   let cached: { at: number; devices: Set<string> } | undefined;
+  const expired = new Set<string>();
   const admitted = async (): Promise<Set<string>> => {
     if (cached && now() - cached.at < keep) return cached.devices;
     const devices = new Set<string>([logs.device]);
@@ -171,7 +177,7 @@ export function relayAdmission(logs: Pick<MeshLogs, "device" | "me" | "store">, 
     cached = { at: now(), devices };
     return devices;
   };
-  return async device => (await admitted()).has(device) || await codeOutstanding(offers, now());
+  return async device => (await admitted()).has(device) || await codeOutstanding(offers, now(), expired);
 }
 
 function sameSecret(given: string, expected: string): boolean {
@@ -182,14 +188,18 @@ function sameSecret(given: string, expected: string): boolean {
 
 async function answerAccess(server: Server, token: string, admits: (device: string) => Promise<boolean>): Promise<string> {
   server.on("request", (request: IncomingMessage, response: ServerResponse) => {
-    const deny = (status: number) => { response.writeHead(status, { "content-type": "text/plain" }).end("false"); };
+    const answer = (status: number, body: string) => {
+      if (!response.destroyed && !response.writableEnded) response.writeHead(status, { "content-type": "text/plain" }).end(body);
+    };
+    const deny = (status: number) => { answer(status, "false"); };
+    response.on("error", () => {});
     request.resume();
     if (request.method !== "POST" || request.url !== ACCESS_PATH || !sameSecret(request.headers.authorization ?? "", `Bearer ${token}`)) return deny(403);
     const given = request.headers["x-iroh-endpoint-id"];
     const device = typeof given === "string" ? endpointDevice(given) : undefined;
     if (!device) return deny(400);
     admits(device).then(admitted => {
-      if (admitted) response.writeHead(200, { "content-type": "text/plain" }).end("true");
+      if (admitted) answer(200, "true");
       else deny(403);
     }, () => deny(503));
   });
@@ -237,7 +247,20 @@ export async function serveRelay(directory: string, options: RelayServeOptions, 
   let output = "";
   let failures = 0;
   let restart: AbortController | undefined;
+  const restartMs = options.restartMs ?? RESTART_MS;
   const tail = () => output.trim().split("\n").slice(-12).join("\n");
+
+  const again = (what: string, said: string): void => {
+    if (closed) return;
+    const wait = Math.min(RESTART_MAX_MS, restartMs * 2 ** (failures - 1));
+    log(`${what}; starting it again in ${Math.round(wait / 100) / 10}s. What it said:\n${said || "nothing"}`);
+    restart = new AbortController();
+    delay(wait, undefined, { signal: restart.signal }).then(() => closed ? undefined : start(), () => undefined)
+      .catch((error: unknown) => {
+        failures += 1;
+        again(`iroh's relay at ${plan.url} didn't start again`, error instanceof Error ? error.message : String(error));
+      });
+  };
 
   const start = (): Promise<void> => new Promise<void>((resolve, reject) => {
     output = "";
@@ -256,11 +279,7 @@ export async function serveRelay(directory: string, options: RelayServeOptions, 
       if (!ready) { reject(new ConnectorSetupError(`iroh's relay ended as it started (${signal ?? code}). What it said:\n${tail() || "nothing"}`)); return; }
       if (closed) return;
       failures = Date.now() - started > STEADY_MS ? 1 : failures + 1;
-      const wait = Math.min(RESTART_MAX_MS, RESTART_MS * 2 ** (failures - 1));
-      log(`iroh's relay at ${plan.url} ended (${signal ?? code}); starting it again in ${Math.round(wait / 1000)}s. What it said:\n${tail() || "nothing"}`);
-      restart = new AbortController();
-      delay(wait, undefined, { signal: restart.signal }).then(() => closed ? undefined : start(), () => undefined)
-        .catch((error: unknown) => { if (!closed) log(`iroh's relay at ${plan.url} didn't start again: ${error instanceof Error ? error.message : String(error)}`); });
+      again(`iroh's relay at ${plan.url} ended (${signal ?? code})`, tail());
     });
     void (async () => {
       const deadline = Date.now() + START_MS;
