@@ -1,0 +1,13 @@
+http_bind_addr = "[::]:80"
+enable_quic_addr_discovery = true
+enable_metrics = false
+access = "everyone"
+
+[tls]
+https_bind_addr = "[::]:443"
+quic_bind_addr = "[::]:7842"
+hostname = "relay.pikibun.com"
+cert_mode = "LetsEncrypt"
+contact = "change-me@example.com"
+cert_dir = "/var/lib/iroh-relay/certificates"
+prod_tls = true
