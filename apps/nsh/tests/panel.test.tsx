@@ -28,7 +28,7 @@ describe("a session's panel", () => {
     const made = { format: "pikibun-mesh-session-export", version: 1, session: { id: "s1" }, entries: [], conversations: [], left: 0 };
     const downloads: { name: string; text: string; type: string }[] = [];
     const app = await openPanel({ [`GET ${ORIGIN}/api/sessions/s1/export`]: { body: { export: made, name: "pikibun-session-s1.json" } } },
-      { platform: "web", host: { handlers: { "page.download": (file: unknown) => { downloads.push(file as { name: string; text: string; type: string }); return true; } } } });
+      { platform: "web", host: { handlers: { "page.saveFile": (file: unknown) => { downloads.push(file as { name: string; text: string; type: string }); return true; } } } });
     await app.waitFor("id:panel-export");
     await app.press("id:session-export");
     await app.waitFor("text:Downloaded as pikibun-session-s1.json.");

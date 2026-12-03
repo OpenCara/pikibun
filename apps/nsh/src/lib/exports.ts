@@ -1,39 +1,21 @@
-import { mkdir, writeFile } from "fs/promises";
-import nshProcess from "process";
-import { platform, Share } from "nsh";
-import { downloadInPage, pageAvailable } from "./page";
+import { saveTextFile, type SavedFile } from "./files";
 
-export type SavedExport = { kind: "downloaded"; name: string } | { kind: "saved"; name: string; path: string; shared: boolean };
-
-const EXPORTS_FOLDER = "exports";
-
-export function exportsFolder(os: string, dataDir: string | null | undefined): string | null {
-  if (!dataDir) return null;
-  return `${dataDir.replace(/[\\/]+$/, "")}${os === "windows" ? "\\" : "/"}${EXPORTS_FOLDER}`;
-}
+export const EXPORTS_FOLDER = "exports";
 
 export function exportText(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-export async function saveExport(name: string, text: string): Promise<SavedExport> {
+export async function saveExport(name: string, text: string): Promise<SavedFile> {
   if (!/^[A-Za-z0-9._-]{1,120}$/.test(name)) throw new Error("An export's file name is letters, digits, dots and dashes.");
-  if (pageAvailable()) {
-    await downloadInPage({ name, text, type: "application/json" });
-    return { kind: "downloaded", name };
-  }
-  const folder = exportsFolder(platform.os, nshProcess.dataDir);
-  if (!folder) throw new Error("This app has no folder to save the export in.");
-  await mkdir(folder, { recursive: true });
-  const path = `${folder}${platform.os === "windows" ? "\\" : "/"}${name}`;
-  await writeFile(path, text);
-  const shares = await Share.available().catch(() => false);
-  if (!shares) return { kind: "saved", name, path, shared: false };
-  const shown = await Share.show({ title: name, files: [path] }).catch(() => undefined);
-  return { kind: "saved", name, path, shared: shown?.action === "shared" };
+  const saved = await saveTextFile(name, text, "application/json", EXPORTS_FOLDER);
+  if (saved.how === "unsaved") throw new Error(`This device couldn't save ${name}: it has no folder to save it in, and no share sheet.`);
+  return saved;
 }
 
-export function savedText(saved: SavedExport): string {
-  if (saved.kind === "downloaded") return `Downloaded as ${saved.name}.`;
-  return saved.shared ? `Saved as ${saved.path}, and shared.` : `Saved as ${saved.path}.`;
+export function savedText(saved: SavedFile): string {
+  if (saved.how === "downloaded") return `Downloaded as ${saved.name}.`;
+  if (saved.how === "shared") return saved.path ? `Saved as ${saved.path}, and shared.` : `Shared ${saved.name}.`;
+  if (saved.how === "kept") return `Saved as ${saved.path}.`;
+  return `${saved.name} wasn't saved.`;
 }

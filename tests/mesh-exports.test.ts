@@ -264,7 +264,7 @@ test("the app exports a session and a workspace through its door", sessions, asy
   const storage = memoryStorage();
   const client = await MeshClient.open({ transport: irohTransport(), storage, name: "Cy's phone", relays: "none", bind: "127.0.0.1:0", background: false });
   t.after(() => client.close());
-  const door: MeshDoor = createMeshDoor({ client, keep: storage.keep, askMs: 3_000 });
+  const door: MeshDoor = createMeshDoor({ client, askMs: 3_000 });
   await client.enrol(await b.logs.enrolCode());
   await until(async () => { await client.sync(); return client.workspaces(); }, found => found.some(item => item.id === ws), "the app keeping the workspace");
   await until(async () => { await client.sync(); return client.hosts(ws); }, found => found.some(item => item.device === a.device && item.address), "the app knowing where the host is reached");

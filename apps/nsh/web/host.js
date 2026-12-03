@@ -39,7 +39,7 @@ const functions = new Map([
   ["page.base", () => (page ? new URL(".", location.href.split("#")[0]).href.replace(/\/$/, "") : "")],
   ...["open", "identity", "enrol", "found", "recover", "api", "follow", "unfollow"].map(name => [`mesh.${name}`, args => meshCall(name, args)]),
   ["page.pickFiles", args => pickFiles(args)],
-  ["page.download", args => download(args)],
+  ["page.saveFile", args => saveFile(args)],
   ["page.encodeImage", args => encodeImage(args)],
   ["page.notifications.support", args => notificationSupport(args?.webPushKey)],
   ["page.notifications.permit", () => notificationPermission()],
@@ -120,19 +120,18 @@ function base64(bytes) {
   return btoa(binary);
 }
 
-function download(args) {
-  if (!page || typeof document === "undefined") return false;
+function saveFile(args) {
+  if (!page || typeof document === "undefined") throw new Error("Files are saved from a page.");
   const { name, text, type } = args ?? {};
-  if (typeof name !== "string" || !/^[A-Za-z0-9._-]{1,120}$/.test(name) || typeof text !== "string") return false;
-  const url = URL.createObjectURL(new Blob([text], { type: typeof type === "string" ? type : "application/octet-stream" }));
+  if (typeof name !== "string" || !name || typeof text !== "string") throw new Error("Invalid file.");
   const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
+  link.href = URL.createObjectURL(new Blob([text], { type: typeof type === "string" ? type : "application/octet-stream" }));
+  link.download = name.replace(/[\\/]/g, "_");
   link.style.display = "none";
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
   return true;
 }
 

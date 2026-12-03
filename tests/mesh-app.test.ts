@@ -73,7 +73,7 @@ interface App extends MeshDoor {
 async function app(t: TestContext, name: string, storage: MeshStorage = memoryStorage()): Promise<App> {
   const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false });
   t.after(() => client.close());
-  return { client, storage, ...createMeshDoor({ client, keep: storage.keep, askMs: 1_500 }) };
+  return { client, storage, ...createMeshDoor({ client, askMs: 1_500 }) };
 }
 
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 400): Promise<T> {
@@ -187,7 +187,7 @@ test("workspaces, members, roles, invitations, tool groups and a hand-over are r
   assert.deepEqual(ordered.workspaces.map(item => item.name), ["Zoo", "Atelier"]);
   const hidden = await ana.api<{ workspaces: MeshWorkspace[] }>(`/api/workspaces/${other}/hidden`, { method: "PUT", body: { hidden: true } });
   assert.deepEqual(hidden.workspaces.map(item => [item.name, item.hidden === true]), [["Zoo", true], ["Atelier", false]]);
-  assert.match((await ana.storage.keep.read("preferences.json"))!, /"order"/, "the order and what is hidden are kept on the device, in no log");
+  assert.match((await ana.storage.keep.read("preferences.json"))!, /"workspaceOrder"/, "the order and what is hidden are kept on the device, in no log");
   assert.deepEqual((await bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.map(item => item.name), ["Atelier"]);
 
   await ana.api(`/api/workspaces/${ws}/members/${cy.person}`, { method: "DELETE" });

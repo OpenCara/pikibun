@@ -357,6 +357,8 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
 
 - 7a ([A person's backup](mesh-backup.md))
 - 7b ([A person's backup, kept by their account](mesh-account-backup.md))
+- 7c, but for keeping a backup in the account from the app, which signs in nowhere yet
+  ([Backups in the app, and a person's private preferences](mesh-preferences.md))
 - 7e ([Exports](mesh-exports.md))
 - 7f in part: notifications, with webhooks and share links proposed
   ([Notifications, webhooks and share links](mesh-notifications.md))
@@ -499,6 +501,9 @@ it.
 - **Step 7, exports**: a session's, made by its host for whoever may read it, and a workspace's, made on the device
   that asks from its log and its hosts' lists, which `pikibun mesh import` founds a copy from
   (`pikibun mesh export`, and **Export** in the app; [Exports](mesh-exports.md)).
+- **Step 7, the app's backups and private preferences**: a backup made under Settings › Profile and restored on the
+  app's first screen, and a person's theme, language and list of workspaces passed between their own devices by
+  their own hosts, in no log, and kept in their backup ([Backups in the app](mesh-preferences.md)).
 - **Step 7, notifications**: a session's host tells its owner and its latest sender when it waits for them, finishes
   or fails, in a feed their apps read and by Web Push that their own hosts send with VAPID keys of their own;
   nothing pushes to the phone apps, and incoming webhooks and share links are proposed

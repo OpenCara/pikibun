@@ -7,6 +7,7 @@ import { MeshError, type MeshAsked, type MeshEndpoint, type MeshReport } from ".
 import { newRecoveryCode, randomToken, recoverySigner, sha256, type DeviceSigner, type MeshKeys } from "./mesh-keys.js";
 import { backupLimits, groupedRecoveryCode, keepBackup, type BackupLog, type KeptBackup, type PersonBackup } from "./mesh-backup.js";
 import { HOST_TOKEN, newHostToken, TOKEN_PROOF, tokenProof } from "./mesh-nearby.js";
+import { MeshPreferences } from "./mesh-preferences.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
@@ -131,8 +132,11 @@ export class MeshLogs {
   #pulling: Promise<unknown> = Promise.resolve();
   #closed = false;
 
+  readonly preferences: MeshPreferences;
+
   constructor(readonly keep: MeshKeep, readonly store: LogStore, private readonly signer: DeviceSigner, private readonly endpoint: MeshEndpoint | undefined,
     private readonly options: MeshLogsOptions) {
+    this.preferences = new MeshPreferences(keep);
     this.#report = options.report ?? (() => {});
     this.#now = options.now ?? Date.now;
     this.#self = options.kind === "host" ? "host" : "device";
@@ -871,13 +875,19 @@ export class MeshLogs {
     const logs: BackupLog[] = [];
     for (const log of people) logs.push({ log, kind: "user", entries: await this.store.entries(log) });
     for (const log of workspaces) logs.push({ log, kind: "workspace", entries: await this.store.entries(log) });
-    return { person, recoveryCode: groupedRecoveryCode(code), madeAt: new Date(this.#now()).toISOString(), madeBy: this.device, logs };
+    const preferences = await this.preferences.kept(person);
+    return {
+      person, recoveryCode: groupedRecoveryCode(code), madeAt: new Date(this.#now()).toISOString(), madeBy: this.device, logs,
+      ...(Object.keys(preferences).length ? { preferences } : {}),
+    };
   }
 
   async restore(backup: PersonBackup): Promise<Restored> {
     this.#full(BROWSER_RESTORES);
     const kept = await keepBackup(this.store, backup, this.options.keys);
-    return this.restored(backup.recoveryCode, backup.person, kept);
+    const restored = await this.restored(backup.recoveryCode, backup.person, kept);
+    if (backup.preferences) await this.preferences.merge(backup.person, backup.preferences);
+    return restored;
   }
 
   async restored(code: string, person: string, kept: KeptBackup): Promise<Restored> {

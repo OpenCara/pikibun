@@ -7,6 +7,7 @@ import { timestamp } from "../lib/format";
 import { meshLink } from "../lib/mesh";
 import { pageOrigin } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
+import { saveTextFile, type SavedFile } from "../lib/files";
 import { inTerminal } from "../lib/terminal";
 import { Field, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, ResourceState, Row, Section, Small } from "../ui";
@@ -149,6 +150,95 @@ function RecoverySection() {
   );
 }
 
+interface BackupState { recovery: boolean; kept: boolean; workspaces: number; preferences: boolean }
+interface MadeBackup { backup: string; name: string; madeAt: string; bytes: number; holds: { workspaces: number; people: number; preferences: boolean } }
+
+const PASSPHRASE_SHORTEST = 12;
+
+function savedText(saved: SavedFile): string {
+  if (saved.how === "downloaded") return `Your browser saved ${saved.name}, in its downloads.`;
+  if (saved.how === "shared") return `${saved.name} was handed to where you chose.${saved.path ? ` A copy is kept in this app's data folder: ${saved.path}` : ""}`;
+  if (saved.how === "kept") return `${saved.name} was written to this app's data folder: ${saved.path}. Copy it somewhere that isn't this device.`;
+  if (saved.why) return `Saving ${saved.name} failed (${saved.why}): copy it, and keep it as a file named so.`;
+  return `This app has no folder to write ${saved.name} to, and nothing to hand it to: copy it, and keep it as a file named so.`;
+}
+
+function BackupSection() {
+  const state = createResource<BackupState>(() => "/api/me/backup");
+  const action = createAction();
+  const passphrase = signal("");
+  const again = signal("");
+  const code = signal("");
+  const made = signal<{ text: string; holds: MadeBackup["holds"]; unsaved?: string } | null>(null);
+  const problem = () => {
+    if (!passphrase()) return "";
+    if ([...passphrase().normalize("NFC")].length < PASSPHRASE_SHORTEST) return `A passphrase is at least ${PASSPHRASE_SHORTEST} characters long.`;
+    if (again() && again() !== passphrase()) return "The two passphrases differ.";
+    return "";
+  };
+  const ready = () => !!passphrase() && again() === passphrase() && !problem() && (state.data()?.kept || !!code().trim());
+  const make = () => {
+    if (!ready() || action.busy()) return;
+    void action.run(async () => {
+      made.set(null);
+      const answer = await session().api<MadeBackup>("/api/me/backup", { method: "POST", body: { passphrase: passphrase(), ...(state.data()?.kept ? {} : { recoveryCode: code() }) } });
+      let saved: SavedFile;
+      try { saved = await saveTextFile(answer.name, answer.backup); }
+      catch (error) { saved = { how: "unsaved", name: answer.name, text: answer.backup, why: error instanceof Error ? error.message : String(error) }; }
+      passphrase.set("");
+      again.set("");
+      code.set("");
+      made.set({ text: savedText(saved), holds: answer.holds, ...(saved.how === "unsaved" ? { unsaved: saved.text } : {}) });
+    });
+  };
+  const holds = (what: MadeBackup["holds"]) => [
+    "your recovery code and your log",
+    `${what.workspaces} workspace${what.workspaces === 1 ? "" : "s"} with ${what.people} other member${what.people === 1 ? "" : "s"}`,
+    what.preferences ? "your private preferences" : null,
+  ].filter(Boolean).join(", ");
+  return (
+    <Section title="Backup" testID="backup"
+      info="One file that brings you back on a new device when every other one is lost: your recovery code, your log, your workspaces' logs and your private preferences, sealed with a passphrase on this device. Whoever opens it can act as you, so keep the file and the passphrase apart.">
+      <ResourceState inline loading={state.loading() && !state.data()} error={state.error()} retry={state.refresh}>
+        <If when={state.data()?.recovery}
+          else={<Row testID="backup-none" title="You have no recovery code" hint="A backup is restored by its recovery code, and you were made without one" />}>
+          <CardBody>
+            <View style={{ gap: 12 }}>
+              <Field label="Passphrase" hint={`At least ${PASSPHRASE_SHORTEST} characters. Nobody can open the file without it, Pikibun included, and it can't be changed afterwards: make a new backup instead.`}>
+                <TextField testID="backup-passphrase" value={passphrase()} onChange={value => passphrase.set(value)} masked autoCapitalize="none" autoCorrect={false} />
+              </Field>
+              <Field label="The passphrase again">
+                <TextField testID="backup-passphrase-again" value={again()} onChange={value => again.set(value)} masked autoCapitalize="none" autoCorrect={false} onSubmit={make} />
+              </Field>
+              <If when={!state.data()?.kept}>
+                <Field label="Your recovery code" hint="This device doesn't keep it, and a backup holds it: type it as you wrote it down.">
+                  <TextField testID="backup-recovery-code" value={code()} onChange={value => code.set(value)} masked monospace autoCapitalize="characters" autoCorrect={false} onSubmit={make} />
+                </Field>
+              </If>
+              <If when={problem()}>{text => <Small tone="danger" testID="backup-problem">{text()}</Small>}</If>
+              <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+                <Button testID="backup-make" small variant="primary" icon="download" label={action.busy() ? "Sealing" : platform.os === "web" ? "Make and download" : "Make and save"}
+                  busy={action.busy()} disabled={action.busy() || !ready()} onPress={make} />
+              </View>
+            </View>
+          </CardBody>
+        </If>
+        <Row testID="backup-account" title="Keep it in your account"
+          hint="The app doesn't sign in to an account yet. On a host, pikibun mesh account sign-in, then pikibun mesh account backup, keeps one there." />
+      </ResourceState>
+      <If when={made()}>
+        {current => (
+          <CardBody>
+            <Feedback notice={`A backup of ${holds(current().holds)} was made. ${current().text}`} />
+            <If when={current().unsaved}>{text => <CopyButton testID="backup-copy" value={text()} label="Copy the backup" />}</If>
+          </CardBody>
+        )}
+      </If>
+      <If when={action.error()}><CardBody><Feedback error={action.error()} /></CardBody></If>
+    </Section>
+  );
+}
+
 export function Profile(_props: SectionProps) {
   const user = () => session().user;
   const displayName = signal(user().displayName);
@@ -173,6 +263,7 @@ export function Profile(_props: SectionProps) {
       </View>
       <DevicesSection />
       <RecoverySection />
+      <BackupSection />
       <ConnectedAccountsSection />
       <Section title="Person">
         <Row title="ID" hint={user().id} hintTestID="settings-user-id" selectableHint trailing={<CopyButton value={user().id} label="Copy ID" />} />

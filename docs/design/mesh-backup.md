@@ -5,7 +5,8 @@ Status: built on the cut-over branch of [the mesh](mesh.md), as part 7a of
 `packages/shared/src/mesh-backup.ts`; what goes into one and how a device is restored from one are `backup`,
 `restore` and `restored` in `mesh-logs.ts`; `pikibun mesh backup` and `pikibun mesh restore` are in
 `apps/runner/src/mesh-cli.ts`, and the app's side has `MeshClient.backup` and `restore`. An account keeps one too
-([7b](mesh-account-backup.md)); the app's screens for it are 7c.
+([7b](mesh-account-backup.md)). The app's screens for it, and the person's private preferences it holds, are 7c
+([Backups in the app, and a person's private preferences](mesh-preferences.md)).
 
 ## Why
 
@@ -23,8 +24,10 @@ backup is one file that holds all of it, and a passphrase that keeps it from who
   them.
 - **The logs of everyone in those workspaces**, since a workspace's operation is judged against its author's own
   log, and a host keeps nothing it can't judge.
-- **Nothing else.** No device key: restoring enrols a new device rather than copying one. No credential, session, a
-  host's settings, or private preference (those aren't built: [7c](mesh.md#step-7-in-parts)).
+- **Their private preferences**, as the device that makes it keeps them, where it keeps any: an optional field,
+  added by [7c](mesh-preferences.md#in-the-backup), in a file that is still version 1.
+- **Nothing else.** No device key: restoring enrols a new device rather than copying one. No credential, session or
+  a host's settings.
 
 A backup is what the device had when it was made. What changed since reaches the restored device from the peers it
 tells, and from the next sync.
@@ -82,8 +85,10 @@ workspaces' members, which then fetch what changed from it.
 - **No other device needs to be up.** That is the case a backup is for.
 - **Where the host runs**, the command keeps the logs in its state directory itself, whose files two processes may
   write ([where the logs are](mesh-hosts.md#where-the-logs-are)), and asks the host to enrol itself, through the
-  [control directory](mesh-hosts.md) as `recover` does. So the passphrase and what the backup holds never pass
-  through that directory; the recovery code does, as it does for `recover`. Where no host runs, the command opens the
+  [control directory](mesh-hosts.md) as `recover` does. So the passphrase and the backup's logs never pass
+  through that directory; the recovery code does, as it does for `recover`, and so do the backup's private
+  preferences, which the host keeps in that same state directory, so that it merges them in turn with what its other
+  hosts send ([7c](mesh-preferences.md#in-the-backup)). Where no host runs, the command opens the
   host's endpoint for the time it takes.
 - **A host that was someone else's device becomes the backup's person's**, as one does with `recover` or a code
   from `pikibun mesh enrol`. Restoring onto a device the person already has keeps the logs and changes nothing else.
@@ -131,8 +136,8 @@ workspaces' members, which then fetch what changed from it.
 
 ## Not checked
 
-- **Native Shell's WebCrypto** was not asked for PBKDF2 and AES-GCM, which the app's side uses there; Node.js and
-  the browsers have both. The app's screens, [7c](mesh.md#step-7-in-parts), are where that is to be tried.
+- **Native Shell's WebCrypto** has PBKDF2 and AES-GCM, headless on Linux ([7c](mesh-preferences.md#native-shells-webcrypto)); it
+  wasn't tried on a phone, macOS or Windows.
 - **The prompt on a terminal**: the tests give the passphrase on standard input.
 - **A backup at its bounds**, and how long 600,000 rounds take on a phone.
 - **Two computers.**

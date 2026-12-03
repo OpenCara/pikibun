@@ -44,9 +44,9 @@ export function openMeshPage(events: MeshPageEvents, open: MeshPageOpener): Mesh
   const started = (name: string) => {
     starting ??= (async () => {
       if (!await ed25519()) throw new Error("This browser can't be one of your devices: it has no Ed25519 in WebCrypto. Chrome 137, Firefox 129 and Safari 17, or later, do.");
-      const { client, keep } = await open(name, await relays());
+      const { client } = await open(name, await relays());
       client.onChange(() => events.changed());
-      return { client, door: createMeshDoor({ client, keep }) };
+      return { client, door: createMeshDoor({ client }) };
     })();
     starting.catch(() => { starting = undefined; });
     return starting;

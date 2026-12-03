@@ -9,6 +9,7 @@ import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
 import { backupLimits } from "../../../../packages/shared/src/mesh-backup.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
+import { parseKeptPreferences, type KeptPreferences } from "../../../../packages/shared/src/mesh-preferences.js";
 import { offeredBundle, offeredMcp, offeredSource, type LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
 import type { BundleFile, BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import { servedHostKey, servedHosts, trustedHostKey, trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
@@ -41,7 +42,7 @@ export type MeshCommand =
   | { type: "host-token"; change?: "new" | "off"; keep?: boolean }
   | { type: "join"; code: string }
   | { type: "recover"; code: string; person: string; from: string }
-  | { type: "restore"; code: string; person: string; workspaces: string[]; skipped: string[] }
+  | { type: "restore"; code: string; person: string; workspaces: string[]; skipped: string[]; preferences?: KeptPreferences }
   | { type: "remove-device"; device: string; recovery?: string }
   | { type: "name"; name: string }
   | { type: "create"; name: string }
@@ -287,8 +288,11 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   }
   if (command.type === "restore") {
     const ids = (items: unknown) => Array.isArray(items) && items.length <= backupLimits.logs && items.every(item => typeof item === "string" && OPERATION_ID.test(item));
-    if (!OPERATION_ID.test(command.person) || !ids(command.workspaces) || !ids(command.skipped)) throw new MeshError(400, "That isn't what a backup restores");
-    return logs.restored(command.code, command.person, { workspaces: command.workspaces, skipped: command.skipped });
+    const preferences = command.preferences === undefined ? undefined : parseKeptPreferences(command.preferences);
+    if (!OPERATION_ID.test(command.person) || !ids(command.workspaces) || !ids(command.skipped) || (command.preferences !== undefined && !preferences)) throw new MeshError(400, "That isn't what a backup restores");
+    const restored = await logs.restored(command.code, command.person, { workspaces: command.workspaces, skipped: command.skipped });
+    if (preferences) await logs.preferences.merge(command.person, preferences);
+    return restored;
   }
   if (command.type === "remove-device") return logs.removeDevice(command.device, command.recovery === undefined ? undefined : await recoverySigner(command.recovery));
   if (command.type === "name") return logs.set("name", command.name);

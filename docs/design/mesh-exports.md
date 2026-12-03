@@ -6,7 +6,8 @@ two files' forms, how a session's is cut to fit and how a workspace's is read ag
 `pikibun mesh export` and the copy `pikibun mesh import` founds are in `apps/runner/src/mesh-cli.ts`, with the
 `export` and `copy` commands in `apps/runner/src/mesh/control.ts` and `foundCopy` in
 `packages/shared/src/mesh-logs.ts`. The app's door answers both names (`packages/client/src/mesh-api.ts`), and its
-buttons save the file (`apps/nsh/src/lib/exports.ts`, and `page.download` in `apps/nsh/web/host.js`). Every choice
+buttons save the file (`apps/nsh/src/lib/exports.ts`, through `saveTextFile` in `apps/nsh/src/lib/files.ts`, which a
+person's backup in the app saves with too). Every choice
 here that changes who may read what is marked **Proposed**: it is built that way, and it is the owner's to confirm.
 
 ## Why
@@ -140,7 +141,8 @@ The buttons that asked the Pikibun server work again: **Export** under **Details
 everyone who reads the session, and **Data export** under **Settings → Workspaces**, now for every member. In a
 browser the file is downloaded. The native apps write it to `exports` in their data folder and open the system's
 share sheet where there is one (iOS, Android, macOS), and say where the file is; for that the app asks for the
-`share` capability and for that folder.
+`share` capability and for that folder. They save it as a person's backup is saved in the app, by the same function,
+in a folder of its own.
 
 ```
 pikibun mesh export WORKSPACE FILE                       the workspace's export

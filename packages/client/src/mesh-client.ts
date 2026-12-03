@@ -20,7 +20,8 @@ import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport
 import { keySigner, newDeviceKey, randomBytes, recoverySigner, signingKey, signsAsItsDevice, type DeviceProver, type DeviceSigner, type MeshKeys } from "../../shared/src/mesh-keys";
 import { LogStore } from "../../shared/src/mesh-log-store";
 import { MeshLogs, type Announced, type KeptWorkspace, type Member, type Restored } from "../../shared/src/mesh-logs";
-import { openBackup, sealBackup } from "../../shared/src/mesh-backup";
+import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh-backup";
+import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
 import type { SessionView, WorkspaceRole } from "../../shared/src/types";
@@ -338,7 +339,56 @@ export class MeshClient {
   }
 
   async backup(passphrase: string, recoveryCode?: string): Promise<string> {
-    return sealBackup(await this.logs.backup(recoveryCode), passphrase);
+    return (await this.sealedBackup(passphrase, recoveryCode)).sealed;
+  }
+
+  async sealedBackup(passphrase: string, recoveryCode?: string): Promise<{ sealed: string; backup: PersonBackup }> {
+    const backup = await this.logs.backup(recoveryCode);
+    return { sealed: await sealBackup(backup, passphrase), backup };
+  }
+
+  async preferences(): Promise<Preferences> {
+    const { person } = await this.logs.me();
+    return preferenceValues(await this.logs.preferences.kept(person));
+  }
+
+  async setPreferences(change: Record<string, unknown>): Promise<Preferences> {
+    const { person } = await this.logs.me();
+    const made = await this.logs.preferences.change(person, change, this.device, (this.options.now ?? Date.now)());
+    if (made.changed) {
+      this.#preferred();
+      void this.sharePreferences().catch(() => undefined);
+    }
+    return preferenceValues(made.kept);
+  }
+
+  async sharePreferences(options: { timeoutMs?: number } = {}): Promise<{ hosts: number; reached: number }> {
+    const person = await this.logs.known();
+    if (!person) return { hosts: 0, reached: 0 };
+    const hosts = (await this.ownHosts()).filter(host => host.address);
+    const sent = await this.logs.preferences.kept(person);
+    let reached = 0;
+    let changed = false;
+    await Promise.all(hosts.map(async host => {
+      try {
+        const answer = await askOwn(this.endpoint, person, host.address!, "preferences", { preferences: sent }, { timeoutMs: options.timeoutMs ?? LIST_TIMEOUT });
+        if (answer.status !== 200) return;
+        reached++;
+        const body = answer.body && typeof answer.body === "object" ? (answer.body as { preferences?: unknown }).preferences : undefined;
+        const theirs = parseKeptPreferences(body);
+        if (theirs && (await this.logs.preferences.merge(person, theirs)).changed) changed = true;
+      } catch (error) {
+        if (!(error instanceof MeshError)) throw error;
+      }
+    }));
+    if (changed) this.#preferred();
+    return { hosts: hosts.length, reached };
+  }
+
+  #preferred(): void {
+    for (const listener of [...this.#listeners]) {
+      try { listener(); } catch (error) { this.#report("Telling a listener that the preferences changed failed", error); }
+    }
   }
 
   async restore(sealed: string, passphrase: string): Promise<Restored> {
@@ -384,6 +434,7 @@ export class MeshClient {
         if (!await this.logs.known()) return { peers: 0, reached: 0, added: 0 };
         const synced = await this.logs.sync();
         this.#attended = new Set(await this.attending().catch(() => []));
+        if (!this.#closed) void this.sharePreferences().catch(error => this.#report("Passing private preferences to this person's hosts failed", error));
         return synced;
       } finally {
         this.#syncing = undefined;
