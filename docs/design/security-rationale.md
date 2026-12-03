@@ -740,6 +740,28 @@ keeps that safe:
 - **Not covered:** whoever has the file can guess passphrases offline, and whoever opens it holds the recovery code;
   a backup can't be revoked, since the code can't be changed; the passphrase's only rule is its length.
 
+In the app ([design](mesh-preferences.md)):
+
+- **The passphrase stays on the device.** It crosses the door to the device's own `MeshClient` and nothing else;
+  sealing and opening are the device's. A file chosen to restore is read for its header before any passphrase is
+  typed, so one that is no backup is refused without trying one.
+- **The saved file is sealed wherever it goes**: a browser's downloads, the share sheet's target, and the copy left
+  in the app's data folder, since Native Shell has no dialog that saves where its user chooses.
+- **A browser restores nothing**, as before: it is enrolled by a code from one of its person's devices.
+
+## A person's private preferences
+
+The theme, the language and the list of workspaces a person keeps ([design](mesh-preferences.md#a-persons-private-preferences)).
+
+- **Their own devices only.** A host answers `preferences` for its own person's devices, as every request of the
+  `own` kind, and passes them only to its person's other hosts. Another member's host, and every log, never has
+  them.
+- **Read strictly and bounded**: four names, each value of its kind, lists of at most 512 workspaces' IDs; anything
+  else is refused whole.
+- **Not covered:** they aren't encrypted beyond iroh's connections and the devices' storage, since they are private
+  but no secret; and the latest wins by each device's clock, so a device whose clock is ahead wins until the others
+  pass it, and a device of the person's that lies sets them everywhere, as it can sign anything into their log.
+
 ## Sessions over the mesh
 
 A host answers its peers' requests for the sessions it keeps for the mesh, with no Pikibun server between

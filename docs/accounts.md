@@ -11,7 +11,11 @@ Whichever made the identity saved its **recovery code**. Write it down, then del
 
 ## A backup of your identity
 
-`pikibun mesh backup FILE` on a host writes one file, sealed with a passphrase you choose (twelve characters at least), that holds your ID, your recovery code, your log and your workspaces' logs. `pikibun mesh restore FILE` on a new host makes it one of your devices from that file alone, with no other device of yours running, and gives it your workspaces back. Whoever opens the file holds your recovery code, so keep it, and the passphrase, apart and off your computers; once you have one, `pikibun mesh recovery --forget` deletes the code where the host still keeps it. A backup made before stays good, since the code never changes. The app has no screen for backups yet ([how they work](design/mesh-backup.md)).
+`pikibun mesh backup FILE` on a host writes one file, sealed with a passphrase you choose (twelve characters at least), that holds your ID, your recovery code, your log and your workspaces' logs. `pikibun mesh restore FILE` on a new host makes it one of your devices from that file alone, with no other device of yours running, and gives it your workspaces back. Whoever opens the file holds your recovery code, so keep it, and the passphrase, apart and off your computers; once you have one, `pikibun mesh recovery --forget` deletes the code where the host still keeps it. A backup made before stays good, since the code never changes ([how they work](design/mesh-backup.md)).
+
+In the app, **Settings → Profile → Backup** makes the same file: type the passphrase twice, and the recovery code if the device no longer keeps it. A browser downloads the file; a phone or a Mac hands it to the share sheet, to save in Files, a drive or a message; on Windows, Linux and in a terminal it is written to the app's data folder, whose path the app shows, for you to copy elsewhere. An app that is nobody's device yet offers **Restore from a backup** on its first screen: choose the file, type its passphrase, and the app becomes one of your devices with your workspaces, with none of your other devices running ([in the app](design/mesh-preferences.md)). A browser isn't restored from a backup: enrol it with a code.
+
+A backup also holds your theme, your language and the order of your workspaces, as below.
 
 ## More devices
 
@@ -32,8 +36,8 @@ Whichever made the identity saved its **recovery code**. Write it down, then del
 
 Environment variables for your sessions, document accounts and MCP connections [aren't built](design/mesh.md#what-went-with-the-pikibun-server).
 
-**Settings → Appearance** switches between the Light, Dark and System themes.
+**Settings → Appearance** switches between the Light, Dark, Pikibun and System themes, and chooses the language. Those two, the order of your workspaces and the ones you hide are your **private preferences**: your own hosts pass them between your devices, so a theme chosen on your phone shows on your computer, and they go into your backup. Nobody else sees them, and they are in no log. A device with none of your hosts up keeps them until one is ([how](design/mesh-preferences.md#a-persons-private-preferences)).
 
 ## Signing in with GitHub or a password
 
-Nothing you do in Pikibun needs it. [What is left of the Pikibun server](self-hosting.md) still signs people in with GitHub or a username and password, for an account that is to keep the encrypted backup of your identity ([decision 13](design/mesh.md#decisions)). Keeping it there isn't built, and no screen of the app signs in: keep the file yourself, as above.
+Nothing you do in Pikibun needs it. [What is left of the Pikibun server](self-hosting.md) still signs people in with GitHub or a username and password, for an account that is to keep the encrypted backup of your identity ([decision 13](design/mesh.md#decisions)). Keeping it there isn't built yet, and no screen of the app signs in: keep the file yourself, as above. **Settings → Profile → Backup** says where it will go.

@@ -5,7 +5,8 @@ Status: built on the cut-over branch of [the mesh](mesh.md), as part 7a of
 `packages/shared/src/mesh-backup.ts`; what goes into one and how a device is restored from one are `backup`,
 `restore` and `restored` in `mesh-logs.ts`; `pikibun mesh backup` and `pikibun mesh restore` are in
 `apps/runner/src/mesh-cli.ts`, and the app's side has `MeshClient.backup` and `restore`. The account that keeps a
-backup is 7b, and the app's screens for it are 7c.
+backup is 7b. The app's screens for it, and the person's private preferences it holds, are 7c
+([Backups in the app, and a person's private preferences](mesh-preferences.md)).
 
 ## Why
 
@@ -23,8 +24,10 @@ backup is one file that holds all of it, and a passphrase that keeps it from who
   them.
 - **The logs of everyone in those workspaces**, since a workspace's operation is judged against its author's own
   log, and a host keeps nothing it can't judge.
-- **Nothing else.** No device key: restoring enrols a new device rather than copying one. No credential, session, a
-  host's settings, or private preference (those aren't built: [7c](mesh.md#step-7-in-parts)).
+- **Their private preferences**, as the device that makes it keeps them, where it keeps any: an optional field,
+  added by [7c](mesh-preferences.md#in-the-backup), in a file that is still version 1.
+- **Nothing else.** No device key: restoring enrols a new device rather than copying one. No credential, session or
+  a host's settings.
 
 A backup is what the device had when it was made. What changed since reaches the restored device from the peers it
 tells, and from the next sync.
@@ -130,8 +133,8 @@ workspaces' members, which then fetch what changed from it.
 
 ## Not checked
 
-- **Native Shell's WebCrypto** was not asked for PBKDF2 and AES-GCM, which the app's side uses there; Node.js and
-  the browsers have both. The app's screens, [7c](mesh.md#step-7-in-parts), are where that is to be tried.
+- **Native Shell's WebCrypto** has PBKDF2 and AES-GCM, headless on Linux ([7c](mesh-preferences.md#native-shells-webcrypto)); it
+  wasn't tried on a phone, macOS or Windows.
 - **The prompt on a terminal**: the tests give the passphrase on standard input.
 - **A backup at its bounds**, and how long 600,000 rounds take on a phone.
 - **Two computers.**

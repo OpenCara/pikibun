@@ -236,7 +236,7 @@ The table has 249 names. 226 are ones the app asked a Pikibun server: 50 are now
 | All sessions, and opening one by its ID | The hosts' lists. An ID means a session on one host; the app looks for it among the hosts of its workspaces |
 | A shared session, for someone who is no member (`#/shared/…`) | Waits: [an open question](mesh.md#open-questions) |
 | Joining a workspace by a link (`#/join/…`) | Joining by a code, pasted or opened as a link |
-| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts and MCP connections: kept by the person's own hosts and asked of them ([connections](mesh-connections.md)), with fewer fields than these screens were written for. Environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
+| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. **Backup**: a file sealed on the device ([backups in the app](mesh-preferences.md#making-a-backup-in-the-app)); keeping it in an account waits for part 7b. Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts and MCP connections: kept by the person's own hosts and asked of them ([connections](mesh-connections.md)), with fewer fields than these screens were written for. Environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
 | Settings › Password | Gone |
 | Settings › Notifications, and showing them | Wait for step 7 |
 | Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. Trusting one of one's own hosts with one's tokens: a setting of the person's log ([the hosts a person trusts](mesh-credentials.md#the-hosts-a-person-trusts)); nobody's token goes to another person's host. A person's own host's configuration, compaction, models and host command access: [the host's own, asked of it](mesh-host-settings.md). Its admins, its extensions and renaming it: not built |
@@ -245,7 +245,8 @@ The table has 249 names. 226 are ones the app asked a Pikibun server: 50 are now
 | Settings › Administration | Gone: nobody administers a mesh |
 | Settings › Local hosts (the desktop builds) | A host this app starts is [enrolled as one of the app's person's devices](mesh-host-alone.md#the-apps-host), by a code the app makes, and says whose device it is. One that is another identity's device isn't started. Pairing with a Pikibun server: gone |
 | Settings › Self host (the desktop builds) | Gone with what it ran: a Pikibun server on this computer |
-| Settings › Appearance, the app's own updates, the command palette | As they were: none of them asked a Pikibun server |
+| Settings › Appearance | The theme and the language are the person's [private preferences](mesh-preferences.md#a-persons-private-preferences): kept on the device and passed to their other devices through their own hosts |
+| The app's own updates, the command palette | As they were: none of them asked a Pikibun server |
 
 ## In place of signing in
 
@@ -261,6 +262,8 @@ nothing else:
   once, on a screen that is left only by saying it was written down. Until the person has the code forgotten on the
   device, the app reminds them that the device still keeps it, as a host does
   ([whose device a host is](mesh-hosts.md#whose-device-a-host-is)).
+- **Restore from a backup**, in the native and terminal builds: a file a backup was saved as, and its passphrase
+  ([restoring on the first screen](mesh-preferences.md#restoring-one-on-the-first-screen)).
 
 Under **Settings › Profile**, **Devices** lists the person's devices from their log, shows a code that enrols
 another (as text, a link and a QR code, for fifteen minutes and one use), and removes one. A device removes only
@@ -278,8 +281,9 @@ the ones enrolled after it ([a person's log](mesh-log.md#a-persons-log)), and th
   ID.
 - **Leaving** is a person's own operation. **Deleting a workspace is gone** (**proposed**): nobody deletes a log
   that every member's device keeps. A member leaves; the first owner, whom nothing removes, hands it over.
-- **The order of the workspaces and which are hidden** are kept on the device (**proposed**), since a person's
-  private preferences, which are to go between their devices and into no log, aren't built.
+- **The order of the workspaces and which are hidden** are a person's private preferences (**proposed**): kept on
+  the device and passed to their other devices through their own hosts, in no log
+  ([private preferences](mesh-preferences.md#a-persons-private-preferences)).
 
 ## Sessions
 
@@ -352,9 +356,9 @@ built without it.
 
 ## The door
 
-`createMeshDoor` (`packages/client/src/mesh-api.ts`) is the function behind the door: given a `MeshClient` and a
-place to keep the device's own preferences, it answers every name of the table, with the shapes the screens were
-written for.
+`createMeshDoor` (`packages/client/src/mesh-api.ts`) is the function behind the door: given a `MeshClient`, which
+keeps the person's private preferences beside its logs, it answers every name of the table, with the shapes the
+screens were written for.
 
 - **A session's name is its ID and its host's key**, joined by a dot. Two hosts may keep sessions with one ID
   ([what a request names](mesh-sessions.md#what-a-request-names)), and an ID alone doesn't say whom to ask. So a
@@ -395,7 +399,10 @@ written for.
   choosing a username, the password, administration, requests to join, signing an app in, self hosting, the server
   switch, a shared session's page).
 - **The first screen** (`screens/Enrol.tsx`): enrolling by a code pasted or opened as a link, founding a person
-  where the device may, the recovery code shown once and the reminder until it is forgotten on the device.
+  where the device may, the recovery code shown once and the reminder until it is forgotten on the device, and
+  restoring from a backup ([part 7c](mesh-preferences.md)).
+- **A backup** under Settings › Profile, and the person's private preferences between their devices
+  ([part 7c](mesh-preferences.md)).
 - **Devices and the recovery code** under Settings › Profile, with a code that enrols another device as text, a
   link and a QR code.
 - **Workspaces**: the list, founding, the name, members with their roles, inviting by a code and joining by one,
@@ -482,8 +489,9 @@ written for.
   command access, a session's Schedules tab and connections, forking, sessions on the host, Local hosts) were
   checked at the door (`tests/mesh-app.test.ts`) and, for Local hosts and a host that is off, in the app's own
   tests on a stand-in. No screen of them was driven against a real host.
-- **Recovering by the recovery code** on the first screen. `AppMesh` has it; no screen asks for the code, the
-  person's ID and a host's address.
+- **Recovering by the recovery code** alone on the first screen. `AppMesh` has it; no screen asks for the code, the
+  person's ID and a host's address. Restoring from a backup, which holds all three, is on the first screen
+  ([part 7c](mesh-preferences.md#restoring-one-on-the-first-screen)).
 - **A person's name beside their ID.** Screens that showed `@username` show a person's name, or the first
   characters of their ID where they have none.
 - **Two computers, a relay on the internet, Firefox and Safari.**

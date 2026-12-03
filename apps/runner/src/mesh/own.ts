@@ -16,6 +16,7 @@ import type { HostBundles } from "./bundles.js";
 import type { HostClaims } from "./claims.js";
 
 const SYNC_TIMEOUT = 20_000;
+const PREFERENCES_EVERY_MS = 5 * 60_000;
 const NOT_YOURS = "This host is another person's: a host answers that for its own person's devices only";
 
 function fields(value: unknown, known: readonly string[]): Record<string, unknown> | undefined {
@@ -29,6 +30,7 @@ export class OwnRequests {
   #again?: Promise<void>;
   #sharing?: Promise<void>;
   #shareAgain?: Promise<void>;
+  #sharedAt = -Infinity;
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
@@ -202,7 +204,10 @@ export class OwnRequests {
   }
 
   sync(): Promise<void> {
-    void this.sharePreferences();
+    if (this.now() - this.#sharedAt >= PREFERENCES_EVERY_MS) {
+      this.#sharedAt = this.now();
+      void this.sharePreferences();
+    }
     if (this.#syncing) {
       this.#again ??= this.#syncing.then(() => {
         this.#again = undefined;
