@@ -750,6 +750,22 @@ keeps that safe:
 - **Not covered:** whoever has the file can guess passphrases offline, and whoever opens it holds the recovery code;
   a backup can't be revoked, since the code can't be changed; the passphrase's only rule is its length.
 
+## A backup kept by an account
+
+An account service keeps one sealed backup per account ([design](mesh-account-backup.md)). What keeps that safe:
+
+- **The service can't open it.** It is sealed on the device with a passphrase that never leaves it; the service reads
+  its header alone, to refuse what isn't a backup, and keeps it whole. The passphrase and the account's password are
+  two secrets, and the commands say so.
+- **Only the account's own sign-ins read, replace or delete it**: a bearer session from an app or a host, or a
+  browser's cookie with its CSRF token for a change. Each save and deletion is in the audit log, with its size.
+- **A host keeps a session, never a password** (`mesh/account.json`, `0600`). Signing in with GitHub from a host shows
+  the person a one-use code on the service's page, which is worth nothing without the PKCE verifier the host kept;
+  the page shows it only where it has a code's form.
+- **Bounded**: 16 MiB a backup, one per account.
+- **Not covered:** the service holds the file and can guess passphrases offline; whoever takes over the account can
+  replace or delete it; the service can lose it or refuse it.
+
 ## Sessions over the mesh
 
 A host answers its peers' requests for the sessions it keeps for the mesh, with no Pikibun server between

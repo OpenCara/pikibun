@@ -13,6 +13,8 @@ Whichever made the identity saved its **recovery code**. Write it down, then del
 
 `pikibun mesh backup FILE` on a host writes one file, sealed with a passphrase you choose (twelve characters at least), that holds your ID, your recovery code, your log and your workspaces' logs. `pikibun mesh restore FILE` on a new host makes it one of your devices from that file alone, with no other device of yours running, and gives it your workspaces back. Whoever opens the file holds your recovery code, so keep it, and the passphrase, apart and off your computers; once you have one, `pikibun mesh recovery --forget` deletes the code where the host still keeps it. A backup made before stays good, since the code never changes. The app has no screen for backups yet ([how they work](design/mesh-backup.md)).
 
+An [account service](self-hosting.md) can keep the file for you instead: `pikibun mesh account sign-in URL` (with GitHub, or `--username NAME`), then `pikibun mesh account backup`. On a new host, sign in the same way and run `pikibun mesh account restore`. The service can't open the backup: choose a passphrase that isn't your account's password ([how](design/mesh-account-backup.md)).
+
 ## More devices
 
 **Settings → Profile → Devices** lists your devices, and shows a code that enrols another as text, a link and a QR code; on a host, `pikibun mesh enrol` does. A code works once, for fifteen minutes, and only while the device that showed it stays open.
@@ -36,4 +38,4 @@ Environment variables for your sessions, document accounts and MCP connections [
 
 ## Signing in with GitHub or a password
 
-Nothing you do in Pikibun needs it. [What is left of the Pikibun server](self-hosting.md) still signs people in with GitHub or a username and password, for an account that is to keep the encrypted backup of your identity ([decision 13](design/mesh.md#decisions)). Keeping it there isn't built, and no screen of the app signs in: keep the file yourself, as above.
+Nothing you do in Pikibun needs it. [What is left of the Pikibun server](self-hosting.md) still signs people in with GitHub or a username and password, for an account that keeps the encrypted backup of your identity ([decision 13](design/mesh.md#decisions)), as above. A host signs in from the command line; no screen of the app signs in yet.
