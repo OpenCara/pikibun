@@ -84,8 +84,10 @@ workspaces' members, which then fetch what changed from it.
 - **No other device needs to be up.** That is the case a backup is for.
 - **Where the host runs**, the command keeps the logs in its state directory itself, whose files two processes may
   write ([where the logs are](mesh-hosts.md#where-the-logs-are)), and asks the host to enrol itself, through the
-  [control directory](mesh-hosts.md) as `recover` does. So the passphrase and what the backup holds never pass
-  through that directory; the recovery code does, as it does for `recover`. Where no host runs, the command opens the
+  [control directory](mesh-hosts.md) as `recover` does. So the passphrase and the backup's logs never pass
+  through that directory; the recovery code does, as it does for `recover`, and so do the backup's private
+  preferences, which the host keeps in that same state directory, so that it merges them in turn with what its other
+  hosts send ([7c](mesh-preferences.md#in-the-backup)). Where no host runs, the command opens the
   host's endpoint for the time it takes.
 - **A host that was someone else's device becomes the backup's person's**, as one does with `recover` or a code
   from `pikibun mesh enrol`. Restoring onto a device the person already has keeps the logs and changes nothing else.

@@ -159,6 +159,7 @@ function savedText(saved: SavedFile): string {
   if (saved.how === "downloaded") return `Your browser saved ${saved.name}, in its downloads.`;
   if (saved.how === "shared") return `${saved.name} was handed to where you chose.${saved.path ? ` A copy is kept in this app's data folder: ${saved.path}` : ""}`;
   if (saved.how === "kept") return `${saved.name} was written to this app's data folder: ${saved.path}. Copy it somewhere that isn't this device.`;
+  if (saved.why) return `Saving ${saved.name} failed (${saved.why}): copy it, and keep it as a file named so.`;
   return `This app has no folder to write ${saved.name} to, and nothing to hand it to: copy it, and keep it as a file named so.`;
 }
 
@@ -181,10 +182,12 @@ function BackupSection() {
     void action.run(async () => {
       made.set(null);
       const answer = await session().api<MadeBackup>("/api/me/backup", { method: "POST", body: { passphrase: passphrase(), ...(state.data()?.kept ? {} : { recoveryCode: code() }) } });
+      let saved: SavedFile;
+      try { saved = await saveTextFile(answer.name, answer.backup); }
+      catch (error) { saved = { how: "unsaved", name: answer.name, text: answer.backup, why: error instanceof Error ? error.message : String(error) }; }
       passphrase.set("");
       again.set("");
       code.set("");
-      const saved = await saveTextFile(answer.name, answer.backup);
       made.set({ text: savedText(saved), holds: answer.holds, ...(saved.how === "unsaved" ? { unsaved: saved.text } : {}) });
     });
   };

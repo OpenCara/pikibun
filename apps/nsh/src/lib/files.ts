@@ -8,7 +8,7 @@ export type SavedFile =
   | { how: "downloaded"; name: string }
   | { how: "shared"; name: string; path?: string }
   | { how: "kept"; name: string; path: string }
-  | { how: "unsaved"; name: string; text: string };
+  | { how: "unsaved"; name: string; text: string; why?: string };
 
 export const SAVED_FOLDER = "backups";
 const SHARED_TEXT_BYTES = 1024 * 1024;

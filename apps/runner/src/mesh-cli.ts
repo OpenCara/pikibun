@@ -34,8 +34,6 @@ import { deviceKey, savedDeviceKey } from "./mesh/device-key.js";
 import { HostMesh, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
 import { irohTransport, meshReporter } from "./mesh/iroh.js";
 import { HostLogs } from "./mesh/logs.js";
-import { FileKeep } from "./mesh/storage.js";
-import { MeshPreferences } from "../../../packages/shared/src/mesh-preferences.js";
 import { discover } from "./mesh/nearby.js";
 import { nearbyTarget, type NearbyHost } from "../../../packages/shared/src/mesh-nearby.js";
 import { meshInterfaces, meshLink, meshLinkSentence, meshNetworkNames, meshNetworkOf, type MeshInterface } from "../../../packages/shared/src/mesh-network.js";
@@ -682,9 +680,9 @@ async function restoreBackup(context: Context, backup: PersonBackup): Promise<Re
   return refusing(async () => {
     if (await runningHost(context.directory)) {
       const kept = await keepBackup(meshLogStore(context.directory), backup);
-      const restored = await askHost(meshDirectory(context.directory), { type: "restore", code: backup.recoveryCode, person: backup.person, ...kept }) as Restored;
-      if (backup.preferences) await new MeshPreferences(new FileKeep(meshDirectory(context.directory))).merge(backup.person, backup.preferences);
-      return restored;
+      return await askHost(meshDirectory(context.directory), {
+        type: "restore", code: backup.recoveryCode, person: backup.person, ...kept, ...(backup.preferences ? { preferences: backup.preferences } : {}),
+      }) as Restored;
     }
     const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), ...(context.bind ? { bind: context.bind } : {}), background: false });
     try { return await mesh.logs.restore(backup); }

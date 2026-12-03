@@ -735,8 +735,9 @@ keeps that safe:
 - **Restoring checks before it writes.** The person's log in it must be valid and founded, and the recovery code's
   key the one its founding named; the logs are then judged as a peer's would be, and only the recovery key, which
   the code alone gives, enrols the device.
-- **A device key never leaves its device**: restoring enrols a new one. The passphrase and the backup's contents never
-  pass through a running host's control directory; the recovery code does, as it does for `pikibun mesh recover`.
+- **A device key never leaves its device**: restoring enrols a new one. The passphrase and the backup's logs never
+  pass through a running host's control directory; the recovery code does, as it does for `pikibun mesh recover`, and
+  so do its private preferences, which the host keeps in the same state directory.
 - **Not covered:** whoever has the file can guess passphrases offline, and whoever opens it holds the recovery code;
   a backup can't be revoked, since the code can't be changed; the passphrase's only rule is its length.
 

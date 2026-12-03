@@ -29,7 +29,7 @@ Settings › Profile has a **Backup** section, between the recovery code and the
     no share sheet (Windows, Linux, a terminal), or it was dismissed, the section names the file's path and asks to
     copy it somewhere that isn't the device.
   - With no data folder, the text is handed to the share sheet if it is at most 1 MiB, the most one takes; otherwise
-    the section offers to copy it.
+    the section offers to copy it. It offers that too where saving failed, so that nothing has to be typed again.
   - Native Shell (0.7.2) has no dialog that saves a file where its user chooses: the share sheet and the data folder
     are what it has. So a copy stays in the data folder after it was shared, sealed as it was saved; a later backup on
     the same day replaces it.
@@ -129,7 +129,9 @@ them:
 
 A backup has the preferences of the device that made it, as an optional field `preferences` of what it seals
 ([what a backup holds](mesh-backup.md#what-a-backup-holds)), and restoring one keeps them as if the device that set
-each had sent it. The file stays version 1. A file without the field opens as before; a file with one opens in no
+each had sent it. `pikibun mesh restore` onto a running host gives them to the host with the rest of the `restore`
+command, so that the host merges them in turn with what its other hosts send, rather than the command writing the
+host's file beside it. The file stays version 1. A file without the field opens as before; a file with one opens in no
 Pikibun older than this part, which says only that it isn't a backup, and none was released: no release carries part
 7a. A later version would let an older Pikibun say "update" instead, and is what a future change of the field needs.
 
@@ -161,8 +163,8 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
 - `tests/mesh-app.test.ts`: the order and the hidden workspaces through the door, kept in the new file.
 - The app's own tests, headless on Native Shell's engine: `tests/backup-crypto.test.tsx` (above);
   `tests/settings.test.tsx`, a backup sealed with the passphrase typed twice and refused while short or different,
-  handed to the share sheet, the row that waits for the account, and the recovery code asked for where the device
-  keeps none, with the file kept or offered to copy where nothing shares it; `tests/app.test.tsx`, a device that is
+  handed to the share sheet, the row that waits for the account, offered to copy where the share sheet failed, and
+  the recovery code asked for where the device keeps none, with the file kept or offered to copy where nothing shares it; `tests/app.test.tsx`, a device that is
   nobody's restored from a picked file and its passphrase, a file that is no backup and a wrong passphrase refused in
   words, and a browser not offered it; and `tests/routes.test.tsx`, the theme and the language taken from the
   person's preferences, a cleared one cleared, and a device's own given to the others and changed from Appearance.

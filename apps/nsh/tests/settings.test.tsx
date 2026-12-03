@@ -56,6 +56,24 @@ describe("settings", () => {
     expect(shared.files.length ? shared.files[0]!.endsWith("pikibun-backup-2026-12-03.json") : shared.text === made.backup).toBe(true);
   });
 
+  test("Profile's backup that couldn't be saved is offered to copy, so that nothing has to be typed again", async () => {
+    const app = await open("../TestApp.tsx", {
+      network: server({ [`POST ${ORIGIN}/api/me/backup`]: { body: made } }), storage: signedIn, platform: "macos", width: 1280, height: 820,
+      modules: { nsh: { "Share.available": () => true, "Share.show": () => { throw new Error("the share sheet broke"); } } },
+    });
+    await app.waitFor("id:session-row-s1");
+    await app.press("id:open-settings");
+    await app.press("id:settings-section-profile");
+    await app.waitFor("id:backup-passphrase");
+    await app.type("id:backup-passphrase", PASSPHRASE);
+    await app.type("id:backup-passphrase-again", PASSPHRASE);
+    await app.press("id:backup-make");
+    await app.waitFor("id:backup-copy");
+    expect(app.texts().some(text => text.includes("Saving pikibun-backup-2026-12-03.json failed (the share sheet broke)"))).toBe(true);
+    await app.press("id:backup-copy");
+    await app.waitUntil(() => app.clipboard() === made.backup);
+  });
+
   test("Profile's backup asks for the recovery code where the device keeps none, and keeps the file where nothing shares it, or offers it to copy", async () => {
     const code = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ";
     const app = await openSettings("profile", {
