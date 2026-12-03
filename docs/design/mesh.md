@@ -165,11 +165,11 @@ proposed here and still to be confirmed.
     a passphrase the service never sees, so the service holds nothing it can use and decides nothing: no host asks
     it who may do what, and Pikibun works the same for someone who never signs in. Such a person is told to keep
     the same file themselves. The project runs that service, from what the Pikibun server's sign-in is today. The
-    file, kept by its owner, is built ([A person's backup](mesh-backup.md)); the account isn't, and is part 7b of
-    [step 7](#step-7-in-parts). To settle then: the passphrase can't be the
-    account's password, which a password sign-in shows the service, unless the device derives the two from one
-    secret and sends only the one for signing in; and what the service learns anyway (who has an account, when a
-    backup was saved, how large it is).
+    file, kept by its owner, is built ([A person's backup](mesh-backup.md)), and so is the account that keeps it
+    ([kept by their account](mesh-account-backup.md)). What was left to settle is settled there, as proposed: the
+    passphrase and the account's password are two secrets, since a GitHub account has none and a password typed on
+    the service's own page can't be trusted to be derived; and the service learns that an account keeps a backup,
+    its size and when it was saved. Which service the project runs is the owner's to set up.
 
 ## Where the server's work goes
 
@@ -184,7 +184,7 @@ proposed here and still to be confirmed.
 | The audit log | Each host's record of what it ran, and the logs themselves |
 | Schedules and messages between sessions | The session's host, for its own sessions ([how](mesh-between-sessions.md)) |
 | A host's settings, its models, and who runs host commands on it | The host itself, for its own person's devices ([how](mesh-host-settings.md)) |
-| Backups | A session's: sent host to host and kept by a host of its owner's, in its own state or with the storage provider set on it ([how](mesh-moves.md)). A person's identity: one file sealed with a passphrase, kept by its owner ([how](mesh-backup.md)), or in an account (step 7) |
+| Backups | A session's: sent host to host and kept by a host of its owner's, in its own state or with the storage provider set on it ([how](mesh-moves.md)). A person's identity: one file sealed with a passphrase, kept by its owner ([how](mesh-backup.md)), or by their account ([how](mesh-account-backup.md)) |
 | Notifications, share links, OAuth redirects, webhooks | Open ([Open questions](#open-questions)) |
 
 ## What it doesn't protect against
@@ -346,15 +346,18 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
 | Part | What |
 |---|---|
 | 7a | A person's backup: one file, sealed with a passphrase on the device that makes it, holding their ID, their recovery code, their log, and the logs of their workspaces with their members' own; restored on a new host, which the recovery code enrols with no other device online (decision 13, the half its owner keeps) |
-| 7b | The account that keeps it: the account service stores one sealed file per account, and the device derives the password it signs in with and the passphrase that seals from one secret, so that the service never learns the second (decision 13, the other half) |
+| 7b | The account that keeps it: the account service stores one sealed file per account, which it can't open (decision 13, the other half) |
 | 7c | The app: making a backup and restoring one, on its first screen and in Settings → Profile, as a file or in the account; and a person's private preferences, which go between their own devices and into the backup |
 | 7d | Relays of our own: a host with a public address, a domain name and a certificate serves iroh's relay beside its endpoint, for its workspaces' devices, and names it in its address (decision 9); and `relay.pikibun.com` served |
 | 7e | Exports: a session's, from its host, and a workspace's, from its log and what its members' hosts keep of it |
 | 7f | Whatever the [open questions](#open-questions) settle on: notifications pushed to a phone, incoming webhooks, share links |
 
-7a comes first, since 7b and 7c keep and show what it makes; 7d and 7e stand on nothing in step 7. 7a is built
-([A person's backup](mesh-backup.md)), and so is 7c but for the account, which is 7b's
-([Backups in the app, and a person's private preferences](mesh-preferences.md)); the rest isn't.
+7a comes first, since 7b and 7c keep and show what it makes; 7d and 7e stand on nothing in step 7. Built:
+
+- 7a ([A person's backup](mesh-backup.md))
+- 7b ([A person's backup, kept by their account](mesh-account-backup.md))
+- 7c, but for keeping a backup in the account from the app, which signs in nowhere yet
+  ([Backups in the app, and a person's private preferences](mesh-preferences.md))
 
 ### Against the first proposal
 
@@ -487,7 +490,8 @@ it.
   person says is theirs ([claims](mesh-claims.md)).
 - **Step 7, a person's backup**: one file sealed with a passphrase, holding a person's ID, their recovery code,
   their log and their workspaces' logs, made on any of their devices and restored on a new host or app with no
-  other device of theirs up (`pikibun mesh backup` and `restore`; [A person's backup](mesh-backup.md)).
+  other device of theirs up (`pikibun mesh backup` and `restore`; [A person's backup](mesh-backup.md)); and kept
+  by an account service that can't open it (`pikibun mesh account`; [kept by their account](mesh-account-backup.md)).
 - **Step 7, the app's backups and private preferences**: a backup made under Settings › Profile and restored on the
   app's first screen, and a person's theme, language and list of workspaces passed between their own devices by
   their own hosts, in no log, and kept in their backup ([Backups in the app](mesh-preferences.md)).

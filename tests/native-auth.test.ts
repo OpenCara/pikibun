@@ -117,7 +117,7 @@ test("an app signing in through its own web view gets the code back on this serv
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
   assert.match(page.headers.get("cache-control") ?? "", /no-store/);
-  assert.ok(!(await page.text()).includes(code));
+  assert.ok((await page.text()).includes(code), "the page shows the code, for a host's command line to be given it; it is worthless without the verifier");
   assert.equal((await f.request("POST", "/api/auth/native/token", { body: { code, verifier: "w".repeat(43) } })).status, 400);
   const fresh = await f.signInThroughGitHub(challenge, "code=github-code", "&callback=page");
   assert.equal((await f.request("POST", "/api/auth/native/token", { body: { code: fresh.searchParams.get("code"), verifier } })).status, 200);

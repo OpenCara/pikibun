@@ -35,7 +35,7 @@ describe("settings", () => {
     await app.waitFor("id:backup-passphrase");
     expect(app.shows("id:backup-recovery-code")).toBe(false);
     expect(app.shows("id:backup-account")).toBe(true);
-    expect(app.texts().some(text => text.includes("Keeping a backup in a Pikibun account: not on the mesh yet"))).toBe(true);
+    expect(app.texts().some(text => text.includes("The app doesn't sign in to an account yet."))).toBe(true);
     await app.type("id:backup-passphrase", "short");
     await app.waitFor("id:backup-problem");
     expect(app.texts().some(text => text.includes("at least 12 characters"))).toBe(true);

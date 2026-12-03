@@ -17,6 +17,8 @@ In the app, **Settings → Profile → Backup** makes the same file: type the pa
 
 A backup also holds your theme, your language and the order of your workspaces, as below.
 
+An [account service](self-hosting.md) can keep the file for you instead: `pikibun mesh account sign-in URL` (with GitHub, or `--username NAME`), then `pikibun mesh account backup`. On a new host, sign in the same way and run `pikibun mesh account restore`. The service can't open the backup: choose a passphrase that isn't your account's password ([how](design/mesh-account-backup.md)).
+
 ## More devices
 
 **Settings → Profile → Devices** lists your devices, and shows a code that enrols another as text, a link and a QR code; on a host, `pikibun mesh enrol` does. A code works once, for fifteen minutes, and only while the device that showed it stays open.
@@ -40,4 +42,4 @@ Environment variables for your sessions, document accounts and MCP connections [
 
 ## Signing in with GitHub or a password
 
-Nothing you do in Pikibun needs it. [What is left of the Pikibun server](self-hosting.md) still signs people in with GitHub or a username and password, for an account that is to keep the encrypted backup of your identity ([decision 13](design/mesh.md#decisions)). Keeping it there isn't built yet, and no screen of the app signs in: keep the file yourself, as above. **Settings → Profile → Backup** says where it will go.
+Nothing you do in Pikibun needs it. [What is left of the Pikibun server](self-hosting.md) still signs people in with GitHub or a username and password, for an account that keeps the encrypted backup of your identity ([decision 13](design/mesh.md#decisions)), as above. A host signs in from the command line; no screen of the app signs in yet, and **Settings → Profile → Backup** shows where that will go.

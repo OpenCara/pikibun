@@ -299,8 +299,13 @@ async function nativeFailure(c: AppContext, error: unknown, native: NativeReques
 }
 
 function nativeDone(c: AppContext) {
+  const code = c.req.query('code');
+  const shown = code !== undefined && OPAQUE_TOKEN.test(code)
+    ? `<p style="font:16px system-ui,sans-serif;text-align:center">Where you started signing in, such as "pikibun mesh account sign-in", give this code:</p>`
+      + `<p style="font:16px ui-monospace,monospace;text-align:center;user-select:all">${code}</p>`
+    : '';
   return c.html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Pikibun</title>'
-    + '<p style="font:16px system-ui,sans-serif;text-align:center;margin-top:30vh">You can return to Pikibun.</p>');
+    + '<p style="font:16px system-ui,sans-serif;text-align:center;margin-top:30vh">You can return to Pikibun.</p>' + shown);
 }
 
 async function githubUser(c: AppContext, config: GitHubConfig, code: string, verifier: string): Promise<UserRow> {

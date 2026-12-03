@@ -223,7 +223,8 @@ function BackupSection() {
             </View>
           </CardBody>
         </If>
-        <Row testID="backup-account" title="Keep it in your account" hint={meshRefusal({ method: "PUT", path: "/api/me/backup", fate: "waits", step: "7", what: "Keeping a backup in a Pikibun account" })} />
+        <Row testID="backup-account" title="Keep it in your account"
+          hint="The app doesn't sign in to an account yet. On a host, pikibun mesh account sign-in, then pikibun mesh account backup, keeps one there." />
       </ResourceState>
       <If when={made()}>
         {current => (

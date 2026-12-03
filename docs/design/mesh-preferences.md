@@ -7,8 +7,9 @@ A person's private preferences are `packages/shared/src/mesh-preferences.ts`, ke
 passed between them by their own hosts (the `preferences` request in `apps/runner/src/mesh/own.ts`, and
 `MeshClient.setPreferences` and `sharePreferences`), and the app follows them (`apps/nsh/src/lib/preferences.ts`). The
 door's names are `GET` and `POST /api/me/backup` and `GET` and `PUT /api/me/preferences`
-([the map](mesh-app-screens.md#the-map)). Keeping a backup in an account is part 7b, which isn't here: the screen
-has its place for it. Where a choice here is the owner's to make, it is marked **Proposed**.
+([the map](mesh-app-screens.md#the-map)). An account keeps a backup from a host ([7b](mesh-account-backup.md)); the
+app signs in to none yet, and its screen has the place where that goes. Where a choice here is the owner's to make,
+it is marked **Proposed**.
 
 ## Making a backup in the app
 
@@ -33,8 +34,11 @@ Settings › Profile has a **Backup** section, between the recovery code and the
   - Native Shell (0.7.2) has no dialog that saves a file where its user chooses: the share sheet and the data folder
     are what it has. So a copy stays in the data folder after it was shared, sealed as it was saved; a later backup on
     the same day replaces it.
-- **Keeping it in an account** is a row of the section that says it isn't on the mesh yet (step 7). Part 7b goes
-  there: a second way to keep the sealed text the section already made, beside saving the file.
+- **Keeping it in an account** is a row of the section that says the app signs in to no account yet, and how a host
+  keeps one there (`pikibun mesh account`, [7b](mesh-account-backup.md)). **Not built**: signing the app in to an
+  account and saving the sealed text the section already made with `AccountBackups`
+  (`packages/shared/src/mesh-account.ts`), beside saving the file, and restoring from it on the first screen. An
+  account keeps at most 16 MiB, a quarter of what a backup may be.
 
 **Proposed**: that a browser makes a backup too, given the code, as [part 7a](mesh-backup.md#making-one) allowed; and
 that the name says the date and not the person, since a file named for its person tells whoever finds it whose it
@@ -179,3 +183,4 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
 - **Two computers**, and a host that is off while a preference changes: it gets the change when another host passes
   it on, at most five minutes after its logs next change, or within the hour.
 - **The web build's download**, which `scripts/web-smoke.ts` doesn't drive.
+- **Not built**: the app's screens that sign in to an account and keep a backup there, above.

@@ -4,8 +4,8 @@ Status: built on the cut-over branch of [the mesh](mesh.md), as part 7a of
 [step 7](mesh.md#step-7-in-parts): decision 13's backup, in the half its owner keeps. The file and its sealing are
 `packages/shared/src/mesh-backup.ts`; what goes into one and how a device is restored from one are `backup`,
 `restore` and `restored` in `mesh-logs.ts`; `pikibun mesh backup` and `pikibun mesh restore` are in
-`apps/runner/src/mesh-cli.ts`, and the app's side has `MeshClient.backup` and `restore`. The account that keeps a
-backup is 7b. The app's screens for it, and the person's private preferences it holds, are 7c
+`apps/runner/src/mesh-cli.ts`, and the app's side has `MeshClient.backup` and `restore`. An account keeps one too
+([7b](mesh-account-backup.md)). The app's screens for it, and the person's private preferences it holds, are 7c
 ([Backups in the app, and a person's private preferences](mesh-preferences.md)).
 
 ## Why
@@ -51,8 +51,9 @@ One line of JSON, whose keys are in order:
   function would be a library of its own on each platform. The rounds are in the header, so a later file can have
   more; a file is opened only with 100,000 to 10,000,000 of them, so that a crafted one can neither make opening
   last for ever nor be sealed with almost nothing.
-- **The header says nothing of whose it is.** The person's ID, their code and the logs are all sealed: the service of
-  [7b](mesh.md#step-7-in-parts) will learn a backup's size and when it was saved, and that is all it is meant to.
+- **The header says nothing of whose it is.** The person's ID, their code and the logs are all sealed: an
+  [account service](mesh-account-backup.md) learns a backup's size and when it was saved, and that is all it is
+  meant to.
 - **A passphrase is 12 to 1,024 characters.** Nothing else is asked of it. It is all that protects the file from
   whoever has it.
 - **Bounds**: a file is at most 64 MiB and holds at most 4,096 logs. It is read strictly: another format, an unknown

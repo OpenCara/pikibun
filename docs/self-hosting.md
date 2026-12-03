@@ -2,7 +2,7 @@
 
 Pikibun needs no server ([how it works](how-it-works.md)). This page is about what is left of the one it had, in `apps/server` and the Docker image: it serves the web app's files, and signs people in with GitHub or a username and password. It keeps accounts and nothing else: no workspace, session, host or credential. Optionally it is also [a console of your mesh](#the-mesh-console), as a device of your identity.
 
-Nobody needs to run it. The sign-in is kept for an account that is to hold a person's encrypted backup ([decision 13](design/mesh.md#decisions)), which isn't built, and no screen of the app signs in. The web app is plain files that anything can serve; this serves them with the headers they need.
+Nobody needs to run it. The sign-in is kept for an account that holds a person's encrypted backup ([decision 13](design/mesh.md#decisions)): one file per account, sealed on the device with a passphrase this service never sees, at most 16 MiB (`GET`, `PUT` and `DELETE /api/me/backup`; [how](design/mesh-account-backup.md)). A host signs in to it with `pikibun mesh account sign-in`; no screen of the app does yet. The web app is plain files that anything can serve; this serves them with the headers they need.
 
 Coming from a Pikibun server with workspaces in its database? Export them with the last release that has them, before you update: [Moving from a Pikibun server](local.md). This release refuses `--mesh-export`, `--dump` and `--import-dump`, and reads none of the old tables, which it leaves in the database as they were.
 
@@ -57,6 +57,6 @@ An administrator's sign-in reaches `/api/admin/overview` (how many accounts, how
 
 ## Not built, not checked
 
-- The backup the accounts are for, and any screen that signs in to this service.
+- Any screen of the app that signs in to this service. Hosts do, from the command line.
 - The image was built and started by CI's `image` job, which checks that it is healthy, that sign-up is off, and that it answers no workspace. It was not deployed from this branch.
 - The old tables are left in a database that had them, and a new database still gets them from the migrations: nothing reads or drops them.
