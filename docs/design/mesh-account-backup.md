@@ -35,7 +35,8 @@ password:
   `callback=page`. Once the person signed in there with GitHub, the service's page now **shows the one-use code** it
   was handed, which the person gives the command; the host exchanges it with its verifier. The page shows a code only
   where it is one (43 letters and digits), and the code is worth nothing without the verifier, which never left the
-  host.
+  host. Before, the page showed nothing of it; the code was in its address already, where an app's web view reads
+  it, so showing it exposes nothing new.
 - **A username and its password** (`--username`), where the service takes passwords.
 - **A `pikibun://auth/code` link** made where the person is already signed in.
 
@@ -61,11 +62,14 @@ in it.
 - `pikibun mesh account sign-in URL`: with GitHub, `--username NAME`, or a code link in place of the address.
 - `pikibun mesh account`: who the host is signed in as, until when, and the backup the account keeps.
 - `pikibun mesh account backup`: seal a backup as [`backup`](mesh-backup.md#making-one) does, and keep it in the
-  account.
+  account. Where the account keeps one already, it is replaced only with `--replace`: on a new host, whose identity
+  is still the one it made for itself, a backup before `restore` would put that empty identity in place of the only
+  copy.
 - `pikibun mesh account restore`: fetch it and restore it as [`restore`](mesh-backup.md#restoring) does: on a new
   host, sign in first.
 - `pikibun mesh account forget` deletes it there; `pikibun mesh account sign-out` ends the host's sign-in and leaves
-  the backup.
+  the backup. Where the service can't be told, the host still forgets its session and says that it may work there
+  until it ends. Signing in again ends the session it replaces.
 
 ## What it doesn't protect against
 
@@ -86,8 +90,9 @@ in it.
   session reads nothing.
 - Signing in with GitHub: the page shows the code it was handed and nothing else it is given; the code with another
   verifier is refused, with its own it signs in. Signing in by a code link a browser made.
-- The command line: a wrong password signs nothing in; the session is kept `0600` without the password; a backup is
-  kept in the account; a new host signs in, refuses a wrong passphrase, restores from it and keeps the workspace;
+- The command line: a wrong password signs nothing in; the session is kept `0600` without the password; signing in
+  again leaves one session; a backup is kept in the account, and another replaces it only with `--replace`; signing
+  out where the service can't be told says so; a new host signs in, refuses a wrong passphrase, restores from it and keeps the workspace;
   forgetting it twice; signing out.
 
 ## Not checked, not built

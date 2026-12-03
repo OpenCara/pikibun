@@ -147,11 +147,13 @@ test("the command line signs a host in, keeps its backup in the account, and res
   t.after(() => laptop.close());
   const ws = await laptop.logs.foundWorkspace("Team");
   let given = password;
+  let fetcher = s.fetcher;
   const run = async (dir: string, ...args: string[]) => {
     let output = "";
-    await meshMain([...args, "--state-dir", dir, "--relay", "none", "--bind", "127.0.0.1:0"], text => { output += text; }, 20_000, () => Promise.resolve(`${given}\n`), s.fetcher);
+    await meshMain([...args, "--state-dir", dir, "--relay", "none", "--bind", "127.0.0.1:0"], text => { output += text; }, 20_000, () => Promise.resolve(`${given}\n`), fetcher);
     return output;
   };
+  const sessions = () => s.sqlite.prepare("SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = 'password:fay' AND client = 'native'").get()!.n;
 
   assert.match(await run(laptopDirectory, "account"), /isn't signed in to an account/);
   await assert.rejects(run(laptopDirectory, "account", "backup"), /isn't signed in to an account/);
@@ -159,6 +161,8 @@ test("the command line signs a host in, keeps its backup in the account, and res
   await assert.rejects(run(laptopDirectory, "account", "sign-in", origin, "--username", "fay"), /password/i);
   given = password;
   assert.match(await run(laptopDirectory, "account", "sign-in", origin, "--username", "fay"), /^Signed in to http:\/\/localhost:8787 as fay, until /);
+  await run(laptopDirectory, "account", "sign-in", origin, "--username", "fay");
+  assert.equal(sessions(), 1, "signing in again ends the session it replaces");
   const file = join(laptopDirectory, "mesh", "account.json");
   if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.ok(!(await readFile(file, "utf8")).includes(password), "the password isn't kept, only the sign-in it gave");
@@ -166,6 +170,11 @@ test("the command line signs a host in, keeps its backup in the account, and res
   given = PASSPHRASE;
   assert.match(await run(laptopDirectory, "account", "backup"), /keeps a backup of person .* now[^]*never sees: don't make it your account's password/);
   assert.match(await run(laptopDirectory, "account"), /It keeps a backup of \d+ bytes, saved on /);
+  await assert.rejects(run(laptopDirectory, "account", "backup"), /already keeps a backup, saved on [^]*--replace/);
+  assert.match(await run(laptopDirectory, "account", "backup", "--replace"), /keeps a backup of person/);
+  fetcher = async (url, init) => url.endsWith("/api/auth/logout") ? Response.json({ error: "Unavailable." }, { status: 503 }) : s.fetcher(url, init);
+  assert.match(await run(laptopDirectory, "account", "sign-out"), /forgot its sign-in to http:\/\/localhost:8787, but the service couldn't be told \(Unavailable\)/);
+  fetcher = s.fetcher;
   await laptop.close();
 
   const fresh = await directory(t);
@@ -180,6 +189,7 @@ test("the command line signs a host in, keeps its backup in the account, and res
   assert.match(await run(fresh, "account", "forget"), /keeps no backup of yours now/);
   assert.match(await run(fresh, "account", "forget"), /kept no backup of yours/);
   assert.match(await run(fresh, "account", "sign-out"), /Signed out of http:\/\/localhost:8787/);
+  assert.equal(sessions(), 1, "the one the service couldn't be told of is left");
   assert.match(await run(fresh, "account"), /isn't signed in/);
   await assert.rejects(run(fresh, "account", "nonsense"), /An account command is one of/);
 });

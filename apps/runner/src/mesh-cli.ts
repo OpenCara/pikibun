@@ -105,8 +105,8 @@ it never sees):
   account sign-in URL     Sign in to the account service at URL: with GitHub in a browser,
                           with --username NAME and its password, or, given a
                           pikibun://auth/code link made where you are signed in, by it
-  account backup          Seal a backup, as "backup" does, and keep it in the account, in
-                          place of the one before
+  account backup          Seal a backup, as "backup" does, and keep it in the account.
+                          Where it keeps one already, --replace puts this one in its place
   account restore         Restore from the backup the account keeps, as "restore" does
   account forget          Delete the backup the account keeps
   account sign-out        Sign this host out; the backup stays
@@ -737,7 +737,7 @@ async function asked(input: () => Promise<string>, question: string, secret: boo
   finally { prompt.close(); }
 }
 
-interface AccountValues { username?: string; "recovery-code"?: string; "passphrase-file"?: string }
+interface AccountValues { username?: string; "recovery-code"?: string; "passphrase-file"?: string; replace?: boolean }
 
 async function accountCommand(context: Context, rest: readonly string[], values: AccountValues, input: () => Promise<string>, fetcher: AccountFetch): Promise<void> {
   const [what, ...more] = rest;
@@ -768,6 +768,8 @@ async function accountCommand(context: Context, rest: readonly string[], values:
       const code = await asked(input, "Code: ", false);
       session = await refusing(() => githubSignInFinish(more[0]!, code, started.verifier, name, fetcher));
     }
+    const before = await signedIn(context);
+    if (before) await new AccountBackups(before, fetcher).signOut().catch(() => {});
     await accountKeep(context).write(ACCOUNT_FILE, JSON.stringify({ version: 1, ...session }));
     write(`Signed in to ${session.origin} as ${accountName(session.user)}, until ${session.expiresAt}.\n`
       + "\"pikibun mesh account backup\" keeps your backup there; \"pikibun mesh account restore\" restores it on a new host.\n");
@@ -775,15 +777,24 @@ async function accountCommand(context: Context, rest: readonly string[], values:
   }
   if (what === "sign-out" && !more.length) {
     const found = await signedIn(context);
-    if (found) await refusing(() => new AccountBackups(found, fetcher).signOut()).catch(() => {});
+    const failed = found ? await new AccountBackups(found, fetcher).signOut().then(() => undefined, (error: unknown) => error instanceof Error ? error.message : String(error)) : undefined;
     await accountKeep(context).remove(ACCOUNT_FILE);
-    write(found ? `Signed out of ${found.origin}. The backup it keeps stays there.\n` : "This host wasn't signed in to an account.\n");
+    if (!found) write("This host wasn't signed in to an account.\n");
+    else if (failed === undefined) write(`Signed out of ${found.origin}. The backup it keeps stays there.\n`);
+    else {
+      write(`This host forgot its sign-in to ${found.origin}, but the service couldn't be told (${failed}): the session may still work there until ${found.expiresAt}.\n`
+        + "Sign out of it where the account lists its signed-in devices, or sign in again here and then out.\n");
+    }
     return;
   }
   if (what === "backup" && !more.length) {
     const backups = await account(context, fetcher);
     const { logs } = await mine(context);
     const made = await refusing(() => logs.backup(values["recovery-code"]));
+    const existing = await refusing(() => backups.get());
+    if (existing && !values.replace) {
+      throw new ConnectorSetupError(`${backups.session.origin} already keeps a backup, saved on ${existing.savedAt}. --replace puts this one in its place; on a new host, "pikibun mesh account restore" first.`);
+    }
     const sealed = await refusing(async () => sealBackup(made, await passphraseOf(values["passphrase-file"], input, true)));
     const saved = await refusing(() => backups.save(sealed));
     write(`${backups.session.origin} keeps a backup of person ${made.person} now, saved on ${saved.savedAt}, in place of any before it.\n`
@@ -836,7 +847,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
-    "passphrase-file": { type: "string" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
+    "passphrase-file": { type: "string" }, replace: { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
