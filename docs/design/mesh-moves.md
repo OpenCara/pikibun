@@ -133,7 +133,8 @@ pikibun mesh storage host
 - **Automatic backups, and removing old ones.** `own`'s `backup-remove` removes one; nothing in the app or the
   command line calls it.
 - **Downloading a backup** to the device that asks.
-- **A workspace's export and a session's export** ([step 7](mesh.md#the-cut-over)).
+- **A workspace's export and a session's export**: built in step 7 ([Exports](mesh-exports.md)). A session's export
+  holds its conversation and record, not its files: a backup is still what holds those.
 - **Moving to a macOS or Windows host, or to a Linux one without the sandbox.**
 - **The app's screens driven in the app**: the checks are at its door.
 - **Encrypting a backup at rest.** It is a file as private as the host's other files, or as the bucket is.

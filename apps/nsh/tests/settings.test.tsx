@@ -8,7 +8,7 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
   return request?.body ? JSON.parse(request.body) : undefined;
 };
 
-async function openSettings(section: string, overrides: Record<string, unknown> = {}, options: { clock?: Record<string, never> } = {}) {
+async function openSettings(section: string, overrides: Record<string, unknown> = {}, options: Partial<Parameters<typeof open>[1]> = {}) {
   const app = await open("../TestApp.tsx", { network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820, ...options });
   await app.waitFor("id:session-row-s1");
   await app.press("id:open-settings");
@@ -26,6 +26,25 @@ async function openWorkspace(app: { waitFor(target: string): Promise<unknown>; p
 }
 
 describe("settings", () => {
+  test("Workspaces exports a workspace for every member, which the app saves in its data folder and offers to share", async () => {
+    const made = { format: "pikibun-mesh-workspace-export", version: 1, workspace: { id: "w1", name: "Analytical Engine" } };
+    const written: [string, string][] = [];
+    const shared: unknown[] = [];
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/export`]: { body: { export: made, name: "pikibun-workspace-analytical-engine-w1.json" } } }, {
+      modules: {
+        "fs/promises": { mkdir: () => undefined, writeFile: (path: string, text: string) => { written.push([path, text]); } },
+        process: { "default.dataDir": "/data/pikibun" },
+        nsh: { "Share.available": () => true, "Share.show": (content: unknown) => { shared.push(content); return { action: "shared", target: null }; } },
+      },
+    });
+    await openWorkspace(app);
+    await app.waitFor("id:workspace-export");
+    await app.press("id:workspace-export-button");
+    await app.waitFor("text:Saved as /data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json, and shared.");
+    expect(written.map(([path, text]) => [path, JSON.parse(text)])).toEqual([["/data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json", made]]);
+    expect(shared).toEqual([{ title: "pikibun-workspace-analytical-engine-w1.json", files: ["/data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json"] }]);
+  });
+
   test("Profile saves the name others read, and lists the person's devices and connected accounts", async () => {
     const app = await openSettings("profile");
     await app.waitFor("id:settings-profile");

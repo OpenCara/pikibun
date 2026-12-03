@@ -232,8 +232,11 @@ Administration). What is left out, and why:
   push service binding on Android, and none exists for Firebase yet; on the desktops it isn't available in 0.7.
 - **Up** in an empty chat box takes back a queued message on the desktops and in desktop browsers; on phones the
   queue's Edit does.
-- **Downloads** (backups, exports) and **OAuth sign-ins** to document providers need the browser's own sign-in, so
-  they are offered on the web build only; native builds point to Pikibun on the web. A workspace's remote MCP servers
+- **Exports** of a session and of a workspace are downloaded in a browser; the native builds write them to `exports`
+  in their data folder and open the share sheet where there is one (`src/lib/exports.ts`,
+  [how](../../docs/design/mesh-exports.md#the-app-and-the-command-line)).
+- **OAuth sign-ins** to document providers need the browser's own sign-in, so they are offered on the web build
+  only; native builds point to Pikibun on the web. A workspace's remote MCP servers
   are the exception: the app opens a one-time link in the system browser, whose last page hands back a
   `pikibun://mcp/sign-in` link or a code to paste, and the app finishes the sign-in with its own.
 

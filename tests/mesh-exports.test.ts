@@ -100,7 +100,7 @@ function parts(entries: EntryView[]): SessionExportParts {
   };
 }
 
-test("a session's export holds its whole conversation, or as much of the latest as fits, and says how much it left out", () => {
+test("a session's export holds its whole conversation, or as much of the latest as fits, and says how much it left out", bounded, () => {
   const entries = [...Array.from({ length: 30 }, (_, index) => entry(index, "shared")), entry(30, "side"), entry(31, "side")];
   const whole = sessionExport(parts(entries));
   assert.deepEqual([whole.format, whole.version, whole.left, whole.entries.length], [SESSION_EXPORT, 1, 0, 32]);
@@ -129,7 +129,7 @@ test("a session's export holds its whole conversation, or as much of the latest 
     "a workspace's database, its automatic backups included, went with the Pikibun server");
 });
 
-test("a workspace's export is read again as a copy: its settings and the extensions its owners answered, without what said where it was imported from", () => {
+test("a workspace's export is read again as a copy: its settings and the extensions its owners answered, without what said where it was imported from", bounded, () => {
   const owner = identity("o");
   const node = { source: "piki:node", tools: "automatic" as const, settings: {} };
   const exported = {

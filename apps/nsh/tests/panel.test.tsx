@@ -7,8 +7,8 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
   return request?.body ? JSON.parse(request.body) : undefined;
 };
 
-async function openPanel(routes: Parameters<typeof server>[0] = {}) {
-  const app = await open("../TestApp.tsx", { network: server(routes), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+async function openPanel(routes: Parameters<typeof server>[0] = {}, more: Partial<Parameters<typeof open>[1]> = {}) {
+  const app = await open("../TestApp.tsx", { network: server(routes), storage: signedIn, platform: "macos", width: 1280, height: 820, ...more });
   await app.press("id:session-row-s1");
   await app.waitFor("id:session-details");
   await app.press("id:session-details");
@@ -22,6 +22,17 @@ describe("a session's panel", () => {
     for (const part of ["panel-details", "session-host", "panel-people", "panel-backups", "panel-access"]) await app.waitFor(`id:${part}`);
     await app.waitFor("text:Link sharing off");
     await app.waitFor("text:Runs as Ada Lovelace (you)");
+  });
+
+  test("Details exports the session as a file, which the app saves", async () => {
+    const made = { format: "pikibun-mesh-session-export", version: 1, session: { id: "s1" }, entries: [], conversations: [], left: 0 };
+    const downloads: { name: string; text: string; type: string }[] = [];
+    const app = await openPanel({ [`GET ${ORIGIN}/api/sessions/s1/export`]: { body: { export: made, name: "pikibun-session-s1.json" } } },
+      { platform: "web", host: { handlers: { "page.download": (file: unknown) => { downloads.push(file as { name: string; text: string; type: string }); return true; } } } });
+    await app.waitFor("id:panel-export");
+    await app.press("id:session-export");
+    await app.waitFor("text:Downloaded as pikibun-session-s1.json.");
+    expect(downloads.map(file => [file.name, file.type, JSON.parse(file.text)])).toEqual([["pikibun-session-s1.json", "application/json", made]]);
   });
 
   test("Details shows how full the context window is, and where Pi compacts it", async () => {
