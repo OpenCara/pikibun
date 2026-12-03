@@ -1,4 +1,5 @@
 import { askOwn } from "../../../../packages/shared/src/mesh-asks.js";
+import { ACCOUNT_FILE, AccountBackups, parseAccountSession } from "../../../../packages/shared/src/mesh-account.js";
 import { MeshError, type MeshAsked, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
 import { credentialOfferName } from "../../../../packages/shared/src/mesh-offers.js";
@@ -54,6 +55,33 @@ export class OwnRequests {
     }
   }
 
+  async #account(action: "account" | "account-backup", body: unknown): Promise<unknown> {
+    const session = parseAccountSession(await this.logs.keep.read(ACCOUNT_FILE));
+    const current = session && Date.parse(session.expiresAt) > this.now() ? session : undefined;
+    if (!current) {
+      if (action === "account") return { signedIn: false, ...(session ? { origin: session.origin, ended: true } : {}) };
+      throw new RunnerError(409, session ? `This host's sign-in to ${session.origin} has ended: sign it in again with "pikibun mesh account sign-in" on it`
+        : "This host isn't signed in to an account: \"pikibun mesh account sign-in URL\" on it signs it in");
+    }
+    const backups = new AccountBackups(current);
+    try {
+      if (action === "account") {
+        const kept = await backups.get();
+        return { signedIn: true, origin: current.origin, user: current.user, expiresAt: current.expiresAt, backup: kept ? { size: kept.size, savedAt: kept.savedAt } : null };
+      }
+      const input = fields(body, ["sealed", "replace"]);
+      if (!input || typeof input.sealed !== "string" || (input.replace !== undefined && typeof input.replace !== "boolean")) throw new RunnerError(400, "A backup is kept as its sealed file, and whether it replaces the one kept");
+      if (input.replace !== true) {
+        const kept = await backups.get();
+        if (kept) throw new RunnerError(409, `${current.origin} already keeps a backup, saved on ${kept.savedAt}: replace it to put this one in its place`);
+      }
+      return { origin: current.origin, ...await backups.save(input.sealed) };
+    } catch (error) {
+      if (error instanceof MeshError) throw new RunnerError(error.status, error.message);
+      throw error;
+    }
+  }
+
   async trusted(): Promise<boolean> {
     return trustedHosts((await this.logs.me()).state).includes(this.logs.device);
   }
@@ -92,6 +120,7 @@ export class OwnRequests {
       if (merged.changed) void this.sharePreferences(peer);
       return { preferences: merged.kept };
     }
+    if (action === "account" || action === "account-backup") return this.#account(action, body);
     if (this.more?.handles(action)) return this.more.perform(action, body, peer);
     if (action === "claim-github" || action === "claims-check") {
       if (!this.claims) throw new RunnerError(501, "This host checks no claims");

@@ -11,7 +11,7 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced, Restored } from "../../../packages/shared/src/mesh-logs.js";
-import { accountCodeLink, AccountBackups, accountOrigin, codeSignIn, githubSignInFinish, githubSignInStart, passwordSignIn, type AccountFetch, type AccountSession } from "../../../packages/shared/src/mesh-account.js";
+import { ACCOUNT_FILE, accountCodeLink, AccountBackups, accountOrigin, accountSessionText, parseAccountSession, codeSignIn, githubSignInFinish, githubSignInStart, passwordSignIn, type AccountFetch, type AccountSession } from "../../../packages/shared/src/mesh-account.js";
 import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
 import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
@@ -706,20 +706,12 @@ async function restoreBackup(context: Context, backup: PersonBackup): Promise<Re
   });
 }
 
-const ACCOUNT_FILE = "account.json";
-
 function accountKeep(context: Context): FileKeep {
   return new FileKeep(meshDirectory(context.directory));
 }
 
 async function signedIn(context: Context): Promise<AccountSession | undefined> {
-  try {
-    const value = JSON.parse(await accountKeep(context).read(ACCOUNT_FILE) ?? "null") as ({ version?: unknown } & Partial<AccountSession>) | null;
-    if (value?.version !== 1 || typeof value.origin !== "string" || typeof value.token !== "string" || typeof value.expiresAt !== "string" || !value.user) return undefined;
-    return { origin: value.origin, token: value.token, expiresAt: value.expiresAt, user: value.user };
-  } catch {
-    return undefined;
-  }
+  return parseAccountSession(await accountKeep(context).read(ACCOUNT_FILE));
 }
 
 async function account(context: Context, fetcher: AccountFetch): Promise<AccountBackups> {
@@ -772,7 +764,7 @@ async function accountCommand(context: Context, rest: readonly string[], values:
     }
     const before = await signedIn(context);
     if (before) await new AccountBackups(before, fetcher).signOut().catch(() => {});
-    await accountKeep(context).write(ACCOUNT_FILE, JSON.stringify({ version: 1, ...session }));
+    await accountKeep(context).write(ACCOUNT_FILE, accountSessionText(session));
     write(`Signed in to ${session.origin} as ${accountName(session.user)}, until ${session.expiresAt}.\n`
       + "\"pikibun mesh account backup\" keeps your backup there; \"pikibun mesh account restore\" restores it on a new host.\n");
     return;

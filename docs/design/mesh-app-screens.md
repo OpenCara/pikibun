@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 249 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 71 are asked of a host, 2 are kept on the device, 52 are gone, and 51 wait (3 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 23 are new: 21 the logs' and 2 the device's.
+The table has 251 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 71 are asked of a host, 2 are kept on the device, 52 are gone, and 51 wait (3 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 25 are new: 21 the logs', 2 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (71)
 
@@ -90,10 +90,11 @@ The table has 249 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `PUT, DELETE /api/workspaces/:workspace/mcp-servers/:connection` | Lending an MCP server to a workspace, and taking it back: an offer in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
-### Asked of a host (71)
+### Asked of a host (73)
 
 | The app asks | What it is |
 |---|---|
+| `GET, POST /api/me/backup/account` | A person's backup kept by their account: which of their hosts is signed in to an account service and what it keeps, and a backup sealed on this device kept there through that host (new) |
 | `GET, POST /api/git/accounts` | A person's tokens for Git hosts, each kept by their own hosts and asked of them |
 | `PUT, DELETE /api/git/accounts/github` | A person's token for github.com, kept by their own hosts |
 | `DELETE /api/git/accounts/:account` | Forgetting a token, on every host of the person's that keeps it |

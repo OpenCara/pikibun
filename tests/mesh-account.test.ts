@@ -8,8 +8,13 @@ import { ACCOUNT_BACKUP_BYTES } from "../apps/server/src/authority/index.js";
 import type { Env } from "../apps/server/src/types.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { ApiError } from "../packages/client/src/api.js";
+import { createMeshDoor } from "../packages/client/src/mesh-api.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { AccountBackups, accountCodeLink, accountOrigin, codeSignIn, githubSignInFinish, githubSignInStart, passwordSignIn, type AccountFetch } from "../packages/shared/src/mesh-account.js";
-import { backupLimits, sealBackup, type PersonBackup } from "../packages/shared/src/mesh-backup.js";
+import { backupLimits, openBackup, sealBackup, type PersonBackup } from "../packages/shared/src/mesh-backup.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { newRecoveryCode } from "../packages/shared/src/mesh-keys.js";
 import type { AppSignInCode } from "../packages/shared/src/types.js";
@@ -195,4 +200,43 @@ test("the command line signs a host in, keeps its backup in the account, and res
   assert.equal(sessions(), 0);
   assert.match(await run(fresh, "account"), /isn't signed in/);
   await assert.rejects(run(fresh, "account", "nonsense"), /An account command is one of/);
+});
+
+test("an app keeps a backup it seals in the account one of its person's hosts is signed in to, through that host", { timeout: 180_000 }, async t => {
+  const s = await service(t);
+  await s.signUp("fay");
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith(origin) ? s.fetcher(String(input), init ?? {}) : real(input, init)));
+  const laptopDirectory = await directory(t);
+  const laptop = await HostMesh.start(laptopDirectory, { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, name: "Laptop" });
+  t.after(() => laptop.close());
+  await laptop.logs.foundWorkspace("Team");
+  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name: "Tablet", relays: "none", bind: "127.0.0.1:0", background: false });
+  t.after(() => client.close());
+  await client.enrol(await laptop.logs.enrolCode());
+  const door = createMeshDoor({ client, askMs: 15_000 });
+  const code = (await laptop.logs.savedRecovery())!;
+
+  const none = await door.api<{ account: unknown; hosts: number; unreachable: string[] }>("/api/me/backup/account");
+  assert.deepEqual(none, { account: null, hosts: 1, unreachable: [] }, "no host of the person is signed in");
+  const keep = (body: Record<string, unknown>) => door.api<{ origin: string; size: number; savedAt: string }>("/api/me/backup/account", { method: "POST", body });
+  await assert.rejects(keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code }), (error: unknown) => error instanceof ApiError && error.status === 409 && /isn't signed in to an account/.test(error.message));
+
+  await meshMain(["account", "sign-in", origin, "--username", "fay", "--state-dir", laptopDirectory, "--relay", "none"], () => {}, 20_000, () => Promise.resolve(`${password}\n`), s.fetcher);
+  const signed = await door.api<{ account: { host: string; hostName: string; origin: string; user: { username?: string }; backup: unknown } }>("/api/me/backup/account");
+  assert.deepEqual([signed.account.host, signed.account.hostName, signed.account.origin, signed.account.user.username, signed.account.backup], [laptop.device, "Laptop", origin, "fay", null]);
+  await assert.rejects(keep({ host: laptop.device, passphrase: "too short", recoveryCode: code }), (error: unknown) => error instanceof ApiError && error.status === 400);
+  await assert.rejects(keep({ host: "nobody", passphrase: PASSPHRASE, recoveryCode: code }), (error: unknown) => error instanceof ApiError && error.status === 403);
+  const saved = await keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code });
+  assert.equal(saved.origin, origin);
+  const kept = await door.api<{ account: { backup: { size: number; savedAt: string } } }>("/api/me/backup/account");
+  assert.deepEqual(kept.account.backup, { size: saved.size, savedAt: saved.savedAt });
+  await assert.rejects(keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code }), (error: unknown) => error instanceof ApiError && error.status === 409 && /already keeps a backup/.test(error.message));
+  await keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code, replace: true });
+
+  const session = JSON.parse(await readFile(join(laptopDirectory, "mesh", "account.json"), "utf8")) as { token: string };
+  const stored = await new AccountBackups({ origin, token: session.token, expiresAt: "", user: { id: "password:fay" } }, s.fetcher).get();
+  const opened = await openBackup(stored!.sealed, PASSPHRASE);
+  assert.equal(opened.person, laptop.person, "what the account keeps is the person's backup, sealed on the app");
+  assert.equal(opened.madeBy, client.device);
 });

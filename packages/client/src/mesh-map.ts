@@ -24,7 +24,7 @@ function add(fate: MeshFate, methods: string, path: string, what: string, more: 
 }
 
 const logs = (methods: string, path: string, what: string, added?: true) => add("logs", methods, path, what, added ? { added } : {});
-const host = (methods: string, path: string, what: string) => add("host", methods, path, what);
+const host = (methods: string, path: string, what: string, added?: true) => add("host", methods, path, what, added ? { added } : {});
 const device = (methods: string, path: string, what: string, added?: true) => add("device", methods, path, what, added ? { added } : {});
 const gone = (methods: string, path: string, what: string, instead: string) => add("gone", methods, path, what, { instead });
 const waits = (step: MeshStep, methods: string, path: string, what: string) => add("waits", methods, path, what, { step });
@@ -65,6 +65,7 @@ logs("GET PUT", `${W}/attachments`, "How large a file attached in a workspace ma
 logs("GET", "/api/connectors", "The hosts of this person and of their workspaces' members: the devices of kind host in their logs");
 logs("DELETE", C, "Removing a host of one's own: a device removed in its person's log");
 
+host("GET POST", "/api/me/backup/account", "A person's backup kept by their account: which of their hosts is signed in to an account service and what it keeps, and a backup sealed on this device kept there through that host", true);
 host("GET POST", "/api/git/accounts", "A person's tokens for Git hosts, each kept by their own hosts and asked of them");
 host("PUT DELETE", "/api/git/accounts/github", "A person's token for github.com, kept by their own hosts");
 host("DELETE", "/api/git/accounts/:account", "Forgetting a token, on every host of the person's that keeps it");

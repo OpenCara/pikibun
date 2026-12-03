@@ -4,6 +4,7 @@ import { MeshError } from "./mesh-endpoint.js";
 import { randomToken } from "./mesh-keys.js";
 
 export const ACCOUNT_CODE_LINK = "pikibun://auth/code";
+export const ACCOUNT_FILE = "account.json";
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 
@@ -25,6 +26,21 @@ export interface AccountBackup {
 export interface GithubSignIn {
   url: string;
   verifier: string;
+}
+
+export function parseAccountSession(text: string | undefined): AccountSession | undefined {
+  try {
+    const value = JSON.parse(text ?? "null") as ({ version?: unknown } & Partial<AccountSession>) | null;
+    if (value?.version !== 1 || typeof value.origin !== "string" || typeof value.token !== "string" || !TOKEN.test(value.token) || typeof value.expiresAt !== "string"
+      || !value.user || typeof value.user !== "object" || typeof value.user.id !== "string") return undefined;
+    return { origin: accountOrigin(value.origin), token: value.token, expiresAt: value.expiresAt, user: value.user };
+  } catch {
+    return undefined;
+  }
+}
+
+export function accountSessionText(session: AccountSession): string {
+  return JSON.stringify({ version: 1, ...session });
 }
 
 export function accountOrigin(text: string): string {

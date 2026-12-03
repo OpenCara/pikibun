@@ -17,7 +17,7 @@ In the app, **Settings → Profile → Backup** makes the same file: type the pa
 
 A backup also holds your theme, your language and the order of your workspaces, as below.
 
-An [account service](self-hosting.md) can keep the file for you instead: `pikibun mesh account sign-in URL` (with GitHub, or `--username NAME`), then `pikibun mesh account backup`. On a new host, sign in the same way and run `pikibun mesh account restore`. The service can't open the backup: choose a passphrase that isn't your account's password ([how](design/mesh-account-backup.md)).
+An [account service](self-hosting.md) can keep the file for you instead: `pikibun mesh account sign-in URL` (with GitHub, or `--username NAME`), then `pikibun mesh account backup`. On a new host, sign in the same way and run `pikibun mesh account restore`. The service can't open the backup: choose a passphrase that isn't your account's password ([how](design/mesh-account-backup.md)). Once a host of yours is signed in, the app's **Settings → Profile → Backup** keeps a backup there too, through that host.
 
 ## More devices
 

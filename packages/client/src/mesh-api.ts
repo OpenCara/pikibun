@@ -1,5 +1,5 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
-import { decodeMeshCode, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
+import { decodeMeshCode, meshLimits, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { askNotifications, listSessions } from "../../shared/src/mesh-asks";
 import {
   defaultNotificationPreferences, MAX_HANDLED_NOTIFICATIONS, notificationKinds, notificationText, notificationWanted, parseNotificationPreferences,
@@ -45,6 +45,7 @@ const ASK_MS = 8_000;
 const AWAY_MS = 30_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
+const ACCOUNT_MS = 10_000;
 const MOVE_MS = 5 * 60_000;
 const CLAIMS_MS = 10 * 60_000;
 const PREFERENCES_MS = 60_000;
@@ -1166,6 +1167,38 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         backup: sealed, name: `pikibun-backup-${backup.madeAt.slice(0, 10)}.json`, madeAt: backup.madeAt, bytes: new TextEncoder().encode(sealed).length,
         holds: { workspaces, people, preferences: backup.preferences !== undefined },
       };
+    },
+    "GET /api/me/backup/account": async () => {
+      await identity();
+      const hosts = (await client.ownHosts()).filter(host => host.address);
+      const answers = await Promise.all(hosts.map(async host => ({ host, said: await ownAsk(host, "account", undefined, Math.min(askMs, ACCOUNT_MS)).catch(() => undefined) })));
+      const signed = answers.find(answer => answer.said?.signedIn === true);
+      const said = signed?.said;
+      const backup = said?.backup && typeof said.backup === "object" ? said.backup as { size?: unknown; savedAt?: unknown } : undefined;
+      return {
+        account: signed && said && typeof said.origin === "string" ? {
+          host: signed.host.device, hostName: signed.host.name, origin: said.origin, expiresAt: typeof said.expiresAt === "string" ? said.expiresAt : null,
+          user: said.user && typeof said.user === "object" ? said.user : null,
+          backup: backup && typeof backup.savedAt === "string" ? { size: Number(backup.size), savedAt: backup.savedAt } : null,
+        } : null,
+        hosts: hosts.length, unreachable: answers.filter(answer => !answer.said).map(answer => answer.host.name),
+      };
+    },
+    "POST /api/me/backup/account": async ({ body }) => {
+      if (Object.keys(body).some(field => !["host", "passphrase", "recoveryCode", "replace"].includes(field))) {
+        throw invalid("A backup is kept in an account through one of your hosts, with a passphrase, the recovery code where this device keeps none, and whether it replaces the one kept.");
+      }
+      if (typeof body.host !== "string" || typeof body.passphrase !== "string") throw invalid("Name the host that is signed in to the account, and the passphrase.");
+      if (body.recoveryCode !== undefined && (typeof body.recoveryCode !== "string" || body.recoveryCode.length > 200)) throw invalid("A recovery code is 32 letters and digits, in groups of four.");
+      if (body.replace !== undefined && typeof body.replace !== "boolean") throw invalid("replace is true or false.");
+      const host = await ownHost(body.host);
+      const recoveryCode = typeof body.recoveryCode === "string" && body.recoveryCode.trim() ? body.recoveryCode : undefined;
+      const { sealed } = await client.sealedBackup(body.passphrase, recoveryCode);
+      if (new TextEncoder().encode(sealed).length > meshLimits.bodyBytes - 4096) {
+        throw new ApiError(413, "too_large", `That backup is larger than a host takes from this app (${meshLimits.bodyBytes / 1024 / 1024} MiB): save it as a file, or keep it in the account from the host with "pikibun mesh account backup".`);
+      }
+      const saved = await ownAsk(host, "account-backup", { sealed, ...(body.replace === true ? { replace: true } : {}) });
+      return { origin: saved.origin, size: saved.size, savedAt: saved.savedAt };
     },
     "GET /api/me/preferences": async () => {
       await identity();
