@@ -180,6 +180,7 @@ export type RunnerConfig = {
   sandboxBackend?: SandboxBackendConfig;
   openStorage?: (path: string) => Promise<Storage>;
   reportActivity?: (sessionId: string, activity: SessionActivity) => Promise<void>;
+  activityChanged?: (sessionId: string, activity: SessionActivity) => void;
   reportBranches?: (sessionId: string, branches: SessionBranch[]) => Promise<void>;
   egressGrant?: (sessionId: string) => Promise<EgressGrant>;
   gitRelay?: (sessionId: string, request: RelayRequest) => Promise<Response>;
@@ -451,11 +452,15 @@ export class RunnerSession {
       opened: () => this.#opened, closing: () => this.closing, resumed: () => this.#resumed, resume: () => this.resumeWork(),
     });
     const report = config.reportActivity;
-    this.#activity = report && new ActivityReporter(() => this.activity(), async activity => {
-      await this.markWork(activity).catch(() => {});
-      await report(binding.session.id, activity);
-      if (activity !== "working") this.reportBranches();
-    });
+    const changed = config.activityChanged;
+    this.#activity = report || changed ? new ActivityReporter(() => this.activity(), async activity => {
+      if (report) {
+        await this.markWork(activity).catch(() => {});
+        await report(binding.session.id, activity);
+        if (activity !== "working") this.reportBranches();
+      }
+      changed?.(binding.session.id, activity);
+    }) : undefined;
   }
 
   private async markWork(activity: SessionActivity): Promise<void> {

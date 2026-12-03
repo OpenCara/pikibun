@@ -1,6 +1,10 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
 import { decodeMeshCode, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
-import { listSessions } from "../../shared/src/mesh-asks";
+import { askNotifications, listSessions } from "../../shared/src/mesh-asks";
+import {
+  defaultNotificationPreferences, MAX_HANDLED_NOTIFICATIONS, notificationKinds, notificationText, notificationWanted, parseNotificationPreferences,
+  type FeedNotification, type NotificationDevice, type NotificationKind, type NotificationPreferences,
+} from "../../shared/src/notifications";
 import { meshLink } from "../../shared/src/mesh-network";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
@@ -43,6 +47,9 @@ const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
 const MOVE_MS = 5 * 60_000;
 const CLAIMS_MS = 10 * 60_000;
+const PREFERENCES_MS = 60_000;
+const NOTED_MOST = 500;
+const FEED_HOSTS = 64;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
 
 export interface MeshDoorOptions {
@@ -628,7 +635,183 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return ownAsk(hosts.find(host => host.device === kept.hosts[0])!, "credential-repositories", { id });
   }
 
+  interface NotifyConfig { host: OwnHost; said: Record<string, unknown> }
+  let notifyPreferences: { at: number; preferences: NotificationPreferences } | undefined;
+  const noted = new Map<string, string>();
+
+  async function pushHost(): Promise<OwnHost | undefined> {
+    const hosts = await client.ownHosts();
+    return hosts.find(host => host.trusted) ?? hosts[0];
+  }
+
+  async function notifyConfigs(): Promise<NotifyConfig[]> {
+    const found: NotifyConfig[] = [];
+    await Promise.all((await client.ownHosts()).filter(host => host.address).map(async host => {
+      try { found.push({ host, said: await ownAsk(host, "notify-config") }); }
+      catch (error) { if (!(error instanceof ApiError)) throw error; }
+    }));
+    return found;
+  }
+
+  function newestPreferences(found: readonly NotifyConfig[]): NotificationPreferences {
+    let newest: { at: number; preferences: NotificationPreferences } | undefined;
+    for (const item of found) {
+      const preferences = parseNotificationPreferences(item.said.preferences);
+      const at = typeof item.said.preferencesAt === "string" ? Date.parse(item.said.preferencesAt) : NaN;
+      if (preferences && Number.isFinite(at) && (!newest || at > newest.at)) newest = { at, preferences };
+    }
+    const preferences = newest?.preferences ?? { ...defaultNotificationPreferences };
+    notifyPreferences = { at: now(), preferences };
+    return preferences;
+  }
+
+  async function heldPreferences(): Promise<NotificationPreferences> {
+    if (notifyPreferences && now() - notifyPreferences.at < PREFERENCES_MS) return notifyPreferences.preferences;
+    return newestPreferences(await notifyConfigs());
+  }
+
+  function notifyDevices(found: readonly NotifyConfig[]): (NotificationDevice & { host: string })[] {
+    return found.flatMap(item => (Array.isArray(item.said.devices) ? item.said.devices as Record<string, unknown>[] : []).flatMap(device => (
+      device && typeof device.id === "string" && typeof device.createdAt === "string"
+        ? [{ id: device.id, kind: "web" as const, name: typeof device.name === "string" ? device.name : null, createdAt: device.createdAt, current: device.device === client.device, host: item.host.device }]
+        : [])))
+      .sort((left, right) => (left.createdAt < right.createdAt ? 1 : left.createdAt > right.createdAt ? -1 : left.id < right.id ? -1 : 1));
+  }
+
+  async function feedHosts(): Promise<{ device: string; address: MeshAddress }[]> {
+    const found = new Map<string, MeshAddress>();
+    for (const host of await client.ownHosts()) if (host.address) found.set(host.device, host.address);
+    for (const workspace of await workspaces()) {
+      for (const host of await client.hosts(workspace.id).catch(() => [] as WorkspaceHost[])) if (host.address && !found.has(host.device)) found.set(host.device, host.address);
+    }
+    return [...found].slice(0, FEED_HOSTS).map(([device, address]) => ({ device, address }));
+  }
+
+  function feedCursor(text: string | null): Record<string, string> | undefined {
+    if (text === null) return undefined;
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), char => char.charCodeAt(0)))) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.values(parsed).some(value => typeof value !== "string")) throw invalid("That isn't a cursor of the notifications' feed.");
+      return parsed as Record<string, string>;
+    } catch {
+      throw invalid("That isn't a cursor of the notifications' feed.");
+    }
+  }
+
+  const encodedCursor = (cursors: Record<string, string>) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(cursors)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  async function askFeed(person: string, host: { device: string; address: MeshAddress }, action: "feed" | "handled", body: unknown): Promise<Record<string, unknown> | undefined> {
+    try {
+      const answer = await askNotifications(client.endpoint, person, host.address, action, body, { timeoutMs: askMs });
+      return answer.status === 200 && answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : undefined;
+    } catch (error) {
+      if (error instanceof MeshError) return undefined;
+      throw error;
+    }
+  }
+
   const handlers: Record<string, (request: Asked) => Promise<unknown>> = {
+    "GET /api/notifications/config": async () => {
+      const found = await notifyConfigs();
+      const chosen = await pushHost();
+      const pushing = chosen && found.find(item => item.host.device === chosen.device);
+      return {
+        preferences: newestPreferences(found), webPushKey: typeof pushing?.said.webPushKey === "string" ? pushing.said.webPushKey : null,
+        devices: notifyDevices(found).map(({ host: _host, ...device }) => device), pushesToPhones: false,
+      };
+    },
+    "PUT /api/notifications/preferences": async ({ body }) => {
+      if (!Object.keys(body).length) throw invalid("Say which preference changes.");
+      const found = await notifyConfigs();
+      const preferences = parseNotificationPreferences(body, newestPreferences(found));
+      if (!preferences) throw invalid("A preference is approvals, finished, failed or details, each true or false.");
+      if (!found.length) throw new ApiError(409, "refused", "Your notification preferences are kept by your hosts, and none of them is reached now.");
+      const at = new Date(now()).toISOString();
+      for (const item of found) await ownAsk(item.host, "notify-preferences", { preferences, at }).catch((error: unknown) => { if (!(error instanceof ApiError)) throw error; });
+      notifyPreferences = { at: now(), preferences };
+      return { preferences };
+    },
+    "POST /api/notifications/devices": async ({ body }) => {
+      if (body.kind === "expo") {
+        throw new ApiError(501, "refused", "Nothing pushes to the iPhone and iPad app on the mesh: Apple's push service takes only the project's own key, which no host holds. The app shows notifications while it is open.");
+      }
+      if (body.kind !== "web" || typeof body.endpoint !== "string") throw invalid("A browser is told of notifications through its push subscription: its endpoint and keys.");
+      const chosen = await pushHost();
+      if (!chosen?.address) throw new ApiError(409, "refused", "A browser's notifications are pushed by one of your hosts, and none of them has said where it is reached.");
+      const said = await ownAsk(chosen, "notify-subscribe", { endpoint: body.endpoint, keys: body.keys, ...(typeof body.name === "string" ? { name: body.name } : {}) });
+      const device = said.device as Record<string, unknown> | undefined;
+      if (!device || typeof device.id !== "string" || typeof device.createdAt !== "string") throw new ApiError(502, "invalid_answer", `${chosen.name}'s answer wasn't understood.`);
+      return { device: { id: device.id, kind: "web", name: typeof device.name === "string" ? device.name : null, createdAt: device.createdAt, current: true } };
+    },
+    "DELETE /api/notifications/devices/:device": async ({ params }) => {
+      const found = await notifyConfigs();
+      const kept = notifyDevices(found).filter(device => device.id === params.device);
+      if (!kept.length) throw new ApiError(404, "not_found", "None of your hosts that are up pushes to such a browser.");
+      for (const device of kept) await ownAsk(found.find(item => item.host.device === device.host)!.host, "notify-unsubscribe", { id: device.id });
+      return { ok: true };
+    },
+    "POST /api/notifications/test": async () => {
+      const chosen = await pushHost();
+      const hosts = (await client.ownHosts()).filter(host => host.address);
+      let web = 0;
+      let reached = 0;
+      let notification: Record<string, unknown> | undefined;
+      for (const host of hosts) {
+        let said: Record<string, unknown>;
+        try { said = await ownAsk(host, "notify-test", { feed: host.device === chosen?.device }); }
+        catch (error) { if (!(error instanceof ApiError)) throw error; continue; }
+        reached++;
+        if (typeof said.web === "number") web += said.web;
+        if (said.notification && typeof said.notification === "object") notification = said.notification as Record<string, unknown>;
+      }
+      if (!reached) throw new ApiError(409, "refused", "Notifications are sent by your hosts, and none of them is reached now.");
+      return { notification: { id: notification?.id ?? "", kind: "test", ...notificationText("test", true), createdAt: notification?.createdAt ?? new Date(now()).toISOString() }, delivered: { web, expo: 0 } };
+    },
+    "GET /api/notifications/feed": async ({ query }) => {
+      const { person } = await identity();
+      const before = feedCursor(query.get("after"));
+      const preferences = before ? await heldPreferences() : defaultNotificationPreferences;
+      const cursors: Record<string, string> = {};
+      const notifications: FeedNotification[] = [];
+      await Promise.all((await feedHosts()).map(async host => {
+        const after = before?.[host.device];
+        const said = await askFeed(person, host, "feed", after ? { after } : {});
+        if (typeof said?.cursor !== "string") {
+          if (after) cursors[host.device] = after;
+          return;
+        }
+        cursors[host.device] = said.cursor;
+        if (!after) return;
+        for (const item of Array.isArray(said.notifications) ? said.notifications as Record<string, unknown>[] : []) {
+          const kind = item?.kind as NotificationKind;
+          if (typeof item?.id !== "string" || !(notificationKinds as readonly unknown[]).includes(kind) || typeof item.createdAt !== "string" || !notificationWanted(kind, preferences)) continue;
+          const session = typeof item.session === "string" ? meshSessionName(item.session, host.device) : undefined;
+          const text = notificationText(kind, preferences.details, session ? { title: typeof item.title === "string" ? item.title : "", workspace: typeof item.workspace === "string" ? item.workspace : "" } : undefined);
+          notifications.push({ id: item.id, kind, ...text, ...(session ? { sessionId: session } : {}), createdAt: item.createdAt });
+          noted.delete(item.id);
+          noted.set(item.id, host.device);
+          if (noted.size > NOTED_MOST) noted.delete(noted.keys().next().value!);
+        }
+      }));
+      return { notifications: notifications.sort((left, right) => (left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : left.id < right.id ? -1 : 1)), cursor: encodedCursor(cursors) };
+    },
+    "POST /api/notifications/handled": async ({ body }) => {
+      const ids = body.ids;
+      if (!Array.isArray(ids) || !ids.length || ids.length > MAX_HANDLED_NOTIFICATIONS || ids.some(id => typeof id !== "string")) throw invalid("Name the notifications this device took by their IDs.");
+      const { person } = await identity();
+      const hosts = new Map((await feedHosts()).map(host => [host.device, host]));
+      const byHost = new Map<string, string[]>();
+      for (const id of ids as string[]) {
+        const device = noted.get(id);
+        if (device && hosts.has(device)) byHost.set(device, [...(byHost.get(device) ?? []), id]);
+      }
+      const handled: string[] = [];
+      await Promise.all([...byHost].map(async ([device, taken]) => {
+        const said = await askFeed(person, hosts.get(device)!, "handled", { ids: taken });
+        for (const id of Array.isArray(said?.handled) ? said.handled : []) if (typeof id === "string") handled.push(id);
+      }));
+      return { handled };
+    },
     "GET /api/git/accounts": async () => {
       const kept = await keptAccounts();
       return { accounts: kept.accounts, hosts: kept.hosts.map(host => ({ id: host.device, name: host.name, trusted: host.trusted, reached: Boolean(host.address) && !kept.unreachable.includes(host.name) })) };

@@ -12,7 +12,7 @@ export interface MeshMapRow {
 }
 
 export const meshSteps: Record<MeshStep, string> = {
-  "7": "step 7: relays of our own, backups and notifications",
+  "7": "step 7: relays of our own, backups and exports",
   open: "an open question of the design",
   later: "it went with the Pikibun server, and no step of the move builds it again",
 };
@@ -234,14 +234,13 @@ waits("open", "GET PUT DELETE", `${S}/link`, shared);
 waits("open", "GET", "/api/shared", shared);
 waits("open", "GET", "/api/shared/view", shared);
 waits("open", "GET", "/api/shared/artifacts", shared);
-const notifications = "Notifications";
-waits("7", "GET", "/api/notifications/config", notifications);
-waits("7", "PUT", "/api/notifications/preferences", notifications);
-waits("7", "POST", "/api/notifications/devices", notifications);
-waits("7", "DELETE", "/api/notifications/devices/:device", notifications);
-waits("7", "POST", "/api/notifications/test", notifications);
-waits("7", "POST", "/api/notifications/handled", notifications);
-waits("7", "GET", "/api/notifications/feed", notifications);
+host("GET", "/api/notifications/config", "A person's notification preferences and the browsers told of them, kept by their own hosts, with the Web Push key of the one that pushes to their browsers");
+host("PUT", "/api/notifications/preferences", "Which events a person is told of, and whether sessions' titles show, kept by each of their own hosts");
+host("POST", "/api/notifications/devices", "A browser's push subscription, kept by one of its person's own hosts, which sends it Web Push itself. The iPhone and iPad app is refused: nothing pushes to it");
+host("DELETE", "/api/notifications/devices/:device", "Removing a browser's push subscription from the host that keeps it");
+host("POST", "/api/notifications/test", "A test notification, pushed by the person's own hosts to their browsers");
+host("POST", "/api/notifications/handled", "Which notifications this device took from a feed, told to the hosts that keep them");
+host("GET", "/api/notifications/feed", "What the sessions a person owns or last sent a message to need of them, read from each host that runs them");
 
 export const meshMap: readonly MeshMapRow[] = rows;
 

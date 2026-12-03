@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 64 are asked of a host, 2 are kept on the device, 52 are gone, and 58 wait (10 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 19 are new, and all of those are the logs'.
+The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now read from or signed into the logs, 71 are asked of a host, 2 are kept on the device, 52 are gone, and 51 wait (3 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 19 are new, and all of those are the logs'.
 
 ### Asked of the logs this device keeps (69)
 
@@ -89,7 +89,7 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `PUT, DELETE /api/workspaces/:workspace/mcp-servers/:connection` | Lending an MCP server to a workspace, and taking it back: an offer in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 
-### Asked of a host (64)
+### Asked of a host (71)
 
 | The app asks | What it is |
 |---|---|
@@ -145,6 +145,13 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `POST /api/sessions/:session/backups/:backup/restore` | A session made again from a backup, on the host the first is on or another |
 | `GET /api/sessions/:session/connections` | The sessions a session started and the messages between it and others, on its host |
 | `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |
+| `GET /api/notifications/config` | A person's notification preferences and the browsers told of them, kept by their own hosts, with the Web Push key of the one that pushes to their browsers |
+| `PUT /api/notifications/preferences` | Which events a person is told of, and whether sessions' titles show, kept by each of their own hosts |
+| `POST /api/notifications/devices` | A browser's push subscription, kept by one of its person's own hosts, which sends it Web Push itself. The iPhone and iPad app is refused: nothing pushes to it |
+| `DELETE /api/notifications/devices/:device` | Removing a browser's push subscription from the host that keeps it |
+| `POST /api/notifications/test` | A test notification, pushed by the person's own hosts to their browsers |
+| `POST /api/notifications/handled` | Which notifications this device took from a feed, told to the hosts that keep them |
+| `GET /api/notifications/feed` | What the sessions a person owns or last sent a message to need of them, read from each host that runs them |
 
 ### Kept on this device (2)
 
@@ -194,7 +201,7 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (58)
+### Waiting (51)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -216,7 +223,6 @@ The table has 245 names. 226 are ones the app asked a Pikibun server: 50 are now
 | `GET /api/sessions/:session/export` | A session's export | Step 7 |
 | `GET /api/sessions/:session/pull-request` | A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state | Nothing planned |
 | `PUT /api/sessions/:session/audience-sharing`<br>`GET, PUT, DELETE /api/sessions/:session/link`<br>`GET /api/shared`<br>`GET /api/shared/view`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
-| `GET /api/notifications/config`<br>`PUT /api/notifications/preferences`<br>`POST /api/notifications/devices`<br>`DELETE /api/notifications/devices/:device`<br>`POST /api/notifications/test`<br>`POST /api/notifications/handled`<br>`GET /api/notifications/feed` | Notifications | Step 7 |
 <!-- the map ends -->
 
 ## The screens
