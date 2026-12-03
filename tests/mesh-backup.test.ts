@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
-import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -144,6 +144,7 @@ test("a backup restores its person on a new host with no other device of theirs 
   assert.deepEqual([restored.person, restored.workspaces, restored.skipped], [laptop.person, [ws], []]);
   assert.deepEqual([restored.told.peers, restored.told.reached], [2, 1], "it told the hosts it knows of: the laptop, which is off, and Cy's");
   assert.notEqual(before, laptop.person);
+  assert.deepEqual([await spare.logs.store.kind(before), await spare.logs.savedRecovery(before)], [undefined, undefined], "the identity the new host made for itself, which nothing else had, is dropped with its code");
   const { state } = await spare.logs.me();
   assert.deepEqual(state.devices.map(device => [device.name, device.kind]), [["Laptop", "host"], ["Spare", "host"]]);
   assert.deepEqual((await spare.logs.workspaces()).map(item => [item.id, item.name, item.role, item.members]), [[ws, "Team", "owner", 2]]);
@@ -155,6 +156,11 @@ test("a backup restores its person on a new host with no other device of theirs 
   const again = await spare.logs.restore(await openBackup(sealed, PASSPHRASE));
   assert.deepEqual([again.person, again.workspaces], [laptop.person, [ws]], "restoring onto a device the backup's person already has changes nothing");
   assert.equal((await spare.logs.me()).state.devices.length, 2);
+
+  const soloBefore = solo.person;
+  assert.equal((await solo.logs.restore(await openBackup(sealed, PASSPHRASE))).person, laptop.person);
+  assert.equal(await solo.logs.store.kind(soloBefore), "user", "an identity that founded a workspace is kept");
+  assert.ok(await solo.logs.savedRecovery(soloBefore));
 });
 
 test("the command line writes a backup and restores it, onto a host that isn't running and onto one that is", bounded, async t => {
@@ -191,7 +197,10 @@ test("the command line writes a backup and restores it, onto a host that isn't r
   await assert.rejects(run(fresh, "restore", join(files, "absent")), /can't be read/);
   await writeFile(join(files, "other.json"), "{\"format\":\"something else\"}");
   await assert.rejects(run(fresh, "restore", join(files, "other.json")), /isn't a Pikibun backup/);
+  await writeFile(join(files, "newer.json"), JSON.stringify({ format: "pikibun-backup", version: 2 }));
+  await assert.rejects(run(fresh, "restore", join(files, "newer.json")), /newer Pikibun than this one: update it, then restore/);
   const restored = await run(fresh, "restore", file);
+  assert.deepEqual((await readdir(join(fresh, "mesh"))).filter(name => name.startsWith("recovery-")), [], "the identity the host made as it started is dropped");
   assert.match(restored, new RegExp(`^This host is now a device of person ${laptop.person}, from the backup .* made on \\d{4}-`));
   assert.match(restored, /It keeps 1 workspace you have a role in from it/);
   assert.match(await run(fresh, "devices"), /1\. Laptop \(host\)\n[^]*2\. .* \(host\), this host\n/);

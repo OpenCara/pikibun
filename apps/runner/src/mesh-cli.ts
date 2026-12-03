@@ -11,7 +11,7 @@ import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
 import type { Announced, Restored } from "../../../packages/shared/src/mesh-logs.js";
-import { backupLimits, isBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
+import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
 import { offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
@@ -668,7 +668,11 @@ async function readBackup(file: string): Promise<{ path: string; text: string }>
   if (!found?.isFile()) throw new ConnectorSetupError(`${path} can't be read.`);
   if (found.size > backupLimits.bytes) throw new ConnectorSetupError(`${path} is larger than a backup can be.`);
   const text = await readFile(path, "utf8");
-  if (!isBackup(text)) throw new ConnectorSetupError(`${path} isn't a Pikibun backup, or it was cut short.`);
+  try { checkBackup(text); }
+  catch (error) {
+    if (error instanceof MeshError) throw new ConnectorSetupError(`${path}: ${error.message}.`);
+    throw error;
+  }
   return { path, text };
 }
 

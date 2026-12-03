@@ -86,6 +86,10 @@ workspaces' members, which then fetch what changed from it.
   host's endpoint for the time it takes.
 - **A host that was someone else's device becomes the backup's person's**, as one does with `recover` or a code
   from `pikibun mesh enrol`. Restoring onto a device the person already has keeps the logs and changes nothing else.
+- **The identity a host made for itself is dropped**, with its saved code, where it has no other device and no
+  workspace founded by it or with it in: a host restored onto, or started by the command to restore, made one when
+  it first started, and nothing else had it. One with another device or a workspace is kept, as `recover` and
+  `join` keep every one.
 - **A browser isn't restored from a backup**: it is enrolled by a code from one of its person's devices, as before.
   An app is (`MeshClient.restore`).
 - **A log of the backup that can't be kept is skipped**, and counted: one that would pass 8,192 operations with what
@@ -114,11 +118,13 @@ workspaces' members, which then fetch what changed from it.
 - A host's backup holds its person's log, then its workspace's member's, then the workspace; a wrong recovery code
   makes none, and neither does a host that forgot its code, unless given it. With the person's only host off, a new
   host restores it: it becomes their second device and an owner of their workspace, tells the member's host, which
-  then counts what it signs; a backup with another person's code is refused and leaves nothing; restoring twice
-  changes nothing.
+  then counts what it signs, and drops the identity it had made for itself; a backup with another person's code is
+  refused and leaves nothing; restoring twice changes nothing; a host whose own identity founded a workspace keeps
+  it.
 - The command line: `backup` writes a `0600` file without the code in it, refuses without the code once it is
   forgotten and takes `--recovery-code`, refuses a short passphrase; `restore` refuses a wrong passphrase, a missing
-  file and another kind of file, restores onto a host that isn't running and onto one that is, and takes
+  file and another kind of file, says to update for a newer backup, restores onto a host that isn't running,
+  leaving no recovery code of an identity it made as it started, and onto one that is, and takes
   `--passphrase-file`.
 - An app's backup, from the code it kept, restored onto another app.
 

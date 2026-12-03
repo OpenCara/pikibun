@@ -838,6 +838,18 @@ export class MeshLogs {
     await this.#adopt(person);
   }
 
+  async #dropUnused(former: string): Promise<void> {
+    const state = await this.store.user(former);
+    if (!state || state.devices.length !== 1 || state.devices[0]!.key !== this.device) return;
+    for (const log of await this.store.logs()) {
+      if (log.kind !== "workspace") continue;
+      const workspace = await this.store.workspace(log.id);
+      if (workspace && (workspace.founder === former || workspace.roles[former] || workspace.grants[former])) return;
+    }
+    await this.store.forget(former);
+    await this.keep.remove(recoveryFile(former));
+  }
+
   async backup(recoveryCode?: string): Promise<PersonBackup> {
     const { person, state } = await this.me();
     if (!state.recovery) throw new MeshError(409, "Your identity has no recovery code, and a backup is restored by it");
@@ -871,7 +883,9 @@ export class MeshLogs {
     const kind = this.#full(BROWSER_RESTORES);
     const state = await this.store.user(person);
     if (!state) throw new MeshError(404, `This ${this.#self} doesn't keep that person's log`);
+    const former = await this.#savedPerson();
     await this.#recovered(await recoverySigner(code, this.options.keys), person, state, kind);
+    if (former !== undefined && former !== person) await this.#dropUnused(former);
     const workspaces: string[] = [];
     for (const log of kept.workspaces) if ((await this.store.workspace(log))?.roles[person]) workspaces.push(log);
     const told = await this.announce([person, ...workspaces]);

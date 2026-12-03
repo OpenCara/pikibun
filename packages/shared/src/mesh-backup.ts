@@ -131,8 +131,12 @@ function parseHeader(text: string): { header: SealedHeader; salt: Uint8Array<Arr
   };
 }
 
+export function checkBackup(text: string): void {
+  parseHeader(text);
+}
+
 export function isBackup(text: string): boolean {
-  try { parseHeader(text); return true; } catch { return false; }
+  try { checkBackup(text); return true; } catch { return false; }
 }
 
 export function parsePersonBackup(value: unknown): PersonBackup {
