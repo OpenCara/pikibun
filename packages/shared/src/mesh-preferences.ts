@@ -1,0 +1,170 @@
+import { canonicalJson, IDENTITY_KEY } from "./identity.js";
+import { MeshError } from "./mesh-endpoint.js";
+import { OPERATION_ID } from "./mesh-log.js";
+import type { MeshKeep } from "./mesh-storage.js";
+
+export const PREFERENCES_FILE = "preferences.json";
+export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces"] as const;
+export type PreferenceName = (typeof preferenceNames)[number];
+export const themes = ["light", "dark", "pikibun"] as const;
+export type Theme = (typeof themes)[number];
+
+export interface Preferences {
+  theme?: Theme | null;
+  language?: string | null;
+  workspaceOrder?: string[] | null;
+  hiddenWorkspaces?: string[] | null;
+}
+
+export type PreferenceValue = Theme | string | string[];
+
+export interface KeptPreference {
+  value: PreferenceValue | null;
+  at: string;
+  by: string;
+}
+
+export type KeptPreferences = Partial<Record<PreferenceName, KeptPreference>>;
+
+export const preferenceLimits = { workspaces: 512, language: 35 } as const;
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/;
+const EPOCH = "1970-01-01T00:00:00.000Z";
+const LEGACY_DEVICE = "A".repeat(43);
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function workspaceList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > preferenceLimits.workspaces) return undefined;
+  if (!value.every(item => typeof item === "string" && OPERATION_ID.test(item)) || new Set(value).size !== value.length) return undefined;
+  return [...value] as string[];
+}
+
+export function preferenceValue(name: PreferenceName, value: unknown): PreferenceValue | null | undefined {
+  if (value === null) return null;
+  if (name === "theme") return (themes as readonly unknown[]).includes(value) ? value as Theme : undefined;
+  if (name === "language") return typeof value === "string" && value.length <= preferenceLimits.language && LANGUAGE.test(value) ? value : undefined;
+  return workspaceList(value);
+}
+
+const isName = (value: string): value is PreferenceName => (preferenceNames as readonly string[]).includes(value);
+
+export function parseKeptPreferences(value: unknown): KeptPreferences | undefined {
+  const input = record(value);
+  if (!input) return undefined;
+  const kept: KeptPreferences = {};
+  for (const [name, item] of Object.entries(input)) {
+    const entry = record(item);
+    if (!isName(name) || !entry) return undefined;
+    const keys = Object.keys(entry).sort();
+    if (keys.join() !== "at,by,value" || typeof entry.at !== "string" || !ISO_TIME.test(entry.at) || typeof entry.by !== "string" || !IDENTITY_KEY.test(entry.by)) return undefined;
+    const parsed = preferenceValue(name, entry.value);
+    if (parsed === undefined) return undefined;
+    kept[name] = { value: parsed, at: entry.at, by: entry.by };
+  }
+  return kept;
+}
+
+function beats(left: KeptPreference, right: KeptPreference | undefined): boolean {
+  if (!right) return true;
+  return left.at > right.at || (left.at === right.at && left.by > right.by);
+}
+
+const same = (left: KeptPreference | undefined, right: KeptPreference | undefined) => canonicalJson(left ?? null) === canonicalJson(right ?? null);
+
+export function mergePreferences(mine: KeptPreferences, theirs: KeptPreferences): { kept: KeptPreferences; changed: boolean } {
+  const kept: KeptPreferences = { ...mine };
+  let changed = false;
+  for (const name of preferenceNames) {
+    const their = theirs[name];
+    if (!their || !beats(their, kept[name]) || same(their, kept[name])) continue;
+    kept[name] = their;
+    changed = true;
+  }
+  return { kept, changed };
+}
+
+function later(at: string, than: string | undefined): string {
+  if (!than || at > than) return at;
+  return new Date(Date.parse(than) + 1).toISOString();
+}
+
+export function changePreferences(kept: KeptPreferences, change: Record<string, unknown>, by: string, now: number): { kept: KeptPreferences; changed: boolean } {
+  if (!IDENTITY_KEY.test(by)) throw new MeshError(400, "A preference is changed by a device");
+  const next: KeptPreferences = { ...kept };
+  let changed = false;
+  for (const [name, value] of Object.entries(change)) {
+    if (value === undefined) continue;
+    if (!isName(name)) throw new MeshError(400, `A person's private preferences are ${preferenceNames.join(", ")}: ${name} isn't one`);
+    const parsed = preferenceValue(name, value);
+    if (parsed === undefined) throw new MeshError(400, `That isn't a value for the preference ${name}`);
+    const before = kept[name];
+    if (before && canonicalJson(before.value) === canonicalJson(parsed)) continue;
+    next[name] = { value: parsed, at: later(new Date(now).toISOString(), before?.at), by };
+    changed = true;
+  }
+  return { kept: next, changed };
+}
+
+export function preferenceValues(kept: KeptPreferences): Preferences {
+  const values: Record<string, unknown> = {};
+  for (const name of preferenceNames) if (kept[name]) values[name] = kept[name]!.value;
+  return values as Preferences;
+}
+
+function legacy(value: Record<string, unknown>): KeptPreferences {
+  const kept: KeptPreferences = {};
+  const order = workspaceList(Array.isArray(value.order) ? value.order.slice(0, preferenceLimits.workspaces) : undefined);
+  const hidden = workspaceList(Array.isArray(value.hidden) ? value.hidden.slice(0, preferenceLimits.workspaces) : undefined);
+  if (order?.length) kept.workspaceOrder = { value: order, at: EPOCH, by: LEGACY_DEVICE };
+  if (hidden?.length) kept.hiddenWorkspaces = { value: hidden, at: EPOCH, by: LEGACY_DEVICE };
+  return kept;
+}
+
+export class MeshPreferences {
+  #turn: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly keep: Pick<MeshKeep, "read" | "write">) {}
+
+  #take<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.#turn.then(work, work);
+    this.#turn = mine.catch(() => undefined);
+    return mine;
+  }
+
+  async #read(person: string): Promise<KeptPreferences> {
+    let value: Record<string, unknown> | undefined;
+    try { value = record(JSON.parse(await this.keep.read(PREFERENCES_FILE) ?? "null")); } catch { return {}; }
+    if (!value) return {};
+    if (value.version === undefined) return legacy(value);
+    if (value.version !== 1 || value.person !== person) return {};
+    return parseKeptPreferences(value.preferences) ?? {};
+  }
+
+  async #write(person: string, kept: KeptPreferences): Promise<void> {
+    await this.keep.write(PREFERENCES_FILE, JSON.stringify({ version: 1, person, preferences: kept }));
+  }
+
+  kept(person: string): Promise<KeptPreferences> {
+    return this.#take(() => this.#read(person));
+  }
+
+  change(person: string, change: Record<string, unknown>, by: string, now: number): Promise<{ kept: KeptPreferences; changed: boolean }> {
+    return this.#take(async () => {
+      const made = changePreferences(await this.#read(person), change, by, now);
+      if (made.changed) await this.#write(person, made.kept);
+      return made;
+    });
+  }
+
+  merge(person: string, theirs: KeptPreferences): Promise<{ kept: KeptPreferences; changed: boolean }> {
+    return this.#take(async () => {
+      const merged = mergePreferences(await this.#read(person), theirs);
+      if (merged.changed) await this.#write(person, merged.kept);
+      return merged;
+    });
+  }
+}

@@ -19,7 +19,8 @@ import { Sessions } from "./screens/Sessions";
 import { SessionView } from "./screens/SessionView";
 import { Enrol, madeRecoveryCode, RecoveryCode, RecoveryReminder } from "./screens/Enrol";
 import { applyStoredLanguage } from "./lib/language";
-import { applyStoredAppearance } from "./settings/Appearance";
+import { appearanceAppliers, applyStoredAppearance } from "./settings/Appearance";
+import { followPreferences } from "./lib/preferences";
 import { findSection, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
 import { canCreateSessions, findMeshRow, meshRefusal, shortId, type PaletteSession } from "./shared";
 import { layout, palette } from "./theme";
@@ -72,6 +73,7 @@ export function Root() {
 
 function Shell() {
   const data = createAppData();
+  followPreferences(appearanceAppliers);
   const nav = createNavStack<Route>([{ name: "sessions" }]);
   const wide = () => windowSize().width >= WIDE;
   const selected = signal<string | null>(null);

@@ -1,6 +1,7 @@
 import { signal, Storage } from "nsh";
 import { addTranslations, setLocale } from "nsh/i18n";
 import translations from "../../locales/app.json";
+import { sharePreference } from "./preferences";
 
 export const languages = [
   { value: "en", label: "English" },
@@ -47,7 +48,8 @@ export async function applyStoredLanguage(): Promise<void> {
   if (isLanguage(stored)) show(stored);
 }
 
-export function chooseLanguage(value: LanguagePreference): void {
+export function chooseLanguage(value: LanguagePreference, shared = true): void {
   show(value);
   (value === "system" ? Storage.removeItem(KEY) : Storage.setItem(KEY, value)).catch(() => undefined);
+  if (shared) sharePreference({ language: value === "system" ? null : value });
 }

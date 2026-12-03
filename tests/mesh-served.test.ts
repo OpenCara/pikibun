@@ -46,7 +46,7 @@ async function app(t: TestContext, name: string): Promise<App> {
   const storage = memoryStorage();
   const client = await MeshClient.open({ transport: irohTransport(), storage, name, relays: "none", bind: "127.0.0.1:0", background: false });
   t.after(() => client.close());
-  return { client, ...createMeshDoor({ client, keep: storage.keep, askMs: 3_000 }) };
+  return { client, ...createMeshDoor({ client, askMs: 3_000 }) };
 }
 
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 400): Promise<T> {

@@ -21,9 +21,10 @@ recommend, rather than a library of its own:
 ## Which language shows
 
 By default, the first of the device's preferred languages the app has, or a shorter tag of it, then English. Under
-**Settings → Appearance → Display language**, a person picks one for this device: `setLocale` shows it at once, and
+**Settings → Appearance → Display language**, a person picks one: `setLocale` shows it at once, and
 `pikibun.language` in `Storage` keeps it, read again at start beside the theme (`apps/nsh/src/lib/language.ts`).
-**System** removes it and follows the device again.
+**System** removes it and follows the device again. The choice is one of the person's private preferences, so it
+goes to their other devices too ([private preferences](mesh-preferences.md#a-persons-private-preferences)).
 
 Chinese needs one more step. Apple's systems name it by script (`zh-Hans-CN`, `zh-Hant-TW`), which the shorter tags
 `zh-Hans`, `zh` and `zh-Hant` match; Android and browsers name it by region (`zh-CN`, `zh-TW`, `zh-HK`), and the
