@@ -199,14 +199,20 @@ function BackupSection() {
   };
   const keep = () => {
     const kept = account.data()?.account;
-    if (!kept || !ready() || action.busy()) return;
+    if (!kept || kept.backupError || !ready() || action.busy()) return;
     let told = "";
     void action.run(async () => {
       if (kept.backup && !await confirm({ title: "Replace the backup your account keeps?", confirmLabel: "Replace it", destructive: true,
         message: `${kept.origin} keeps a backup saved on ${timestamp(kept.backup.savedAt)}. This one takes its place, and that one can't be restored afterwards.` })) return;
       made.set(null);
-      const saved = await session().api<{ origin: string; savedAt: string }>("/api/me/backup/account", { method: "POST",
-        body: { host: kept.host, passphrase: passphrase(), ...(state.data()?.kept ? {} : { recoveryCode: code() }), ...(kept.backup ? { replace: true } : {}) } });
+      let saved: { origin: string; savedAt: string };
+      try {
+        saved = await session().api<{ origin: string; savedAt: string }>("/api/me/backup/account", { method: "POST",
+          body: { host: kept.host, passphrase: passphrase(), ...(state.data()?.kept ? {} : { recoveryCode: code() }), ...(kept.backup ? { replace: true } : {}) } });
+      } catch (error) {
+        await account.refresh();
+        throw error;
+      }
       passphrase.set("");
       again.set("");
       code.set("");
@@ -253,9 +259,9 @@ function BackupSection() {
               : `None of your hosts${account.data()?.unreachable.length ? ` that answered (${account.data()!.unreachable.join(", ")} didn't)` : ""} is signed in to an account service. On one, "pikibun mesh account sign-in URL" signs it in, and this device can then keep a backup there through it.`} />}>
           {kept => (
             <Row testID="backup-account" title={`In your account at ${kept().origin}`}
-              hint={`Through ${kept().hostName}, signed in as ${accountName(kept())}. ${kept().backupError ? `Whether it keeps a backup couldn't be read (${kept().backupError}).` : kept().backup ? `It keeps a backup saved on ${timestamp(kept().backup!.savedAt)}.` : "It keeps no backup yet."} The service never sees the passphrase: don't make it your account's password.`}
+              hint={`Through ${kept().hostName}, signed in as ${accountName(kept())}. ${kept().backupError ? `Whether it keeps a backup couldn't be read (${kept().backupError}), so this device keeps none there until it can.` : kept().backup ? `It keeps a backup saved on ${timestamp(kept().backup!.savedAt)}.` : "It keeps no backup yet."} The service never sees the passphrase: don't make it your account's password.`}
               trailing={<Button testID="backup-keep" small variant="outline" label={kept().backup ? "Replace it with a new one" : "Keep one there"}
-                disabled={action.busy() || !ready()} onPress={keep} />} />
+                disabled={action.busy() || !ready() || !!kept().backupError} onPress={keep} />} />
           )}
         </If>
       </ResourceState>

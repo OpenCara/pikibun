@@ -73,6 +73,10 @@ test("an account keeps one sealed backup, which only its own sign-ins read, repl
   assert.deepEqual(kept, { sealed, size: sealed.length, savedAt: saved.savedAt });
   assert.deepEqual(await fay.summary(), { size: sealed.length, savedAt: saved.savedAt }, "its size and time, without the file");
   assert.equal(await cy.summary(), undefined);
+  const older: AccountFetch = async (url, init) => (url.endsWith("/api/me/backup/summary") ? Response.json({ error: "API route not found.", code: "not_found" }, { status: 404 }) : s.fetcher(url, init));
+  assert.deepEqual(await new AccountBackups(fay.session, older).summary(), { size: sealed.length, savedAt: saved.savedAt }, "a service without the summary is asked for the backup itself, and its 404 is never taken for none");
+  const broken: AccountFetch = async (url, init) => (url.includes("/api/me/backup") ? Response.json({ error: "Gone somewhere.", code: "not_found" }, { status: 404 }) : s.fetcher(url, init));
+  await assert.rejects(new AccountBackups(fay.session, broken).summary(), refused(404, /Gone somewhere/));
   assert.equal(await cy.get(), undefined, "another account sees nothing of it");
   const second = await sealBackup(fabricated(), PASSPHRASE, { iterations: backupLimits.iterations.fewest });
   await fay.save(second);

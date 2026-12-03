@@ -80,6 +80,18 @@ describe("settings", () => {
     expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup/account`)).toEqual({ host: "h1", passphrase: PASSPHRASE, replace: true });
   });
 
+  test("Profile's backup keeps nothing in an account whose backup couldn't be read, and says why", async () => {
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/backup/account`]: { body: { account: { host: "h1", hostName: "Laptop", origin: "https://accounts.example", expiresAt: null, user: { username: "ada" }, backup: null, backupError: "Unavailable" }, hosts: 1, unreachable: [] } },
+    });
+    await app.waitFor("id:backup-keep");
+    expect(app.texts().some(text => text.includes("Whether it keeps a backup couldn't be read (Unavailable), so this device keeps none there until it can."))).toBe(true);
+    await app.type("id:backup-passphrase", PASSPHRASE);
+    await app.type("id:backup-passphrase-again", PASSPHRASE);
+    await app.waitUntil(() => app.enabled("id:backup-make"));
+    expect(app.enabled("id:backup-keep")).toBe(false);
+  });
+
   test("Profile's backup that couldn't be saved is offered to copy, so that nothing has to be typed again", async () => {
     const app = await open("../TestApp.tsx", {
       network: server({ [`POST ${ORIGIN}/api/me/backup`]: { body: made } }), storage: signedIn, platform: "macos", width: 1280, height: 820,

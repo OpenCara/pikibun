@@ -84,8 +84,11 @@ with `pikibun mesh account sign-in`, and the app works through it.
 - **Settings → Profile → Backup** asks each of the person's hosts whether it is signed in (`account`, one of a host's
   own requests, which it answers for its own person's devices alone), and names the first that is, the account and
   the backup it keeps. A host that is signed in says so even where the service doesn't answer about the backup, with
-  why, so that a slow or failing service never reads as no account. The app waits 20 seconds for it, and 90 for a
-  save, which goes from the host to the service.
+  why, so that a slow or failing service never reads as no account, and the app then keeps nothing there until it
+  can tell. The app waits 20 seconds for it, and 90 for a save, which goes from the host to the service.
+- **Only the service's `no_backup` answer means none.** Any other refusal, a 404 for a route the service lacks
+  included, is an error; a service without `/api/me/backup/summary` is asked for the backup itself. So an older
+  service is never taken to keep nothing, and a backup it keeps never replaced unasked.
 - **Keeping one there** seals the backup on the device, as making the file does, and hands the sealed text to that
   host (`account-backup`), which saves it with its session. The passphrase stays on the device: the host, though
   it is the person's own, gets only what the service gets. A backup the account keeps is replaced only once the
@@ -120,7 +123,8 @@ with `pikibun mesh account sign-in`, and the app works through it.
   out where the service can't be told keeps the session, and trying again ends it; a new host signs in, refuses a wrong passphrase, restores from it and keeps the workspace;
   forgetting it twice; signing out.
 - From the app, through a host: no host signed in, and keeping refused; once the host signs in, the account and its
-  empty backup are named; a service that fails to say what it keeps leaves the host named as signed in, with why; a short passphrase and a host that isn't the person's are refused; a backup sealed on the
+  empty backup are named; a service that fails to say what it keeps leaves the host named as signed in, with why; a
+  service without the summary is asked for the backup, and another 404 is an error, not none; a short passphrase and a host that isn't the person's are refused; a backup sealed on the
   app is kept, named, refused again without replacing, then replaced; what the account keeps opens with the
   passphrase as that person's backup, made by the app. The screen (`apps/nsh/tests/settings.test.tsx`): with no
   host signed in it says how to sign one in; with one, it names it, asks before replacing, and keeps it.

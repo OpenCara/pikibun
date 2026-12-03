@@ -66,13 +66,20 @@ export function accountCodeLink(text: string): { origin: string; code: string } 
   }
 }
 
+export class AccountRefused extends MeshError {
+  constructor(status: number, message: string, readonly code: string | undefined) { super(status, message); }
+}
+
+const noBackup = (error: unknown): boolean => error instanceof AccountRefused && error.status === 404 && error.code === "no_backup";
+
 async function answer<T>(response: Response): Promise<T> {
   const text = await response.text();
   let value: unknown;
   try { value = JSON.parse(text); } catch { value = undefined; }
   if (!response.ok) {
-    const said = value && typeof value === "object" ? (value as { error?: unknown }).error : undefined;
-    throw new MeshError(response.status, typeof said === "string" ? said.replace(/\.$/, "") : `The account service answered ${response.status}`);
+    const said = value && typeof value === "object" ? value as { error?: unknown; code?: unknown } : {};
+    throw new AccountRefused(response.status, typeof said.error === "string" ? said.error.replace(/\.$/, "") : `The account service answered ${response.status}`,
+      typeof said.code === "string" ? said.code : undefined);
   }
   if (value === undefined) throw new MeshError(502, "The account service's answer isn't JSON");
   return value as T;
@@ -142,7 +149,7 @@ export class AccountBackups {
       checkBackup(found.sealed);
       return { sealed: found.sealed, size: Number(found.size), savedAt: found.savedAt };
     } catch (error) {
-      if (error instanceof MeshError && error.status === 404) return undefined;
+      if (noBackup(error)) return undefined;
       throw error;
     }
   }
@@ -153,7 +160,11 @@ export class AccountBackups {
       if (typeof found.savedAt !== "string" || typeof found.size !== "number") throw new MeshError(502, "The account service's answer about its backup isn't one");
       return { size: found.size, savedAt: found.savedAt };
     } catch (error) {
-      if (error instanceof MeshError && error.status === 404) return undefined;
+      if (noBackup(error)) return undefined;
+      if (error instanceof AccountRefused && error.status === 404) {
+        const kept = await this.get();
+        return kept && { size: kept.size, savedAt: kept.savedAt };
+      }
       throw error;
     }
   }
@@ -168,7 +179,7 @@ export class AccountBackups {
       await ask(this.fetcher, `${this.session.origin}/api/me/backup`, { method: "DELETE", headers: this.#headers() });
       return true;
     } catch (error) {
-      if (error instanceof MeshError && error.status === 404) return false;
+      if (noBackup(error)) return false;
       throw error;
     }
   }
