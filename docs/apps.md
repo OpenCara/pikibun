@@ -10,4 +10,4 @@ Pikibun's apps are the Native Shell client ([`apps/nsh`](../apps/nsh/README.md))
 
 The same client runs in a terminal as well: [`@pikibun/tui`](tui.md) on npm, released with each `app-v` release at its version (`pikibun tui` starts it).
 
-Notifications [aren't built](design/mesh.md#what-went-with-the-pikibun-server): a Pikibun server sent them, and nothing does now.
+[Notifications](notifications.md) come from the hosts that run your sessions: the apps show them while they're open, and a browser gets them by Web Push from one of your own hosts. Nothing pushes to the iPhone, iPad or Android app while it's closed.
