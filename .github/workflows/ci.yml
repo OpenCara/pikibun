@@ -312,6 +312,10 @@ jobs:
           cargo --version
           cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
           cargo install iroh-relay --version "$IROH_RELAY_VERSION" --features server --locked
+      # A host serving iroh's relay beside its endpoint (docs/design/mesh-relays.md), against the relay installed above:
+      # the tests jobs have no iroh-relay, and skip the tests of that file that need one.
+      - name: A host's own relay
+        run: node --import tsx --test tests/mesh-relay.test.ts
       - name: iroh for a browser
         run: node packages/mesh-wasm/build.mjs
       - name: A page in Chrome is a peer of a host that runs iroh's Node.js binding

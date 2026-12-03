@@ -1,0 +1,28 @@
+# iroh's relay at relay.pikibun.com (or any name relay.toml gives it), the first of the public relays Pikibun's hosts
+# and apps use (packages/shared/src/mesh-relays.ts). The runbook is docs/relays.md, "relay.pikibun.com".
+#
+# Before the first start: point relay.pikibun.com's A (and AAAA) record at this computer, with no proxy in front (the
+# relay needs its own TCP 80 and 443 and UDP 7842), open those three ports, and set `contact` in relay.toml to the
+# address Let's Encrypt is to write to. Then, in this directory:
+#   docker compose up -d --build
+#   docker compose logs -f relay
+# It takes its certificate from Let's Encrypt on its first connection over HTTPS and renews it itself, keeping it in the
+# relay-certificates volume. It listens on the computer's own network (network_mode: host), so the address a peer is
+# seen at, which QUIC address discovery reports back, is the peer's own and not Docker's.
+services:
+  relay:
+    build: .
+    image: ${RELAY_IMAGE:-pikibun-relay}
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    environment:
+      RUST_LOG: info
+    volumes:
+      - ./relay.toml:/etc/iroh-relay/relay.toml:ro
+      - relay-certificates:/var/lib/iroh-relay
+
+volumes:
+  relay-certificates:
