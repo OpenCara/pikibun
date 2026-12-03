@@ -992,7 +992,8 @@ test("what waits and what is gone are refused in words, nothing is asked of a Pi
   await assert.rejects(tablet.api(`/api/workspaces/${ws}/memory`), refused(501, "waits", /^A workspace's memory: not on the mesh yet \(it went with the Pikibun server/));
   await assert.rejects(post(tablet.api, "/api/auth/password/login", { username: "ana", password: "secret" }), refused(410, "gone", /went with the Pikibun server: a device is enrolled by a code/));
   await assert.rejects(tablet.api(`/api/workspaces/${ws}`, { method: "DELETE" }), refused(410, "gone", /a member leaves it/));
-  await assert.rejects(tablet.api(`/api/workspaces/${ws}/export`), refused(501, "waits", /step 7/));
+  const exported = await tablet.api<{ export: { format: string; workspace: { id: string } } }>(`/api/workspaces/${ws}/export`);
+  assert.deepEqual([exported.export.format, exported.export.workspace.id], ["pikibun-mesh-workspace-export", ws], "a workspace's export is made on the device");
   await assert.rejects(tablet.api("/api/nothing"), refused(404, "unmapped"));
   await assert.rejects(tablet.api("https://pikibun.example/api/me"), refused(404, "unmapped"), "a name is never an address");
 
