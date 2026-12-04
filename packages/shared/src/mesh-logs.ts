@@ -561,7 +561,9 @@ export class MeshLogs {
 
   async #asked(request: Extract<MeshRequest, { type: "join-ask" }>, peer: string, from: MeshAddress, connection: string, proven: boolean): Promise<MeshResponse> {
     if (request.address.device !== connection) throw new MeshError(400, "That address isn't the asking device's own");
-    const workspace = await this.current(request.workspace);
+    const workspace = request.workspace;
+    const current = await this.current(workspace);
+    if (current !== workspace) throw new MeshError(409, `That workspace continues as ${current}, which its first owner handed it to: ask one of its owners or admins for its new link`);
     const state = await this.store.workspace(workspace);
     if (!state) throw new MeshError(404, `This ${this.#self} keeps no such workspace`);
     const { person } = await this.me();
@@ -1294,15 +1296,15 @@ export class MeshLogs {
   }
 
   async #admittedTo(host: MeshAddress, asked: string, named: string, person: string): Promise<WorkspaceRole | undefined> {
-    const kept = await this.store.kind(named);
-    await this.pull(host, [named]);
-    const state = await this.store.workspace(named);
-    const follows = named === asked || state?.predecessor?.log === asked;
-    if (!state || !follows || !state.roles[person]) {
-      if (!kept) await this.store.forget(named);
+    if (named !== asked) return undefined;
+    const kept = await this.store.kind(asked);
+    await this.pull(host, [asked]);
+    const state = await this.store.workspace(asked);
+    if (!state?.roles[person]) {
+      if (!kept) await this.store.forget(asked);
       return undefined;
     }
-    await this.pull(host, await this.people(named));
+    await this.pull(host, await this.people(asked));
     return state.roles[person];
   }
 

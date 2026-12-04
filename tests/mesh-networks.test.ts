@@ -186,6 +186,13 @@ test("someone asks to join a workspace by its network's link, and an owner or ad
   await fay.logs.setWorkspace(ws, JOIN_REQUESTS_SETTING, null);
   await until(() => ada.logs.store.workspace(ws), state => state?.settings[JOIN_REQUESTS_SETTING] === undefined, "the admin hearing requests are off");
   await assert.rejects(eve.logs.askToJoin(link), refused(403), "requests can be turned off again");
+
+  const moving = await fay.logs.foundWorkspace("Moving");
+  await fay.logs.setWorkspace(moving, JOIN_REQUESTS_SETTING, "on");
+  const old = decodeNetworkLink(await fay.logs.networkLink(moving))!;
+  const { successor } = await fay.logs.handOver(moving, fay.person, "owner");
+  await assert.rejects(eve.logs.askToJoin(old), (error: unknown) => error instanceof MeshError && error.status === 409 && error.message.includes(successor),
+    "a link to a workspace that was handed over says what it continues as, and asks for its new link");
 });
 
 test("a host's console shows its person's networks and changes them through the running host", bounded, async t => {

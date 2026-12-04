@@ -32,7 +32,7 @@ ID** is the workspace's log ID. No second ID is made: a second one would need a 
 and every member's host already keeps the log.
 
 - **The ID changes when the first owner hands the workspace over** ([why](mesh-log.md#handing-a-workspace-over)).
-  The console shows the current one; a request that names an older ID is answered for the workspace it became.
+  The console shows the current one, and a request to join by an older link is refused with the ID it became.
 - **The ID is not a secret.** Every member's devices keep it, and it is in addresses. So it names a network and
   admits nobody by itself: joining by it is a request that an owner or admin answers ([below](#joining-by-a-networks-link)).
 
@@ -130,10 +130,14 @@ at once.
   log gives them one, or `refused` once, after which they may ask again. Asking again is how the answer is learned:
   `pikibun mesh join LINK` asks every five seconds until it is answered or the command's wait runs out.
 - **The asker asks every host the link names**, so that each of its owners' and admins' hosts keeps the request,
-  and an answer from one doesn't hide another's. It takes `admitted` only for the link's workspace, or for its
-  successor (a log whose founding operation names the link's as its predecessor), and only once that log, fetched
-  from the host that said so, gives the asker a role; anything else it forgets and asks the next host. Otherwise
-  it answers `waiting` where any host still has the request, and `refused` only where none does.
+  and an answer from one doesn't hide another's. It takes `admitted` only for the link's own workspace, and only
+  once that log, fetched from the host that said so, gives the asker a role; anything else it forgets and asks the
+  next host. Otherwise it answers `waiting` where any host still has the request, and `refused` only where none
+  does.
+- **A link names one log.** Where its workspace was handed over, a host answers `409` with the log it continues as
+  rather than take the request for it: an asker isn't a member of the old log, so it couldn't check that the new one
+  is its successor, and a host could otherwise found a log that names the link's as its predecessor and let the
+  asker into that. Its owners and admins give out the new link.
 - **Answered from a console**: a console asks the hosts of its network's owners and admins for who waits
   (`join-asks`, answered to the devices of the workspace's owners and admins only), and merges what they keep.
   **Admit** fetches the person's log from a host that keeps the request and signs their role, the operation an
@@ -175,8 +179,9 @@ member's host off, which the owner's host then gives nothing more of the workspa
 rename, a setting that names a device above its author kept and ignored, an admin's later value that doesn't undo
 what the first owner did to their own device, and the host given the log again once on; asking by the link while
 requests are off and on, waiting on every host it names, a refusal said once, an admin on another host listing and
-admitting, the asker then keeping the log, a stranger told nothing, and a host that says it let the asker into
-another workspace passed over, with that workspace forgotten; a host's console listing its networks and
+admitting, the asker then keeping the log, a stranger told nothing, a host that says it let the asker into
+another workspace passed over, with that workspace forgotten, and an old link to a workspace handed over refused
+with what it continues as; a host's console listing its networks and
 changing them through the running host, a member's console read-only; the server's console turning a device off,
 which its relay then refuses; the app's routes, on an app enrolled into the owner's person, answering a host's and an
 app's requests; the command line's `peers`, `peer`, `requests`, `link`, `admit` and a `join` by link that waits for
