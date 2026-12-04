@@ -2,7 +2,7 @@
 
 Status: **built**, as the owner confirmed it, on the branch of [the cut-over](mesh.md#the-cut-over)
 (`packages/shared/src/mesh-peers.ts`, `mesh-console-core.ts`, `mesh-console-page.ts`, the join requests in
-`mesh-logs.ts` and `mesh.ts`, the `manage` command in `apps/runner/src/mesh/control.ts`, the network's routes in
+`mesh-logs.ts` and `mesh.ts`, the `console` command in `apps/runner/src/mesh/control.ts`, the network's routes in
 `packages/client/src/mesh-api.ts` and the **Network** section of a workspace's page in the app, with
 `tests/mesh-networks.test.ts`). It extends [the console](mesh-console.md), and changes none of
 [the rules](mesh-log.md). [Not built](#not-built) says what is left.
@@ -48,7 +48,7 @@ device's `MeshLogs`, behind `/api/workspaces/:workspace/network…`).
   **Overview → Members** invites, changes roles and removes members, as before. Every host of every member, and how
   each is reached, is under **Settings → Hosts**, so no other screen lists the networks together.
 - **On a host without the app**, the command line: `pikibun mesh peers`, `peer`, `requests`, `link`, `admit` and
-  `refuse`, each a `manage` command of [the command line's channel](mesh-hosts.md#the-command-line-and-a-running-host)
+  `refuse`, each a `console` command of [the command line's channel](mesh-hosts.md#the-command-line-and-a-running-host)
   where the host runs, so that its own endpoint signs and tells.
 - **On the server**: its console keeps managing workspaces for its administrators, as a device of the person who
   enrolled it (`POST /api/admin/mesh/act`, audited as `mesh.console.<action>`), beside the relay it shares. It lists

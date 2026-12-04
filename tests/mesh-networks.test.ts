@@ -204,7 +204,7 @@ test("a host's networks, as the app and the server's console read them, and the 
   const ws = await fay.logs.foundWorkspace("Team");
   await joined(fay, gus, ws, "member");
   const core = (mesh: HostMesh) => new ConsoleCore({ logs: mesh.logs, name: "test", address: () => mesh.address(), ping: (address, timeoutMs) => mesh.logs.ping(address, timeoutMs), sync: () => mesh.logs.sync() });
-  const manage = (mesh: HostMesh, action: unknown) => runMeshCommand(mesh.logs, { type: "manage", action: action as never }, mesh.sessions);
+  const manage = (mesh: HostMesh, action: unknown) => runMeshCommand(mesh.logs, { type: "console", action: action as never }, mesh.sessions);
 
   const network = (await core(fay).networks())[0]!;
   assert.deepEqual([network.id, network.manages, network.joinRequests], [ws, true, false]);
@@ -227,6 +227,8 @@ test("a host's networks, as the app and the server's console read them, and the 
   await assert.rejects(manage(gus, { action: "peer", workspace: ws, device: fay.device, state: "inactive" }), refused(403));
   await assert.rejects(manage(fay, { action: "peer", workspace: ws, device: "nope", state: "inactive" }), refused(400));
   await assert.rejects(runMeshCommand(fay.logs, { type: "join-ask", link: "mesh-network1.nothing" }), refused(400));
+  await assert.rejects(runMeshCommand(fay.logs, { type: "manage" } as never), (error: unknown) => error instanceof MeshError && error.status === 400 && /doesn't know the command "manage"/.test(error.message),
+    "a command the host doesn't know is refused, not taken for a sync");
 });
 
 test("the server's console turns devices off and answers requests, as its person", bounded, async t => {

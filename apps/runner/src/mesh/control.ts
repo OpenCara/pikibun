@@ -81,14 +81,14 @@ export type MeshCommand =
   | { type: "export"; workspace: string; file: string; session?: string; host?: string }
   | { type: "copy"; name: string; settings: Record<string, Json>; extensions: CopiedWorkspace["extensions"] }
   | { type: "allowed"; forget?: boolean }
-  | { type: "manage"; action: ConsoleAction }
+  | { type: "console"; action: ConsoleAction }
   | { type: "join-ask"; link: string }
   | { type: "sync" };
 
 export type MeshCommandAnswer = { ok: true; value: unknown } | { ok: false; status: number; error: string };
 
 const ROLES: readonly string[] = ["owner", "admin", "collaborator", "member", "viewer", "none"];
-async function manageCommand(logs: HostLogs, command: Extract<MeshCommand, { type: "manage" }>): Promise<unknown> {
+async function consoleCommand(logs: HostLogs, command: Extract<MeshCommand, { type: "console" }>): Promise<unknown> {
   const action = parseConsoleAction(command.action);
   if (!action) throw new MeshError(400, "That isn't a change to a workspace's network");
   const core = new ConsoleCore({ logs, name: logs.device, address: () => logs.address(), ping: (address, timeoutMs) => logs.ping(address, timeoutMs), sync: () => logs.sync() });
@@ -276,7 +276,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     if (found.length !== 1) throw new MeshError(404, found.length ? "More than one offer matches: give more of its ID" : "That workspace has no such offer");
     return { offer: found[0], ...await logs.answerOffer(command.workspace, found[0]!.id, command.answer as OfferAnswer | null) };
   }
-  if (command.type === "manage") return manageCommand(logs, command);
+  if (command.type === "console") return consoleCommand(logs, command);
   if (command.type === "join-ask") {
     const link = decodeNetworkLink(command.link);
     if (!link) throw new MeshError(400, "That isn't a network's link: an owner or admin of the workspace shows one, and it starts with mesh-network1.");
@@ -332,7 +332,9 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   }
   if (command.type === "follow") return logs.follow(command.workspace, command.successor);
   if (command.type === "import") return { workspace: await logs.importWorkspace(command.name, command.source, command.sections ?? {}) };
-  return logs.sync();
+  if (command.type === "sync") return logs.sync();
+  const unknown: never = command;
+  throw new MeshError(400, `This host doesn't know the command "${String((unknown as { type?: unknown }).type)}": run the same version of pikibun as the host`);
 }
 
 async function controlDirectory(directory: string): Promise<string> {
