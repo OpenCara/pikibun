@@ -135,9 +135,11 @@ at once.
   next host. Otherwise it answers `waiting` where any host still has the request, and `refused` only where none
   does.
 - **A link names one log.** Where its workspace was handed over, a host answers `409` with the log it continues as
-  rather than take the request for it: an asker isn't a member of the old log, so it couldn't check that the new one
-  is its successor, and a host could otherwise found a log that names the link's as its predecessor and let the
-  asker into that. Its owners and admins give out the new link.
+  rather than take the request for it, as soon as it has the first owner's hand-over, whether or not it has the new
+  log yet: an asker isn't a member of the old log, so it couldn't check that the new one is its successor, and a
+  host could otherwise found a log that names the link's as its predecessor and let the asker into that. The asker
+  takes such an answer over any host's `waiting`, since a host that hasn't heard of the hand-over yet still takes
+  requests for the old log. Its owners and admins give out the new link.
 - **Answered from a console**: a console asks the hosts of its network's owners and admins for who waits
   (`join-asks`, answered to the devices of the workspace's owners and admins only), and merges what they keep.
   **Admit** fetches the person's log from a host that keeps the request and signs their role, the operation an

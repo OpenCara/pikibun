@@ -562,10 +562,13 @@ export class MeshLogs {
   async #asked(request: Extract<MeshRequest, { type: "join-ask" }>, peer: string, from: MeshAddress, connection: string, proven: boolean): Promise<MeshResponse> {
     if (request.address.device !== connection) throw new MeshError(400, "That address isn't the asking device's own");
     const workspace = request.workspace;
-    const current = await this.current(workspace);
-    if (current !== workspace) throw new MeshError(409, `That workspace continues as ${current}, which its first owner handed it to: ask one of its owners or admins for its new link`);
     const state = await this.store.workspace(workspace);
     if (!state) throw new MeshError(404, `This ${this.#self} keeps no such workspace`);
+    if (state.successors.length) {
+      const current = await this.current(workspace);
+      const next = current !== workspace ? current : state.successors.join(" or ");
+      throw new MeshError(409, `That workspace continues as ${next}, which its first owner handed it to: ask one of its owners or admins for its new link`);
+    }
     const { person } = await this.me();
     const mine = state.roles[person];
     const open = (mine === "owner" || mine === "admin") && state.settings[JOIN_REQUESTS_SETTING] === "on";
@@ -1263,12 +1266,14 @@ export class MeshLogs {
     let refusal: unknown;
     let waiting: AskedToJoin | undefined;
     let refused: AskedToJoin | undefined;
+    let moved: MeshError | undefined;
     for (const host of link.hosts) {
       if (host.device === this.device) continue;
       let answer: Extract<MeshResponse, { type: "join-asked" }>;
       try { answer = await this.#reach().ask(host, { type: "join-ask", workspace: link.workspace, person, address: this.#reach().address() }, "join-asked", { timeoutMs: ASK_TIMEOUT }); }
       catch (error) {
         if (!(error instanceof MeshError)) throw error;
+        if (error.status === 409) moved = error;
         refusal = refusal instanceof MeshError && refusal.status < 500 ? refusal : error;
         continue;
       }
@@ -1289,6 +1294,7 @@ export class MeshLogs {
       if (answer.state === "waiting") { if (!waiting || named) waiting = found; }
       else if (!refused || named) refused = found;
     }
+    if (moved) throw moved;
     if (waiting) return waiting;
     if (refused) return refused;
     if (refusal instanceof MeshError) throw refusal;
