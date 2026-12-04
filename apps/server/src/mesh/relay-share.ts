@@ -56,17 +56,23 @@ export class RelayShares {
 
   isOpen(): boolean { return this.#sharing.openUntil !== undefined && this.#sharing.openUntil > this.now(); }
 
-  async share(workspace: string, shared: boolean): Promise<void> {
-    const workspaces = new Set(this.#sharing.workspaces);
-    if (shared) workspaces.add(workspace);
-    else workspaces.delete(workspace);
-    await this.#save({ ...this.#sharing, workspaces: [...workspaces].sort() });
+  share(workspace: string, shared: boolean): Promise<void> {
+    return this.#update(current => {
+      const workspaces = new Set(current.workspaces);
+      if (shared) workspaces.add(workspace);
+      else workspaces.delete(workspace);
+      return { ...current, workspaces: [...workspaces].sort() };
+    });
   }
 
-  async open(minutes: number): Promise<void> {
-    if (!Number.isInteger(minutes) || minutes < 0 || minutes > MAX_OPEN_MINUTES) throw new RangeError(`The relay opens to new devices for 0 to ${MAX_OPEN_MINUTES} minutes`);
-    const workspaces = [...this.#sharing.workspaces];
-    await this.#save(minutes ? { workspaces, openUntil: this.now() + minutes * 60_000 } : { workspaces });
+  open(minutes: number): Promise<void> {
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > MAX_OPEN_MINUTES) {
+      return Promise.reject(new RangeError(`The relay opens to new devices for 0 to ${MAX_OPEN_MINUTES} minutes`));
+    }
+    return this.#update(current => {
+      const workspaces = [...current.workspaces];
+      return minutes ? { workspaces, openUntil: this.now() + minutes * 60_000 } : { workspaces };
+    });
   }
 
   asked(device: string, admitted: boolean): void {
@@ -108,11 +114,15 @@ export class RelayShares {
     };
   }
 
-  #save(next: RelaySharing): Promise<void> {
-    const write = this.#writing.then(() => writePrivate(join(this.directory, FILE), `${JSON.stringify({
-      version: 1, workspaces: next.workspaces, ...(next.openUntil !== undefined ? { openUntil: iso(next.openUntil) } : {}),
-    }, null, 2)}\n`, 'replace'));
-    this.#writing = write.catch(() => {});
-    return write.then(() => { this.#sharing = next; });
+  #update(change: (current: RelaySharing) => RelaySharing): Promise<void> {
+    const update = this.#writing.then(async () => {
+      const next = change(this.sharing);
+      await writePrivate(join(this.directory, FILE), `${JSON.stringify({
+        version: 1, workspaces: next.workspaces, ...(next.openUntil !== undefined ? { openUntil: iso(next.openUntil) } : {}),
+      }, null, 2)}\n`, 'replace');
+      this.#sharing = next;
+    });
+    this.#writing = update.catch(() => {});
+    return update;
   }
 }

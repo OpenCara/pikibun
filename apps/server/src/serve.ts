@@ -123,7 +123,7 @@ export async function startServer(config: ServerConfig, options: StartOptions = 
     if ((c.req.method !== 'GET' && c.req.method !== 'HEAD') || c.req.path.startsWith('/api/')) {
       return c.json({ error: 'Not found.', code: 'not_found' }, 404);
     }
-    if (!webApp) return c.redirect(CONSOLE_PATH);
+    if (!webApp) return c.redirect(`${CONSOLE_PATH}${new URL(c.req.url).search}`);
     const handler = servePreview && new URL(c.req.url).origin === preview!.origin ? servePreview : serveStatic;
     const served = await handler(c.req.raw);
     const response = c.newResponse(served.body, served);

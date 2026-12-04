@@ -291,7 +291,9 @@ async function act(work) {
 function signInCard(health) {
   const username = el("input", { autocomplete: "username", placeholder: "Username", required: true });
   const password = el("input", { type: "password", autocomplete: "current-password", placeholder: "Password", required: true });
+  const refused = new URLSearchParams(location.search).get("error");
   const parts = [el("h2", {}, "Sign in"), el("p", { class: "muted" }, "The console is for this server's administrators.")];
+  if (refused) parts.push(el("p", { class: "error" }, refused.slice(0, 300)));
   if (health.passwordAuth) parts.push(el("form", { onsubmit: async event => {
     event.preventDefault();
     try { await api("POST", "/api/auth/password/login", { username: username.value, password: password.value }); await start(); }

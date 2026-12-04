@@ -340,10 +340,18 @@ test("the relay admits every device of the members of the workspaces shared with
   assert.equal(await first.relayAdmits(stranger.device), true, "anyone, while an administrator keeps it open for a device that is joining");
   await first.openRelay(0);
   assert.equal(await first.relayAdmits(stranger.device), false, "until it is closed");
+  await first.openRelay(15);
+  await Promise.all([first.openRelay(0), first.shareRelay(solo, true)]);
+  assert.equal(await first.relayAdmits(stranger.device), false, "a share made while a close is written keeps the close");
+  await Promise.all([first.shareRelay(solo, false), first.openRelay(15)]);
+  assert.equal(await first.relayAdmits(ivy.device), true, "and an open made while an unshare is written keeps the unshare, admitting her only for being open");
+  await first.openRelay(0);
+  assert.equal(await first.relayAdmits(ivy.device), false, "so she is refused once it is closed");
+  assert.deepEqual(JSON.parse(await readFile(join(directory, "relay.json"), "utf8")), { version: 1, workspaces: [team] });
   await assert.rejects(first.openRelay(61), RangeError);
 
   const seen = enabled(await first.refresh()).relay!;
-  assert.deepEqual(seen.refused.map(item => [item.device, item.times]), [[stranger.device, 1], [ivy.device, 1]],
+  assert.deepEqual(seen.refused.map(item => [item.device, item.times]), [[ivy.device, 1], [stranger.device, 2]],
     "the devices it refused lately, the latest first; a device admitted since leaves the list");
   assert.equal(seen.admitted, (await laptop.logs.me()).state.devices.length + 1, "the devices of the shared workspace's members");
   assert.equal(seen.status, "up", "the relay answered its ping");
@@ -450,6 +458,8 @@ test("a server with WEB_APP=off serves the console alone: every page leads to it
     assert.equal(response.status, 302, path);
     assert.equal(response.headers.get("location"), "/console", path);
   }
+  const refused = await get("/?error=Sign-ups%20are%20closed");
+  assert.equal(refused.headers.get("location"), "/console?error=Sign-ups%20are%20closed", "a page's query goes with it, such as why a sign-in was refused");
   const page = await get("/console");
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Pikibun console/);
