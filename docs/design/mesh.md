@@ -525,6 +525,9 @@ it.
 - **The server as a console** (proposed, its first part built): with `MESH_CONSOLE=on` the server joins an
   administrator's identity as a device, keeps their logs, checks which hosts answer, and shows machines and networks
   as Tailscale's admin console does, deciding nothing ([The server as a management console](mesh-console.md)).
+  **Proposed**, nothing built: each workspace managed as a network named by its log's ID, from a console on any
+  peer whose person is an owner or admin there, which deactivates and deletes peers and answers requests to join
+  by the network's ID ([Workspaces as networks](mesh-networks.md)).
 
 Nothing was run between two computers, with a real model, a real forge, or a released build: each note lists that
 under what it didn't check, and [the pull request](https://github.com/OpenCara/pikibun/pull/593) gathers it.
