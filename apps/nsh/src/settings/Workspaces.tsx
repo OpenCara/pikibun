@@ -20,8 +20,10 @@ import { Icon } from "../icons";
 import { control, layout, palette, text, weight } from "../theme";
 import { Checkbox, Field, Select, TextField } from "../form";
 import {
-  Badge, Banner, Button, CardBody, confirm, DropdownMenu, EmptyState, Feedback, FormSheet, IdentityBadge, Note, ResourceState, Row, Section, Segmented, Small, StatusDot,
+  Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, DropdownMenu, EmptyState, Feedback, FormSheet, IdentityBadge, Note, ResourceState, Row, Section, Segmented, Small, StatusDot,
 } from "../ui";
+import type { ConsoleJoinRequest, ConsoleJoinRequests, ConsoleNetwork, ConsoleNetworkDevice } from "../../../../packages/shared/src/mesh-console";
+import type { PeerState } from "../../../../packages/shared/src/mesh-peers";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
 import { Card, gitAccountLabel, GroupTitle } from "./accounts";
 import { SectionPage, type SectionProps } from "./parts";
@@ -134,6 +136,7 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <If when={admin()}><Presets workspace={workspace()} /></If>
       <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
       <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
+      <NetworkSection workspace={workspace()} owner={role() === "owner"} />
       <WorkspaceExport workspace={workspace()} />
       <Leaving workspace={workspace()} go={props.go} />
     </>
@@ -548,10 +551,29 @@ function RepositoryPicker(props: { open: boolean; workspace: Workspace; accounts
 }
 
 function JoinSheet(props: { open: boolean; close: () => void; go: SectionProps["go"] }) {
+  const data = useAppData();
   const typed = signal("");
+  const asking = createAction();
+  const asked = signal("");
   const found = () => parseMeshLink(typed());
-  const usable = () => found()?.kind === "join";
+  const network = () => typed().trim().startsWith("mesh-network1.");
+  const usable = () => found()?.kind === "join" || network();
   const join = () => {
+    if (network()) {
+      void asking.run(async () => {
+        const answer = await session().api<{ state: "waiting" | "admitted" | "refused"; workspaceId: string }>("/api/workspaces/ask", { method: "POST", body: { link: typed().trim() } });
+        if (answer.state !== "admitted") {
+          asked.set(answer.state === "waiting" ? "Asked to join. An owner or admin answers: come back and continue with the same link to learn the answer." : "An owner or admin of that workspace refused your request.");
+          return;
+        }
+        await data.refreshWorkspaces();
+        typed.set("");
+        asked.set("");
+        props.close();
+        props.go({ name: "settings", section: "workspaces", id: answer.workspaceId });
+      });
+      return;
+    }
     const link = found();
     if (!link || link.kind !== "join") return;
     typed.set("");
@@ -562,12 +584,13 @@ function JoinSheet(props: { open: boolean; close: () => void; go: SectionProps["
     <FormSheet open={props.open} title="Join a workspace" onClose={props.close} testID="join-workspace-sheet"
       footer={<>
         <Button label="Cancel" onPress={props.close} />
-        <Button variant="primary" label="Continue" testID="join-workspace-continue" disabled={!usable()} onPress={join} />
+        <Button variant="primary" label={asking.busy() ? "Asking…" : network() ? "Ask to join" : "Continue"} testID="join-workspace-continue" disabled={!usable() || asking.busy()} onPress={join} />
       </>}>
-      <Field label="Invitation" hint="An owner or admin of the workspace shows it: a code, or its link"
+      <Field label="Invitation" hint="An owner or admin of the workspace shows it: a code, its link, or the network's link to ask to join by"
         error={typed().trim() && !usable() ? (found()?.kind === "enrol" ? "That code enrols a device, not a member" : "That isn't an invitation: copy all of it") : undefined}>
-        <TextField monospace testID="join-workspace-code" value={typed()} onChange={value => typed.set(value)} placeholder="Code or link" autoFocus onSubmit={join} />
+        <TextField monospace testID="join-workspace-code" value={typed()} onChange={value => { typed.set(value); asked.set(""); }} placeholder="Code or link" autoFocus onSubmit={join} />
       </Field>
+      <Feedback error={asking.error()} notice={asked()} />
     </FormSheet>
   );
 }
@@ -652,6 +675,109 @@ function Members(props: { workspace: Workspace; admin: boolean; owner: boolean }
         </If>
       </If>
     </>
+  );
+}
+
+const peerLabel: Record<PeerState, string> = { inactive: "Turned off", deleted: "Deleted" };
+const kindLabel: Record<string, string> = { host: "Host", app: "App", browser: "Browser" };
+
+function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
+  const base = () => `/api/workspaces/${segment(props.workspace.id)}/network`;
+  const resource = createResource<{ network: ConsoleNetwork }>(base, 15_000);
+  const members = createResource<{ members: MeshMember[] }>(() => `/api/workspaces/${segment(props.workspace.id)}/members`, 15_000);
+  const waiting = signal<ConsoleJoinRequests | null>(null);
+  const link = signal("");
+  const admitAs = signal<AssignableWorkspaceRole>("member");
+  const action = createAction();
+  const notice = signal("");
+  const network = () => resource.data()?.network;
+  const names = () => new Map((members.data()?.members ?? []).map(member => [member.userId, member.displayName || shortId(member.userId)]));
+  const done = (said: string) => { notice.set(said); resource.refresh(); };
+  const setPeer = async (device: ConsoleNetworkDevice, state: PeerState | null) => {
+    if (state === "deleted" && !await confirm({ title: `Delete ${device.name}?`, confirmLabel: "Delete", destructive: true,
+      message: `${device.name} is deleted from ${props.workspace.name}: its hosts stop answering it here once they hear of it, until an owner or admin allows it again. Its person keeps it, and their other workspaces still answer it.` })) return;
+    void action.run(async () => {
+      const answer = await session().api<MeshTold>(`${base()}/devices/${segment(device.device)}`, { method: "PUT", body: { state } });
+      done(`${device.name} ${state === "inactive" ? "is turned off here" : state === "deleted" ? "is deleted from here" : "is on here again"}. ${toldText(answer.told)}`);
+    });
+  };
+  const takeRequests = (on: boolean) => void action.run(async () => {
+    const answer = await session().api<MeshTold>(`${base()}/requests`, { method: "PUT", body: { on } });
+    link.set("");
+    waiting.set(null);
+    done(`${on ? "Anyone with the workspace's link can now ask to join, and an owner or admin answers here." : "Nobody asks to join by the link now."} ${toldText(answer.told)}`);
+  });
+  const showLink = () => void action.run(async () => { link.set((await session().api<{ link: string }>(`${base()}/link`)).link); });
+  const check = () => void action.run(async () => {
+    const found = await session().api<ConsoleJoinRequests>(`${base()}/requests`);
+    waiting.set(found);
+    notice.set(found.requests.length ? "" : `Nobody is waiting to join. Asked ${found.answered} of ${found.asked} hosts of its owners and admins.`);
+  });
+  const admit = (request: ConsoleJoinRequest) => void action.run(async () => {
+    const answer = await session().api<MeshTold>(`${base()}/requests/${segment(request.person)}`, { method: "POST", body: { role: admitAs() } });
+    waiting.set(null);
+    members.refresh();
+    done(`${request.name ?? shortId(request.person)} joined as ${roleLabel[admitAs()].toLowerCase()}. ${toldText(answer.told)}`);
+  });
+  const refuse = (request: ConsoleJoinRequest) => void action.run(async () => {
+    await session().api(`${base()}/requests/${segment(request.person)}`, { method: "DELETE" });
+    const current = waiting();
+    waiting.set(current && { ...current, requests: current.requests.filter(item => item.person !== request.person) });
+    notice.set(`Refused ${request.name ?? shortId(request.person)}: they learn it the next time they ask.`);
+  });
+  return (
+    <Section title="Network" testID="workspace-mesh-network" info={<View style={{ gap: 8 }}>
+      <Note>A workspace is a network, named by its ID. Its devices are its members' devices, which their own logs list.</Note>
+      <Note>An owner or admin turns a device off in it, or deletes it from it: its hosts stop answering it here once they hear of it. Only someone above the device's person does: an admin for a collaborator's, a member's or a viewer's, an owner for an admin's. Only its person removes it from their devices.</Note>
+      <Note>With requests to join on, anyone with the workspace's link asks to join, and an owner or admin lets them in or refuses. The link isn't secret and lets nobody in by itself.</Note>
+    </View>}>
+      <Row title="Network ID" hint={props.workspace.id} selectableHint trailing={<CopyButton value={props.workspace.id} label="Copy ID" />} />
+      <ResourceState inline loading={resource.loading() && !resource.data()} error={resource.error()} retry={resource.refresh}>
+        <If when={network()?.manages}>
+          <Row title="Requests to join" hint={network()?.joinRequests ? "Anyone with the link asks, and an owner or admin answers" : "Off: people join by an invitation only"} trailing={<>
+            <If when={network()?.joinRequests}>
+              <Button small variant="outline" label="Link" testID="network-link" disabled={action.busy()} onPress={showLink} />
+              <Button small variant="outline" label="Who waits" testID="network-requests" disabled={action.busy()} onPress={check} />
+            </If>
+            <Button small variant="outline" label={network()?.joinRequests ? "Turn off" : "Turn on"} testID="network-requests-toggle" disabled={action.busy()} onPress={() => takeRequests(!network()?.joinRequests)} />
+          </>} />
+          <If when={link()}>{value => <CardBody><Field label="Link to ask to join" hint="On a host: pikibun mesh join followed by the link"><CopyField testID="network-link-value" value={value()} label="Copy link" /></Field></CardBody>}</If>
+          <If when={waiting()?.requests.length}>
+            <CardBody>
+              <Field label="Admit as" hint={roleHint[admitAs()]}>
+                <Select<AssignableWorkspaceRole> label="Admit as" value={admitAs()} onChange={value => admitAs.set(value)} options={assignableRoles(props.owner).map(item => ({ value: item, label: roleLabel[item] }))} />
+              </Field>
+            </CardBody>
+            <Each of={waiting()?.requests ?? []} key={request => request.person}>
+              {request => (
+                <Row testID={`network-request-${request().person}`} leading={<IdentityBadge name={request().name ?? request().person} id={request().person} />} title={request().name ?? shortId(request().person)}
+                  hint={`Asked ${new Date(request().at).toLocaleString()} · ${shortId(request().person)}`} trailing={<>
+                    <Button small variant="primary" label="Admit" disabled={action.busy()} onPress={() => admit(request())} />
+                    <Button small variant="outline" label="Refuse" disabled={action.busy()} onPress={() => refuse(request())} />
+                  </>} />
+              )}
+            </Each>
+          </If>
+        </If>
+        <Each of={network()?.devices ?? []} key={device => device.device}>
+          {device => (
+            <Row testID={`network-device-${device().name}`} title={device().name}
+              hint={`${kindLabel[device().kind] ?? device().kind} · ${names().get(device().person) ?? shortId(device().person)} · ${shortId(device().device)}${device().set ? " · a change by someone not above its person, which hosts ignore" : ""}`} trailing={<>
+                <If when={device().state}>{state => <Badge tone="danger">{peerLabel[state()]}</Badge>}</If>
+                <If when={device().changeable}>
+                  <DropdownMenu label={`Actions for ${device().name}`} items={device().state ? [
+                    { label: device().state === "deleted" ? "Allow again" : "Turn on", icon: "check", disabled: action.busy(), onSelect: () => void setPeer(device(), null) },
+                  ] : [
+                    { label: "Turn off here", icon: "shield", disabled: action.busy(), onSelect: () => void setPeer(device(), "inactive") },
+                    { label: "Delete from here", icon: "trash", destructive: true, disabled: action.busy(), onSelect: () => void setPeer(device(), "deleted") },
+                  ]} />
+                </If>
+              </>} />
+          )}
+        </Each>
+      </ResourceState>
+      <If when={action.error() || notice()}><CardBody><Feedback error={action.error()} notice={notice()} /></CardBody></If>
+    </Section>
   );
 }
 

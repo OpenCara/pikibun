@@ -12,14 +12,17 @@ import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identit
 import type { Json } from "../../shared/src/log-rules";
 import { findNearby, hostToken, nearbySweep, reachedAt, type NearbyAsk, type NearbyHost } from "../../shared/src/mesh-nearby";
 import {
-  decodeMeshAddress, decodeMeshCode, invitedRoles, isMeshSessionRequest, parseMeshAddress,
+  decodeMeshAddress, decodeMeshCode, decodeNetworkLink, invitedRoles, isMeshSessionRequest, parseMeshAddress,
   type MeshAddress, type MeshModel, type MeshOwnAction, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary,
 } from "../../shared/src/mesh";
 import { askOwn, askSession, listSessions, newSessionId, startSession, watchSession, type SessionWatch, type WatchedFrame } from "../../shared/src/mesh-asks";
 import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport } from "../../shared/src/mesh-endpoint";
 import { keySigner, newDeviceKey, randomBytes, recoverySigner, signingKey, signsAsItsDevice, type DeviceProver, type DeviceSigner, type MeshKeys } from "../../shared/src/mesh-keys";
 import { LogStore } from "../../shared/src/mesh-log-store";
-import { MeshLogs, type Announced, type KeptWorkspace, type Member, type Restored } from "../../shared/src/mesh-logs";
+import { JOIN_REQUESTS_SETTING, MeshLogs, type Announced, type AskedToJoin, type KeptWorkspace, type Member, type Restored, type WaitingRequest } from "../../shared/src/mesh-logs";
+import { ConsoleCore } from "../../shared/src/mesh-console-core";
+import type { ConsoleNetwork } from "../../shared/src/mesh-console";
+import type { PeerState } from "../../shared/src/mesh-peers";
 import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh-backup";
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
@@ -150,6 +153,7 @@ export class MeshClient {
   #version = -1;
   #background = false;
   #closed = false;
+  #console?: ConsoleCore;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, private readonly options: MeshClientOptions) {
     this.#report = options.report ?? (() => {});
@@ -477,6 +481,40 @@ export class MeshClient {
   }
 
   setRole(workspace: string, member: string, role: MemberRole): Promise<Announced> { return this.#done(this.logs.setRole(workspace, member, role)); }
+
+  async networkView(workspace: string): Promise<ConsoleNetwork> {
+    const id = await this.logs.current(workspace);
+    this.#console ??= new ConsoleCore({ logs: this.logs, name: this.options.name, address: () => this.address(), ping: (address, timeoutMs) => this.endpoint.ping(address, { timeoutMs }), sync: () => this.sync() });
+    const found = (await this.#console.networks()).find(item => item.id === id);
+    if (!found) throw new MeshError(404, "This device keeps no such workspace, or you have no role in it");
+    return found;
+  }
+
+  async setPeer(workspace: string, device: string, state: PeerState | null): Promise<Announced> {
+    return this.#done(this.logs.setPeer(await this.logs.current(workspace), device, state));
+  }
+
+  async takeJoinRequests(workspace: string, on: boolean): Promise<Announced> {
+    return this.#done(this.logs.setWorkspace(await this.logs.current(workspace), JOIN_REQUESTS_SETTING, on ? "on" : null));
+  }
+
+  async networkLink(workspace: string): Promise<string> { return this.logs.networkLink(await this.logs.current(workspace)); }
+
+  async joinRequests(workspace: string): Promise<{ requests: WaitingRequest[]; asked: number; answered: number }> { return this.logs.joinRequests(await this.logs.current(workspace)); }
+
+  async admitRequest(workspace: string, member: string, role: (typeof invitedRoles)[number]): Promise<Announced> {
+    return this.#done(this.logs.admitRequest(await this.logs.current(workspace), member, role));
+  }
+
+  async refuseRequest(workspace: string, member: string): Promise<{ hosts: number; reached: number }> { return this.logs.refuseRequest(await this.logs.current(workspace), member); }
+
+  async askToJoin(link: string): Promise<AskedToJoin> {
+    const decoded = decodeNetworkLink(link);
+    if (!decoded) throw new MeshError(400, "That isn't a network's link: an owner or admin of the workspace shows one, and it starts with mesh-network1.");
+    const asked = await this.#done(this.logs.askToJoin(decoded));
+    if (asked.state === "admitted") this.#soon();
+    return asked;
+  }
 
   async leave(workspace: string): Promise<Announced> {
     return this.setRole(workspace, (await this.logs.me()).person, "none");

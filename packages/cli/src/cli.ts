@@ -1,5 +1,6 @@
 import { connectMain } from "../../../apps/runner/src/connect-cli.js";
 import { cacheMain } from "../../../apps/runner/src/cache-cli.js";
+import { consoleMain } from "../../../apps/runner/src/console-cli.js";
 import { extensionsMain } from "../../../apps/runner/src/extensions-cli.js";
 import { hostMain } from "../../../apps/runner/src/host-cli.js";
 import { meshMain } from "../../../apps/runner/src/mesh-cli.js";
@@ -15,6 +16,8 @@ Commands:
               network: it keeps your logs and runs your sessions
   mesh        This host's identity, devices, workspaces, credentials and
               offers, and whether another host can be reached
+  console     The mesh's console in a browser on this computer: your workspaces
+              as networks, their members and devices, and which hosts answer
   cache       List or prune this host's repository cache
   extensions  Add, list or remove this host's extensions
   host        This computer's host for the Pikibun app, which runs it itself
@@ -26,7 +29,7 @@ Options:
   --help      Show this help
   --version   Show the installed version
 
-Run "pikibun connect --help" or "pikibun mesh --help" for their options.
+Run "pikibun connect --help", "pikibun mesh --help" or "pikibun console --help" for their options.
 `;
 
 const GONE: Record<string, string> = {
@@ -39,7 +42,7 @@ const ENDPOINT_EXIT_GRACE_MS = 5_000;
 withholdProgramResumeToken();
 const [command, ...args] = process.argv.slice(2);
 const run = command === "connect" ? connectMain : command === "cache" ? cacheMain : command === "extensions" ? extensionsMain : command === "mesh" ? meshMain
-  : command === "host" ? hostMain : command === "tui" ? tuiMain : undefined;
+  : command === "console" ? consoleMain : command === "host" ? hostMain : command === "tui" ? tuiMain : undefined;
 if (run) {
   run(args).catch((error: unknown) => {
     process.stderr.write(error instanceof ConnectorSetupError

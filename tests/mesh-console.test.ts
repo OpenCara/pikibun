@@ -176,6 +176,7 @@ async function fixture(t: TestContext, mesh?: MeshConsoleLike, overrides: Partia
 }
 
 const relayUnused = {
+  act: () => Promise.resolve({ overview: fixedOverview }),
   relayAdmits: () => Promise.resolve(false),
   shareRelay: () => Promise.resolve(fixedOverview),
   openRelay: () => Promise.resolve(fixedOverview),
@@ -379,6 +380,7 @@ test("the relay asks the server about each endpoint with its token, and the cons
   const admitted = Buffer.alloc(32, 7).toString("base64url");
   const mesh: MeshConsoleLike = {
     overview: () => Promise.resolve(fixedOverview), refresh: () => Promise.resolve(fixedOverview), enrol: () => Promise.resolve({ person: "p" }),
+    act: () => Promise.resolve({ overview: fixedOverview }),
     relayAdmits: device => {
       asked.push(device);
       if (device === Buffer.alloc(32, 9).toString("base64url")) return Promise.reject(new Error("the logs can't be read"));
