@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
-import { runMeshCommand, type MeshCommand } from "../apps/runner/src/mesh/control.js";
+import { runMeshCommand } from "../apps/runner/src/mesh/control.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
-import { startConsole } from "../apps/runner/src/console-cli.js";
 import { MeshConsole } from "../apps/server/src/mesh/console.js";
 import { ApiError } from "../packages/client/src/api.js";
 import { createMeshDoor } from "../packages/client/src/mesh-api.js";
@@ -19,8 +17,8 @@ import { decodeMeshCode, decodeNetworkLink, encodeNetworkLink, parseMeshRequest,
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { randomBytes } from "node:crypto";
 import { JOIN_REQUESTS_SETTING } from "../packages/shared/src/mesh-logs.js";
-import { parseConsoleAction } from "../packages/shared/src/mesh-console-core.js";
-import type { ConsoleActionAnswer, ConsoleNetwork, ConsoleOverview } from "../packages/shared/src/mesh-console.js";
+import { ConsoleCore, parseConsoleAction } from "../packages/shared/src/mesh-console-core.js";
+import type { ConsoleNetwork } from "../packages/shared/src/mesh-console.js";
 import { consolePage } from "../packages/shared/src/mesh-console-page.js";
 import { outranks, peerEntries, peerOfKey, peerSettingKey, peerState, PEER_OFF } from "../packages/shared/src/mesh-peers.js";
 import type { WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
@@ -201,36 +199,33 @@ test("someone asks to join a workspace by its network's link, and an owner or ad
     "and so does a host that has the hand-over but not yet the log it continues as");
 });
 
-test("a host's console shows its person's networks and changes them through the running host", bounded, async t => {
+test("a host's networks, as the app and the server's console read them, and the changes its command channel signs", bounded, async t => {
   const [fay, gus] = await Promise.all([host(t, "Fay"), host(t, "Gus")]);
   const ws = await fay.logs.foundWorkspace("Team");
   await joined(fay, gus, ws, "member");
-  const consoleOf = (mesh: HostMesh, command: Partial<Extract<MeshCommand, { type: "console" }>> = {}) => runMeshCommand(mesh.logs, { type: "console", ...command }, mesh.sessions);
+  const core = (mesh: HostMesh) => new ConsoleCore({ logs: mesh.logs, name: "test", address: () => mesh.address(), ping: (address, timeoutMs) => mesh.logs.ping(address, timeoutMs), sync: () => mesh.logs.sync() });
+  const manage = (mesh: HostMesh, action: unknown) => runMeshCommand(mesh.logs, { type: "manage", action: action as never }, mesh.sessions);
 
-  const overview = await consoleOf(fay) as Extract<ConsoleOverview, { enabled: true }>;
-  assert.deepEqual([overview.enabled, overview.host, overview.console.person, overview.console.name], [true, true, fay.person, "Fay"]);
-  const network = overview.networks[0]!;
+  const network = (await core(fay).networks())[0]!;
   assert.deepEqual([network.id, network.manages, network.joinRequests], [ws, true, false]);
   assert.deepEqual(network.devices.map(device => [device.name, device.changeable, device.state]), [["Fay", true, undefined], ["Gus", true, undefined]]);
 
-  const turned = await consoleOf(fay, { action: { action: "peer", workspace: ws, device: gus.device, state: "deleted" } }) as Extract<ConsoleActionAnswer, { overview: unknown }>;
-  const after = turned.overview as Extract<ConsoleOverview, { enabled: true }>;
-  assert.equal(after.networks[0]!.devices.find(device => device.device === gus.device)?.state, "deleted");
-  const invited = await consoleOf(fay, { action: { action: "invite", workspace: ws, role: "viewer" } }) as { code?: string };
+  assert.ok("reached" in (await manage(fay, { action: "peer", workspace: ws, device: gus.device, state: "deleted" }) as object));
+  assert.equal((await core(fay).networks())[0]!.devices.find(device => device.device === gus.device)?.state, "deleted");
+  const invited = await manage(fay, { action: "invite", workspace: ws, role: "viewer" }) as { code?: string };
   assert.equal(decodeMeshCode(invited.code)?.kind, "join");
-  await consoleOf(fay, { action: { action: "join-requests", workspace: ws, on: true } });
-  const linked = await consoleOf(fay, { action: { action: "link", workspace: ws } }) as { link?: string; overview: Extract<ConsoleOverview, { enabled: true }> };
+  await manage(fay, { action: "join-requests", workspace: ws, on: true });
+  const linked = await manage(fay, { action: "link", workspace: ws }) as { link?: string };
   assert.equal(decodeNetworkLink(linked.link)?.workspace, ws);
-  assert.equal(linked.overview.networks[0]!.joinRequests, true);
-  const requests = await consoleOf(fay, { action: { action: "requests", workspace: ws } }) as { requests: unknown[]; workspace: string };
+  assert.equal((await core(fay).networks())[0]!.joinRequests, true);
+  const requests = await manage(fay, { action: "requests", workspace: ws }) as { requests: unknown[]; workspace: string };
   assert.deepEqual([requests.workspace, requests.requests], [ws, []]);
 
-  await until(() => gus.logs.store.workspace(ws), state => state?.settings[JOIN_REQUESTS_SETTING] === "on", "the member hearing of it", 100).catch(() => undefined);
-  const theirs = await consoleOf(gus) as Extract<ConsoleOverview, { enabled: true }>;
-  assert.equal(theirs.networks[0]?.manages, false, "a member's console shows the network read-only");
-  assert.ok(theirs.networks[0]?.devices.every(device => !device.changeable));
-  await assert.rejects(consoleOf(gus, { action: { action: "peer", workspace: ws, device: fay.device, state: "inactive" } }), refused(403));
-  await assert.rejects(consoleOf(fay, { action: { action: "peer", workspace: ws, device: "nope", state: "inactive" } as never }), refused(400));
+  const theirs = (await core(gus).networks())[0];
+  assert.equal(theirs?.manages, false, "a member sees the network read-only");
+  assert.ok(theirs?.devices.every(device => !device.changeable));
+  await assert.rejects(manage(gus, { action: "peer", workspace: ws, device: fay.device, state: "inactive" }), refused(403));
+  await assert.rejects(manage(fay, { action: "peer", workspace: ws, device: "nope", state: "inactive" }), refused(400));
   await assert.rejects(runMeshCommand(fay.logs, { type: "join-ask", link: "mesh-network1.nothing" }), refused(400));
 });
 
@@ -314,46 +309,6 @@ test("the command line turns devices off, takes requests to join, and lets someo
   assert.match(said, new RegExp(`You joined workspace ${ws} as viewer`));
 });
 
-test("the console on a host serves its page on 127.0.0.1, answers only with its token, and passes the host's refusals on", async t => {
-  const directory = await temporary(t);
-  const asked: MeshCommand[] = [];
-  const started = await startConsole(directory, {
-    token: "a".repeat(32),
-    ask: command => {
-      asked.push(command);
-      if (command.type === "console" && command.action) return Promise.reject(new MeshError(403, "Only an owner does that"));
-      return Promise.resolve({ enabled: true, host: true });
-    },
-  });
-  t.after(() => started.close());
-  assert.match(started.url, /^http:\/\/127\.0\.0\.1:\d+\/console#token=a{32}$/);
-  const base = `http://127.0.0.1:${started.port}`;
-  const page = await fetch(`${base}/console`);
-  assert.equal(page.status, 200);
-  assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'self'/);
-  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
-  const script = await (await fetch(`${base}/console/console.js`)).text();
-  for (const path of ["/api/console", "/api/console/sync", "/api/console/act"]) assert.ok(script.includes(`"${path}"`), path);
-  assert.doesNotMatch(script, /\/api\/admin\/mesh/, "the host's console has no server's routes");
-  assert.doesNotThrow(() => new Function(script));
-  assert.equal((await fetch(`${base}/api/console`)).status, 401, "nothing without the token");
-  assert.equal((await fetch(`${base}/api/console`, { headers: { Authorization: "Bearer wrong" } })).status, 401);
-  const auth = { Authorization: `Bearer ${"a".repeat(32)}` };
-  assert.deepEqual(await (await fetch(`${base}/api/console`, { headers: auth })).json(), { enabled: true, host: true });
-  assert.equal((await fetch(`${base}/api/console/sync`, { method: "POST", headers: auth })).status, 200);
-  const act = await fetch(`${base}/api/console/act`, { method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify({ action: "link", workspace: id("w") }) });
-  assert.deepEqual([act.status, await act.json()], [403, { error: "Only an owner does that" }]);
-  const foreign = await fetch(`${base}/api/console/act`, { method: "POST", headers: { ...auth, Origin: "https://evil.example" }, body: "{}" });
-  assert.equal(foreign.status, 403, "a page of another origin is refused");
-  assert.deepEqual(asked, [{ type: "console" }, { type: "console", refresh: true }, { type: "console", action: { action: "link", workspace: id("w") } }]);
-  const rebound = await new Promise<number>((resolve, reject) => {
-    const sent = httpRequest({ host: "127.0.0.1", port: started.port, path: "/api/console", headers: { Host: "evil.example", ...auth } }, response => { response.resume(); resolve(response.statusCode ?? 0); });
-    sent.on("error", reject);
-    sent.end();
-  });
-  assert.equal(rebound, 421, "a name that only points at this computer is refused");
-});
-
 test("requests to join, their answers and a network's link are parsed strictly, and so are the console's actions", () => {
   const person = id("p");
   const workspace = id("w");
@@ -379,6 +334,6 @@ test("requests to join, their answers and a network's link are parsed strictly, 
   assert.equal(parseConsoleAction({ action: "invite", workspace, role: "member", extra: true }), null);
   assert.equal(parseConsoleAction({ action: "link" }), null);
   assert.ok(PEER_OFF.length > 0);
-  const server = consolePage("server").js;
+  const server = consolePage().js;
   assert.ok(server.includes("\"/api/admin/mesh/act\""));
 });

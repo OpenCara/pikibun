@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { decodeMeshAddress, decodeMeshCode, decodeNetworkLink, invitedRoles } from "../../../../packages/shared/src/mesh.js";
 import { ConsoleCore, parseConsoleAction } from "../../../../packages/shared/src/mesh-console-core.js";
-import type { ConsoleAction, ConsoleOverview } from "../../../../packages/shared/src/mesh-console.js";
+import type { ConsoleAction } from "../../../../packages/shared/src/mesh-console.js";
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
@@ -81,43 +81,19 @@ export type MeshCommand =
   | { type: "export"; workspace: string; file: string; session?: string; host?: string }
   | { type: "copy"; name: string; settings: Record<string, Json>; extensions: CopiedWorkspace["extensions"] }
   | { type: "allowed"; forget?: boolean }
-  | { type: "console"; action?: ConsoleAction; refresh?: boolean }
+  | { type: "manage"; action: ConsoleAction }
   | { type: "join-ask"; link: string }
   | { type: "sync" };
 
 export type MeshCommandAnswer = { ok: true; value: unknown } | { ok: false; status: number; error: string };
 
 const ROLES: readonly string[] = ["owner", "admin", "collaborator", "member", "viewer", "none"];
-const PROBE_STALE_MS = 60_000;
-const cores = new WeakMap<HostLogs, ConsoleCore>();
-
-async function consoleOf(logs: HostLogs): Promise<ConsoleCore> {
-  const known = cores.get(logs);
-  if (known) return known;
-  const { state } = await logs.me();
-  const name = state.devices.find(device => device.key === logs.device)?.name ?? "This host";
-  const core = new ConsoleCore({ logs, name, address: () => logs.address(), ping: (address, timeoutMs) => logs.ping(address, timeoutMs), sync: () => logs.sync() });
-  cores.set(logs, core);
-  return core;
-}
-
-async function consoleCommand(logs: HostLogs, command: Extract<MeshCommand, { type: "console" }>): Promise<unknown> {
-  if (!logs.reachable) throw new MeshError(409, "The console runs beside a running host: start it with \"pikibun connect\", or the app's host");
-  const core = await consoleOf(logs);
-  const overview = async (): Promise<ConsoleOverview> => ({ enabled: true, host: true, ...await core.view() });
-  if (command.action) {
-    const action = parseConsoleAction(command.action);
-    if (!action) throw new MeshError(400, "That isn't an action the console takes");
-    const done = await core.act(action);
-    if (done.requests) return done.requests;
-    return { overview: await overview(), ...(done.code ? { code: done.code } : {}), ...(done.link ? { link: done.link } : {}), ...(done.reached ? { reached: done.reached } : {}) };
-  }
-  if (command.refresh) {
-    await core.refresh();
-    return overview();
-  }
-  if (core.probedAt === undefined || Date.now() - core.probedAt > PROBE_STALE_MS) void core.probe().catch(() => {});
-  return overview();
+async function manageCommand(logs: HostLogs, command: Extract<MeshCommand, { type: "manage" }>): Promise<unknown> {
+  const action = parseConsoleAction(command.action);
+  if (!action) throw new MeshError(400, "That isn't a change to a workspace's network");
+  const core = new ConsoleCore({ logs, name: logs.device, address: () => logs.address(), ping: (address, timeoutMs) => logs.ping(address, timeoutMs), sync: () => logs.sync() });
+  const done = await core.act(action);
+  return done.requests ?? { ...(done.code ? { code: done.code } : {}), ...(done.link ? { link: done.link } : {}), ...(done.reached ? { reached: done.reached } : {}) };
 }
 
 async function hosted(logs: HostLogs, sessions: MeshSessions, workspace: string, host: string | undefined): Promise<unknown> {
@@ -300,7 +276,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     if (found.length !== 1) throw new MeshError(404, found.length ? "More than one offer matches: give more of its ID" : "That workspace has no such offer");
     return { offer: found[0], ...await logs.answerOffer(command.workspace, found[0]!.id, command.answer as OfferAnswer | null) };
   }
-  if (command.type === "console") return consoleCommand(logs, command);
+  if (command.type === "manage") return manageCommand(logs, command);
   if (command.type === "join-ask") {
     const link = decodeNetworkLink(command.link);
     if (!link) throw new MeshError(400, "That isn't a network's link: an owner or admin of the workspace shows one, and it starts with mesh-network1.");

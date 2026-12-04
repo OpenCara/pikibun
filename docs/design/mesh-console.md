@@ -113,9 +113,9 @@ In the order proposed:
    the console.
 3. **An administrator linked to their own person**, so that each sees and signs as themselves.
 
-[Workspaces as networks](mesh-networks.md) built the console on any peer (`pikibun console` on a host, as its own
-person), which settles 3 there, and added turning a peer of a workspace off or deleting it, and answering requests
-to join one by its link.
+[Workspaces as networks](mesh-networks.md) put the console on any peer, in the app's page for each workspace, as
+its own person, which settles 3 there, and added turning a peer of a workspace off or deleting it, and answering
+requests to join one by its link. This console keeps those controls for its administrators.
 
 IP addresses for hosts, subnet routes and exit nodes are what Tailscale and ZeroTier are for and Pikibun's mesh isn't:
 it carries requests between Pikibun's own devices, not a network card's packets.

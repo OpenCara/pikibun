@@ -526,7 +526,7 @@ it.
   administrator's identity as a device, keeps their logs, checks which hosts answer, and shows machines and networks
   as Tailscale's admin console does, deciding nothing ([The server as a management console](mesh-console.md)).
   And since, each workspace managed as a network named by its log's ID, from a console on any peer whose person is
-  an owner or admin there (`pikibun console`, the app's **Network** section), which turns peers off or deletes them
+  an owner or admin there (each workspace's **Network** section in the app), which turns peers off or deletes them
   and answers requests to join by the network's link ([Workspaces as networks](mesh-networks.md)).
 
 Nothing was run between two computers, with a real model, a real forge, or a released build: each note lists that

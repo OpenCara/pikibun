@@ -1,10 +1,10 @@
-# Workspaces as networks, managed from a console on any peer
+# Workspaces as networks, managed in the app
 
 Status: **built**, as the owner confirmed it, on the branch of [the cut-over](mesh.md#the-cut-over)
 (`packages/shared/src/mesh-peers.ts`, `mesh-console-core.ts`, `mesh-console-page.ts`, the join requests in
-`mesh-logs.ts` and `mesh.ts`, `apps/runner/src/console-cli.ts`, the `console` command in `apps/runner/src/mesh/control.ts`,
-the network's routes in `packages/client/src/mesh-api.ts` and the **Network** section of a workspace's page in the app,
-with `tests/mesh-networks.test.ts`). It extends [the console](mesh-console.md), and changes none of
+`mesh-logs.ts` and `mesh.ts`, the `manage` command in `apps/runner/src/mesh/control.ts`, the network's routes in
+`packages/client/src/mesh-api.ts` and the **Network** section of a workspace's page in the app, with
+`tests/mesh-networks.test.ts`). It extends [the console](mesh-console.md), and changes none of
 [the rules](mesh-log.md). [Not built](#not-built) says what is left.
 
 What was asked:
@@ -36,26 +36,26 @@ and every member's host already keeps the log.
 - **The ID is not a secret.** Every member's devices keep it, and it is in addresses. So it names a network and
   admits nobody by itself: joining by it is a request that an owner or admin answers ([below](#joining-by-a-networks-link)).
 
-## A console on any peer
+## Managed in the app, on each workspace's page
 
-The console is a part of every peer, which acts as the peer's own person, with the peer's own key
-(`ConsoleCore` in `packages/shared/src/mesh-console-core.ts`, over a device's `MeshLogs`).
+The app is a device of its person, with its own key, so it is the console on any peer: each workspace's page
+manages that network, as its own person (`ConsoleCore` in `packages/shared/src/mesh-console-core.ts`, over the
+device's `MeshLogs`, behind `/api/workspaces/:workspace/network…`).
 
-- **On a host**: `pikibun console` serves the console's page on `127.0.0.1`, at a port it prints (or `--port`), with
-  a token made for the run in the address's fragment (`#token=`), which the page keeps for the tab and sends as a
-  bearer token. It answers only a `Host` of `127.0.0.1` or `localhost` at its port, so a name that merely points at the
-  computer is refused, and a write only from no origin or its own. It runs beside the host: each call is a `console`
-  command of [the command line's channel](mesh-hosts.md#the-command-line-and-a-running-host), so the host's own
-  endpoint pings, signs and tells, and its pings are kept in the host process. Where no host runs, it says so and
-  stops: two endpoints with one key would contend.
-- **In the app**: a workspace's page has a **Network** section under **Overview**, beside **Members**: its ID, its
-  members' devices with their states, and for owners and admins the device actions and the requests to join
-  (`/api/workspaces/:workspace/network…`, from the same core). A separate screen listing every network was proposed
-  and not built: the app lists the workspaces already.
-- **On the server**: as it was, a device of the person who enrolled it, and one console among others
-  (`POST /api/admin/mesh/act`, audited as `mesh.console.<action>`).
-- **Many networks in one place**: a console lists every workspace its person is in, each as a network, with its
-  members, their devices, which hosts answer and how ([what it shows](mesh-console.md#what-it-shows)).
+- **Overview → Network**: the network's ID; its members' devices, each with its state, and for a host whether it
+  answers and how it is reached (its network, direct or through a relay, from what the workspace's hosts report as
+  **Settings → Hosts** does); and for owners and admins each device's actions and the requests to join.
+  **Overview → Members** invites, changes roles and removes members, as before. Every host of every member, and how
+  each is reached, is under **Settings → Hosts**, so no other screen lists the networks together.
+- **On a host without the app**, the command line: `pikibun mesh peers`, `peer`, `requests`, `link`, `admit` and
+  `refuse`, each a `manage` command of [the command line's channel](mesh-hosts.md#the-command-line-and-a-running-host)
+  where the host runs, so that its own endpoint signs and tells.
+- **On the server**: its console keeps managing workspaces for its administrators, as a device of the person who
+  enrolled it (`POST /api/admin/mesh/act`, audited as `mesh.console.<action>`), beside the relay it shares. It lists
+  every workspace its person is in, each as a network, with which hosts answer and how
+  ([what it shows](mesh-console.md#what-it-shows)).
+- **`pikibun console`**, a page a host served on `127.0.0.1` with a token, was built and then removed: the app does
+  what it did, and the command line covers a host without the app. `pikibun console` now says where its work went.
 - **Admin permission is the person's role, per network.** A console shows a network's controls where its person is
   an owner or an admin there (`manages`), and each device's where its person may change that device
   (`changeable`), and shows the rest read-only. The controls only sign operations: every host judges them under the
@@ -183,10 +183,11 @@ what the first owner did to their own device, and the host given the log again o
 requests are off and on, waiting on every host it names, a refusal said once, an admin on another host listing and
 admitting, the asker then keeping the log, a stranger told nothing, a host that says it let the asker into
 another workspace passed over, with that workspace forgotten, and an old link to a workspace handed over refused
-with what it continues as; a host's console listing its networks and
-changing them through the running host, a member's console read-only; the server's console turning a device off,
-which its relay then refuses; the app's routes, on an app enrolled into the owner's person, answering a host's and an
-app's requests; the command line's `peers`, `peer`, `requests`, `link`, `admit` and a `join` by link that waits for
-the answer; and `pikibun console`'s page, token, `Host` and origin checks. `apps/nsh/tests/settings.test.tsx` shows the
-**Network** section and sends its requests. By hand, in Chromium: a host's console with two workspaces, a member's
-host turned off, the link shown and a request admitted from the page. Not checked: two computers and a relay.
+with what it continues as; a host's networks as the core reads them, and the changes its command channel signs, a
+member's read-only; the server's console turning a device off, which its relay then refuses; the app's routes, on
+an app enrolled into the owner's person, answering a host's and an app's requests; and the command line's `peers`,
+`peer`, `requests`, `link`, `admit` and a `join` by link that waits for the answer.
+`apps/nsh/tests/settings.test.tsx` shows the **Network** section, with a host that answers and one not reached,
+and sends its requests. By hand, in Chromium, before `pikibun console` was removed: its page, with the same core and
+the server's page, with two workspaces, a member's host turned off, the link shown and a request admitted. Not
+checked: two computers and a relay.

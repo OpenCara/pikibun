@@ -64,7 +64,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/deleted-workspaces`]: { body: { workspaces: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/members`]: { body: { members: [{ userId: "u1", githubLogin: "ada", role: "owner" }] } },
     [`GET ${ORIGIN}/api/workspaces/w1/network`]: { body: { network: { id: "w1", name: "Analytical Engine", role: "owner", manages: true, members: [], hosts: [], joinRequests: false, pendingOffers: 0,
-      devices: [{ device: "d1", name: "Laptop", kind: "host", person: "u1", changeable: true }] } } },
+      devices: [{ device: "d1", name: "Laptop", kind: "host", person: "u1", changeable: true }, { device: "c1", name: "ada-mac", kind: "host", person: "u1", changeable: true }] } } },
     [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [host] } },
     [`GET ${ORIGIN}/api/workspaces/w1/models`]: { body: { models: [{ id: "m1", workspaceId: "w1", name: "Claude Sonnet", connectorId: "c1", provider: "anthropic", modelId: "claude-sonnet" }] } },
     [`GET ${ORIGIN}/api/workspaces/w1/repositories`]: { body: { repositories: [{ id: "r1", provider: "github", host: "github.com", repositoryId: "1", fullName: "OpenCara/pikibun", ref: "main", private: false, lfs: false, forbidDefaultBranchPush: true, readAs: "members" }], required: true, sources: 1 } },

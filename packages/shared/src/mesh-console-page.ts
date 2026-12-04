@@ -1,14 +1,9 @@
 export const CONSOLE_PATH = "/console";
 
-export type ConsolePageMode = "server" | "host";
-
 const routes = {
-  server: {
-    overview: "/api/admin/mesh", enrol: "/api/admin/mesh/enrol", sync: "/api/admin/mesh/sync", act: "/api/admin/mesh/act",
-    share: "/api/admin/mesh/relay/share", open: "/api/admin/mesh/relay/open", login: "/api/auth/password/login", csrf: "/api/auth/csrf",
-    me: "/api/me", health: "/api/health", logout: "/api/auth/logout", github: "/api/auth/github",
-  },
-  host: { overview: "/api/console", sync: "/api/console/sync", act: "/api/console/act" },
+  overview: "/api/admin/mesh", enrol: "/api/admin/mesh/enrol", sync: "/api/admin/mesh/sync", act: "/api/admin/mesh/act",
+  share: "/api/admin/mesh/relay/share", open: "/api/admin/mesh/relay/open", login: "/api/auth/password/login", csrf: "/api/auth/csrf",
+  me: "/api/me", health: "/api/health", logout: "/api/auth/logout", github: "/api/auth/github",
 } as const;
 
 function html(base: string): string {
@@ -83,7 +78,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: upp
 const shared = `
 const main = document.getElementById("main");
 const who = document.getElementById("who");
-const state = { csrf: "", token: "", code: "", data: null, filter: "all", search: "", busy: false, message: "", error: "", where: "main", timer: 0, shown: {}, requests: {} };
+const state = { csrf: "", code: "", data: null, filter: "all", search: "", busy: false, message: "", error: "", where: "main", timer: 0, shown: {}, requests: {} };
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -101,7 +96,6 @@ async function api(method, path, body) {
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
-  if (state.token) headers["Authorization"] = "Bearer " + state.token;
   const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) });
   let json = null;
   try { json = await response.json(); } catch {}
@@ -401,7 +395,7 @@ function notEnrolled(self) {
   } }, code, el("div", {}, el("button", { class: "primary", type: "submit", disabled: state.busy }, state.busy ? "Enrolling…" : "Enrol the console")));
   return el("div", { class: "card" },
     el("h2", {}, "Add this server to your mesh"),
-    el("p", { class: "muted" }, "The console joins your identity as a device, like a phone that never sleeps: it keeps your logs, checks which hosts answer and shows them here. It decides nothing for your hosts. On a host of yours, run ", el("span", { class: "mono" }, "pikibun mesh enrol"), " (or Settings › Profile › Enrol a device in the app), and paste the code it shows. Any host of yours runs a console of its own too: pikibun console."),
+    el("p", { class: "muted" }, "The console joins your identity as a device, like a phone that never sleeps: it keeps your logs, checks which hosts answer and shows them here. It decides nothing for your hosts. On a host of yours, run ", el("span", { class: "mono" }, "pikibun mesh enrol"), " (or Settings › Profile › Enrol a device in the app), and paste the code it shows. The app manages each workspace on its page too."),
     form, feedback(),
     el("p", { class: "small muted" }, "This console's device key: ", el("span", { class: "mono" }, self.device)));
 }
@@ -446,40 +440,6 @@ async function start() {
 start();
 `;
 
-const host = `
-function relayCard() { return null; }
-
-function notEnrolled() {
-  return el("div", { class: "card" }, el("h2", {}, "This host is nobody's device"),
-    el("p", { class: "muted" }, "Its device was removed from its person. Run pikibun mesh join with a code from one of your devices, then open the console again."));
-}
-
-function unauthorised() {
-  clearInterval(state.timer);
-  state.token = "";
-  try { sessionStorage.removeItem("pikibun-console"); } catch {}
-  main.replaceChildren(el("div", { class: "card" }, el("h2", {}, "Open the console's own address"),
-    el("p", { class: "muted" }, "This page needs the address pikibun console printed, which carries a token made for this run. Run it again on the host for a new one.")));
-}
-
-async function start() {
-  const hash = new URLSearchParams(location.hash.slice(1)).get("token");
-  try {
-    if (hash) sessionStorage.setItem("pikibun-console", hash);
-    state.token = hash || sessionStorage.getItem("pikibun-console") || "";
-  } catch { state.token = hash || ""; }
-  if (hash) history.replaceState(null, "", location.pathname);
-  if (!state.token) return unauthorised();
-  await load(false);
-  if (!state.token) return;
-  const data = state.data;
-  if (data && data.enabled) who.replaceChildren(el("span", {}, (data.console.personName || "You") + " · " + data.console.name));
-  state.timer = setInterval(() => load(true), 15000);
-}
-
-start();
-`;
-
-export function consolePage(mode: ConsolePageMode, base = CONSOLE_PATH): { html: string; css: string; js: string } {
-  return { html: html(base), css, js: `const routes = ${JSON.stringify(routes[mode])};\n${shared}${mode === "server" ? server : host}` };
+export function consolePage(base = CONSOLE_PATH): { html: string; css: string; js: string } {
+  return { html: html(base), css, js: `const routes = ${JSON.stringify(routes)};\n${shared}${server}` };
 }

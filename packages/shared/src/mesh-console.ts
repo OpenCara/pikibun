@@ -114,7 +114,7 @@ export interface ConsoleView {
 
 export type ConsoleOverview =
   | { enabled: false; reason: string }
-  | ({ enabled: true; relay?: ConsoleRelay; host?: true } & ConsoleView);
+  | ({ enabled: true; relay?: ConsoleRelay } & ConsoleView);
 
 export type ConsoleAction =
   | { action: "invite"; workspace: string; role: string }

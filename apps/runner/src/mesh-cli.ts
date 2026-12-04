@@ -182,7 +182,8 @@ Workspaces:
   disallow WORKSPACE OFFER
                           Refuse an offer
 
-Networks (each workspace is a network, named by its ID; "pikibun console" shows them):
+Networks (each workspace is a network, named by its ID; the app manages them on each
+workspace's page):
   peers WORKSPACE         Its members' devices, and which an owner or admin turned off
                           or deleted in it
   peer WORKSPACE DEVICE   As an owner or admin, turn one of its devices off in it with
@@ -978,7 +979,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     const listed = await networkDevices(logs, workspace);
     const device = match(listed, rest[1]!, item => [item.key, item.name], "device of that workspace's members");
     const state = chosen[0] === "on" ? null : chosen[0] as PeerState;
-    const done = await act<{ reached?: Announced }>(context, { type: "console", action: { action: "peer", workspace, device: device.key, state } }, "dial");
+    const done = await act<{ reached?: Announced }>(context, { type: "manage", action: { action: "peer", workspace, device: device.key, state } }, "dial");
     write(`${state === "inactive" ? `Turned ${device.name} off in` : state === "deleted" ? `Deleted ${device.name} from` : `Turned ${device.name} on in`} the workspace: its hosts ${state ? "stop answering it there" : "answer it there again"} once they have the change.\n${done.reached ? `${reached(done.reached)}\n` : ""}`);
     return;
   }
@@ -986,18 +987,18 @@ export async function meshMain(given: string[], write: Write = text => { process
     const { workspace } = await workspaceOf(context, rest[0]!);
     if (values.open && values.close) throw new ConnectorSetupError("requests takes --open or --close, not both.");
     if (values.open || values.close) {
-      await act(context, { type: "console", action: { action: "join-requests", workspace, on: values.open === true } }, "dial");
+      await act(context, { type: "manage", action: { action: "join-requests", workspace, on: values.open === true } }, "dial");
       write(values.open ? `The workspace takes requests to join now: "pikibun mesh link ${rest[0]}" shows the link to ask with.\n` : "The workspace takes no requests to join now; those waiting stay until they expire.\n");
       return;
     }
-    const found = await act<ConsoleJoinRequests>(context, { type: "console", action: { action: "requests", workspace } }, "dial");
+    const found = await act<ConsoleJoinRequests>(context, { type: "manage", action: { action: "requests", workspace } }, "dial");
     if (!found.requests.length) write(`Nobody is waiting to join. Asked ${found.answered} of ${found.asked} other hosts of its owners and admins.\n`);
     for (const request of found.requests) write(`${request.name ?? "(no name)"}, asked ${request.at}\n  ${request.person}\n`);
     return;
   }
   if (command === "link" && takes(1)) {
     const { workspace } = await workspaceOf(context, rest[0]!);
-    const made = await act<{ link: string }>(context, { type: "console", action: { action: "link", workspace } }, "dial");
+    const made = await act<{ link: string }>(context, { type: "manage", action: { action: "link", workspace } }, "dial");
     write(`${made.link}\n\nWhoever should join runs: pikibun mesh join <that link>\nAn owner or admin then answers with "pikibun mesh admit" or in the console. It isn't secret.\n`);
     return;
   }
@@ -1005,12 +1006,12 @@ export async function meshMain(given: string[], write: Write = text => { process
     const { workspace } = await workspaceOf(context, rest[0]!);
     if (!OPERATION_ID.test(rest[1]!)) throw new ConnectorSetupError("Name the person by their ID, as \"pikibun mesh requests\" shows it.");
     if (command === "refuse") {
-      await act(context, { type: "console", action: { action: "refuse", workspace, member: rest[1]! } }, "dial");
+      await act(context, { type: "manage", action: { action: "refuse", workspace, member: rest[1]! } }, "dial");
       write("Refused: they learn it the next time they ask.\n");
       return;
     }
     const role = values.role ?? "member";
-    const done = await act<{ reached?: Announced }>(context, { type: "console", action: { action: "admit", workspace, member: rest[1]!, role } }, "dial");
+    const done = await act<{ reached?: Announced }>(context, { type: "manage", action: { action: "admit", workspace, member: rest[1]!, role } }, "dial");
     write(`Admitted them as ${role}.\n${done.reached ? `${reached(done.reached)}\n` : ""}`);
     return;
   }
