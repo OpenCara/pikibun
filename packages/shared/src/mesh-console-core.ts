@@ -91,8 +91,6 @@ export class ConsoleCore {
 
   get logs(): MeshLogs { return this.backing.logs; }
 
-  get probedAt(): number | undefined { return this.#probedAt; }
-
   synced(): void { this.#syncedAt = this.#now(); }
 
   async close(): Promise<void> {

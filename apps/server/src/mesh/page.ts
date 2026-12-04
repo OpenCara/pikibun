@@ -4,7 +4,7 @@ import type { AppEnv } from '../types.js';
 
 export { CONSOLE_PATH };
 
-export const consolePage = pageFor('server');
+export const consolePage = pageFor();
 
 export function registerConsolePage(app: Hono<AppEnv>): void {
   const send = (c: Context<AppEnv>, body: string, type: string) => c.body(body, 200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });

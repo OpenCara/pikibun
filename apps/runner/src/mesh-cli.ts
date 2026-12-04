@@ -182,7 +182,8 @@ Workspaces:
   disallow WORKSPACE OFFER
                           Refuse an offer
 
-Networks (each workspace is a network, named by its ID; "pikibun console" shows them):
+Networks (each workspace is a network, named by its ID; the app manages them on each
+workspace's page):
   peers WORKSPACE         Its members' devices, and which an owner or admin turned off
                           or deleted in it
   peer WORKSPACE DEVICE   As an owner or admin, turn one of its devices off in it with
