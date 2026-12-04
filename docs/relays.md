@@ -1,6 +1,6 @@
 # Relays
 
-Hosts, apps and browsers talk directly where their networks allow, and through a **relay** otherwise ([the host's endpoint](hosts.md#the-hosts-endpoint)). A relay sees who talks to whom and never what: everything is encrypted between the two ends. By default every host and app uses the public relays, Pikibun's (`relay.pikibun.com`, once it is served) and iroh's, which iroh limits in rate and meant for development.
+Hosts, apps and browsers talk directly where their networks allow, and through a **relay** otherwise ([the host's endpoint](hosts.md#the-hosts-endpoint)). A relay sees who talks to whom and never what: everything is encrypted between the two ends. By default every host and app uses iroh's public relays, which iroh limits in rate and meant for development. Pikibun's own, `relay.pikibun.com`, is private: a host or app uses it only where it is named ([below](#relaypikibuncom)).
 
 Run one of your own where your team depends on a relay: members who use Pikibun in a browser (a browser connects only through a relay), phones on mobile networks, or computers behind NATs that never meet directly. What it learns and what it can refuse: [the design](design/mesh-relays.md#what-a-relay-of-ones-own-learns-and-what-it-can-refuse).
 
@@ -25,13 +25,40 @@ For a team's other hosts and apps to prefer it, give them `--relay https://relay
 
 ## relay.pikibun.com
 
-The project's own relay, listed first among the public relays (`packages/shared/src/mesh-relays.ts`). It is iroh's relay alone, open to everyone, with no host beside it. Nothing deploys it: the server, its DNS record and its certificate are the owner's. `deploy/relay` holds what it runs.
+The project's own relay: iroh's relay alone, with no host beside it, and **private**. It carries only the devices of the members of the workspaces its administrator shares it with, which it learns by asking the **console** at `preview.pikibun.com/console` about each endpoint that connects (iroh's `[access.http]`). It isn't among the public relays: a host or app uses it once it is named.
 
-1. **A server with a public IPv4 address** (and IPv6 if it has one), Docker with Compose, and **TCP 80, 443 and UDP 7842 open** to the internet. Not behind a tunnel or a proxy: the relay ends its own TLS and serves QUIC.
+### Using it
+
+Once an administrator shared one of your workspaces with it, start your hosts with it:
+
+```sh
+pikibun connect --relay https://relay.pikibun.com       # or PIKIBUN_MESH_RELAYS=https://relay.pikibun.com
+```
+
+Every device of every member of a shared workspace is admitted: hosts, apps and phones, whoever's they are. A peer dials a host at the relay its address names, so members whose own hosts use other relays still reach yours through it. Anyone else is refused, and reaches your host directly where it can, or not at all.
+
+### Managing it: the console
+
+`preview.pikibun.com` serves the console alone, for the server's administrators (`ADMIN_USER_IDS`); it serves no web app. Sign in at `https://preview.pikibun.com/console`, and the first time, paste a code from one of your devices (`pikibun mesh enrol`) so that the console keeps your logs ([the console](design/mesh-console.md)). Then its **Relay** card:
+
+- **Shared with**: each of your workspaces, with **Share the relay** and **Stop sharing**. Sharing one admits every device of each of its members; stopping refuses them again within five seconds. What is shared is kept in `relay.json` in `MESH_DIR`.
+- **New devices**: a device the logs don't name yet (a phone being enrolled, a member's new host joining over the relay) is refused until the console syncs, every five minutes or on **Check now**. **Open for 15 minutes** lets any device through meanwhile; **Close now** ends it.
+- **Refused lately**: the devices the relay turned away, latest first, with whose each is where the console knows it.
+- Whether the relay answers its `/ping`, and how fast, checked each minute; how many devices are admitted; and when the relay last asked.
+
+The **Machines** and **Networks** cards show every device of your workspaces, which hosts answer and how they are reached (directly, or through which relay).
+
+### Serving it
+
+Nothing deploys the relay: the server, its DNS record and its certificate are the owner's. `deploy/relay` holds what it runs. The console is the preview server, which `Deploy server` (target `preview`) deploys with `WEB_APP=off`, `MESH_CONSOLE=on` and a `RELAY_ACCESS_TOKEN` it makes once, in the preview's `.env`.
+
+1. **A server with a public IPv4 address** (and IPv6 if it has one), Docker with Compose, and **TCP 80, 443 and UDP 7842 open** to the internet. Not behind a tunnel or a proxy: the relay ends its own TLS and serves QUIC. The simplest is the computer the preview runs on, so that the relay asks it on loopback.
 2. **DNS**: an `A` record (and `AAAA`) for `relay.pikibun.com` pointing at it, not proxied.
-3. **Configure**: copy `deploy/relay` to the server and set `contact` in `relay.toml` to the address Let's Encrypt is to write to.
+3. **Configure**: copy `deploy/relay` to the server; in `relay.toml` set `contact` to the address Let's Encrypt is to write to, and `url` under `[access.http]` to where the console answers: `http://127.0.0.1:8788/api/mesh/relay/access` (the default, the preview on the same computer, `DEPLOY_PREVIEW_PUBLISH`) or `https://preview.pikibun.com/api/mesh/relay/access` from another. Write the preview's token beside it: `RELAY_ACCESS_TOKEN=…` in `deploy/relay/.env`, mode `600`, the same as in the preview's `.env`. In the preview's `.env` set `RELAY_URL=https://relay.pikibun.com` too, for the console to check it.
 4. **Start**: `docker compose up -d --build` in that directory. It builds iroh's relay 1.5.0 (several minutes), runs it on the server's own network as a user of its own, and keeps the certificate in the `relay-certificates` volume. `docker compose logs -f relay` shows it asking Let's Encrypt for the certificate at the first HTTPS connection.
-5. **Check**: `curl -I https://relay.pikibun.com/ping` answers `200` with a valid certificate; `curl http://relay.pikibun.com/generate_204` answers `204`; and a host started with `pikibun connect --relay https://relay.pikibun.com` says `Mesh endpoint: … through the relay https://relay.pikibun.com/`.
+5. **Check**: `curl -I https://relay.pikibun.com/ping` answers `200` with a valid certificate; `curl http://relay.pikibun.com/generate_204` answers `204`; the console's Relay card says **Answering**; and a host of a shared workspace started with `pikibun connect --relay https://relay.pikibun.com` says `Mesh endpoint: … through the relay https://relay.pikibun.com/`, and the card's **Last asked** moves.
 6. **Update**: change `IROH_RELAY_VERSION` in `deploy/relay/Dockerfile` together with CI's (`.github/workflows/ci.yml`) and `apps/runner/src/mesh/relay.ts`, which a test keeps the same, then `docker compose up -d --build` again. A relay of iroh's same major version serves Pikibun's hosts.
 
-To be decided by its owner: limits on rate (iroh's `[limits]`: bytes a second for each client, new connections a second), and who watches its load. Until it is served, hosts and apps pass it over and use iroh's.
+- **While the console is down, the relay admits no new connection.** Connections it already carries stay. Changing the token means changing it in both `.env` files and restarting both.
+- **The token is the relay's only credential** to `POST /api/mesh/relay/access`, which answers `true` or `false` for an endpoint ID and nothing else. Without `RELAY_ACCESS_TOKEN` the server answers every such request `403`.
+- To be decided by its owner: limits on rate (iroh's `[limits]`: bytes a second for each client, new connections a second).

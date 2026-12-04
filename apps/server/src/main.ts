@@ -59,10 +59,10 @@ try {
   console.error(`pikibun: ${error.message}`);
   process.exit(1);
 }
-const { env, staticDir, trustProxy } = config;
+const { env, staticDir, trustProxy, webApp } = config;
 const server = await startServer(config);
 const listening = server.addresses.map(address => `http://${address.family === 'IPv6' ? `[${address.address}]` : address.address}:${address.port}`).join(', ');
-console.log(`pikibun: listening on ${listening} (database=${env.DB.provider}, static=${staticDir}, trustProxy=${trustProxy})`);
+console.log(`pikibun: listening on ${listening} (database=${env.DB.provider}, static=${webApp ? staticDir : 'off, the console alone'}, trustProxy=${trustProxy})`);
 
 let stopping = false;
 void server.lost.then(() => {

@@ -15,6 +15,7 @@ export async function checkDeployment(origin, expectedVersion) {
   const health = await (await get('/api/health')).json();
   assert.equal(health.ok, true, 'backend is not healthy');
   if (expectedVersion) assert.equal(health.version, expectedVersion, 'deployed version does not match the release');
+  if (health.webApp === false) return checkConsole(base, get, health);
   const page = await get('/');
   const html = await page.text();
   const csp = page.headers.get('Content-Security-Policy') || '';
@@ -31,6 +32,18 @@ export async function checkDeployment(origin, expectedVersion) {
     await response.body?.cancel();
   }
   console.log(`Verified ${base.origin}: the NSH client, startup assets, policy and API${health.version ? ` (${health.version})` : ''}`);
+  return health;
+}
+
+async function checkConsole(base, get, health) {
+  assert.equal(health.meshConsole, true, 'A server without the web app serves the console, which did not start');
+  const page = await (await get('/console')).text();
+  assert.ok(page.includes('src="/console/console.js"'), 'The console page is missing');
+  assert.ok((await (await get('/console/console.js')).text()).includes('/api/admin/mesh'), 'The console script is missing');
+  const root = await fetch(new URL('/', `${base.origin}/`), { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  await root.body?.cancel();
+  assert.equal(root.headers.get('location'), '/console', 'Every page of a console-only server leads to the console');
+  console.log(`Verified ${base.origin}: the console alone, and the API${health.version ? ` (${health.version})` : ''}`);
   return health;
 }
 

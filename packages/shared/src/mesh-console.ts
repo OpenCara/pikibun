@@ -57,6 +57,28 @@ export interface ConsoleSelf {
   enrolled: boolean;
 }
 
+export type ConsoleRelayStatus = "up" | "down" | "unchecked" | "unaddressed";
+
+export interface ConsoleRelayRefusal {
+  device: string;
+  at: string;
+  times: number;
+}
+
+export interface ConsoleRelay {
+  url?: string;
+  answering: boolean;
+  status: ConsoleRelayStatus;
+  checkedAt?: string;
+  milliseconds?: number;
+  error?: string;
+  shared: string[];
+  openUntil?: string;
+  admitted: number;
+  askedAt?: string;
+  refused: ConsoleRelayRefusal[];
+}
+
 export type ConsoleOverview =
   | { enabled: false; reason: string }
   | {
@@ -64,8 +86,12 @@ export type ConsoleOverview =
     console: ConsoleSelf;
     machines: ConsoleMachine[];
     networks: ConsoleNetwork[];
+    relay?: ConsoleRelay;
     syncedAt?: string;
     probedAt?: string;
   };
+
+export const RELAY_ACCESS_PATH = "/api/mesh/relay/access";
+export const RELAY_OPEN_MINUTES = 15;
 
 export const consoleStatusOrder: Record<ConsoleMachineStatus, number> = { online: 0, offline: 1, unchecked: 2, unaddressed: 3 };

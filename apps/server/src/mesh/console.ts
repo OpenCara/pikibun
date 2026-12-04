@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MeshClient } from '../../../../packages/client/src/mesh-client.js';
-import type { MeshRelays, MeshReport } from '../../../../packages/shared/src/mesh-endpoint.js';
+import { MeshError, type MeshRelays, type MeshReport } from '../../../../packages/shared/src/mesh-endpoint.js';
 import { validRelayUrl, type MeshAddress } from '../../../../packages/shared/src/mesh.js';
 import { meshLink, type MeshLink } from '../../../../packages/shared/src/mesh-network.js';
 import { publicRelays } from '../../../../packages/shared/src/mesh-relays.js';
@@ -10,12 +10,14 @@ import {
   consoleStatusOrder, type ConsoleMachine, type ConsoleNetwork, type ConsoleOverview,
 } from '../../../../packages/shared/src/mesh-console.js';
 import { FileKeep, FileLogStorage } from '../../../runner/src/mesh/storage.js';
+import { RelayShares } from './relay-share.js';
 
 const PROBE_MS = 60_000;
 const PROBE_TIMEOUT_MS = 5_000;
 const PROBES_AT_ONCE = 8;
 const FIRST_PROBE_MS = 5_000;
 const SYNC_WAIT_MS = 8_000;
+const ADMITTED_MS = 5_000;
 
 export interface MeshConsoleOptions {
   directory: string;
@@ -30,6 +32,9 @@ export interface MeshConsoleOptions {
   background?: boolean;
   report?: MeshReport;
   now?: () => number;
+  relay?: { url?: string; answering: boolean };
+  fetch?: typeof fetch;
+  admittedMs?: number;
 }
 
 interface Seen {
@@ -45,6 +50,9 @@ export interface MeshConsoleLike {
   overview(): Promise<ConsoleOverview>;
   enrol(code: string): Promise<{ person: string }>;
   refresh(): Promise<ConsoleOverview>;
+  relayAdmits(device: string): Promise<boolean>;
+  shareRelay(workspace: string, shared: boolean): Promise<ConsoleOverview>;
+  openRelay(minutes: number): Promise<ConsoleOverview>;
 }
 
 export function consoleRelays(value: string | undefined): MeshRelays {
@@ -71,8 +79,9 @@ export class MeshConsole implements MeshConsoleLike {
   #probedAt?: number;
   #syncedAt?: number;
   #closed = false;
+  #admitted?: { at: number; devices: Promise<Set<string>> };
 
-  private constructor(readonly client: MeshClient, private readonly options: MeshConsoleOptions) {
+  private constructor(readonly client: MeshClient, private readonly options: MeshConsoleOptions, private readonly relay: RelayShares) {
     this.#now = options.now ?? Date.now;
   }
 
@@ -86,7 +95,17 @@ export class MeshConsole implements MeshConsoleLike {
       ...(options.syncMs ? { syncMs: options.syncMs } : {}), ...(options.report ? { report: options.report } : {}), ...(options.now ? { now: options.now } : {}),
       background: options.background !== false,
     });
-    const opened = new MeshConsole(client, options);
+    let relay: RelayShares;
+    try {
+      relay = await RelayShares.open({
+        directory: options.directory, answering: options.relay?.answering ?? false, ...(options.relay?.url ? { url: options.relay.url } : {}),
+        ...(options.now ? { now: options.now } : {}), ...(options.fetch ? { fetch: options.fetch } : {}),
+      });
+    } catch (error) {
+      await client.close();
+      throw error;
+    }
+    const opened = new MeshConsole(client, options, relay);
     if (options.background !== false) {
       const every = options.probeMs ?? PROBE_MS;
       const probe = () => { void opened.probe().catch(error => options.report?.('Checking which hosts answer failed', error)); };
@@ -114,11 +133,50 @@ export class MeshConsole implements MeshConsoleLike {
     return this.overview();
   }
 
+  async relayAdmits(device: string): Promise<boolean> {
+    const admitted = device === this.device || this.relay.isOpen() || (await this.#relayDevices()).has(device);
+    this.relay.asked(device, admitted);
+    return admitted;
+  }
+
+  async shareRelay(workspace: string, shared: boolean): Promise<ConsoleOverview> {
+    if (shared && !(await this.#networks()).some(network => network.id === workspace)) throw new MeshError(404, "The console's person isn't in that workspace");
+    await this.relay.share(workspace, shared);
+    this.#admitted = undefined;
+    return this.overview();
+  }
+
+  async openRelay(minutes: number): Promise<ConsoleOverview> {
+    await this.relay.open(minutes);
+    return this.overview();
+  }
+
+  #relayDevices(): Promise<Set<string>> {
+    const now = this.#now();
+    if (this.#admitted && now - this.#admitted.at < (this.options.admittedMs ?? ADMITTED_MS)) return this.#admitted.devices;
+    const devices = (async () => {
+      const found = new Set<string>([this.device]);
+      const shared = new Set(this.relay.sharing.workspaces);
+      if (!shared.size || !await this.client.logs.known()) return found;
+      for (const workspace of await this.client.workspaces()) {
+        if (!shared.has(workspace.id) || workspace.continued || !workspace.role) continue;
+        for (const member of await this.client.members(workspace.id)) {
+          for (const device of (await this.client.logs.store.user(member.person))?.devices ?? []) found.add(device.key);
+        }
+      }
+      return found;
+    })();
+    const entry = { at: now, devices };
+    this.#admitted = entry;
+    devices.catch(() => { if (this.#admitted === entry) this.#admitted = undefined; });
+    return devices;
+  }
+
   probe(): Promise<void> {
     if (this.#closed) return Promise.resolve();
     this.#probing ??= (async () => {
       try {
-        const machines = await this.#machines();
+        const [machines] = await Promise.all([this.#machines(), this.relay.ping(this.options.probeTimeoutMs ?? PROBE_TIMEOUT_MS)]);
         const targets = machines.filter(machine => machine.kind === 'host' && !machine.console && reachable(machine.address));
         let next = 0;
         const worker = async () => {
@@ -213,6 +271,7 @@ export class MeshConsole implements MeshConsoleLike {
         ...(identity ? { person: identity.person } : {}), ...(identity?.name ? { personName: identity.name } : {}),
       },
       machines, networks,
+      relay: this.relay.overview(identity?.enrolled ? (await this.#relayDevices().catch(() => new Set<string>())).size : 0),
       ...(this.#syncedAt !== undefined ? { syncedAt: iso(this.#syncedAt)! } : {}), ...(this.#probedAt !== undefined ? { probedAt: iso(this.#probedAt)! } : {}),
     };
   }

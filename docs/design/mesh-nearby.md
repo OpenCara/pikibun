@@ -151,11 +151,12 @@ own), and a host that is somebody's in earnest has other devices or workspaces.
 
 ## The public relays
 
-**Proposed**, and against [decision 9](mesh.md#decisions) as it stood, where the project ran no relay: the owner asked
-for one at `relay.pikibun.com`.
+**Changed**: the owner first asked for a public relay at `relay.pikibun.com`, listed first, and then made it private,
+for the workspaces its administrator shares it with ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)). It is
+no longer among the public relays.
 
-- **A host and an app use the public relays by default**: Pikibun's (`https://relay.pikibun.com/`), then iroh's four
-  (`PUBLIC_RELAYS`, in `packages/shared/src/mesh-relays.ts`). iroh connects to the one that answers first as its home
+- **A host and an app use the public relays by default**: iroh's four (`PUBLIC_RELAYS`, in
+  `packages/shared/src/mesh-relays.ts`); `relay.pikibun.com` once named with `--relay`. iroh connects to the one that answers first as its home
   and keeps it, so a relay that is down or not yet set up is passed over. The host's address names its home relay,
   in its person's log, in its answer nearby and in its token's code, and a peer dials the host there whatever relays
   the peer itself uses. That is what "a host lists itself on a relay" comes to: iroh keeps one home relay, not a
@@ -165,12 +166,9 @@ for one at `relay.pikibun.com`.
 - **Still named on a host**: `--relay URL` and `PIKIBUN_MESH_RELAYS` name others, `none` none, and `iroh` iroh's
   alone, as before. The app's own builds use the public relays; the web build still uses what its `mesh.json` names,
   or iroh's (a page's relays must be allowed by its Content Security Policy, so whoever serves it chooses them).
-- **A relay learns who talks to whom**, and nothing of what they say; Pikibun's would learn it of those who use it.
-  It is to be run as iroh's own relay server with QUIC address discovery, which is what lets two peers behind NAT
-  find a direct path ([what iroh costs](mesh.md#what-iroh-costs)).
-- **Not set up.** `relay.pikibun.com` didn't resolve when this was built. Until it is served (an iroh relay of the
-  same major version, with a certificate for that name, TCP 80 and 443 and UDP 7842 open), every peer uses iroh's.
-  What it needs to be served, and a runbook, came with part 7d ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)).
+- **A relay learns who talks to whom**, and nothing of what they say; Pikibun's learns it of those who use it.
+  It runs as iroh's own relay server with QUIC address discovery, which is what lets two peers behind NAT find a
+  direct path ([what iroh costs](mesh.md#what-iroh-costs)).
 
 ## Which network a host is reached on, and how
 

@@ -14,7 +14,13 @@ import { endpointDevice, IROH_RELAY_INSTALL, IROH_RELAY_VERSION, ownRelayFirst, 
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
 import { decodeMeshCode, type MeshCode } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { IROH_RELAYS } from "../packages/shared/src/mesh-relays.js";
+import { IROH_RELAYS, PIKIBUN_RELAY } from "../packages/shared/src/mesh-relays.js";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { loadConfig } from "../apps/server/src/config.js";
+import { startServer } from "../apps/server/src/serve.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { RELAY_ACCESS_PATH } from "../packages/shared/src/mesh-console.js";
 
 const bounded = { timeout: 180_000 };
 
@@ -175,13 +181,15 @@ test("a host's own relay comes first among the relays it uses; endpoint IDs are 
   assert.equal(IROH_RELAY_VERSION, "1.5.0", "the version CI installs (.github/workflows/ci.yml) and the one named to people");
 });
 
-test("relay.pikibun.com's deploy runs the version CI tests, with the configuration a host writes for a relay open to everyone", async () => {
+test("relay.pikibun.com's deploy runs the version CI tests, with the configuration a host writes for a private relay, asking the console", async () => {
   const root = new URL("../", import.meta.url);
   const deployed = await readFile(new URL("deploy/relay/relay.toml", root), "utf8");
   const contact = /^contact = "([^"]+)"$/m.exec(deployed)![1]!;
-  const plan = relayPlan({ url: "https://relay.pikibun.com", contact, access: "everyone" });
-  assert.equal(deployed, relayConfig(plan, "/var/lib/iroh-relay"));
-  assert.equal(plan.url, "https://relay.pikibun.com/");
+  const plan = relayPlan({ url: "https://relay.pikibun.com", contact, access: "members" });
+  assert.equal(deployed, relayConfig(plan, "/var/lib/iroh-relay", `http://127.0.0.1:8788${RELAY_ACCESS_PATH}`));
+  assert.equal(plan.url, PIKIBUN_RELAY);
+  assert.match(await readFile(new URL("deploy/relay/docker-compose.yml", root), "utf8"), /IROH_RELAY_HTTP_BEARER_TOKEN: \$\{RELAY_ACCESS_TOKEN:\?/,
+    "the relay asks with the console's token, and doesn't start without one");
   assert.match(await readFile(new URL("deploy/relay/Dockerfile", root), "utf8"), new RegExp(`^ARG IROH_RELAY_VERSION=${IROH_RELAY_VERSION.replaceAll(".", "\\.")}$`, "m"));
   assert.match(await readFile(new URL(".github/workflows/ci.yml", root), "utf8"), new RegExp(`IROH_RELAY_VERSION: ${IROH_RELAY_VERSION.replaceAll(".", "\\.")}\n`));
 });
@@ -274,6 +282,59 @@ test("a host serves iroh's relay, names it in its address, admits its members' d
 
   await ada.close();
   assert.equal(await tcpListening(port), false, "the relay ends with the host");
+});
+
+test("a relay that asks the console carries the devices of the workspaces shared with it, a stranger only while it is open, and nobody while the console is down", needsRelay, async t => {
+  const token = randomBytes(32).toString("hex");
+  const config = await loadConfig({
+    APP_ORIGIN: "https://preview.pikibun.example", DATABASE_URL: "sqlite::memory:", HOST: "127.0.0.1", PORT: "0", WEB_APP: "off",
+    MESH_CONSOLE: "on", MESH_DIR: await made(), MESH_RELAYS: "none", RELAY_ACCESS_TOKEN: token,
+  });
+  const server = await startServer(config, { meshTransport: irohTransport, meshBind: "127.0.0.1:0" });
+  let serverClosed = false;
+  t.after(() => serverClosed ? undefined : server.close());
+  const meshConsole = config.env.MESH!;
+
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}/`;
+  const relayDirectory = await made();
+  await writeFile(join(relayDirectory, "relay.toml"), relayConfig(relayPlan({ url, bind: "127.0.0.1", access: "members" }), relayDirectory,
+    `http://127.0.0.1:${server.address.port}${RELAY_ACCESS_PATH}`));
+  const relay = spawn(binary!, ["--config-path", join(relayDirectory, "relay.toml")], { stdio: "ignore", env: { ...process.env, IROH_RELAY_HTTP_BEARER_TOKEN: token } });
+  t.after(() => { relay.kill(); });
+  await until(() => tcpListening(port), listening => listening, "iroh's relay to listen");
+
+  const adaDirectory = await made();
+  const cyDirectory = await made();
+  const adaFirst = await started(t, adaDirectory, { relays: "none" });
+  const workspace = await adaFirst.logs.foundWorkspace("Engine");
+  const cyFirst = await started(t, cyDirectory, { relays: "none" });
+  await cyFirst.logs.join(invitation(await adaFirst.logs.inviteCode(workspace, "member")));
+  await meshConsole.enrol(await adaFirst.logs.enrolCode());
+  await until(() => meshConsole.refresh(), found => found.enabled && found.machines.some(item => item.device === cyFirst.device), "the console learning of Cy");
+  await meshConsole.shareRelay(workspace, true);
+  await adaFirst.close();
+  await cyFirst.close();
+
+  const ada = await started(t, adaDirectory, { relays: [url] });
+  const cy = await started(t, cyDirectory, { relays: [url] });
+  const onRelay = { device: ada.device, relay: url };
+  const reached = await until(() => cy.endpoint.ping(onRelay, { timeoutMs: 5_000 }).catch(() => undefined), value => value !== undefined, "Cy reaching Ada through relay.pikibun.com's stand-in", 20);
+  assert.ok(reached, "a member's device reaches a host of a shared workspace from its address on the relay alone");
+
+  const stranger = await started(t, await made(), { relays: [url] });
+  await assert.rejects(stranger.endpoint.ping(onRelay, { timeoutMs: 6_000 }), MeshError, "a stranger's device is turned away");
+  const overview = await meshConsole.overview();
+  assert.ok(overview.enabled && overview.relay?.refused.some(item => item.device === stranger.device), "and the console lists it as refused");
+  await meshConsole.openRelay(15);
+  const opened = await until(() => stranger.endpoint.ping(onRelay, { timeoutMs: 5_000 }).catch(() => undefined), value => value !== undefined, "the stranger getting through while the relay is open", 20);
+  assert.ok(opened, "the same stranger gets through while an administrator keeps the relay open, so it was the console that turned it away");
+  await meshConsole.openRelay(0);
+
+  await server.close();
+  serverClosed = true;
+  const late = await started(t, await made(), { relays: [url] });
+  await assert.rejects(late.endpoint.ping(onRelay, { timeoutMs: 6_000 }), MeshError, "with the console down, the relay admits no new device");
 });
 
 test("a relay open to everyone carries a stranger's connection too", needsRelay, async t => {

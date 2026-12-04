@@ -134,7 +134,68 @@ function render() {
   main.append(el("div", { class: "stats" },
     stat(machines.length, "Machines"), stat(count("online"), "Hosts online"), stat(count("offline"), "Hosts offline"),
     stat(data.networks.length, "Networks"), stat(new Set(machines.map(item => item.person)).size, "People")));
-  main.append(machinesCard(machines, data), networksCard(data.networks, machines));
+  if (data.relay) main.append(relayCard(data.relay, data));
+  main.append(machinesCard(machines, data), networksCard(data.networks, machines, data.relay));
+}
+
+const relayStatusNames = { up: "Answering", down: "Not answering", unchecked: "Not checked yet", unaddressed: "No address set" };
+const relayDots = { up: "online", down: "offline", unchecked: "unchecked", unaddressed: "unaddressed" };
+
+function relayCard(relay, data) {
+  const known = Object.fromEntries(data.machines.map(item => [item.device, item]));
+  const shared = new Set(relay.shared);
+  const share = (network, on) => act(async () => {
+    state.data = await api("POST", "/api/admin/mesh/relay/share", { workspace: network.id, shared: on });
+    state.message = on ? "The relay now admits every device of " + network.name + "'s members." : network.name + " no longer uses the relay."; state.where = "relay";
+  });
+  const open = minutes => act(async () => {
+    state.data = await api("POST", "/api/admin/mesh/relay/open", { minutes });
+    state.message = minutes ? "Any device may use the relay for " + minutes + " minutes, to enrol or join." : "The relay admits only the shared workspaces' devices again."; state.where = "relay";
+  });
+  const parts = [
+    el("div", { class: "toolbar" },
+      el("div", {}, el("h2", {}, "Relay"),
+        el("div", { class: "small muted" }, relay.url ? el("span", { class: "mono" }, relay.url) : "Set RELAY_URL to the relay's address to check it from here.")),
+      el("div", {}, el("span", { class: "dot " + relayDots[relay.status] }), relayStatusNames[relay.status],
+        relay.milliseconds !== undefined ? el("span", { class: "muted small" }, " · " + relay.milliseconds + " ms") : null,
+        relay.checkedAt ? el("div", { class: "small muted" }, "Checked " + ago(relay.checkedAt)) : null,
+        relay.status === "down" && relay.error ? el("div", { class: "small muted", title: relay.error }, relay.error.slice(0, 80)) : null)),
+    el("p", { class: "muted" }, "A private relay: it carries only the devices of the members of the workspaces shared with it, which it asks this console about as each one connects. Hosts and apps use it once they name it: ",
+      el("span", { class: "mono" }, "pikibun connect --relay " + (relay.url || "https://relay.example.com")), " (or PIKIBUN_MESH_RELAYS)."),
+  ];
+  if (!relay.answering) parts.push(el("p", { class: "error" }, "RELAY_ACCESS_TOKEN isn't set: the relay can't ask this console, so it admits nobody. Give the server and the relay the same token."));
+  parts.push(el("div", { class: "stats" }, stat(relay.shared.filter(id => data.networks.some(network => network.id === id)).length, "Workspaces shared"),
+    stat(relay.admitted, "Devices admitted"), stat(relay.refused.length, "Refused lately"),
+    el("div", { class: "stat" }, el("b", {}, relay.askedAt ? ago(relay.askedAt) : "never"), el("span", {}, "Last asked"))));
+  parts.push(el("h3", { style: "margin:16px 0 6px; font-size:14px" }, "Shared with"));
+  parts.push(data.networks.length ? el("table", {}, el("tbody", {}, ...data.networks.map(network => {
+    const on = shared.has(network.id);
+    const devices = network.members.reduce((sum, member) => sum + member.devices, 0);
+    return el("tr", {},
+      el("td", {}, el("b", {}, network.name), el("div", { class: "small muted" }, network.members.length + " members · " + devices + " devices · " + network.hosts.length + " hosts")),
+      el("td", {}, on ? el("span", { class: "tag you" }, "shared") : el("span", { class: "muted" }, "not shared")),
+      el("td", { style: "text-align:right" }, el("button", { class: on ? "" : "primary", disabled: state.busy, onclick: () => share(network, !on) }, on ? "Stop sharing" : "Share the relay")));
+  }))) : el("p", { class: "muted" }, "No workspaces yet."));
+  parts.push(el("h3", { style: "margin:16px 0 6px; font-size:14px" }, "New devices"));
+  parts.push(el("div", { class: "toolbar" },
+    el("div", { class: "muted" }, relay.openUntil ? "Open to any device until " + new Date(relay.openUntil).toLocaleTimeString() + ": for a phone or a member's host that is enrolling or joining through the relay."
+      : "A device the logs don't name yet, such as one being enrolled or a member joining, is refused until the console syncs. Open the relay while it joins."),
+    relay.openUntil ? el("button", { disabled: state.busy, onclick: () => open(0) }, "Close now")
+      : el("button", { class: "primary", disabled: state.busy, onclick: () => open(15) }, "Open for 15 minutes")));
+  if (relay.refused.length) {
+    parts.push(el("h3", { style: "margin:16px 0 6px; font-size:14px" }, "Refused lately"));
+    parts.push(el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["Device", "Whose", "Times", "Last"].map(text => el("th", {}, text)))),
+      el("tbody", {}, ...relay.refused.map(item => {
+        const machine = known[item.device];
+        return el("tr", {},
+          el("td", {}, machine ? el("b", {}, machine.name) : null, el("div", { class: "mono small", title: item.device }, short(item.device))),
+          el("td", {}, machine ? (machine.personName || "Unnamed") : el("span", { class: "muted" }, "Unknown to this console")),
+          el("td", {}, item.times), el("td", {}, ago(item.at)));
+      })))));
+  }
+  parts.push(feedback("relay"));
+  return el("div", { class: "card" }, ...parts);
 }
 
 function stat(value, label) { return el("div", { class: "stat" }, el("b", {}, value), el("span", {}, label)); }
@@ -144,7 +205,7 @@ function enrolCard(self) {
   code.value = state.code;
   const form = el("form", { onsubmit: async event => {
     event.preventDefault();
-    await act(async () => { state.data = await api("POST", "/api/admin/mesh/enrol", { code: code.value.trim() }); state.code = ""; state.message = "The console is now a device of " + (state.data.console.personName || "your identity") + "."; });
+    await act(async () => { state.data = await api("POST", "/api/admin/mesh/enrol", { code: code.value.trim() }); state.code = ""; state.where = "main"; state.message = "The console is now a device of " + (state.data.console.personName || "your identity") + "."; });
   } }, code, el("div", {}, el("button", { class: "primary", type: "submit", disabled: state.busy }, state.busy ? "Enrolling…" : "Enrol the console")));
   return el("div", { class: "card" },
     el("h2", {}, "Add this server to your mesh"),
@@ -153,8 +214,8 @@ function enrolCard(self) {
     el("p", { class: "small muted" }, "This console's device key: ", el("span", { class: "mono" }, self.device)));
 }
 
-function feedback() {
-  return state.message ? el("p", { class: "notice" }, state.message) : null;
+function feedback(where) {
+  return state.message && (state.where || "main") === (where || "main") ? el("p", { class: "notice" }, state.message) : null;
 }
 
 function machinesCard(machines, data) {
@@ -202,14 +263,15 @@ function machineRow(item, data) {
 const roleNames = { owner: "Owner", admin: "Admin", collaborator: "Collaborator", member: "Member", viewer: "Viewer" };
 const offerNames = { offered: "waiting", accepted: "accepted", disabled: "disabled", disallowed: "disallowed" };
 
-function networksCard(networks, machines) {
+function networksCard(networks, machines, relay) {
   const status = Object.fromEntries(machines.map(item => [item.device, item.status]));
   const yours = new Set(machines.filter(item => item.yours).map(item => item.device));
+  const shared = new Set(relay ? relay.shared : []);
   return el("div", { class: "card" },
     el("h2", {}, "Networks"),
     el("p", { class: "muted" }, "Your workspaces: who is in each, and the hosts offered to it. Every member's devices keep the same signed log and decide from it."),
     networks.length ? el("div", { class: "networks" }, ...networks.map(network => el("div", { class: "network" },
-      el("h3", {}, network.name, " ", network.role ? el("span", { class: "tag you" }, roleNames[network.role] || network.role) : null),
+      el("h3", {}, network.name, " ", network.role ? el("span", { class: "tag you" }, roleNames[network.role] || network.role) : null, shared.has(network.id) ? el("span", { class: "tag" }, "relay shared") : null),
       el("div", { class: "small muted mono" }, short(network.id)),
       el("div", { class: "small muted", style: "margin-top:8px" }, "Members · " + network.members.length),
       el("ul", {}, ...network.members.map(member => el("li", {}, el("span", {}, member.name || short(member.person), member.you ? el("span", { class: "tag you", style: "margin-left:6px" }, "you") : null),
@@ -229,7 +291,9 @@ async function act(work) {
 function signInCard(health) {
   const username = el("input", { autocomplete: "username", placeholder: "Username", required: true });
   const password = el("input", { type: "password", autocomplete: "current-password", placeholder: "Password", required: true });
+  const refused = new URLSearchParams(location.search).get("error");
   const parts = [el("h2", {}, "Sign in"), el("p", { class: "muted" }, "The console is for this server's administrators.")];
+  if (refused) parts.push(el("p", { class: "error" }, refused.slice(0, 300)));
   if (health.passwordAuth) parts.push(el("form", { onsubmit: async event => {
     event.preventDefault();
     try { await api("POST", "/api/auth/password/login", { username: username.value, password: password.value }); await start(); }

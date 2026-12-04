@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, isIP } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { IROH_RELAYS } from "../../../../packages/shared/src/mesh-relays.js";
+import { endpointDevice, IROH_RELAYS } from "../../../../packages/shared/src/mesh-relays.js";
 import { validRelayUrl } from "../../../../packages/shared/src/mesh.js";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
@@ -31,7 +31,6 @@ const ADMITTED_MS = 5_000;
 const OFFERS_READ = 1_024;
 const OFFERS_REMEMBERED = 65_536;
 const OUTPUT_KEPT = 4_000;
-const ENDPOINT_ID = /^[0-9a-f]{64}$/;
 
 export type RelayAccess = "members" | "everyone";
 
@@ -136,9 +135,7 @@ export function ownRelayFirst(own: string, relays: MeshRelays | undefined): stri
   return [own, ...rest.filter(relay => relay !== own)];
 }
 
-export function endpointDevice(id: string): string | undefined {
-  return ENDPOINT_ID.test(id) ? Buffer.from(id, "hex").toString("base64url") : undefined;
-}
+export { endpointDevice };
 
 async function codeOutstanding(directory: string, now: number, expired: Set<string>): Promise<boolean> {
   let names: string[];

@@ -6,6 +6,7 @@ import type { Env } from './types.js';
 import { webBuild } from './static.js';
 import type { MeshRelays } from '../../../packages/shared/src/mesh-endpoint.js';
 import { consoleRelays } from './mesh/console.js';
+import { validRelayUrl } from '../../../packages/shared/src/mesh.js';
 
 export interface ServerConfig {
   env: Env;
@@ -14,6 +15,7 @@ export interface ServerConfig {
   trustProxy: boolean;
   staticDir: string;
   preview?: { origin: string; staticDir: string };
+  webApp: boolean;
   databaseUrl: string;
   mesh?: MeshConsoleConfig;
 }
@@ -22,6 +24,7 @@ export interface MeshConsoleConfig {
   directory: string;
   name: string;
   relays: MeshRelays;
+  relay?: { url?: string; answering: boolean };
 }
 
 export class ConfigurationError extends Error {}
@@ -29,21 +32,41 @@ export class ConfigurationError extends Error {}
 export const defaultDatabaseUrl = 'sqlite:///data/pikibun.sqlite';
 export const defaultMeshDirectory = '/data/mesh';
 const MESH_NAME = /^[^\x00-\x1f\x7f]{1,64}$/;
+const RELAY_TOKEN = /^[A-Za-z0-9._~+/=-]{32,256}$/;
+
+function relayConsoleConfig(processEnv: NodeJS.ProcessEnv): MeshConsoleConfig['relay'] {
+  const token = processEnv.RELAY_ACCESS_TOKEN;
+  if (token !== undefined && token !== '' && !RELAY_TOKEN.test(token)) {
+    throw new ConfigurationError('RELAY_ACCESS_TOKEN must be 32 to 256 characters of letters, digits and ._~+/=- (such as the output of `openssl rand -hex 32`).');
+  }
+  let url: string | undefined;
+  if (processEnv.RELAY_URL) {
+    const valid = validRelayUrl(processEnv.RELAY_URL) ? new URL(processEnv.RELAY_URL) : undefined;
+    if (!valid || valid.pathname !== '/' || valid.search || valid.hash) throw new ConfigurationError('RELAY_URL must be the relay\'s address, such as https://relay.pikibun.com.');
+    url = valid.href;
+  }
+  return url || token ? { ...(url ? { url } : {}), answering: !!token } : undefined;
+}
 
 function meshConsoleConfig(processEnv: NodeJS.ProcessEnv, origin: string): MeshConsoleConfig | undefined {
   const on = processEnv.MESH_CONSOLE ?? 'off';
   if (!['on', 'off'].includes(on)) throw new ConfigurationError('MESH_CONSOLE must be "on" or "off".');
-  if (on === 'off') return undefined;
+  const relay = relayConsoleConfig(processEnv);
+  if (on === 'off') {
+    if (relay) throw new ConfigurationError('RELAY_URL and RELAY_ACCESS_TOKEN need the console: set MESH_CONSOLE=on.');
+    return undefined;
+  }
   const directory = processEnv.MESH_DIR || defaultMeshDirectory;
   if (!isAbsolute(directory)) throw new ConfigurationError('MESH_DIR must be an absolute path, such as /data/mesh.');
   const name = (processEnv.MESH_CONSOLE_NAME || `Pikibun console (${new URL(origin).host})`).trim().slice(0, 64);
   if (!MESH_NAME.test(name)) throw new ConfigurationError('MESH_CONSOLE_NAME must be a name of 1 to 64 printable characters.');
   let relays: MeshRelays;
   try { relays = consoleRelays(processEnv.MESH_RELAYS); } catch (error) { throw new ConfigurationError((error as Error).message); }
-  return { directory, name, relays };
+  return { directory, name, relays, ...(relay ? { relay } : {}) };
 }
 export const stringVars = [
   'APP_ORIGIN', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'TEST_AUTH_ENABLED', 'TEST_AUTH_SECRET', 'TEST_AUTH_EXPIRES_AT', 'ADMIN_USER_IDS', 'PASSWORD_AUTH', 'SIGNUP', 'PIKIBUN_VERSION',
+  'WEB_APP', 'RELAY_ACCESS_TOKEN',
 ] as const;
 const CLIENT_BUILD = 'dist/client';
 const CLIENT_BUILD_BEFORE_RENAME = 'dist/preview';
@@ -76,11 +99,14 @@ export async function loadConfig(processEnv: NodeJS.ProcessEnv = process.env): P
   }
   const listenHosts = [...new Set((processEnv.HOST || '0.0.0.0').split(',').map(host => host.trim()))];
   if (listenHosts.some(host => !host)) throw new ConfigurationError('HOST must be an address to listen on, or several separated by commas.');
+  if (env.WEB_APP !== undefined && !['on', 'off'].includes(env.WEB_APP)) throw new ConfigurationError('WEB_APP must be "on" or "off" (off: the server serves the console alone).');
+  const webApp = env.WEB_APP !== 'off';
+  if (!webApp && processEnv.PREVIEW_ORIGIN) throw new ConfigurationError('PREVIEW_ORIGIN serves a second web app: remove it, or WEB_APP=off.');
   const staticDir = clientBuildDirectory(processEnv.STATIC_DIR);
   if (processEnv.STATIC_CLIENT && processEnv.STATIC_CLIENT !== 'nsh') {
     throw new ConfigurationError('STATIC_CLIENT: the React web client was removed. Remove STATIC_CLIENT, and STATIC_DIR if it names dist/web, to serve the Native Shell client.');
   }
-  if (webBuild(staticDir) === 'other') {
+  if (webApp && webBuild(staticDir) === 'other') {
     throw new ConfigurationError(`STATIC_DIR (${staticDir}) holds a web page that isn't the Native Shell client, such as the removed React client's. Point STATIC_DIR at the NSH build (pnpm build writes it to dist/client), or leave it unset.`);
   }
   let preview: ServerConfig['preview'];
@@ -112,6 +138,7 @@ export async function loadConfig(processEnv: NodeJS.ProcessEnv = process.env): P
     hosts: listenHosts,
     trustProxy: trustProxyValue === 'true',
     staticDir,
+    webApp,
     ...(preview ? { preview } : {}),
   };
 }

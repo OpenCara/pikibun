@@ -136,7 +136,8 @@ proposed here and still to be confirmed.
    still relay, by a plain HTTP address or through a tunnel; in the one such case measured, the peers stayed on the
    relay. Each device signs "reach me through this relay" into its user's log and an invite link carries the first
    address, so iroh's hosted lookup service isn't used. **Later, proposed**: the owner asked for a relay of the
-   project's own at `relay.pikibun.com`, which hosts and apps now list first among the public relays, before iroh's,
+   project's own at `relay.pikibun.com`, first listed among the public relays and since made private, for the
+   workspaces its administrator shares it with in the console ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)),
    and for hosts that answer the devices on their own networks that look for them, with a token that connects one
    ([Hosts on a device's networks](mesh-nearby.md)).
 
@@ -361,7 +362,7 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
 - 7c ([Backups in the app, and a person's private preferences](mesh-preferences.md)); the app keeps a backup in the
   account through one of its person's hosts that is signed in to it
   ([from the app](mesh-account-backup.md#from-the-app))
-- 7d on hosts, with `relay.pikibun.com`'s deploy written and not served ([Relays of our own](mesh-relays.md))
+- 7d on hosts, with `relay.pikibun.com`'s deploy written, private and asking the console, and not served ([Relays of our own](mesh-relays.md))
 - 7e ([Exports](mesh-exports.md))
 - 7f in part: notifications, with webhooks and share links proposed
   ([Notifications, webhooks and share links](mesh-notifications.md))
@@ -509,14 +510,15 @@ it.
   their own hosts, in no log, and kept in their backup ([Backups in the app](mesh-preferences.md)).
 - **Step 7, relays of our own**: a host with a public address serves iroh's relay beside its endpoint, for the
   devices of its person and of its workspaces' members, and uses it first (`pikibun connect --serve-relay`); and what
-  `relay.pikibun.com` needs to be served, which it isn't ([Relays of our own](mesh-relays.md)).
+  `relay.pikibun.com` needs to be served, a private relay that asks the console whom to carry, and isn't served yet
+  ([Relays of our own](mesh-relays.md)).
 - **Step 7, notifications**: a session's host tells its owner and its latest sender when it waits for them, finishes
   or fails, in a feed their apps read and by Web Push that their own hosts send with VAPID keys of their own;
   nothing pushes to the phone apps, and incoming webhooks and share links are proposed
   ([Notifications, webhooks and share links](mesh-notifications.md)).
 - **Hosts found nearby**: a host answers the devices on its networks (LAN, Tailscale, ZeroTier) that look for it, and
   connects one by its token: an app that is nobody's becomes its person's device, and one that is somebody's adds a
-  new host to its person's; and the public relays, Pikibun's first ([Hosts on a device's networks](mesh-nearby.md)).
+  new host to its person's; and the public relays, iroh's ([Hosts on a device's networks](mesh-nearby.md)).
 - **The Pikibun server**: deleted but for signing in, which decision 13's account will use
   ([what went with it](#what-went-with-the-pikibun-server)). What is left keeps accounts and nothing else: no
   workspace, session, host or credential.
@@ -537,7 +539,7 @@ under what it didn't check, and [the pull request](https://github.com/OpenCara/p
 - **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key
   (`packages/shared/src/mesh-endpoint.ts`, and `host.ts` in `apps/runner/src/mesh`), and stop if they can't: a host
   [does nothing else](mesh-host-alone.md#a-host-that-starts-alone). A host's and a native app's endpoint uses the
-  public relays, Pikibun's and iroh's ([which](mesh-nearby.md#the-public-relays)), or the ones `--relay` or
+  public relays, iroh's ([which](mesh-nearby.md#the-public-relays)), or the ones `--relay` or
   `PIKIBUN_MESH_RELAYS` name (`none` for no relay, `iroh` for iroh's alone),
   and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its
   direct addresses (`MeshAddress` in `packages/shared/src/mesh.ts`).

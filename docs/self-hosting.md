@@ -29,6 +29,9 @@ Read once at start-up from the environment ([`apps/server/.env.example`](../apps
 | `APP_ORIGIN` | The public origin, such as `https://pikibun.example.com`. Required |
 | `HOST`, `PORT`, `TRUST_PROXY` | Where it listens (`0.0.0.0:8787`), and whether a proxy's forwarded headers are believed |
 | `STATIC_DIR`, `PREVIEW_ORIGIN`, `PREVIEW_STATIC_DIR` | The web app's build, and a second origin serving another build |
+| `WEB_APP` | `off` serves the [console](design/mesh-console.md) alone: every page but `/console` leads to it. `on` by default |
+| `MESH_CONSOLE`, `MESH_DIR`, `MESH_RELAYS`, `MESH_CONSOLE_NAME` | The [console](design/mesh-console.md) of the mesh, `off` by default |
+| `RELAY_ACCESS_TOKEN`, `RELAY_URL` | With the console: the token a relay asks whom to carry with, and the relay's address ([a private relay](relays.md#relaypikibuncom)) |
 | `DATABASE_URL` | `sqlite:///data/pikibun.sqlite` (the default) or `postgres://…`. It holds accounts and their sign-ins |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | A GitHub OAuth app whose callback is `<APP_ORIGIN>/api/auth/github/callback`. Sign-in asks GitHub who the person is and for a verified email address (`read:user user:email`), and keeps no token |
 | `PASSWORD_AUTH` | `true` offers a username and password |

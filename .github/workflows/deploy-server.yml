@@ -10,7 +10,9 @@ name: Deploy server
 #               docker-compose.yml and an .env with APP_ORIGIN, TRUST_PROXY=true and PIKIBUN_PUBLISH, where the
 #               container listens on the server (DEPLOY_PREVIEW_PUBLISH, 127.0.0.1:8788, for a Cloudflare tunnel
 #               on the same computer). Later deploys keep that .env. The preview is checked from outside only once
-#               DEPLOY_PREVIEW_URL is set, which is once the tunnel reaches it.
+#               DEPLOY_PREVIEW_URL is set, which is once the tunnel reaches it. The preview serves the mesh's console
+#               alone, not the web app: each deploy sets WEB_APP=off and MESH_CONSOLE=on there, and the first makes
+#               the RELAY_ACCESS_TOKEN relay.pikibun.com asks it with (docs/relays.md, "relay.pikibun.com").
 #
 # On the server, scripts/deploy-server.sh pulls the image by digest, records it as PIKIBUN_IMAGE in the deploy
 # directory's .env, sets the web client the production origin serves (the Native Shell client, nsh, the only one images
@@ -161,7 +163,7 @@ jobs:
           ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts" \
             -o ServerAliveInterval=15 -o ConnectTimeout=30 "$DEPLOY_USER@$DEPLOY_HOST" \
             "bash -s -- $(printf '%q ' "${args[@]}")" < scripts/deploy-server.sh
-      - name: Verify the preview client
+      - name: Verify the preview console
         if: steps.config.outputs.configured == 'true' && inputs.target == 'preview' && vars.DEPLOY_PREVIEW_URL != ''
         env:
           DEPLOY_URL: ${{ vars.DEPLOY_PREVIEW_URL }}

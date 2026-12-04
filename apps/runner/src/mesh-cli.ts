@@ -362,7 +362,7 @@ Options:
 A code works once, for 15 minutes, and only while the host that showed it is running:
 where no host runs, "enrol" and "invite" wait for it to be used.
 
-A host uses the public relays, Pikibun's (relay.pikibun.com) and iroh's, unless
+A host uses iroh's public relays (relay.pikibun.com is private, named by hand), unless
 PIKIBUN_MESH_RELAYS, or "pikibun connect --relay", names others: https:// addresses, or
 http:// for a relay without a certificate ("iroh" for iroh's alone; "none" for no relay:
 peers that can reach one of the host's own addresses still find it).
