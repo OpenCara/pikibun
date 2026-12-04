@@ -305,3 +305,20 @@ export function latestSettings(graph: LogGraph<unknown>, judgement: RankJudgemen
   }
   return Object.fromEntries(Object.entries(settings).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)));
 }
+
+export function latestAuthors<T>(graph: LogGraph<unknown>, judgement: RankJudgement, setting: (node: number) => { key: string; value: Json } | undefined, wanted: (key: string) => boolean,
+  author: (node: number) => T): Record<string, T> {
+  const written = new Map<string, number[]>();
+  graph.entries.forEach((_, node) => {
+    const set = setting(node);
+    if (!set || !wanted(set.key) || !judgement.counts(node)) return;
+    const nodes = written.get(set.key);
+    if (nodes) nodes.push(node); else written.set(set.key, [node]);
+  });
+  const authors: Record<string, T> = {};
+  for (const key of [...written.keys()].sort()) {
+    const last = judgement.replay(written.get(key)!).at(-1);
+    if (last !== undefined && setting(last)!.value !== null) authors[key] = author(last);
+  }
+  return authors;
+}

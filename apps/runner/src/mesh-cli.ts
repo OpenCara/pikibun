@@ -6,11 +6,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Json } from "../../../packages/shared/src/log-rules.js";
-import { decodeMeshAddress, decodeMeshCode, encodeMeshAddress, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../../packages/shared/src/mesh.js";
+import { decodeMeshAddress, decodeMeshCode, decodeNetworkLink, encodeMeshAddress, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../../packages/shared/src/mesh.js";
+import { peerState, type PeerState } from "../../../packages/shared/src/mesh-peers.js";
+import type { ConsoleJoinRequests } from "../../../packages/shared/src/mesh-console.js";
 import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared/src/mesh-endpoint.js";
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
-import type { Announced, Restored } from "../../../packages/shared/src/mesh-logs.js";
+import type { Announced, AskedToJoin, Restored } from "../../../packages/shared/src/mesh-logs.js";
 import { ACCOUNT_FILE, accountCodeLink, AccountBackups, accountOrigin, accountSessionText, parseAccountSession, codeSignIn, githubSignInFinish, githubSignInStart, passwordSignIn, type AccountFetch, type AccountSession } from "../../../packages/shared/src/mesh-account.js";
 import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
@@ -77,7 +79,9 @@ You and your devices:
   enrol                   Show a code that makes another host one of your devices. With
                           --browser, one that enrols a browser, for seven days
   join CODE               Use a code: from "enrol", this host becomes a device of the
-                          person who showed it; from "invite", you join that workspace
+                          person who showed it; from "invite", you join that workspace.
+                          Given a network's link ("link"), ask to join that workspace,
+                          and wait for an owner or admin to answer
   remove DEVICE           Remove a device of yours that was enrolled after this one, or
                           this one. With --recovery-code, any of them
   recovery                Show the recovery code this host saved when it made your
@@ -177,6 +181,22 @@ Workspaces:
   disable WORKSPACE OFFER Keep an offer, unused
   disallow WORKSPACE OFFER
                           Refuse an offer
+
+Networks (each workspace is a network, named by its ID; "pikibun console" shows them):
+  peers WORKSPACE         Its members' devices, and which an owner or admin turned off
+                          or deleted in it
+  peer WORKSPACE DEVICE   As an owner or admin, turn one of its devices off in it with
+                          --off, delete it from it with --delete, or turn it on or allow
+                          it again with --on. Its hosts stop answering it there. Only
+                          someone above the device's person does: an admin for a
+                          collaborator's, a member's or a viewer's, an owner for an
+                          admin's
+  requests WORKSPACE      Who asked to join it by its link and waits, from its owners'
+                          and admins' hosts. --open takes requests, --close stops them
+  link WORKSPACE          The link to ask to join it with: pikibun mesh join LINK. It
+                          isn't secret, and lets nobody in by itself
+  admit WORKSPACE PERSON  Let someone who asked in, as --role (member unless given)
+  refuse WORKSPACE PERSON Refuse someone who asked
 
 Sessions:
   share WORKSPACE         Offer this host to the workspace, for its members to start
@@ -354,6 +374,8 @@ Options:
                           With discover: for each address asked (default 1)
   --new, --keep, --off    With token: make a new one, make one that doesn't expire, or
                           turn it off
+  --off, --delete, --on   With peer: turn the device off, delete it, or turn it on
+  --open, --close         With requests: take requests to join, or stop
   --at ADDRESS            With discover: also ask this address or name, such as a
                           Tailscale or ZeroTier one (repeatable)
   --no-tailscale          With discover: don't ask "tailscale status" for peers
@@ -384,12 +406,12 @@ export function reachedLine(index: number, milliseconds: number, path: MeshPath,
   return `  ${index}: answered in ${milliseconds} ms, ${meshLinkSentence(meshLink(path, interfaces))}`;
 }
 
-function stateDirectory(given: string | undefined): string {
+export function stateDirectory(given: string | undefined): string {
   if (given === undefined) return defaultStateDir();
   return resolve(given.startsWith("~/") ? join(homedir(), given.slice(2)) : given);
 }
 
-async function runningHost(directory: string) {
+export async function runningHost(directory: string) {
   const [running, key] = [await readMeshStatus(directory), await savedDeviceKey(directory).catch(() => undefined)];
   return running && key && running.address.device === key.publicKey && processAlive(running.pid) ? running : undefined;
 }
@@ -612,6 +634,49 @@ export function adoptionText(adoption: Adoption): string {
   }
   if (sessions.some(item => item.outcome === "stays" && item.person === undefined)) lines.push(`"pikibun mesh imported ${adoption.workspace.slice(0, 8)}" lists who became whom.`);
   return `${lines.join("\n")}\n`;
+}
+
+const ASK_AGAIN_MS = 5_000;
+
+async function askToJoin(context: Context, link: string): Promise<void> {
+  const deadline = Date.now() + context.waitMs;
+  let told = false;
+  for (;;) {
+    const asked = await act<AskedToJoin>(context, { type: "join-ask", link }, "dial");
+    if (asked.state === "admitted") {
+      context.write(`You joined workspace ${asked.workspace} as ${asked.role}.\n`);
+      return;
+    }
+    if (asked.state === "refused") throw new ConnectorSetupError("An owner or admin of that workspace refused your request to join it.");
+    if (!told) {
+      context.write(`Asked to join workspace ${asked.workspace}. Waiting for an owner or admin to answer: leave this running, or run the same command again later (a request waits seven days).\n`);
+      told = true;
+    }
+    if (Date.now() + ASK_AGAIN_MS > deadline) {
+      context.write("Nobody answered yet. Run the same command again later to learn the answer.\n");
+      return;
+    }
+    await delay(ASK_AGAIN_MS);
+  }
+}
+
+async function networkDevices(logs: HostLogs, workspace: string): Promise<{ key: string; name: string; kind: string; person: string; personName?: string; state?: PeerState }[]> {
+  const state = await logs.store.workspace(workspace);
+  const found: { key: string; name: string; kind: string; person: string; personName?: string; state?: PeerState }[] = [];
+  for (const member of await logs.members(workspace)) {
+    for (const device of (await logs.store.user(member.person))?.devices ?? []) {
+      const turned = peerState(state, member.person, device.key);
+      found.push({ key: device.key, name: device.name, kind: device.kind, person: member.person, ...(member.name ? { personName: member.name } : {}), ...(turned ? { state: turned } : {}) });
+    }
+  }
+  return found;
+}
+
+async function peers(context: Context, named: string): Promise<void> {
+  const { logs, workspace } = await workspaceOf(context, named);
+  for (const device of await networkDevices(logs, workspace)) {
+    context.write(`${device.name} (${device.kind}), ${device.personName ?? device.person}${device.state === "inactive" ? ": turned off here" : device.state === "deleted" ? ": deleted from here" : ""}\n  ${device.key}\n`);
+  }
 }
 
 function reached(announced: Announced | null | undefined): string {
@@ -868,6 +933,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
     "passphrase-file": { type: "string" }, replace: { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
+    delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -901,6 +967,51 @@ export async function meshMain(given: string[], write: Write = text => { process
       write(values.browser ? `${made.code}\n\nGive it to the page within 15 minutes. The browser becomes one of your devices for seven days, with a key its page can't export.\n`
         : `${made.code}\n\nOn the other host, within 15 minutes: pikibun mesh join <that code>\nIt becomes one of your devices, below this one.\n`);
     }
+    return;
+  }
+  if (command === "join" && takes(1) && decodeNetworkLink(rest[0])) return askToJoin(context, rest[0]!);
+  if (command === "peers" && takes(1)) return peers(context, rest[0]!);
+  if (command === "peer" && takes(2)) {
+    const chosen = [values.off && "inactive", values.delete && "deleted", values.on && "on"].filter(Boolean);
+    if (chosen.length !== 1) throw new ConnectorSetupError("peer takes one of --off, --delete or --on.");
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    const listed = await networkDevices(logs, workspace);
+    const device = match(listed, rest[1]!, item => [item.key, item.name], "device of that workspace's members");
+    const state = chosen[0] === "on" ? null : chosen[0] as PeerState;
+    const done = await act<{ reached?: Announced }>(context, { type: "console", action: { action: "peer", workspace, device: device.key, state } }, "dial");
+    write(`${state === "inactive" ? `Turned ${device.name} off in` : state === "deleted" ? `Deleted ${device.name} from` : `Turned ${device.name} on in`} the workspace: its hosts ${state ? "stop answering it there" : "answer it there again"} once they have the change.\n${done.reached ? `${reached(done.reached)}\n` : ""}`);
+    return;
+  }
+  if (command === "requests" && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    if (values.open && values.close) throw new ConnectorSetupError("requests takes --open or --close, not both.");
+    if (values.open || values.close) {
+      await act(context, { type: "console", action: { action: "join-requests", workspace, on: values.open === true } }, "dial");
+      write(values.open ? `The workspace takes requests to join now: "pikibun mesh link ${rest[0]}" shows the link to ask with.\n` : "The workspace takes no requests to join now; those waiting stay until they expire.\n");
+      return;
+    }
+    const found = await act<ConsoleJoinRequests>(context, { type: "console", action: { action: "requests", workspace } }, "dial");
+    if (!found.requests.length) write(`Nobody is waiting to join. Asked ${found.answered} of ${found.asked} other hosts of its owners and admins.\n`);
+    for (const request of found.requests) write(`${request.name ?? "(no name)"}, asked ${request.at}\n  ${request.person}\n`);
+    return;
+  }
+  if (command === "link" && takes(1)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const made = await act<{ link: string }>(context, { type: "console", action: { action: "link", workspace } }, "dial");
+    write(`${made.link}\n\nWhoever should join runs: pikibun mesh join <that link>\nAn owner or admin then answers with "pikibun mesh admit" or in the console. It isn't secret.\n`);
+    return;
+  }
+  if ((command === "admit" || command === "refuse") && takes(2)) {
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    if (!OPERATION_ID.test(rest[1]!)) throw new ConnectorSetupError("Name the person by their ID, as \"pikibun mesh requests\" shows it.");
+    if (command === "refuse") {
+      await act(context, { type: "console", action: { action: "refuse", workspace, member: rest[1]! } }, "dial");
+      write("Refused: they learn it the next time they ask.\n");
+      return;
+    }
+    const role = values.role ?? "member";
+    const done = await act<{ reached?: Announced }>(context, { type: "console", action: { action: "admit", workspace, member: rest[1]!, role } }, "dial");
+    write(`Admitted them as ${role}.\n${done.reached ? `${reached(done.reached)}\n` : ""}`);
     return;
   }
   if (command === "join" && takes(1)) {

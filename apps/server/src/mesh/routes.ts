@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { MeshError } from '../../../../packages/shared/src/mesh-endpoint.js';
 import { RELAY_ACCESS_PATH, RELAY_OPEN_MINUTES, type ConsoleOverview } from '../../../../packages/shared/src/mesh-console.js';
+import { parseConsoleAction } from '../../../../packages/shared/src/mesh-console-core.js';
 import { endpointDevice } from '../../../../packages/shared/src/mesh-relays.js';
 import { auditStatement } from '../authority/index.js';
 import { fail } from '../http.js';
@@ -70,6 +71,17 @@ export function registerMeshConsole(app: Hono<AppEnv>): void {
   app.post('/api/admin/mesh/sync', async c => {
     const mesh = meshConsole(c.env);
     return c.json(await meshCall(() => mesh.refresh()));
+  });
+  app.post('/api/admin/mesh/act', async c => {
+    const mesh = meshConsole(c.env);
+    const action = parseConsoleAction(await body(c, z.record(z.string(), z.unknown(), { error: 'Send an action and what it names.' })));
+    if (!action) fail(400, 'invalid_input', 'That isn\'t an action the console takes: invite, role, peer, requests, admit, refuse, join-requests or link, with the workspace and what each names.');
+    const answer = await meshCall(() => mesh.act(action));
+    if (action.action !== 'requests' && action.action !== 'link') {
+      const { action: kind, ...detail } = action;
+      await c.env.DB.batch([auditStatement(c.env, c.get('auth').userId, `mesh.console.${kind}`, null, null, detail)]);
+    }
+    return c.json(answer);
   });
   app.post('/api/admin/mesh/relay/share', async c => {
     const mesh = meshConsole(c.env);

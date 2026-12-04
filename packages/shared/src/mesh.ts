@@ -35,6 +35,23 @@ export const logKinds = ["user", "workspace"] as const;
 export type LogKindName = (typeof logKinds)[number];
 export const enrolledKinds = ["host", "app", "browser"] as const;
 export const invitedRoles = ["admin", "collaborator", "member", "viewer"] as const;
+export const joinedRoles = ["owner", ...invitedRoles] as const;
+export const joinAskStates = ["waiting", "admitted", "refused"] as const;
+export type JoinAskState = (typeof joinAskStates)[number];
+
+export interface JoinRequest {
+  person: string;
+  device: string;
+  name?: string;
+  at: string;
+}
+
+export interface NetworkLink {
+  workspace: string;
+  hosts: MeshAddress[];
+}
+
+export const networkLinkLimits = { hosts: 4 } as const;
 
 export interface LogSummary { kind: LogKindName; count: number; digest: string }
 
@@ -126,6 +143,9 @@ export type MeshRequest =
   | { type: "join"; secret: string; person: string; address: MeshAddress }
   | { type: "adopt"; secret: string; code: string }
   | { type: "host-token"; proof: string }
+  | { type: "join-ask"; workspace: string; person: string; address: MeshAddress }
+  | { type: "join-asks"; workspace: string }
+  | { type: "join-refuse"; workspace: string; person: string }
   | { type: "sessions"; person: string; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
     from?: MeshParcelSource }
@@ -154,7 +174,7 @@ export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
 export type MeshLentRequest = Extract<MeshRequest, { type: "lent" }>;
 export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", ...meshSessionRequestTypes, "own", "notifications", "through", "relay", "bundle", "parcel", "lent"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "own", "notifications", "through", "relay", "bundle", "parcel", "lent"];
 
 export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent"];
 
@@ -187,6 +207,8 @@ export type MeshResponse =
   | { type: "enrolled"; person: string }
   | { type: "host-token"; proof: string }
   | { type: "joined"; workspace: string; role: (typeof invitedRoles)[number] }
+  | { type: "join-asked"; workspace: string; state: JoinAskState; role?: (typeof joinedRoles)[number] }
+  | { type: "join-asks"; workspace: string; requests: JoinRequest[] }
   | { type: "sessions"; workspace: string; sessions: MeshSessionSummary[]; creates: boolean; models: MeshModel[] }
   | { type: "session"; status: number; body: unknown }
   | { type: "error"; status: number; error: string };
@@ -358,6 +380,14 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "adopt" && only(input, ["type", "secret", "code"]) && text(input.secret, NONCE) && typeof input.code === "string" && input.code.length <= CODE_LENGTH
     && decodeMeshCode(input.code)?.kind === "enrol") return { type: "adopt", secret: input.secret, code: input.code };
   if (input.type === "host-token" && only(input, ["type", "proof"]) && text(input.proof, DIGEST)) return { type: "host-token", proof: input.proof };
+  if (input.type === "join-ask" && only(input, ["type", "workspace", "person", "address"]) && text(input.workspace, LOG_ID) && text(input.person, LOG_ID)) {
+    const address = parseMeshAddress(input.address);
+    if (address) return { type: "join-ask", workspace: input.workspace, person: input.person, address };
+  }
+  if (input.type === "join-asks" && only(input, ["type", "workspace"]) && text(input.workspace, LOG_ID)) return { type: "join-asks", workspace: input.workspace };
+  if (input.type === "join-refuse" && only(input, ["type", "workspace", "person"]) && text(input.workspace, LOG_ID) && text(input.person, LOG_ID)) {
+    return { type: "join-refuse", workspace: input.workspace, person: input.person };
+  }
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)) {
     return { type: "sessions", person: input.person, workspace: input.workspace };
   }
@@ -511,6 +541,15 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
   if (input.type === "joined" && only(input, ["type", "workspace", "role"]) && typeof input.workspace === "string" && LOG_ID.test(input.workspace) && (invitedRoles as readonly unknown[]).includes(input.role)) {
     return { type: "joined", workspace: input.workspace, role: input.role as (typeof invitedRoles)[number] };
   }
+  if (input.type === "join-asked" && only(input, ["type", "workspace", "state"], ["role"]) && typeof input.workspace === "string" && LOG_ID.test(input.workspace)
+    && (joinAskStates as readonly unknown[]).includes(input.state) && (input.role === undefined || (input.state === "admitted" && (joinedRoles as readonly unknown[]).includes(input.role)))) {
+    return { type: "join-asked", workspace: input.workspace, state: input.state as JoinAskState, ...(input.role === undefined ? {} : { role: input.role as (typeof joinedRoles)[number] }) };
+  }
+  if (input.type === "join-asks" && only(input, ["type", "workspace", "requests"]) && typeof input.workspace === "string" && LOG_ID.test(input.workspace)
+    && Array.isArray(input.requests) && input.requests.length <= JOIN_REQUESTS) {
+    const requests = input.requests.map(parseJoinRequest);
+    if (requests.every(item => item !== null)) return { type: "join-asks", workspace: input.workspace, requests: requests as JoinRequest[] };
+  }
   if (input.type === "error" && only(input, ["type", "status", "error"]) && Number.isInteger(input.status) && (input.status as number) >= 400 && (input.status as number) <= 599
     && typeof input.error === "string" && ERROR_TEXT.test(input.error)) return { type: "error", status: input.status as number, error: input.error };
   if (input.type === "session" && only(input, ["type", "status", "body"]) && Number.isInteger(input.status) && (input.status as number) >= 200 && (input.status as number) <= 599) {
@@ -530,6 +569,39 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
     }
   }
   return null;
+}
+
+export const JOIN_REQUESTS = 64;
+
+export function parseJoinRequest(value: unknown): JoinRequest | null {
+  const input = record(value);
+  if (!input || !only(input, ["person", "device", "at"], ["name"]) || typeof input.person !== "string" || !LOG_ID.test(input.person)
+    || typeof input.device !== "string" || !IDENTITY_KEY.test(input.device) || typeof input.at !== "string" || !TIMESTAMP.test(input.at)
+    || (input.name !== undefined && (typeof input.name !== "string" || !DEVICE_NAME.test(input.name)))) return null;
+  return { person: input.person, device: input.device, at: input.at, ...(typeof input.name === "string" ? { name: input.name } : {}) };
+}
+
+const LINK_PREFIX = "mesh-network1.";
+const LINK_BYTES = (meshLimits.addressBytes + 16) * networkLinkLimits.hosts + 128;
+
+export function encodeNetworkLink(link: NetworkLink): string {
+  const hosts = link.hosts.map(parseMeshAddress);
+  if (!LOG_ID.test(link.workspace) || !hosts.length || hosts.length > networkLinkLimits.hosts || hosts.some(host => !host)) throw new Error("Invalid network link");
+  return `${LINK_PREFIX}${base64url(encoder.encode(canonicalJson({ hosts, log: link.workspace })))}`;
+}
+
+export function decodeNetworkLink(text: unknown): NetworkLink | null {
+  if (typeof text !== "string" || !text.startsWith(LINK_PREFIX) || text.length > LINK_PREFIX.length + Math.ceil(LINK_BYTES * 4 / 3)) return null;
+  try {
+    const input = record(JSON.parse(decoder.decode(fromBase64url(text.slice(LINK_PREFIX.length)))));
+    if (!input || !only(input, ["hosts", "log"]) || typeof input.log !== "string" || !LOG_ID.test(input.log) || !Array.isArray(input.hosts)
+      || !input.hosts.length || input.hosts.length > networkLinkLimits.hosts) return null;
+    const hosts = input.hosts.map(parseMeshAddress);
+    if (hosts.some(host => !host) || new Set(hosts.map(host => host!.device)).size !== hosts.length) return null;
+    return { workspace: input.log, hosts: hosts as MeshAddress[] };
+  } catch {
+    return null;
+  }
 }
 
 export async function logDigest(ids: Iterable<string>): Promise<string> {

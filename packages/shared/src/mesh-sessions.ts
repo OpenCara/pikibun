@@ -42,9 +42,9 @@ export interface SessionStanding {
   grants: Readonly<Record<string, SessionRole>>;
 }
 
-export type DeviceStanding = "enrolled" | "expired" | "unknown" | "unproven";
+export type DeviceStanding = "enrolled" | "expired" | "unknown" | "unproven" | "off";
 
-export type SessionRefusal = "device" | "expired" | "unproven" | "member" | "owner-left" | "permission" | "owner" | "manager";
+export type SessionRefusal = "device" | "expired" | "unproven" | "off" | "member" | "owner-left" | "permission" | "owner" | "manager";
 
 export interface SessionDecision {
   allowed: boolean;
@@ -89,6 +89,7 @@ export function decideSession(input: {
   if (input.device === "unknown") return { allowed: false, refusal: "device", permissions: [] };
   if (input.device === "expired") return { allowed: false, refusal: "expired", permissions: [] };
   if (input.device === "unproven") return { allowed: false, refusal: "unproven", permissions: [] };
+  if (input.device === "off") return { allowed: false, refusal: "off", permissions: [] };
   const role = workspace.roles[person];
   if (!role) return { allowed: false, refusal: "member", permissions: [] };
   if (!workspace.roles[session.owner]) return { allowed: false, refusal: "owner-left", role, permissions: [] };

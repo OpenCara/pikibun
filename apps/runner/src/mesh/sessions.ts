@@ -73,6 +73,7 @@ import { meshBody, pipedHeaders, webBody } from "./through.js";
 import { DirectGit } from "../git-direct.js";
 import type { RelayRequest } from "../egress.js";
 import { servesOn } from "../../../../packages/shared/src/mesh-trust.js";
+import { PEER_OFF, peerTurnedOff } from "../../../../packages/shared/src/mesh-peers.js";
 import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
@@ -247,6 +248,7 @@ function refusalText(decision: SessionDecision, action: string): string {
   if (decision.refusal === "device") return "This host's copy of that person's log no longer lists this device";
   if (decision.refusal === "expired") return "This browser's key has expired: enrol it again from one of your devices";
   if (decision.refusal === "unproven") return UNPROVEN;
+  if (decision.refusal === "off") return PEER_OFF;
   if (decision.refusal === "owner-left") return "This session's owner is no longer a member of its workspace, so it answers nobody";
   if (decision.refusal === "owner") return `Only a session's owner may ${action} it`;
   if (decision.refusal === "manager") return `Only a session's owner, or an owner or admin of its workspace, may ${action} it`;
@@ -525,7 +527,8 @@ export class MeshSessions {
     const standing: SessionStanding = { owner: hosted.owner, grants: await this.#sessionGrants(hosted.id) };
     const workspace = await this.#workspace(hosted.workspace);
     if (!workspace) return { decision: { allowed: false, refusal: "member", permissions: [] }, workspace, standing };
-    const device = asker.device === undefined ? undefined : deviceStanding(await this.logs.store.user(asker.person), asker.device, this.#now(), asker.proven?.());
+    const standingOf = asker.device === undefined ? undefined : deviceStanding(await this.logs.store.user(asker.person), asker.device, this.#now(), asker.proven?.());
+    const device = standingOf === "enrolled" && peerTurnedOff(workspace.state, asker.person, asker.device!) ? "off" as const : standingOf;
     return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, managerOnly, ...(device ? { device } : {}) }), workspace, standing };
   }
 
@@ -667,6 +670,7 @@ export class MeshSessions {
     const workspace = await this.#workspace(request.workspace);
     const host = workspace && await this.#hostOf(workspace.state, peer);
     if (!workspace || !host || request.person !== host) throw new MeshError(404, NO_WORKSPACE);
+    if (peerTurnedOff(workspace.state, host, peer)) throw new MeshError(403, PEER_OFF);
     const me = await this.logs.me();
     const mcp = request.action === "source-read" ? undefined : workspaceMcp(workspace.state).find(item => item.mcp.id === request.offer && item.offer.member === me.person);
     const kept = mcp && await this.mcp.get(request.offer);
@@ -848,6 +852,7 @@ export class MeshSessions {
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
     const followed = await this.#workspace(request.workspace);
     if (!followed?.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
+    if (peerTurnedOff(followed.state, request.person, peer)) throw new MeshError(403, PEER_OFF);
     if (!namesBundle(followed.state, request.digest)) throw new MeshError(404, "No offer of that workspace names those files");
     const bundle = await this.bundles.get(request.digest);
     if (!bundle) throw new MeshError(404, "This host doesn't keep those files");
@@ -900,6 +905,7 @@ export class MeshSessions {
     const workspace = await this.#workspace(asked.workspace);
     const host = workspace && await this.#hostOf(workspace.state, peer);
     if (!workspace || !host || asked.person !== host) throw new MeshError(404, NO_WORKSPACE);
+    if (peerTurnedOff(workspace.state, host, peer)) throw new MeshError(403, PEER_OFF);
     if (!startsSessions(workspace.state, asked.owner)) throw new MeshError(403, "That session's owner starts no sessions in this workspace");
     if (asked.owner !== host && !hostShared(workspace.state, host, peer)) throw new MeshError(403, "That host takes sessions in this workspace from its own person only, so it runs none of another member's");
     const repository = workspaceRepositories(workspace.state.settings).find(item => item.id === asked.repository);
@@ -1410,6 +1416,7 @@ export class MeshSessions {
   async #list(asker: Asker, named: string): Promise<MeshResponse> {
     const workspace = await this.#workspace(named);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
+    if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     const sessions = await this.hosted(workspace.id);
     const creates = await this.#takes(asker.person, workspace);
     this.#allow(asker, workspace.id, LISTED);
@@ -1420,6 +1427,7 @@ export class MeshSessions {
     const runtime = this.#serving();
     const workspace = await this.#workspace(request.workspace);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
+    if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     if (!startsSessions(workspace.state, asker.person)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it");
     if (!await this.#takes(asker.person, workspace)) {
       throw new MeshError(403, "This host takes sessions in this workspace from its own person only: its person hasn't offered it to the workspace (\"pikibun mesh share\"), or no owner or admin accepted that");

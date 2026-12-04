@@ -9,6 +9,7 @@ import { endpointDevice, IROH_RELAYS } from "../../../../packages/shared/src/mes
 import { validRelayUrl } from "../../../../packages/shared/src/mesh.js";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
+import { peerTurnedOff } from "../../../../packages/shared/src/mesh-peers.js";
 import { stderrLine, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../private-file.js";
 import { ConnectorSetupError } from "../protocol.js";
@@ -162,15 +163,17 @@ export function relayAdmission(logs: Pick<MeshLogs, "device" | "me" | "store">, 
     const devices = new Set<string>([logs.device]);
     const { person, state } = await logs.me();
     for (const device of state.devices) devices.add(device.key);
-    const people = new Set<string>();
     for (const log of await logs.store.logs()) {
       if (log.kind !== "workspace") continue;
       const workspace = await logs.store.workspace(log.id).catch(() => undefined);
       if (!workspace?.roles[person]) continue;
-      for (const member of Object.keys(workspace.roles)) people.add(member);
+      for (const member of Object.keys(workspace.roles)) {
+        if (member === person) continue;
+        for (const device of (await logs.store.user(member).catch(() => undefined))?.devices ?? []) {
+          if (!peerTurnedOff(workspace, member, device.key)) devices.add(device.key);
+        }
+      }
     }
-    people.delete(person);
-    for (const member of people) for (const device of (await logs.store.user(member).catch(() => undefined))?.devices ?? []) devices.add(device.key);
     cached = { at: now(), devices };
     return devices;
   };
