@@ -105,14 +105,17 @@ anything; the relay does, and only about whether it carries a device.
 In the order proposed:
 
 1. **Changes from the console**, each an operation its person signs: invite and enrol codes, a member's role, removing
-   a member or a device enrolled after the console, answering an offer, renaming a workspace. `MeshClient` already
-   does each; the routes and the page's buttons are what is missing.
+   a member or a device enrolled after the console, answering an offer, renaming a workspace. **Built** since:
+   invitations, roles and removing a member, turning a device off in a workspace or deleting it from it, and
+   answering requests to join (`POST /api/admin/mesh/act`, [Workspaces as networks](mesh-networks.md)). Enrol codes,
+   offers and renaming are still to come.
 2. **Rules of who reaches which host** (Tailscale's ACLs), as a setting of a workspace's log that hosts enforce, not
    the console.
 3. **An administrator linked to their own person**, so that each sees and signs as themselves.
 
-[Workspaces as networks](mesh-networks.md) proposes the console on any peer, as its own person, which settles 3, and
-adds deactivating and deleting a peer of a workspace and answering requests to join one by its ID.
+[Workspaces as networks](mesh-networks.md) built the console on any peer (`pikibun console` on a host, as its own
+person), which settles 3 there, and added turning a peer of a workspace off or deleting it, and answering requests
+to join one by its link.
 
 IP addresses for hosts, subnet routes and exit nodes are what Tailscale and ZeroTier are for and Pikibun's mesh isn't:
 it carries requests between Pikibun's own devices, not a network card's packets.

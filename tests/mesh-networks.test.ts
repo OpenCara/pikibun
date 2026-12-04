@@ -11,11 +11,15 @@ import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { startConsole } from "../apps/runner/src/console-cli.js";
 import { MeshConsole } from "../apps/server/src/mesh/console.js";
+import { ApiError } from "../packages/client/src/api.js";
+import { createMeshDoor } from "../packages/client/src/mesh-api.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { decodeMeshCode, decodeNetworkLink, encodeNetworkLink, parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { JOIN_REQUESTS_SETTING } from "../packages/shared/src/mesh-logs.js";
 import { parseConsoleAction } from "../packages/shared/src/mesh-console-core.js";
-import type { ConsoleActionAnswer, ConsoleOverview } from "../packages/shared/src/mesh-console.js";
+import type { ConsoleActionAnswer, ConsoleNetwork, ConsoleOverview } from "../packages/shared/src/mesh-console.js";
 import { consolePage } from "../packages/shared/src/mesh-console-page.js";
 import { outranks, peerEntries, peerOfKey, peerSettingKey, peerState, PEER_OFF } from "../packages/shared/src/mesh-peers.js";
 import type { WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
@@ -202,6 +206,43 @@ test("the server's console turns devices off and answers requests, as its person
   assert.equal(answer.overview.networks[0]!.devices.find(device => device.device === gus.device)?.state, "inactive");
   await until(() => fay.logs.store.workspace(ws), state => peerState(state, gus.person, gus.device) === "inactive", "the owner's host hearing it from the console");
   assert.equal(await opened.relayAdmits(gus.device), false, "a relay the console answers for doesn't carry it for that workspace");
+});
+
+test("the app shows a workspace as a network, turns a device off in it, answers requests to join, and asks to join by a link", bounded, async t => {
+  const [fay, gus, hal] = await Promise.all([host(t, "Fay"), host(t, "Gus"), host(t, "Hal")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await joined(fay, gus, ws, "member");
+  const open = async (name: string) => {
+    const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name, relays: "none", bind: "127.0.0.1:0", background: false });
+    t.after(() => client.close());
+    return { client, ...createMeshDoor({ client, askMs: 1_500 }) };
+  };
+  const [phone, ian] = await Promise.all([open("Fay's phone"), open("Ian's phone")]);
+  await phone.client.enrol(await fay.logs.enrolCode());
+  const path = `/api/workspaces/${ws}/network`;
+  const shown = await until(() => phone.api<{ network: ConsoleNetwork }>(path), found => found.network.devices.some(device => device.device === gus.device), "the app fetching the member's log");
+  assert.deepEqual([shown.network.id, shown.network.manages, shown.network.joinRequests], [ws, true, false]);
+
+  await phone.api(`${path}/devices/${gus.device}`, { method: "PUT", body: { state: "inactive" } });
+  await until(() => fay.logs.store.workspace(ws), state => peerState(state, gus.person, gus.device) === "inactive", "the owner's host hearing it from the app");
+  assert.equal((await phone.api<{ network: ConsoleNetwork }>(path)).network.devices.find(device => device.device === gus.device)?.state, "inactive");
+  await assert.rejects(phone.api(`${path}/devices/${gus.device}`, { method: "PUT", body: { state: "asleep" } }), (error: unknown) => error instanceof ApiError && error.status === 400);
+
+  await phone.api(`${path}/requests`, { method: "PUT", body: { on: true } });
+  await until(() => fay.logs.store.workspace(ws), state => state?.settings[JOIN_REQUESTS_SETTING] === "on", "the owner's host taking requests");
+  const { link } = await phone.api<{ link: string }>(`${path}/link`);
+  assert.equal(decodeNetworkLink(link)?.hosts[0]?.device, fay.device, "an app's link names its person's hosts, which keep the requests");
+  assert.equal((await hal.logs.askToJoin(decodeNetworkLink(link)!)).state, "waiting");
+  const ianPerson = (await ian.client.found()).person;
+  await ian.client.setName("Ian");
+  assert.equal((await ian.api<{ state: string; workspaceId: string }>("/api/workspaces/ask", { method: "POST", body: { link } })).state, "waiting", "an app asks to join too");
+
+  const waiting = await phone.api<{ requests: { person: string; name?: string }[] }>(`${path}/requests`);
+  assert.deepEqual(waiting.requests.map(item => [item.person, item.name]).sort(), [[hal.person, "Hal"], [ianPerson, "Ian"]].sort());
+  await phone.api(`${path}/requests/${hal.person}`, { method: "POST", body: { role: "member" } });
+  await phone.api(`${path}/requests/${ianPerson}`, { method: "DELETE" });
+  assert.equal((await until(() => hal.logs.askToJoin(decodeNetworkLink(link)!), answer => answer.state === "admitted", "the admitted host learning it")).role, "member");
+  assert.equal((await ian.api<{ state: string }>("/api/workspaces/ask", { method: "POST", body: { link } })).state, "refused");
 });
 
 test("the command line turns devices off, takes requests to join, and lets someone in who asked by the link", bounded, async t => {

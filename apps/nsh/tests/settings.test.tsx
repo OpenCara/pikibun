@@ -753,6 +753,24 @@ describe("settings", () => {
     expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/github-reach`)).toEqual({ anyRepository: false });
   });
 
+  test("Workspaces shows a workspace as a network by its ID: an owner turns a member's device off in it, and takes requests to join by its link", async () => {
+    const app = await openSettings("workspaces", {
+      [`PUT ${ORIGIN}/api/workspaces/w1/network/devices/d1`]: { body: { told: { peers: 1, reached: 1 } } },
+      [`PUT ${ORIGIN}/api/workspaces/w1/network/requests`]: { body: { told: { peers: 1, reached: 1 } } },
+    });
+    await openWorkspace(app);
+    await app.waitFor("id:workspace-mesh-network");
+    await app.waitFor("id:network-device-Laptop");
+    expect(app.texts().join(" ")).toContain("Network ID");
+    await app.press("label:Actions for Laptop");
+    await app.press("text:Turn off here");
+    await app.waitUntil(() => bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/network/devices/d1`) !== undefined);
+    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/network/devices/d1`)).toEqual({ state: "inactive" });
+    await app.press("id:network-requests-toggle");
+    await app.waitUntil(() => bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/network/requests`) !== undefined);
+    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/network/requests`)).toEqual({ on: true });
+  });
+
   test("Hosts lets a member trust a host another member shared with their own account, once they confirm, and take that back", async () => {
     const theirs = { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box", capabilities: { ...host.capabilities, unsandboxed: true } };
     let trusted = false;

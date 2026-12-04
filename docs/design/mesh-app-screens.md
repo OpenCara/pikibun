@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 251 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 72 are asked of a host, 2 are kept on the device, 52 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 25 are new: 21 the logs', 2 asked of a host, and 2 the device's.
+The table has 259 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 72 are asked of a host, 2 are kept on the device, 52 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 33 are new: 29 the logs', 2 asked of a host, and 2 the device's.
 
-### Asked of the logs this device keeps (72)
+### Asked of the logs this device keeps (80)
 
 | The app asks | What it is |
 |---|---|
@@ -64,6 +64,12 @@ The table has 251 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `PATCH, DELETE /api/workspaces/:workspace/members/:person` | A member's role, their removal, and leaving |
 | `POST /api/workspaces/:workspace/invitations` | A code that admits one person with a role, which this device answers for (new) |
 | `POST /api/workspaces/:workspace/hand-over` | Handing a workspace to another member, by founding its successor (new) |
+| `GET /api/workspaces/:workspace/network` | A workspace as a network, named by its log's ID: its members' devices, which of them an owner or admin turned off or deleted, and whether it takes requests to join (new) |
+| `PUT /api/workspaces/:workspace/network/devices/:device` | Turning a member's device off in a workspace, deleting it from it, or turning it on: a setting in its log that its hosts honour from someone above the device's person (new) |
+| `GET, PUT /api/workspaces/:workspace/network/requests` | Whether a workspace takes requests to join by its link, a setting in its log, and who waits: asked of its owners' and admins' hosts, which keep the requests (new) |
+| `POST, DELETE /api/workspaces/:workspace/network/requests/:person` | Letting in someone who asked to join, with a role in the workspace's log, or refusing them on the hosts that keep their request (new) |
+| `GET /api/workspaces/:workspace/network/link` | A workspace's link to ask to join by: its ID and where its owners' and admins' hosts are reached (new) |
+| `POST /api/workspaces/ask` | Asking to join a workspace by its network's link, of the hosts it names, and learning the answer (new) |
 | `PUT /api/workspaces/:workspace/follow` | Choosing which successor to follow where a workspace's first owner named two (new) |
 | `GET, POST /api/workspaces/:workspace/tool-groups`<br>`PATCH, DELETE /api/workspaces/:workspace/tool-groups/:group` | A workspace's tool groups, settings in its log |
 | `PUT /api/workspaces/:workspace/members/:person/tool-group` | The tool group a member is in, a setting in the workspace's log |
@@ -282,9 +288,9 @@ the ones enrolled after it ([a person's log](mesh-log.md#a-persons-log)), and th
 - **Members** are people, each with the name their own log gives and the number of their devices.
 - **Inviting** is a code for one person, with a role, that works once within fifteen minutes and is answered by
   the device that showed it, so that device has to stay open until the code is used
-  ([codes](mesh-hosts.md#codes)). **Proposed**, since it changes what people may do: the invite link that many
-  people could ask to join by, and the requests an owner then accepted, are gone, and so is adding someone by an
-  ID.
+  ([codes](mesh-hosts.md#codes)). Adding someone by an ID is gone. The invite link that many people could ask to
+  join by, and the requests an owner then accepted, came back as a network's link, which an owner or admin turns
+  on and answers from the workspace's **Network** section ([joining by a network's link](mesh-networks.md#joining-by-a-networks-link)).
 - **Leaving** is a person's own operation. **Deleting a workspace is gone** (**proposed**): nobody deletes a log
   that every member's device keeps. A member leaves; the first owner, whom nothing removes, hands it over.
 - **The order of the workspaces and which are hidden** are a person's private preferences (**proposed**): kept on

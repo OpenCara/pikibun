@@ -1,5 +1,6 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
-import { decodeMeshCode, meshLimits, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
+import { decodeMeshCode, invitedRoles, meshLimits, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
+import { peerStates, type PeerState } from "../../shared/src/mesh-peers";
 import { askNotifications, listSessions } from "../../shared/src/mesh-asks";
 import {
   defaultNotificationPreferences, MAX_HANDLED_NOTIFICATIONS, notificationKinds, notificationText, notificationWanted, parseNotificationPreferences,
@@ -1245,6 +1246,27 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "POST /api/workspaces/:workspace/invitations": async ({ params, body }) => {
       const role = typeof body.role === "string" ? body.role as WorkspaceRole : "member";
       return { code: await client.invite((await state(params.workspace!)).id, role), role, expiresAt: new Date(now() + CODE_MINUTES * 60_000).toISOString() };
+    },
+    "GET /api/workspaces/:workspace/network": async ({ params }) => ({ network: await client.networkView((await state(params.workspace!)).id) }),
+    "PUT /api/workspaces/:workspace/network/devices/:device": async ({ params, body }) => {
+      if (body.state !== null && !(peerStates as readonly unknown[]).includes(body.state)) throw invalid("A device is turned off (inactive), deleted, or on again (null).");
+      return { told: await client.setPeer((await state(params.workspace!)).id, key(params.device, "A device"), body.state as PeerState | null) };
+    },
+    "PUT /api/workspaces/:workspace/network/requests": async ({ params, body }) => {
+      if (typeof body.on !== "boolean") throw invalid("Say whether the workspace takes requests to join, as on: true or false.");
+      return { told: await client.takeJoinRequests((await state(params.workspace!)).id, body.on) };
+    },
+    "GET /api/workspaces/:workspace/network/requests": async ({ params }) => client.joinRequests((await state(params.workspace!)).id),
+    "POST /api/workspaces/:workspace/network/requests/:person": async ({ params, body }) => {
+      const role = body.role ?? "member";
+      if (!(invitedRoles as readonly unknown[]).includes(role)) throw invalid(`Someone who asked is admitted as one of ${invitedRoles.join(", ")}.`);
+      return { told: await client.admitRequest((await state(params.workspace!)).id, key(params.person, "Who asked"), role as (typeof invitedRoles)[number]) };
+    },
+    "DELETE /api/workspaces/:workspace/network/requests/:person": async ({ params }) => client.refuseRequest((await state(params.workspace!)).id, key(params.person, "Who asked")),
+    "GET /api/workspaces/:workspace/network/link": async ({ params }) => ({ link: await client.networkLink((await state(params.workspace!)).id) }),
+    "POST /api/workspaces/ask": async ({ body }) => {
+      const asked = await client.askToJoin(text(body.link, "A network's link", 16384).trim());
+      return { ...asked, workspaceId: asked.workspace };
     },
     "POST /api/workspaces/:workspace/hand-over": async ({ params, body }) => client.handOver((await state(params.workspace!)).id, key(body.member, "The member to hand it to"),
       (workspaceRoles as readonly unknown[]).includes(body.former) || body.former === "none" ? body.former as WorkspaceRole | "none" : "admin"),
