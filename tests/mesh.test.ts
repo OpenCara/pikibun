@@ -10,7 +10,7 @@ import { deviceKey, savedDeviceKey } from "../apps/runner/src/mesh/device-key.js
 import { HostMesh, meshAnnouncer, meshRelays, readMeshStatus } from "../apps/runner/src/mesh/host.js";
 import { irohTransport, loadIroh } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain, reachedLine } from "../apps/runner/src/mesh-cli.js";
-import { IROH_RELAYS, PIKIBUN_RELAYS, PUBLIC_RELAYS } from "../packages/shared/src/mesh-relays.js";
+import { IROH_RELAYS, PIKIBUN_RELAY, PUBLIC_RELAYS } from "../packages/shared/src/mesh-relays.js";
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
 import { publicKeyOf } from "../packages/shared/src/identity.js";
 import {
@@ -107,12 +107,13 @@ test("mesh requests and answers are parsed strictly", () => {
   }
 });
 
-test("the relays a host uses are the public ones, Pikibun's first and then iroh's, unless it names others, iroh's alone, or none", () => {
+test("the relays a host uses are the public ones, iroh's, unless it names others, such as relay.pikibun.com, iroh's alone, or none", () => {
   assert.deepEqual(meshRelays(undefined, undefined), [...PUBLIC_RELAYS]);
   assert.deepEqual(meshRelays([], ""), [...PUBLIC_RELAYS]);
   assert.deepEqual(meshRelays(undefined, "public"), [...PUBLIC_RELAYS]);
-  assert.equal(PUBLIC_RELAYS[0], "https://relay.pikibun.com/");
-  assert.deepEqual(PUBLIC_RELAYS.slice(PIKIBUN_RELAYS.length), [...IROH_RELAYS]);
+  assert.deepEqual(PUBLIC_RELAYS, [...IROH_RELAYS]);
+  assert.ok(!PUBLIC_RELAYS.includes(PIKIBUN_RELAY), "relay.pikibun.com is private: a host uses it only where its owner names it");
+  assert.deepEqual(meshRelays([PIKIBUN_RELAY], undefined), [PIKIBUN_RELAY]);
   assert.ok(PUBLIC_RELAYS.every(validRelayUrl));
   assert.deepEqual([...IROH_RELAYS].sort(), [...loadIroh().RelayMode.defaultMode().relayMap().urls()].sort(), "iroh's public relays are the ones its own default names");
   assert.equal(meshRelays(undefined, "iroh"), "default");
