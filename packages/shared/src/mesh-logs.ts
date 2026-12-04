@@ -1235,8 +1235,8 @@ export class MeshLogs {
     if (mine !== "owner" && mine !== "admin") throw new MeshError(403, "Only a workspace's owners and admins turn its devices off and on");
     const owner = await this.deviceOwner(workspace, device);
     if (!owner) throw new MeshError(404, "No member of that workspace has that device");
-    if (!mayChangePeer(current, person, this.options.kind === "browser", owner)) {
-      throw new MeshError(403, "Only someone above a device's person turns it off or on: an admin for a collaborator's, a member's or a viewer's, an owner for an admin's or a later owner's, and nobody for the first owner's");
+    if (!mayChangePeer(current, person, this.options.kind === "browser", owner, device)) {
+      throw new MeshError(403, "Only someone above a device's person turns it off or on: an admin for a collaborator's, a member's or a viewer's, an owner for an admin's or a later owner's, and nobody for the first owner's. A device's own person doesn't turn it on over someone above them");
     }
     return this.setWorkspace(workspace, peerSettingKey(device), peerValue(state));
   }
@@ -1259,6 +1259,8 @@ export class MeshLogs {
   async askToJoin(link: NetworkLink): Promise<AskedToJoin> {
     const { person } = await this.me();
     let refusal: unknown;
+    let waiting: AskedToJoin | undefined;
+    let refused: AskedToJoin | undefined;
     for (const host of link.hosts) {
       if (host.device === this.device) continue;
       let answer: Extract<MeshResponse, { type: "join-asked" }>;
@@ -1269,17 +1271,39 @@ export class MeshLogs {
         continue;
       }
       if (answer.state === "admitted") {
-        await this.pull(host, [answer.workspace]);
-        await this.pull(host, await this.people(answer.workspace));
-        const role = (await this.store.workspace(answer.workspace))?.roles[person];
-        if (!role) throw new MeshError(502, "The host said you were let in, but its log doesn't list you as a member");
-        void this.announce([person]);
-        return { state: "admitted", workspace: answer.workspace, role, host: host.device };
+        const role = await this.#admittedTo(host, link.workspace, answer.workspace, person).catch((error: unknown) => {
+          if (!(error instanceof MeshError)) throw error;
+          return undefined;
+        });
+        if (role) {
+          void this.announce([person]);
+          return { state: "admitted", workspace: answer.workspace, role, host: host.device };
+        }
+        refusal = new MeshError(502, "A host the link names said you were let in, but not into the link's workspace, or its log doesn't list you");
+        continue;
       }
-      return { state: answer.state, workspace: answer.workspace, host: host.device };
+      const named = answer.workspace === link.workspace;
+      const found: AskedToJoin = { state: answer.state, workspace: named ? answer.workspace : link.workspace, host: host.device };
+      if (answer.state === "waiting") { if (!waiting || named) waiting = found; }
+      else if (!refused || named) refused = found;
     }
+    if (waiting) return waiting;
+    if (refused) return refused;
     if (refusal instanceof MeshError) throw refusal;
     throw new MeshError(409, "That link names no host but this one");
+  }
+
+  async #admittedTo(host: MeshAddress, asked: string, named: string, person: string): Promise<WorkspaceRole | undefined> {
+    const kept = await this.store.kind(named);
+    await this.pull(host, [named]);
+    const state = await this.store.workspace(named);
+    const follows = named === asked || state?.predecessor?.log === asked;
+    if (!state || !follows || !state.roles[person]) {
+      if (!kept) await this.store.forget(named);
+      return undefined;
+    }
+    await this.pull(host, await this.people(named));
+    return state.roles[person];
   }
 
   async #managers(workspace: string): Promise<MeshAddress[]> {

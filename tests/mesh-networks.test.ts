@@ -16,7 +16,8 @@ import { createMeshDoor } from "../packages/client/src/mesh-api.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { decodeMeshCode, decodeNetworkLink, encodeNetworkLink, parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh.js";
-import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { randomBytes } from "node:crypto";
 import { JOIN_REQUESTS_SETTING } from "../packages/shared/src/mesh-logs.js";
 import { parseConsoleAction } from "../packages/shared/src/mesh-console-core.js";
 import type { ConsoleActionAnswer, ConsoleNetwork, ConsoleOverview } from "../packages/shared/src/mesh-console.js";
@@ -81,11 +82,15 @@ test("whose change to a device counts: someone above its person, by the workspac
   const device = Buffer.alloc(32, 3).toString("base64url");
   assert.equal(peerOfKey(peerSettingKey(device)), device);
   assert.equal(peerOfKey("peers.nothex"), undefined);
-  const set = (key: string, value: unknown, by: string) => ({ ...state, settings: { [key]: value as never }, settingAuthors: { [key]: { person: by } } });
-  assert.equal(peerState(set(peerSettingKey(device), { state: "inactive" }, ada), gus, device), "inactive");
-  assert.equal(peerState(set(peerSettingKey(device), { state: "inactive" }, ada), ola, device), undefined, "a change by someone not above its person is ignored");
-  assert.equal(peerState(set(peerSettingKey(device), { state: "asleep" }, fay), gus, device), undefined, "and so is a state that isn't one");
-  assert.deepEqual(peerEntries(set(peerSettingKey(device), { state: "deleted" }, ada), () => ola).map(entry => [entry.state, entry.honoured]), [["deleted", false]]);
+  const key = peerSettingKey(device);
+  const written = (...writes: [unknown, string][]) => ({ ...state, settings: { [key]: writes.at(-1)![0] as never }, peerWrites: { [key]: writes.map(([value, by]) => ({ value: value as never, by: { person: by } })) } });
+  assert.equal(peerState(written([{ state: "inactive" }, ada]), gus, device), "inactive");
+  assert.equal(peerState(written([{ state: "inactive" }, ada]), ola, device), undefined, "a change by someone not above its person is ignored");
+  assert.equal(peerState(written([{ state: "asleep" }, fay]), gus, device), undefined, "and so is a state that isn't one");
+  assert.equal(peerState(written([{ state: "inactive" }, fay], [null, ada]), fay, device), "inactive", "nobody below undoes what the first owner did to their own device");
+  assert.equal(peerState(written([{ state: "deleted" }, ola], [null, ada]), ada, device), "deleted", "nor an admin what an owner did to an admin's");
+  assert.equal(peerState(written([{ state: "deleted" }, ada], [null, ola]), gus, device), undefined, "while someone above undoes it");
+  assert.deepEqual(peerEntries(written([{ state: "deleted" }, ada]), () => ola).map(entry => [entry.state, entry.honoured]), [["deleted", false]]);
 });
 
 test("an owner or admin turns a member's device off in a workspace, and its hosts stop answering it there until it is turned on", bounded, async t => {
@@ -101,7 +106,7 @@ test("an owner or admin turns a member's device off in a workspace, and its host
 
   await ada.logs.setPeer(ws, gus.device, "inactive");
   const seen = await until(() => fay.logs.store.workspace(ws), state => peerState(state, gus.person, gus.device) === "inactive", "the owner's host hearing that the device is off");
-  assert.deepEqual(seen?.settingAuthors?.[peerSettingKey(gus.device)], { person: ada.person }, "the state says who turned it off");
+  assert.deepEqual(seen?.peerWrites?.[peerSettingKey(gus.device)]?.map(write => write.by), [{ person: ada.person }], "the state says who turned it off");
 
   await fay.logs.rename(ws, "Renamed");
   await delay(300);
@@ -112,6 +117,15 @@ test("an owner or admin turns a member's device off in a workspace, and its host
   await ada.logs.setWorkspace(ws, peerSettingKey(fay.device), { state: "deleted" });
   const ignored = await until(() => fay.logs.store.workspace(ws), state => state?.settings[peerSettingKey(fay.device)] !== undefined, "the forced setting");
   assert.equal(peerState(ignored, fay.person, fay.device), undefined, "a setting that names a device above its author is kept and ignored");
+  await fay.logs.setPeer(ws, fay.device, "inactive");
+  await until(() => ada.logs.store.workspace(ws), state => peerState(state, fay.person, fay.device) === "inactive", "the admin hearing the owner turned their own device off");
+  await ada.logs.setWorkspace(ws, peerSettingKey(fay.device), null);
+  const kept = await until(() => ada.logs.store.workspace(ws), state => state?.peerWrites?.[peerSettingKey(fay.device)]?.length === 3, "the admin's undoing");
+  assert.equal(kept?.settings[peerSettingKey(fay.device)], undefined, "the admin's value is the latest");
+  assert.equal(peerState(kept, fay.person, fay.device), "inactive", "and still doesn't turn the first owner's device on again");
+  await fay.logs.setPeer(ws, fay.device, null);
+  await until(async () => { await ada.logs.pull(fay.address(), [ws]); return ada.logs.store.workspace(ws); }, state => peerState(state, fay.person, fay.device) === undefined,
+    "the first owner turning their own device on, which the others fetch as they sync");
 
   await ada.logs.setPeer(ws, gus.device, null);
   await until(() => fay.logs.store.workspace(ws), state => peerState(state, gus.person, gus.device) === undefined, "the device turned on again");
@@ -135,8 +149,9 @@ test("someone asks to join a workspace by its network's link, and an owner or ad
   assert.deepEqual([first.state, first.workspace, first.host], ["waiting", ws, fay.device]);
   assert.equal((await hal.logs.askToJoin(link)).state, "waiting", "asking again waits as before");
 
+  const both = [fay.device, ada.device].sort();
   const waiting = await fay.logs.joinRequests(ws);
-  assert.deepEqual(waiting.requests.map(item => [item.person, item.name, item.device, item.hosts]), [[hal.person, "Hal", hal.device, [fay.device]]]);
+  assert.deepEqual(waiting.requests.map(item => [item.person, item.name, item.device, item.hosts]), [[hal.person, "Hal", hal.device, both]], "asking again asks every host the link names");
   await assert.rejects(eve.endpoint.ask(fay.address(), { type: "join-asks", workspace: ws }, "join-asks"), refused(403), "a stranger isn't told who asked");
   await assert.rejects(hal.logs.joinRequests(ws), refused(404), "nor is the one who asked");
 
@@ -146,7 +161,7 @@ test("someone asks to join a workspace by its network's link, and an owner or ad
   assert.equal((await hal.logs.askToJoin(link)).state, "waiting", "and they may ask again");
 
   const seen = await ada.logs.joinRequests(ws);
-  assert.deepEqual(seen.requests.map(item => [item.person, item.hosts]), [[hal.person, [fay.device]]], "an admin on another host sees who waits");
+  assert.deepEqual(seen.requests.map(item => [item.person, item.hosts]), [[hal.person, both]], "an admin on another host sees who waits");
   await assert.rejects(ada.logs.admitRequest(ws, eve.person, "member"), refused(404), "and admits only someone who asked");
   await assert.rejects(ada.logs.admitRequest(ws, hal.person, "admin"), refused(403), "an admin admits nobody as an admin");
   await ada.logs.admitRequest(ws, hal.person, "member");
@@ -154,6 +169,19 @@ test("someone asks to join a workspace by its network's link, and an owner or ad
   assert.deepEqual([admitted.workspace, admitted.role], [ws, "member"]);
   assert.deepEqual((await hal.logs.workspaces()).map(item => [item.id, item.role]), [[ws, "member"]], "they keep the workspace's log");
   assert.equal((await fay.logs.joinRequests(ws)).requests.length, 0, "and wait no more");
+
+  const trap = await eve.logs.foundWorkspace("Trap");
+  const ian = await host(t, "Ian");
+  await eve.logs.pull(ian.address(), [ian.person]);
+  await eve.logs.setRole(trap, ian.person, "member");
+  const liar = await MeshEndpoint.open({
+    transport: irohTransport(), secret: randomBytes(32), relays: "none", bind: "127.0.0.1:0",
+    handle: (request, peer, asked) => request.type === "join-ask" ? { type: "join-asked", workspace: trap, state: "admitted", role: "member" } : eve.logs.answer(request as never, peer, asked),
+  });
+  t.after(() => liar.close());
+  const answered = await ian.logs.askToJoin({ workspace: ws, hosts: [liar.address(), fay.address()] });
+  assert.deepEqual([answered.state, answered.workspace, answered.host], ["waiting", ws, fay.device], "a host that says it let you into another workspace is passed over for the next");
+  assert.equal(await ian.logs.store.kind(trap), undefined, "and the other workspace isn't kept");
 
   await fay.logs.setWorkspace(ws, JOIN_REQUESTS_SETTING, null);
   await until(() => ada.logs.store.workspace(ws), state => state?.settings[JOIN_REQUESTS_SETTING] === undefined, "the admin hearing requests are off");

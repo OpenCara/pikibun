@@ -83,8 +83,9 @@ network.
   and the app can offer **Allow again** rather than **Turn on**. A device that comes back after being lost makes a
   new key, as [any removed device should](mesh-log.md#what-it-doesnt-protect-against).
 - **What it signs still counts.** Its operations in the workspace's log are its person's, and the rules don't read
-  the state: hosts that dropped them would compute different states from the same log. Since its hosts no longer
-  fetch from it, what it signs reaches them only through another member's device that took it.
+  the state: hosts that dropped them would compute different states from the same log. Its hosts no longer fetch
+  from it when it tells them, so what it signs reaches them as they sync with it on their own. A person who turns
+  their own device off turns it on again from another device, or waits for that sync.
 - **A stolen device** is removed by its person, from one of their older devices, which drops what it signed that the
   removal hadn't seen ([devices in a workspace](mesh-log.md#devices-in-a-workspace)).
 
@@ -96,13 +97,16 @@ to undo. Every host of the workspace learns it as it syncs ([decision 4](mesh.md
 changes: a log's version can't, and a new kind of operation would need every workspace
 [handed to a successor](mesh-log.md#handing-a-workspace-over).
 
-- **Rank, checked by the hosts.** A host honours an entry only where its author outranks the device's person, as a
-  change to that person would need: an admin's for a collaborator's, member's or viewer's device, an owner's for an
-  admin's or a later owner's, and nobody's for the first owner's; and anyone's for their own devices, which only
-  owners and admins set, as settings are theirs. The workspace's state names the person, and whether a browser
-  signed it, of the value that stands under each `peers.` key (`settingAuthors`), which the rules already knew to
-  choose between two values. A value the founding operation carried counts as its founder's. An entry whose author
-  is later lowered below the device's person stops being honoured; the console shows it as set and ignored.
+- **Rank, checked by the hosts.** The rules accept any owner's or admin's value for a `peers.` key, so a host
+  decides from every value written to it, not only the last. The workspace's state lists them, in the order the
+  rules apply them, each with its author and whether a browser signed it (`peerWrites`); a value the founding
+  operation carried comes first, as its founder's. A host walks them with the device's person in hand and skips any
+  whose author doesn't outrank that person, as a change to them would need: an admin over a collaborator's,
+  member's or viewer's device, an owner over an admin's or a later owner's, and nobody over the first owner's. A
+  device's own person counts too, but only over a state they set themselves or none: they turn their device off,
+  and on again, but never on over someone above them. So an honoured state stands until someone entitled writes
+  over it, whatever an admin who doesn't outrank the person writes after; the console shows such a write as set
+  and ignored. An author later lowered below the device's person stops counting.
 - **What is stored is a key, not a person.** A member with a phone turned off still acts from their laptop. To take
   a person out, an admin removes the member, as before.
 - **It takes effect as the log reaches each host**, like a removal, and the console says how many hosts it reached.
@@ -125,6 +129,11 @@ at once.
   At most one a person and 64 a network, for seven days. It answers `waiting`, or `admitted` with the role once the
   log gives them one, or `refused` once, after which they may ask again. Asking again is how the answer is learned:
   `pikibun mesh join LINK` asks every five seconds until it is answered or the command's wait runs out.
+- **The asker asks every host the link names**, so that each of its owners' and admins' hosts keeps the request,
+  and an answer from one doesn't hide another's. It takes `admitted` only for the link's workspace, or for its
+  successor (a log whose founding operation names the link's as its predecessor), and only once that log, fetched
+  from the host that said so, gives the asker a role; anything else it forgets and asks the next host. Otherwise
+  it answers `waiting` where any host still has the request, and `refused` only where none does.
 - **Answered from a console**: a console asks the hosts of its network's owners and admins for who waits
   (`join-asks`, answered to the devices of the workspace's owners and admins only), and merges what they keep.
   **Admit** fetches the person's log from a host that keeps the request and signs their role, the operation an
@@ -163,9 +172,11 @@ someone's device that their own devices didn't approve would hand over the ident
 
 `tests/mesh-networks.test.ts`, on one computer with no relay: who outranks whom for a device; an admin turning a
 member's host off, which the owner's host then gives nothing more of the workspace while it gives the others the
-rename, a setting that names a device above its author kept and ignored, and the host given the log again once on;
-asking by the link while requests are off and on, waiting, a refusal said once, an admin on another host listing and
-admitting, the asker then keeping the log, and a stranger told nothing; a host's console listing its networks and
+rename, a setting that names a device above its author kept and ignored, an admin's later value that doesn't undo
+what the first owner did to their own device, and the host given the log again once on; asking by the link while
+requests are off and on, waiting on every host it names, a refusal said once, an admin on another host listing and
+admitting, the asker then keeping the log, a stranger told nothing, and a host that says it let the asker into
+another workspace passed over, with that workspace forgotten; a host's console listing its networks and
 changing them through the running host, a member's console read-only; the server's console turning a device off,
 which its relay then refuses; the app's routes, on an app enrolled into the owner's person, answering a host's and an
 app's requests; the command line's `peers`, `peer`, `requests`, `link`, `admit` and a `join` by link that waits for

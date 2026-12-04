@@ -1,6 +1,6 @@
 import { buildLogGraph, logLimits, OPERATION_ID, type LogEntry, type LogKind } from "./mesh-log.js";
 import {
-  BELOW, foundingSlot, judgeRanks, latestAuthors, latestSettings, MANAGER, parseSettings, seniority, settingAllowed, settingKey, settingValue, UnknownRules,
+  BELOW, foundingSlot, judgeRanks, latestSettings, MANAGER, settingWrites, parseSettings, seniority, settingAllowed, settingKey, settingValue, UnknownRules,
   type Json, type Level, type Refusal, type Tier, type Vouching,
 } from "./log-rules.js";
 
@@ -15,6 +15,11 @@ export const PEER_SETTING = "peers.";
 export interface SettingAuthor {
   person: string;
   browser?: true;
+}
+
+export interface SettingWrite {
+  value: Json;
+  by: SettingAuthor;
 }
 
 export const workspaceLogLimits = {
@@ -72,7 +77,7 @@ export interface WorkspaceLogState {
   unconfirmed: Record<string, WorkspaceRole>;
   grants: Record<string, string>;
   settings: Record<string, Json>;
-  settingAuthors?: Record<string, SettingAuthor>;
+  peerWrites?: Record<string, SettingWrite[]>;
   offers: WorkspaceOffer[];
   successors: string[];
   predecessor?: { log: string; heads: string[] };
@@ -258,8 +263,11 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
     const action = actions[node]!;
     return action.type === "setting" ? action : undefined;
   };
-  const settingAuthors = latestAuthors(graph, judged, settingOf, key => key.startsWith(PEER_SETTING),
+  const peerWrites = settingWrites(graph, judged, settingOf, key => key.startsWith(PEER_SETTING),
     (node): SettingAuthor => ({ person: actors[node]!, ...(limited[node] ? { browser: true as const } : {}) }));
+  for (const [key, value] of Object.entries(founding.settings ?? {})) {
+    if (key.startsWith(PEER_SETTING)) peerWrites[key] = [{ value, by: { person: founder } }, ...peerWrites[key] ?? []];
+  }
 
   const offered = new Map<string, number[]>();
   const answered = new Map<string, number[]>();
@@ -298,7 +306,7 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
       owners: owners.sort((left, right) => seniority(left.level, right.level)).map(owner => owner.member),
       roles, unconfirmed, grants,
       settings: latestSettings(graph, judged, founding.settings, settingOf),
-      ...(Object.keys(settingAuthors).length ? { settingAuthors } : {}),
+      ...(Object.keys(peerWrites).length ? { peerWrites: Object.fromEntries(Object.entries(peerWrites).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) } : {}),
       offers,
       successors: [...successors].sort(),
       ...(founding.predecessor ? { predecessor: founding.predecessor } : {}),

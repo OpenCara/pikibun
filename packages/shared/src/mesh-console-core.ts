@@ -173,7 +173,7 @@ export class ConsoleCore {
           const set = parsePeerValue(state.settings[peerSettingKey(device.key)]);
           const standing = peerState(state, member, device.key);
           devices.push({
-            device: device.key, name: device.name, kind: device.kind, person: member, changeable: manages && mayChangePeer(state, me, browser, member),
+            device: device.key, name: device.name, kind: device.kind, person: member, changeable: manages && mayChangePeer(state, me, browser, member, device.key),
             ...(standing ? { state: standing } : {}), ...(set && !standing ? { set } : {}),
           });
           if (device.kind !== "host") continue;

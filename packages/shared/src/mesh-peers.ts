@@ -56,29 +56,49 @@ export function outranks(workspace: WorkspaceLogState, author: SettingAuthor, pe
   return theirs === undefined || RANK[theirs] < RANK.admin;
 }
 
-export function mayChangePeer(workspace: WorkspaceLogState, author: string, browser: boolean, person: string): boolean {
+export function mayChangePeer(workspace: WorkspaceLogState, author: string, browser: boolean, person: string, device?: string): boolean {
+  if (author === person) {
+    const by = device === undefined ? undefined : peerSetBy(workspace, person, device);
+    return by === undefined || by === person;
+  }
   return outranks(workspace, { person: author, ...(browser ? { browser: true as const } : {}) }, person);
+}
+
+function standingOf(workspace: WorkspaceLogState, key: string, person: string): { state?: PeerState; by?: string } {
+  let value: unknown = null;
+  let setter: string | undefined;
+  for (const write of workspace.peerWrites?.[key] ?? []) {
+    const own = write.by.person === person;
+    if (own ? setter !== undefined && setter !== person : !outranks(workspace, write.by, person)) continue;
+    value = write.value;
+    setter = parsePeerValue(write.value) ? write.by.person : undefined;
+  }
+  const state = parsePeerValue(value);
+  return state ? { state, by: setter! } : {};
+}
+
+const standing = (workspace: WorkspaceLogState, key: string, person: string): PeerState | undefined => standingOf(workspace, key, person).state;
+
+export function peerSetBy(workspace: WorkspaceLogState | undefined, person: string, device: string): string | undefined {
+  return workspace ? standingOf(workspace, peerSettingKey(device), person).by : undefined;
 }
 
 export function peerEntries(workspace: WorkspaceLogState, ownerOf: (device: string) => string | undefined): PeerEntry[] {
   const entries: PeerEntry[] = [];
-  for (const [key, value] of Object.entries(workspace.settings)) {
+  for (const [key, writes] of Object.entries(workspace.peerWrites ?? {})) {
     const device = peerOfKey(key);
-    const state = device === undefined ? undefined : parsePeerValue(value);
-    if (!device || !state) continue;
-    const by = workspace.settingAuthors?.[key] ?? { person: workspace.founder };
+    const last = writes.at(-1);
+    if (!device || !last) continue;
     const person = ownerOf(device);
-    entries.push({ device, state, by, honoured: person !== undefined && outranks(workspace, by, person) });
+    const honoured = person === undefined ? undefined : standing(workspace, key, person);
+    const state = honoured ?? parsePeerValue(last.value);
+    if (state) entries.push({ device, state, by: last.by, honoured: honoured !== undefined });
   }
   return entries.sort((left, right) => (left.device < right.device ? -1 : left.device > right.device ? 1 : 0));
 }
 
 export function peerState(workspace: WorkspaceLogState | undefined, person: string, device: string): PeerState | undefined {
-  if (!workspace) return undefined;
-  const key = peerSettingKey(device);
-  const state = parsePeerValue(workspace.settings[key]);
-  if (!state) return undefined;
-  return outranks(workspace, workspace.settingAuthors?.[key] ?? { person: workspace.founder }, person) ? state : undefined;
+  return workspace ? standing(workspace, peerSettingKey(device), person) : undefined;
 }
 
 export const peerTurnedOff = (workspace: WorkspaceLogState | undefined, person: string, device: string): boolean => peerState(workspace, person, device) !== undefined;
