@@ -23,7 +23,9 @@ not an authority:
   server may import for it (`tests/package-boundaries.test.ts`), on files where an app keeps memory or a page's
   storage.
 - What it may change, once it changes anything ([below](#not-built)), is what its person may, signed by its key and
-  judged by every host under the same rules. Hosts never ask it anything, and nothing stops when it is down.
+  judged by every host under the same rules. Hosts never ask it anything, and nothing stops when it is down but
+  `relay.pikibun.com`, which asks it whom to carry and admits no new connection while it doesn't answer
+  ([the relay](#the-relay)): peers then reach each other directly, or through other relays.
 
 The two other ways considered: making the server a controller that hosts consult, which is what Tailscale and ZeroTier
 do and which reverses the cut-over; and a page of the web app alone, with no key on the server, which can't enrol a
@@ -55,10 +57,18 @@ this one.
 
 ```sh
 MESH_CONSOLE=on            # off unless set
-MESH_DIR=/data/mesh        # its device key and logs; the default
+MESH_DIR=/data/mesh        # its device key, logs and relay.json; the default
 MESH_RELAYS=               # as PIKIBUN_MESH_RELAYS: unset for the public relays, "none", "iroh", or https:// addresses
 MESH_CONSOLE_NAME=         # the name its person's log gives it; "Pikibun console (<APP_ORIGIN's host>)" by default
+RELAY_ACCESS_TOKEN=        # the token a relay asks POST /api/mesh/relay/access with; unset: no relay is answered
+RELAY_URL=                 # the relay's address, for the console to ping (https://relay.pikibun.com)
+WEB_APP=off                # serve the console alone: every page but /console leads to it (on by default)
 ```
+
+`preview.pikibun.com` is such a server: `Deploy server`'s preview target sets `WEB_APP=off` and `MESH_CONSOLE=on`,
+and makes a `RELAY_ACCESS_TOKEN` once. It sends nobody to `pikibun.com`: signing in with GitHub comes back to the
+preview's own origin, whose every page leads to `/console`, and its deploy check looks for the console, not the web
+app.
 
 Then an administrator signs in at `/console`, and pastes a code that one of their devices shows
 (`pikibun mesh enrol`, or **Settings › Profile › Enrol a device** in the app); `POST /api/admin/mesh/enrol` takes it.
@@ -80,6 +90,16 @@ starts without the console and says why, since signing in and the web app don't 
   a person ([claims](mesh-claims.md)). Linking an administrator to the person they are is for later.
 - **It reaches through relays like any device.** A host it can only reach by a relay shows a relay's round trip.
 
+## The relay
+
+**Built**: the console answers a relay's access requests, `relay.pikibun.com`'s, for the workspaces an administrator
+shares it with ([how](mesh-relays.md#relaypikibuncom)): the nearest thing to ZeroTier's authorising of a member, at
+the transport and not as an authority. The page's **Relay** card shows whether the relay answers its ping, which
+workspaces are shared with **Share the relay** and **Stop sharing**, **Open for 15 minutes** for a device the logs
+don't name yet, how many devices are admitted, when the relay last asked, and the devices it refused lately
+(`POST /api/admin/mesh/relay/share`, `POST /api/admin/mesh/relay/open`, each audited). Hosts never ask the console
+anything; the relay does, and only about whether it carries a device.
+
 ## Not built
 
 In the order proposed:
@@ -87,12 +107,9 @@ In the order proposed:
 1. **Changes from the console**, each an operation its person signs: invite and enrol codes, a member's role, removing
    a member or a device enrolled after the console, answering an offer, renaming a workspace. `MeshClient` already
    does each; the routes and the page's buttons are what is missing.
-2. **The server's own relay**, run beside it with address discovery, open to the endpoints its logs know, so that a
-   team's peers need no public relay and a device no log names isn't relayed: the nearest thing to ZeroTier's
-   authorising of a member, at the transport and not as an authority.
-3. **Rules of who reaches which host** (Tailscale's ACLs), as a setting of a workspace's log that hosts enforce, not
+2. **Rules of who reaches which host** (Tailscale's ACLs), as a setting of a workspace's log that hosts enforce, not
    the console.
-4. **An administrator linked to their own person**, so that each sees and signs as themselves.
+3. **An administrator linked to their own person**, so that each sees and signs as themselves.
 
 IP addresses for hosts, subnet routes and exit nodes are what Tailscale and ZeroTier are for and Pikibun's mesh isn't:
 it carries requests between Pikibun's own devices, not a network card's packets.

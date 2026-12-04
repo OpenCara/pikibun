@@ -1,14 +1,20 @@
-# iroh's relay at relay.pikibun.com (or any name relay.toml gives it), the first of the public relays Pikibun's hosts
-# and apps use (packages/shared/src/mesh-relays.ts). The runbook is docs/relays.md, "relay.pikibun.com".
+# iroh's relay at relay.pikibun.com (or any name relay.toml gives it): a private relay, which carries only the devices
+# of the members of the workspaces an administrator shares it with in the console (preview.pikibun.com/console). It
+# asks the console about each endpoint that connects (relay.toml's [access.http]), with RELAY_ACCESS_TOKEN, and admits
+# nobody while the console doesn't answer. The runbook is docs/relays.md, "relay.pikibun.com".
 #
 # Before the first start: point relay.pikibun.com's A (and AAAA) record at this computer, with no proxy in front (the
-# relay needs its own TCP 80 and 443 and UDP 7842), open those three ports, and set `contact` in relay.toml to the
-# address Let's Encrypt is to write to. Then, in this directory:
+# relay needs its own TCP 80 and 443 and UDP 7842), open those three ports, set `contact` in relay.toml to the address
+# Let's Encrypt is to write to, and `url` under [access.http] to where the console answers: the preview server on this
+# computer (http://127.0.0.1:8788/api/mesh/relay/access, the default) or another
+# (https://preview.pikibun.com/api/mesh/relay/access). Then write the console's RELAY_ACCESS_TOKEN to .env beside this
+# file (RELAY_ACCESS_TOKEN=..., mode 600) and, in this directory:
 #   docker compose up -d --build
 #   docker compose logs -f relay
 # It takes its certificate from Let's Encrypt on its first connection over HTTPS and renews it itself, keeping it in the
 # relay-certificates volume. It listens on the computer's own network (network_mode: host), so the address a peer is
-# seen at, which QUIC address discovery reports back, is the peer's own and not Docker's.
+# seen at, which QUIC address discovery reports back, is the peer's own and not Docker's, and so that it reaches a
+# console listening on this computer's loopback address.
 services:
   relay:
     build: .
@@ -20,6 +26,7 @@ services:
     read_only: true
     environment:
       RUST_LOG: info
+      IROH_RELAY_HTTP_BEARER_TOKEN: ${RELAY_ACCESS_TOKEN:?Set RELAY_ACCESS_TOKEN in .env to the console's}
     volumes:
       - ./relay.toml:/etc/iroh-relay/relay.toml:ro
       - relay-certificates:/var/lib/iroh-relay

@@ -12,6 +12,7 @@ import { lockInstance, type InstanceLock } from './db/index.js';
 import { trustForwardedHeaders } from './forwarded.js';
 import { app } from './index.js';
 import { createStaticHandler } from './static.js';
+import { CONSOLE_PATH } from './mesh/page.js';
 
 function errorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return undefined;
@@ -100,7 +101,7 @@ async function openMeshConsole(config: MeshConsoleConfig, options: StartOptions)
 }
 
 export async function startServer(config: ServerConfig, options: StartOptions = {}): Promise<RunningServer> {
-  const { env, hosts, port, trustProxy, staticDir, preview } = config;
+  const { env, hosts, port, trustProxy, staticDir, preview, webApp } = config;
   let instanceLock: InstanceLock;
   try { instanceLock = await lockThenMigrate(env.DB); } catch (error) {
     await env.DB.close();
@@ -122,6 +123,7 @@ export async function startServer(config: ServerConfig, options: StartOptions = 
     if ((c.req.method !== 'GET' && c.req.method !== 'HEAD') || c.req.path.startsWith('/api/')) {
       return c.json({ error: 'Not found.', code: 'not_found' }, 404);
     }
+    if (!webApp) return c.redirect(CONSOLE_PATH);
     const handler = servePreview && new URL(c.req.url).origin === preview!.origin ? servePreview : serveStatic;
     const served = await handler(c.req.raw);
     const response = c.newResponse(served.body, served);

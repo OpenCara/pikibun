@@ -3,15 +3,16 @@
 Status: built on hosts, as part 7d of [step 7](mesh.md#step-7-in-parts): [decision 9](mesh.md#decisions)'s relay
 beside a host. `pikibun connect --serve-relay` (`apps/runner/src/connect-cli.ts`) starts iroh's relay server from
 `apps/runner/src/mesh/relay.ts`, which writes its configuration, answers who may use it from the host's logs and
-keeps it running; `HostMesh` (`apps/runner/src/mesh/host.ts`) starts it before its endpoint and uses it first. What
-`relay.pikibun.com` needs to be served is in `deploy/relay` with a runbook in [Relays](../relays.md), and **isn't
-served**: the server, its name and its certificate are the project owner's. Every choice below that changes who may
+keeps it running; `HostMesh` (`apps/runner/src/mesh/host.ts`) starts it before its endpoint and uses it first.
+`relay.pikibun.com` is a private relay that asks the console which devices it carries
+([below](#relaypikibuncom)); what it needs to be served is in `deploy/relay` with a runbook in
+[Relays](../relays.md): the server, its name and its certificate are the project owner's. Every choice below that changes who may
 use a relay is marked **Proposed**: it is built that way, and it is the owner's to confirm.
 
 ## Why
 
 Two peers talk directly where their networks allow, and through a relay otherwise. Until now the relays were the
-public ones: `relay.pikibun.com`, listed first and not served, and iroh's, which iroh documents as rate-limited and for
+public ones, iroh's, which iroh documents as rate-limited and for
 development and hobby use ([the public relays](mesh-nearby.md#the-public-relays)). A team leans on a relay more
 than that suggests:
 
@@ -116,13 +117,28 @@ relay 1.5.0 from crates.io with its lock file, a `relay.toml` for `relay.pikibun
 on the computer's own network as a user of its own, with only the right to bind low ports. The runbook is
 [Relays](../relays.md#relaypikibuncom).
 
-- **Open to everyone** (**proposed**): it is a public relay, as iroh's are, and has no logs to answer from.
+- **Private, asking the console**: the owner decided that it carries the devices of the workspaces its
+  administrator shares it with and no others, and that it isn't among the public relays
+  (`packages/shared/src/mesh-relays.ts` names it `PIKIBUN_RELAY` and lists iroh's alone as public). Its `relay.toml`
+  has iroh's `[access.http]` ask the console (`POST /api/mesh/relay/access`, `apps/server/src/mesh/routes.ts`) for
+  each endpoint, with the console's `RELAY_ACCESS_TOKEN` as its bearer token. The console answers `true` for its own
+  device, for every device in the logs of every member of a shared workspace (its person keeps those logs, and has a
+  role in each workspace it shares), and for anyone while an administrator keeps it open (up to 15 minutes, for a
+  device the logs don't name yet); and `false` to anyone else, to a request without the token, and while it can't
+  read its logs. What is shared is `relay.json` in `MESH_DIR`; what was admitted is kept for 5 seconds; the last 50
+  devices refused are kept in memory for the console's page ([the console](mesh-console.md)).
+- **Why it isn't public any more**: iroh keeps as its home the relay that answers first, and a relay that answers
+  everyone's ping but carries few would leave a host outside its workspaces with a home it can't use. A private
+  relay is named by those who use it (`--relay`, `PIKIBUN_MESH_RELAYS`).
+- **A browser isn't carried**, as by a host's relay limited to members ([above](#who-may-use-it)); the web app is no
+  longer served at `preview.pikibun.com`, which serves the console alone (`WEB_APP=off`).
 - **A certificate from Let's Encrypt**, for the name, on port 443, and QUIC address discovery on UDP 7842. It can't be
   behind a proxy that ends TLS or carries no UDP, such as Cloudflare's: its DNS record points at the server itself.
 - **No limits on rate are set** (**proposed**): iroh's relay can limit each client's bytes a second and new
   connections a second; what to give it, and who watches its load, is the owner's to choose.
-- `tests/mesh-relay.test.ts` checks that `deploy/relay/relay.toml` is what a host writes for the same name open to
-  everyone, and that the Dockerfile and CI install the same version the code names.
+- `tests/mesh-relay.test.ts` checks that `deploy/relay/relay.toml` is what a host writes for the same name limited to
+  members, asking the console on the preview's loopback port, that its Compose file passes the token, and that the
+  Dockerfile and CI install the same version the code names.
 
 ## What a relay of one's own learns, and what it can refuse
 
@@ -174,6 +190,13 @@ changes nothing that passes.
 - A host told to serve a relay whose binary is missing says how to install it, and opens no endpoint; one whose
   relay's port is taken says so.
 - `relay.pikibun.com`'s configuration against the code's, and the version in the Dockerfile and in CI.
+- Against the binary, a relay asking a console: a server with `WEB_APP=off` and the console, enrolled by a host's
+  code, sharing that host's workspace; a member's host, using that relay alone, reaches the host by its key and relay;
+  a stranger's is turned away and listed as refused, and gets through while the relay is open; once the server has
+  stopped, a new device is turned away.
+- `tests/mesh-console.test.ts`: who the console admits as workspaces are shared and unshared and the relay opened and
+  closed, what it keeps across a restart, the relay's ping up and down; the access route's token, endpoint ID and
+  failures; the administrators' routes, their CSRF check and audit.
 
 ## Not checked
 

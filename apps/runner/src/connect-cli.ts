@@ -39,8 +39,9 @@ This machine's own setup, when the defaults don't fit:
                            no direct path: an https:// address, or http:// for a relay
                            without a certificate (repeatable; "none" for no relay,
                            "iroh" for iroh's public relays alone). Default:
-                           PIKIBUN_MESH_RELAYS, else the public relays: Pikibun's
-                           (relay.pikibun.com) and iroh's
+                           PIKIBUN_MESH_RELAYS, else iroh's public relays. Pikibun's
+                           private relay is --relay https://relay.pikibun.com, for
+                           the workspaces its administrator shares it with
   --no-discovery           Don't answer the devices on this computer's networks (LAN,
                            Tailscale, ZeroTier) that look for hosts. By default this
                            host answers them on TCP port 47474 (or the next free of

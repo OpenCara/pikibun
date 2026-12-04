@@ -62,6 +62,14 @@ if [ -n "$client" ]; then
   unset_env PREVIEW_ORIGIN
   unset_env PREVIEW_STATIC_DIR
 fi
+if [ -n "$origin" ]; then
+  set_env WEB_APP off
+  set_env MESH_CONSOLE on
+  if ! grep -q '^RELAY_ACCESS_TOKEN=.' .env; then
+    set_env RELAY_ACCESS_TOKEN "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    echo "Made RELAY_ACCESS_TOKEN in $(pwd)/.env: give the relay the same one (deploy/relay/docker-compose.yml)"
+  fi
+fi
 
 if ! docker compose config --images | grep -qxF "$image"; then
   echo "docker-compose.yml in $(pwd) does not run PIKIBUN_IMAGE: set the pikibun service's image to \${PIKIBUN_IMAGE:-pikibun}." >&2

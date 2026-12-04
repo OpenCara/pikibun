@@ -16,6 +16,8 @@ export interface Env {
   ADMIN_USER_IDS?: string;
   PASSWORD_AUTH?: string;
   SIGNUP?: string;
+  WEB_APP?: string;
+  RELAY_ACCESS_TOKEN?: string;
   MESH?: MeshConsoleLike;
   MESH_UNAVAILABLE?: string;
 }

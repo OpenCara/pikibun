@@ -38,6 +38,7 @@ test("Actions deployment serves NSH from the origin, removes the preview origin 
   assert.doesNotMatch(env, /^STATIC_CLIENT=/m);
   assert.match(env, /^STATIC_DIR=dist\/client$/m);
   assert.doesNotMatch(env, /^PREVIEW_/m);
+  assert.doesNotMatch(env, /^(WEB_APP|MESH_CONSOLE|RELAY_ACCESS_TOKEN)=/m, "production keeps its web app");
   assert.match(env, /^PIKIBUN_IMAGE=ghcr.io\/opencara\/pikibun:0.26.0$/m);
   assert.match(env, /^APP_ORIGIN=https:\/\/pikibun.com$/m);
   assert.match(env, /^SESSION_SECRET=keep-this-setting$/m);
@@ -105,6 +106,10 @@ test("a preview's first deploy makes its own folder beside production's, and lat
   assert.match(env, /^PIKIBUN_PUBLISH=127\.0\.0\.1:8788$/m);
   assert.match(env, /^STATIC_DIR=dist\/client$/m);
   assert.match(env, /^PIKIBUN_IMAGE=ghcr.io\/opencara\/pikibun:0.26.0$/m);
+  assert.match(env, /^WEB_APP=off$/m, "the preview serves the console alone, not the web app");
+  assert.match(env, /^MESH_CONSOLE=on$/m);
+  const token = /^RELAY_ACCESS_TOKEN=([0-9a-f]{64})$/m.exec(env)?.[1];
+  assert.ok(token, "with a token for the relay to ask it with");
   if (process.platform === "linux") assert.equal((await lstat(join(preview, ".env"))).mode & 0o777, 0o600);
   assert.match(await readFile(join(preview, "docker-compose.yml"), "utf8"), /PIKIBUN_IMAGE/);
   assert.equal(await readFile(join(f.root, ".env"), "utf8"), "APP_ORIGIN=https://pikibun.com\n", "production's folder is untouched");
@@ -112,7 +117,10 @@ test("a preview's first deploy makes its own folder beside production's, and lat
   await writeFile(join(preview, ".env"), env.replace("TRUST_PROXY=true", "TRUST_PROXY=true\nSIGNUP=open"));
   const again = deploy("https://preview.pikibun.com", "127.0.0.1:8788", compose);
   assert.equal(again.status, 0, again.stdout + again.stderr);
-  assert.match(await readFile(join(preview, ".env"), "utf8"), /^SIGNUP=open$/m, "a setting added there is kept");
+  const kept = await readFile(join(preview, ".env"), "utf8");
+  assert.match(kept, /^SIGNUP=open$/m, "a setting added there is kept");
+  assert.equal(/^RELAY_ACCESS_TOKEN=(.*)$/m.exec(kept)?.[1], token, "and the relay's token isn't made again");
+  assert.equal(kept.match(/^WEB_APP=/gm)?.length, 1);
 
   for (const [origin, publish] of [["http://preview.pikibun.com", "127.0.0.1:8788"], ["https://preview.pikibun.com/x", "8788"], ["https://preview.pikibun.com", "0.0.0.0:8788"], ["https://preview.pikibun.com", "8788;rm"]]) {
     const refused = spawnSync("bash", [script, image, join(f.root, "other"), "nsh", origin!, publish!, compose], { cwd: f.root, encoding: "utf8", timeout: 10_000 });

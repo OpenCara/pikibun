@@ -37,6 +37,24 @@ test("a missing startup asset cannot pass as the SPA fallback", async t => {
   await assert.rejects(checkDeployment(await fixture(t, { missingAsset: true }), "0.26.0"), /not a startup asset/);
 });
 
+async function consoleOnly(t: TestContext, options: { meshConsole?: boolean; redirect?: string } = {}) {
+  const server = createServer((req, res) => {
+    if (req.url === "/api/health") res.setHeader("Content-Type", "application/json").end(JSON.stringify({ ok: true, version: "0.27.0", webApp: false, meshConsole: options.meshConsole ?? true }));
+    else if (req.url === "/console") res.end('<script type="module" src="/console/console.js"></script>');
+    else if (req.url === "/console/console.js") res.end('api("GET", "/api/admin/mesh")');
+    else res.writeHead(302, { Location: options.redirect ?? "/console" }).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+
+test("a server without the web app is checked for the console instead", async t => {
+  assert.equal((await checkDeployment(await consoleOnly(t), "0.27.0")).version, "0.27.0");
+  await assert.rejects(checkDeployment(await consoleOnly(t, { meshConsole: false }), "0.27.0"), /the console, which did not start/);
+  await assert.rejects(checkDeployment(await consoleOnly(t, { redirect: "https://pikibun.com/" }), "0.27.0"), /leads to the console/);
+});
+
 test("an unhealthy or stale backend fails deployment checks", async t => {
   await assert.rejects(checkDeployment(await fixture(t, { unhealthy: true }), "0.26.0"), /backend is not healthy/);
   await assert.rejects(checkDeployment(await fixture(t, { version: "0.25.0" }), "0.26.0"), /version does not match/);
