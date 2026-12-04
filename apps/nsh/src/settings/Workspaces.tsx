@@ -9,7 +9,7 @@ import type { WorkspaceSourceList } from "../../../../packages/shared/src/source
 import type { WorkspaceConnection } from "../../../../packages/shared/src/workspace-connections";
 import { defaultWorkspacePreset, workspacePreset, workspacePresets, type WorkspacePreset } from "../../../../packages/shared/src/workspace-presets";
 import {
-  canCreateSessions, memberPerson, segment, shortId, toldText, username, type MeshMember, type MeshTold, type MeshWorkspace, type Workspace, type WorkspaceMember,
+  canCreateSessions, memberPerson, segment, shortId, toldText, username, type MeshHost, type MeshMember, type MeshTold, type MeshWorkspace, type Workspace, type WorkspaceMember,
 } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
@@ -17,13 +17,14 @@ import { forgetWorkspaceTab, shownWorkspaceTab, takeWorkspaceTab, workspaceTabs,
 import { createAction, createResource } from "../lib/resource";
 import { createConnections } from "../hosts";
 import { Icon } from "../icons";
-import { control, layout, palette, text, weight } from "../theme";
+import { control, layout, palette, text, weight, type Tone } from "../theme";
 import { Checkbox, Field, Select, TextField } from "../form";
 import {
   Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, DropdownMenu, EmptyState, Feedback, FormSheet, IdentityBadge, Note, ResourceState, Row, Section, Segmented, Small, StatusDot,
 } from "../ui";
 import type { ConsoleJoinRequest, ConsoleJoinRequests, ConsoleNetwork, ConsoleNetworkDevice } from "../../../../packages/shared/src/mesh-console";
 import type { PeerState } from "../../../../packages/shared/src/mesh-peers";
+import { meshLinkSummary } from "../../../../packages/shared/src/mesh-network";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
 import { Card, gitAccountLabel, GroupTitle } from "./accounts";
 import { SectionPage, type SectionProps } from "./parts";
@@ -691,6 +692,19 @@ function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
   const action = createAction();
   const notice = signal("");
   const network = () => resource.data()?.network;
+  const connections = createConnections(() => `/api/workspaces/${segment(props.workspace.id)}/connectors`);
+  const hostOf = (device: string) => connections.data()?.connectors.find(item => item.id === device) as MeshHost | undefined;
+  const reach = (device: ConsoleNetworkDevice): string => {
+    if (device.kind !== "host") return "Dials out: only a host is reached";
+    const found = hostOf(device.device);
+    if (!found) return connections.loading() ? "Checking…" : "Not reached from here";
+    if (found.online) return `Online${found.mesh?.link ? ` · ${meshLinkSummary(found.mesh.link)}` : ""}`;
+    return found.mesh?.state === "unaddressed" ? "Hasn't said where it is reached" : found.mesh?.state === "refused" ? "Answers, but refused this device" : "Offline";
+  };
+  const reachTone = (device: ConsoleNetworkDevice): Tone => {
+    const found = device.kind === "host" ? hostOf(device.device) : undefined;
+    return found?.online ? "success" : found?.mesh?.state === "unreachable" ? "danger" : found ? "warning" : "neutral";
+  };
   const names = () => new Map((members.data()?.members ?? []).map(member => [member.userId, member.displayName || shortId(member.userId)]));
   const done = (said: string) => { notice.set(said); resource.refresh(); };
   const setPeer = async (device: ConsoleNetworkDevice, state: PeerState | null) => {
@@ -762,7 +776,8 @@ function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
         <Each of={network()?.devices ?? []} key={device => device.device}>
           {device => (
             <Row testID={`network-device-${device().name}`} title={device().name}
-              hint={`${kindLabel[device().kind] ?? device().kind} · ${names().get(device().person) ?? shortId(device().person)} · ${shortId(device().device)}${device().set ? " · a change by someone not above its person, which hosts ignore" : ""}`} trailing={<>
+              leading={<StatusDot tone={reachTone(device())} label={reach(device())} testID={`network-device-${device().name}-status`} />}
+              hint={`${reach(device())} · ${kindLabel[device().kind] ?? device().kind} · ${names().get(device().person) ?? shortId(device().person)} · ${shortId(device().device)}${device().set ? " · a change by someone not above its person, which hosts ignore" : ""}`} trailing={<>
                 <If when={device().state}>{state => <Badge tone="danger">{peerLabel[state()]}</Badge>}</If>
                 <If when={device().changeable}>
                   <DropdownMenu label={`Actions for ${device().name}`} items={device().state ? [
