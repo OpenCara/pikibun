@@ -130,6 +130,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   const summary = { id: session, workspace, owner: person, title: "Fix the parser", createdAt: "2026-11-30T10:00:00.000Z", model: faux };
   const answers: MeshResponse[] = [
     { type: "sessions", workspace, sessions: [summary], creates: true, models: [fauxModel] },
+    { type: "sessions", workspace, sessions: [], creates: true, models: [{ ...fauxModel, thinkingLevels: ["off", "low", "high"], thinkingLevel: "high" }, { ...fauxModel, modelId: "faux-2", thinkingLevels: ["off"] }] },
     { type: "session", status: 200, body: { submissionId: "x" } },
     { type: "session", status: 403, body: null },
   ];
@@ -137,6 +138,8 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   for (const invalid of [
     { type: "sessions", workspace, sessions: [{ ...summary, owner: "short" }], creates: true, models: [] }, { type: "sessions", workspace, sessions: [], creates: "yes", models: [] },
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ provider: "faux", modelId: "m" }] }, { type: "session", status: 99, body: {} }, { type: "session", status: 200 },
+    ...[{ thinkingLevels: [] }, { thinkingLevels: ["huge"] }, { thinkingLevels: ["low", "low"] }, { thinkingLevels: "high" }, { thinkingLevel: "huge" },
+      { thinkingLevels: ["off", "low"], thinkingLevel: "high" }, { cost: 1 }].map(extra => ({ type: "sessions", workspace, sessions: [], creates: true, models: [{ ...fauxModel, ...extra }] })),
   ]) assert.equal(parseMeshResponse(invalid), null, JSON.stringify(invalid));
 
   const frames: MeshFrame[] = [

@@ -1,6 +1,7 @@
 import { base64url, canonicalJson, fromBase64url, IDENTITY_KEY } from "./identity.js";
 import { proofNonce, proofSignature } from "./mesh-proof.js";
 import { validHostDirectory } from "./host-directory.js";
+import { thinkingLevels, type ThinkingLevel } from "./types.js";
 
 export const MESH_ALPN = "pikibun/mesh/1";
 
@@ -99,7 +100,7 @@ export type MeshOwnAction = (typeof meshOwnActions)[number];
 export const meshNotificationActions = ["feed", "handled", "push"] as const;
 export type MeshNotificationAction = (typeof meshNotificationActions)[number];
 
-export interface MeshModel { provider: string; modelId: string; name: string }
+export interface MeshModel { provider: string; modelId: string; name: string; thinkingLevels?: ThinkingLevel[]; thinkingLevel?: ThinkingLevel }
 
 export interface MeshSessionSummary {
   id: string;
@@ -462,6 +463,20 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   return null;
 }
 
+const isThinkingLevel = (value: unknown): value is ThinkingLevel => (thinkingLevels as readonly unknown[]).includes(value);
+
+export function parseMeshModel(value: unknown): MeshModel | null {
+  const model = record(value);
+  if (!model || !only(model, ["provider", "modelId", "name"], ["thinkingLevels", "thinkingLevel"])) return null;
+  const choice = parseModelChoice({ provider: model.provider, modelId: model.modelId });
+  if (!choice || typeof model.name !== "string" || !MODEL_ID.test(model.name)) return null;
+  const levels = model.thinkingLevels;
+  if (levels !== undefined && (!Array.isArray(levels) || !levels.length || levels.length > thinkingLevels.length || !levels.every(isThinkingLevel) || new Set(levels).size !== levels.length)) return null;
+  const level = model.thinkingLevel;
+  if (level !== undefined && (!isThinkingLevel(level) || (levels !== undefined && !levels.includes(level)))) return null;
+  return { ...choice, name: model.name, ...(levels ? { thinkingLevels: [...levels] as ThinkingLevel[] } : {}), ...(level ? { thinkingLevel: level } : {}) };
+}
+
 function parseModelChoice(value: unknown): { provider: string; modelId: string } | null {
   const model = record(value);
   if (!model || !only(model, ["provider", "modelId"]) || typeof model.provider !== "string" || !MODEL_PROVIDER.test(model.provider)
@@ -559,11 +574,7 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
     && Array.isArray(input.sessions) && input.sessions.length <= meshLimits.sessions && typeof input.creates === "boolean"
     && Array.isArray(input.models) && input.models.length <= meshLimits.models) {
     const sessions = input.sessions.map(parseMeshSessionSummary);
-    const models = input.models.map((item): MeshModel | null => {
-      const model = record(item);
-      const choice = model && only(model, ["provider", "modelId", "name"]) ? parseModelChoice({ provider: model.provider, modelId: model.modelId }) : null;
-      return choice && typeof model!.name === "string" && MODEL_ID.test(model!.name) ? { ...choice, name: model!.name } : null;
-    });
+    const models = input.models.map(parseMeshModel);
     if (sessions.every(item => item !== null) && models.every(item => item !== null)) {
       return { type: "sessions", workspace: input.workspace, sessions: sessions as MeshSessionSummary[], creates: input.creates, models: models as MeshModel[] };
     }
