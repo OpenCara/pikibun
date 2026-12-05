@@ -589,6 +589,10 @@ measurements above are what is known about that.
   beforehand, as the document providers do, has none.
 - **Share links.** A page for someone with no account needs a host that anyone can reach, or a page served by the
   project that reaches the host through a relay ([proposed](mesh-notifications.md#share-links-proposed)).
+- **A person's own model providers.** A host runs its owner's model accounts for everyone. A person's own API key,
+  set up on their profile and sent to the host that runs their message, is
+  [proposed](mesh-model-keys.md#decisions-for-the-owner): it would go to another person's host, which decision 6 rules
+  out today.
 - **History while a host is offline.** A session's conversation stays on its host, as today. Whether a person's other
   trusted hosts keep a copy is undecided.
 - **How the logs stay small.** A founder hands the workspace to a successor log that starts from its members and
