@@ -626,7 +626,7 @@ test("a session's schedules are kept and run by its host: a message to the sessi
     ...loopback, syncMs: 3_600_000, name: "Host", now: () => Date.now() + ahead,
     sessions: (authority, device) => new RunnerRuntime({
       directory: join(directory, "mesh", "runner"), device,
-      models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+      models: { manifest: () => Promise.resolve([{ ...fauxModel, thinkingLevels: ["off"] }]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
       runner: { allowFaux: true, unsandboxed: true },
     }, authority),
   });
@@ -644,7 +644,7 @@ test("a session's schedules are kept and run by its host: a message to the sessi
   const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "The nightly" })).session;
   const base = `/api/sessions/${made.id}/schedules`;
   type Listing = { schedules: Schedule[]; canManage: boolean; canCreate: boolean; models: { id: string }[]; childModels: boolean };
-  assert.deepEqual(await ana.api<Listing>(base), { schedules: [], canManage: true, canCreate: true, models: [{ id: `${mesh.device}/faux/faux-1`, name: fauxModel.name, provider: "faux", modelId: "faux-1", host: mesh.device }], childModels: true });
+  assert.deepEqual(await ana.api<Listing>(base), { schedules: [], canManage: true, canCreate: true, models: [{ id: `${mesh.device}/faux/faux-1`, name: fauxModel.name, provider: "faux", modelId: "faux-1", thinkingLevels: ["off"], host: mesh.device }], childModels: true });
   const seen = await until(() => reader.api<Listing>(base).catch(() => undefined), found => found !== undefined, "the viewer's app reaching the session's host");
   assert.deepEqual([seen!.canCreate, seen!.canManage, seen!.models], [false, false, []]);
   await assert.rejects(post(reader.api, base, { cron: "*/5 * * * *", content: "Theirs" }), refused(403, "refused"));

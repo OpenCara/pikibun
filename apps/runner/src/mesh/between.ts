@@ -211,7 +211,8 @@ export class SessionsBetween {
     const readable = (await this.#readable(workspace, person)).slice(0, LISTED);
     const sessions = await Promise.all(readable.map(item => this.#summary(item.session, item.permissions, origin.id)));
     const host = await this.host.host();
-    const models = (await this.host.models()).map(model => ({ id: `${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId, host: this.host.device }));
+    const models = (await this.host.models()).map(model => ({ id: `${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId,
+      ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), host: this.host.device }));
     return {
       sessions, models, childModels: await this.host.childModels(origin),
       hosts: [{ id: this.host.device, name: host.name, owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true, agentMayStart: true,

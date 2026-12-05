@@ -169,7 +169,8 @@ export class HostSchedules {
   }
 
   async #models(): Promise<ScheduleModelChoice[]> {
-    return (await this.host.models()).map(model => ({ id: `${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId, host: this.host.device }));
+    return (await this.host.models()).map(model => ({ id: `${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId,
+      ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), host: this.host.device }));
   }
 
   async #validModel(session: HostedSession, model: string | undefined, thinkingLevel: ThinkingLevel | undefined, gated: boolean): Promise<void> {
