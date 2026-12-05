@@ -1,0 +1,33 @@
+{
+  "version": "0.2.0-261128-df6d726",
+  "distro": "debian",
+  "cpus": 4,
+  "setup": {
+    "boot": 53.95,
+    "apt-get update": 19.96,
+    "apt-get install git python3": 61.21,
+    "node shim install (official glibc build)": 14.54
+  },
+  "bench": {
+    "fork 500 subshells": 0.19,
+    "exec /bin/true x200": 0.35,
+    "shell loop 300k": 8.82,
+    "seq 300k | sort -rn": 1.51,
+    "gzip+gunzip sorted": 0.66,
+    "sha256 64 MiB": 0.44,
+    "4x sha256 64 MiB in parallel": 0.73,
+    "python3 -c pass": 0.24,
+    "python3 sum(range(10M))": 1.45,
+    "node -e 0": 0.36,
+    "node loop 100M": 13.77,
+    "npm --version": 2.21,
+    "git clone sindresorhus/is": 2.7,
+    "git clone expressjs/express": 2.61,
+    "git status (express)": 0.1,
+    "npm install cold (is, 531 pkgs)": 276.25,
+    "npm install warm cache": 198.74,
+    "npm install --offline": 173.21,
+    "npx tsc --version": 8.44,
+    "tsc --noEmit (is)": 30.05
+  }
+}
