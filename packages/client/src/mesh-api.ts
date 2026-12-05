@@ -47,6 +47,7 @@ const ASK_MS = 8_000;
 const AWAY_MS = 30_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
+const GITHUB_SIGN_IN_MS = 40_000;
 const ACCOUNT_MS = 20_000;
 const ACCOUNT_SAVE_MS = 90_000;
 const MOVE_MS = 5 * 60_000;
@@ -834,6 +835,26 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       let removed = 0;
       for (const account of (await keptAccounts()).accounts) if (account.provider === "github") removed += await forgetAccount(account.id);
       return { ok: true, removed };
+    },
+    "POST /api/git/accounts/github/device": async ({ body }) => {
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "refused", "Signing in to GitHub keeps its token on one of your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      const said = (await ownAsk(chosen, "github-device", {}, GITHUB_SIGN_IN_MS)).signIn as Record<string, unknown> | undefined;
+      if (!said || typeof said.id !== "string" || typeof said.userCode !== "string" || typeof said.verificationUri !== "string" || !said.verificationUri.startsWith("https://github.com/")
+        || typeof said.expiresAt !== "string" || typeof said.interval !== "number") throw new ApiError(502, "invalid_answer", `${chosen.name}'s answer wasn't understood.`);
+      return { signIn: { id: `${chosen.device}.${said.id}`, userCode: said.userCode, verificationUri: said.verificationUri, expiresAt: said.expiresAt, interval: said.interval } };
+    },
+    "POST /api/git/accounts/github/device/:code": async ({ params }) => {
+      const [device, id] = (params.code ?? "").split(".");
+      if (!device || !id || !/^[0-9a-f]{32}$/.test(id)) throw new ApiError(404, "not_found", "This GitHub sign-in has expired or was replaced. Start it again.");
+      const host = (await client.ownHosts()).find(item => item.device === device && item.address);
+      if (!host) throw new ApiError(404, "not_found", "The host this GitHub sign-in started on isn't reached now. Start it again.");
+      const said = await ownAsk(host, "github-device-check", { id }, GITHUB_SIGN_IN_MS);
+      if (said.status === "pending") return { status: "pending", interval: typeof said.interval === "number" ? said.interval : 5 };
+      const made = said.credential as Record<string, unknown> | undefined;
+      if (said.status !== "connected" || !made || typeof made.id !== "string") throw new ApiError(502, "invalid_answer", `${host.name}'s answer wasn't understood.`);
+      return { status: "connected", account: { id: made.id, provider: "github", host: "github.com", organization: "", login: String(made.account), createdAt: typeof made.createdAt === "string" ? made.createdAt : null } };
     },
     "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
     "GET /api/git/accounts/:account/repositories": async ({ params }) => accountRepositories(params.account!),

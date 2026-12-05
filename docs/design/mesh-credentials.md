@@ -55,14 +55,34 @@ proved it.
 | `credential-remove` | Forgets one, and withdraws it from the workspaces it was lent to |
 | `credential-repositories` | What a github.com token reaches, which the host asks GitHub: the app's list to pick a workspace's repositories from |
 | `credentials-sync` | Between two hosts their person trusts (below) |
+| `github-device` | Starts signing in to GitHub by a code: the host asks GitHub for a device code and a user code, and answers with the user code alone (below) |
+| `github-device-check` | Whether GitHub granted that sign-in yet; once it has, the host keeps the token as a github.com credential and answers with it, without the token |
 
 The app's Git accounts (Settings › Profile) ask every host of the person that says where it is reached, and show
 each credential once with the hosts that keep it. A token typed there goes to the first host the person trusts,
 or the first that is up, or the one the request names.
 
-**Proposed**: any of a person's devices adds and forgets a credential on their hosts, a browser included; and
-signing in to GitHub by a code shown on a device is gone, since it signs in to a GitHub app nobody runs in the
-mesh: a token made on GitHub is pasted in.
+**Proposed**: any of a person's devices adds and forgets a credential on their hosts, a browser included.
+
+### Signing in to GitHub by a code
+
+The app's **Sign in with GitHub** (Settings › Profile › Connected accounts) runs GitHub's device flow on one of the
+person's hosts (`apps/runner/src/mesh/github-device.ts`), chosen as a pasted token's host is. The cut-over first
+dropped it, reasoning that it signs in to a GitHub app nobody runs on the mesh; but the device flow needs only the
+OAuth app's client ID, a public identifier (`GITHUB_DEVICE_CLIENT_ID`, Pikibun's own OAuth app, the one the
+self-hosted Pikibun used), and no secret, so nothing has to run besides GitHub. Without it the app's button opened a
+route that was gone, and the only way in was a token made on GitHub and pasted, which is still offered.
+
+- **The device code stays on the host.** It is kept in the host's memory under a random ID, at most five waiting,
+  until GitHub's expiry; the app gets the user code, the address to enter it at and the ID, prefixed with the host's
+  device key so the app's door asks the same host again. A host's restart drops a sign-in that was waiting.
+- **GitHub's pace is kept by the host**: it asks GitHub no more often than GitHub's interval, and slower after a
+  `slow_down`, however often the app asks.
+- **The token is kept as a pasted one is**, named by the login GitHub's `/user` gives, and passed to the hosts the
+  person trusts. Signing in again as the same login forgets the older tokens of that login, except one lent to a
+  workspace, which stays until the person forgets it.
+- **Nobody can revoke it but the person**: without the OAuth app's secret, neither a host nor Pikibun resets or
+  revokes the token, so it is valid until it is revoked under github.com/settings/applications, as the sheet says.
 
 ## The hosts a person trusts
 
@@ -267,7 +287,7 @@ server.
   wasn't run on the mesh at all: the runner's own tests cover it, through the seam its tests still use
   ([what it replaced](mesh-sessions.md#what-it-replaced)).
 - **GitHub Enterprise Server**, and reaching a repository outside the workspace.
-- **Tokens that expire or rotate**, sign-in with a provider (OAuth, GitHub's device flow), and a GitHub App's
-  short-lived tokens: a credential is a token someone pasted.
+- **Tokens that expire or rotate**, sign-in with a provider other than GitHub's device flow (OAuth), and a GitHub
+  App's short-lived tokens: a credential is a token someone pasted, or one GitHub's device flow granted.
 - **Document and MCP credentials** are kept and lent on their own terms: [MCP servers and document accounts](mesh-connections.md).
 - **Windows**: the files' modes mean nothing there, as for a host's other private files.

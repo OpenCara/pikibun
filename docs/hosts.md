@@ -56,6 +56,8 @@ This is how a team shares one model subscription or set of API keys. Sign Pi in 
 
 ## Tokens for Git hosts
 
+In the app, **Settings → Profile → Connected accounts → GitHub → Sign in with GitHub** shows a code to enter on GitHub; one of your hosts asks GitHub for it and keeps the token GitHub grants. On a host, or to use a token you made:
+
 ```sh
 gh auth token | npx pikibun@latest mesh credential github.com
 ```

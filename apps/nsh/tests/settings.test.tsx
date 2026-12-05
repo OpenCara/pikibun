@@ -178,6 +178,28 @@ describe("settings", () => {
     expect(app.shows("id:profile-git-waits")).toBe(true);
   });
 
+  test("Profile signs in to GitHub by a code its host asks GitHub for, and shows the account the host keeps", async () => {
+    let checks = 0;
+    const github = { id: "0123456789abcdef", provider: "github", host: "github.com", organization: "", login: "ada", createdAt: "2026-12-05T00:00:00.000Z" };
+    const signIn = { id: "h1.00000000000000000000000000000001", userCode: "ABCD-1234", verificationUri: "https://github.com/login/device", expiresAt: "2099-01-01T00:00:00.000Z", interval: 1 };
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/git/accounts`]: () => ({ body: { accounts: checks > 1 ? [github] : [] } }),
+      [`POST ${ORIGIN}/api/git/accounts/github/device`]: { body: { signIn } },
+      [`POST ${ORIGIN}/api/git/accounts/github/device/${encodeURIComponent(signIn.id)}`]: () => (++checks > 1 ? { body: { status: "connected", account: github } } : { body: { status: "pending", interval: 1 } }),
+    });
+    await app.waitFor("id:github-account");
+    await app.waitFor("text:github.com · Not connected");
+    await app.press("id:connect-github");
+    await app.waitFor("id:github-sign-in-sheet");
+    await app.waitFor("text:ABCD-1234");
+    await app.press("id:github-sign-in-open");
+    expect(app.openedUrls()).toContain("https://github.com/login/device");
+    await app.waitFor("text:github.com · @ada · connected");
+    expect(checks).toBe(2);
+    expect(app.shows("id:disconnect-github")).toBe(true);
+    expect(app.requests().some(request => request.url.endsWith("/api/auth/github"))).toBe(false);
+  });
+
   test("Profile connects a remote MCP server once and uses the connection in a workspace whose server signs in with members' own accounts", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     const mine = { id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: [], workspaces: [], offeredIn: [{ id: "w1", name: workspace.name }], createdAt: at, updatedAt: at };

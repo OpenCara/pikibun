@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import type { GitHubDeviceSignIn } from "../../../../packages/shared/src/repositories.js";
 import { RunnerError } from "../protocol.js";
 
-// Pikibun's own OAuth app on github.com. A client ID is a public identifier: the device flow takes no client secret, so none ships.
 export const GITHUB_DEVICE_CLIENT_ID = "Ov23liyoi7u2Ff6853PM";
 const SCOPE = "read:user user:email repo workflow";
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -34,8 +33,6 @@ const form = (body: Record<string, string>): RequestInit => ({
   method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "pikibun" }, body: new URLSearchParams(body).toString(),
 });
 
-// GitHub's device flow, run by one of a person's own hosts for their devices: the device code never leaves the host, and the token it grants is kept
-// there as a credential, as a pasted one is.
 export class GitHubDeviceSignIns {
   readonly #waiting = new Map<string, Waiting>();
 
@@ -59,7 +56,6 @@ export class GitHubDeviceSignIns {
     return { id: entry.id, userCode, verificationUri, expiresAt: new Date(entry.expiresAt).toISOString(), interval };
   }
 
-  // Asks GitHub whether the person authorized the code yet, at most as often as GitHub said; a granted token comes back with the login it is of.
   async check(id: string): Promise<DeviceAnswer> {
     const entry = this.#waiting.get(id);
     if (!entry) throw new RunnerError(404, EXPIRED);

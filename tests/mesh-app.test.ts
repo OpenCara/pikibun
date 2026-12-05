@@ -757,6 +757,64 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
   assert.deepEqual(await ana.api("/api/git/accounts/github", { method: "DELETE" }), { ok: true, removed: 1 });
 });
 
+test("a person signs in to GitHub from an app by a code, and one of their hosts keeps the token GitHub grants", bounded, async t => {
+  const mine = await host(t, "My host");
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await until(async () => { await ana.client.sync(); return ana.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the app knowing where its person's host is reached");
+  const granted = `gho_${"d".repeat(36)}`;
+  let authorized = false;
+  const asked: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.host !== "github.com" && url.host !== "api.github.com") return real(input, init);
+    asked.push(url.pathname);
+    if (url.pathname === "/login/device/code") {
+      const sent = new URLSearchParams(String(init?.body));
+      assert.equal(sent.get("client_id"), "Ov23liyoi7u2Ff6853PM");
+      assert.equal(sent.get("client_secret"), null, "the device flow sends no secret");
+      return Response.json({ device_code: "device-code-on-the-host", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 1 });
+    }
+    if (url.pathname === "/login/oauth/access_token") {
+      assert.equal(new URLSearchParams(String(init?.body)).get("device_code"), "device-code-on-the-host");
+      return Response.json(authorized ? { access_token: granted, token_type: "bearer", scope: "repo" } : { error: "authorization_pending" });
+    }
+    if (url.pathname === "/user") {
+      assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${granted}`);
+      return Response.json({ id: 1, login: "ada" });
+    }
+    return Response.json({}, { status: 404 });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = real; });
+
+  const { signIn } = await post<{ signIn: { id: string; userCode: string; verificationUri: string; interval: number } }>(ana.api, "/api/git/accounts/github/device", {});
+  assert.deepEqual([signIn.userCode, signIn.verificationUri, signIn.interval], ["ABCD-1234", "https://github.com/login/device", 1]);
+  assert.ok(signIn.id.startsWith(`${mine.device}.`), "the sign-in is named by the host it started on");
+  assert.ok(!JSON.stringify(signIn).includes("device-code-on-the-host"), "the device code stays on the host");
+  const check = () => post<{ status: string; interval?: number; account?: { provider: string; host: string; login: string } }>(ana.api, `/api/git/accounts/github/device/${encodeURIComponent(signIn.id)}`, {});
+  assert.equal((await check()).status, "pending");
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal((await check()).status, "pending", "GitHub hasn't been authorized yet");
+  authorized = true;
+  const connected = await until(async () => { await new Promise(resolve => setTimeout(resolve, 300)); return check(); }, answer => answer.status === "connected", "GitHub granting the sign-in");
+  assert.deepEqual(connected.account && [connected.account.provider, connected.account.host, connected.account.login], ["github", "github.com", "ada"]);
+  assert.deepEqual((await mine.sessions.credentials.list()).map(item => [item.provider, item.host, item.account, item.token]), [["github", "github.com", "ada", granted]]);
+  const listed = await ana.api<{ accounts: { provider: string; login: string }[] }>("/api/git/accounts");
+  assert.deepEqual(listed.accounts.map(item => [item.provider, item.login]), [["github", "ada"]], "the app lists the account its host keeps");
+  assert.ok(!JSON.stringify(listed).includes(granted));
+  await assert.rejects(check(), refused(404, "refused"), "a sign-in that finished is gone");
+  await assert.rejects(post(ana.api, "/api/git/accounts/github/device/nothing", {}), refused(404, "not_found"));
+
+  authorized = false;
+  const again = (await post<{ signIn: { id: string } }>(ana.api, "/api/git/accounts/github/device", {})).signIn;
+  authorized = true;
+  await until(async () => { await new Promise(resolve => setTimeout(resolve, 300)); return post<{ status: string }>(ana.api, `/api/git/accounts/github/device/${encodeURIComponent(again.id)}`, {}); },
+    answer => answer.status === "connected", "signing in again");
+  assert.equal((await mine.sessions.credentials.list()).length, 1, "signing in again as the same account replaces its token");
+  assert.ok(asked.includes("/user"));
+});
+
 test("a workspace's extensions are offers in its log, which the app lists, offers, turns off and withdraws", bounded, async t => {
   const hub = await host(t, "Hub");
   const [ana, cy] = await Promise.all([app(t, "Ana's phone"), app(t, "Cy's phone")]);

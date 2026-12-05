@@ -74,6 +74,8 @@ logs("DELETE", C, "Removing a host of one's own: a device removed in its person'
 host("GET POST", "/api/me/backup/account", "A person's backup kept by their account: which of their hosts is signed in to an account service and what it keeps, and a backup sealed on this device kept there through that host", true);
 host("GET POST", "/api/git/accounts", "A person's tokens for Git hosts, each kept by their own hosts and asked of them");
 host("PUT DELETE", "/api/git/accounts/github", "A person's token for github.com, kept by their own hosts");
+host("POST", "/api/git/accounts/github/device", "Signing in to GitHub by a code shown on a device: one of the person's hosts asks GitHub for the code with Pikibun's OAuth app, which needs no secret, and keeps the token it grants");
+host("POST", "/api/git/accounts/github/device/:code", "Whether GitHub granted the sign-in yet, asked by the host it started on");
 host("DELETE", "/api/git/accounts/:account", "Forgetting a token, on every host of the person's that keeps it");
 host("GET", "/api/git/accounts/:account/repositories", "What a github.com token reaches, asked of GitHub by a host that keeps it");
 logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
@@ -119,9 +121,6 @@ device("PUT", "/api/workspaces/order", "The order of the workspaces in the list,
 device("PUT", `${W}/hidden`, "Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
 device("GET PUT", "/api/me/preferences", "A person's private preferences (the theme, the language, the order of the workspaces and which are hidden): kept on this device and passed to their own hosts, in no log", true);
 
-const pasted = "a token made on GitHub is pasted in (/api/git/accounts/github): nobody runs the GitHub app a device code would sign in to";
-gone("POST", "/api/git/accounts/github/device", "Signing in to GitHub by a code shown on a device", pasted);
-gone("POST", "/api/git/accounts/github/device/:code", "Signing in to GitHub by a code shown on a device", pasted);
 const lent = "an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with";
 gone("GET POST", `${W}/push-identities`, "A workspace's push identities", lent);
 gone("DELETE", `${W}/push-identities/:identity`, "A workspace's push identities", lent);
