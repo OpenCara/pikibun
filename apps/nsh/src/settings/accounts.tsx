@@ -5,8 +5,7 @@ import {
 } from "../../../../packages/shared/src/repositories";
 import { documentKindNames, documentKinds, secretKinds, type DocumentKind, type FeishuDomain, type SourceAccountList } from "../../../../packages/shared/src/sources";
 import { ApiError, errorMessage, segment } from "../shared";
-import type { UserProfile } from "../../../../packages/shared/src/types";
-import { session, updateUser } from "../lib/auth";
+import { session } from "../lib/auth";
 import { openServerLink, opensServerPages } from "../lib/links";
 import { createAction, createResource } from "../lib/resource";
 import { Icon } from "../icons";
@@ -56,43 +55,16 @@ export function Card(props: { children?: JSX.Element; testID?: string }) {
 }
 
 function GitAccountsGroup() {
-  const user = () => session().user;
   const accounts = createResource<{ accounts: GitAccount[] }>(() => "/api/git/accounts");
   const action = createAction();
   const connecting = signal<TokenGitProvider | null>(null);
   const pastingGitHub = signal(false);
   const signingInToGitHub = signal(false);
-  const local = () => Boolean(user().localOwner);
-  const waitingForBrowser = signal(false);
-  let browserCheck: ReturnType<typeof setTimeout> | undefined;
+  const github = () => accounts.data()?.accounts.filter(account => account.provider === "github") ?? [];
+  const githubLogins = () => github().map(account => account.login).filter(login => login && login !== gitProviderHosts.github.default).map(login => `@${login}`);
   async function gitHubConnected() {
-    updateUser((await session().api<{ user: UserProfile }>("/api/me")).user);
     accounts.refresh();
   }
-  function stopWaitingForBrowser() {
-    if (browserCheck) clearTimeout(browserCheck);
-    browserCheck = undefined;
-    waitingForBrowser.set(false);
-  }
-  function signInInBrowser() {
-    stopWaitingForBrowser();
-    openServerLink("/api/auth/github");
-    waitingForBrowser.set(true);
-    const until = Date.now() + 10 * 60_000;
-    const check = () => {
-      browserCheck = setTimeout(() => {
-        void session().api<{ user: UserProfile }>("/api/me").then(result => {
-          if (!browserCheck) return;
-          if (!result.user.githubConnected) return Date.now() < until ? check() : stopWaitingForBrowser();
-          stopWaitingForBrowser();
-          updateUser(result.user);
-          accounts.refresh();
-        }, () => (browserCheck && Date.now() < until ? check() : stopWaitingForBrowser()));
-      }, 3000);
-    };
-    check();
-  }
-  cleanup(stopWaitingForBrowser);
   async function remove(account: GitAccount) {
     if (action.busy()) return;
     if (!await confirm({ title: "Remove Git account", destructive: true, confirmLabel: "Remove",
@@ -104,13 +76,11 @@ function GitAccountsGroup() {
   }
   async function disconnectGitHub() {
     if (action.busy()) return;
+    const who = githubLogins().length ? githubLogins().join(", ") : "your GitHub account";
     if (!await confirm({ title: "Disconnect GitHub", destructive: true, confirmLabel: "Disconnect",
-      message: local()
-        ? `Disconnect ${user().githubLogin ? `@${user().githubLogin}` : "your GitHub account"}? Its token is deleted from this Pikibun, which can't revoke it with GitHub: do that under github.com/settings/applications, or github.com/settings/tokens for a token you pasted. Sessions you own can't read github.com repositories, open pull requests or push with your account until you sign in with GitHub again.`
-        : `Disconnect ${user().githubLogin ? `@${user().githubLogin}` : "your GitHub account"}? Its token is deleted from the server and revoked with GitHub. You stay signed in, but sessions you own can't read github.com repositories, open pull requests or push with your account until you sign in with GitHub again.` })) return;
+      message: `Disconnect ${who}? Your hosts forget its token, which Pikibun can't revoke with GitHub: do that under github.com/settings/applications, or github.com/settings/tokens for a token you pasted. Sessions you own can't read private github.com repositories, open pull requests or push with your account until you sign in with GitHub again.` })) return;
     void action.run(async () => {
       await session().api("/api/git/accounts/github", { method: "DELETE" });
-      updateUser(await session().api<{ user: UserProfile }>("/api/me").then(result => result.user, () => ({ ...user(), githubConnected: false })));
       accounts.refresh();
     }, "GitHub disconnected.");
   }
@@ -118,35 +88,16 @@ function GitAccountsGroup() {
     <View testID="git-accounts" style={{ gap: 8 }}>
       <GroupTitle>Git</GroupTitle>
       <Card>
-        <If when={local()}>
-          <Row testID="github-token-account" leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
-            hint={user().githubConnected ? `${gitProviderHosts.github.default} · ${user().githubLogin ? `@${user().githubLogin} · ` : ""}connected` : `${gitProviderHosts.github.default} · Not connected`}
-            trailing={<>
-              <If when={user().githubConnected}><Badge tone="success">Connected</Badge></If>
-              <Button small variant={user().githubConnected ? "ghost" : "outline"} label={user().githubConnected ? "Sign in again" : "Sign in with GitHub"} testID="connect-github"
-                disabled={action.busy()} onPress={() => signingInToGitHub.set(true)} />
-              <If when={user().githubConnected}>
-                <Button small variant="ghost" label="Disconnect" testID="disconnect-github" disabled={action.busy()} onPress={() => void disconnectGitHub()} />
-              </If>
-            </>} />
-        </If>
-        <If when={!local() && user().passwordSignIn && !user().githubConnected}>
-          <Row leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
-            hint={`${gitProviderHosts.github.default} · Repositories on github.com need an account that signs in with GitHub, which this one doesn't`}
-            trailing={<Badge tone="warning">Not available</Badge>} />
-        </If>
-        <If when={!local() && (!user().passwordSignIn || user().githubConnected)}>
-          <Row leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
-            hint={user().githubConnected ? `${gitProviderHosts.github.default} · ${user().githubLogin ? `@${user().githubLogin} · ` : ""}signed in`
-              : waitingForBrowser() ? `${gitProviderHosts.github.default} · Finish signing in with GitHub${user().githubLogin ? ` as @${user().githubLogin}` : ""} in your browser; this updates by itself`
-              : `${gitProviderHosts.github.default} · Not connected`}
-            trailing={user().githubConnected ? <>
-                <Badge tone="success">Connected</Badge>
-                <Button small variant="ghost" label="Disconnect" testID="disconnect-github" disabled={action.busy()} onPress={() => void disconnectGitHub()} />
-              </>
-              : <Button small variant="outline" label={waitingForBrowser() ? "Open again" : "Sign in"} testID="connect-github" disabled={action.busy()}
-                onPress={() => (opensServerPages ? openServerLink("/api/auth/github") : signInInBrowser())} />} />
-        </If>
+        <Row testID="github-account" leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
+          hint={github().length ? `${gitProviderHosts.github.default} · ${githubLogins().length ? `${githubLogins().join(", ")} · ` : ""}connected` : `${gitProviderHosts.github.default} · Not connected`}
+          trailing={<>
+            <If when={github().length > 0}><Badge tone="success">Connected</Badge></If>
+            <Button small variant={github().length ? "ghost" : "outline"} label={github().length ? "Sign in again" : "Sign in with GitHub"} testID="connect-github"
+              disabled={action.busy()} onPress={() => signingInToGitHub.set(true)} />
+            <If when={github().length > 0}>
+              <Button small variant="ghost" label="Disconnect" testID="disconnect-github" disabled={action.busy()} onPress={() => void disconnectGitHub()} />
+            </If>
+          </>} />
         <ResourceState inline loading={accounts.loading() && !accounts.data()} error={accounts.error()} retry={accounts.refresh}>
           <Each of={tokenProviders} key={provider => provider}>
             {provider => {
@@ -250,14 +201,14 @@ function GitHubSignInSheet(props: { open: boolean; close: () => void; connected:
       <If when={signIn()}>
         {current => (
           <>
-            <Field label="Your code" hint={`Enter it at ${current().verificationUri.replace(/^https:\/\//, "")}. It signs in only this Pikibun, and stops working after ${Math.max(1, Math.round((Date.parse(current().expiresAt) - Date.now()) / 60_000))} minutes`}>
+            <Field label="Your code" hint={`Enter it at ${current().verificationUri.replace(/^https:\/\//, "")}. It signs in only your hosts, and stops working after ${Math.max(1, Math.round((Date.parse(current().expiresAt) - Date.now()) / 60_000))} minutes`}>
               <CopyField value={current().userCode} label="Copy code" />
             </Field>
             <Note testID="github-sign-in-waiting">Waiting for GitHub…</Note>
           </>
         )}
       </If>
-      <Note>The token GitHub gives is kept encrypted on this computer. Pikibun can't reset it after a push as it does on a server, so it stays valid until you revoke Pikibun under github.com/settings/applications.</Note>
+      <Note>The token GitHub gives is kept by one of your hosts, in a file only its user reads, and passed to the hosts you trust with your tokens; this device keeps none. It stays valid until you revoke Pikibun under github.com/settings/applications.</Note>
       <Feedback error={error()} />
     </FormSheet>
   );
@@ -292,9 +243,9 @@ function ConnectGitHubTokenSheet(props: { open: boolean; close: () => void; conn
         <Button label="Cancel" disabled={action.busy()} onPress={dismiss} />
         <Button testID="github-token-connect" variant="primary" label={action.busy() ? "Verifying…" : "Connect"} disabled={!token().trim() || action.busy()} onPress={submit} />
       </>}>
-      <Note>Instead of signing in with GitHub, this Pikibun can reach github.com with a personal access token of your account. Make one at github.com/settings/tokens.</Note>
+      <Note>Instead of signing in with GitHub, your hosts can reach github.com with a personal access token of your account. Make one at github.com/settings/tokens, or print the GitHub CLI's with gh auth token.</Note>
       <Field label="Personal access token"
-        hint="Classic: the repo, workflow and read:user scopes. Fine-grained: Metadata read, and Contents, Pull requests, Issues and Workflows read and write, on the repositories your sessions work on. Verified with GitHub, then encrypted on this computer. Pikibun can't reset it after a push as it does a GitHub sign-in, so it stays valid until it expires or you revoke it">
+        hint="Classic: the repo, workflow and read:user scopes. Fine-grained: Metadata read, and Contents, Pull requests, Issues and Workflows read and write, on the repositories your sessions work on. Kept by one of your hosts, in a file only its user reads; it stays valid until it expires or you revoke it">
         <TextField testID="github-token" value={token()} onChange={value => token.set(value)} disabled={action.busy()} masked onSubmit={submit} />
       </Field>
       <Feedback error={action.error()} />

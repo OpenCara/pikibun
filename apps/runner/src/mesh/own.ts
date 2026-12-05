@@ -11,6 +11,7 @@ import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { CredentialRefused, credentialSummary, parseCredentials, parseRemoved, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
 import { GitHubApi } from "./github.js";
+import { GitHubDeviceSignIns } from "./github-device.js";
 import type { HostFacet } from "./host-settings.js";
 import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import type { HostBundles } from "./bundles.js";
@@ -36,7 +37,7 @@ export class OwnRequests {
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
     private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown, peer: string): Promise<unknown> },
-    private readonly claims?: HostClaims) {}
+    private readonly claims?: HostClaims, private readonly devices: GitHubDeviceSignIns = new GitHubDeviceSignIns(now)) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     const me = await this.logs.me();
@@ -100,6 +101,22 @@ export class OwnRequests {
       const kept = await this.credentials.add(input as unknown as NewCredential, this.now, this.logs.device);
       void this.sync();
       return { credential: credentialSummary(kept) };
+    }
+    if (action === "github-device") {
+      if (fields(body, []) === undefined) throw new RunnerError(400, "A GitHub sign-in starts with nothing to say");
+      return { signIn: await this.devices.start() };
+    }
+    if (action === "github-device-check") {
+      const id = fields(body, ["id"])?.id;
+      if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) throw new RunnerError(400, "A GitHub sign-in is checked by its ID");
+      const answer = await this.devices.check(id);
+      if (answer.status === "pending") return answer;
+      const before = (await this.credentials.list()).filter(item => item.provider === "github" && item.account.toLowerCase() === answer.login.toLowerCase());
+      for (const old of before) if (!await this.#lent(old.id)) await this.credentials.remove(old.id, this.now);
+      const kept = await this.credentials.add({ host: "github.com", provider: "github", token: answer.token, account: answer.login }, this.now, this.logs.device);
+      this.devices.kept(id);
+      void this.sync();
+      return { status: "connected", credential: credentialSummary(kept) };
     }
     if (action === "credential-remove") {
       const id = fields(body, ["id"])?.id;
@@ -181,6 +198,15 @@ export class OwnRequests {
   async #merged(theirs: readonly HostCredential[], removed: RemovedCredentials): Promise<void> {
     const merged = await this.credentials.merge(theirs, removed, this.now);
     for (const id of merged.removed) await this.#withdraw(id);
+  }
+
+  async #lent(id: string): Promise<boolean> {
+    const { person } = await this.logs.me();
+    for (const workspace of await this.logs.workspaces()) {
+      const state = workspace.continued ? undefined : await this.logs.store.workspace(workspace.id).catch(() => undefined);
+      if (state?.offers.some(offer => offer.member === person && offer.name === credentialOfferName(id))) return true;
+    }
+    return false;
   }
 
   async #withdraw(id: string): Promise<number> {

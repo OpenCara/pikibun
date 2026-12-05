@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 259 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 72 are asked of a host, 2 are kept on the device, 52 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 33 are new: 29 the logs', 2 asked of a host, and 2 the device's.
+The table has 259 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 74 are asked of a host, 2 are kept on the device, 50 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 33 are new: 29 the logs', 2 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (80)
 
@@ -97,13 +97,15 @@ The table has 259 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (74)
+### Asked of a host (76)
 
 | The app asks | What it is |
 |---|---|
 | `GET, POST /api/me/backup/account` | A person's backup kept by their account: which of their hosts is signed in to an account service and what it keeps, and a backup sealed on this device kept there through that host (new) |
 | `GET, POST /api/git/accounts` | A person's tokens for Git hosts, each kept by their own hosts and asked of them |
 | `PUT, DELETE /api/git/accounts/github` | A person's token for github.com, kept by their own hosts |
+| `POST /api/git/accounts/github/device` | Signing in to GitHub by a code shown on a device: one of the person's hosts asks GitHub for the code with Pikibun's OAuth app, which needs no secret, and keeps the token it grants |
+| `POST /api/git/accounts/github/device/:code` | Whether GitHub granted the sign-in yet, asked by the host it started on |
 | `DELETE /api/git/accounts/:account` | Forgetting a token, on every host of the person's that keeps it |
 | `GET /api/git/accounts/:account/repositories` | What a github.com token reaches, asked of GitHub by a host that keeps it |
 | `GET /api/workspaces/:workspace/connections/:connection/repositories` | What a lent github.com account reaches, asked by its lender of a host that keeps it |
@@ -171,11 +173,10 @@ The table has 259 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
 | `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden): kept on this device and passed to their own hosts, in no log (new) |
 
-### Gone with the Pikibun server (52)
+### Gone with the Pikibun server (50)
 
 | The app asks | What it is | In its place |
 |---|---|---|
-| `POST /api/git/accounts/github/device`<br>`POST /api/git/accounts/github/device/:code` | Signing in to GitHub by a code shown on a device | a token made on GitHub is pasted in (/api/git/accounts/github): nobody runs the GitHub app a device code would sign in to |
 | `GET, POST /api/workspaces/:workspace/push-identities`<br>`DELETE /api/workspaces/:workspace/push-identities/:identity`<br>`POST /api/workspaces/:workspace/push-identities/:identity/authorize` | A workspace's push identities | an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with |
 | `GET, PUT /api/workspaces/:workspace/github-reach` | Which GitHub repositories a workspace's sessions reach | the GitHub tools reach the workspace's github.com repositories and no other |
 | `GET /api/health` | What a Pikibun server offers for signing in | the app asks no Pikibun server what it is |
