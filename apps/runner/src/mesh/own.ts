@@ -112,8 +112,9 @@ export class OwnRequests {
       const answer = await this.devices.check(id);
       if (answer.status === "pending") return answer;
       const before = (await this.credentials.list()).filter(item => item.provider === "github" && item.account.toLowerCase() === answer.login.toLowerCase());
-      const kept = await this.credentials.add({ host: "github.com", provider: "github", token: answer.token, account: answer.login }, this.now, this.logs.device);
       for (const old of before) if (!await this.#lent(old.id)) await this.credentials.remove(old.id, this.now);
+      const kept = await this.credentials.add({ host: "github.com", provider: "github", token: answer.token, account: answer.login }, this.now, this.logs.device);
+      this.devices.kept(id);
       void this.sync();
       return { status: "connected", credential: credentialSummary(kept) };
     }

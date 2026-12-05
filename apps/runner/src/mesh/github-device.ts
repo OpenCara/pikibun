@@ -93,10 +93,14 @@ export class GitHubDeviceSignIns {
         throw new RunnerError(409, "GitHub didn't accept the token it just granted. Start the sign-in again");
       }
       if (user.httpStatus !== 200 || typeof user.login !== "string" || !/^[A-Za-z0-9-]{1,39}$/.test(user.login)) throw new RunnerError(502, UNREACHABLE);
-      this.#waiting.delete(id);
+      entry.nextPollAt = this.now();
       return { status: "granted", token: entry.token, login: user.login };
     } finally {
       entry.polling = false;
     }
+  }
+
+  kept(id: string): void {
+    this.#waiting.delete(id);
   }
 }
