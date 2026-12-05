@@ -244,7 +244,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     reached.set(found.host.device, mesh);
     return {
       id: found.host.device, ownerId: found.host.person, ownerName: found.host.owner ?? shortId(found.host.person), name: found.host.name, createdAt: "", revokedAt: null,
-      online: found.state === "listed", models: found.models.map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name })),
+      online: found.state === "listed", models: found.models.map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name,
+        ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), ...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel } : {}) })),
       workspaceIds: found.host.offer === "accepted" ? [workspace] : [], connectedWorkspaceIds: [workspace],
       capabilities: { platform: "", sandbox: false, productionShell: false, chatOptions: true, chatImages: true, fileUploads: true, fileBrowser: true, artifacts: true, sessionResources: true, hostMigration: true },
       ...(found.host.yours ? { role: "owner" as const } : {}), mesh,

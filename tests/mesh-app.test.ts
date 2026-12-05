@@ -35,7 +35,7 @@ after(() => { setTimeout(() => { process.stderr.write("tests/mesh-app.test.ts: s
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, options: { serves?: boolean } = {}): Promise<Host> {
+async function host(t: TestContext, name: string, options: { serves?: boolean; models?: MeshModel[] } = {}): Promise<Host> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-host-")));
   await chmod(directory, 0o700);
   const remove = () => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -44,7 +44,7 @@ async function host(t: TestContext, name: string, options: { serves?: boolean } 
     ...(options.serves ? {
       sessions: (authority, device) => new RunnerRuntime({
         directory: join(directory, "mesh", "runner"), device,
-        models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+        models: { manifest: () => Promise.resolve(options.models ?? [fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
         runner: { allowFaux: true, unsandboxed: true },
       }, authority),
     } : {}),
@@ -626,7 +626,7 @@ test("a session's schedules are kept and run by its host: a message to the sessi
     ...loopback, syncMs: 3_600_000, name: "Host", now: () => Date.now() + ahead,
     sessions: (authority, device) => new RunnerRuntime({
       directory: join(directory, "mesh", "runner"), device,
-      models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+      models: { manifest: () => Promise.resolve([{ ...fauxModel, thinkingLevels: ["off"] }]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
       runner: { allowFaux: true, unsandboxed: true },
     }, authority),
   });
@@ -644,7 +644,7 @@ test("a session's schedules are kept and run by its host: a message to the sessi
   const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "The nightly" })).session;
   const base = `/api/sessions/${made.id}/schedules`;
   type Listing = { schedules: Schedule[]; canManage: boolean; canCreate: boolean; models: { id: string }[]; childModels: boolean };
-  assert.deepEqual(await ana.api<Listing>(base), { schedules: [], canManage: true, canCreate: true, models: [{ id: `${mesh.device}/faux/faux-1`, name: fauxModel.name, provider: "faux", modelId: "faux-1", host: mesh.device }], childModels: true });
+  assert.deepEqual(await ana.api<Listing>(base), { schedules: [], canManage: true, canCreate: true, models: [{ id: `${mesh.device}/faux/faux-1`, name: fauxModel.name, provider: "faux", modelId: "faux-1", thinkingLevels: ["off"], host: mesh.device }], childModels: true });
   const seen = await until(() => reader.api<Listing>(base).catch(() => undefined), found => found !== undefined, "the viewer's app reaching the session's host");
   assert.deepEqual([seen!.canCreate, seen!.canManage, seen!.models], [false, false, []]);
   await assert.rejects(post(reader.api, base, { cron: "*/5 * * * *", content: "Theirs" }), refused(403, "refused"));
@@ -830,7 +830,8 @@ test("a workspace's settings for its sessions are settings of its log, which its
 });
 
 test("sessions are listed from a workspace's hosts, started on one, and acted on and followed there", sessions, async t => {
-  const [shared, away] = await Promise.all([host(t, "Shared host", { serves: true }), host(t, "Away host")]);
+  const leveled: MeshModel = { ...fauxModel, thinkingLevels: ["off", "low", "high"], thinkingLevel: "low" };
+  const [shared, away] = await Promise.all([host(t, "Shared host", { serves: true, models: [leveled] }), host(t, "Away host")]);
   const [ana, reader] = await Promise.all([app(t, "Ana's phone"), app(t, "Reader's phone")]);
   const person = (await ana.client.found()).person;
   await ana.client.setName("Ana");
@@ -856,7 +857,8 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   await delay(2_100);
   const hosts = (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors;
   const offering = hosts.find(item => item.id === shared.device)!;
-  assert.deepEqual([offering.ownerId, offering.online, offering.workspaceIds, offering.models, offering.capabilities.sandbox], [shared.person, true, [ws], [fauxModel], false]);
+  assert.deepEqual([offering.ownerId, offering.online, offering.workspaceIds, offering.models, offering.capabilities.sandbox], [shared.person, true, [ws], [leveled], false],
+    "a member is offered a host's models with the reasoning levels each runs at, so the chat box offers them");
   const models = (await ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`)).models;
   assert.deepEqual(models, [{ id: `${shared.device}/faux/faux-1`, workspaceId: ws, name: fauxModel.name, provider: "faux", modelId: "faux-1", connectorId: shared.device, connectorOwnerId: shared.person }]);
   assert.deepEqual((await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.map(item => item.name).sort(), ["Away host", "Shared host"]);

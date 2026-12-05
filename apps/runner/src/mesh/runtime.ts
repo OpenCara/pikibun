@@ -305,7 +305,8 @@ export class RunnerRuntime implements SessionRuntime {
     const off = await this.options.host?.disabled() ?? new Set<string>();
     const models = (await this.options.models.manifest()).filter(model => !off.has(modelKey(model.provider, model.modelId)));
     return models.filter(model => model.provider !== "faux" || this.options.runner?.allowFaux === true).slice(0, meshLimits.models)
-      .map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name }));
+      .map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name, ...(model.thinkingLevels?.length ? { thinkingLevels: [...new Set(model.thinkingLevels)] } : {}),
+        ...(model.thinkingLevel && model.thinkingLevels?.includes(model.thinkingLevel) ? { thinkingLevel: model.thinkingLevel } : {}) }));
   }
 
   #ticket(session: HostedSession, action: RunnerAction, person: string): RunnerTicket {
