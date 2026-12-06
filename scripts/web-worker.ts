@@ -69,10 +69,16 @@ const env: KeeperEnvironment = {
 };
 
 let keeping: Promise<Kept | null> | null = null;
+let known: Kept | null | undefined;
 let checkedAt = 0;
 let checking: Promise<void> | null = null;
 
-const kept = () => (keeping ??= readKept(env));
+const kept = () => (keeping ??= readKept(env).then(found => (known = found)));
+
+function keep(value: Kept | null): void {
+  known = value;
+  keeping = Promise.resolve(value);
+}
 
 async function tell(message: Record<string, unknown>): Promise<void> {
   for (const client of await scope.clients.matchAll({ type: "window", includeUncontrolled: true })) client.postMessage(message);
@@ -83,7 +89,7 @@ function check(): Promise<void> {
     try {
       const before = await kept();
       const result = await refresh(env, before);
-      keeping = Promise.resolve(result.kept);
+      keep(result.kept);
       if (result.outcome === "took" || result.outcome === "refused") await tell({ type: "pikibun-web-build", outcome: result.outcome, build: view(result.kept) });
     } catch (error) {
       await tell({ type: "pikibun-web-build", outcome: "failed", reason: error instanceof Error ? error.message : String(error) });
@@ -105,14 +111,15 @@ scope.addEventListener("install", event => {
       throw new Error(`This worker keeps to signed builds and isn't installed: ${decision.reason}.`);
     }
     const after = decision.action === "take" && offer.kind === "signed" ? await adopt(env, await stage(env, offer, before), before) : before;
-    if (after) keeping = Promise.resolve(await noteWorker(env, after, await workerDigest(env)));
+    if (after) keep(await noteWorker(env, after, await workerDigest(env)));
     await scope.skipWaiting();
   })());
 });
 
 scope.addEventListener("activate", event => {
   keeping = null;
-  event.waitUntil(scope.clients.claim());
+  known = undefined;
+  event.waitUntil(Promise.all([scope.clients.claim(), kept()]));
 });
 
 scope.registration.addEventListener("updatefound", () => {
@@ -122,7 +129,7 @@ scope.registration.addEventListener("updatefound", () => {
 
 scope.addEventListener("fetch", event => {
   const request = event.request;
-  if (request.method !== "GET" || new URL(request.url).origin !== env.origin) return;
+  if (known === null || request.method !== "GET" || new URL(request.url).origin !== env.origin) return;
   event.respondWith((async () => {
     const found = answer(await kept(), request, env.origin);
     if (found.kind === "file") return fromBuild(env, found.build, found.file);

@@ -13,6 +13,7 @@ export function verifyOrigin(origin: string, options?: {
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   version?: string | null;
   requireSigned?: boolean;
+  manifest?: string | null;
   concurrency?: number;
 }): Promise<OriginReport>;
 export function describe(report: OriginReport): string;

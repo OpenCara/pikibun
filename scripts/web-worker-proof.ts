@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -225,7 +225,7 @@ async function variant(base: string, work: string, name: string, change: (site: 
   return site;
 }
 
-type KeyPair = ReturnType<typeof generateKeyPairSync<"ed25519">>;
+interface KeyPair { privateKey: KeyObject; publicKey: KeyObject }
 
 const results: Record<string, unknown> = {};
 const checks: string[] = [];
@@ -429,6 +429,13 @@ try {
     const required = await verifyOrigin(at, { publicKey: key.publicKey, requireSigned: true });
     must(required.problems.some(problem => /unsigned/.test(problem)), "verify-web --require-signed fails an unsigned build");
     check("an unsigned build loads as before, with no worker until notifications ask for one, and verify-web says it is unsigned");
+    await fourth.evaluate<unknown>("navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => true)");
+    await until("the worker to control the page", () => fourth.evaluate<string | null>("navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL"));
+    const passed = await fourth.reload();
+    const answered = passed.filter(served => served.fromServiceWorker);
+    must(!answered.length, `with an unsigned build the worker notifications register leaves every request to the site, as before: ${JSON.stringify(answered)}`);
+    must(await fourth.evaluate<string[]>("caches.keys()").then(names => !names.length), "and keeps nothing");
+    check("with an unsigned build, the worker that notifications register answers no request itself and keeps nothing, as the push-only worker did");
     await stop(other, fourth);
     cleanups.shift();
   }

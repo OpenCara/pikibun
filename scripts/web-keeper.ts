@@ -153,6 +153,7 @@ async function stillSigned(build: KeptBuild | null, publicKey: string): Promise<
 export async function readKept(env: Pick<KeeperEnvironment, "origin" | "publicKey" | "caches">): Promise<Kept | null> {
   let value: { current?: unknown; previous?: unknown; refused?: unknown; worker?: unknown } | null;
   try {
+    if (!(await env.caches.keys()).includes(KEPT_CACHE)) return null;
     const found = await (await env.caches.open(KEPT_CACHE)).match(fileUrl(env.origin, KEPT_KEY.slice(1)));
     value = found ? await found.json() as typeof value : null;
   } catch {

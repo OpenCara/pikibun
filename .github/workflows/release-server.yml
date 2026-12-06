@@ -69,11 +69,32 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Reported by /api/health and shown in the web app's settings.
+          # The version is reported by /api/health and shown in the web app's settings, and is the web build's, which
+          # the image's build signs with the desktop updates' key (docs/design/mesh-web-signed.md): a browser that keeps
+          # a signed build refuses an older one. WEB_SIGNING=required fails the build rather than ship an unsigned page.
           build-args: |
             PIKIBUN_VERSION=${{ needs.check.outputs.version }}
+            WEB_SIGNING=required
+          secrets: |
+            app_update_signing_key=${{ secrets.APP_UPDATE_SIGNING_KEY }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # The signed manifest and its signature, published with the release beside the image that serves them, so a
+      # deployed origin can be checked against them (node scripts/verify-web.mjs).
+      - name: The web build's signed manifest
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p web-build
+          id=$(docker create --platform linux/amd64 "$IMAGE")
+          docker cp "$id:/app/dist/client/web-build.json" web-build/
+          docker cp "$id:/app/dist/client/web-build.json.sig" web-build/
+          docker rm "$id"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-build-${{ needs.check.outputs.version }}
+          path: web-build/
+          if-no-files-found: error
 
   deploy:
     needs: [check, docker]

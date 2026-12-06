@@ -1,4 +1,5 @@
 import { createHash, verify } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { releasePublicKey } from "./sign-update.mjs";
@@ -14,7 +15,7 @@ async function pool(items, width, work) {
   }));
 }
 
-export async function verifyOrigin(origin, { publicKey = releasePublicKey(), fetch = globalThis.fetch, version = null, requireSigned = false, concurrency = 8 } = {}) {
+export async function verifyOrigin(origin, { publicKey = releasePublicKey(), fetch = globalThis.fetch, version = null, requireSigned = false, manifest: expected = null, concurrency = 8 } = {}) {
   const site = new URL(origin);
   if (site.protocol !== "https:" && site.protocol !== "http:") throw new Error(`${origin} isn't an http:// or https:// address`);
   const root = site.origin;
@@ -36,6 +37,7 @@ export async function verifyOrigin(origin, { publicKey = releasePublicKey(), fet
     return report;
   }
   report.version = build.version;
+  if (expected !== null && expected !== text) report.problems.push(`${root} serves another ${WEB_BUILD} than the one given`);
   const signature = await get(WEB_BUILD_SIGNATURE);
   if (signature.ok && !html(signature)) {
     const signed = Buffer.from((await signature.text()).trim(), "base64");
@@ -85,13 +87,15 @@ export function describe(report) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { version: { type: "string" }, "require-signed": { type: "boolean", default: false } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { version: { type: "string" }, "require-signed": { type: "boolean", default: false }, manifest: { type: "string" } } });
   if (positionals.length !== 1 || (values.version !== undefined && !validVersion(values.version))) {
-    console.error("node scripts/verify-web.mjs https://origin [--version 1.2.3] [--require-signed]");
+    console.error("node scripts/verify-web.mjs https://origin [--version 1.2.3] [--require-signed] [--manifest web-build.json]");
     process.exit(2);
   }
   try {
-    const report = await verifyOrigin(positionals[0], { version: values.version ?? null, requireSigned: values["require-signed"] });
+    const report = await verifyOrigin(positionals[0], {
+      version: values.version ?? null, requireSigned: values["require-signed"], manifest: values.manifest === undefined ? null : readFileSync(values.manifest, "utf8"),
+    });
     console.log(describe(report));
     process.exitCode = report.problems.length ? 1 : 0;
   } catch (error) {

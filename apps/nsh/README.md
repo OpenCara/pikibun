@@ -247,7 +247,8 @@ Every build shows its person's [notifications](../../docs/notifications.md) once
 ([the design](../../docs/design/mesh-notifications.md)):
 
 - **The web build** turns them on in the browser: Web Push from one of its person's hosts, through the `sw.js` the
-  build ships, or while a tab is open.
+  build ships (`scripts/web-worker.ts`, which also keeps a browser to a signed build:
+  [signed web builds](../../docs/design/mesh-web-signed.md)), or while a tab is open.
 - **The apps** show them with NSH's `Notifications` while they run: they ask the hosts' feeds every 20 seconds, as a
   browser tab without Web Push does. Pressing one opens its session, and one about the session in front isn't shown.
 - **The iPhone and iPad app gets nothing while it is closed on the mesh.** The path below is kept, and taken only
