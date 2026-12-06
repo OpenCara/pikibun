@@ -139,6 +139,15 @@ test("an endpoint that can't open with the relays it was given opens again with 
   await assert.rejects(app.reopen([OWN]), /no such relay/);
   assert.equal(app.relays(), "none", "it keeps the relays it had");
   assert.equal((await app.ping(host.address())).path.kind, "direct", "and still reaches its peers");
+  let broken = false;
+  const shut = await opened(t, { transport: { open: options => (broken ? Promise.reject(new Error("no endpoint today")) : real.open(options)) } });
+  broken = true;
+  await assert.rejects(shut.reopen([OWN]), /no endpoint today/, "where it can open with neither, it says why");
+  await assert.rejects(shut.ping(host.address(), { timeoutMs: 2_000 }), (error: unknown) => error instanceof MeshError && error.status === 503 && /couldn't be opened again/.test(error.message),
+    "and refuses to ask anyone until it is opened again");
+  broken = false;
+  assert.equal(await shut.reopen("none"), true, "which a later choice does");
+  assert.equal((await shut.ping(host.address())).path.kind, "direct");
   await app.close();
   await assert.rejects(app.reopen("none"), (error: unknown) => error instanceof MeshError && error.status === 503);
 });

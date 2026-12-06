@@ -239,6 +239,7 @@ export class MeshEndpoint {
   #relays: MeshRelays;
   #reopening?: Promise<boolean>;
   #swapping?: Promise<void>;
+  #shut = false;
 
   private constructor(private endpoint: MeshTransportEndpoint, private readonly options: MeshEndpointOptions, relays: MeshRelays) {
     this.device = base64url(endpoint.key);
@@ -316,8 +317,14 @@ export class MeshEndpoint {
       try { next = await MeshEndpoint.#opening(this.options, relays); }
       catch (error) {
         failed = error;
-        next = await MeshEndpoint.#opening(this.options, previous);
+        try { next = await MeshEndpoint.#opening(this.options, previous); }
+        catch (again) {
+          this.#shut = true;
+          this.#report("Opening the mesh endpoint again, with the relays it had, failed", again);
+          throw error;
+        }
       }
+      this.#shut = false;
       this.endpoint = next;
       this.#relays = failed === undefined ? relays : previous;
       this.#serving = this.#acceptLoop(next);
@@ -609,6 +616,7 @@ export class MeshEndpoint {
   async #connect(to: MeshAddress, left: () => number): Promise<Reached> {
     if (this.#swapping) await within(this.#swapping, left());
     if (this.#closing) throw new MeshError(503, "The mesh endpoint is closed");
+    if (this.#shut) throw new MeshError(503, "This device's endpoint couldn't be opened again: choose its relays again, or open Pikibun again");
     const pooled = this.#dialed.get(to.device);
     if (pooled) {
       const link = await within(pooled, left()).catch((error: unknown) => {

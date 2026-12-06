@@ -180,9 +180,9 @@ An endpoint's relays are fixed when iroh opens it. `MeshEndpoint.reopen` (`packa
 closes its iroh endpoint and opens another with the same key and the new relays, in place, so that the logs, the
 client and the screens that hold the endpoint keep it. It drops its connections, as closing does; peers dial it again
 at its new address, which it publishes as it does any change of address, and a watch that was cut is followed again
-as after any lost connection. Where iroh can't open with the new relays, it opens again with the old ones and says why,
-and the app keeps the choice only once the endpoint took it or put it off. An app or a page that can't open with the
-choice it kept opens with the default relays (iroh's, or the page's) instead, so that a choice iroh refuses can't keep
+as after any lost connection. Where iroh can't open with the new relays, it opens again with the old ones and says why;
+where it can open with neither, it refuses every request (503) until a later choice opens it. The app keeps the choice
+only once the endpoint took it or put it off. An app or a page that can't open with the choice it kept opens with the default relays (iroh's, or the page's) instead, so that a choice iroh refuses can't keep
 the app from opening. A relay that is named and never answers isn't refused: the device is then reached through none.
 
 - **Only where that is safe**: an endpoint counts the requests and transfers under way (watches aren't counted:
@@ -299,7 +299,8 @@ Choosing relays from the app:
   page taking a browser's choice only where a browser can use it. Over iroh's Node.js binding on loopback: an endpoint
   opened again keeps its key, listens afresh, publishes its new address, and reaches and is reached by its peer; one
   with a request under way waits, opens nothing, and the request is answered; one that can't open with new relays
-  opens with its old ones and says why; a closed one refuses.
+  opens with its old ones and says why; one that can open with neither refuses requests until a later choice opens
+  it; a closed one refuses.
 - `tests/mesh-relay.test.ts`, against the relay binary: a connection made through a relay alone names that relay in
   its path, as the app shows it. iroh moves to a direct path on loopback within about 100 ms, so the path is read as
   the connection is made, in up to five tries; in every run here the first was on the relay.
