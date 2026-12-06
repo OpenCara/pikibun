@@ -4818,6 +4818,7 @@ name = "pikibun-mesh"
 version = "0.0.0"
 dependencies = [
  "iroh",
+ "netdev",
  "nsh-core",
  "tokio",
 ]
