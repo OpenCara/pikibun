@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createStaticHandler } from "../apps/server/src/static.ts";
+import { startStand } from "../tests/helpers/mesh-web-stand.ts";
 import { buildServiceWorker, meshPage } from "./nsh.mjs";
 import { signWebBuild, writeWebBuild } from "./sign-web.mjs";
 import { verifyOrigin } from "./verify-web.mjs";
@@ -98,6 +99,28 @@ class Tab {
 
   goto(url: string) {
     return this.load(() => this.send("Page.navigate", { url }));
+  }
+
+  text(): Promise<string> {
+    return this.evaluate<string>("document.body ? document.body.innerText : ''");
+  }
+
+  async click(label: string) {
+    const point = await until(`something to click that says "${label}"`, () => this.evaluate<{ x: number; y: number } | null>(`(() => {
+      const label = ${JSON.stringify(label)};
+      const says = element => element.getAttribute("aria-label") === label || element.textContent.replace(/[^\\p{L}\\p{N}?' ]/gu, "").trim() === label;
+      const points = [...document.querySelectorAll("#app *")].filter(says).map(element => {
+        const rect = element.getBoundingClientRect();
+        const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        const hit = rect.width > 0 && document.elementFromPoint(point.x, point.y);
+        return hit && (element.contains(hit) || hit.contains(element)) ? point : null;
+      }).filter(Boolean);
+      return points.at(-1) ?? null;
+    })()`));
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await this.send("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+    }
   }
 
   reload(ignoreCache = false) {
@@ -416,6 +439,39 @@ try {
     check("a page of the site outside the build (/console, /api/) opens sandboxed, in an origin of its own without the device key");
     await stop(other, third);
     cleanups.shift();
+  }
+
+  {
+    let stand: Awaited<ReturnType<typeof startStand>> | null = null;
+    try {
+      stand = await startStand({ site: newer, policy: true });
+    } catch (error) {
+      if (!/couldn't be started/.test(error instanceof Error ? error.message : String(error))) throw error;
+      console.log("- skipped: a page that keeps a signed build enrols through a host (no iroh-relay: cargo install iroh-relay --version 1.5.0 --features server --locked, or IROH_RELAY)");
+    }
+    if (stand) {
+      const running = stand;
+      cleanups.unshift(() => running.close());
+      const opened = await launch(join(work, "chrome-stand"), running.origin);
+      cleanups.unshift(() => stop(opened.chrome, opened.tab));
+      const page = opened.tab;
+      await page.goto(`${running.origin}/`);
+      await until("the worker to control the page", () => page.evaluate<string | null>("navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL"));
+      const { code } = await (await fetch(`${running.origin}/stand/enrol`)).json() as { code: string };
+      await page.goto("about:blank");
+      const loaded = await page.goto(`${running.origin}/#/enrol/${encodeURIComponent(code)}`);
+      must(loaded.some(served => served.path === "/" && served.fromServiceWorker), "the page that enrols is the kept build's");
+      await until("the enrolment's question", async () => (await page.text()).includes("Enrol this device?"), 60_000);
+      await page.click("Enrol this device");
+      await until("the workspace", async () => (await page.text()).includes("What should we work on?"), 60_000);
+      const devices = await (await fetch(`${running.origin}/stand/state`)).json() as { devices: { kind: string }[] };
+      must(devices.devices.some(device => device.kind === "browser"), `the host lists the browser: ${JSON.stringify(devices)}`);
+      check("a page served from the kept build enrols as a browser through a host and a relay: the guard lets its signing through");
+      await stop(opened.chrome, page);
+      cleanups.shift();
+      await running.close();
+      cleanups.shift();
+    }
   }
 
   {

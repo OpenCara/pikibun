@@ -98,19 +98,20 @@ async function text(response: Response): Promise<string> {
 }
 
 export async function offerOf(env: Pick<KeeperEnvironment, "origin" | "publicKey" | "fetch">): Promise<Offer> {
+  const get = (name: string) => env.fetch(fileUrl(env.origin, name), { cache: "no-store", redirect: "error" });
+  const unreachable = (error: unknown): Offer => ({ kind: "unreachable", reason: `the site didn't answer: ${error instanceof Error ? error.message : String(error)}` });
   let manifest: Response;
-  let signature: Response;
-  try {
-    [manifest, signature] = await Promise.all([WEB_BUILD, WEB_BUILD_SIGNATURE].map(name => env.fetch(fileUrl(env.origin, name), { cache: "no-store", redirect: "error" })));
-  } catch (error) {
-    return { kind: "unreachable", reason: `the site didn't answer: ${error instanceof Error ? error.message : String(error)}` };
-  }
-  if (manifest.status >= 500 || signature.status >= 500) return { kind: "unreachable", reason: `the site answered ${Math.max(manifest.status, signature.status)}` };
+  try { manifest = await get(WEB_BUILD); } catch (error) { return unreachable(error); }
+  if (manifest.status >= 500) return { kind: "unreachable", reason: `the site answered ${manifest.status}` };
   if (!manifest.ok || !(manifest.headers.get("content-type") ?? "").includes("json")) return { kind: "none" };
   let written: string;
   try { written = await text(manifest); } catch { return { kind: "invalid", reason: `its ${WEB_BUILD} isn't text` }; }
   let build: WebBuild;
   try { build = parseWebBuild(written); } catch (error) { return { kind: "invalid", reason: error instanceof Error ? error.message : String(error) }; }
+  if (build.version === null) return { kind: "unsigned", version: null };
+  let signature: Response;
+  try { signature = await get(WEB_BUILD_SIGNATURE); } catch (error) { return unreachable(error); }
+  if (signature.status >= 500) return { kind: "unreachable", reason: `the site answered ${signature.status}` };
   if (!signaturePresent(signature)) return { kind: "unsigned", version: build.version };
   const signed = await text(signature).catch(() => "");
   const verified = await verifyWebBuild(written, signed, env.publicKey);
