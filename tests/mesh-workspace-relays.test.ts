@@ -141,7 +141,7 @@ test("the follower's next tick waits for a pass queued behind its own, and retri
   assert.deepEqual(endpoint.relays(), [OTHER]);
 });
 
-test("a workspace's owners and admins name its relays, and every member's host and app takes them in place of its own, and leaves them when they are taken away", { timeout: 180_000 }, async t => {
+test("a workspace's owners and admins name its relays, and every member's host and app takes them, and leaves them when they are taken away", { timeout: 180_000 }, async t => {
   const [a, b, c] = await Promise.all([host(t, "Owner's host"), host(t, "Member's host"), host(t, "Outsider")]);
   const ws = await a.logs.foundWorkspace("Team");
   await joins(a, ws, b, "member");

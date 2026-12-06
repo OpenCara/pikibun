@@ -163,17 +163,19 @@ own), and a host that is somebody's in earnest has other devices or workspaces.
 for the workspaces its administrator shares it with ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)). It is
 no longer among the public relays.
 
-- **A host and an app use the public relays by default**: iroh's four (`PUBLIC_RELAYS`, in
-  `packages/shared/src/mesh-relays.ts`); `relay.pikibun.com` once named with `--relay`. iroh connects to the one that answers first as its home
+- **A host and an app use the public relays where none of their workspaces names relays**: iroh's four
+  (`PUBLIC_RELAYS`, in `packages/shared/src/mesh-relays.ts`); `relay.pikibun.com` once a workspace names it
+  ([a workspace's relays](mesh-relays.md#a-workspaces-relays)). iroh connects to the one that answers first as its home
   and keeps it, so a relay that is down or not yet set up is passed over. The host's address names its home relay,
   in its person's log, in its answer nearby and in its token's code, and a peer dials the host there whatever relays
   the peer itself uses. That is what "a host lists itself on a relay" comes to: iroh keeps one home relay, not a
   place on several.
 - **What it replaces**: iroh's own public relays alone, which are the same four. A test checks that the four listed
   are the ones iroh's binding names, so a change there is seen.
-- **Still named on a host**: `--relay URL` and `PIKIBUN_MESH_RELAYS` name others, `none` none, and `iroh` iroh's
-  alone, as before. The app's own builds use the public relays; the web build still uses what its `mesh.json` names,
-  or iroh's (a page's relays must be allowed by its Content Security Policy, so whoever serves it chooses them).
+- **No longer named on a host**: `--relay URL` and `PIKIBUN_MESH_RELAYS` are ignored but for `none`, since a
+  workspace's owners and admins name the relays. Where no workspace names any, the app's own builds use the public
+  relays, and the web build what its `mesh.json` names, or iroh's (a page's relays must be allowed by its Content
+  Security Policy, so whoever serves it chooses them).
 - **A relay learns who talks to whom**, and nothing of what they say; Pikibun's learns it of those who use it.
   It runs as iroh's own relay server with QUIC address discovery, which is what lets two peers behind NAT find a
   direct path ([what iroh costs](mesh.md#what-iroh-costs)).

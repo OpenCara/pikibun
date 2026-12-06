@@ -6,8 +6,9 @@ beside a host. `pikibun connect --serve-relay` (`apps/runner/src/connect-cli.ts`
 keeps it running; `HostMesh` (`apps/runner/src/mesh/host.ts`) starts it before its endpoint and uses it first.
 `relay.pikibun.com` is a private relay that asks the console which devices it carries
 ([below](#relaypikibuncom)); what it needs to be served is in `deploy/relay` with a runbook in
-[Relays](../relays.md): the server, its name and its certificate are the project owner's. The app chooses a device's relays
-and names the relay each connection goes through ([below](#choosing-relays-from-the-app)), which closes gap 3 of
+[Relays](../relays.md): the server, its name and its certificate are the project owner's. A workspace's owners and admins choose the relays
+every device of its members uses, and the app names the relay each connection goes through
+([below](#a-workspaces-relays)), which closes gap 3 of
 [the evaluation of end-to-end encryption](mesh-e2ee.md#where-it-isnt-worst-first). Every choice below that changes who may
 use a relay is marked **Proposed**: it is built that way, and it is the owner's to confirm.
 
@@ -43,8 +44,9 @@ pikibun connect --serve-relay http://203.0.113.5:3340
 - **The address is the one peers reach it at**: `https://NAME` (any port where the certificate is given; 443 for
   Let's Encrypt), or `http://ADDRESS:PORT` for a relay without a certificate. No path, query or credentials. The
   app's own host (the desktop app's) serves none.
-- **The host uses its own relay first**: its endpoint's relays are its own, then what `--relay` names or, by
-  default, the public ones. iroh keeps as its home the relay that answers first, which is the one on its own
+- **The host uses its own relay first**: its endpoint's relays are its own, then those its workspaces name or,
+  where none does, the public ones; where its workspaces name only others, it uses theirs
+  ([a workspace's relays](#a-workspaces-relays)). iroh keeps as its home the relay that answers first, which is the one on its own
   computer, and the host's address names its home: in its person's log, in its codes and in its answer nearby. Where
   its own relay is down, iroh takes the next, and the address names that one.
 - **It says so** as it starts: `Serving iroh's relay at https://relay.example.com/ beside this host, for the
@@ -131,7 +133,7 @@ on the computer's own network as a user of its own, with only the right to bind 
   devices refused are kept in memory for the console's page ([the console](mesh-console.md)).
 - **Why it isn't public any more**: iroh keeps as its home the relay that answers first, and a relay that answers
   everyone's ping but carries few would leave a host outside its workspaces with a home it can't use. A private
-  relay is named by those who use it (`--relay`, `PIKIBUN_MESH_RELAYS`).
+  relay is named by the workspaces that use it ([a workspace's relays](#a-workspaces-relays)).
 - **A browser isn't carried**, as by a host's relay limited to members ([above](#who-may-use-it)); the web app is no
   longer served at `preview.pikibun.com`, which serves the console alone (`WEB_APP=off`).
 - **A certificate from Let's Encrypt**, for the name, on port 443, and QUIC address discovery on UDP 7842. It can't be
@@ -142,37 +144,61 @@ on the computer's own network as a user of its own, with only the right to bind 
   members, asking the console on the preview's loopback port, that its Compose file passes the token, and that the
   Dockerfile and CI install the same version the code names.
 
-## Choosing relays from the app
+## A workspace's relays
 
 Until this, a host chose its relays (`--relay`, `PIKIBUN_MESH_RELAYS`), and an app and a browser used iroh's public
-ones, or those a page's `mesh.json` named. Whoever used the app had no say, and wasn't told when a public relay
-carried a connection, though the Hosts page said when one was direct.
+ones, or those a page's `mesh.json` named. Gap 3's first cut let each device choose its own under **Settings →
+Relays**, and then let a workspace's owners and admins name relays that won over the device's choice. **Proposed**,
+as the owner decided: a workspace's relays are the only choice, and no device chooses its own. E2EE keeps every relay
+from reading what it carries; what is left, who talks to whom, is the workspace's to decide, and one choice for a
+whole workspace is what keeps its members reaching each other through the same relays.
 
 ### The setting
 
-**Settings → Relays**, under **This device** (`apps/nsh/src/settings/Relays.tsx`): iroh's public relays, relays named
-by address, both, or none. A choice is `{ iroh, named }` (`RelayChoice`, `packages/shared/src/mesh-relays.ts`), which
-`choiceRelays` turns into what an endpoint opens with: iroh's list (a browser's `default`), the named ones, the named
-ones then iroh's, or `none`.
-
-- **An address is checked as a host's is** (`validRelayUrl`): `https://`, or `http://` for a relay without a
-  certificate, as [decision 9](mesh.md#decisions) allows; no path, query or password. A bare name is read as
-  `https://`. One of iroh's own isn't named: it is chosen as iroh's. At most eight.
-- **A browser is offered what a browser can use**: no **None**; an `http://` relay only from a page served over plain
-  HTTP, as a page served over HTTPS opens no plain connection ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use));
+- **It is `relays` in the workspace's log**, `{ "relays": [URL, ...] }`: one to eight relays, each an `https://`
+  address, or `http://` for a relay without a certificate, as [decision 9](mesh.md#decisions) allows; no path,
+  query or password; a bare name read as `https://`; none of iroh's public ones (`parseWorkspaceRelays`,
+  `packages/shared/src/mesh-relays.ts`). It is an ordinary setting, so the [log's rules](mesh-log.md#settings) let
+  owners and admins set it and nobody else; it is taken away with `null`. The app sets it on the workspace's page
+  (`PUT /api/workspaces/:workspace/relays`, `apps/nsh/src/settings/workspace-relays.tsx`), asking first, and a host
+  with `pikibun mesh relays WORKSPACE [RELAY...]`, or `--clear`.
+- **Every device follows it** (`RelayFollower`, `packages/shared/src/mesh-relay-policy.ts`): a host (`HostMesh`),
+  an app or a browser (`MeshClient`), and the console, read the relays named by every workspace in which their
+  person has a role, at start, whenever a pull brings a change, and every 30 seconds, and open their endpoint again
+  with them where they differ from what it has. Where the endpoint is busy it tries again five seconds later. A check
+  asked for while another runs runs once more after it, so a change that pass read too early for isn't left for the
+  next tick.
+- **Several workspaces, several lists. Proposed**: a device uses every relay its workspaces name, in their order by
+  name, and says so. iroh keeps as its home the one that answers first, so a member of only one of those workspaces
+  may reach it through a relay of another's, which may not let them through. A device has one home: nothing better is
+  possible short of choosing which workspace wins.
+- **A host that serves its own relay** keeps it first where a workspace names it, and doesn't use it where its
+  workspaces name only others: its members are to use the same relays as the rest.
+- **A browser** keeps the relays a browser can use: an `http://` relay only from a page served over plain HTTP, as a
+  page served over HTTPS opens no plain connection ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use)),
   and not `relay.pikibun.com`, which admits only the keys its workspaces' logs name, and a browser's connection key is
-  in none ([above](#who-may-use-it)). The page (`packages/client/src/mesh-page.ts`) checks the choice again and
-  falls back to its own relays where it fails. What the app can't check is the page's Content-Security-Policy, which
-  must name each relay as `https://` and `wss://` ([the page's policy](mesh-browser.md#relays-a-browser-can-use)):
-  a relay it doesn't name is never reached, and the browser reaches no host until it goes back to the page's relays.
-  The setting says so.
-- **Kept on the device**: `pikibun.relays` in Native Shell's storage (`apps/nsh/src/lib/relays.ts`). It is in no log
-  and no backup, and isn't one of a person's [private preferences](mesh-preferences.md#a-persons-private-preferences),
-  which go to their other devices: a phone and a desktop on different networks want different relays.
-  **Proposed**: that it stays per device.
-- **Where a browser's choice and its page's differ, the person's wins**: the page's `mesh.json` is used only where the
-  browser has no choice of its own, and **Use the page's relays** forgets it. **Proposed**, as whoever serves the page
-  chose its relays before ([the web build](mesh-app-screens.md#the-web-build)).
+  in none ([above](#who-may-use-it)). Where none is left, it uses its page's. What the app can't check is the page's
+  Content-Security-Policy, which must name each relay as `https://` and `wss://`: a relay it doesn't name is never
+  reached.
+- **What the workspace's page shows** (`MeshClient.workspaceRelays`): the relays named, and each member's host with
+  the relay its signed address names, marked where it isn't one of them. Apps sign no address, so only hosts are
+  listed.
+
+### Where no workspace names relays
+
+A device none of whose workspaces names relays uses what it was opened with: a host and a native app iroh's public
+relays; a browser the relays its page names (`mesh.json`), or iroh's; the console its `MESH_RELAYS`; a host that
+serves a relay of its own, that one first. That is every device while it enrols or joins, before it holds a
+workspace's log, and a person with only their private workspace.
+
+- **Nothing on the device chooses.** **Settings → Relays** (`apps/nsh/src/settings/Relays.tsx`) shows the relays in
+  use and the workspaces that name them, lists the hosts reached through a relay, and chooses nothing. A local host's
+  page has no relays. The choice an app kept (`pikibun.relays`) is removed from its storage when the mesh opens, a
+  local host's is dropped as its settings are read, and the page's bridge has no `mesh.relays` any more.
+- **A host given relays where it runs** (`--relay`, `PIKIBUN_MESH_RELAYS`, or an older app's start request) starts,
+  and says that they are ignored (`meshRelays`, `apps/runner/src/mesh/host.ts`). **Proposed**: `none` alone is
+  still taken, for no relay at all where no workspace names any: the tests run on loopback that way, and so can a
+  network with no way out. It is no longer in `--help`.
 
 ### Applied by opening the endpoint again
 
@@ -181,27 +207,13 @@ closes its iroh endpoint and opens another with the same key and the new relays,
 client and the screens that hold the endpoint keep it. It drops its connections, as closing does; peers dial it again
 at its new address, which it publishes as it does any change of address, and a watch that was cut is followed again
 as after any lost connection. Where iroh can't open with the new relays, it opens again with the old ones and says why;
-where it can open with neither, it refuses every request (503) until a later choice opens it. The app keeps the choice
-only once the endpoint took it or put it off. An app or a page that can't open with the choice it kept opens with the default relays (iroh's, or the page's) instead, so that a choice iroh refuses can't keep
-the app from opening. A relay that is named and never answers isn't refused: the device is then reached through none.
+where it can open with neither, it refuses every request (503) until a later change opens it. A relay that is named and
+never answers isn't refused: the device is then reached through none.
 
 - **Only where that is safe**: an endpoint counts the requests and transfers under way (watches aren't counted:
   they are started again by themselves). It waits up to five seconds for them to end, and new requests wait for the
-  swap; where they don't end, it leaves the endpoint as it is, and the app says that the relays apply the next time it
-  opens. A request cut halfway might have been carried out by the host without the app learning so, which is what this
-  avoids.
-- **The app says which**: "It opened its endpoint again with them" or "A request was under way, so the endpoint wasn't
-  opened again: it takes them the next time Pikibun opens". The native app opens with the stored choice
-  (`apps/nsh/src/lib/mesh-engine.ts`); the web build passes it to the page with `mesh.open`, and a change with
-  `mesh.relays`, a new name of the page's bridge (`apps/nsh/web/host.js`), not of the app's `/api/` map.
-
-### The hosts the desktop app starts
-
-A local host (`apps/nsh/src/lib/this-computer.ts`) starts with its own relays where its page under **Local hosts**
-gives it some (**Relays: Its own**, kept with the host's other settings), and otherwise with the device's choice where
-there is one. Either goes to the host in its start request (`relays`: `"public"`, `"none"` or a list), which the host
-checks as it checks `--relay` (`meshRelays`, `apps/runner/src/app-host.ts`) and takes over `PIKIBUN_MESH_RELAYS`. A host
-with neither starts as before. A host's relays change at its next start, as its models do; the page says so.
+  swap; where they don't end, it leaves the endpoint as it is, and the follower tries again. A request cut halfway
+  might have been carried out by the host without the app learning so, which is what this avoids.
 
 ### Which relay carries a connection
 
@@ -218,63 +230,27 @@ Each transport the app uses says which path a connection is on, and now, for a r
 `Relay through euc1-1.relay.n0.iroh.link (iroh's, public)` or `Relay through relay.pikibun.com (private)`, and
 `pikibun mesh ping` "through iroh's public relay …" or "through Pikibun's private relay relay.pikibun.com"
 (`packages/shared/src/mesh-network.ts`). The console's own pages aren't changed. Where any of a person's hosts is reached through a public relay, a note under
-the Hosts list names those hosts and points to **Relays**, whose page lists every host reached through a relay.
+the Hosts list names those hosts and points to **Relays**, whose page lists every host reached through a relay, and
+says where a workspace's relays are chosen.
 
 ### What a relay still learns
 
-Choosing a relay moves what is learned to whoever runs it; it doesn't make a relay learn less:
+A workspace's relays move what is learned to whoever runs them; they don't make a relay learn less:
 
-- **The relay that carries a connection is the one the dialled peer's address names**, not the dialler's. A device
-  that chose a private relay still reaches a host whose home is iroh's through iroh's, and the app says so. Keeping a
-  team off iroh's relays takes its hosts choosing too (`--relay`, `--serve-relay`, or the device's choice for the
-  hosts the app starts).
-- **Both** makes the relay that answers first this device's home, which may be iroh's.
-- **Whoever runs the chosen relay** learns what decision 9 says: the keys of both ends of each relayed connection,
-  their addresses, when and how much. A relay without a certificate shows the same to the network between.
-- **None** hides the device from every relay, and from every host it has no direct path to.
+- **The relay that carries a connection is the one the dialled peer's address names**, which is now the same for
+  every member of a workspace that names relays, but for a host in another workspace that names others.
+- **Whoever runs the workspace's relays** learns what decision 9 says: the keys of both ends of each relayed
+  connection, their addresses, when and how much. A relay without a certificate shows the same to the network
+  between.
+- **A member can't keep their device from it**, nor use no relay, but by leaving the workspace: that is what one
+  choice for a workspace costs, and what the owner chose.
 
-## A workspace's relays
+### What it doesn't do
 
-Keeping a team on the same relays took each of its devices choosing them. Now a workspace's owners and admins name
-them once, in its log, and every device of its members follows.
-
-- **The setting** is `relays` in the workspace's log, `{ "relays": [URL, ...] }`: one to eight relays, each checked as
-  a device's are and none of iroh's public ones (`parseWorkspaceRelays`, `packages/shared/src/mesh-relays.ts`). It is
-  an ordinary setting, so the [log's rules](mesh-log.md#settings) let owners and admins set it and nobody else; it
-  is taken away with `null`. The app sets it on the workspace's page (`PUT /api/workspaces/:workspace/relays`,
-  `apps/nsh/src/settings/workspace-relays.tsx`), and a host with `pikibun mesh relays WORKSPACE [RELAY...]`.
-- **Every device follows it** (`RelayFollower`, `packages/shared/src/mesh-relay-policy.ts`): a host
-  (`HostMesh`) and an app or a browser (`MeshClient`) read the relays named by every workspace in which their
-  person has a role, at start, whenever a pull brings a change, and every 30 seconds, and open their endpoint again
-  with them (`MeshEndpoint.reopen`) where they differ from what it has. Where the endpoint is busy it tries again
-  five seconds later. A check asked for while another runs runs once more after it, so a change that pass read too
-  early for, or a device choice saved meanwhile, isn't left for the next tick. Where no workspace names any, the device uses its own choice again.
-- **The workspace wins over the device. Proposed**: a host's `--relay` and `PIKIBUN_MESH_RELAYS`, the relays a
-  local host was given and an app's choice under **Settings → Relays** apply only where none of its workspaces
-  names relays. The app's choice is kept for then, and the setting says which workspaces name the relays in use. A
-  host that serves its own relay keeps it first where the workspace names it, and doesn't use it otherwise. The
-  alternative, a device's explicit choice winning, would let any member keep their host on a relay the others don't
-  use, which is what the setting is for.
-- **Several workspaces, several lists. Proposed**: a device uses every relay its workspaces name, in their order
-  by name, and says so. iroh keeps as its home the one that answers first, so a member of only one of those
-  workspaces may reach it through a relay of another's, which may not let them through. A device has one home:
-  nothing better is possible short of choosing which workspace wins.
-- **A browser** keeps the relays a browser can use ([above](#the-setting)), and its own where none is left.
-- **What the workspace's page shows** (`MeshClient.workspaceRelays`): the relays named, and each member's host with
-  the relay its signed address names, marked where it isn't one of them. Apps sign no address, so only hosts are
-  listed.
-- **What it doesn't do**: it makes no relay let the members through (each relay's own access decides that, as
-  [above](#who-may-use-it)); it reaches a device only once that device holds the workspace's log with the setting,
-  so a host that is off or on an older Pikibun stays where it is, which the page shows; and it refuses nobody a
-  connection that arrives through another relay or directly.
-- **Checked** by `tests/mesh-workspace-relays.test.ts`: the setting's form and the union of several; a member's
-  attempt to set it is refused by the log; the owner's host, a member's host and the owner's app take the relays and
-  an outsider keeps its own; an app's own choice waits while a workspace names relays; the door lists the members'
-  hosts; a host in two workspaces that name different relays uses both, says so, and leaves each as it is taken
-  away. The relays in that test answer nobody, so it checks what each device opens with, not a relayed connection;
-  `tests/mesh-relay.test.ts` checks that against iroh's relay. And by `apps/nsh/tests/settings.test.tsx`: the
-  workspace's page names relays once confirmed and marks a host not on them, and **Relays** says when workspaces
-  name the device's relays.
+It makes no relay let the members through (each relay's own access decides that, as [above](#who-may-use-it)); it
+reaches a device only once that device holds the workspace's log with the setting, so a host that is off or on an
+older Pikibun stays where it is, which the page shows; and it refuses nobody a connection that arrives through
+another relay or directly.
 
 ## What a relay of one's own learns, and what it can refuse
 
@@ -334,36 +310,43 @@ changes nothing that passes.
   closed, what it keeps across a restart, the relay's ping up and down; the access route's token, endpoint ID and
   failures; the administrators' routes, their CSRF check and audit.
 
-Choosing relays from the app:
+A workspace's relays:
 
-- `tests/mesh-relay-choice.test.ts`: which relays are iroh's and which private, and how each is named; the addresses a
-  device and a browser may name, and why one is refused; a choice read back strictly, turned into what an app, a
-  browser and a host open with, and read back from those; a host started with it taking it over its environment; the
-  page taking a browser's choice only where a browser can use it. Over iroh's Node.js binding on loopback: an endpoint
+- `tests/mesh-workspace-relays.test.ts`: the setting's form and the union of several; a member's attempt to set it
+  refused by the log; the owner's host, a member's host and the owner's app taking the relays, and a device outside
+  the workspace keeping those it was opened with; the door listing the members' hosts; a host in two workspaces that
+  name different relays using both, saying so, and leaving each as it is taken away, back to those it was started
+  with; `pikibun mesh relays` showing, naming, refusing one of iroh's and clearing; a check asked for during another
+  running once more after it, and the follower's timer waiting for it before choosing when to try again. The relays
+  in that test answer nobody, so it checks what each device opens with, not a relayed connection.
+- `tests/mesh.test.ts`: a host uses iroh's public relays where no workspace names any; the relays given where it
+  runs are ignored and said to be, but for `none`. `tests/host-cli.test.ts`: an app's start request with relays
+  of its own starts, and its host's log says they are ignored.
+- `tests/mesh-relay-choice.test.ts`: which relays are iroh's and which private, and how each is named; the addresses
+  a workspace and a browser may name, and why one is refused. Over iroh's Node.js binding on loopback: an endpoint
   opened again keeps its key, listens afresh, publishes its new address, and reaches and is reached by its peer; one
   with a request under way waits, opens nothing, and the request is answered; one that can't open with new relays
-  opens with its old ones and says why; one that can open with neither refuses requests until a later choice opens
+  opens with its old ones and says why; one that can open with neither refuses requests until a later change opens
   it; a closed one refuses.
 - `tests/mesh-relay.test.ts`, against the relay binary: a connection made through a relay alone names that relay in
   its path, as the app shows it. iroh moves to a direct path on loopback within about 100 ms, so the path is read as
   the connection is made, in up to five tries; in every run here the first was on the relay.
 - `tests/helpers/mesh-transport-contract.ts`: a connection's path names the address it uses, direct for the Node.js
   binding and the relay for WebAssembly, which CI's `mesh-wasm` job runs in Chrome against a local relay.
-- `tests/host-cli.test.ts`: a start request's relays are checked as `--relay` is, and a malformed list refused.
-- The app (`apps/nsh/tests/settings.test.tsx`, `this-computer.test.tsx`, in Native Shell's test runner and in
-  headless Chromium with `--target web`): the Hosts list and a host's page naming iroh's relay and a private one,
-  the note and its way to **Relays**; the setting refusing a path, one of iroh's own and, in a browser, a plain
-  relay or `relay.pikibun.com`, offering no **None** there, kept on the device, said to be applied at once, or at the
-  next start where the stand-in for the mesh says a request was under way, and forgotten again; a local host started
-  with the device's relays, with its own once given, and with none where neither was chosen.
+- The app (`apps/nsh/tests/settings.test.tsx`, `this-computer.test.tsx`, in Native Shell's test runner): the Hosts
+  list and a host's page naming iroh's relay and a private one, the note and its way to **Relays**; **Relays** showing
+  what is in use and which workspaces name it, with no choice of its own, in an app and in a browser, and the choice
+  an app kept removed; the workspace's page naming relays once confirmed, refusing one of iroh's, and marking a host
+  not on them; a local host started with no relays, its old choice dropped.
 
 ## Not checked
 
-- **The native module and the WebAssembly reopening an endpoint**: `MeshEndpoint.reopen` was run over the Node.js
-  binding; the app's own transports open and close endpoints as they always did, which their conformance checks cover,
+- **The native module and the WebAssembly reopening an endpoint** for a workspace's relays: `MeshEndpoint.reopen`
+  was run over the Node.js binding; the app's own transports open and close endpoints as they always did, which their conformance checks cover,
   but the swap itself wasn't run in the native app or in a browser. The WebAssembly's new path address was compiled
   for the host's target here (type-checked), and is built and run for WebAssembly only in CI.
-- **A device and a host on different computers through a chosen relay**, or `relay.pikibun.com` from the app.
+- **A device and a host on different computers through a workspace's relay**, or `relay.pikibun.com` named by a
+  workspace.
 
 - **Let's Encrypt**: no certificate was asked for; the configuration is iroh's documented one, checked as text.
 - **QUIC address discovery in use**: the relay listened on its port; no peer was seen to learn its address from it,

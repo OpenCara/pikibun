@@ -1,47 +1,40 @@
 # Relays
 
-Hosts, apps and browsers talk directly where their networks allow, and through a **relay** otherwise ([the host's endpoint](hosts.md#the-hosts-endpoint)). A relay sees who talks to whom and never what: everything is encrypted between the two ends. By default every host and app uses iroh's public relays, which iroh limits in rate and meant for development. Pikibun's own, `relay.pikibun.com`, is private: a host or app uses it only where it is named ([below](#relaypikibuncom)).
+Hosts, apps and browsers talk directly where their networks allow, and through a **relay** otherwise ([the host's endpoint](hosts.md#the-hosts-endpoint)). A relay sees who talks to whom and never what: everything is encrypted between the two ends. By default every host and app uses iroh's public relays, which iroh limits in rate and meant for development. Pikibun's own, `relay.pikibun.com`, is private: a device uses it only where one of its workspaces names it ([below](#relaypikibuncom)).
 
-Each device chooses its own relays: a host with `--relay` ([Hosts](hosts.md#the-hosts-endpoint)), an app or a browser under **Settings → Relays** ([below](#choosing-relays-in-the-app)), unless a workspace it is in names them for every member ([below](#a-workspaces-relays)). The app names the relay each connection to a host goes through, and marks it as iroh's public relay or a private one.
+Every device uses the relays its workspaces name: a workspace's owners and admins choose them, for every host, app and browser of its members ([below](#a-workspaces-relays)). A device none of whose workspaces names relays uses iroh's public relays: a new device while it enrols, say, or a person with only their private workspace. Nothing else chooses a device's relays: no setting of the device, no `--relay`. The app names the relay each connection to a host goes through, and marks it as iroh's public relay or a private one.
 
 Run one of your own where your team depends on a relay: members who use Pikibun in a browser (a browser connects only through a relay), phones on mobile networks, or computers behind NATs that never meet directly. What it learns and what it can refuse: [the design](design/mesh-relays.md#what-a-relay-of-ones-own-learns-and-what-it-can-refuse).
 
-## Choosing relays in the app
-
-**Settings → Relays**, under **This device**, chooses this device's relays:
-
-- **iroh's public**: iroh's public relays, the default.
-- **Named**: only the relays you name by address: `relay.pikibun.com` is offered as a choice ([below](#relaypikibuncom)), or one of your own ([beside your host](#a-relay-beside-your-host)). Addresses are checked as a host's `--relay` is: `https://`, or `http://` for a relay without a certificate.
-- **Both**: the relays you name, and iroh's.
-- **None**: no relay. The device reaches hosts only by a direct path, on a LAN, a Tailscale or ZeroTier network, or an address the two can dial; a host elsewhere can't be reached, and can't reach it.
-
-**Use these relays** keeps the choice on this device, not in your logs or your backup, and opens the device's endpoint again with them at once, with the same key. Where a request is under way and doesn't end within five seconds, it leaves the endpoint as it is and says that the relays apply the next time Pikibun opens. A choice the endpoint can't open with is said why and not kept. **Use iroh's, the default** forgets the choice.
-
-- **What it changes.** Where this device is reached (its address names the relay it keeps as its home), and which relay carries its connections where no direct path is found. **A host is still reached at the relay its own address names**, whatever this device chose: to keep a team off iroh's relays, its hosts choose too.
-- **The hosts the desktop app starts** (**Local hosts**) use this device's relays, from their next start, unless one is given its own on its page (**Relays: Its own**). One with neither starts as before, by `PIKIBUN_MESH_RELAYS` or iroh's.
-- **In a browser** the choices are what a browser can use: no **None**, as a browser reaches its peers only through a relay; only `https://` relays from a page served over HTTPS; and not `relay.pikibun.com`, which carries no browser. A relay a browser names must also be one its page's Content-Security-Policy lets it reach (`connect-src`, as `https://` and `wss://`), which whoever serves the page sets; one it doesn't is never reached, and **Use the page's relays** goes back. Without a choice, a browser uses the relays its page names (`mesh.json` beside it), or iroh's.
-- **Which relay carries a connection.** **Settings → Hosts** says, for each connected host, whether it is reached directly or through a relay, and names the relay: `Relay through euc1-1.relay.n0.iroh.link (iroh's, public)`, `Relay through relay.pikibun.com (private)`. Where any of your hosts is reached through one of iroh's public relays, a note under the list says so and points to **Relays**, whose page lists the hosts reached through a relay, and which.
-
 ## A workspace's relays
 
-A workspace's owners and admins can name the relays every device of its members uses, so that they all reach each other through the same relays and through no other: **Settings → Workspaces →** the workspace **→ Relays**, or on a host:
+A workspace's owners and admins name the relays every device of its members uses, so that they all reach each other through the same relays and through no other: **Settings → Workspaces →** the workspace **→ Relays**, or on a host:
 
 ```sh
 pikibun mesh relays Team https://relay.example.com      # name them (up to 8)
 pikibun mesh relays Team                                # show them, and the relay this host is reached at
-pikibun mesh relays Team --clear                        # let members choose again
+pikibun mesh relays Team --clear                        # take them away: iroh's public relays again
 ```
 
-- **It is a setting of the workspace's log**, which every member's host and app keeps. Each device takes the relays as it hears of it, within half a minute while it runs, and opens its endpoint again with them, as a change under **Settings → Relays** does. A device that is busy takes them a few seconds later.
-- **It wins over the device's own choice**: a host's `--relay` or `PIKIBUN_MESH_RELAYS`, the relays a local host was given, and an app's or a browser's choice under **Settings → Relays**, which says so and keeps the choice for when no workspace names relays. A host that serves its own relay keeps it first where the workspace names it.
+- **It is a setting of the workspace's log**, which every member's host and app keeps. Each device takes the relays as it hears of it, within half a minute while it runs, and opens its endpoint again with them, with the same key. A device that is busy takes them a few seconds later.
+- **Where no workspace of a device names relays**, it uses iroh's public relays; a browser, the relays its page names (`mesh.json` beside it, set by whoever serves the page), or iroh's; a host that serves a relay of its own ([below](#a-relay-beside-your-host)), that one first.
+- **A host that serves its own relay** keeps it first where a workspace names it, and doesn't use it where its workspaces name only others.
 - **A device in several workspaces that name different relays** uses all of them, and is reached at whichever answers first: a member of only one of those workspaces may then reach it through a relay that doesn't let them through. The app and the host's log say so.
-- **A browser** uses the ones a browser can use (`https://`, and not `relay.pikibun.com`), and its own where there are none.
+- **A browser** uses the ones a browser can use (`https://` from a page served over HTTPS, and not `relay.pikibun.com`, which carries no browser), and its page's where there are none. It reaches a relay only where its page's Content-Security-Policy lets it (`connect-src`, as `https://` and `wss://`), which whoever serves the page sets.
 - **Each relay must let the workspace's members through**: a host's own relay does ([below](#a-relay-beside-your-host)), and `relay.pikibun.com` does once its administrator shares the workspace with it. A relay that refuses them leaves them reached only by a direct path.
 - **The workspace's page** lists each member's host and the relay it is reached at, and marks the ones not on the workspace's relays yet: one that is offline, in another workspace that names other relays, or on a Pikibun from before workspaces named theirs.
 
+## The relays in use
+
+**Settings → Relays** shows the relays this device uses now and the workspaces that name them, and lists the hosts it reaches through a relay, and which. It chooses nothing.
+
+**Settings → Hosts** says, for each connected host, whether it is reached directly or through a relay, and names the relay: `Relay through euc1-1.relay.n0.iroh.link (iroh's, public)`, `Relay through relay.pikibun.com (private)`. Where any of your hosts is reached through one of iroh's public relays, a note under the list says so.
+
+- **Before workspaces named relays**, each device chose its own: a host with `--relay` or `PIKIBUN_MESH_RELAYS`, a local host on its page, an app or a browser under **Settings → Relays**. Those choices are ignored now, and the app forgets the one it kept. A host given relays that way still starts, and says that they are ignored. `--relay none` (or `PIKIBUN_MESH_RELAYS=none`), for no relay at all where no workspace names any, is still taken, for tests and for networks with no way out.
+
 ## A relay beside your host
 
-On a computer with a public address, a host serves iroh's relay beside itself and uses it first, so its address, which its workspaces' members dial, names it:
+On a computer with a public address, a host serves iroh's relay beside itself and uses it first, so its address, which its workspaces' members dial, names it. For the members' other devices to use it too, a workspace's owner or admin names it among the workspace's relays ([above](#a-workspaces-relays)):
 
 ```sh
 cargo install iroh-relay --version 1.5.0 --features server --locked     # iroh's relay, with Rust's cargo (https://rustup.rs)
@@ -56,18 +49,18 @@ pikibun connect --serve-relay https://relay.example.com --relay-contact you@exam
 - **The binary** is found on `PATH`, or named with `--iroh-relay PATH` or `IROH_RELAY`. Its configuration is written to `mesh/relay/relay.toml` in the host's state at each start, and its Let's Encrypt certificate kept in `mesh/relay/certificates`. If it ends, the host starts it again and says why in its log; it ends with the host.
 - **Check it** from another computer: `curl https://relay.example.com/ping` answers, the host's start says `Serving iroh's relay at …`, and `pikibun mesh status` on the host shows its address through `https://relay.example.com/`.
 
-For a team's other hosts and apps to prefer it, give them `--relay https://relay.example.com` (or `PIKIBUN_MESH_RELAYS`); a peer dials your host at the relay its address names, whatever relays the peer uses itself ([the public relays](design/mesh-nearby.md#the-public-relays)).
+A peer dials your host at the relay its address names, whatever relays the peer uses itself ([the public relays](design/mesh-nearby.md#the-public-relays)): a member's device reaches it through your relay where your relay lets it through.
 
 ## relay.pikibun.com
 
-The project's own relay: iroh's relay alone, with no host beside it, and **private**. It carries only the devices of the members of the workspaces its administrator shares it with, which it learns by asking the **console** at `preview.pikibun.com/console` about each endpoint that connects (iroh's `[access.http]`). It isn't among the public relays: a host or app uses it once it is named.
+The project's own relay: iroh's relay alone, with no host beside it, and **private**. It carries only the devices of the members of the workspaces its administrator shares it with, which it learns by asking the **console** at `preview.pikibun.com/console` about each endpoint that connects (iroh's `[access.http]`). It isn't among the public relays: a device uses it once one of its workspaces names it.
 
 ### Using it
 
-Once an administrator shared one of your workspaces with it, start your hosts with it:
+Once an administrator shared one of your workspaces with it, an owner or admin of the workspace names it among its relays: **Add relay.pikibun.com** on the workspace's **Relays**, or
 
 ```sh
-pikibun connect --relay https://relay.pikibun.com       # or PIKIBUN_MESH_RELAYS=https://relay.pikibun.com
+pikibun mesh relays Team https://relay.pikibun.com
 ```
 
 Every device of every member of a shared workspace is admitted: hosts, apps and phones, whoever's they are. A peer dials a host at the relay its address names, so members whose own hosts use other relays still reach yours through it. Anyone else is refused, and reaches your host directly where it can, or not at all.
@@ -91,7 +84,7 @@ Nothing deploys the relay: the server, its DNS record and its certificate are th
 2. **DNS**: an `A` record (and `AAAA`) for `relay.pikibun.com` pointing at it, not proxied.
 3. **Configure**: copy `deploy/relay` to the server; in `relay.toml` set `contact` to the address Let's Encrypt is to write to, and `url` under `[access.http]` to where the console answers: `http://127.0.0.1:8788/api/mesh/relay/access` (the default, the preview on the same computer, `DEPLOY_PREVIEW_PUBLISH`) or `https://preview.pikibun.com/api/mesh/relay/access` from another. Write the preview's token beside it: `RELAY_ACCESS_TOKEN=…` in `deploy/relay/.env`, mode `600`, the same as in the preview's `.env`. In the preview's `.env` set `RELAY_URL=https://relay.pikibun.com` too, for the console to check it.
 4. **Start**: `docker compose up -d --build` in that directory. It builds iroh's relay 1.5.0 (several minutes), runs it on the server's own network as a user of its own, and keeps the certificate in the `relay-certificates` volume. `docker compose logs -f relay` shows it asking Let's Encrypt for the certificate at the first HTTPS connection.
-5. **Check**: `curl -I https://relay.pikibun.com/ping` answers `200` with a valid certificate; `curl http://relay.pikibun.com/generate_204` answers `204`; the console's Relay card says **Answering**; and a host of a shared workspace started with `pikibun connect --relay https://relay.pikibun.com` says `Mesh endpoint: … through the relay https://relay.pikibun.com/`, and the card's **Last asked** moves.
+5. **Check**: `curl -I https://relay.pikibun.com/ping` answers `200` with a valid certificate; `curl http://relay.pikibun.com/generate_204` answers `204`; the console's Relay card says **Answering**; and a host of a shared workspace that names it (`pikibun mesh relays WORKSPACE https://relay.pikibun.com`) says `Mesh endpoint: … through the relay https://relay.pikibun.com/`, and the card's **Last asked** moves.
 6. **Update**: change `IROH_RELAY_VERSION` in `deploy/relay/Dockerfile` together with CI's (`.github/workflows/ci.yml`) and `apps/runner/src/mesh/relay.ts`, which a test keeps the same, then `docker compose up -d --build` again. A relay of iroh's same major version serves Pikibun's hosts.
 
 - **While the console is down, the relay admits no new connection.** Connections it already carries stay. Changing the token means changing it in both `.env` files and restarting both.
