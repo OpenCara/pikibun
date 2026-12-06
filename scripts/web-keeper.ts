@@ -266,6 +266,24 @@ export async function workerDigest(env: Pick<KeeperEnvironment, "origin" | "fetc
   }
 }
 
+const INSTALLED_KEY = "/__pikibun/installed-worker";
+
+export async function installedWorker(env: Pick<KeeperEnvironment, "origin" | "caches">): Promise<string | null> {
+  try {
+    if (!(await env.caches.keys()).includes(KEPT_CACHE)) return null;
+    const found = await (await env.caches.open(KEPT_CACHE)).match(fileUrl(env.origin, INSTALLED_KEY.slice(1)));
+    const worker = found ? (await found.json() as { worker?: unknown }).worker : null;
+    return typeof worker === "string" && /^[0-9a-f]{64}$/.test(worker) ? worker : null;
+  } catch {
+    return null;
+  }
+}
+
+async function noteInstalled(env: KeeperEnvironment, worker: string | null): Promise<void> {
+  if (worker === null) return;
+  await (await env.caches.open(KEPT_CACHE)).put(fileUrl(env.origin, INSTALLED_KEY.slice(1)), new Response(JSON.stringify({ worker }), { headers: { "content-type": "application/json" } }));
+}
+
 export async function noteWorker(env: KeeperEnvironment, kept: Kept, worker: string | null): Promise<Kept> {
   const next: Kept = { ...kept, worker };
   await writeKept(env, next);
@@ -284,7 +302,9 @@ export async function install(env: KeeperEnvironment): Promise<Kept | null> {
     throw new Error(`This worker keeps to signed builds and isn't installed: ${decision.reason}.`);
   }
   const after = decision.action === "take" && offer.kind === "signed" ? await adopt(env, await stage(env, offer, before), before) : before;
-  return after ? noteWorker(env, after, (await workerDigest(env)) ?? after.worker) : null;
+  const script = await workerDigest(env);
+  await noteInstalled(env, script);
+  return after ? noteWorker(env, after, script ?? after.worker) : null;
 }
 
 export async function refresh(env: KeeperEnvironment, kept: Kept | null): Promise<Refreshed> {
@@ -292,7 +312,7 @@ export async function refresh(env: KeeperEnvironment, kept: Kept | null): Promis
   const decision = decide(kept, offer);
   if (decision.action === "take" && offer.kind === "signed") {
     const taken = await adopt(env, await stage(env, offer, kept), kept);
-    return { kept: kept ? taken : await noteWorker(env, taken, await workerDigest(env)), outcome: "took" };
+    return { kept: kept ? taken : await noteWorker(env, taken, await installedWorker(env)), outcome: "took" };
   }
   if (decision.action === "refuse" && kept) return { kept: await refuse(env, kept, decision), outcome: "refused", reason: decision.reason };
   if (kept?.refused && offer.kind === "signed" && offer.sha === kept.current.sha) {

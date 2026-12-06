@@ -292,16 +292,18 @@ test("a worker installs only once it knows what the site serves: one that can't 
   assert.equal(await install(environment(plain)), null, "an unsigned site's worker installs and keeps nothing");
 });
 
-test("a worker that keeps nothing takes a signed build once the site serves one, and notes its own script", async t => {
+test("a worker that keeps nothing takes a signed build once the site serves one, and keeps the script it was installed from as the browser's", async t => {
   const served = await site(t);
   await served.build(null, undefined, false);
   const env = environment(served);
+  assert.equal(await install(env), null);
   assert.equal((await refresh(env, null)).outcome, "none");
-  await served.build("1.2.3");
+  await served.build("1.2.3", changed("sw.js", "self.version = 2;\n"));
   const taken = await refresh(env, null);
   assert.equal(taken.outcome, "took");
-  assert.equal(taken.kept?.worker, await sha256Hex(WORKER));
+  assert.equal(taken.kept?.worker, await sha256Hex(WORKER), "the script the browser runs, not the one the site serves now");
   assert.deepEqual(await readKept(env), taken.kept);
+  assert.equal((await refresh(environment(served), null)).kept?.worker, null, "a worker that never noted its script notes none");
 });
 
 test("a page of the site outside the build opens sandboxed, in an origin of its own", async () => {
@@ -493,6 +495,29 @@ test("after a first visit's worker keeps the build, the same page watches for it
   served.overrides.set("/sw.js", async () => new Response("self.steal = true;"));
   container.registration!.found({ scriptURL: `${ORIGIN}/sw.js` });
   await assert.rejects(guard.allowSigning(), SigningRefused);
+});
+
+test("a page under an unsigned site's worker lets the signed build's new worker in, once that worker took the build", async t => {
+  const served = await site(t);
+  await served.build(null, undefined, false);
+  const env = environment(served);
+  await install(env);
+  const registration = new Registration();
+  const container = new Container(registration);
+  container.controller = { scriptURL: `${ORIGIN}/sw.js` };
+  const { guard } = await guarded(served, env, container);
+  assert.equal(guard.state.kind, "unsigned");
+  const next = "self.version = 2;\n";
+  await served.build("1.2.3", changed("sw.js", next));
+  assert.equal((await refresh(env, null)).outcome, "took");
+  for (const listener of container.listeners.message!) listener({ data: { type: "pikibun-web-build", outcome: "took" } });
+  await settle();
+  assert.equal(guard.state.kind, "kept");
+  registration.found({ scriptURL: `${ORIGIN}/sw.js` });
+  for (const listener of container.listeners.controllerchange!) listener({});
+  await guard.allowSigning();
+  await settle();
+  assert.deepEqual(guard.state, { kind: "kept", version: "1.2.3", refused: null }, "the signed build's worker is no replacement to block");
 });
 
 test("a controller that changes under a page that had one, to a script the page is told is the old one, is caught too", async t => {

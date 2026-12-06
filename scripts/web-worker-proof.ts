@@ -509,7 +509,8 @@ try {
     const passed = await fourth.reload();
     const answered = passed.filter(served => served.fromServiceWorker);
     must(!answered.length, `with an unsigned build the worker notifications register leaves every request to the site, as before: ${JSON.stringify(answered)}`);
-    must(await fourth.evaluate<string[]>("caches.keys()").then(names => !names.length), "and keeps nothing");
+    must(await fourth.evaluate<string[]>("caches.keys()").then(names => names.every(name => !name.startsWith("pikibun-web-build-"))), "and keeps no build");
+    must(await fourth.evaluate<boolean>("caches.match('/__pikibun/web-build').then(found => !found)"), "and no record of one");
     check("with an unsigned build, the worker that notifications register answers no request itself and keeps nothing, as the push-only worker did");
     origin.site = first;
     const took = await fourth.evaluate<{ build?: { version?: string } }>(`new Promise(done => { const channel = new MessageChannel(); channel.port1.onmessage = event => done(event.data); navigator.serviceWorker.controller.postMessage({ type: "pikibun-web-build", check: true }, [channel.port2]); })`);
