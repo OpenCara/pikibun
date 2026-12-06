@@ -10,8 +10,6 @@ import {
   wslInstallCommand, type CommandLink, type CommandTarget, type LaunchProblem, type LogLine,
 } from "./pikibun-command";
 import { compareVersions, isVersion } from "./version";
-import { hostRelays, parseRelayChoice, relayChoiceProblem, type HostRelays, type RelayChoice } from "../../../../packages/shared/src/mesh-relays";
-import { storedRelayChoice } from "./relays";
 import { lastLines } from "./windows-cmd";
 
 export { appCliFolder, INSTALL_COMMAND, installCommand, NVM_INSTALL, parseWslList, wslInstallCommand, wslPikibunCommand } from "./pikibun-command";
@@ -527,13 +525,7 @@ export interface LocalHostConfig {
   distro?: string;
   stateDir?: string;
   models?: ModelChoice[];
-  relays?: RelayChoice;
   resume?: { unsandboxedConsent: boolean };
-}
-
-export async function startRelays(own: RelayChoice | undefined): Promise<HostRelays | undefined> {
-  const choice = own ?? await storedRelayChoice().catch(() => undefined);
-  return choice && !relayChoiceProblem(choice) ? hostRelays(choice) : undefined;
 }
 
 const HOSTS_KEY = "pikibun.thisComputer.hosts";
@@ -708,7 +700,6 @@ export class LocalHost {
       if (!unsandboxedConsent) return this.refuse(resume ? `Hosting was not resumed: ${this.where()} now runs agent work unsandboxed, which needs your consent. Start the host to review it.` : "Unsandboxed mode was not confirmed; nothing was started.");
     }
     const models = untracked(this.config).models;
-    const relays = await startRelays(untracked(this.config).relays);
     this.error.set("");
     let enrol: string | undefined;
     if (!theirs) {
@@ -720,7 +711,6 @@ export class LocalHost {
       type: "start", name, ...(enrol ? { enrol } : {}),
       ...(unsandboxedConsent ? { unsandboxedConsent: true } : {}),
       ...(models ? { models: offered.map(model => ({ ...model })) } : {}),
-      ...(relays ? { relays } : {}),
       ...this.isolation(),
     });
     if (!result.ok) return this.refuse(result.error.message);
@@ -768,16 +758,6 @@ export class LocalHost {
     if (models && !models.length) return { ok: false, error: "Check at least one model, or let Pi choose." };
     this.change({ models: models ?? undefined });
     if (untracked(this.state) !== "stopped") this.log("info", "The model choice applies from the host's next start.");
-    return { ok: true };
-  }
-
-  relays(): RelayChoice | undefined { return this.config().relays; }
-
-  setRelays(relays: RelayChoice | undefined): Outcome {
-    const problem = relays ? relayChoiceProblem(relays) : undefined;
-    if (problem) return { ok: false, error: problem };
-    this.change({ relays });
-    if (untracked(this.state) !== "stopped") this.log("info", "The relays apply from the host's next start.");
     return { ok: true };
   }
 
@@ -894,11 +874,10 @@ export function validHostConfigs(value: unknown, os: string = platform.os): Loca
     folders.add(folder);
     const name = typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 120) : computerTitle;
     const models = validModels(item.models);
-    const relays = parseRelayChoice(item.relays);
     const resume = item.resume && typeof item.resume === "object" ? { unsandboxedConsent: (item.resume as { unsandboxedConsent?: unknown }).unsandboxedConsent === true } : undefined;
     configs.push({
       id, name, sandbox, ...(distro ? { distro } : {}), ...(stateDir !== undefined ? { stateDir: stateDir as string } : {}),
-      ...(models ? { models } : {}), ...(relays ? { relays } : {}), ...(resume ? { resume } : {}),
+      ...(models ? { models } : {}), ...(resume ? { resume } : {}),
     });
   }
   return configs;

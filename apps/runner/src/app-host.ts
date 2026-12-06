@@ -104,7 +104,7 @@ async function start(request: Start): Promise<void> {
   assertPrerequisites(prerequisites, unsandboxed, "");
   const localModels = await loadConnectorModels({ allowFaux: request.allowFaux, models: request.models });
   if (running) throw new HostFailure("already-running", "The host is already running.");
-  const relays = request.relays === undefined ? meshRelays() : meshRelays(typeof request.relays === "string" ? [request.relays] : request.relays);
+  const relays = meshRelays(request.relays === undefined ? undefined : typeof request.relays === "string" ? [request.relays] : request.relays, undefined, line => log("warning", line));
   const verified = !unsandboxed && !backend ? await verifySandboxIsolation() : undefined;
   const connector = createConnector({
     dataDir: stateDir, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),

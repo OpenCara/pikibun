@@ -50,7 +50,7 @@ const sectionList: Omit<SettingsSection, "label">[] = [
   { id: "appearance", icon: "palette", scope: "device", Component: Appearance,
     keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language"] },
   { id: "relays", icon: "globe", scope: "device", Component: Relays,
-    keywords: ["Relays", "iroh's public relays", "relay.pikibun.com", "Private relay", "Direct paths only", "Who talks to whom"] },
+    keywords: ["Relays", "iroh's public relays", "relay.pikibun.com", "Private relay", "Relays in use", "Who talks to whom"] },
 ];
 
 export const settingsSections: readonly SettingsSection[] = sectionList.map(section => ({ ...section, get label() { return t(`settings.section.${section.id}`); } }));

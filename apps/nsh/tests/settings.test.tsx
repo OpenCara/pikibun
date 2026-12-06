@@ -527,62 +527,24 @@ describe("settings", () => {
     expect(texts()).toContain("Pikibun's private relay relay.pikibun.com");
   });
 
-  test("Relays under This device are kept on the device, applied by opening its endpoint again, or at its next start where a request was under way", async () => {
-    const app = await openSettings("relays");
-    await app.waitFor("id:relays-in-use");
+  test("Relays shows what this device uses and which workspaces name it, and offers no choice of its own: a workspace's owners and admins choose", async () => {
+    const app = await openSettings("relays", {}, { storage: { ...signedIn, "pikibun.relays": JSON.stringify({ iroh: false, named: ["https://relay.example.com/"] }) } });
+    await app.waitFor("id:relays-workspaces-none");
     const texts = () => app.texts().join("\n");
-    expect(texts()).toContain("iroh's public relays");
-    expect(app.enabled("id:relays-save")).toBe(false);
-    await app.press("id:relays-mode-named");
-    await app.waitUntil(() => texts().includes("Name at least one relay"));
-    expect(app.enabled("id:relays-save")).toBe(false);
-    await app.type("id:relays-url", "https://relay.example.com/path");
-    await app.press("id:relays-add");
-    await app.waitUntil(() => texts().includes("no path, query or password"));
-    await app.clear("id:relays-url");
-    await app.type("id:relays-url", "https://euc1-1.relay.n0.iroh.link");
-    await app.press("id:relays-add");
-    await app.waitUntil(() => texts().includes("choose iroh's public relays instead"));
-    await app.clear("id:relays-url");
-    await app.type("id:relays-url", "relay.example.com");
-    await app.press("id:relays-add");
-    await app.press("id:relays-pikibun");
-    await app.waitUntil(() => texts().includes("the private relay relay.example.com") && texts().includes("Pikibun's private relay relay.pikibun.com"));
-    await app.waitUntil(() => app.enabled("id:relays-save"));
-    await app.press("id:relays-save");
-    await app.waitUntil(() => texts().includes("It opened its endpoint again with them"));
-    const chosen = { iroh: false, named: ["https://relay.example.com/", "https://relay.pikibun.com/"] };
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/relays`)).toEqual({ choice: chosen });
-    expect(JSON.parse(app.storage()["pikibun.relays"]!)).toEqual(chosen);
-    expect(texts()).toContain("relay.example.com, relay.pikibun.com");
-    await app.press("id:relays-mode-none");
-    await app.waitUntil(() => texts().includes("No relay: direct paths only"));
-    await app.press("id:relays-save");
-    await app.waitUntil(() => app.storage()["pikibun.relays"] === JSON.stringify({ iroh: false, named: [] }));
-    await app.waitUntil(() => app.shows("id:relays-default") && app.enabled("id:relays-default") && texts().includes("It opened its endpoint again with them"));
-    await app.press("id:relays-default");
+    await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses iroh's public relays."));
+    expect(texts()).toContain("Settings → Workspaces → the workspace → Relays");
+    for (const retired of ["id:relays-save", "id:relays-mode-named", "id:relays-default", "id:relays-url"]) expect(app.shows(retired)).toBe(false);
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
-    await app.waitUntil(() => texts().includes("This device uses its default relays again."));
-
-    const busy = await open("../TestApp.tsx", { network: server(), storage: { ...signedIn, "pikibun.relays": JSON.stringify(chosen) }, platform: "macos", width: 1280, height: 820, host: { params: { busy: true } } });
-    await busy.waitFor("id:session-row-s1");
-    await busy.press("id:open-settings");
-    await busy.press("id:settings-section-relays");
-    await busy.waitUntil(() => busy.texts().some(text => text.includes("the private relay relay.example.com")));
-    await busy.press("id:relays-mode-both");
-    await busy.press("id:relays-save");
-    await busy.waitUntil(() => busy.texts().some(text => text.includes("A request was under way, so the endpoint wasn't opened again")));
-    expect(JSON.parse(busy.storage()["pikibun.relays"]!)).toEqual({ ...chosen, iroh: true });
   });
 
-  test("Relays says when the device's workspaces name the relays it uses, in place of its own choice", async () => {
+  test("Relays says when the device's workspaces name the relays it uses", async () => {
     const app = await openSettings("relays", {
       [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: { relays: ["https://relay.example.com/", "https://relay.pikibun.com/"], conflict: true,
         from: [{ workspace: "w1", name: "Analytical Engine", relays: ["https://relay.example.com/"] }, { workspace: "w2", name: "Difference Engine", relays: ["https://relay.pikibun.com/"] }] } } },
     });
     await app.waitFor("id:relays-workspaces");
     const texts = () => app.texts().join("\n");
-    expect(texts()).toContain("Analytical Engine, Difference Engine name relay.example.com, relay.pikibun.com: this device uses them, whatever is chosen below.");
+    expect(texts()).toContain("Analytical Engine, Difference Engine name relay.example.com, relay.pikibun.com: this device uses them.");
     expect(texts()).toContain("Those workspaces name different relays");
   });
 
@@ -600,17 +562,17 @@ describe("settings", () => {
     await openWorkspace(app);
     await app.waitFor("id:workspace-relays");
     const texts = () => app.texts().join("\n");
-    await app.waitUntil(() => texts().includes("None named: each member's devices use the relays their person chose"));
+    await app.waitUntil(() => texts().includes("None named: its members' devices use iroh's public relays"));
     expect(app.enabled("id:workspace-relays-save")).toBe(false);
     await app.type("id:workspace-relays-add", "https://euc1-1.relay.n0.iroh.link");
-    await app.waitUntil(() => texts().includes("choose iroh's public relays instead"));
+    await app.waitUntil(() => texts().includes("devices use where no workspace names relays"));
     expect(app.enabled("id:workspace-relays-add-button")).toBe(false);
     await app.clear("id:workspace-relays-add");
     await app.type("id:workspace-relays-add", "relay.example.com");
     await app.press("id:workspace-relays-add-button");
     await app.waitUntil(() => app.enabled("id:workspace-relays-save"));
     const asked: string[] = [];
-    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return asked.length === 1 ? "Cancel" : dialog.title?.startsWith("Name these relays") ? "Name them" : "Let them choose"; });
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return asked.length === 1 ? "Cancel" : dialog.title?.startsWith("Name these relays") ? "Name them" : "Take them away"; });
     await app.press("id:workspace-relays-save");
     await app.waitUntil(() => asked.length === 1);
     expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/relays`)).toBeUndefined();
@@ -623,21 +585,10 @@ describe("settings", () => {
     expect(texts()).toContain("the private relay relay.example.com");
   });
 
-  test("Relays in a browser offers only what a browser can use", async () => {
+  test("Relays in a browser says it uses its page's relays where no workspace names any", async () => {
     const app = await openSettings("relays", {}, { host: { params: { browser: true } } });
-    await app.waitFor("id:relays-in-use");
-    const texts = () => app.texts().join("\n");
-    expect(app.shows("id:relays-mode-none")).toBe(false);
-    await app.press("id:relays-mode-named");
-    expect(app.shows("id:relays-pikibun")).toBe(false);
-    await app.type("id:relays-url", "https://relay.pikibun.com");
-    await app.press("id:relays-add");
-    await app.waitUntil(() => texts().includes("can't carry this browser"));
-    await app.clear("id:relays-url");
-    await app.type("id:relays-url", "http://203.0.113.5:3340");
-    await app.press("id:relays-add");
-    await app.waitUntil(() => texts().includes("only a relay with a certificate") || texts().includes("the private relay 203.0.113.5:3340"));
-    expect(texts()).toContain("A browser reaches its peers only through a relay with a certificate browsers trust");
+    await app.waitFor("id:relays-workspaces-none");
+    await app.waitUntil(() => app.texts().join("\n").includes("None of your workspaces names relays: this device uses the relays its page names, or iroh's public relays."));
   });
 
   test("a host's owner renames it from its page", async () => {

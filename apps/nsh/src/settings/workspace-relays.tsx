@@ -33,26 +33,26 @@ export function WorkspaceRelaysSection(props: { workspace: Workspace }) {
   const remove = (url: string) => draft.set(named().filter(item => item !== url));
   const save = async (relays: string[] | null) => {
     if (relays === null) {
-      if (!await confirm({ title: `Let ${props.workspace.name}'s members choose their relays?`, confirmLabel: "Let them choose",
-        message: "Each device then uses the relays its person chose, or iroh's public relays, and may be reached through a relay the others don't use." })) return;
+      if (!await confirm({ title: `Take ${props.workspace.name}'s relays away?`, confirmLabel: "Take them away",
+        message: "Its members' devices then use iroh's public relays, or those another of their workspaces names." })) return;
     } else if (!await confirm({ title: `Name these relays for ${props.workspace.name}?`, confirmLabel: "Name them",
-      message: `Every device of its members, hosts and apps, will be reached through ${relays.map(url => relayHost(url) ?? url).join(", ")}, whatever relays its person chose, as soon as it hears of this. A relay that doesn't let them through leaves them reached only where a direct path is found: make sure each relay admits this workspace's members (a host's own relay does; relay.pikibun.com does once its administrator shares it with the workspace).` })) return;
+      message: `Every device of its members, hosts and apps, will be reached through ${relays.map(url => relayHost(url) ?? url).join(", ")}, as soon as it hears of this. A relay that doesn't let them through leaves them reached only where a direct path is found: make sure each relay admits this workspace's members (a host's own relay does; relay.pikibun.com does once its administrator shares it with the workspace).` })) return;
     void action.run(async () => {
       const answer = await session().api<WorkspaceRelaysView>(path(), { method: "PUT", body: { relays } });
       resource.replace(answer);
       draft.set(null);
-    }, relays === null ? "Members choose their own relays again, from the time their devices hear of it." : "Saved in the workspace's log: its members' devices take these relays as they hear of it, within a minute while they are online.");
+    }, relays === null ? "Its members' devices use iroh's public relays again, or those another of their workspaces names, from the time they hear of it." : "Saved in the workspace's log: its members' devices take these relays as they hear of it, within a minute while they are online.");
   };
   const elsewhere = () => (view()?.relays.length ? (view()?.hosts ?? []).filter(item => !item.follows) : []);
   return (
     <Section title="Relays" testID="workspace-relays" info={<View style={{ gap: 8 }}>
       <Note>Where two devices find no direct path, a relay carries what passes between them: encrypted, so it reads none of it, but it learns which devices talk, from which addresses, when and how much.</Note>
-      <Note>An owner or admin can name the relays every device of this workspace's members uses, so that they all reach each other through the same ones and through no other. Each device then uses them in place of its own choice. A device in several workspaces that name different relays is reached at whichever of them answers first.</Note>
+      <Note>An owner or admin names the relays every device of this workspace's members uses, hosts, apps and browsers, so that they all reach each other through the same ones and through no other. Where no workspace of a device names any, it uses iroh's public relays (a browser, those its page names). A device in several workspaces that name different relays is reached at whichever of them answers first.</Note>
       <Note>A host is reached through the relay its own address names: the list below says which, for each of the members' hosts.</Note>
     </View>}>
       <ResourceState inline loading={resource.loading() && !view()} error={resource.error()} retry={resource.refresh}>
         <Row title="This workspace's relays" testID="workspace-relays-current"
-          hint={view()?.relays.length ? view()!.relays.map(url => relayDescription(url)).join(", ") : "None named: each member's devices use the relays their person chose, or iroh's public relays"} />
+          hint={view()?.relays.length ? view()!.relays.map(url => relayDescription(url)).join(", ") : "None named: its members' devices use iroh's public relays, or those another of their workspaces names"} />
         <If when={view()?.manages}>
           <CardBody>
             <View style={{ gap: 8 }}>
@@ -79,7 +79,7 @@ export function WorkspaceRelaysSection(props: { workspace: Workspace }) {
                 <Button variant="primary" testID="workspace-relays-save" label={action.busy() ? "Saving…" : "Use these relays"}
                   disabled={action.busy() || !changed() || Boolean(workspaceRelaysProblem(named()))} onPress={() => void save(named())} />
                 <If when={view()?.relays.length}>
-                  <Button variant="ghost" testID="workspace-relays-clear" label="Let members choose" disabled={action.busy()} onPress={() => void save(null)} />
+                  <Button variant="ghost" testID="workspace-relays-clear" label="Take them away" disabled={action.busy()} onPress={() => void save(null)} />
                 </If>
               </View>
               <Feedback error={action.error()} notice={action.notice()} />

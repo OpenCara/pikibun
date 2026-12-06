@@ -158,7 +158,7 @@ export class MeshClient {
   #background = false;
   #closed = false;
   #console?: ConsoleCore;
-  #own: MeshRelays;
+  readonly #own: MeshRelays;
   readonly #relays: RelayFollower;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, private readonly options: MeshClientOptions) {
@@ -220,19 +220,6 @@ export class MeshClient {
   address(): MeshAddress { return this.endpoint.address(); }
 
   relays(): MeshRelays { return this.endpoint.relays(); }
-
-  async useRelays(relays: MeshRelays, options: { waitMs?: number } = {}): Promise<boolean | "workspace"> {
-    if (this.#closed) throw new MeshError(503, "This device's mesh is closed");
-    const named = (await this.#relays.wanted()).policy?.relays.length;
-    const before = this.#own;
-    this.#own = relays;
-    if (named) return "workspace";
-    const reopened = await this.endpoint.reopen(relays, options).catch((error: unknown) => { this.#own = before; throw error; });
-    if (reopened) this.#soon();
-    else this.#own = before;
-    void this.#relays.check();
-    return reopened;
-  }
 
   async relayPolicy(): Promise<RelayPolicy | undefined> {
     return (await this.#relays.wanted()).policy;

@@ -1,11 +1,10 @@
 import { host, platform } from "nsh";
 import type { FollowedView, MeshIdentity, NearbyListing } from "../../../../packages/client/src/mesh-client";
 import { decodeMeshCode, type MeshAddress } from "../../../../packages/shared/src/mesh";
-import type { RelayChoice } from "../../../../packages/shared/src/mesh-relays";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-transport";
 import { ApiError, type Api } from "../shared";
 import { engineMesh } from "./mesh-engine";
-import { storedRelayChoice } from "./relays";
+import { forgetRetiredRelays } from "./relays";
 import { inTerminal } from "./terminal";
 
 export type { FollowedView, MeshIdentity, NearbyListing };
@@ -24,7 +23,6 @@ export interface AppMesh {
   enrolByToken?(address: MeshAddress, token: string): Promise<string>;
   addHost?(address: MeshAddress, token: string): Promise<string>;
   relays?(): MeshRelays;
-  useRelays?(choice: RelayChoice | undefined): Promise<boolean | "workspace">;
   follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
   onChange(listener: () => void): () => void;
 }
@@ -43,9 +41,8 @@ async function pageMesh(name: string): Promise<AppMesh> {
     if (!answer.ok) throw new ApiError(answer.status, answer.code, answer.message);
     return answer.value;
   };
-  const chosen = await storedRelayChoice().catch(() => undefined);
-  const opened = await call<{ device: string; kind: "app" | "browser"; relays?: MeshRelays }>("mesh.open", { name, ...(chosen ? { relays: chosen } : {}) });
-  let relays: MeshRelays = opened.relays ?? "default";
+  const opened = await call<{ device: string; kind: "app" | "browser"; relays?: MeshRelays }>("mesh.open", { name });
+  const relays: MeshRelays = opened.relays ?? "default";
   const listeners = new Set<() => void>();
   const views = new Map<number, (followed: FollowedView) => void>();
   host.on("mesh.change", () => { for (const listener of [...listeners]) listener(); });
@@ -60,11 +57,6 @@ async function pageMesh(name: string): Promise<AppMesh> {
     found: () => call("mesh.found"),
     recover: (code, person, from) => call("mesh.recover", { code, person, from }),
     relays: () => relays,
-    async useRelays(choice) {
-      const answer = await call<{ reopened: boolean | "workspace"; relays: MeshRelays }>("mesh.relays", choice ? { relays: choice } : {});
-      relays = answer.relays;
-      return answer.reopened;
-    },
     async follow(session, shown, options) {
       const id = ++follows;
       views.set(id, shown);
@@ -96,6 +88,7 @@ export function provideMesh(open: MeshOpener | undefined): void {
 
 export function openMesh(): Promise<AppMesh> {
   if (!opening) {
+    forgetRetiredRelays();
     const started = (provided ?? (platform.os === "web" ? pageMesh : engineMesh))(deviceName());
     opening = started;
     started.catch(() => { if (opening === started) opening = undefined; });

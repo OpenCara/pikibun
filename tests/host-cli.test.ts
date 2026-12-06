@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { appUnsandboxedWarning } from "../apps/runner/src/connect-setup.js";
-import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { HostMesh, RETIRED_RELAYS } from "../apps/runner/src/mesh/host.js";
 import { STDIO_FRAME, type HostEvent } from "../packages/shared/src/app-host-protocol.js";
 import { acquireRunnerLease } from "../apps/runner/src/lease.js";
 
@@ -136,11 +136,11 @@ test("starting needs consent where unsandboxed, and another host's lease on the 
     if (inspected.type === "result" && inspected.ok && inspected.inspection?.mode === "unsandboxed") {
       assert.equal(await code({ unsandboxedConsent: false }), "consent-required");
     }
-    const badRelay = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true, relays: ["ftp://relay.example.com"] });
-    assert.ok(badRelay.type === "result" && !badRelay.ok && badRelay.error.code === "setup" && badRelay.error.message.includes("ftp://relay.example.com"), JSON.stringify(badRelay));
     const release = await acquireRunnerLease(stateDir, () => {});
     try {
-      assert.equal(await code({}), "ok");
+      assert.equal(await code({ relays: ["https://relay.example.com/"] }), "ok", "an app from before workspaces named relays may still send its own: they are ignored");
+      const warned = await host.next(event => event.type === "log" && event.message === RETIRED_RELAYS);
+      assert.ok(warned.type === "log" && warned.level === "warning");
       const failed = await host.next(event => event.type === "failed");
       assert.ok(failed.type === "failed");
       assert.equal(failed.error.code, "lease-busy");

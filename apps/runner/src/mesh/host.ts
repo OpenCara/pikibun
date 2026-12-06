@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { nearbyAnswer, type NearbyAnswer } from "../../../../packages/shared/src/mesh-nearby.js";
 import { publicRelays, type RelayPolicy } from "../../../../packages/shared/src/mesh-relays.js";
 import { RelayFollower, type RelayFollowing } from "../../../../packages/shared/src/mesh-relay-policy.js";
-import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
+import { isMeshSessionRequest, parseMeshAddress, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
 import { MeshEndpoint, MeshError, type MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys.js";
 import type { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
@@ -65,14 +65,13 @@ export interface MeshStatus {
   updatedAt: string;
 }
 
-export function meshRelays(given?: readonly string[], env: string | undefined = process.env[MESH_RELAYS_ENV]): MeshRelays {
+export const RETIRED_RELAYS = "A host's relays are no longer chosen where it runs: it uses the relays its workspaces' owners and admins name (Settings → Workspaces → Relays, or \"pikibun mesh relays WORKSPACE RELAY\"), and iroh's public relays where none does. The relays given here are ignored.";
+
+export function meshRelays(given?: readonly string[], env: string | undefined = process.env[MESH_RELAYS_ENV], warn?: (line: string) => void): MeshRelays {
   const values = given?.length ? [...given] : (env ?? "").split(",").map(value => value.trim()).filter(Boolean);
-  if (!values.length || (values.length === 1 && values[0] === "public")) return publicRelays();
   if (values.length === 1 && values[0] === "none") return "none";
-  if (values.length === 1 && values[0] === "iroh") return "default";
-  const invalid = values.find((value): boolean => !validRelayUrl(value));
-  if (invalid !== undefined) throw new ConnectorSetupError(`A relay is an https:// address (http:// for one without a certificate), or "none" for no relay at all; this isn't one: ${invalid.replace(/[^\x21-\x7e]/g, "").slice(0, 100)}`);
-  return values;
+  if (values.length && !(values.length === 1 && (values[0] === "public" || values[0] === "iroh"))) warn?.(RETIRED_RELAYS);
+  return publicRelays();
 }
 
 export const RECOVERY_REMINDER = "This computer still keeps your identity's recovery code. Write it down (\"pikibun mesh recovery\"), then delete it here (\"pikibun mesh recovery --forget\").";

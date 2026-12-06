@@ -1,35 +1,10 @@
-import { host, platform, signal, Storage } from "nsh";
-import { parseRelayChoice, type RelayChoice, type RelayPlace } from "../../../../packages/shared/src/mesh-relays";
+import { host, platform, Storage } from "nsh";
+import type { RelayPlace } from "../../../../packages/shared/src/mesh-relays";
 
-export const RELAYS_KEY = "pikibun.relays";
+export const RETIRED_RELAYS_KEY = "pikibun.relays";
 
-export const deviceRelayChoice = signal<RelayChoice | undefined>(undefined);
-export const deviceRelaysLoaded = signal(false);
-
-let loading: Promise<RelayChoice | undefined> | undefined;
-
-export function storedRelayChoice(): Promise<RelayChoice | undefined> {
-  loading ??= Storage.getItem(RELAYS_KEY).catch(() => null).then(text => {
-    let value: unknown;
-    try { value = text ? JSON.parse(text) : undefined; } catch { value = undefined; }
-    const choice = parseRelayChoice(value);
-    deviceRelayChoice.set(choice);
-    deviceRelaysLoaded.set(true);
-    return choice;
-  });
-  return loading;
-}
-
-export async function saveRelayChoice(choice: RelayChoice | undefined): Promise<void> {
-  await (choice ? Storage.setItem(RELAYS_KEY, JSON.stringify(choice)) : Storage.removeItem(RELAYS_KEY));
-  loading = Promise.resolve(choice);
-  deviceRelayChoice.set(choice);
-  deviceRelaysLoaded.set(true);
-}
-
-export function forgetLoadedRelays(): void {
-  loading = undefined;
-  deviceRelaysLoaded.set(false);
+export function forgetRetiredRelays(): void {
+  void Storage.removeItem(RETIRED_RELAYS_KEY).catch(() => undefined);
 }
 
 let plain: Promise<boolean> | undefined;
