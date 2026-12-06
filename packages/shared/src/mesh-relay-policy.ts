@@ -50,10 +50,15 @@ export class RelayFollower {
   start(): void {
     if (this.#stopped || this.#timer) return;
     const tick = () => {
-      this.#timer = setTimeout(() => { void this.check().finally(() => { if (!this.#stopped) tick(); }); }, this.#again ? RETRY_MS : this.options.everyMs ?? FOLLOW_MS);
+      this.#timer = setTimeout(() => { void this.#settled(this.check()).finally(() => { if (!this.#stopped) tick(); }); }, this.#again ? RETRY_MS : this.options.everyMs ?? FOLLOW_MS);
       (this.#timer as { unref?(): void }).unref?.();
     };
-    void this.check().finally(() => { if (!this.#stopped) tick(); });
+    void this.#settled(this.check()).finally(() => { if (!this.#stopped) tick(); });
+  }
+
+  async #settled(pass: Promise<RelayFollowing>): Promise<void> {
+    await pass.catch(() => undefined);
+    for (let next = this.#queued ?? this.#checking; next; next = this.#queued ?? this.#checking) await next.catch(() => undefined);
   }
 
   stop(): void {

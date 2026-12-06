@@ -112,6 +112,35 @@ test("a check asked for while another runs runs once more after it, so a change 
   assert.deepEqual(endpoint.relays(), [OTHER]);
 });
 
+test("the follower's next tick waits for a pass queued behind its own, and retries soon where that one found the endpoint busy", async t => {
+  let relays = [RELAY];
+  let opened: "none" | string[] = "none";
+  let release = () => {};
+  const reopens: { at: number; relays: "none" | string[] }[] = [];
+  const endpoint = {
+    relays: () => opened,
+    reopen: async (next: "none" | string[]) => {
+      reopens.push({ at: Date.now(), relays: next });
+      if (reopens.length === 1) await new Promise<void>(resolve => { release = resolve; });
+      if (reopens.length === 2) return false;
+      opened = next;
+      return true;
+    },
+  };
+  const logs = { workspaces: async () => [{ id: "w1", name: "Team", role: "owner" }], store: { workspace: async () => ({ settings: { [WORKSPACE_RELAYS_SETTING]: { relays } } }) } };
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => "none", everyMs: 120_000 });
+  t.after(() => follower.stop());
+  follower.start();
+  await until(async () => reopens.length, count => count === 1, "the timer's pass reopening");
+  relays = [OTHER];
+  void follower.check();
+  release();
+  await until(async () => reopens.length, count => count === 2, "the queued pass finding the endpoint busy");
+  await until(async () => reopens.length, count => count === 3, "the retry", 200);
+  assert.ok(reopens[2]!.at - reopens[1]!.at < 10_000, "five seconds later, not at the next tick");
+  assert.deepEqual(endpoint.relays(), [OTHER]);
+});
+
 test("a workspace's owners and admins name its relays, and every member's host and app takes them in place of its own, and leaves them when they are taken away", { timeout: 180_000 }, async t => {
   const [a, b, c] = await Promise.all([host(t, "Owner's host"), host(t, "Member's host"), host(t, "Outsider")]);
   const ws = await a.logs.foundWorkspace("Team");
