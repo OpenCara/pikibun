@@ -158,6 +158,14 @@ export function keychainFor(kind: KeychainKind, exec: Run = run): Keychain {
   return kind === "macos-keychain" ? macosKeychain(exec) : kind === "windows-dpapi" ? windowsDpapi(exec) : secretService(exec);
 }
 
+let keychains: (kind: KeychainKind) => Keychain = kind => keychainFor(kind);
+
+export function useKeychains(factory: (kind: KeychainKind) => Keychain): (kind: KeychainKind) => Keychain {
+  const before = keychains;
+  keychains = factory;
+  return before;
+}
+
 function parseRecord(value: unknown): KeychainRecord | undefined {
   const input = value as Record<string, unknown> | null;
   if (!input || typeof input !== "object" || input.version !== 1) return undefined;
@@ -191,7 +199,7 @@ export class StateSeal {
     if (keychain) return new StateSeal(directory, keychain);
     const known = StateSeal.#seals.get(directory);
     if (known) return known;
-    const made = new StateSeal(directory, kind => keychainFor(kind));
+    const made = new StateSeal(directory, kind => keychains(kind));
     StateSeal.#seals.set(directory, made);
     return made;
   }
@@ -307,7 +315,7 @@ export async function sealState(directory: string, keychain: Keychain): Promise<
   return { sealed: plain.size };
 }
 
-export async function unsealState(directory: string, keychain: (kind: KeychainKind) => Keychain = kind => keychainFor(kind)): Promise<{ opened: number }> {
+export async function unsealState(directory: string, keychain: (kind: KeychainKind) => Keychain = kind => keychains(kind)): Promise<{ opened: number }> {
   const seal = StateSeal.for(directory, keychain);
   const record = await seal.record();
   if (!record) throw new Error("This host's secrets aren't sealed");

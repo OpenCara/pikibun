@@ -45,6 +45,8 @@ import { nearbyTarget, type NearbyHost } from "../../../packages/shared/src/mesh
 import { meshInterfaces, meshLink, meshLinkSentence, meshNetworkNames, meshNetworkOf, type MeshInterface } from "../../../packages/shared/src/mesh-network.js";
 import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
 import { FORMER_AT_ONCE, type FormerBrought, type FormerSessions } from "../../../packages/shared/src/mesh-former.js";
+import { KEYCHAIN_FILE, keychainNames, sealState, StateSeal, systemKeychain, unsealState } from "./mesh/sealed.js";
+import { diskEncryption, diskWarning } from "./disk-encryption.js";
 import { ConnectorSetupError } from "./protocol.js";
 
 const HELP = `Usage: pikibun mesh <command> [options]
@@ -347,6 +349,14 @@ This host's own settings:
   host NAME VALUE         Change one of them: the value is JSON (true, 600,
                           "owner", {"mode":"off"}). Sessions pick it up within a
                           minute; the repository cache changes at its next start
+  keychain                Whether this host's secrets are sealed with a key the
+                          operating system keeps (the macOS keychain, Windows' data
+                          protection, or the desktop's Secret Service), and whether
+                          its disk is encrypted
+  keychain on|off         While the host is stopped, seal its secrets (its device key,
+                          tokens, sign-ins, recovery code and backup key) with such a
+                          key, or open them again. Sealed, the host starts only where
+                          that keychain gives the key to the user it runs as
   model PROVIDER/MODEL on|off
                           Offer one of this host's models, or stop offering it
   host-commands WORKSPACE [MEMBER]
@@ -1195,6 +1205,31 @@ export async function meshMain(given: string[], write: Write = text => { process
       write(adoptionText({ ...round, sessions: [...[...given.values()].filter(item => !round.sessions.some(other => other.session === item.session)), ...round.sessions] }));
       return;
     }
+  }
+  if (command === "keychain" && (takes(0) || (takes(1) && (rest[0] === "on" || rest[0] === "off")))) {
+    const seal = StateSeal.for(context.directory);
+    const record = await seal.record();
+    if (takes(0)) {
+      const disk = await diskEncryption(context.directory);
+      write(record ? `This host's secrets are sealed with a key ${keychainNames[record.kind]} keeps (${join(context.directory, KEYCHAIN_FILE)} says which).\n`
+        : "This host's secrets are plain files that only its user may read. \"pikibun mesh keychain on\" seals them with a key the operating system's keychain keeps.\n");
+      write(disk.state === "encrypted" ? `Its disk is encrypted${disk.by ? ` (${disk.by}${disk.where ? `, ${disk.where}` : ""})` : ""}.\n`
+        : disk.state === "unencrypted" ? `${diskWarning(disk, context.directory)}\n` : "Whether its disk is encrypted couldn't be told here.\n");
+      return;
+    }
+    if (await runningHost(context.directory)) throw new ConnectorSetupError("Stop this host first (\"pikibun connect\", or the app's host): its secrets are written again, and nothing may read them meanwhile.");
+    if (rest[0] === "on") {
+      if (record) { write(`This host's secrets are sealed already, with a key ${keychainNames[record.kind]} keeps.\n`); return; }
+      const keychain = await systemKeychain();
+      if (!keychain) throw new ConnectorSetupError("This computer offers no keychain Pikibun can use here: the macOS keychain, Windows' data protection (also from WSL), or a running Secret Service (GNOME Keyring or KWallet) with secret-tool.");
+      const done = await sealState(context.directory, keychain).catch((error: unknown) => { throw new ConnectorSetupError(error instanceof Error ? error.message : String(error)); });
+      write(`Sealed ${counted(done.sealed, "file")} with a key ${keychain.name} keeps. The host starts only where it gives that key to the user it runs as; "pikibun mesh keychain off" opens them again.\n`);
+      return;
+    }
+    if (!record) { write("This host's secrets aren't sealed.\n"); return; }
+    const done = await unsealState(context.directory).catch((error: unknown) => { throw new ConnectorSetupError(error instanceof Error ? error.message : String(error)); });
+    write(`Opened ${counted(done.opened, "file")}: this host's secrets are plain files that only its user may read again, and the key is gone from ${keychainNames[record.kind]}.\n`);
+    return;
   }
   if (command === "bring" && (takes(0) || (rest.length === 1 && values.all) || (rest.length >= 2 && !values.all))) {
     await mine(context);

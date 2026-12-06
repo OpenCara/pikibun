@@ -60,6 +60,9 @@ A backup is the same text, kept instead of made into a session at once.
   (`mesh/backups/storage.json`), in no log, and the host says where it saves and never with what key. A backup stays
   where it was saved: one made before the provider changed is still read from the old place, and refused if that
   place isn't the one set now.
+- **Sealed wherever it goes.** The host seals a backup with its own backup key before it saves it, in its state or
+  with a provider, so a folder or a bucket holds nothing it can read ([how, and why one host's key](mesh-e2ee.md#where-it-isnt-worst-first)).
+  The size and digest a host lists are those of what was sealed, which it checks once it has opened it again.
 - **What a host lists.** The session's ID, workspace, title, size, digest, when it was made, on which host, and
   whether it is the conversation only, for its own person's devices and nobody else's (`own`, action `backups`).
 - **Restoring.** The owner asks the host that keeps it to set the backup aside for a host (`backup-hand`), and asks
