@@ -77,7 +77,9 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    What a relay still learns: whoever runs the relay that carries a connection learns its two ends' keys and
    addresses, when and how much. That relay is the one the **dialled** peer's address names, so a device that chose a
    private relay still reaches a host whose home is iroh's through iroh's; keeping a team off iroh's relays takes its
-   hosts choosing too. **None** hides a device from every relay, and from every host it has no direct path to.
+   hosts choosing too, which a workspace's owners and admins now do for all of them at once: the relays a workspace
+   names are the ones every member's host and app uses ([a workspace's relays](mesh-relays.md#a-workspaces-relays)).
+   **None** hides a device from every relay, and from every host it has no direct path to.
    Checked: the choice's rules, the endpoint opened again over iroh's Node.js binding, a relayed path naming its relay
    against iroh's relay binary, the WebAssembly's in CI's browser proof, and the app's screens in its test runner and
    in headless Chromium; not checked: the swap in the native app or a browser, or a chosen relay between two

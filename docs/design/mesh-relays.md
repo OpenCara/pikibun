@@ -233,6 +233,48 @@ Choosing a relay moves what is learned to whoever runs it; it doesn't make a rel
   their addresses, when and how much. A relay without a certificate shows the same to the network between.
 - **None** hides the device from every relay, and from every host it has no direct path to.
 
+## A workspace's relays
+
+Keeping a team on the same relays took each of its devices choosing them. Now a workspace's owners and admins name
+them once, in its log, and every device of its members follows.
+
+- **The setting** is `relays` in the workspace's log, `{ "relays": [URL, ...] }`: one to eight relays, each checked as
+  a device's are and none of iroh's public ones (`parseWorkspaceRelays`, `packages/shared/src/mesh-relays.ts`). It is
+  an ordinary setting, so the [log's rules](mesh-log.md#settings) let owners and admins set it and nobody else; it
+  is taken away with `null`. The app sets it on the workspace's page (`PUT /api/workspaces/:workspace/relays`,
+  `apps/nsh/src/settings/workspace-relays.tsx`), and a host with `pikibun mesh relays WORKSPACE [RELAY...]`.
+- **Every device follows it** (`RelayFollower`, `packages/shared/src/mesh-relay-policy.ts`): a host
+  (`HostMesh`) and an app or a browser (`MeshClient`) read the relays named by every workspace in which their
+  person has a role, at start, whenever a pull brings a change, and every 30 seconds, and open their endpoint again
+  with them (`MeshEndpoint.reopen`) where they differ from what it has. Where the endpoint is busy it tries again
+  five seconds later. Where no workspace names any, the device uses its own choice again.
+- **The workspace wins over the device. Proposed**: a host's `--relay` and `PIKIBUN_MESH_RELAYS`, the relays a
+  local host was given and an app's choice under **Settings → Relays** apply only where none of its workspaces
+  names relays. The app's choice is kept for then, and the setting says which workspaces name the relays in use. A
+  host that serves its own relay keeps it first where the workspace names it, and doesn't use it otherwise. The
+  alternative, a device's explicit choice winning, would let any member keep their host on a relay the others don't
+  use, which is what the setting is for.
+- **Several workspaces, several lists. Proposed**: a device uses every relay its workspaces name, in their order
+  by name, and says so. iroh keeps as its home the one that answers first, so a member of only one of those
+  workspaces may reach it through a relay of another's, which may not let them through. A device has one home:
+  nothing better is possible short of choosing which workspace wins.
+- **A browser** keeps the relays a browser can use ([above](#the-setting)), and its own where none is left.
+- **What the workspace's page shows** (`MeshClient.workspaceRelays`): the relays named, and each member's host with
+  the relay its signed address names, marked where it isn't one of them. Apps sign no address, so only hosts are
+  listed.
+- **What it doesn't do**: it makes no relay let the members through (each relay's own access decides that, as
+  [above](#who-may-use-it)); it reaches a device only once that device holds the workspace's log with the setting,
+  so a host that is off or on an older Pikibun stays where it is, which the page shows; and it refuses nobody a
+  connection that arrives through another relay or directly.
+- **Checked** by `tests/mesh-workspace-relays.test.ts`: the setting's form and the union of several; a member's
+  attempt to set it is refused by the log; the owner's host, a member's host and the owner's app take the relays and
+  an outsider keeps its own; an app's own choice waits while a workspace names relays; the door lists the members'
+  hosts; a host in two workspaces that name different relays uses both, says so, and leaves each as it is taken
+  away. The relays in that test answer nobody, so it checks what each device opens with, not a relayed connection;
+  `tests/mesh-relay.test.ts` checks that against iroh's relay. And by `apps/nsh/tests/settings.test.tsx`: the
+  workspace's page names relays once confirmed and marks a host not on them, and **Relays** says when workspaces
+  name the device's relays.
+
 ## What a relay of one's own learns, and what it can refuse
 
 As decision 9 says of every relay: it has no authority. iroh encrypts between the two endpoints, so a relay reads and

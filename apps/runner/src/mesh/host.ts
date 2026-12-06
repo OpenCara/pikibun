@@ -188,9 +188,9 @@ export class HostMesh {
     });
     let runtime: SessionRuntime | undefined;
     try {
-      const reviewing: { sessions?: MeshSessions } = {};
+      const reviewing: { sessions?: MeshSessions; relays?: RelayFollower } = {};
       logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
-        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); } });
+        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); void reviewing.relays?.check(); } });
       const failures = new FailureLog(hooks.log);
       if (options.enrol !== undefined) await enrolled(logs, options.enrol, (context, error) => failures.report(context, error));
       const person = await logs.person();
@@ -217,6 +217,7 @@ export class HostMesh {
         log: hooks.log ?? stderrLine,
         report: (context, error) => mesh.#failures.report(context, error),
       });
+      reviewing.relays = mesh.#relays;
       started = mesh;
       if (options.background === false) await mesh.#relays.check();
       if (options.background !== false) void runtime?.resume?.().catch(error => mesh.#failures.report("Resuming the mesh's sessions failed", error));
