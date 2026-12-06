@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, readFile, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, unlink } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   remoteMcpHeaders, remoteMcpLimits, remoteMcpSignInHeaders, remoteMcpToolKey, remoteMcpToolList, remoteMcpUrl,
   type RemoteMcpSignIn, type RemoteMcpTool, type RemoteMcpToolsLeftOut, type RemoteMcpTransport,
 } from "../../../../../packages/shared/src/remote-mcp.js";
-import { writePrivate } from "../../private-file.js";
+import { StateSeal } from "../sealed.js";
 import { RunnerError } from "../../protocol.js";
 import { callRemoteMcpTool, discoverRemoteMcpTools, RemoteMcpError, RemoteMcpUnauthorized, type RemoteMcpCallResult } from "./client.js";
 import { authorizationUrl, discoverOAuth, oauthSecret, registerClient, tokenRequest, type McpOAuthClient, type McpOAuthSecret } from "./oauth.js";
@@ -92,9 +92,11 @@ export class HostMcp {
   readonly #pending = new Map<string, Pending>();
   readonly #renewing = new Map<string, Promise<McpConnection>>();
   #turn: Promise<unknown> = Promise.resolve();
+  readonly #seal: StateSeal;
 
   constructor(directory: string, private readonly now: () => number, private readonly transport: RemoteMcpTransport = publicHttpsTransport()) {
     this.#folder = join(directory, DIRECTORY);
+    this.#seal = StateSeal.for(dirname(directory));
   }
 
   #serial<T>(work: () => Promise<T>): Promise<T> {
@@ -121,7 +123,7 @@ export class HostMcp {
       const path = join(this.#folder, `${id}.json`);
       const found = await lstat(path);
       if (!found.isFile() || found.size > FILE_BYTES) return undefined;
-      return parsed(id, JSON.parse(await readFile(path, "utf8")));
+      return parsed(id, JSON.parse(await this.#seal.read(path)));
     } catch {
       return undefined;
     }
@@ -130,7 +132,7 @@ export class HostMcp {
   async #save(connection: McpConnection): Promise<McpConnection> {
     await mkdir(this.#folder, { recursive: true, mode: 0o700 });
     if (process.platform !== "win32") await chmod(this.#folder, 0o700);
-    await writePrivate(join(this.#folder, `${connection.id}.json`), `${JSON.stringify({ version: 1, ...connection })}\n`, "replace");
+    await this.#seal.write(join(this.#folder, `${connection.id}.json`), `${JSON.stringify({ version: 1, ...connection })}\n`, "replace");
     return connection;
   }
 

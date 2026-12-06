@@ -12,7 +12,7 @@ import type { ConsoleJoinRequests } from "../../../packages/shared/src/mesh-cons
 import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared/src/mesh-endpoint.js";
 import { keySigner, signingKey } from "../../../packages/shared/src/mesh-keys.js";
 import { OPERATION_ID } from "../../../packages/shared/src/mesh-log.js";
-import type { Announced, AskedToJoin, Restored } from "../../../packages/shared/src/mesh-logs.js";
+import { recoveryFile, type Announced, type AskedToJoin, type Restored } from "../../../packages/shared/src/mesh-logs.js";
 import { ACCOUNT_FILE, accountCodeLink, AccountBackups, accountOrigin, accountSessionText, parseAccountSession, codeSignIn, githubSignInFinish, githubSignInStart, passwordSignIn, type AccountFetch, type AccountSession } from "../../../packages/shared/src/mesh-account.js";
 import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
@@ -743,7 +743,7 @@ async function devices(context: Context): Promise<void> {
 async function recovery(context: Context, forget: boolean): Promise<void> {
   const { logs, person } = await mine(context);
   const path = logs.recoveryPath(person);
-  const code = await readFile(path, "utf8").then(text => text.trim(), () => undefined);
+  const code = (await logs.keep.read(recoveryFile(person)))?.trim();
   if (!code) {
     context.write("This host keeps no recovery code: it was forgotten here, or another device made your identity.\n");
     return;
