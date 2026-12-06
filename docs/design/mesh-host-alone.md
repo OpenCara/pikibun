@@ -249,7 +249,11 @@ in, as theirs (`formerSessions` and `bringFormer` in `apps/runner/src/mesh/sessi
   one slow. Neither is a session request: another member's device is told nothing of what the previous version left.
   A request brings 50 sessions at most, and the app sends 10 at a time; the host brings one at a time, after any
   giving already under way. Asking again for one already brought answers that it was.
-- **The listing** names at most 500 sessions, the newest, and counts the rest; bringing some lists more.
+- **The listing** names at most 500 sessions: the ones that can be brought first, newest first, then the ones that
+  stay, so that sessions that stay never hide one that can be brought. It counts the rest, and bringing some lists
+  more; `pikibun mesh bring WORKSPACE --all` lists again after each round, until a round finds nothing new to bring.
+- **One session's failure is its own.** A session whose check or move fails stays, with the reason, and the others of
+  the request go on; the app says how many were brought before a request that failed.
 
 ## What it doesn't protect against
 

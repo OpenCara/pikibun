@@ -445,6 +445,8 @@ test("a host's own person brings the sessions they owned on a Pikibun server int
   const listed = said as FormerSessions;
   assert.deepEqual(listed.sessions.map(item => parseFormerSession(item)), listed.sessions, "the app reads what the host answers");
   assert.deepEqual(listed.sessions.filter(item => item.outcome === "brings").map(item => item.session).sort(), [ids.fay, ids.other].sort());
+  assert.deepEqual(listed.sessions.map(item => item.outcome), ["brings", "brings", "stays", "stays", "stays", "stays"],
+    "the ones that can be brought come first, so that ones that stay never hide them past the listing's end");
   await assert.rejects(own("former-sessions", undefined, b), refused(403), "another person's device is answered nothing of it");
 
   const mine = workspaceId(await run(a.directory, "create", "Mine"));

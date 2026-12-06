@@ -1204,14 +1204,19 @@ export async function meshMain(given: string[], write: Write = text => { process
     }
     const { workspace } = await workspaceOf(context, rest[0]!);
     const listed = (await act<FormerSessions>(context, { type: "former" }, "none")).sessions;
-    const chosen = values.all ? listed.filter(item => item.outcome === "brings").map(item => item.session)
-      : [...new Set(rest.slice(1).map(named => match(listed, named, item => [item.session], "session the previous version left").session))];
+    const named = values.all ? undefined
+      : [...new Set(rest.slice(1).map(given => match(listed, given, item => [item.session], "session the previous version left").session))];
     const brought: FormerBrought["sessions"] = [];
+    const asked = new Set<string>();
     let into: Pick<FormerBrought, "workspace" | "name"> | undefined;
-    for (let start = 0; start < chosen.length; start += FORMER_AT_ONCE) {
-      const round = await act<FormerBrought>(context, { type: "former-bring", workspace, sessions: chosen.slice(start, start + FORMER_AT_ONCE) }, "none");
+    for (let next = listed; ;) {
+      const chosen = (named ?? next.filter(item => item.outcome === "brings").map(item => item.session)).filter(id => !asked.has(id)).slice(0, FORMER_AT_ONCE);
+      if (!chosen.length) break;
+      for (const id of chosen) asked.add(id);
+      const round = await act<FormerBrought>(context, { type: "former-bring", workspace, sessions: chosen }, "none");
       into = round;
       brought.push(...round.sessions);
+      if (!named) next = (await act<FormerSessions>(context, { type: "former" }, "none")).sessions;
     }
     if (!into) {
       write("No session the previous version left on this host can be brought now: \"pikibun mesh bring\" says why for each.\n");

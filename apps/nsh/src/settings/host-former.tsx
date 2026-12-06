@@ -1,7 +1,7 @@
 import { signal, View } from "nsh";
 import type { ConnectorInfo } from "../../../../packages/shared/src/connector";
 import type { FormerSession } from "../../../../packages/shared/src/mesh-former";
-import { segment } from "../shared";
+import { errorMessage, segment } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { timestamp } from "../lib/format";
@@ -67,7 +67,9 @@ export function HostFormerSessionsSection(props: { connector: ConnectorInfo }) {
         for (let start = 0; start < sessions.length; start += FORMER_BATCH) {
           progress.set(`Bringing ${Math.min(start + FORMER_BATCH, sessions.length)} of ${sessions.length}…`);
           const answer = await session().api<Brought>(`/api/connectors/${segment(props.connector.id)}/former-sessions`, { method: "POST",
-            body: { workspaceId: workspace.id, sessionIds: sessions.slice(start, start + FORMER_BATCH).map(item => item.session) } });
+            body: { workspaceId: workspace.id, sessionIds: sessions.slice(start, start + FORMER_BATCH).map(item => item.session) } }).catch((reason: unknown) => {
+            throw new Error(`${errorMessage(reason)}${start ? ` Before that, ${plural(brought, "session")} had been brought into ${workspace.name}${stays.length ? ` and ${stays.length} stayed` : ""}.` : ""}`);
+          });
           for (const item of answer.sessions) { if (item.outcome === "brought") brought++; else stays.push(item); }
         }
       } finally {

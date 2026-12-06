@@ -1379,12 +1379,15 @@ export class MeshSessions {
     return this.#oneGiving(async () => {
       const models = await this.#runtime?.models();
       const made = await serverMadeSessions(this.#served.directory, meshRunnerDirectory(this.directory));
-      const sessions: FormerSession[] = [];
-      for (const item of made.slice(0, FORMER_LISTED)) {
-        const reason = await this.#formerRefusal(item, models);
-        sessions.push({ ...formerItem(item), ...(reason ? { outcome: "stays" as const, reason } : { outcome: "brings" as const }) });
+      const brings: FormerSession[] = [];
+      const stays: FormerSession[] = [];
+      for (const item of made) {
+        const reason = await this.#formerRefusal(item, models).catch(() => "it couldn't be read: this host's log says why");
+        if (reason) stays.push({ ...formerItem(item), outcome: "stays", reason });
+        else brings.push({ ...formerItem(item), outcome: "brings" });
       }
-      return { directory: this.#served.directory, sessions, more: Math.max(0, made.length - FORMER_LISTED) };
+      const sessions = [...brings, ...stays].slice(0, FORMER_LISTED);
+      return { directory: this.#served.directory, sessions, more: brings.length + stays.length - sessions.length };
     });
   }
 
@@ -1401,20 +1404,25 @@ export class MeshSessions {
       const name = plain(user?.settings.name, 100, "");
       const made = new Map((await serverMadeSessions(this.#served.directory, meshRunnerDirectory(this.directory))).map(item => [item.id, item]));
       const sessions: FormerSession[] = [];
+      const unknown = (id: string, reason: string): FormerSession => ({ session: id, title: "Unknown session", createdAt: new Date(0).toISOString(), workspace: "unknown", member: "unknown",
+        model: { provider: "unknown", modelId: "unknown" }, outcome: "stays", reason });
       for (const id of new Set(chosen)) {
         const item = made.get(id);
-        if (!item) {
-          const mesh = await this.#runtime.session(id);
-          sessions.push(mesh && mesh.owner === host && await this.#current(mesh.workspace) === followed.id
-            ? { session: id, title: plain(mesh.title, 200, "Untitled session"), createdAt: mesh.createdAt, workspace: followed.id, member: host, model: mesh.model, outcome: "brought" }
-            : { session: id, title: "Unknown session", createdAt: new Date(0).toISOString(), workspace: "unknown", member: "unknown", model: { provider: "unknown", modelId: "unknown" }, outcome: "stays",
-              reason: "this host keeps no session with that ID that a Pikibun server made" });
-          continue;
+        try {
+          if (!item) {
+            const mesh = await this.#runtime.session(id);
+            sessions.push(mesh && mesh.owner === host && await this.#current(mesh.workspace) === followed.id
+              ? { session: id, title: plain(mesh.title, 200, "Untitled session"), createdAt: mesh.createdAt, workspace: followed.id, member: host, model: mesh.model, outcome: "brought" }
+              : unknown(id, "this host keeps no session with that ID that a Pikibun server made"));
+            continue;
+          }
+          const reason = await this.#formerRefusal(item, models)
+            ?? await this.#give(item, followed, { person: host, name }, host);
+          sessions.push(reason ? { ...formerItem(item), outcome: "stays", reason } : { ...formerItem(item), outcome: "brought" });
+        } catch (error) {
+          this.#failures.report(`Session ${id}: bringing it into a workspace failed`, error);
+          sessions.push(item ? { ...formerItem(item), outcome: "stays", reason: "it couldn't be brought: this host's log says why" } : unknown(id, "it couldn't be read: this host's log says why"));
         }
-        const listed = formerItem(item);
-        const reason = await this.#formerRefusal(item, models)
-          ?? await this.#give(item, followed, { person: host, name }, host);
-        sessions.push(reason ? { ...listed, outcome: "stays", reason } : { ...listed, outcome: "brought" });
       }
       return { workspace: followed.id, name: followed.state.name, sessions };
     });

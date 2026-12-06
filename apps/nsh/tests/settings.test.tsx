@@ -1271,6 +1271,28 @@ describe("settings", () => {
     expect(none.shows("id:host-models")).toBe(true);
   });
 
+  test("Hosts say how many sessions were brought before a later batch failed", async () => {
+    const many = Array.from({ length: 12 }, (_, index) => ({ session: `f${index}`, title: `Session ${index}`, createdAt: "2026-11-20T10:00:00.000Z", workspace: "old-team-0001",
+      member: "github:1", model: { provider: "anthropic", modelId: "claude-sonnet" }, outcome: "brings" }));
+    let posts = 0;
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors/c1/former-sessions`]: { body: { sessions: many, more: 0, directory: "/Users/ada/.local/share/pikibun/connector/runner" } },
+      [`POST ${ORIGIN}/api/connectors/c1/former-sessions`]: (request: { body?: string | null }) => {
+        posts++;
+        if (posts > 1) return { status: 504, body: { error: "ada-mac didn't answer in time." } };
+        const asked = JSON.parse(request.body ?? "{}") as { sessionIds: string[] };
+        return { body: { workspaceId: "w1", name: "Analytical Engine", sessions: many.filter(item => asked.sessionIds.includes(item.session)).map(item => ({ ...item, outcome: "brought" })) } };
+      },
+    });
+    await app.press("id:host-row-c1");
+    await app.waitFor("id:host-former-f0");
+    await app.press("id:host-former-all");
+    app.onDialog(dialog => (dialog.title === "Bring 12 sessions into Analytical Engine?" ? "Bring" : "Cancel"));
+    await app.press("id:host-former-bring");
+    await app.waitFor("text:ada-mac didn't answer in time. Before that, 10 sessions had been brought into Analytical Engine.");
+    expect(posts).toBe(2);
+  });
+
   test("Hosts start with an hour's command time limit, and their owner lifts it with No limit or sets a time again", async () => {
     const app = await openSettings("hosts", {
       [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0",
