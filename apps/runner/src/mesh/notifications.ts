@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { askNotifications } from "../../../../packages/shared/src/mesh-asks.js";
 import { MeshError, type MeshAsked, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
@@ -12,9 +12,9 @@ import {
 } from "../../../../packages/shared/src/notifications.js";
 import type { SessionActivity } from "../../../../packages/shared/src/types.js";
 import type { FailureLog } from "../failure-log.js";
-import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import type { HostedSession } from "./runtime.js";
+import { StateSeal } from "./sealed.js";
 import { allowedPushEndpoint, encryptPushPayload, generateVapidKeys, vapidAuthorization, validP256Point, validVapidKeys, type VapidKeys } from "./web-push.js";
 
 const STATE_FILE = "notifications.json";
@@ -115,8 +115,11 @@ export class HostNotifications {
   async #load(): Promise<Kept> {
     this.#kept ??= (async () => {
       const kept: Kept = { preferences: { ...defaultNotificationPreferences }, preferencesAt: new Date(0).toISOString(), subscriptions: [] };
+      const text = await readFile(join(this.directory, STATE_FILE), "utf8").catch(() => undefined);
+      if (text === undefined) return kept;
+      const opened = await StateSeal.for(dirname(this.directory)).open(STATE_FILE, text);
       try {
-        const input = JSON.parse(await readFile(join(this.directory, STATE_FILE), "utf8")) as Record<string, unknown> | null;
+        const input = JSON.parse(opened) as Record<string, unknown> | null;
         if (input?.version !== 1) return kept;
         if (validVapidKeys(input.vapid)) kept.vapid = { publicKey: input.vapid.publicKey, privateKey: input.vapid.privateKey };
         const preferences = parseNotificationPreferences(input.preferences);
@@ -138,7 +141,7 @@ export class HostNotifications {
     const done = this.#saving.then(async () => {
       const kept = await this.#load();
       change(kept);
-      await writePrivate(join(this.directory, STATE_FILE), JSON.stringify({ version: 1, ...kept }), "replace");
+      await StateSeal.for(dirname(this.directory)).write(join(this.directory, STATE_FILE), JSON.stringify({ version: 1, ...kept }), "replace");
       return kept;
     });
     this.#saving = done.catch(() => {});
