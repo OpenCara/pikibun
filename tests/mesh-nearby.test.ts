@@ -13,7 +13,8 @@ import { decodeMeshCode, parseMeshRequest } from "../packages/shared/src/mesh.js
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { randomBytes } from "../packages/shared/src/mesh-keys.js";
 import {
-  findNearby, HOST_TOKEN, hostToken, NEARBY_PATH, nearbyAnswer, nearbyHostAllowed, nearbySweep, nearbyTarget, newHostToken, parseNearbyAnswer, privateAddress, reachedAt, tailscalePeers,
+  findNearby, HOST_TOKEN, hostToken, NEARBY_PATH, nearbyAnswer, nearbyHostAllowed, nearbyPlan, nearbySweep, nearbyTarget, networkPlan, networkRank, newHostToken, parseNearbyAnswer, privateAddress,
+  reachedAt, tailscalePeers,
   type NearbyHost,
 } from "../packages/shared/src/mesh-nearby.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
@@ -139,6 +140,43 @@ test("a host's token is five groups of five, read back however it was typed", ()
 test("discovery is on unless PIKIBUN_MESH_DISCOVERY turns it off", () => {
   for (const on of [undefined, "", "on", "1", "yes"]) assert.ok(meshDiscovery(on), String(on));
   for (const off of ["off", "OFF", "0", "false", "no", "none"]) assert.ok(!meshDiscovery(off), off);
+});
+
+test("a device's own networks are swept with their netmasks, its Wi-Fi first and its cellular never", () => {
+  const phone = [
+    { name: "pdp_ip0", kind: "other", address: "10.20.1.5", prefix: 32 },
+    { name: "pdp_ip1", kind: "other", address: "10.21.1.5", prefix: 24 },
+    { name: "pdp_ip2", kind: "cellular", address: "10.22.1.5", prefix: 24 },
+    { name: "pdp_ip3", kind: "other", address: "10.23.1.5", prefix: 24 },
+    { name: "utun4", kind: "other", address: "10.8.0.2", prefix: 24 },
+    { name: "en0", kind: "other", address: "192.168.1.20", prefix: 23 },
+  ];
+  const sorted = nearbyPlan([...phone].sort((a, b) => a.address.localeCompare(b.address)).map(({ address }) => ({ address })));
+  assert.ok(!sorted.subnets.includes("192.168.1.0/24") && !sorted.subnets.includes("192.168.0.0/24"), "iroh's sorted addresses spend the four networks on cellular ones before the Wi-Fi");
+  const plan = networkPlan(phone);
+  assert.deepEqual(plan.subnets, ["192.168.0.0/23", "10.8.0.0/24"], "the Wi-Fi, with its own netmask, then the tunnel; no cellular network");
+  assert.ok(plan.addresses.includes("192.168.0.9") && plan.addresses.includes("192.168.1.254") && !plan.addresses.includes("192.168.1.20"));
+  assert.equal(plan.addresses.indexOf("192.168.0.1"), 0, "the Wi-Fi is asked first");
+  assert.equal(plan.addresses.length, 509 + 253, "each network's addresses but the device's own");
+  assert.deepEqual(networkPlan([{ name: "en0", kind: "wifi", address: "10.0.5.9", prefix: 8 }]).subnets, ["10.0.4.0/22"], "no wider than a /22");
+  assert.deepEqual(networkPlan([{ name: "rmnet_data0", address: "10.1.1.1", prefix: 24 }]), { addresses: [], subnets: [] });
+  assert.deepEqual([networkRank({ name: "wlan0" }), networkRank({ name: "eth0", kind: "other" }), networkRank({ name: "zt0" }), networkRank({ name: "ipsec0" }), networkRank({ name: "x", kind: "wifi" }), networkRank({ name: "en2", kind: "cellular" }), networkRank({ name: "ppp0", kind: "other" })],
+    [0, 0, 1, 2, 0, null, 2], "a VPN over PPP is a tunnel, swept last, not a cellular network");
+});
+
+test("an app sweeps the networks its device lists where it lists them, and its endpoint's addresses where it can't", bounded, async t => {
+  const phone = await app(t, "Phone");
+  const asked = new Set<string>();
+  const ask = async (url: string) => { asked.add(new URL(url).hostname); return undefined; };
+  let searched: string[] | undefined;
+  await phone.nearby({ networks: [{ name: "pdp_ip0", kind: "cellular", address: "10.20.1.5", prefix: 24 }, { name: "en0", kind: "wifi", address: "192.168.7.3", prefix: 24 }], ask, timeoutMs: 10, searched: subnets => { searched = subnets; } });
+  assert.deepEqual(searched, ["192.168.7.0/24"]);
+  assert.equal(asked.size, 253);
+  assert.ok(asked.has("192.168.7.1") && !asked.has("10.20.1.1"));
+  asked.clear();
+  await phone.nearby({ ask, timeoutMs: 10, searched: subnets => { searched = subnets; } });
+  assert.deepEqual(searched, [], "an endpoint on loopback alone has no private network to sweep");
+  assert.equal(asked.size, 0);
 });
 
 test("several sweeps ask each address once, find each host once, and take the other ports where one answers", async () => {

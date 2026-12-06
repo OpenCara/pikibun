@@ -10,7 +10,7 @@ import type { NetworkPolicy } from "../../shared/src/network";
 import type { OfferAnswer, WorkspaceOffer } from "../../shared/src/workspace-log";
 import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
 import type { Json } from "../../shared/src/log-rules";
-import { findNearby, hostToken, nearbySweep, reachedAt, type NearbyAsk, type NearbyHost } from "../../shared/src/mesh-nearby";
+import { findNearby, hostToken, nearbyPlan, networkPlan, reachedAt, type NearbyAsk, type NearbyHost, type NearbyNetwork } from "../../shared/src/mesh-nearby";
 import {
   decodeMeshAddress, decodeMeshCode, decodeNetworkLink, invitedRoles, isMeshSessionRequest, parseMeshAddress,
   type MeshAddress, type MeshModel, type MeshOwnAction, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary,
@@ -298,8 +298,13 @@ export class MeshClient {
     return person;
   }
 
-  async nearby(options: { named?: readonly string[]; swept?: readonly string[]; ask?: NearbyAsk; port?: number; ports?: number; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<NearbyListing[]> {
-    const swept = [...nearbySweep(this.endpoint.address().direct ?? []), ...(options.swept ?? [])];
+  async nearby(options: {
+    named?: readonly string[]; swept?: readonly string[]; networks?: readonly NearbyNetwork[]; searched?: (subnets: string[]) => void;
+    ask?: NearbyAsk; port?: number; ports?: number; timeoutMs?: number; signal?: AbortSignal;
+  } = {}): Promise<NearbyListing[]> {
+    const plan = options.networks ? networkPlan(options.networks) : nearbyPlan((this.endpoint.address().direct ?? []).map(address => ({ address })));
+    options.searched?.(plan.subnets);
+    const swept = [...plan.addresses, ...(options.swept ?? [])];
     const found = await findNearby({
       swept, named: options.named ?? [], ...(options.ask ? { ask: options.ask } : {}), ...(options.port ? { port: options.port } : {}), ...(options.ports ? { ports: options.ports } : {}),
       ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}), ...(options.signal ? { signal: options.signal } : {}),
