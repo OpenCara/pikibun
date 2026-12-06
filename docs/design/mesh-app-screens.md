@@ -340,7 +340,7 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
   IndexedDB, which is where [part 5b](mesh-browser.md) proved all of this; Native Shell's engine exports no
   private key ([what it supplies](mesh-apps.md#the-device-keys-signing)), and has no IndexedDB.
 - **The bridge is the page's host** (`apps/nsh/web/host.js`, Native Shell's `web.host`): the app calls
-  `mesh.open`, `mesh.identity`, `mesh.enrol`, `mesh.api` and the rest, each answered with a value or with a
+  `mesh.open`, `mesh.identity`, `mesh.enrol`, `mesh.api`, `mesh.relays` and the rest, each answered with a value or with a
   refusal's status, code and sentence; the page sends `mesh.change` when the logs changed and `mesh.view` for each
   view of a session being followed. A view crosses whole each time it changes.
 - **It is a `browser` device**: enrolled by a code for the seven days the enrolling device writes, founding no
@@ -350,13 +350,15 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
   [a browser keeps them](mesh-browser.md#what-a-browser-keeps). The app's part had a storage of its own with a key
   the page could read; a host refuses such a browser since the browser became a proper peer, and that storage is
   deleted.
-- **Its relays are the page's to name.** A file `mesh.json` beside the page, `{ "relays": ["https://…"] }`, names
-  them; without it the page uses iroh's public relays. **Proposed**: whoever serves the page chooses its relays,
-  as they choose the page.
 - **A release's build is signed, and a browser keeps to it.** The build lists every file in `web-build.json`; the
   release signs it, and `sw.js` keeps a browser to the signed build it took, while the page's part stops signing
   where the site replaces that worker ([signed web builds](mesh-web-signed.md)). Anyone's own build is unsigned, and
   runs as before.
+- **Its relays are the page's to name, unless the browser chose its own.** A file `mesh.json` beside the page,
+  `{ "relays": ["https://…"] }`, names them; without it the page uses iroh's public relays. **Proposed**: whoever
+  serves the page chooses its relays, as they choose the page. A choice under **Settings → Relays** in the browser
+  wins over the page's, where a browser can use it ([choosing relays from the app](mesh-relays.md#choosing-relays-from-the-app)):
+  the app passes it with `mesh.open`, and a change with `mesh.relays`.
 - **Building it needs Rust**, for `packages/mesh-wasm` ([building it](mesh-browser.md#building-it)), unless its
   `pkg/` is already built. `pnpm build` therefore no longer runs on a computer with Node.js alone. The entry that
   joins the page's part to iroh's WebAssembly is `scripts/mesh-page.ts`: `packages/client` imports nothing but

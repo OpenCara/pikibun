@@ -13,6 +13,7 @@ import { McpSharing } from "./McpSharing";
 import { Notifications } from "./Notifications";
 import type { SectionProps } from "./parts";
 import { Profile } from "./Profile";
+import { Relays } from "./Relays";
 import { searchSettings, type SettingsResult, type SettingsTarget } from "./search";
 import { ThisComputer } from "./ThisComputer";
 import { Workspaces } from "./Workspaces";
@@ -48,6 +49,8 @@ const sectionList: Omit<SettingsSection, "label">[] = [
     keywords: [computerTitle, "Add a host", "Pair this computer", "Sandbox", "WSL", "Models offered", "Sign Pi in to a provider", "Pikibun's command", "Command updates"] },
   { id: "appearance", icon: "palette", scope: "device", Component: Appearance,
     keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language"] },
+  { id: "relays", icon: "globe", scope: "device", Component: Relays,
+    keywords: ["Relays", "iroh's public relays", "relay.pikibun.com", "Private relay", "Direct paths only", "Who talks to whom"] },
 ];
 
 export const settingsSections: readonly SettingsSection[] = sectionList.map(section => ({ ...section, get label() { return t(`settings.section.${section.id}`); } }));

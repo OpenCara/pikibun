@@ -21,6 +21,7 @@ import { loadConfig } from "../apps/server/src/config.js";
 import { startServer } from "../apps/server/src/serve.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { RELAY_ACCESS_PATH } from "../packages/shared/src/mesh-console.js";
+import { meshLink, meshLinkSummary, pathAddress } from "../packages/shared/src/mesh-network.js";
 
 const bounded = { timeout: 180_000 };
 
@@ -344,6 +345,35 @@ test("a relay open to everyone carries a stranger's connection too", needsRelay,
   const stranger = await started(t, await made(), { relays: [`${url}/`] });
   const reached = await until(() => stranger.endpoint.ping({ device: ada.device, relay: `${url}/` }, { timeoutMs: 5_000 }).catch(() => undefined), value => value !== undefined, "a stranger reaching the host", 20);
   assert.ok(reached);
+});
+
+test("a connection through a relay names the relay that carries it, which the app marks as a private one", needsRelay, async t => {
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}/`;
+  const relayDirectory = await made();
+  await writeFile(join(relayDirectory, "relay.toml"), relayConfig(relayPlan({ url, bind: "127.0.0.1", access: "everyone" }), relayDirectory));
+  const relay = spawn(binary!, ["--config-path", join(relayDirectory, "relay.toml")], { stdio: "ignore" });
+  t.after(() => { relay.kill(); });
+  await until(() => tcpListening(port), listening => listening, "iroh's relay to listen");
+  const transport = irohTransport();
+  const seen: string[] = [];
+  for (let round = 0; round < 5; round++) {
+    const [host, peer] = await Promise.all([0, 1].map(() => transport.open({ secret: randomBytes(32), alpn: "pikibun/relay-path-test/1", relays: [url], bind: "127.0.0.1:0" })));
+    try {
+      await until(() => Promise.resolve(host!.address().relay), found => found === url, "the host's home relay");
+      void host!.accept().then(incoming => incoming?.accept()).catch(() => {});
+      const connection = await peer!.connect({ key: host!.key, relay: url, direct: [] });
+      const path = await connection.path();
+      seen.push(`${path.kind} ${path.address}`);
+      if (path.kind !== "relay") continue;
+      assert.equal(pathAddress("relay", path.address), url, "a connection through a relay names the relay that carries it");
+      assert.equal(meshLinkSummary(meshLink(path)), `This computer · Relay through 127.0.0.1:${port} (private)${path.rttMs === undefined ? "" : `, ${Math.round(path.rttMs)} ms`}`);
+      return;
+    } finally {
+      await Promise.all([host!.close(), peer!.close()]);
+    }
+  }
+  assert.fail(`Each connection had found its direct path before it was asked: ${seen.join("; ")}`);
 });
 
 test("a relay with a certificate given in files serves HTTPS with it, and binds its QUIC port for address discovery", needsRelay, async t => {

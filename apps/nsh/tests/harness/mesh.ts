@@ -1,6 +1,8 @@
 import type { AppMesh, FollowedView, MeshIdentity, MeshOpener, NearbyListing } from "../../src/lib/mesh";
 import { provideMesh } from "../../src/lib/mesh";
 import { ApiError, type Api } from "../../src/shared";
+import { choiceRelays, publicRelays } from "../../../../packages/shared/src/mesh-relays";
+import type { MeshRelays } from "../../../../packages/shared/src/mesh-transport";
 import { ORIGIN, user } from "../fixtures";
 
 export const DEVICE = "d".repeat(43);
@@ -12,6 +14,7 @@ export interface StandIn {
   recoverySaved?: boolean;
   kind?: AppMesh["kind"];
   identity?: Partial<MeshIdentity>;
+  busy?: boolean;
 }
 
 const WATCH_MS = 1500;
@@ -68,10 +71,19 @@ export function standInMesh(options: StandIn = {}): MeshOpener {
       devices: [{ key: DEVICE, kind: options.kind ?? "app", name: "This device", you: true }, { key: OTHER_DEVICE, kind: "host", name: "ada-mac", you: false }],
       ...options.identity,
     });
+    const browser = options.kind === "browser";
+    let relays: MeshRelays = browser ? "default" : publicRelays();
     const mesh: AppMesh = {
       kind: options.kind ?? "app",
       device: DEVICE,
       api,
+      relays: () => relays,
+      async useRelays(choice) {
+        await answer("/api/stand-in/relays", { method: "POST", body: { choice: choice ?? null } });
+        if (options.busy) return false;
+        relays = choice ? choiceRelays(choice, { browser }) : browser ? "default" : publicRelays();
+        return true;
+      },
       identity: async () => (enrolled || options.removed ? identity() : undefined),
       async enrol(code) {
         await answer("/api/stand-in/enrol", { method: "POST", body: { code } });

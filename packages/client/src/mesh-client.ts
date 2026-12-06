@@ -204,6 +204,15 @@ export class MeshClient {
 
   address(): MeshAddress { return this.endpoint.address(); }
 
+  relays(): MeshRelays { return this.endpoint.relays(); }
+
+  async useRelays(relays: MeshRelays, options: { waitMs?: number } = {}): Promise<boolean> {
+    if (this.#closed) throw new MeshError(503, "This device's mesh is closed");
+    const reopened = await this.endpoint.reopen(relays, options);
+    if (reopened) this.#soon();
+    return reopened;
+  }
+
   onChange(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => { this.#listeners.delete(listener); };
