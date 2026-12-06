@@ -63,6 +63,9 @@ jobs:
             type=raw,value=latest,enable=${{ needs.check.outputs.prerelease == 'false' }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         id: build
+        # A PEM key spans lines, which secret-envs passes as it is.
+        env:
+          APP_UPDATE_SIGNING_KEY: ${{ secrets.APP_UPDATE_SIGNING_KEY }}
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -75,8 +78,8 @@ jobs:
           build-args: |
             PIKIBUN_VERSION=${{ needs.check.outputs.version }}
             WEB_SIGNING=required
-          secrets: |
-            app_update_signing_key=${{ secrets.APP_UPDATE_SIGNING_KEY }}
+          secret-envs: |
+            app_update_signing_key=APP_UPDATE_SIGNING_KEY
           cache-from: type=gha
           cache-to: type=gha,mode=max
       # The signed manifest and its signature, published with the release beside the image that serves them, so a

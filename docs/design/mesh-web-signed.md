@@ -221,3 +221,7 @@ serves no manifest: no release with signed builds is deployed yet.
 - **The app saying which build it runs.** The page says nothing for an unsigned build, as before, and only blocks or
   notes a refusal for a signed one. **Proposed**: Settings shows the build's version and whether it is signed and kept.
 - **What the person does.** Nothing checks that a blocked page's person removes the browser.
+- **The 3D viewer's script.** The viewer runs in a sandboxed frame of its own ([why](security-rationale.md)), which
+  loads `/model-viewer.js`. Where that frame has the page's origin, the worker controls it and the file is the kept
+  one; where it has an opaque one, the file comes from the site unchecked and runs without the origin's storage, so
+  without the key. Which of the two it is wasn't measured.
