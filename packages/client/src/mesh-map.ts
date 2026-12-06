@@ -58,6 +58,8 @@ logs("PUT", `${W}/network/devices/:device`, "Turning a member's device off in a 
 logs("GET PUT", `${W}/network/requests`, "Whether a workspace takes requests to join by its link, a setting in its log, and who waits: asked of its owners' and admins' hosts, which keep the requests", true);
 logs("POST DELETE", `${W}/network/requests/:person`, "Letting in someone who asked to join, with a role in the workspace's log, or refusing them on the hosts that keep their request", true);
 logs("GET", `${W}/network/link`, "A workspace's link to ask to join by: its ID and where its owners' and admins' hosts are reached", true);
+logs("GET PUT", `${W}/relays`, "The relays a workspace's owners and admins name for every device of its members, a setting in its log, and the relay each member's host is reached at", true);
+logs("GET", "/api/relays/workspaces", "The relays this device's workspaces name, which it uses in place of its own choice", true);
 logs("POST", "/api/workspaces/ask", "Asking to join a workspace by its network's link, of the hosts it names, and learning the answer", true);
 logs("PUT", `${W}/follow`, "Choosing which successor to follow where a workspace's first owner named two", true);
 logs("GET POST", `${W}/tool-groups`, "A workspace's tool groups, settings in its log");

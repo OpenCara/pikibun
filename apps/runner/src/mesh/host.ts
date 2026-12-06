@@ -4,7 +4,8 @@ import { readFile, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { nearbyAnswer, type NearbyAnswer } from "../../../../packages/shared/src/mesh-nearby.js";
-import { publicRelays } from "../../../../packages/shared/src/mesh-relays.js";
+import { publicRelays, type RelayPolicy } from "../../../../packages/shared/src/mesh-relays.js";
+import { RelayFollower, type RelayFollowing } from "../../../../packages/shared/src/mesh-relay-policy.js";
 import { isMeshSessionRequest, parseMeshAddress, validRelayUrl, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
 import { MeshEndpoint, MeshError, type MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys.js";
@@ -146,6 +147,7 @@ export class HostMesh {
   #runtime?: SessionRuntime;
   #nearby?: NearbyServing;
   #relay?: ServedRelay;
+  #relays?: RelayFollower;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: HostLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
     private readonly hooks: HostMeshHooks) {
@@ -186,9 +188,9 @@ export class HostMesh {
     });
     let runtime: SessionRuntime | undefined;
     try {
-      const reviewing: { sessions?: MeshSessions } = {};
+      const reviewing: { sessions?: MeshSessions; relays?: RelayFollower } = {};
       logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
-        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); } });
+        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); void reviewing.relays?.check(); } });
       const failures = new FailureLog(hooks.log);
       if (options.enrol !== undefined) await enrolled(logs, options.enrol, (context, error) => failures.report(context, error));
       const person = await logs.person();
@@ -208,13 +210,25 @@ export class HostMesh {
       const mesh = new HostMesh(endpoint, logs, sessions, person, join(directory, STATUS_FILE), hooks);
       mesh.#runtime = runtime;
       mesh.#relay = served;
+      const own = relays ?? "default";
+      mesh.#relays = new RelayFollower(endpoint, logs, {
+        own: () => own,
+        arrange: chosen => (served && chosen.includes(served.url) ? ownRelayFirst(served.url, chosen) : chosen),
+        log: hooks.log ?? stderrLine,
+        report: (context, error) => mesh.#failures.report(context, error),
+      });
+      reviewing.relays = mesh.#relays;
       started = mesh;
+      if (options.background === false) await mesh.#relays.check();
       if (options.background !== false) void runtime?.resume?.().catch(error => mesh.#failures.report("Resuming the mesh's sessions failed", error));
       mesh.#warnUnintroduced = options.enrol !== undefined;
       mesh.#record(pending.at(-1) ?? endpoint.address());
       await mesh.#recording;
       if (options.nearby) await mesh.#serveNearby(options.nearby === true ? {} : options.nearby, options.name);
-      if (options.background !== false) mesh.#background(directory, options.syncMs ?? SYNC_MS);
+      if (options.background !== false) {
+        mesh.#background(directory, options.syncMs ?? SYNC_MS);
+        mesh.#relays.start();
+      }
       return mesh;
     } catch (error) {
       await endpoint.close();
@@ -229,6 +243,12 @@ export class HostMesh {
   get nearbyPort(): number | undefined { return this.#nearby?.port; }
 
   get relay(): ServedRelay | undefined { return this.#relay; }
+
+  followRelays(): Promise<RelayFollowing> {
+    return this.#relays!.check();
+  }
+
+  get relayPolicy(): RelayPolicy | undefined { return this.#relays?.policy; }
 
   address(): MeshAddress { return this.endpoint.address(); }
 
@@ -295,6 +315,7 @@ export class HostMesh {
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.#relays?.stop();
     this.#control?.stop();
     for (const timer of this.#timers) clearTimeout(timer);
     this.logs.close();

@@ -47,6 +47,7 @@ import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
 import { FORMER_AT_ONCE, type FormerBrought, type FormerSessions } from "../../../packages/shared/src/mesh-former.js";
 import { KEYCHAIN_FILE, keychainNames, keychainOf, sealState, StateSeal, systemKeychain, unsealState } from "./mesh/sealed.js";
 import { diskEncryption, diskWarning } from "./disk-encryption.js";
+import { parseWorkspaceRelays, relayDescription, WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../../packages/shared/src/mesh-relays.js";
 import { ConnectorSetupError } from "./protocol.js";
 
 const HELP = `Usage: pikibun mesh <command> [options]
@@ -177,6 +178,11 @@ Workspaces:
                           any public host, nothing, or the domains listed (*.example.com
                           for subdomains) with the package registries unless
                           --no-registries. Without one, show it
+  relays WORKSPACE [RELAY...]
+                          The relays every device of its members uses, whatever its
+                          person chose: as an owner or admin, name them by their
+                          addresses, or let members choose again with --clear.
+                          Without one, show them
   offers WORKSPACE        What its members offer it (hosts and credentials), and what its
                           owners and admins answered
   accept WORKSPACE OFFER  As an owner or admin, accept an offer, named by its ID, the
@@ -981,7 +987,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
     "passphrase-file": { type: "string" }, replace: { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
-    delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" }, all: { type: "boolean" },
+    delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" }, all: { type: "boolean" }, clear: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -1547,6 +1553,26 @@ export async function meshMain(given: string[], write: Write = text => { process
     const set = await act<Announced & { policy: NetworkPolicy }>(context, { type: "network", workspace,
       policy: { mode, domains: mode === "allowlist" ? rest.slice(2).map(domain => domain.toLowerCase()) : [], packageRegistries: mode === "off" ? false : values["no-registries"] !== true } }, "dial");
     write(`Beside its repositories, its sandboxed sessions now reach ${said(set.policy)}. Running sessions pick that up within a minute.\n${reached(set)}\n`);
+    return;
+  }
+  if (command === "relays" && rest.length >= 1) {
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    const shown = (relays: readonly string[]) => relays.map(url => relayDescription(url)).join(", ");
+    if (rest.length === 1 && !values.clear) {
+      const relays = parseWorkspaceRelays((await logs.store.workspace(workspace))?.settings[WORKSPACE_RELAYS_SETTING]);
+      write(relays ? `Every device of its members is reached through ${shown(relays)}.\n` : "It names no relays: each member's devices use the relays their person chose, or iroh's public relays.\n");
+      const status = await runningHost(context.directory);
+      if (status) write(`This host is reached ${status.address.relay ? `through ${relayDescription(status.address.relay)}` : "through no relay"}.\n`);
+      return;
+    }
+    if (values.clear && rest.length > 1) throw new ConnectorSetupError("relays WORKSPACE --clear takes no relay.");
+    const given = rest.slice(1);
+    const problem = values.clear ? undefined : workspaceRelaysProblem(given);
+    if (problem) throw new ConnectorSetupError(`${problem}.`.replace(/\.\.$/, "."));
+    const value = values.clear ? null : workspaceRelaysValue(given);
+    const announced = await act<Announced>(context, { type: "setting", workspace, key: WORKSPACE_RELAYS_SETTING, value }, "dial");
+    write(`${value ? `Every device of its members is reached through ${shown(value.relays)} from when it hears of this, within a minute while it runs, whatever relays its person chose. Each relay must let the workspace's members through.`
+      : "Its members' devices use the relays their person chose again, from when they hear of this."}\n${reached(announced)}\n`);
     return;
   }
   if (command === "offers" && takes(1)) {

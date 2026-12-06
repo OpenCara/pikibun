@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 261 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 74 are asked of a host, 2 are kept on the device, 50 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 35 are new: 29 the logs', 4 asked of a host, and 2 the device's.
+The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 74 are asked of a host, 2 are kept on the device, 50 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 38 are new: 32 the logs', 4 asked of a host, and 2 the device's.
 
-### Asked of the logs this device keeps (80)
+### Asked of the logs this device keeps (83)
 
 | The app asks | What it is |
 |---|---|
@@ -69,6 +69,8 @@ The table has 261 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET, PUT /api/workspaces/:workspace/network/requests` | Whether a workspace takes requests to join by its link, a setting in its log, and who waits: asked of its owners' and admins' hosts, which keep the requests (new) |
 | `POST, DELETE /api/workspaces/:workspace/network/requests/:person` | Letting in someone who asked to join, with a role in the workspace's log, or refusing them on the hosts that keep their request (new) |
 | `GET /api/workspaces/:workspace/network/link` | A workspace's link to ask to join by: its ID and where its owners' and admins' hosts are reached (new) |
+| `GET, PUT /api/workspaces/:workspace/relays` | The relays a workspace's owners and admins name for every device of its members, a setting in its log, and the relay each member's host is reached at (new) |
+| `GET /api/relays/workspaces` | The relays this device's workspaces name, which it uses in place of its own choice (new) |
 | `POST /api/workspaces/ask` | Asking to join a workspace by its network's link, of the hosts it names, and learning the answer (new) |
 | `PUT /api/workspaces/:workspace/follow` | Choosing which successor to follow where a workspace's first owner named two (new) |
 | `GET, POST /api/workspaces/:workspace/tool-groups`<br>`PATCH, DELETE /api/workspaces/:workspace/tool-groups/:group` | A workspace's tool groups, settings in its log |
