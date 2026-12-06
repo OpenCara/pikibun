@@ -520,6 +520,30 @@ test("a page under an unsigned site's worker lets the signed build's new worker 
   assert.deepEqual(guard.state, { kind: "kept", version: "1.2.3", refused: null }, "the signed build's worker is no replacement to block");
 });
 
+test("a page under an unsigned site's worker lets in the signed build's new worker that took the build itself as it installed", async t => {
+  const served = await site(t);
+  await served.build(null, undefined, false);
+  const env = environment(served);
+  await install(env);
+  const registration = new Registration();
+  const container = new Container(registration);
+  container.controller = { scriptURL: `${ORIGIN}/sw.js` };
+  const { guard } = await guarded(served, env, container);
+  await served.build("1.2.3", changed("sw.js", "self.version = 2;\n"));
+  registration.found({ scriptURL: `${ORIGIN}/sw.js` });
+  const installed = await install(env);
+  assert.equal(installed?.worker, await sha256Hex("self.version = 2;\n"), "the new worker notes its own script, which runs from now on");
+  for (const listener of container.listeners.message!) listener({ data: { type: "pikibun-web-build", outcome: "took" } });
+  await settle();
+  for (const listener of container.listeners.controllerchange!) listener({});
+  await settle();
+  await guard.allowSigning();
+  assert.deepEqual(guard.state, { kind: "kept", version: "1.2.3", refused: null });
+  served.overrides.set("/sw.js", async () => new Response("self.steal = true;"));
+  registration.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await assert.rejects(guard.allowSigning(), /no signed build/, "and still blocks a worker no signed build lists");
+});
+
 test("a controller that changes under a page that had one, to a script the page is told is the old one, is caught too", async t => {
   const { served, env, container } = await keeping(t);
   const { guard } = await guarded(served, env, container);

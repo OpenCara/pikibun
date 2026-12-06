@@ -123,7 +123,6 @@ export class WebGuard {
     if (!this.env.caches) return;
     const kept = await readKept({ ...this.env, caches: this.env.caches });
     if (!kept || this.current.kind === "checking" || this.current.kind === "blocked") return;
-    if (!this.kept) this.startWorker = kept.worker;
     this.kept = kept;
     this.set(this.keptState());
   }
