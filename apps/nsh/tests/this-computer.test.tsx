@@ -725,6 +725,45 @@ describe("Local hosts", () => {
     await app.waitFor("id:local-host-stop-default");
   });
 
+  test("a local host takes this device's relays, unless it is given its own on its page, from its next start", async () => {
+    const { app, sent, showsText } = await openPanel({ enrolled: MINE }, {
+      [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "This Mac", sandbox: "none" }]),
+      "pikibun.relays": JSON.stringify({ iroh: false, named: ["https://relay.pikibun.com/"] }),
+    });
+    await app.waitFor("id:local-host-open-default");
+    await app.press("id:local-host-open-default");
+    await app.waitFor("id:this-computer-relays-device");
+    await app.waitUntil(() => showsText("This device's relays, as chosen under Relays: relay.pikibun.com."));
+    app.onDialog(() => "Run unsandboxed");
+    await app.press("id:this-computer-start");
+    await app.waitFor("id:this-computer-stop");
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "This Mac", unsandboxedConsent: true, relays: ["https://relay.pikibun.com/"] }));
+    await app.press("id:this-computer-relays-whose-own");
+    await app.waitFor("id:this-computer-relays-choice-mode-none");
+    await app.press("id:this-computer-relays-choice-mode-none");
+    await app.press("id:this-computer-relays-save");
+    await app.waitUntil(() => showsText("Saved: This Mac uses its own relays from its next start: stop it and start it again to take them now."));
+    expect((JSON.parse(app.storage()[HOSTS_KEY]!) as { relays?: unknown }[])[0]?.relays).toEqual({ iroh: false, named: [] });
+    await app.press("id:this-computer-stop");
+    await app.waitFor("id:this-computer-start");
+    await app.press("id:this-computer-start");
+    await app.waitUntil(() => sent().includes(JSON.stringify({ type: "start", name: "This Mac", unsandboxedConsent: true, relays: "none" })));
+    await app.press("id:this-computer-relays-whose-device");
+    await app.press("id:this-computer-relays-save");
+    await app.waitUntil(() => (JSON.parse(app.storage()[HOSTS_KEY]!) as { relays?: unknown }[])[0]?.relays === undefined);
+  });
+
+  test("a local host with no relays chosen, on a device with none chosen, is started as before: by its own environment", async () => {
+    const { app, sent } = await openPanel({ enrolled: MINE }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "This Mac", sandbox: "none" }]) });
+    app.onDialog(() => "Run unsandboxed");
+    await app.waitFor("id:local-host-start-default");
+    await app.press("id:local-host-start-default");
+    await app.waitFor("id:local-host-stop-default");
+    expect(sent()).toContain(JSON.stringify({ type: "start", name: "This Mac", unsandboxedConsent: true }));
+    expect(validHostConfigs([{ id: "a", name: "A", sandbox: "none", relays: { iroh: true, named: ["ftp://x.example"] } }], "macos")[0]?.relays).toBeUndefined();
+    expect(validHostConfigs([{ id: "a", name: "A", sandbox: "none", relays: { iroh: true, named: ["relay.example.com"] } }], "macos")[0]?.relays).toEqual({ iroh: true, named: ["https://relay.example.com/"] });
+  });
+
   test("a host started while npm updates the command keeps the warning until it is stopped, and its next start runs the new command", async () => {
     const { app, sent, showsText } = await openPanel({ enrolled: MINE, cliVersion: "0.40.0", reports: "0.38.0", npmMs: 1500 }, {
       [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "This Mac", sandbox: "none" }]),

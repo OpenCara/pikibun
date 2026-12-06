@@ -6,6 +6,10 @@ import { arch, platform } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixWebSite } from "./nsh-web-fixes.mjs";
+import { writeWebBuild } from "./sign-web.mjs";
+import { releasePublicKey } from "./sign-update.mjs";
+import { validVersion, WEB_WORKER } from "./web-build.mjs";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 export const NSH_VERSION = "v0.7.2";
 export const NSH_COMMIT = "0c29b5e3351128f489fe53bfb167160801707191";
@@ -346,7 +350,35 @@ function run(bin, args) {
   return result.status ?? 1;
 }
 
-export async function buildWeb(out = path.join(repository, "dist", "client")) {
+export const releaseKey = () => releasePublicKey().export({ format: "der", type: "spki" }).toString("base64");
+
+export function webBuildVersion(env = process.env) {
+  const version = env.PIKIBUN_VERSION?.trim() || null;
+  if (version !== null && !validVersion(version)) throw new Error(`PIKIBUN_VERSION is ${version}: a web build's version is a release's, such as 1.2.3 or 1.2.3-beta.1`);
+  return version;
+}
+
+export function withBase(site) {
+  const index = path.join(site, "index.html");
+  const html = readFileSync(index, "utf8");
+  if (/<base\s[^>]*\bhref\s*=/i.test(html)) return;
+  if (!/<head>/i.test(html)) throw new Error("The web build's index.html has no <head> to put its <base> in");
+  const based = html.replace(/<head>/i, '<head>\n<base href="/">');
+  writeFileSync(index, based);
+  if (existsSync(`${index}.br`)) writeFileSync(`${index}.br`, brotliCompressSync(based, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
+  if (existsSync(`${index}.gz`)) writeFileSync(`${index}.gz`, gzipSync(based, { level: 9 }));
+}
+
+export async function buildServiceWorker(site, { publicKey = releaseKey() } = {}) {
+  const { build } = await import("esbuild");
+  await build({
+    absWorkingDir: repository, entryPoints: [path.join("scripts", "web-worker.ts")], outfile: path.join(site, WEB_WORKER),
+    bundle: true, platform: "browser", format: "iife", target: "es2022", minify: true, legalComments: "none", logLevel: "warning",
+    define: { PIKIBUN_RELEASE_KEY: JSON.stringify(publicKey) },
+  });
+}
+
+export async function buildWeb(out = path.join(repository, "dist", "client"), { publicKey = releaseKey(), version = webBuildVersion() } = {}) {
   const bin = await nshBinary();
   await nshComponent("web");
   const staging = path.join(repository, "dist", ".nsh-web");
@@ -356,23 +388,27 @@ export async function buildWeb(out = path.join(repository, "dist", "client")) {
   const [site] = readdirSync(staging);
   if (!site || !existsSync(path.join(staging, site, "index.html"))) throw new Error(`nsh package wrote no site into ${staging}`);
   fixWebSite(path.join(staging, site));
-  for (const name of ["sw.js", "favicon.svg"]) cpSync(path.join(app, "web", name), path.join(staging, site, name));
-  await meshPage(path.join(staging, site));
+  withBase(path.join(staging, site));
+  cpSync(path.join(app, "web", "favicon.svg"), path.join(staging, site, "favicon.svg"));
+  await buildServiceWorker(path.join(staging, site), { publicKey });
+  await meshPage(path.join(staging, site), { publicKey });
   cpSync(path.join(app, "src", "assets", "model-viewer.js"), path.join(staging, site, "model-viewer.js"));
+  writeWebBuild(path.join(staging, site), version);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(path.dirname(out), { recursive: true });
   cpSync(path.join(staging, site), out, { recursive: true });
   rmSync(staging, { recursive: true, force: true });
-  console.error(`The web app is in ${path.relative(repository, out) || out}.`);
+  console.error(`The web app is in ${path.relative(repository, out) || out}, ${version ? `build ${version}` : "with no version"}, unsigned: ${version ? "node scripts/sign-web.mjs signs it with the release key (APP_UPDATE_SIGNING_KEY)" : "a release build sets PIKIBUN_VERSION, and the release signs it"}.`);
 }
 
 export const MESH_WASM_FILES = Object.freeze(["mesh_wasm.js", "mesh_wasm_bg.wasm"]);
 
-export async function meshPage(site) {
+export async function meshPage(site, { publicKey = releaseKey() } = {}) {
   const [{ build }, { buildMeshWasm, pkgDirectory }] = await Promise.all([import("esbuild"), import("../packages/mesh-wasm/build.mjs")]);
   await build({
     absWorkingDir: repository, entryPoints: [path.join("scripts", "mesh-page.ts")], outfile: path.join(site, "mesh-page.js"),
     bundle: true, platform: "browser", format: "esm", target: "es2022", minify: true, legalComments: "none", logLevel: "warning",
+    define: { PIKIBUN_RELEASE_KEY: JSON.stringify(publicKey) },
   });
   if (!MESH_WASM_FILES.every(name => existsSync(path.join(pkgDirectory, name)))) buildMeshWasm({ quiet: true });
   for (const name of MESH_WASM_FILES) cpSync(path.join(pkgDirectory, name), path.join(site, name));

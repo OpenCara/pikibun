@@ -50,7 +50,7 @@ jobs:
           if [ ! -s "$RUNNER_TEMP/changed" ] || grep -qvE '(\.md$|^docs/images/|^LICENSE$)' "$RUNNER_TEMP/changed"; then code=true; fi
           # What the image is built from, as the Dockerfile copies it, and this workflow.
           image=false
-          if grep -qE '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|packages/cli/package\.json|apps/server/|apps/nsh/|packages/shared/|packages/client/|packages/mesh-wasm/|scripts/nsh\.mjs|scripts/nsh-web-fixes\.mjs|scripts/mesh-page\.ts|scripts/build-server\.mjs|\.github/workflows/ci\.yml)' "$RUNNER_TEMP/changed"; then image=true; fi
+          if grep -qE '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|packages/cli/package\.json|apps/server/|apps/nsh/|packages/shared/|packages/client/|packages/mesh-wasm/|scripts/nsh\.mjs|scripts/nsh-web-fixes\.mjs|scripts/mesh-page\.ts|scripts/web-[a-z]+\.(ts|mjs)|scripts/sign-(web|update)\.mjs|scripts/verify-web\.mjs|scripts/build-server\.mjs|\.github/workflows/ci\.yml)' "$RUNNER_TEMP/changed"; then image=true; fi
           { echo "code=$code"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
           echo "Code: $code. Container image: $image."
 
@@ -272,8 +272,9 @@ jobs:
   # packages/mesh-wasm pins, then its proof in the runner's Chrome: the mesh's client (packages/client) in a page,
   # against a host that runs iroh's Node.js binding, through iroh's relay started on the runner (no test here depends
   # on the internet's relays). Then the web build, which is that client with the app on it: in the runner's Chrome
-  # against a host behind the same relay, under the page's Content-Security-Policy; and the published CLI, which
-  # ships the web build.
+  # against a host behind the same relay, under the page's Content-Security-Policy; the service worker that keeps a
+  # browser to a signed build, in the same Chrome against a site that changes what it serves
+  # (docs/design/mesh-web-signed.md); and the published CLI, which ships the web build.
   mesh-wasm:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -329,6 +330,10 @@ jobs:
       - run: pnpm test:client-web
       # The NSH web client into dist/client.
       - run: pnpm build
+      # The build signed with a key made for the run, served by the account service's own static handler, and changed
+      # under the browser: what the worker keeps, refuses and can't stop (docs/design/mesh-web-signed.md).
+      - name: A service worker keeps the page to a signed build
+        run: node --import tsx scripts/web-worker-proof.ts --json "$RUNNER_TEMP/web-worker-proof.json"
       # The published CLI: a host's commands, with nothing of a Pikibun server in it.
       - run: pnpm --filter pikibun run build
       - run: node packages/cli/dist/pikibun.js connect --help
@@ -337,7 +342,9 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: mesh-browser-proof
-          path: ${{ runner.temp }}/mesh-browser-proof.json
+          path: |
+            ${{ runner.temp }}/mesh-browser-proof.json
+            ${{ runner.temp }}/web-worker-proof.json
           if-no-files-found: ignore
           retention-days: 14
 
@@ -368,6 +375,9 @@ jobs:
           curl -fsSI http://127.0.0.1:8787/ | grep -qi "content-security-policy:.*'wasm-unsafe-eval'"
           curl -fsS http://127.0.0.1:8787/ | grep -q '<base href="/">'
           curl -fsSI http://127.0.0.1:8787/sw.js | grep -qi 'content-type: text/javascript'
+          # The image's web build is served as its manifest lists it, every file and the page at the root; a CI build
+          # is unsigned, which verify-web says.
+          node scripts/verify-web.mjs http://127.0.0.1:8787
           curl -fsSI -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: preview.pikibun.example' http://127.0.0.1:8787/ | grep -qi "content-security-policy:.*'wasm-unsafe-eval'"
           curl -fsS -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: preview.pikibun.example' http://127.0.0.1:8787/ | grep -q '<base href="/">'
           curl -fsS -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: pikibun.example' http://127.0.0.1:8787/api/health | grep -q '"databaseProvider":"sqlite"'

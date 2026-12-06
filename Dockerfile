@@ -40,17 +40,29 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/cli/package.json packages/cli/
 RUN npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')" && pnpm install --frozen-lockfile --ignore-scripts
-COPY scripts/nsh.mjs scripts/nsh-web-fixes.mjs scripts/
+COPY scripts/nsh.mjs scripts/nsh-web-fixes.mjs scripts/sign-web.mjs scripts/sign-update.mjs scripts/web-build.mjs scripts/
 # Cache the verified SDK independently of client sources; frontend edits should not redownload a large release.
 RUN node --input-type=module -e "import { nshBinary, nshComponent } from './scripts/nsh.mjs'; await nshBinary(); await nshComponent('web');"
 COPY apps/nsh apps/nsh
 COPY packages/shared packages/shared
 COPY packages/client packages/client
-COPY scripts/mesh-page.ts scripts/
+COPY scripts/mesh-page.ts scripts/web-guard.ts scripts/web-keeper.ts scripts/web-worker.ts scripts/
 COPY packages/mesh-wasm/build.mjs packages/mesh-wasm/
 COPY packages/mesh-wasm/src packages/mesh-wasm/src
 COPY --from=mesh-wasm /app/packages/mesh-wasm/pkg packages/mesh-wasm/pkg
-RUN pnpm build:client
+# The release's version goes into the build's manifest (web-build.json), which the service worker reads to refuse an
+# older build; a local build has none, and is a development build (docs/design/mesh-web-signed.md).
+ARG PIKIBUN_VERSION=
+RUN PIKIBUN_VERSION="$PIKIBUN_VERSION" pnpm build:client
+# The release signs the manifest with the key the desktop updates are signed with, passed as the secret
+# app_update_signing_key (release-server.yml); scripts/sign-web.mjs checks it against the public key the page carries
+# first. Without the secret the build stays unsigned, as any build of one's own is, unless WEB_SIGNING=required, which
+# the release sets so that a missing secret fails it instead of shipping an unsigned page.
+ARG WEB_SIGNING=optional
+RUN --mount=type=secret,id=app_update_signing_key,env=APP_UPDATE_SIGNING_KEY \
+  if [ -n "$APP_UPDATE_SIGNING_KEY" ]; then node scripts/sign-web.mjs dist/client; \
+  elif [ "$WEB_SIGNING" = required ]; then echo "WEB_SIGNING=required, and no app_update_signing_key secret was passed: the web build would be unsigned." >&2; exit 1; \
+  else echo "The web build is unsigned: no app_update_signing_key secret was passed."; fi
 
 FROM base AS build
 # Only the server's and the host's manifests: pnpm installs just the workspaces present.

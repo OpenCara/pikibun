@@ -511,7 +511,9 @@ it.
 - **Step 7, relays of our own**: a host with a public address serves iroh's relay beside its endpoint, for the
   devices of its person and of its workspaces' members, and uses it first (`pikibun connect --serve-relay`); and what
   `relay.pikibun.com` needs to be served, a private relay that asks the console whom to carry, and isn't served yet
-  ([Relays of our own](mesh-relays.md)).
+  ([Relays of our own](mesh-relays.md)); and an app's or a browser's own choice of relays under Settings → Relays,
+  which the hosts the desktop app starts take too, with the relay that carries each connection to a host named and
+  marked as public or private ([choosing relays from the app](mesh-relays.md#choosing-relays-from-the-app)).
 - **Step 7, notifications**: a session's host tells its owner and its latest sender when it waits for them, finishes
   or fails, in a feed their apps read and by Web Push that their own hosts send with VAPID keys of their own;
   nothing pushes to the phone apps, and incoming webhooks and share links are proposed

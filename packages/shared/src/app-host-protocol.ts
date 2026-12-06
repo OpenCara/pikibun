@@ -46,6 +46,7 @@ export interface StartRequest extends DevelopmentOptions, IsolationOptions {
   name?: string;
   unsandboxedConsent?: boolean;
   models?: { provider: string; modelId: string }[];
+  relays?: "public" | "none" | string[];
 }
 
 export interface StopRequest { type: "stop"; id: number }

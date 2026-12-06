@@ -24,4 +24,9 @@ export function targetLock(modules: Readonly<Record<string, NshModule | NshPathM
 export function releaseAsset(url: string, options?: { attempts?: number; delayMs?: number }): Promise<Buffer>;
 export function checkAsset(asset: string, bytes: Uint8Array): void;
 export function unpackPinned(asset: string, partial: string, what: string): Promise<void>;
-export function buildWeb(out?: string): Promise<void>;
+export function buildWeb(out?: string, options?: { publicKey?: string; version?: string | null }): Promise<void>;
+export function buildServiceWorker(site: string, options?: { publicKey?: string }): Promise<void>;
+export function meshPage(site: string, options?: { publicKey?: string }): Promise<void>;
+export function withBase(site: string): void;
+export function webBuildVersion(env?: Readonly<Record<string, string | undefined>>): string | null;
+export function releaseKey(): string;

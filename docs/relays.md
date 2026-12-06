@@ -2,7 +2,25 @@
 
 Hosts, apps and browsers talk directly where their networks allow, and through a **relay** otherwise ([the host's endpoint](hosts.md#the-hosts-endpoint)). A relay sees who talks to whom and never what: everything is encrypted between the two ends. By default every host and app uses iroh's public relays, which iroh limits in rate and meant for development. Pikibun's own, `relay.pikibun.com`, is private: a host or app uses it only where it is named ([below](#relaypikibuncom)).
 
+Each device chooses its own relays: a host with `--relay` ([Hosts](hosts.md#the-hosts-endpoint)), an app or a browser under **Settings → Relays** ([below](#choosing-relays-in-the-app)). The app names the relay each connection to a host goes through, and marks it as iroh's public relay or a private one.
+
 Run one of your own where your team depends on a relay: members who use Pikibun in a browser (a browser connects only through a relay), phones on mobile networks, or computers behind NATs that never meet directly. What it learns and what it can refuse: [the design](design/mesh-relays.md#what-a-relay-of-ones-own-learns-and-what-it-can-refuse).
+
+## Choosing relays in the app
+
+**Settings → Relays**, under **This device**, chooses this device's relays:
+
+- **iroh's public**: iroh's public relays, the default.
+- **Named**: only the relays you name by address: `relay.pikibun.com` is offered as a choice ([below](#relaypikibuncom)), or one of your own ([beside your host](#a-relay-beside-your-host)). Addresses are checked as a host's `--relay` is: `https://`, or `http://` for a relay without a certificate.
+- **Both**: the relays you name, and iroh's.
+- **None**: no relay. The device reaches hosts only by a direct path, on a LAN, a Tailscale or ZeroTier network, or an address the two can dial; a host elsewhere can't be reached, and can't reach it.
+
+**Use these relays** keeps the choice on this device, not in your logs or your backup, and opens the device's endpoint again with them at once, with the same key. Where a request is under way and doesn't end within five seconds, it leaves the endpoint as it is and says that the relays apply the next time Pikibun opens. A choice the endpoint can't open with is said why and not kept. **Use iroh's, the default** forgets the choice.
+
+- **What it changes.** Where this device is reached (its address names the relay it keeps as its home), and which relay carries its connections where no direct path is found. **A host is still reached at the relay its own address names**, whatever this device chose: to keep a team off iroh's relays, its hosts choose too.
+- **The hosts the desktop app starts** (**Local hosts**) use this device's relays, from their next start, unless one is given its own on its page (**Relays: Its own**). One with neither starts as before, by `PIKIBUN_MESH_RELAYS` or iroh's.
+- **In a browser** the choices are what a browser can use: no **None**, as a browser reaches its peers only through a relay; only `https://` relays from a page served over HTTPS; and not `relay.pikibun.com`, which carries no browser. A relay a browser names must also be one its page's Content-Security-Policy lets it reach (`connect-src`, as `https://` and `wss://`), which whoever serves the page sets; one it doesn't is never reached, and **Use the page's relays** goes back. Without a choice, a browser uses the relays its page names (`mesh.json` beside it), or iroh's.
+- **Which relay carries a connection.** **Settings → Hosts** says, for each connected host, whether it is reached directly or through a relay, and names the relay: `Relay through euc1-1.relay.n0.iroh.link (iroh's, public)`, `Relay through relay.pikibun.com (private)`. Where any of your hosts is reached through one of iroh's public relays, a note under the list says so and points to **Relays**, whose page lists the hosts reached through a relay, and which.
 
 ## A relay beside your host
 

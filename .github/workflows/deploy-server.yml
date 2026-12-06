@@ -175,3 +175,21 @@ jobs:
           DEPLOY_URL: ${{ vars.DEPLOY_URL }}
           DEPLOY_IMAGE: ${{ steps.image.outputs.name }}
         run: node scripts/deploy-smoke.mjs
+      # Every file of the web build the origin serves, and the page at its root, against the build's signed manifest
+      # (docs/design/mesh-web-signed.md), and the manifest's version against the image's tag. An image from before
+      # signed web builds serves no manifest, which is only warned about, so that going back to one still deploys.
+      - name: Verify the production client is the signed web build
+        if: steps.config.outputs.configured == 'true' && inputs.target != 'preview' && vars.DEPLOY_URL != ''
+        env:
+          DEPLOY_URL: ${{ vars.DEPLOY_URL }}
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          reference="${IMAGE%%@*}"
+          version="${reference##*:}"
+          if ! curl -fsSI "${DEPLOY_URL%/}/web-build.json" | grep -qi '^content-type: application/json'; then
+            echo "::warning::$DEPLOY_URL serves no web-build.json: an image from before signed web builds, whose page nothing can check."
+            exit 0
+          fi
+          args=("$DEPLOY_URL" --require-signed)
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then args+=(--version "$version"); fi
+          node scripts/verify-web.mjs "${args[@]}"

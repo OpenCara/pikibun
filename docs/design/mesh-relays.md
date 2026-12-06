@@ -6,7 +6,9 @@ beside a host. `pikibun connect --serve-relay` (`apps/runner/src/connect-cli.ts`
 keeps it running; `HostMesh` (`apps/runner/src/mesh/host.ts`) starts it before its endpoint and uses it first.
 `relay.pikibun.com` is a private relay that asks the console which devices it carries
 ([below](#relaypikibuncom)); what it needs to be served is in `deploy/relay` with a runbook in
-[Relays](../relays.md): the server, its name and its certificate are the project owner's. Every choice below that changes who may
+[Relays](../relays.md): the server, its name and its certificate are the project owner's. The app chooses a device's relays
+and names the relay each connection goes through ([below](#choosing-relays-from-the-app)), which closes gap 3 of
+[the evaluation of end-to-end encryption](mesh-e2ee.md#where-it-isnt-worst-first). Every choice below that changes who may
 use a relay is marked **Proposed**: it is built that way, and it is the owner's to confirm.
 
 ## Why
@@ -140,6 +142,97 @@ on the computer's own network as a user of its own, with only the right to bind 
   members, asking the console on the preview's loopback port, that its Compose file passes the token, and that the
   Dockerfile and CI install the same version the code names.
 
+## Choosing relays from the app
+
+Until this, a host chose its relays (`--relay`, `PIKIBUN_MESH_RELAYS`), and an app and a browser used iroh's public
+ones, or those a page's `mesh.json` named. Whoever used the app had no say, and wasn't told when a public relay
+carried a connection, though the Hosts page said when one was direct.
+
+### The setting
+
+**Settings → Relays**, under **This device** (`apps/nsh/src/settings/Relays.tsx`): iroh's public relays, relays named
+by address, both, or none. A choice is `{ iroh, named }` (`RelayChoice`, `packages/shared/src/mesh-relays.ts`), which
+`choiceRelays` turns into what an endpoint opens with: iroh's list (a browser's `default`), the named ones, the named
+ones then iroh's, or `none`.
+
+- **An address is checked as a host's is** (`validRelayUrl`): `https://`, or `http://` for a relay without a
+  certificate, as [decision 9](mesh.md#decisions) allows; no path, query or password. A bare name is read as
+  `https://`. One of iroh's own isn't named: it is chosen as iroh's. At most eight.
+- **A browser is offered what a browser can use**: no **None**; an `http://` relay only from a page served over plain
+  HTTP, as a page served over HTTPS opens no plain connection ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use));
+  and not `relay.pikibun.com`, which admits only the keys its workspaces' logs name, and a browser's connection key is
+  in none ([above](#who-may-use-it)). The page (`packages/client/src/mesh-page.ts`) checks the choice again and
+  falls back to its own relays where it fails. What the app can't check is the page's Content-Security-Policy, which
+  must name each relay as `https://` and `wss://` ([the page's policy](mesh-browser.md#relays-a-browser-can-use)):
+  a relay it doesn't name is never reached, and the browser reaches no host until it goes back to the page's relays.
+  The setting says so.
+- **Kept on the device**: `pikibun.relays` in Native Shell's storage (`apps/nsh/src/lib/relays.ts`). It is in no log
+  and no backup, and isn't one of a person's [private preferences](mesh-preferences.md#a-persons-private-preferences),
+  which go to their other devices: a phone and a desktop on different networks want different relays.
+  **Proposed**: that it stays per device.
+- **Where a browser's choice and its page's differ, the person's wins**: the page's `mesh.json` is used only where the
+  browser has no choice of its own, and **Use the page's relays** forgets it. **Proposed**, as whoever serves the page
+  chose its relays before ([the web build](mesh-app-screens.md#the-web-build)).
+
+### Applied by opening the endpoint again
+
+An endpoint's relays are fixed when iroh opens it. `MeshEndpoint.reopen` (`packages/shared/src/mesh-endpoint.ts`)
+closes its iroh endpoint and opens another with the same key and the new relays, in place, so that the logs, the
+client and the screens that hold the endpoint keep it. It drops its connections, as closing does; peers dial it again
+at its new address, which it publishes as it does any change of address, and a watch that was cut is followed again
+as after any lost connection. Where iroh can't open with the new relays, it opens again with the old ones and says why;
+where it can open with neither, it refuses every request (503) until a later choice opens it. The app keeps the choice
+only once the endpoint took it or put it off. An app or a page that can't open with the choice it kept opens with the default relays (iroh's, or the page's) instead, so that a choice iroh refuses can't keep
+the app from opening. A relay that is named and never answers isn't refused: the device is then reached through none.
+
+- **Only where that is safe**: an endpoint counts the requests and transfers under way (watches aren't counted:
+  they are started again by themselves). It waits up to five seconds for them to end, and new requests wait for the
+  swap; where they don't end, it leaves the endpoint as it is, and the app says that the relays apply the next time it
+  opens. A request cut halfway might have been carried out by the host without the app learning so, which is what this
+  avoids.
+- **The app says which**: "It opened its endpoint again with them" or "A request was under way, so the endpoint wasn't
+  opened again: it takes them the next time Pikibun opens". The native app opens with the stored choice
+  (`apps/nsh/src/lib/mesh-engine.ts`); the web build passes it to the page with `mesh.open`, and a change with
+  `mesh.relays`, a new name of the page's bridge (`apps/nsh/web/host.js`), not of the app's `/api/` map.
+
+### The hosts the desktop app starts
+
+A local host (`apps/nsh/src/lib/this-computer.ts`) starts with its own relays where its page under **Local hosts**
+gives it some (**Relays: Its own**, kept with the host's other settings), and otherwise with the device's choice where
+there is one. Either goes to the host in its start request (`relays`: `"public"`, `"none"` or a list), which the host
+checks as it checks `--relay` (`meshRelays`, `apps/runner/src/app-host.ts`) and takes over `PIKIBUN_MESH_RELAYS`. A host
+with neither starts as before. A host's relays change at its next start, as its models do; the page says so.
+
+### Which relay carries a connection
+
+Each transport the app uses says which path a connection is on, and now, for a relayed one, which relay:
+
+| Transport | Where | A relayed path's relay |
+|---|---|---|
+| iroh's Node.js binding (hosts, the console) | `apps/runner/src/mesh/iroh-transport.ts` | The selected path's `remoteAddr`, as `relay:URL`, read by `pathAddress` |
+| The native module (desktops, phones, the terminal) | `apps/nsh/ext/pikibun-mesh/src/connection.rs`, `apps/nsh/src/lib/mesh-engine.ts` | The selected path's `TransportAddr::Relay` |
+| WebAssembly (browsers) | `packages/mesh-wasm/src/lib.rs` | Added: the selected path's `TransportAddr::Relay` (or its IP address, for a direct one), which it didn't give before |
+
+`relayKind` calls a relay public where its name is iroh's (`*.n0.iroh.link`, `*.iroh.network`) and private otherwise;
+`relay.pikibun.com` is described as Pikibun's. The Hosts list, a host's page and a workspace's network say
+`Relay through euc1-1.relay.n0.iroh.link (iroh's, public)` or `Relay through relay.pikibun.com (private)`, and
+`pikibun mesh ping` "through iroh's public relay …" or "through Pikibun's private relay relay.pikibun.com"
+(`packages/shared/src/mesh-network.ts`). The console's own pages aren't changed. Where any of a person's hosts is reached through a public relay, a note under
+the Hosts list names those hosts and points to **Relays**, whose page lists every host reached through a relay.
+
+### What a relay still learns
+
+Choosing a relay moves what is learned to whoever runs it; it doesn't make a relay learn less:
+
+- **The relay that carries a connection is the one the dialled peer's address names**, not the dialler's. A device
+  that chose a private relay still reaches a host whose home is iroh's through iroh's, and the app says so. Keeping a
+  team off iroh's relays takes its hosts choosing too (`--relay`, `--serve-relay`, or the device's choice for the
+  hosts the app starts).
+- **Both** makes the relay that answers first this device's home, which may be iroh's.
+- **Whoever runs the chosen relay** learns what decision 9 says: the keys of both ends of each relayed connection,
+  their addresses, when and how much. A relay without a certificate shows the same to the network between.
+- **None** hides the device from every relay, and from every host it has no direct path to.
+
 ## What a relay of one's own learns, and what it can refuse
 
 As decision 9 says of every relay: it has no authority. iroh encrypts between the two endpoints, so a relay reads and
@@ -198,7 +291,36 @@ changes nothing that passes.
   closed, what it keeps across a restart, the relay's ping up and down; the access route's token, endpoint ID and
   failures; the administrators' routes, their CSRF check and audit.
 
+Choosing relays from the app:
+
+- `tests/mesh-relay-choice.test.ts`: which relays are iroh's and which private, and how each is named; the addresses a
+  device and a browser may name, and why one is refused; a choice read back strictly, turned into what an app, a
+  browser and a host open with, and read back from those; a host started with it taking it over its environment; the
+  page taking a browser's choice only where a browser can use it. Over iroh's Node.js binding on loopback: an endpoint
+  opened again keeps its key, listens afresh, publishes its new address, and reaches and is reached by its peer; one
+  with a request under way waits, opens nothing, and the request is answered; one that can't open with new relays
+  opens with its old ones and says why; one that can open with neither refuses requests until a later choice opens
+  it; a closed one refuses.
+- `tests/mesh-relay.test.ts`, against the relay binary: a connection made through a relay alone names that relay in
+  its path, as the app shows it. iroh moves to a direct path on loopback within about 100 ms, so the path is read as
+  the connection is made, in up to five tries; in every run here the first was on the relay.
+- `tests/helpers/mesh-transport-contract.ts`: a connection's path names the address it uses, direct for the Node.js
+  binding and the relay for WebAssembly, which CI's `mesh-wasm` job runs in Chrome against a local relay.
+- `tests/host-cli.test.ts`: a start request's relays are checked as `--relay` is, and a malformed list refused.
+- The app (`apps/nsh/tests/settings.test.tsx`, `this-computer.test.tsx`, in Native Shell's test runner and in
+  headless Chromium with `--target web`): the Hosts list and a host's page naming iroh's relay and a private one,
+  the note and its way to **Relays**; the setting refusing a path, one of iroh's own and, in a browser, a plain
+  relay or `relay.pikibun.com`, offering no **None** there, kept on the device, said to be applied at once, or at the
+  next start where the stand-in for the mesh says a request was under way, and forgotten again; a local host started
+  with the device's relays, with its own once given, and with none where neither was chosen.
+
 ## Not checked
+
+- **The native module and the WebAssembly reopening an endpoint**: `MeshEndpoint.reopen` was run over the Node.js
+  binding; the app's own transports open and close endpoints as they always did, which their conformance checks cover,
+  but the swap itself wasn't run in the native app or in a browser. The WebAssembly's new path address was compiled
+  for the host's target here (type-checked), and is built and run for WebAssembly only in CI.
+- **A device and a host on different computers through a chosen relay**, or `relay.pikibun.com` from the app.
 
 - **Let's Encrypt**: no certificate was asked for; the configuration is iroh's documented one, checked as text.
 - **QUIC address discovery in use**: the relay listened on its port; no peer was seen to learn its address from it,
