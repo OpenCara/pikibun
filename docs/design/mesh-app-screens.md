@@ -353,6 +353,10 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
 - **Its relays are the page's to name.** A file `mesh.json` beside the page, `{ "relays": ["https://…"] }`, names
   them; without it the page uses iroh's public relays. **Proposed**: whoever serves the page chooses its relays,
   as they choose the page.
+- **A release's build is signed, and a browser keeps to it.** The build lists every file in `web-build.json`; the
+  release signs it, and `sw.js` keeps a browser to the signed build it took, while the page's part stops signing
+  where the site replaces that worker ([signed web builds](mesh-web-signed.md)). Anyone's own build is unsigned, and
+  runs as before.
 - **Building it needs Rust**, for `packages/mesh-wasm` ([building it](mesh-browser.md#building-it)), unless its
   `pkg/` is already built. `pnpm build` therefore no longer runs on a computer with Node.js alone. The entry that
   joins the page's part to iroh's WebAssembly is `scripts/mesh-page.ts`: `packages/client` imports nothing but

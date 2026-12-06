@@ -1,7 +1,8 @@
 # End-to-end encryption in the mesh: an evaluation
 
-Status: an evaluation of the cut-over's branch as it is, with what it would take to close each gap. Nothing here is
-built; where a choice is the owner's to make, it is marked **Proposed**.
+Status: an evaluation of the cut-over's branch as it is, with what it would take to close each gap. Gap 1 is closed
+as far as a browser allows, by [signed web builds](mesh-web-signed.md); nothing else here is built. Where a choice
+is the owner's to make, it is marked **Proposed**.
 
 ## What "end to end" can mean for Pikibun
 
@@ -23,6 +24,7 @@ already, by its design ([decision 9](mesh.md#decisions)); the gaps are at its ed
 | Everything between a device and a host, and between two hosts: session requests, views and watches, logs, codes, credentials passed between trusted hosts, a session's parcel when it moves, lent MCP calls and document reads, credentials serving another host | iroh's QUIC connections (TLS 1.3), each end authenticated by its Ed25519 device key, which iroh proves (`apps/runner/src/mesh/iroh.ts`, `packages/shared/src/mesh-transport.ts`) | A relay forwards packets it can't read or change, and learns who talks to whom, from which address, when and how much ([relays](../relays.md)). Directly connected peers on a LAN or tailnet involve no relay |
 | A browser's connection to a host | The same iroh, in WebAssembly, over a WebSocket to a relay ([mesh-browser.md](mesh-browser.md#relays-a-browser-can-use)) | A browser has no direct path, so a relay always carries it and always learns the metadata |
 | A person's backup: recovery code, logs, private preferences | Sealed on the device with a passphrase: AES-256-GCM under PBKDF2-HMAC-SHA-256, 600,000 rounds (`packages/shared/src/mesh-backup.ts`) | The account service that keeps it reads its header alone, and can guess passphrases offline |
+| The web page's code, once a browser keeps a signed build | The release key's signature over a manifest of every file, which the service worker checks before it keeps and serves them ([signed web builds](mesh-web-signed.md)) | The site that serves the page can't change it quietly; it can replace the service worker, which the page then reports |
 | Web Push to a browser | Encrypted by the person's own host for that browser ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291), `apps/runner/src/mesh/web-push.ts`) | The push service learns when and how much, not what |
 | The logs of people and workspaces | Signed, not encrypted: they hold no secret by rule ([mesh-log.md](mesh-log.md)) | Every member's devices keep the workspace's; carried over iroh, so nobody else |
 
@@ -36,10 +38,15 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    reads all its person may read, and signs what an admin may. Everything else in the mesh is end to end except
    against the page's origin, which is the end. The native apps don't have this hole: their code is the installed
    app's.
-   **Proposed**: the release workflow signs each web build with a key of the project's, and the page is a small
-   loader with a service worker that keeps the hash of the build it first ran and runs a new one only with that
-   signature, so a server that later serves other script is refused, and says so. Short of that, a host can serve
-   the page itself, which makes the host's person the one to trust, as they are already for its sessions.
+   **Built** ([signed web builds](mesh-web-signed.md)): the release signs each web build's manifest with the
+   release key, and a service worker keeps a browser to the signed build it first took, serving the page and every
+   file of the app from what it checked, and refusing a build that is unsigned, signed otherwise or older. What a
+   browser doesn't allow is what is left: a first visit is trust on first use, Shift-reload bypasses the worker, and
+   the site can always replace the worker itself, whose code then has the key at once (measured: 15 to 17 ms after the
+   browser fetched it). The page the kept worker served sees that, stops signing and tells its person to remove the
+   browser; from the next load the site's page is back. So a site that turns hostile can no longer change the page
+   quietly, but it can still act as the browser for as long as its worker runs. Short of a browser's help, a host can
+   serve the page itself, which makes the host's person the one to trust, as they are already for its sessions.
 2. **A session's backups with a storage provider.** A host keeps the backups of its person's sessions in its own
    state, in a folder, or in an S3 bucket (`apps/runner/src/mesh/backups.ts`), as the parcel itself: the conversation
    and the files in the clear. A bucket's provider, or whoever reads that folder, reads every backed-up session.
@@ -86,4 +93,5 @@ relays hold only what they can't read. What it trusts, by its design, is the hos
 person who lends a host a credential or a server. The gaps worth closing are where data leaves that circle in the
 clear: the web page's script (1), backups with a storage provider (2), and, as metadata only, the public relays (3).
 In that order, (1) and (2) are each a part of their own, (3) is mostly the app's screens, and (4) to (7) are
-choices to state.
+choices to state. (1) is built as far as a browser lets it be: what is left of it is the site's power to replace
+the service worker, which the page can only report.

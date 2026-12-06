@@ -372,6 +372,22 @@ and the proof now checks the reverse.
 **A key belongs to an origin**: the project's site and a page a team serves from its own host are two origins
 with a key each, and a person enrols each.
 
+**With a signed build kept** ([signed web builds](mesh-web-signed.md), built): once a browser has taken a web build
+the release signed, a service worker serves the page and every file of the app from what it checked, and refuses
+an unsigned, otherwise signed or older build, so what the origin serves later doesn't run. What is left to the origin
+is what a browser doesn't let a worker stop:
+
+- **The first visit**, and any after the origin's storage was cleared or dropped: the page is trusted as served.
+- **A reload that ignores the cache** bypasses the worker (measured in Chromium 157).
+- **Replacing the worker.** The browser fetches `sw.js` itself, past the kept worker, and runs another script there
+  at once; in the proof that script read, used and copied the device key 15 to 17 ms after the browser fetched it. The page
+  the kept worker served then blocks, signs nothing more, and tells its person to remove the browser from another of
+  their devices. It can't take back what the new worker signed, and from the next load the origin's page is served
+  again, which says nothing. So the first bullet above still holds from then on, for as long as a page of the origin
+  or its worker runs, until the browser is removed.
+- **Pages of the origin outside the build** (`/api/…`, `/console`) open sandboxed, in an origin of their own,
+  without the key.
+
 ### What else limits a browser's key (proposed)
 
 Decision 10 limits a browser's key in what it may do, and until this part only its time did
@@ -477,7 +493,9 @@ and through a relay; the door's tests pass on Linux; and the app's page is the w
 
 ## What it doesn't protect against
 
-- **Whoever serves the page**, as above, and anyone who can inject script into it.
+- **Whoever serves the page**, as above, and anyone who can inject script into it: on a first visit, and, once a
+  signed build is kept, by replacing its service worker, which the page then reports
+  ([signed web builds](mesh-web-signed.md#what-it-protects-against-and-what-it-doesnt)).
 - **Whoever reads the browser's files on the computer.** WebCrypto keeps a key from scripts. It promises nothing
   about the profile directory, where the key is kept.
 - **A relay learns who talks to whom**, as for hosts, and learns it of every browser, since a browser has no
