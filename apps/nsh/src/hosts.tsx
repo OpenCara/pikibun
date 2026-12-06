@@ -7,7 +7,7 @@ import type { PageRoute } from "./lib/page";
 import { createResource, type Resource } from "./lib/resource";
 import type { MeshHost } from "./shared";
 import type { Tone } from "./theme";
-import { Badge, Banner, Button, CollapsibleRow, Note, Row, Small } from "./ui";
+import { Badge, Banner, Button, CardBody, CollapsibleRow, Note, Row, Small } from "./ui";
 
 export function createConnections(path: () => string | null): Resource<{ connectors: ConnectorInfo[] }> {
   return createResource<{ connectors: ConnectorInfo[] }>(path, 10_000);
@@ -77,14 +77,16 @@ export function PublicRelayNote(props: { connectors: readonly ConnectorInfo[]; g
   const listed = () => (names().length > 3 ? `${names().slice(0, 3).join(", ")} and ${names().length - 3} more` : names().join(", "));
   return (
     <If when={relayed().length}>
-      <View testID="public-relay-note" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 200 }}>
-          <Note>{`${listed()} ${relayed().length === 1 ? "is" : "are"} reached through iroh's public relays, which learn which of your devices talk to which, and when. ${props.here ? "Choose other relays below, for this device;" : "Choose this device's relays under Relays;"} a host's own are set where it runs (pikibun connect --relay, or its page under Local hosts).`}</Note>
+      <CardBody>
+        <View testID="public-relay-note" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <View style={{ flex: 1, minWidth: 200 }}>
+            <Note>{`${listed()} ${relayed().length === 1 ? "is" : "are"} reached through iroh's public relays, which learn which of your devices talk to which, and when. ${props.here ? "Choose other relays above, for this device;" : "Choose this device's relays under Relays;"} a host's own are set where it runs (pikibun connect --relay, or its page under Local hosts).`}</Note>
+          </View>
+          <If when={props.go && !props.here}>
+            <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "settings", section: "relays" })} />
+          </If>
         </View>
-        <If when={props.go && !props.here}>
-          <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "settings", section: "relays" })} />
-        </If>
-      </View>
+      </CardBody>
     </If>
   );
 }

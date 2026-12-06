@@ -6,7 +6,7 @@ import { MeshClient } from "../../../../packages/client/src/mesh-client";
 import { base64url } from "../../../../packages/shared/src/identity";
 import { keptName, storedLogName, type LogStorage, type MeshKeep, type MeshStorage } from "../../../../packages/shared/src/mesh-storage";
 import type { MeshConnection, MeshPath, MeshStream, MeshTransport, MeshTransportEndpoint } from "../../../../packages/shared/src/mesh-transport";
-import { choiceRelays, IROH_CHOICE, relayChoiceProblem } from "../../../../packages/shared/src/mesh-relays";
+import { choiceRelays, IROH_CHOICE, relayChoiceProblem, type RelayChoice } from "../../../../packages/shared/src/mesh-relays";
 import type { AppMesh } from "./mesh";
 import { loadNativeMesh } from "./mesh-module";
 import { tailscaleAddresses } from "./nearby";
@@ -366,8 +366,12 @@ export async function engineMesh(name: string): Promise<AppMesh> {
   const storage = await engineStorage();
   const stored = await storedRelayChoice().catch(() => undefined);
   const chosen = stored && !relayChoiceProblem(stored) ? stored : IROH_CHOICE;
-  const client = await MeshClient.open({
-    transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: choiceRelays(chosen),
+  const opening = (relays: RelayChoice) => MeshClient.open({
+    transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: choiceRelays(relays),
+  });
+  const client = await opening(chosen).catch((error: unknown) => {
+    if (chosen === IROH_CHOICE) throw error;
+    return opening(IROH_CHOICE);
   });
   const door = createMeshDoor({ client });
   let searched: string[] = [];

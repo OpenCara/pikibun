@@ -559,7 +559,7 @@ describe("settings", () => {
     await app.waitUntil(() => texts().includes("No relay: direct paths only"));
     await app.press("id:relays-save");
     await app.waitUntil(() => app.storage()["pikibun.relays"] === JSON.stringify({ iroh: false, named: [] }));
-    await app.waitFor("id:relays-default");
+    await app.waitUntil(() => app.shows("id:relays-default") && app.enabled("id:relays-default") && texts().includes("It opened its endpoint again with them"));
     await app.press("id:relays-default");
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
     await app.waitUntil(() => texts().includes("This device uses its default relays again."));
@@ -588,7 +588,7 @@ describe("settings", () => {
     await app.clear("id:relays-url");
     await app.type("id:relays-url", "http://203.0.113.5:3340");
     await app.press("id:relays-add");
-    await app.waitUntil(() => texts().includes("only a relay with a certificate"));
+    await app.waitUntil(() => texts().includes("only a relay with a certificate") || texts().includes("the private relay 203.0.113.5:3340"));
     expect(texts()).toContain("A browser reaches its peers only through a relay with a certificate browsers trust");
   });
 

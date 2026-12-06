@@ -7,7 +7,7 @@ import { chosenRelays } from "../packages/client/src/mesh-page.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import {
   choiceRelays, hostRelays, IROH_CHOICE, IROH_RELAYS, normalRelay, parseRelayChoice, PIKIBUN_RELAY, relayChoiceProblem, relayChoiceSummary, relayDescription, relayHost, relayKind,
-  relayMode, relayProblem, relaysChoice,
+  relayMode, relayProblem, relaysChoice, type RelayChoice,
 } from "../packages/shared/src/mesh-relays.js";
 import type { MeshAddress, MeshRequest, MeshResponse } from "../packages/shared/src/mesh.js";
 import type { MeshTransport } from "../packages/shared/src/mesh-transport.js";
@@ -64,13 +64,14 @@ test("a device's choice is kept as iroh's, named relays, both or none, and read 
     { choice: { iroh: false, named: [] }, mode: "none", app: "none", browser: "none", host: "none", summary: "No relay: direct paths only" },
   ] as const;
   for (const item of cases) {
-    assert.equal(relayMode(item.choice), item.mode);
-    assert.deepEqual(choiceRelays(item.choice), item.app, item.mode);
-    assert.deepEqual(choiceRelays(item.choice, { browser: true }), item.browser, item.mode);
-    assert.deepEqual(hostRelays(item.choice), item.host, item.mode);
-    assert.equal(relayChoiceSummary(item.choice), item.summary);
-    assert.deepEqual(relaysChoice(choiceRelays(item.choice)), item.choice, "what an endpoint uses is read back as the choice it came from");
-    const host = hostRelays(item.choice);
+    const choice: RelayChoice = { iroh: item.choice.iroh, named: [...item.choice.named] };
+    assert.equal(relayMode(choice), item.mode);
+    assert.deepEqual(choiceRelays(choice), item.app, item.mode);
+    assert.deepEqual(choiceRelays(choice, { browser: true }), item.browser, item.mode);
+    assert.deepEqual(hostRelays(choice), item.host, item.mode);
+    assert.equal(relayChoiceSummary(choice), item.summary);
+    assert.deepEqual(relaysChoice(choiceRelays(choice)), choice, "what an endpoint uses is read back as the choice it came from");
+    const host = hostRelays(choice);
     assert.deepEqual(meshRelays(typeof host === "string" ? [host] : host, "https://ignored.example.com"), item.app, "a host started with it takes it over its environment");
   }
   assert.deepEqual(relaysChoice("default"), IROH_CHOICE);

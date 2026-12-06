@@ -124,8 +124,8 @@ export function Relays(_props: SectionProps) {
   const save = (choice: RelayChoice | undefined) => {
     let reopened: boolean | undefined;
     void action.run(async () => {
-      await saveRelayChoice(choice);
       reopened = mesh.useRelays ? await mesh.useRelays(choice) : undefined;
+      await saveRelayChoice(choice);
       inUse.set(relaysInUse());
       if (choice) draft.reset(choice);
       else if (inUse()) draft.reset(inUse()!);
@@ -148,7 +148,7 @@ export function Relays(_props: SectionProps) {
         <CardBody>
           <RelayEditor draft={draft} place={place()} testID="relays" disabled={action.busy() || !loaded()} />
           <If when={browser}>
-            <Small>A browser reaches its peers only through a relay with a certificate browsers trust, so it offers no choice without one. Without a choice here, it uses the relays the page names (mesh.json beside it), or iroh's.</Small>
+            <Small>A browser reaches its peers only through a relay with a certificate browsers trust, so it offers no choice without one, and only through a relay the page's Content-Security-Policy lets it reach, which whoever serves the page sets. Without a choice here, it uses the relays the page names (mesh.json beside it), or iroh's.</Small>
           </If>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
             <Button variant="primary" testID="relays-save" label={action.busy() ? "Saving…" : "Use these relays"} disabled={action.busy() || !loaded() || Boolean(problem()) || !changed()}
