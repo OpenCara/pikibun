@@ -70,7 +70,7 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `POST, DELETE /api/workspaces/:workspace/network/requests/:person` | Letting in someone who asked to join, with a role in the workspace's log, or refusing them on the hosts that keep their request (new) |
 | `GET /api/workspaces/:workspace/network/link` | A workspace's link to ask to join by: its ID and where its owners' and admins' hosts are reached (new) |
 | `GET, PUT /api/workspaces/:workspace/relays` | The relays a workspace's owners and admins name for every device of its members, a setting in its log, and the relay each member's host is reached at (new) |
-| `GET /api/relays/workspaces` | The relays this device's workspaces name, which it uses in place of its own choice (new) |
+| `GET /api/relays/workspaces` | The relays this device's workspaces name, which it uses (new) |
 | `POST /api/workspaces/ask` | Asking to join a workspace by its network's link, of the hosts it names, and learning the answer (new) |
 | `PUT /api/workspaces/:workspace/follow` | Choosing which successor to follow where a workspace's first owner named two (new) |
 | `GET, POST /api/workspaces/:workspace/tool-groups`<br>`PATCH, DELETE /api/workspaces/:workspace/tool-groups/:group` | A workspace's tool groups, settings in its log |
@@ -356,11 +356,11 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
   release signs it, and `sw.js` keeps a browser to the signed build it took, while the page's part stops signing
   where the site replaces that worker ([signed web builds](mesh-web-signed.md)). Anyone's own build is unsigned, and
   runs as before.
-- **Its relays are the page's to name, unless the browser chose its own.** A file `mesh.json` beside the page,
-  `{ "relays": ["https://…"] }`, names them; without it the page uses iroh's public relays. **Proposed**: whoever
-  serves the page chooses its relays, as they choose the page. A choice under **Settings → Relays** in the browser
-  wins over the page's, where a browser can use it ([choosing relays from the app](mesh-relays.md#choosing-relays-from-the-app)):
-  the app passes it with `mesh.open`, and a change with `mesh.relays`.
+- **Its relays are its workspaces', and the page's where none names any.** A file `mesh.json` beside the page,
+  `{ "relays": ["https://…"] }`, names the page's; without it the page uses iroh's public relays. **Proposed**:
+  whoever serves the page chooses its relays, as they choose the page. Where a workspace of the browser's person
+  names relays a browser can use, it uses those ([a workspace's relays](mesh-relays.md#a-workspaces-relays)); the
+  browser chooses none of its own.
 - **Building it needs Rust**, for `packages/mesh-wasm` ([building it](mesh-browser.md#building-it)), unless its
   `pkg/` is already built. `pnpm build` therefore no longer runs on a computer with Node.js alone. The entry that
   joins the page's part to iroh's WebAssembly is `scripts/mesh-page.ts`: `packages/client` imports nothing but

@@ -1,14 +1,9 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
-import { meshRelays } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
-import { chosenRelays } from "../packages/client/src/mesh-page.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import {
-  choiceRelays, hostRelays, IROH_CHOICE, IROH_RELAYS, normalRelay, parseRelayChoice, PIKIBUN_RELAY, relayChoiceProblem, relayChoiceSummary, relayDescription, relayHost, relayKind,
-  relayMode, relayProblem, relaysChoice, type RelayChoice,
-} from "../packages/shared/src/mesh-relays.js";
+import { IROH_RELAYS, normalRelay, PIKIBUN_RELAY, relayDescription, relayHost, relayKind, relayProblem } from "../packages/shared/src/mesh-relays.js";
 import type { MeshAddress, MeshRequest, MeshResponse } from "../packages/shared/src/mesh.js";
 import type { MeshTransport } from "../packages/shared/src/mesh-transport.js";
 
@@ -31,7 +26,7 @@ test("a relay is iroh's public one or a private one, and is named by its host", 
   assert.equal(relayDescription(OWN), "the private relay relay.example.com");
 });
 
-test("a relay a person names is checked as a host's is, and as a browser can use it", () => {
+test("a relay a workspace names is checked as a host's is, and as a browser can use it", () => {
   assert.equal(normalRelay("relay.example.com"), OWN, "a bare name is read as https");
   assert.equal(normalRelay(" https://relay.example.com "), OWN);
   assert.equal(normalRelay("http://203.0.113.5:3340"), "http://203.0.113.5:3340/");
@@ -40,50 +35,11 @@ test("a relay a person names is checked as a host's is, and as a browser can use
   }
   assert.equal(relayProblem(OWN), undefined);
   assert.equal(relayProblem("http://203.0.113.5:3340"), undefined, "a device names a relay without a certificate, as a host does");
-  assert.match(relayProblem(IROH_RELAYS[0]!)!, /choose iroh's public relays instead/);
+  assert.match(relayProblem(IROH_RELAYS[0]!)!, /devices use where no workspace names relays/);
   assert.match(relayProblem("http://203.0.113.5:3340", { browser: true })!, /only a relay with a certificate/);
   assert.equal(relayProblem("http://127.0.0.1:3340", { browser: true, plainPage: true }), undefined, "a page served over plain HTTP reaches a plain relay");
   assert.match(relayProblem(PIKIBUN_RELAY, { browser: true })!, /can't carry this browser/);
   assert.equal(relayProblem(PIKIBUN_RELAY), undefined);
-  assert.match(relayChoiceProblem({ iroh: false, named: [] }, { browser: true })!, /only through a relay/);
-  assert.equal(relayChoiceProblem({ iroh: false, named: [] }), undefined, "an app or a desktop may use direct paths alone");
-  assert.match(relayChoiceProblem({ iroh: true, named: Array.from({ length: 9 }, (_, index) => `https://r${index}.example.com/`) })!, /at most 8/);
-});
-
-test("a device's choice is kept as iroh's, named relays, both or none, and read back strictly", () => {
-  assert.deepEqual(parseRelayChoice({ iroh: true, named: [] }), IROH_CHOICE);
-  assert.deepEqual(parseRelayChoice({ iroh: false, named: ["relay.example.com", OWN] }), { iroh: false, named: [OWN] });
-  for (const invalid of [null, "iroh", {}, { iroh: "yes", named: [] }, { iroh: true }, { iroh: true, named: [7] }, { iroh: true, named: ["ftp://x.example"] },
-    { iroh: true, named: [IROH_RELAYS[0]] }, { iroh: true, named: Array.from({ length: 9 }, (_, index) => `https://r${index}.example.com/`) }]) {
-    assert.equal(parseRelayChoice(invalid), undefined, JSON.stringify(invalid));
-  }
-  const cases = [
-    { choice: IROH_CHOICE, mode: "iroh", app: [...IROH_RELAYS], browser: "default", host: "public", summary: "iroh's public relays" },
-    { choice: { iroh: false, named: [PIKIBUN_RELAY] }, mode: "named", app: [PIKIBUN_RELAY], browser: [PIKIBUN_RELAY], host: [PIKIBUN_RELAY], summary: "relay.pikibun.com" },
-    { choice: { iroh: true, named: [OWN] }, mode: "both", app: [OWN, ...IROH_RELAYS], browser: [OWN, ...IROH_RELAYS], host: [OWN, ...IROH_RELAYS], summary: "relay.example.com, and iroh's public relays" },
-    { choice: { iroh: false, named: [] }, mode: "none", app: "none", browser: "none", host: "none", summary: "No relay: direct paths only" },
-  ] as const;
-  for (const item of cases) {
-    const choice: RelayChoice = { iroh: item.choice.iroh, named: [...item.choice.named] };
-    assert.equal(relayMode(choice), item.mode);
-    assert.deepEqual(choiceRelays(choice), item.app, item.mode);
-    assert.deepEqual(choiceRelays(choice, { browser: true }), item.browser, item.mode);
-    assert.deepEqual(hostRelays(choice), item.host, item.mode);
-    assert.equal(relayChoiceSummary(choice), item.summary);
-    assert.deepEqual(relaysChoice(choiceRelays(choice)), choice, "what an endpoint uses is read back as the choice it came from");
-    const host = hostRelays(choice);
-    assert.deepEqual(meshRelays(typeof host === "string" ? [host] : host, "https://ignored.example.com"), item.app, "a host started with it takes it over its environment");
-  }
-  assert.deepEqual(relaysChoice("default"), IROH_CHOICE);
-});
-
-test("a page takes the device's choice where a browser can use it, and the page's relays otherwise", () => {
-  assert.deepEqual(chosenRelays({ iroh: false, named: [OWN] }), [OWN]);
-  assert.equal(chosenRelays({ iroh: true, named: [] }), "default");
-  assert.equal(chosenRelays({ iroh: false, named: [] }), undefined, "a browser needs a relay");
-  assert.equal(chosenRelays({ iroh: false, named: [PIKIBUN_RELAY] }), undefined, "nor one that can't carry a browser");
-  assert.equal(chosenRelays({ iroh: false, named: ["http://203.0.113.5:3340/"] }), undefined, "outside a page served over plain HTTP, a relay needs a certificate");
-  assert.equal(chosenRelays(undefined), undefined);
 });
 
 const person = Buffer.alloc(32, "p").toString("base64url");

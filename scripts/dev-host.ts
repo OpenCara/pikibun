@@ -13,7 +13,7 @@ const repository = fileURLToPath(new URL("../", import.meta.url));
 const temporary = await realpath(await mkdtemp(join(tmpdir(), "pikibun-dev-host-")));
 const host = createConnector({
   dataDir: join(temporary, "host"), localModels: createFauxLocalModels(), allowFaux: true, unsandboxed: true,
-  mesh: { relays: meshRelays(values.relay), ...(values.bind ? { bind: values.bind } : {}), name: "Dev host" },
+  mesh: { relays: meshRelays(values.relay, undefined, line => { process.stderr.write(`${line}\n`); }), ...(values.bind ? { bind: values.bind } : {}), name: "Dev host" },
 });
 
 async function shutdown(): Promise<void> {

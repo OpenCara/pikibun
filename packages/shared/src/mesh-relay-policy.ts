@@ -102,7 +102,7 @@ export class RelayFollower {
   }
 
   #tell(policy: RelayPolicy | undefined): void {
-    const line = !policy ? "No workspace of this device names relays any more: it uses its own again."
+    const line = !policy ? "No workspace of this device names relays any more: it uses those it was started with again, iroh's public relays unless it was told otherwise."
       : `It uses the relays ${policy.from.map(item => item.name).join(" and ")} name${policy.from.length === 1 ? "s" : ""}: ${policy.relays.join(", ")}.`
         + (policy.conflict ? " Those workspaces name different relays, so it is reached at whichever of them answers first, which members of the others may not be admitted to." : "")
         + (policy.unusable?.length ? ` It can't use ${policy.unusable.join(", ")}.` : "");

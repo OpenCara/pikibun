@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConnector } from "../apps/runner/src/connector.js";
 import { deviceKey, savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
-import { HostMesh, meshAnnouncer, meshRelays, readMeshStatus } from "../apps/runner/src/mesh/host.js";
+import { HostMesh, meshAnnouncer, meshRelays, readMeshStatus, RETIRED_RELAYS } from "../apps/runner/src/mesh/host.js";
 import { irohTransport, loadIroh } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain, reachedLine } from "../apps/runner/src/mesh-cli.js";
 import { IROH_RELAYS, PIKIBUN_RELAY, PUBLIC_RELAYS } from "../packages/shared/src/mesh-relays.js";
@@ -107,22 +107,26 @@ test("mesh requests and answers are parsed strictly", () => {
   }
 });
 
-test("the relays a host uses are the public ones, iroh's, unless it names others, such as relay.pikibun.com, iroh's alone, or none", () => {
-  assert.deepEqual(meshRelays(undefined, undefined), [...PUBLIC_RELAYS]);
-  assert.deepEqual(meshRelays([], ""), [...PUBLIC_RELAYS]);
-  assert.deepEqual(meshRelays(undefined, "public"), [...PUBLIC_RELAYS]);
+test("a host uses iroh's public relays where no workspace names relays: the relays it is given where it runs are ignored, and said to be, but for none, for tests and networks with no relay", () => {
+  const said: string[] = [];
+  const warn = (line: string) => { said.push(line); };
+  assert.deepEqual(meshRelays(undefined, undefined, warn), [...PUBLIC_RELAYS]);
+  assert.deepEqual(meshRelays([], "", warn), [...PUBLIC_RELAYS]);
+  assert.deepEqual(meshRelays(undefined, "public", warn), [...PUBLIC_RELAYS]);
+  assert.deepEqual(meshRelays(undefined, "iroh", warn), [...PUBLIC_RELAYS]);
+  assert.deepEqual(said, []);
   assert.deepEqual(PUBLIC_RELAYS, [...IROH_RELAYS]);
-  assert.ok(!PUBLIC_RELAYS.includes(PIKIBUN_RELAY), "relay.pikibun.com is private: a host uses it only where its owner names it");
-  assert.deepEqual(meshRelays([PIKIBUN_RELAY], undefined), [PIKIBUN_RELAY]);
+  assert.ok(!PUBLIC_RELAYS.includes(PIKIBUN_RELAY), "relay.pikibun.com is private: a host uses it only where a workspace names it");
   assert.ok(PUBLIC_RELAYS.every(validRelayUrl));
   assert.deepEqual([...IROH_RELAYS].sort(), [...loadIroh().RelayMode.defaultMode().relayMap().urls()].sort(), "iroh's public relays are the ones its own default names");
-  assert.equal(meshRelays(undefined, "iroh"), "default");
-  assert.equal(meshRelays(undefined, "none"), "none");
-  assert.deepEqual(meshRelays(undefined, "https://relay.one.example, https://relay.two.example/"), ["https://relay.one.example", "https://relay.two.example/"]);
-  assert.deepEqual(meshRelays(["https://relay.given.example"], "none"), ["https://relay.given.example"], "what the command line names wins over the environment");
-  assert.equal(meshRelays(["none"], "https://relay.one.example"), "none");
-  assert.throws(() => meshRelays(["relay.example"], undefined), ConnectorSetupError);
-  assert.throws(() => meshRelays(undefined, "none,https://relay.example"), /this isn't one: none/);
+  assert.equal(meshRelays(undefined, "none", warn), "none");
+  assert.equal(meshRelays(["none"], "https://relay.one.example", warn), "none");
+  assert.deepEqual(said, []);
+  assert.deepEqual(meshRelays([PIKIBUN_RELAY], undefined, warn), [...PUBLIC_RELAYS]);
+  assert.deepEqual(meshRelays(undefined, "https://relay.one.example, https://relay.two.example/", warn), [...PUBLIC_RELAYS]);
+  assert.deepEqual(meshRelays(["relay.example"], "none", warn), [...PUBLIC_RELAYS], "what the command line names wins over the environment, and is ignored");
+  assert.deepEqual(said, [RETIRED_RELAYS, RETIRED_RELAYS, RETIRED_RELAYS]);
+  assert.match(RETIRED_RELAYS, /workspaces' owners and admins name/);
 });
 
 test("a host says where its endpoint is once it has a relay, and again only when that changes", async () => {

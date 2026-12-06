@@ -4,7 +4,7 @@ Status: an evaluation of the cut-over's branch, with what it would take to close
 as far as said under each (`apps/runner/src/mesh/backups.ts`, `apps/runner/src/mesh/sealed.ts`,
 `apps/runner/src/disk-encryption.ts`, with `tests/host-secrets.test.ts` and `tests/mesh-moves.test.ts`), gap 1 as
 far as a browser allows ([signed web builds](mesh-web-signed.md)), and gap 3 as said under it
-([choosing relays from the app](mesh-relays.md#choosing-relays-from-the-app)); where a choice is the owner's to make,
+([a workspace's relays](mesh-relays.md#a-workspaces-relays)); where a choice is the owner's to make,
 it is marked **Proposed**.
 
 ## What "end to end" can mean for Pikibun
@@ -66,24 +66,23 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
 3. **Relays learn who talks to whom.** By default hosts and apps use iroh's public relays, run by its makers. They
    read nothing, but learn the graph of a team's devices, their addresses and their activity. A private relay
    (`relay.pikibun.com`, or `pikibun connect --serve-relay`) narrows that to whoever runs it.
-   **Built** ([choosing relays from the app](mesh-relays.md#choosing-relays-from-the-app)): **Settings → Relays**
-   chooses a device's relays (iroh's public ones, relays named by address, both, or none), kept on the device and
-   applied by opening its endpoint again with the same key where no request is under way, or at its next start, and the
-   app says which. A browser is offered only what a browser can use. The hosts the desktop app starts take the device's
-   relays unless given their own on their page. Where a connection to a host goes through a relay, the Hosts list and
-   the host's page name it and mark it as iroh's public relay or a private one, and a note points to the setting where
-   any goes through a public one; the WebAssembly transport now says which relay carries a connection, as the Node.js
-   binding and the native module did.
+   **Built** ([a workspace's relays](mesh-relays.md#a-workspaces-relays)): a workspace's owners and admins name
+   the relays every device of its members uses, hosts, apps and browsers, in the workspace's log; each device opens
+   its endpoint again with them, with the same key, as it hears of them. A device none of whose workspaces names relays
+   uses iroh's public ones (a browser, its page's), and no device chooses its own any more: Settings → Relays shows
+   what is in use, and `--relay` and `PIKIBUN_MESH_RELAYS` are ignored but for `none`. **Proposed**: the owner
+   chose this, as E2EE keeps every relay from reading what it carries; what a relay learns is then the workspace's
+   admins' to decide. Where a connection to a host goes through a relay, the Hosts list and the host's page name it
+   and mark it as iroh's public relay or a private one; the WebAssembly transport says which relay carries a
+   connection, as the Node.js binding and the native module do.
    What a relay still learns: whoever runs the relay that carries a connection learns its two ends' keys and
-   addresses, when and how much. That relay is the one the **dialled** peer's address names, so a device that chose a
-   private relay still reaches a host whose home is iroh's through iroh's; keeping a team off iroh's relays takes its
-   hosts choosing too, which a workspace's owners and admins now do for all of them at once: the relays a workspace
-   names are the ones every member's host and app uses ([a workspace's relays](mesh-relays.md#a-workspaces-relays)).
-   **None** hides a device from every relay, and from every host it has no direct path to.
-   Checked: the choice's rules, the endpoint opened again over iroh's Node.js binding, a relayed path naming its relay
-   against iroh's relay binary, the WebAssembly's in CI's browser proof, and the app's screens in its test runner and
-   in headless Chromium; not checked: the swap in the native app or a browser, or a chosen relay between two
-   computers ([what was checked](mesh-relays.md#what-was-checked)).
+   addresses, when and how much. That relay is the one the **dialled** peer's address names, which is now the same
+   for every member of a workspace that names relays. A member can no longer keep their device off a relay their
+   workspace's admins chose, nor use none.
+   Checked: the rules of a workspace's relays, devices following them over iroh's Node.js binding, a relayed path
+   naming its relay against iroh's relay binary, the WebAssembly's in CI's browser proof, and the app's screens in its
+   test runner; not checked: a workspace's relays between two computers, in the native app or in a browser
+   ([what was checked](mesh-relays.md#what-was-checked)).
 4. **Tunnels are public by design.** The tunnel tool puts a session's server online through a Cloudflare quick
    tunnel, which ends TLS at Cloudflare: Cloudflare and whoever has the link reach it. **Proposed**: a members-only
    kind, carried over iroh to the app of whoever opens it, for servers that aren't meant for the internet.

@@ -16,9 +16,6 @@ import {
   Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyField, Feedback, FormSheet, IconButton, Note, Row, Section, Segmented, Small, Value,
 } from "../ui";
 import { SectionPage, type SectionProps } from "./parts";
-import { createRelayDraft, RelayEditor } from "./Relays";
-import { deviceRelayChoice, storedRelayChoice } from "../lib/relays";
-import { IROH_CHOICE, relayChoiceSummary, sameRelayChoice } from "../../../../packages/shared/src/mesh-relays";
 
 const stateLabels: Record<HostState, string> = {
   stopped: "Stopped", starting: "Starting", connected: "Online", stopping: "Stopping",
@@ -413,7 +410,6 @@ function HostPage(props: { id: string; back: () => void }) {
             <If when={current().inspection()}>
               <SandboxSection host={current()} />
               <ModelsSection host={current()} />
-              <HostRelaysSection host={current()} />
               <SignInSection host={current()} />
               <PrerequisitesSection host={current()} />
             </If>
@@ -563,38 +559,6 @@ function ModelsSection(props: { host: LocalHost }) {
           <Feedback error={action.error()} notice={action.notice()} />
         </CardBody>
       </If>
-    </Section>
-  );
-}
-
-function HostRelaysSection(props: { host: LocalHost }) {
-  const host = props.host;
-  void storedRelayChoice();
-  const own = signal<boolean>(untracked(() => host.relays()) !== undefined);
-  const draft = createRelayDraft(untracked(() => host.relays()) ?? untracked(deviceRelayChoice) ?? IROH_CHOICE);
-  const action = createAction();
-  const device = () => deviceRelayChoice() ?? IROH_CHOICE;
-  const changed = () => (own() ? !host.relays() || !sameRelayChoice(draft.choice(), host.relays()!) : host.relays() !== undefined);
-  const problem = () => (own() ? draft.problem({}) : undefined);
-  const save = () => void action.run(async () => {
-    const outcome = host.setRelays(own() ? draft.choice() : undefined);
-    if (!outcome.ok) throw new Error(outcome.error);
-  }, () => `Saved: ${host.name()} uses ${own() ? "its own relays" : "this device's relays"} ${host.state() === "stopped" ? "when it starts" : "from its next start: stop it and start it again to take them now"}.`);
-  return (
-    <Section title="Relays" testID="this-computer-relays"
-      info={`Where peers reach this host when no direct path is found, and what its address names. A relay reads nothing it carries, and learns which devices talk to which, when and how much. A change applies from the host's next start.`}>
-      <CardBody>
-        <Segmented<"device" | "own"> testID="this-computer-relays-whose" value={own() ? "own" : "device"} onChange={value => own.set(value === "own")}
-          options={[{ value: "device", label: "This device's" }, { value: "own", label: "Its own" }]} />
-        <If when={own()} else={<Small testID="this-computer-relays-device">{`This device's relays, as chosen under Relays: ${relayChoiceSummary(device())}.`}</Small>}>
-          <RelayEditor draft={draft} place={{}} testID="this-computer-relays-choice" disabled={action.busy()} />
-        </If>
-        <View style={{ flexDirection: "row" }}>
-          <Button small variant="outline" testID="this-computer-relays-save" label="Save relays" disabled={action.busy() || !changed() || Boolean(problem())} onPress={save} />
-        </View>
-        <If when={problem() && changed()}><Small tone="danger">{problem()!}</Small></If>
-        <Feedback error={action.error()} notice={action.notice()} />
-      </CardBody>
     </Section>
   );
 }

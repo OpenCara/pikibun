@@ -179,10 +179,10 @@ Workspaces:
                           for subdomains) with the package registries unless
                           --no-registries. Without one, show it
   relays WORKSPACE [RELAY...]
-                          The relays every device of its members uses, whatever its
-                          person chose: as an owner or admin, name them by their
-                          addresses, or let members choose again with --clear.
-                          Without one, show them
+                          The relays every device of its members uses: as an owner
+                          or admin, name them by their addresses, or take them away
+                          with --clear, for iroh's public relays. Without one, show
+                          them
   offers WORKSPACE        What its members offer it (hosts and credentials), and what its
                           owners and admins answered
   accept WORKSPACE OFFER  As an owner or admin, accept an offer, named by its ID, the
@@ -377,8 +377,8 @@ A workspace, member or device is named by its ID, the start of it, or its name.
 
 Options:
   --state-dir PATH        The host's private state (default ~/.local/share/pikibun/connector)
-  --relay URL             Relays to use where this command opens the endpoint itself
-  --bind ADDRESS          The address and port it then listens on (default: any)
+  --bind ADDRESS          The address and port it listens on where this command opens
+                          the endpoint itself (default: any)
   --role ROLE             With invite: admin, collaborator, member or viewer. With
                           hand-over: what you are in the workspace after
   --member WHO            With invite: a member of the Pikibun server's workspace, by
@@ -411,14 +411,14 @@ Options:
 A code works once, for 15 minutes, and only while the host that showed it is running:
 where no host runs, "enrol" and "invite" wait for it to be used.
 
-A host uses iroh's public relays (relay.pikibun.com is private, named by hand), unless
-PIKIBUN_MESH_RELAYS, or "pikibun connect --relay", names others: https:// addresses, or
-http:// for a relay without a certificate ("iroh" for iroh's alone; "none" for no relay:
-peers that can reach one of the host's own addresses still find it).
+A host uses the relays its workspaces name ("relays" above), and iroh's public relays
+where none does. relay.pikibun.com is private: a workspace names it once its
+administrator shares the workspace with it.
 `;
 
 const WAIT_FOR_CODE_MS = 15 * 60_000;
 type Write = (text: string) => void;
+const warnStderr = (line: string): void => { process.stderr.write(`${line}\n`); };
 
 export function allowedLine(item: Refused): string {
   const why = item.reason === "device" ? "that device was removed from its person's devices" : item.reason === "member" ? "they are no longer a member of the workspace"
@@ -537,7 +537,7 @@ async function act<T>(context: Context, command: MeshCommand, network: "none" | 
       await logs.person();
       return await runMeshCommand(logs, command) as T;
     }
-    const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), ...(context.bind ? { bind: context.bind } : {}), background: false });
+    const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays, undefined, warnStderr), ...(context.bind ? { bind: context.bind } : {}), background: false });
     try {
       const value = await runMeshCommand(mesh.logs, command, mesh.sessions) as T;
       const code = (value as { code?: unknown } | null)?.code;
@@ -846,7 +846,7 @@ async function restoreBackup(context: Context, backup: PersonBackup): Promise<Re
         type: "restore", code: backup.recoveryCode, person: backup.person, ...kept, ...(backup.preferences ? { preferences: backup.preferences } : {}),
       }) as Restored;
     }
-    const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays), ...(context.bind ? { bind: context.bind } : {}), background: false });
+    const mesh = await HostMesh.start(context.directory, { relays: meshRelays(context.relays, undefined, warnStderr), ...(context.bind ? { bind: context.bind } : {}), background: false });
     try { return await mesh.logs.restore(backup); }
     finally { await mesh.close(); }
   });
@@ -1560,7 +1560,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     const shown = (relays: readonly string[]) => relays.map(url => relayDescription(url)).join(", ");
     if (rest.length === 1 && !values.clear) {
       const relays = parseWorkspaceRelays((await logs.store.workspace(workspace))?.settings[WORKSPACE_RELAYS_SETTING]);
-      write(relays ? `Every device of its members is reached through ${shown(relays)}.\n` : "It names no relays: each member's devices use the relays their person chose, or iroh's public relays.\n");
+      write(relays ? `Every device of its members is reached through ${shown(relays)}.\n` : "It names no relays: its members' devices use iroh's public relays, or those another of their workspaces names.\n");
       const status = await runningHost(context.directory);
       if (status) write(`This host is reached ${status.address.relay ? `through ${relayDescription(status.address.relay)}` : "through no relay"}.\n`);
       return;
@@ -1571,8 +1571,8 @@ export async function meshMain(given: string[], write: Write = text => { process
     if (problem) throw new ConnectorSetupError(`${problem}.`.replace(/\.\.$/, "."));
     const value = values.clear ? null : workspaceRelaysValue(given);
     const announced = await act<Announced>(context, { type: "setting", workspace, key: WORKSPACE_RELAYS_SETTING, value }, "dial");
-    write(`${value ? `Every device of its members is reached through ${shown(value.relays)} from when it hears of this, within a minute while it runs, whatever relays its person chose. Each relay must let the workspace's members through.`
-      : "Its members' devices use the relays their person chose again, from when they hear of this."}\n${reached(announced)}\n`);
+    write(`${value ? `Every device of its members is reached through ${shown(value.relays)} from when it hears of this, within a minute while it runs. Each relay must let the workspace's members through.`
+      : "Its members' devices use iroh's public relays again, or those another of their workspaces names, from when they hear of this."}\n${reached(announced)}\n`);
     return;
   }
   if (command === "offers" && takes(1)) {

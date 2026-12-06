@@ -141,7 +141,7 @@ test("the follower's next tick waits for a pass queued behind its own, and retri
   assert.deepEqual(endpoint.relays(), [OTHER]);
 });
 
-test("a workspace's owners and admins name its relays, and every member's host and app takes them in place of its own, and leaves them when they are taken away", { timeout: 180_000 }, async t => {
+test("a workspace's owners and admins name its relays, and every member's host and app takes them, and leaves them when they are taken away", { timeout: 180_000 }, async t => {
   const [a, b, c] = await Promise.all([host(t, "Owner's host"), host(t, "Member's host"), host(t, "Outsider")]);
   const ws = await a.logs.foundWorkspace("Team");
   await joins(a, ws, b, "member");
@@ -150,7 +150,7 @@ test("a workspace's owners and admins name its relays, and every member's host a
   assert.equal(await client.enrol(await a.logs.enrolCode()), a.person);
   await until(async () => { await client.sync(); return client.logs.store.workspace(ws); }, state => state !== undefined, "the app holding the workspace");
   await assert.rejects(b.logs.setWorkspace(ws, WORKSPACE_RELAYS_SETTING, { relays: [RELAY] }), (error: unknown) => error instanceof MeshError && error.status === 403, "a member names no relays");
-  assert.match(await run(a.directory, "relays", "Team"), /^It names no relays: each member's devices use the relays their person chose, or iroh's public relays\.\n/);
+  assert.match(await run(a.directory, "relays", "Team"), /^It names no relays: its members' devices use iroh's public relays, or those another of their workspaces names\.\n/);
 
   assert.match(await run(a.directory, "relays", "Team", RELAY), /^Every device of its members is reached through the private relay 127\.0\.0\.1:9 from when it hears of this/);
   await assert.rejects(run(a.directory, "relays", "Team", "https://aps1-1.relay.n0.iroh.link./"), /iroh's public relays/);
@@ -162,12 +162,10 @@ test("a workspace's owners and admins name its relays, and every member's host a
   assert.deepEqual(a.endpoint.relays(), [RELAY]);
   assert.deepEqual((await b.followRelays()).relays, [RELAY]);
   assert.deepEqual(b.endpoint.relays(), [RELAY], "and so does a member's");
-  assert.deepEqual((await c.followRelays()).relays, "none", "someone outside the workspace keeps their own");
+  assert.deepEqual((await c.followRelays()).relays, "none", "a device outside the workspace keeps those it was opened with");
   assert.match(await run(a.directory, "relays", "Team"), /^Every device of its members is reached through the private relay 127\.0\.0\.1:9\.\n/);
   assert.deepEqual((await client.followRelays()).relays, [RELAY]);
   assert.deepEqual(client.relays(), [RELAY], "an app takes them too");
-  assert.equal(await client.useRelays("none"), "workspace", "and its own choice waits until no workspace names relays");
-  assert.deepEqual(client.relays(), [RELAY]);
 
   const door = createMeshDoor({ client, askMs: 5_000 });
   const seen = await door.api<{ relays: string[]; manages: boolean; hosts: { name: string; follows: boolean }[] }>(`/api/workspaces/${ws}/relays`);
@@ -176,14 +174,14 @@ test("a workspace's owners and admins name its relays, and every member's host a
   await assert.rejects(door.api(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: ["ftp://nowhere"] } }), (error: unknown) => error instanceof ApiError && error.status === 400);
   const cleared = await door.api<{ relays: string[] }>(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: null } });
   assert.deepEqual(cleared.relays, []);
-  assert.deepEqual((await client.followRelays()).relays, "none", "with none named any more, the app goes back to its own choice");
+  assert.deepEqual((await client.followRelays()).relays, "none", "with none named any more, the app goes back to the relays it was opened with");
 
   const other = await a.logs.foundWorkspace("Play");
   await a.logs.setWorkspace(other, WORKSPACE_RELAYS_SETTING, { relays: [OTHER] });
   const both = await a.followRelays();
   assert.deepEqual([both.relays, both.policy?.conflict], [[OTHER, RELAY], true], "a host in two workspaces that name different relays uses both");
-  assert.match(await run(a.directory, "relays", "Team", "--clear"), /^Its members' devices use the relays their person chose again/);
+  assert.match(await run(a.directory, "relays", "Team", "--clear"), /^Its members' devices use iroh's public relays again/);
   assert.deepEqual((await a.followRelays()).relays, [OTHER], "and leaves one taken away");
   await a.logs.setWorkspace(other, WORKSPACE_RELAYS_SETTING, null);
-  assert.deepEqual((await a.followRelays()).relays, "none", "and its own once no workspace names any");
+  assert.deepEqual((await a.followRelays()).relays, "none", "and those it was started with once no workspace names any");
 });

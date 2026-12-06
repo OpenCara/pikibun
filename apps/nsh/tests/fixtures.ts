@@ -59,7 +59,6 @@ export function server(overrides: Record<string, unknown> = {}) {
   return {
     [`GET ${ORIGIN}/api/health`]: { body: { ok: true, githubConfigured: true, passwordAuth: false, testMode: true } },
     [`GET ${ORIGIN}/api/me`]: { body: { user } },
-    [`POST ${ORIGIN}/api/stand-in/relays`]: { body: {} },
     [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, archived] } },
     [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace] } },
     [`GET ${ORIGIN}/api/deleted-workspaces`]: { body: { workspaces: [] } },

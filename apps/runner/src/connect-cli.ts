@@ -36,13 +36,6 @@ Options:
 
 This machine's own setup, when the defaults don't fit:
   --state-dir PATH         This host's private state (default ~/.local/share/pikibun/connector)
-  --relay URL              A relay other peers reach this host through where there is
-                           no direct path: an https:// address, or http:// for a relay
-                           without a certificate (repeatable; "none" for no relay,
-                           "iroh" for iroh's public relays alone). Default:
-                           PIKIBUN_MESH_RELAYS, else iroh's public relays. Pikibun's
-                           private relay is --relay https://relay.pikibun.com, for
-                           the workspaces its administrator shares it with
   --no-discovery           Don't answer the devices on this computer's networks (LAN,
                            Tailscale, ZeroTier) that look for hosts. By default this
                            host answers them on TCP port 47474 (or the next free of
@@ -56,7 +49,10 @@ Serving a relay of its own, on a computer with a public address (docs/relays.md)
   --serve-relay URL        Run iroh's relay beside this host, at the address peers reach
                            it at: https://NAME with a certificate (TCP 80 and 443, and
                            UDP 7842 for its address discovery), or http://ADDRESS:PORT
-                           without one. This host uses it first, so its address names it
+                           without one. This host uses it first, so its address names it,
+                           where its workspaces name it among their relays or name none.
+                           For members to use it, a workspace's owner or admin names it:
+                           pikibun mesh relays WORKSPACE URL
   --relay-contact EMAIL    Have Let's Encrypt certify the relay's name, with this contact
   --relay-cert FILE        Or give its certificate (PEM, the chain), and with it
   --relay-key FILE         its private key (PEM); both are read again as they change
@@ -233,7 +229,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     throw new ConnectorSetupError("--memory-limit, --process-limit and --cpu-limit apply only to the Windows sandbox (--experimental-sandbox on Windows).");
   }
   if (values["allow-test-shell"] && !values["allow-faux"]) throw new ConnectorSetupError("--allow-test-shell requires --allow-faux.");
-  const relays = meshRelays(values.relay);
+  const relays = meshRelays(values.relay, undefined, line => { process.stderr.write(`${line}\n`); });
   const relay = servedRelay(values);
   const dataDir = values["state-dir"] ?? defaultStateDir();
   assertPrerequisites(await checkPrerequisites(unsandboxed, experimental ? { stateDir: dataDir } : undefined), unsandboxed,

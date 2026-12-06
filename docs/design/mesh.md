@@ -511,9 +511,9 @@ it.
 - **Step 7, relays of our own**: a host with a public address serves iroh's relay beside its endpoint, for the
   devices of its person and of its workspaces' members, and uses it first (`pikibun connect --serve-relay`); and what
   `relay.pikibun.com` needs to be served, a private relay that asks the console whom to carry, and isn't served yet
-  ([Relays of our own](mesh-relays.md)); and an app's or a browser's own choice of relays under Settings → Relays,
-  which the hosts the desktop app starts take too, with the relay that carries each connection to a host named and
-  marked as public or private ([choosing relays from the app](mesh-relays.md#choosing-relays-from-the-app)).
+  ([Relays of our own](mesh-relays.md)); and the relays a workspace's owners and admins name for every device of its
+  members, which replaced each device's own choice, with the relay that carries each connection to a host named and
+  marked as public or private ([a workspace's relays](mesh-relays.md#a-workspaces-relays)).
 - **Step 7, notifications**: a session's host tells its owner and its latest sender when it waits for them, finishes
   or fails, in a feed their apps read and by Web Push that their own hosts send with VAPID keys of their own;
   nothing pushes to the phone apps, and incoming webhooks and share links are proposed
@@ -544,9 +544,8 @@ under what it didn't check, and [the pull request](https://github.com/OpenCara/p
 - **The endpoint.** `pikibun connect` and the app's host open an iroh endpoint with that key
   (`packages/shared/src/mesh-endpoint.ts`, and `host.ts` in `apps/runner/src/mesh`), and stop if they can't: a host
   [does nothing else](mesh-host-alone.md#a-host-that-starts-alone). A host's and a native app's endpoint uses the
-  public relays, iroh's ([which](mesh-nearby.md#the-public-relays)), or the ones `--relay` or
-  `PIKIBUN_MESH_RELAYS` name (`none` for no relay, `iroh` for iroh's alone),
-  and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its
+  relays its workspaces name ([a workspace's relays](mesh-relays.md#a-workspaces-relays)), or the public relays,
+  iroh's ([which](mesh-nearby.md#the-public-relays)), where none does, and never iroh's lookup service: a peer is dialled by an address that carries its device key, its relay and its
   direct addresses (`MeshAddress` in `packages/shared/src/mesh.ts`).
 - **Requests.** One protocol, `pikibun/mesh/1`. A request is one JSON message on a stream of its own and its answer
   is one JSON message back, each at most 64 KiB. Step 4 added a body to a session's request, answers of up to
