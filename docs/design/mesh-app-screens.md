@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 259 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 74 are asked of a host, 2 are kept on the device, 50 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 33 are new: 29 the logs', 2 asked of a host, and 2 the device's.
+The table has 261 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 74 are asked of a host, 2 are kept on the device, 50 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 35 are new: 29 the logs', 4 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (80)
 
@@ -97,7 +97,7 @@ The table has 259 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (76)
+### Asked of a host (78)
 
 | The app asks | What it is |
 |---|---|
@@ -148,6 +148,7 @@ The table has 259 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `PATCH /api/connectors/:host/models` | Which of its models a host offers, which it keeps and changes for its own person's devices |
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it |
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
+| `GET, POST /api/connectors/:host/former-sessions` | The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace (new) |
 | `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
 | `POST /api/sessions/:session/migrate` | Moving a session to another host: its host sets it aside for the other, which makes it again and tells the first, which archives its own |
 | `GET /api/sessions/:session/migrations` | A session's moves under way: none, since a move is one step |

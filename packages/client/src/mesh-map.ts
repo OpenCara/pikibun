@@ -220,6 +220,7 @@ host("PUT DELETE", `${C}/host-grants/:workspace`, "Host commands, and sessions o
 waits("later", "GET PATCH", `${C}/extensions`, "A host's extensions");
 waits("later", "POST", `${C}/extensions/requests`, "A host's extensions");
 host("GET", `${C}/directories`, "Browsing the directories of one of the person's own hosts");
+host("GET POST", `${C}/former-sessions`, "The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace", true);
 
 host("POST", `${S}/fork`, "A session started on the same host with another's conversation up to an entry");
 waits("later", "POST", `${S}/media`, "Playing a video or a sound from a session's files");

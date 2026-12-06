@@ -25,6 +25,12 @@ import {
 } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { askOwn } from "../packages/shared/src/mesh-asks.js";
+import { ApiError } from "../packages/client/src/api.js";
+import { createMeshDoor } from "../packages/client/src/mesh-api.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
+import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
+import type { FormerSession } from "../packages/shared/src/mesh-former.js";
 import { parseFormerSession, type FormerBrought, type FormerSessions } from "../packages/shared/src/mesh-former.js";
 import type { AuthorizationRequest, RunnerAction, RunnerBinding, RunnerTicket, SessionView } from "../packages/shared/src/types.js";
 import { bash, git, linuxSandboxMissing } from "./helpers/workspaces.js";
@@ -463,6 +469,18 @@ test("a host's own person brings the sessions they owned on a Pikibun server int
   assert.match(texts((view.body as { view: SessionView }).view), /TEST_WRITE fay\.txt[^]*Deterministic test provider result/, "it keeps its conversation");
   assert.equal(((await phone.sessions.actAt(a.address(), ids.fay, "files", { path: "fay.txt" })).body as { files: { text?: string } }).files.text, "fay wrote this on the Pikibun server");
 
+  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name: "Fay's app", relays: "none", bind: "127.0.0.1:0", background: false });
+  t.after(() => client.close());
+  assert.equal(await client.enrol(await a.logs.enrolCode()), a.person);
+  const door = createMeshDoor({ client, askMs: 5_000 });
+  await until(async () => { await client.sync(); return client.ownHosts(); }, hosts => hosts.some(item => item.device === a.device && Boolean(item.address)), "the app knowing where its person's host is reached");
+  const shown = await door.api<{ sessions: FormerSession[]; more: number }>(`/api/connectors/${a.device}/former-sessions`);
+  assert.deepEqual(shown.sessions.filter(item => item.outcome === "brings").map(item => item.session), [ids.other], "the app lists them as the host answers");
+  await assert.rejects(door.api(`/api/connectors/${a.device}/former-sessions`, { method: "POST", body: { workspaceId: mine, sessionIds: [] } }),
+    (error: unknown) => error instanceof ApiError && error.status === 400);
+  const kept = await door.api<{ workspaceId: string; name: string; sessions: FormerSession[] }>(`/api/connectors/${a.device}/former-sessions`,
+    { method: "POST", body: { workspaceId: mine, sessionIds: [ids.bo] } });
+  assert.deepEqual([kept.workspaceId, kept.name, kept.sessions.map(item => [item.session, item.outcome])], [mine, "Mine", [[ids.bo, "stays"]]]);
   assert.match(await run(a.directory, "bring", "Mine", ids.other.slice(0, 8)), new RegExp(`^ {2}In a workspace nobody imported\\n {4}${ids.other}\\n {4}brought\\nBrought 1 session into Mine \\(${mine}\\), as yours\\.\\n$`));
   assert.deepEqual((await a.sessions.hosted(mine)).map(session => [session.id, session.owner]).sort(), [[ids.fay, a.person], [ids.other, a.person]].sort());
   assert.match(await run(a.directory, "bring", "Mine", "--all"), /^No session the previous version left on this host can be brought now/);
