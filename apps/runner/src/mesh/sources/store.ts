@@ -1,7 +1,7 @@
-import { chmod, lstat, mkdir, readFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, lstat, mkdir, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { documentKindNames, secretKinds, sourceLimits, type DocumentKind, type SourceAccount, type SourceReadView } from "../../../../../packages/shared/src/sources.js";
-import { writePrivate } from "../../private-file.js";
+import { StateSeal } from "../sealed.js";
 import { RunnerError } from "../../protocol.js";
 import { fit, type BoundItem, type DocumentAdapter } from "./document-http.js";
 import { feishuAdapter } from "./feishu.js";
@@ -28,9 +28,11 @@ export function documentAdapter(provider: unknown): { kind: DocumentKind; adapte
 export class HostSources {
   readonly #folder: string;
   #turn: Promise<unknown> = Promise.resolve();
+  readonly #seal: StateSeal;
 
   constructor(directory: string, private readonly now: () => number) {
     this.#folder = join(directory, DIRECTORY);
+    this.#seal = StateSeal.for(dirname(directory));
   }
 
   #serial<T>(work: () => Promise<T>): Promise<T> {
@@ -44,7 +46,7 @@ export class HostSources {
       const path = join(this.#folder, `${provider}.json`);
       const found = await lstat(path);
       if (!found.isFile() || found.size > FILE_BYTES) return undefined;
-      const value = JSON.parse(await readFile(path, "utf8")) as Partial<KeptAccount> & { version?: unknown };
+      const value = JSON.parse(await this.#seal.read(path)) as Partial<KeptAccount> & { version?: unknown };
       if (value.version !== 1 || value.provider !== provider || typeof value.secret !== "string" || !value.secret || typeof value.name !== "string" || typeof value.createdAt !== "string") return undefined;
       return { provider, method: "secret", name: value.name, createdAt: value.createdAt, secret: value.secret };
     } catch {
@@ -72,7 +74,7 @@ export class HostSources {
       const account: SourceAccount = { provider: kind, method: "secret", name: name.slice(0, sourceLimits.title), createdAt: new Date(this.now()).toISOString() };
       await mkdir(this.#folder, { recursive: true, mode: 0o700 });
       if (process.platform !== "win32") await chmod(this.#folder, 0o700);
-      await writePrivate(join(this.#folder, `${kind}.json`), `${JSON.stringify({ version: 1, ...account, secret })}\n`, "replace");
+      await this.#seal.write(join(this.#folder, `${kind}.json`), `${JSON.stringify({ version: 1, ...account, secret })}\n`, "replace");
       return account;
     });
   }

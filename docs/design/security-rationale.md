@@ -786,6 +786,26 @@ keeps that safe:
   change it, and a member removed after exporting keeps it. The app's copy stays in its data folder and wherever it
   is shared.
 
+## A host's secrets and backups at rest
+
+A host seals its sessions' backups, can seal its secrets with a key its operating system keeps, and says when its disk
+isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps that safe:
+
+- **A backup is sealed before it is saved**, in the host's state, a folder or a bucket: AES-256-GCM under the
+  host's backup key, a fresh nonce, and the backup's ID as additional data, so neither another backup's file nor one
+  sealed by another key opens in its place. Its size and digest are checked once it is opened.
+- **Sealing the secrets is the host's person's choice** (`pikibun mesh keychain on`, on a stopped host), and so is
+  undoing it. Each secret file is AES-256-GCM under a key that only the keychain keeps, with its name as additional
+  data; the host checks that the keychain gives the key back, and records where it is, before it seals anything,
+  and writes each file whole (`0600`, by a rename) so a file is either the old or the new one. A sealing that
+  stopped partway leaves plain files that are read as they are, and `keychain on` again seals them with the key
+  the record names.
+- **A sealed host fails rather than forgets.** Where the keychain doesn't give the key, or a sealed file doesn't
+  open, the host doesn't start, and nothing it keeps is written over with a fresh one.
+- **Not covered:** a program running as the host's user asks the keychain as the host does; sessions and logs are
+  as plain as the disk is; the key in Windows' data protection is as strong as the Windows user's password; and a
+  host whose state is lost loses its backup key with the list of its backups.
+
 ## A backup kept by an account
 
 An account service keeps one sealed backup per account ([design](mesh-account-backup.md)). What keeps that safe:

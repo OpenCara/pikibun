@@ -75,7 +75,7 @@ COPY packages/client packages/client
 # The few files of the host's code the mesh console bundles (iroh's transport and a device's files), and nothing else
 # of apps/runner, which .dockerignore leaves out but for these: tests/mesh-console.test.ts keeps the list complete.
 COPY apps/runner/src/failure-log.ts apps/runner/src/private-file.ts apps/runner/src/
-COPY apps/runner/src/mesh/iroh-transport.ts apps/runner/src/mesh/storage.ts apps/runner/src/mesh/
+COPY apps/runner/src/mesh/iroh-transport.ts apps/runner/src/mesh/storage.ts apps/runner/src/mesh/sealed.ts apps/runner/src/mesh/
 COPY tsconfig.json ./
 COPY scripts/build-server.mjs scripts/
 RUN pnpm build:server

@@ -1,8 +1,10 @@
 # End-to-end encryption in the mesh: an evaluation
 
-Status: an evaluation of the cut-over's branch as it is, with what it would take to close each gap. Gap 1 is closed
-as far as a browser allows, by [signed web builds](mesh-web-signed.md); nothing else here is built. Where a choice
-is the owner's to make, it is marked **Proposed**.
+Status: an evaluation of the cut-over's branch, with what it would take to close each gap. Gaps 1, 2 and 6 are
+closed as far as said under each (gap 1 as far as a browser allows, by [signed web builds](mesh-web-signed.md);
+`apps/runner/src/mesh/backups.ts`, `apps/runner/src/mesh/sealed.ts`, `apps/runner/src/disk-encryption.ts`, with
+`tests/host-secrets.test.ts` and `tests/mesh-moves.test.ts`, for 2 and 6); where a choice is the owner's to make, it
+is marked **Proposed**.
 
 ## What "end to end" can mean for Pikibun
 
@@ -33,12 +35,12 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
 
 ## Where it isn't, worst first
 
-1. **Whoever serves the web page.** A page runs whatever script it was served with, and that script signs with the
+1. **Whoever serves the web page. Built, as far as a browser allows.** A page runs whatever script it was served with, and that script signs with the
    browser's key while it is open ([what that comes to](mesh-browser.md#what-whoever-serves-the-page-can-do)): it
    reads all its person may read, and signs what an admin may. Everything else in the mesh is end to end except
    against the page's origin, which is the end. The native apps don't have this hole: their code is the installed
    app's.
-   **Built** ([signed web builds](mesh-web-signed.md)): the release signs each web build's manifest with the
+   Now ([signed web builds](mesh-web-signed.md)) the release signs each web build's manifest with the
    release key, and a service worker keeps a browser to the signed build it first took, serving the page and every
    file of the app from what it checked, and refusing a build that is unsigned, signed otherwise or older. What a
    browser doesn't allow is what is left: a first visit is trust on first use, Shift-reload bypasses the worker, and
@@ -47,13 +49,19 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    browser; from the next load the site's page is back. So a site that turns hostile can no longer change the page
    quietly, but it can still act as the browser for as long as its worker runs. Short of a browser's help, a host can
    serve the page itself, which makes the host's person the one to trust, as they are already for its sessions.
-2. **A session's backups with a storage provider.** A host keeps the backups of its person's sessions in its own
-   state, in a folder, or in an S3 bucket (`apps/runner/src/mesh/backups.ts`), as the parcel itself: the conversation
-   and the files in the clear. A bucket's provider, or whoever reads that folder, reads every backed-up session.
-   **Proposed**: seal each backup on the host before it is written, AES-256-GCM under a key of its own, which is
-   wrapped with a backup key that the person's trusted hosts pass to each other as they do credentials, so that any
-   of them restores it and the provider holds ciphertext. The digest a parcel is named by then covers the sealed
-   bytes. Sessions moved host to host need nothing: their parcel already travels over iroh.
+2. **A session's backups with a storage provider. Built.** A host kept the backups of its person's sessions in its
+   own state, in a folder, or in an S3 bucket as the parcel itself: the conversation and the files in the clear.
+   Now it seals each one before any of them gets it: AES-256-GCM under the host's backup key (`backups/key.json` in
+   its mesh directory, 32 random bytes made on first use), a nonce of its own, and the backup's ID as additional
+   data, so a file put in another backup's place, or sealed by another key, doesn't open; the index records that it
+   is sealed, and the size and digest of what was sealed, which reading checks after opening. Backups made before
+   are read as they were. **Proposed**, rather than the key shared between the person's trusted hosts this note
+   first proposed: only the host that saved a backup reads it back, since that host alone keeps the index that names
+   it, so the key needs to be nowhere else; a host whose state is lost loses its index and its key together. With
+   the keychain (gap 6) the backup key is sealed too. Sessions moved host to host need nothing: their parcel
+   travels over iroh. Checked by `tests/mesh-moves.test.ts`: what a host and a folder keep shows nothing of the
+   backup, a backup sealed by another key and another backup's file in its place are refused, and moves, backups and
+   restores through the app work as before.
 3. **Relays learn who talks to whom.** By default hosts and apps use iroh's public relays, run by its makers. They
    read nothing, but learn the graph of a team's devices, their addresses and their activity. A private relay
    (`relay.pikibun.com`, or `pikibun connect --serve-relay`) narrows that to whoever runs it. **Proposed**: let a
@@ -66,12 +74,38 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    tokens serve their sessions on another host, runs those calls on their own host, which reads their arguments and
    answers. That is the lender's host acting as an end, as the session's host does; encryption can't change it. The
    app should say so where it offers them.
-6. **At rest on hosts and devices.** Sessions' databases and worktrees, the logs, the credentials and the device
-   key are plain files that only their user may read (`0600` in `0700` directories). A stolen or imaged disk reads
-   them all. **Proposed**: say in [Hosts](../hosts.md) that a host's disk should be encrypted (FileVault, BitLocker,
-   LUKS), and have `pikibun connect` say when it can tell it isn't; keep the device key and the tokens in the
-   operating system's keychain where there is one (Keychain on macOS, DPAPI on Windows, the Secret Service on
-   Linux). The Secure Enclave can't hold an Ed25519 key, which iroh needs, so a keychain is as far as it goes.
+6. **At rest on hosts and devices. Built, for hosts.** Sessions' databases and worktrees, the logs, the credentials
+   and the device key are plain files that only their user may read (`0600` in `0700` directories). A stolen or
+   imaged disk reads them all. Two things now:
+   - **The disk.** `pikibun connect` and the app's host (in its log) say when they can tell the host's disk isn't
+     encrypted, and how to encrypt it ([Hosts](../hosts.md#the-hosts-secrets-and-its-disk)). On a Mac,
+     `fdesetup status`; on Windows, the drive's `System.Volume.BitLockerProtection`, which needs no administrator;
+     in WSL, the same for the Windows drive that holds the distribution (from `BasePath` under the `Lxss` key);
+     on Linux, whether the state directory's block device or one below it is `crypt` (LUKS), its file system
+     eCryptfs, or its ZFS dataset encrypted. Anything else, a network or memory file system among them, is "can't
+     tell" and says nothing. Only the disk the state directory is on is looked at, and only when the host starts.
+   - **The secrets.** `pikibun mesh keychain on`, on a stopped host, seals its secrets with a key the operating
+     system keeps (`StateSeal`): the device key, the Git tokens, the MCP servers' and document sources' sign-ins,
+     the account service's session, the host's token, the S3 key of its backups' storage, its backup key, its
+     notifications' VAPID key and its person's recovery code. Each file becomes AES-256-GCM under that key, with
+     the file's name as additional data so one can't stand in for another; `keychain.json` beside them names where
+     the key is and is no secret. The key is in the macOS keychain (`security`), behind Windows' data protection
+     for the current Windows user (DPAPI, through PowerShell, which WSL reaches too), or in a running Secret
+     Service through `secret-tool`. **Proposed**: it is the host's person's choice, never a default, since a
+     sealed host starts only where its keychain answers the user it runs as (a host started at boot before a
+     desktop keyring is unlocked doesn't). The record is written once the keychain gave the key back and before
+     any file is sealed, so a sealing that stopped partway is finished by running it again. `pikibun mesh keychain
+     off` opens them again and drops the key. On macOS the key reaches `security` on its standard input
+     (`security -i`), never in its arguments, which other users' `ps` would show.
+     Checked by `tests/host-secrets.test.ts`: sealed, a host starts as the same device with its tokens and
+     recovery code, keeps what it adds sealed, and doesn't start where the keychain refuses; a file sealed by
+     another key or moved into another's place is refused; and, on Windows or WSL, with Windows' real data
+     protection end to end. Not checked: the macOS keychain and the Secret Service on a real desktop.
+   - **Not covered:** sessions' conversations and files, and the logs, stay plain files for the disk's encryption
+     to protect; Pi's own credentials (`~/.pi/agent`) are Pi's; a keychain protects against a disk read elsewhere,
+     not against a program running as the same user, which the keychain answers as it answers the host; and the
+     apps keep their device key as their platform keeps an app's files. The Secure Enclave can't hold an Ed25519
+     key, which iroh needs, so a keychain is as far as it goes.
 7. **Exports** of a session or a workspace are plain files, which a person keeps
    ([mesh-exports.md](mesh-exports.md)). That is their purpose; the pages that make them should say so.
 
