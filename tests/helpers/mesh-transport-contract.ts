@@ -3,6 +3,7 @@ import test from "node:test";
 import { base64url } from "../../packages/shared/src/identity.js";
 import { meshLimits } from "../../packages/shared/src/mesh.js";
 import { MeshEndpoint } from "../../packages/shared/src/mesh-endpoint.js";
+import { pathAddress } from "../../packages/shared/src/mesh-network.js";
 import { publicKeyOfSecret } from "../../packages/shared/src/mesh-keys.js";
 import type {
   MeshConnection, MeshIncoming, MeshPath, MeshRecvStream, MeshRelays, MeshStream, MeshTransport, MeshTransportEndpoint,
@@ -118,6 +119,8 @@ export function transportContract(platform: TransportPlatform): void {
     const path: MeshPath = await dialed.path();
     assert.equal(path.kind, platform.path);
     assert.ok(path.rttMs === undefined || path.rttMs >= 0);
+    if (platform.path === "relay") assert.equal(pathAddress("relay", path.address), pathAddress("relay", reach.relay), "a connection through a relay names the relay that carries it");
+    else assert.ok(reach.direct.includes(pathAddress("direct", path.address) ?? ""), `a direct connection names the address it uses: ${path.address}`);
 
     let changes = 0;
     const watch = left.watchAddress(() => { changes++; });

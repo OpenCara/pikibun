@@ -86,6 +86,9 @@ test("the host refuses malformed requests and reports what this machine would ru
       { type: "start", id: 4, server: "https://pikibun.example" },
       { type: "start", id: 5, pairing: { id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", code: "Z3AQnmLC6x9-xm2HZqXObhdMmKQhqLOKk3ST1ZuBYIw" } },
       { type: "view", id: 6, sessionId: "session" },
+      { type: "start", id: 9, relays: [] },
+      { type: "start", id: 10, relays: "iroh" },
+      { type: "start", id: 11, relays: ["https://relay.example.com/", 7] },
       { type: "entries", id: 8, sessionId: "session", conversation: "0", before: "0:1", limit: 5 },
       { type: "stop", id: -1 },
     ]) {
@@ -133,6 +136,8 @@ test("starting needs consent where unsandboxed, and another host's lease on the 
     if (inspected.type === "result" && inspected.ok && inspected.inspection?.mode === "unsandboxed") {
       assert.equal(await code({ unsandboxedConsent: false }), "consent-required");
     }
+    const badRelay = await host.request({ type: "start", allowFaux: true, unsandboxedConsent: true, relays: ["ftp://relay.example.com"] });
+    assert.ok(badRelay.type === "result" && !badRelay.ok && badRelay.error.code === "setup" && badRelay.error.message.includes("ftp://relay.example.com"), JSON.stringify(badRelay));
     const release = await acquireRunnerLease(stateDir, () => {});
     try {
       assert.equal(await code({}), "ok");

@@ -276,7 +276,9 @@ export class MeshEndpoint {
   }
 
   reopen(relays: MeshRelays, { waitMs = REOPEN_WAIT }: { waitMs?: number } = {}): Promise<boolean> {
-    const chosen = MeshEndpoint.#relaysOf(relays);
+    let chosen: MeshRelays;
+    try { chosen = MeshEndpoint.#relaysOf(relays); }
+    catch (error) { return Promise.reject(error); }
     const previous = this.#reopening ?? Promise.resolve(true);
     const reopening = previous.catch(() => false).then(() => this.#reopen(chosen, waitMs));
     this.#reopening = reopening;
