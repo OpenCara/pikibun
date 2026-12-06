@@ -37,7 +37,7 @@ const functions = new Map([
     return null;
   }],
   ["page.base", () => (page ? new URL(".", location.href.split("#")[0]).href.replace(/\/$/, "") : "")],
-  ...["open", "identity", "enrol", "found", "recover", "api", "follow", "unfollow"].map(name => [`mesh.${name}`, args => meshCall(name, args)]),
+  ...["open", "identity", "enrol", "found", "recover", "api", "follow", "unfollow", "relays"].map(name => [`mesh.${name}`, args => meshCall(name, args)]),
   ["page.pickFiles", args => pickFiles(args)],
   ["page.saveFile", args => saveFile(args)],
   ["page.encodeImage", args => encodeImage(args)],
