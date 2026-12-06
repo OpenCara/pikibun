@@ -24,6 +24,8 @@ import {
   decodeMeshCode, importedMember, importedMemberKey, importedMembers, parseImportedMember, parseImportSource, type MeshModel,
 } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { askOwn } from "../packages/shared/src/mesh-asks.js";
+import { parseFormerSession, type FormerBrought, type FormerSessions } from "../packages/shared/src/mesh-former.js";
 import type { AuthorizationRequest, RunnerAction, RunnerBinding, RunnerTicket, SessionView } from "../packages/shared/src/types.js";
 import { bash, git, linuxSandboxMissing } from "./helpers/workspaces.js";
 
@@ -407,6 +409,65 @@ test("a host gives the sessions a Pikibun server made to the people their owners
   assert.match(handed, new RegExp(`^Team \\(${successor}\\) was imported from https://pikibun\\.example, where it was workspace ${TEAM},\\nby person ${a.person}\\.`), "which still says where the first log was imported from");
   assert.ok(handed.includes(`  Di's review\n    ${ids.di}, started 2026-10-01T09:00:00.000Z, owned there by github:4\n    given to person ${d.person}\n`), handed);
   assert.equal((JSON.parse(await readFile(meshSession(ids.di), "utf8")) as RunnerBinding).session.workspaceId, successor);
+});
+
+test("a host's own person brings the sessions they owned on a Pikibun server into a workspace of theirs, from the host or from their app; members' sessions stay", sessions, async t => {
+  const left = await serverLeft(t);
+  const { ids } = left;
+  const [a, phone, b] = await Promise.all([host(t, "Fay's host", { directory: left.directory, serves: true }), host(t, "Fay's phone"), host(t, "Bo")]);
+  const code = decodeMeshCode(await a.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  assert.equal(await phone.logs.enrolWith(code), a.person);
+  await until(async () => (await a.logs.me()).state.devices.filter(device => device.address).length, count => count >= 2, "each device signing where it is reached");
+  const own = async (action: "former-sessions" | "former-bring", body?: unknown, from: Host = phone) => {
+    const answer = await askOwn(from.endpoint, a.person, a.address(), action, body, { timeoutMs: 120_000 });
+    return [answer.status, answer.body] as const;
+  };
+  const meshSession = (id: string) => join(a.directory, "mesh", "runner", "sessions", id, "binding.json");
+
+  const listing = await run(a.directory, "bring");
+  assert.match(listing, new RegExp(`^The previous version, with a Pikibun server, left 6 sessions on this host, in ${literal(join(a.directory, "runner"))}:\\n`));
+  assert.ok(listing.includes(`  Fay's notes\n    ${ids.fay}, started 2026-10-01T09:00:00.000Z, in that server's workspace ${TEAM}, owned there by github:1\n    yours to bring\n`), listing);
+  assert.ok(listing.includes(`  In a workspace nobody imported\n    ${ids.other}, started 2026-10-01T09:00:00.000Z, in that server's workspace ${OTHER}, owned there by github:1\n    yours to bring\n`),
+    `a session is brought wherever its workspace was, and nobody need import it:\n${listing}`);
+  assert.ok(listing.includes(`  Bo's parser\n    ${ids.bo}, started 2026-10-01T09:00:00.000Z, in that server's workspace ${TEAM}, owned there by github:2\n    stays: it was another member's on that Pikibun server, owned there by github:2: "pikibun mesh adopt" gives it to the person they became, once its workspace is imported\n`), listing);
+  assert.ok(listing.includes(`  Fay's long run\n    ${ids.busy}, started 2026-10-01T09:00:00.000Z, in that server's workspace ${TEAM}, owned there by github:1\n    stays: it is working, or was when the previous version stopped: let it finish there first\n`), listing);
+  assert.match(listing, /\n2 sessions can be brought\. "pikibun mesh bring WORKSPACE SESSION\.\.\." brings them/);
+
+  const [status, said] = await own("former-sessions");
+  assert.equal(status, 200, JSON.stringify(said));
+  const listed = said as FormerSessions;
+  assert.deepEqual(listed.sessions.map(item => parseFormerSession(item)), listed.sessions, "the app reads what the host answers");
+  assert.deepEqual(listed.sessions.filter(item => item.outcome === "brings").map(item => item.session).sort(), [ids.fay, ids.other].sort());
+  await assert.rejects(own("former-sessions", undefined, b), refused(403), "another person's device is answered nothing of it");
+
+  const mine = workspaceId(await run(a.directory, "create", "Mine"));
+  const theirs = workspaceId(await run(b.directory, "create", "Theirs"));
+  await joins(a, await run(b.directory, "invite", "Theirs", "--role", "viewer"));
+  assert.deepEqual(await own("former-bring", { workspace: theirs, sessions: [ids.fay] }), [403, { error: "A viewer of a workspace starts no sessions in it, and is brought none" }]);
+  assert.equal((await own("former-bring", { workspace: mine, sessions: [] }))[0], 400);
+  assert.equal((await own("former-bring", { workspace: mine, sessions: [ids.fay, ids.fay] }))[0], 400);
+
+  const [broughtStatus, broughtBody] = await own("former-bring", { workspace: mine, sessions: [ids.fay, ids.bo, ids.busy, "no-such-session"] });
+  assert.equal(broughtStatus, 200, JSON.stringify(broughtBody));
+  const brought = broughtBody as FormerBrought;
+  assert.deepEqual([brought.workspace, brought.name], [mine, "Mine"]);
+  assert.deepEqual(brought.sessions.map(item => [item.session, item.outcome]), [[ids.fay, "brought"], [ids.bo, "stays"], [ids.busy, "stays"], ["no-such-session", "stays"]]);
+  const record = JSON.parse(await readFile(meshSession(ids.fay), "utf8")) as RunnerBinding;
+  assert.deepEqual([record.session.workspaceId, record.session.ownerId, record.session.connectorId, record.session.connectorOwnerId, record.owner.env, record.session.title],
+    [mine, a.person, a.device, a.person, {}, "Fay's notes"]);
+  assert.deepEqual((await own("former-bring", { workspace: mine, sessions: [ids.fay] }))[1], { workspace: mine, name: "Mine", sessions: [{ session: ids.fay, title: "Fay's notes",
+    createdAt: "2026-10-01T09:00:00.000Z", workspace: mine, member: a.person, model: faux, outcome: "brought" }] }, "asking again for one already brought says so");
+  const view = await phone.sessions.actAt(a.address(), ids.fay, "view", {});
+  assert.equal(view.status, 200, JSON.stringify(view.body).slice(0, 300));
+  assert.match(texts((view.body as { view: SessionView }).view), /TEST_WRITE fay\.txt[^]*Deterministic test provider result/, "it keeps its conversation");
+  assert.equal(((await phone.sessions.actAt(a.address(), ids.fay, "files", { path: "fay.txt" })).body as { files: { text?: string } }).files.text, "fay wrote this on the Pikibun server");
+
+  assert.match(await run(a.directory, "bring", "Mine", ids.other.slice(0, 8)), new RegExp(`^ {2}In a workspace nobody imported\\n {4}${ids.other}\\n {4}brought\\nBrought 1 session into Mine \\(${mine}\\), as yours\\.\\n$`));
+  assert.deepEqual((await a.sessions.hosted(mine)).map(session => [session.id, session.owner]).sort(), [[ids.fay, a.person], [ids.other, a.person]].sort());
+  assert.match(await run(a.directory, "bring", "Mine", "--all"), /^No session the previous version left on this host can be brought now/);
+  assert.match(await run(a.directory, "bring"), /left 4 sessions on this host[^]*\nNone of them can be brought now\.\n$/);
+  assert.match(await run(a.directory, "adopt"), new RegExp(`^This host keeps 4 sessions that a Pikibun server made[^]*4 of that server's workspace ${TEAM}\\n`), "what is left is still adopt's to give");
 });
 
 test("a host that isn't running lists what it would give and gives nothing, and a workspace that wasn't imported has no session of a Pikibun server", sessions, async t => {

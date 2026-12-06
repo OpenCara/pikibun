@@ -51,6 +51,8 @@ export type MeshCommand =
   | { type: "invite"; workspace: string; role?: string; member?: string }
   | { type: "imported"; workspace: string; member: string; person: string | null }
   | { type: "adopt"; workspace?: string; give?: boolean }
+  | { type: "former" }
+  | { type: "former-bring"; workspace: string; sessions: string[] }
   | { type: "role"; workspace: string; member: string; role: string }
   | { type: "rename"; workspace: string; name: string }
   | { type: "hand-over"; workspace: string; member: string; former: string }
@@ -179,9 +181,11 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
   if (command.type === "export") return exported(logs, given ?? new MeshSessions(logs.directory, logs, undefined), command);
   if (command.type === "copy") return logs.foundCopy(command.name, command.settings, command.extensions);
-  if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt") {
+  if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt" || command.type === "former" || command.type === "former-bring") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "adopt") return command.workspace === undefined ? sessions.serverMade() : sessions.adoption(command.workspace, command.give === true);
+    if (command.type === "former") return sessions.formerSessions();
+    if (command.type === "former-bring") return sessions.bringFormer(command.workspace, command.sessions);
     if (command.type === "share") return sessions.share(command.workspace, command.shared);
     if (command.type === "hosted") return hosted(logs, sessions, command.workspace, command.host);
     return command.forget ? { forgotten: await sessions.forgetAllowed() } : { allowed: await sessions.allowed() };

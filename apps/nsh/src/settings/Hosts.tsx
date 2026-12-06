@@ -14,6 +14,7 @@ import {
 import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
 import { HostExtensionsSection } from "./host-extensions";
+import { HostFormerSessionsSection } from "./host-former";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
 
@@ -257,6 +258,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
       <If when={connector().role}><HostExtensionsSection connector={connector()} refresh={props.refresh} go={props.go} /></If>
       <If when={connector().capabilities.hostCommands}><HostCommandGrantsSection connector={connector()} refresh={props.refresh} /></If>
       <HostAdminsSection connector={connector()} refresh={props.refresh} />
+      <If when={connector().role === "owner"}><HostFormerSessionsSection connector={connector()} /></If>
       <Section title="Details">
         <CardBody><Field label="Connection ID"><CopyField value={connector().id} label="Copy connection ID" /></Field></CardBody>
       </Section>
