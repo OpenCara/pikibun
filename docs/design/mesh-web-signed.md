@@ -148,8 +148,9 @@ keeps the origin's storage.
 
 ## What was measured
 
-In Chromium 157 (headless, Linux), by `scripts/web-worker-proof.ts`, against the account service's own static
-handler (`createStaticHandler`), with the real web build signed by a key made for the run:
+In Chromium 157 (headless, Linux, three runs on a developer's computer) and Chrome 158 (CI's runner, once, which
+measured the same), by `scripts/web-worker-proof.ts`, against the account service's own static handler
+(`createStaticHandler`), with the real web build signed by a key made for the run:
 
 - **The browser's fetch of `sw.js`** happens on the navigation after the site changed it, past the kept worker,
   with `Service-Worker: script`, `Sec-Fetch-Dest: serviceworker`, `Sec-Fetch-Mode: same-origin` and
@@ -157,7 +158,7 @@ handler (`createStaticHandler`), with the real web build signed by a key made fo
   `Service-Worker: script` (it arrived), and says `Sec-Fetch-Dest: empty`, which it can't change.
 - **The replaced worker runs over the kept one** at once: its install read the device key from IndexedDB (not
   extractable, as it was made), signed with it and copied the key into a database of its own, 15 to 17 ms after the
-  browser fetched its script, in three runs; the page the kept worker served was seen blocked 28, 34 and 121 ms
+  browser fetched its script, in four runs; the page the kept worker served was seen blocked 28, 34, 100 and 121 ms
   after it (the proof asks every 100 ms or so, so those are when it was seen, not when it blocked). A replaced worker that fails its own install leaves the kept one serving, and had the key first all
   the same.
 - **The kept worker hears of its replacement**: its registration's `updatefound` fires in it, and its message
@@ -167,7 +168,7 @@ handler (`createStaticHandler`), with the real web build signed by a key made fo
   app's code (12 files) coming from the site; with the realm's patch the proof checks that none does.
 - **Shift-reload** (`Page.reload` with `ignoreCache`) bypasses the worker for the page.
 - **A first visit** took the signed build (61 files, about 19 MB, the precompressed copies left out) and the worker
-  controlled the page 0.5 to 1 s after the navigation, from a server on the same computer.
+  controlled the page 0.5 to 1.1 s after the navigation, from a server on the same computer.
 
 ## What was checked
 
@@ -183,7 +184,7 @@ handler (`createStaticHandler`), with the real web build signed by a key made fo
   build enrols as a browser through a host and iroh's relay (where `iroh-relay` is installed, as in CI; skipped and
   said otherwise); an unsigned build registers no worker, `verify-web` says it is unsigned, and the worker
   notifications register answers nothing and keeps nothing. Run on a developer's computer three times as it is now,
-  all passed. Its earlier forms passed five times more and failed three times, each for a cause found and fixed: the
+  and once in CI's Chrome 158, all passed. Its earlier forms passed five times more and failed three times, each for a cause found and fixed: the
   app's realm out of the worker's reach (above), an empty cache the page's reading made, and the proof's own wait
   for a load that a change of the address's fragment doesn't fire.
 - **In Node.js**: `tests/web-build.test.ts` (the manifest's form and every refusal, signing and its refusals, the
@@ -196,7 +197,8 @@ handler (`createStaticHandler`), with the real web build signed by a key made fo
   patch.
 - **The full app on an unsigned build** (`pnpm test:client-web`) passes with the realm's patch and the guard: it
   enrols, starts a session, picks and drops files, with no page error.
-- **In CI**: the image job runs `node scripts/verify-web.mjs` against the image it built (unsigned). After a deploy to
+- **In CI**: the image job runs `node scripts/verify-web.mjs` against the image it built, unsigned, through the account
+  service with its compression and headers: all 140 files and the root page passed. After a deploy to
   production, `deploy-server.yml` runs it with `--require-signed` and the image's version, and only warns for an image
   from before signed builds, which serves no manifest.
 
@@ -208,7 +210,7 @@ serves no manifest: no release with signed builds is deployed yet.
 
 ## Not checked, not built
 
-- **Any browser but Chromium 157.** Firefox and Safari weren't run. Whether their `about:blank` and `srcdoc` frames
+- **Any browser but Chromium 157 and Chrome 158.** Firefox and Safari weren't run. Whether their `about:blank` and `srcdoc` frames
   are controlled, how they fetch a worker's update, and whether Safari keeps Cache Storage past its seven days without
   a visit (it drops a site's storage then, which would make the next visit a first one) are not known here.
 - **A release.** No image has been built with the release's secret; the signing step ran with keys made for the
