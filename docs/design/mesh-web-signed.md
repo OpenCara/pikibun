@@ -106,9 +106,10 @@ device key. The page reads what the browser keeps itself (Cache Storage), not by
   runs. So where the page is given the script the browser already ran (`startWorker`, the hash the worker recorded
   when it installed), the site served the browser one script and the page another: it can tell them apart, as the
   browser's fetch says `Sec-Fetch-Dest: serviceworker`, which no page can send ([measured](#what-was-measured)).
-  Only a page that started with a build kept knows that script: one that started with none (a first visit, or a
-  worker an unsigned site had) checks a new worker against the signed builds alone, since what was kept as it ran
-  may already be the new worker's own script.
+  The page reads that script as it starts, from what the running worker noted when it installed (a worker notes it
+  whether it kept a build or not), and not later, when the record may already be a newer worker's. A page that started
+  with no worker learns it when the first one takes the page, and any page learns the next one when a worker that
+  passed the check takes it.
 - **Signing waits, then stops.** While a worker is checked, everything the page would sign waits: `openBrowserPeer`
   takes a `guard`, and the prover it gives the client asks it before each signature and each proof
   (`guardedProver`). A worker that fails the check, or that the page can't check (the site doesn't answer), blocks

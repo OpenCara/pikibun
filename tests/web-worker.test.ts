@@ -544,6 +544,43 @@ test("a page under an unsigned site's worker lets in the signed build's new work
   await assert.rejects(guard.allowSigning(), /no signed build/, "and still blocks a worker no signed build lists");
 });
 
+test("a first visit's page, once its first worker took it, catches a site that gives the browser another script than the page", async t => {
+  const served = await site(t);
+  await served.build("1.2.3");
+  const env = environment(served);
+  const container = new Container();
+  const { guard } = await guarded(served, env, container);
+  await install(env);
+  for (const listener of container.listeners.message!) listener({ data: { type: "pikibun-web-build", outcome: "took" } });
+  container.controller = { scriptURL: `${ORIGIN}/sw.js` };
+  for (const listener of container.listeners.controllerchange!) listener({});
+  await settle();
+  await guard.allowSigning();
+  container.registration!.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await assert.rejects(guard.allowSigning(), /other code than it shows/);
+});
+
+test("a page whose worker the signed build's replaced catches a split view of the worker that now runs", async t => {
+  const served = await site(t);
+  await served.build(null, undefined, false);
+  const env = environment(served);
+  await install(env);
+  const registration = new Registration();
+  const container = new Container(registration);
+  container.controller = { scriptURL: `${ORIGIN}/sw.js` };
+  const { guard } = await guarded(served, env, container);
+  await served.build("1.2.3", changed("sw.js", "self.version = 2;\n"));
+  registration.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await install(env);
+  for (const listener of container.listeners.message!) listener({ data: { type: "pikibun-web-build", outcome: "took" } });
+  await settle();
+  for (const listener of container.listeners.controllerchange!) listener({});
+  await settle();
+  await guard.allowSigning();
+  registration.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await assert.rejects(guard.allowSigning(), /other code than it shows/, "the page is given the script that runs now, and the browser another");
+});
+
 test("a controller that changes under a page that had one, to a script the page is told is the old one, is caught too", async t => {
   const { served, env, container } = await keeping(t);
   const { guard } = await guarded(served, env, container);

@@ -1,5 +1,5 @@
 import { buildFile, compareVersions, parseWebBuild, sha256Hex, WEB_WORKER } from "./web-build.mjs";
-import { offerOf, readKept, type Kept, type KeptCaches } from "./web-keeper.ts";
+import { installedWorker, offerOf, readKept, type Kept, type KeptCaches } from "./web-keeper.ts";
 
 export type GuardState =
   | { kind: "starting" }
@@ -90,7 +90,8 @@ export class WebGuard {
       return;
     }
     this.kept = await readKept({ ...this.env, caches });
-    let registration = await serviceWorker.getRegistration("/").catch(() => undefined) ?? null;
+    const existing = await serviceWorker.getRegistration("/").catch(() => undefined) ?? null;
+    let registration = existing;
     if (!this.kept) {
       const offer = await offerOf(this.env);
       if (offer.kind === "signed") {
@@ -101,20 +102,19 @@ export class WebGuard {
       }
     } else {
       this.set(this.keptState());
-      if (registration) this.startWorker = this.kept.worker;
-      else registration = await serviceWorker.register(`/${WEB_WORKER}`).catch(() => null);
     }
+    if (existing) this.startWorker = (await installedWorker({ ...this.env, caches })) ?? this.kept?.worker ?? null;
+    else if (this.kept) registration = await serviceWorker.register(`/${WEB_WORKER}`).catch(() => null);
     this.registration = registration;
-    const controlled = Boolean(serviceWorker.controller);
-    serviceWorker.addEventListener("controllerchange", () => void this.reread().then(() => this.watch(serviceWorker.controller, controlled)));
+    serviceWorker.addEventListener("controllerchange", () => void this.reread().then(() => this.watch(serviceWorker.controller, true)));
     serviceWorker.addEventListener("message", event => {
       const data = event.data as { type?: unknown; scriptURL?: unknown; outcome?: unknown } | null;
-      if (data?.type === "pikibun-web-worker" && typeof data.scriptURL === "string") this.watch({ scriptURL: data.scriptURL }, true);
+      if (data?.type === "pikibun-web-worker" && typeof data.scriptURL === "string") this.watch({ scriptURL: data.scriptURL }, false);
       if (data?.type === "pikibun-web-build" && (data.outcome === "refused" || data.outcome === "took")) void this.reread();
     });
     if (registration) {
-      registration.addEventListener("updatefound", () => this.watch(this.registration?.installing ?? null, true));
-      for (const worker of [registration.installing, registration.waiting]) this.watch(worker, true);
+      registration.addEventListener("updatefound", () => this.watch(this.registration?.installing ?? null, false));
+      for (const worker of [registration.installing, registration.waiting]) this.watch(worker, false);
     }
     await Promise.all(this.checked.values());
   }
@@ -127,15 +127,15 @@ export class WebGuard {
     this.set(this.keptState());
   }
 
-  watch(worker: GuardWorker | null, replacing: boolean): void {
+  watch(worker: GuardWorker | null, controlling: boolean): void {
     if (!worker || !this.kept) return;
-    const key = `${replacing ? "replacing" : "first"} ${worker.scriptURL}`;
+    const key = `${controlling ? "controlling" : "installing"} ${worker.scriptURL}`;
     if (this.checked.has(key)) return;
-    const check = this.check(worker, replacing).finally(() => this.checked.delete(key));
+    const check = this.check(worker, controlling).finally(() => this.checked.delete(key));
     this.checked.set(key, check);
   }
 
-  private async check(worker: GuardWorker, replacing: boolean): Promise<void> {
+  private async check(worker: GuardWorker, controlling: boolean): Promise<void> {
     const kept = this.kept;
     if (this.current.kind === "blocked" || !kept) return;
     this.set({ kind: "checking", version: kept.current.version });
@@ -148,11 +148,12 @@ export class WebGuard {
       const response = await this.env.fetch(url.href, { cache: "no-store", redirect: "error" });
       if (!response.ok) throw new Error(`the site answered ${response.status} for ${WEB_WORKER}`);
       const got = await sha256Hex(new Uint8Array(await response.arrayBuffer()));
-      if (replacing && this.startWorker && got === this.startWorker) {
+      if (this.startWorker && got === this.startWorker) {
         this.set({ kind: "blocked", reason: `the browser took a new ${WEB_WORKER}, and the site gave this page the one this browser already had: it serves the browser other code than it shows` });
         return;
       }
       if (this.trusted.has(got)) {
+        if (controlling) this.startWorker = got;
         this.set(this.keptState());
         return;
       }
@@ -169,6 +170,7 @@ export class WebGuard {
         return;
       }
       this.trusted.add(got);
+      if (controlling) this.startWorker = got;
       this.set(this.keptState());
     } catch (error) {
       this.set({ kind: "blocked", reason: `the browser took a new ${WEB_WORKER}, and this page couldn't check it: ${error instanceof Error ? error.message : String(error)}` });

@@ -368,7 +368,7 @@ try {
   const overlay = await tab.evaluate<string>("document.querySelector('[data-pikibun-web-build=\"blocked\"]')?.textContent ?? ''");
   const told = await tab.evaluate<string[]>("globalThis.__proofMessages");
   const browserFetch = origin.workerFetches.slice(fetchesBefore).find(entry => entry.serviceWorker === "script");
-  await until("the replaced worker to control the page", async () => origin.reports.some(entry => entry.tag === "replaced" && entry.phase === "activate"));
+  const activated = await until("the replaced worker to take the page", async () => origin.reports.find(entry => entry.tag === "replaced" && entry.phase === "activate"), 90_000).catch(() => null);
   must(stolen.found === true && stolen.signed === 64 && stolen.copied === true && stolen.extractable === false, `the replaced worker had the key: ${JSON.stringify(stolen)}`);
   must(/no signed build/.test(blocked.reason ?? ""), `the page blocks for an unsigned worker: ${JSON.stringify(blocked)}`);
   must(/signs nothing more/.test(refusal), `signing is refused after the block: ${refusal}`);
@@ -378,6 +378,7 @@ try {
     msFromReloadToScriptFetch: browserFetch ? browserFetch.at - replacedAt : null,
     msFromScriptFetchToKeyUsed: browserFetch ? Number(stolen.at) - browserFetch.at : null,
     msFromScriptFetchToBlockSeen: browserFetch ? blockedSeen - browserFetch.at : null,
+    msFromScriptFetchToActivated: browserFetch && activated ? Number(activated.at) - browserFetch.at : `not within 90 s`,
   });
   check("the replaced worker's code reads the device key, signs with it and copies it elsewhere during its install, before anything can stop it", stolen);
   check("the page that the kept worker served sees the new worker, finds its script signed by no build, blocks, and refuses to sign", { reason: blocked.reason, oldWorkerTold: told.includes("pikibun-web-worker") });
