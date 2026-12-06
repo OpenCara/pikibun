@@ -240,6 +240,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
           <HostCapabilities connector={connector()} />
         </View>
       </Section>
+      <If when={connector().role === "owner"}><HostFormerSessionsSection connector={connector()} /></If>
       <ModelsSection connector={connector()} refresh={props.refresh} modelKey={modelKey} />
       <Section title="Sharing" testID="host-sharing" info="Turn sharing on for a workspace to let its members run their own sessions on this host; you will see their prompts and repository snapshots. Turn it off to stop them: the host stays connected for your own use and existing session records are unchanged. Agents, session permissions and GitHub credentials are not shared, and personal Pi history is never imported."
         action={shareable() ? <Badge testID="host-sharing-summary" tone={sharedCount() ? "success" : "neutral"}>{sharedCount() ? `Shared with ${sharedCount()} of ${shareable()}` : "Private"}</Badge> : undefined}>
@@ -258,7 +259,6 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
       <If when={connector().role}><HostExtensionsSection connector={connector()} refresh={props.refresh} go={props.go} /></If>
       <If when={connector().capabilities.hostCommands}><HostCommandGrantsSection connector={connector()} refresh={props.refresh} /></If>
       <HostAdminsSection connector={connector()} refresh={props.refresh} />
-      <If when={connector().role === "owner"}><HostFormerSessionsSection connector={connector()} /></If>
       <Section title="Details">
         <CardBody><Field label="Connection ID"><CopyField value={connector().id} label="Copy connection ID" /></Field></CardBody>
       </Section>

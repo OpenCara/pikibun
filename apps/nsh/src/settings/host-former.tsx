@@ -81,13 +81,14 @@ export function HostFormerSessionsSection(props: { connector: ConnectorInfo }) {
     `Started ${timestamp(item.createdAt)}`, `${item.model.provider}/${item.model.modelId}`, item.onHost ? "on the host" : "", `owned there by ${item.member}`,
     item.outcome === "stays" ? `Stays: ${item.reason ?? "it can't be brought"}` : "",
   ].filter(Boolean).join(" · ");
+  const nothing = () => !path() || (former.data() !== null && !listed().length && !former.data()!.more && !action.notice() && !action.error());
   return (
-    <Section title="Sessions from the previous version" testID="host-former" info={formerInfo}
-      action={listed().length ? <Badge testID="host-former-summary" tone={listed().some(item => item.outcome === "brings") ? "warning" : "neutral"}>
-        {`${listed().filter(item => item.outcome === "brings").length} to bring`}</Badge> : undefined}>
-      <If when={path()} else={<Row title="Not reachable now" hint="This host lists them while it is connected" />}>
+    <If when={!nothing()}>
+      <Section title="Sessions from the previous version" testID="host-former" info={formerInfo}
+        action={listed().length ? <Badge testID="host-former-summary" tone={listed().some(item => item.outcome === "brings") ? "warning" : "neutral"}>
+          {`${listed().filter(item => item.outcome === "brings").length} to bring`}</Badge> : undefined}>
         <ResourceState inline loading={former.loading() && !former.data()} error={former.error()} retry={former.refresh}>
-          <If when={listed().length > 0} else={<Row title="None on this host" hint="The previous version left no session here, or every one was brought" />}>
+          <If when={listed().length > 0} else={<Row title="None left on this host" hint="Every session the previous version left here was brought" />}>
             <Row title="Bring into" hint={progress() || (picked().length ? `${plural(picked().length, "session")} chosen` : "Choose the sessions below")} trailing={<>
               <If when={targets().length > 0} else={<Badge>No workspace to bring them into</Badge>}>
                 <Select<string> compact label="Workspace" testID="host-former-workspace" value={target()?.id} disabled={action.busy()}
@@ -113,8 +114,8 @@ export function HostFormerSessionsSection(props: { connector: ConnectorInfo }) {
             <If when={(former.data()?.more ?? 0) > 0}><Row title={`And ${plural(former.data()!.more, "older session")}`} hint="Listed once these are brought" /></If>
           </If>
         </ResourceState>
-      </If>
-      <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
-    </Section>
+        <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
+      </Section>
+    </If>
   );
 }

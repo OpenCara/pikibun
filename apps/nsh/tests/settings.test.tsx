@@ -1261,6 +1261,14 @@ describe("settings", () => {
     expect(asked).toEqual(["Bring 2 sessions into Analytical Engine?"]);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/connectors/c1/former-sessions`)).toEqual({ workspaceId: "w1", sessionIds: ["f1", "f2"] });
     await app.waitFor("text:Brought 2 sessions into Analytical Engine.");
+    app.dispose();
+
+    const none = await openSettings("hosts");
+    await none.press("id:host-row-c1");
+    await none.waitFor("id:host-admins");
+    await none.waitUntil(() => none.requests().some(item => item.url === `${ORIGIN}/api/connectors/c1/former-sessions`));
+    await none.waitUntil(() => !none.shows("id:host-former"));
+    expect(none.shows("id:host-models")).toBe(true);
   });
 
   test("Hosts start with an hour's command time limit, and their owner lifts it with No limit or sets a time again", async () => {
