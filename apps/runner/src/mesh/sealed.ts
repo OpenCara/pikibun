@@ -65,7 +65,7 @@ export function macosKeychain(exec: Run = run): Keychain {
     async available() { return process.platform === "darwin" && (await exec("security", ["list-keychains"])).code === 0; },
     async save(key) {
       const record = { kind: "macos-keychain" as const, account: account() };
-      const done = await exec("security", ["add-generic-password", "-U", "-a", record.account, "-s", SERVICE, "-l", "Pikibun host state key", "-w", Buffer.from(key).toString("base64")]);
+      const done = await exec("security", ["-i"], `add-generic-password -U -a ${record.account} -s ${SERVICE} -l ${SERVICE}-state-key -w ${Buffer.from(key).toString("base64")}\n`);
       if (done.code !== 0) throw new Error(`The macOS keychain refused to keep the key: ${done.stderr.trim().slice(0, 200)}`);
       return record;
     },
@@ -161,6 +161,10 @@ export function keychainFor(kind: KeychainKind, exec: Run = run): Keychain {
 }
 
 let keychains: (kind: KeychainKind) => Keychain = kind => keychainFor(kind);
+
+export function keychainOf(kind: KeychainKind): Keychain {
+  return keychains(kind);
+}
 
 export function useKeychains(factory: (kind: KeychainKind) => Keychain): (kind: KeychainKind) => Keychain {
   const before = keychains;
@@ -298,23 +302,33 @@ export async function sealedFiles(directory: string): Promise<string[]> {
   return kept;
 }
 
-export async function sealState(directory: string, keychain: Keychain): Promise<{ sealed: number }> {
-  const seal = StateSeal.for(directory, () => keychain);
-  if (await seal.record()) throw new Error("This host's secrets are sealed already");
-  const files = await sealedFiles(directory);
-  const plain = new Map<string, string>();
-  for (const path of files) plain.set(path, await seal.read(path));
-  const key = new Uint8Array(randomBytes(KEY_BYTES));
-  const record = await keychain.save(key);
-  const back = await keychain.load(record);
-  if (Buffer.compare(Buffer.from(back), Buffer.from(key)) !== 0) {
-    await keychain.forget(record).catch(() => {});
-    throw new Error(`${keychain.name} gave back another key than it was given, so nothing was sealed`);
+export async function sealState(directory: string, keychain: Keychain): Promise<{ sealed: number; kept: KeychainKind; resumed: boolean }> {
+  const known = await StateSeal.for(directory, () => keychain).record();
+  let key: Uint8Array;
+  let kind: KeychainKind;
+  if (known) {
+    kind = known.kind;
+    key = await (known.kind === keychain.kind ? keychain : keychains(known.kind)).load(known);
+  } else {
+    key = new Uint8Array(randomBytes(KEY_BYTES));
+    const record = await keychain.save(key);
+    const back = await keychain.load(record).catch(() => undefined);
+    if (!back || Buffer.compare(Buffer.from(back), Buffer.from(key)) !== 0) {
+      await keychain.forget(record).catch(() => {});
+      throw new Error(`${keychain.name} didn't give back the key it was given, so nothing was sealed`);
+    }
+    await writePrivate(join(directory, KEYCHAIN_FILE), `${JSON.stringify({ version: 1, ...record, at: new Date().toISOString() }, null, 2)}\n`, "replace");
+    kind = record.kind;
   }
-  for (const [path, text] of plain) await writePrivate(path, sealWith(key, basename(path), text), "replace");
-  await writePrivate(join(directory, KEYCHAIN_FILE), `${JSON.stringify({ version: 1, ...record, at: new Date().toISOString() }, null, 2)}\n`, "replace");
+  let sealed = 0;
+  for (const path of await sealedFiles(directory)) {
+    const text = await readFile(path, "utf8");
+    if (isSealed(text)) continue;
+    await writePrivate(path, sealWith(key, basename(path), text), "replace");
+    sealed++;
+  }
   StateSeal.forget(directory);
-  return { sealed: plain.size };
+  return { sealed, kept: kind, resumed: known !== undefined };
 }
 
 export async function unsealState(directory: string, keychain: (kind: KeychainKind) => Keychain = kind => keychains(kind)): Promise<{ opened: number }> {

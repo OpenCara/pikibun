@@ -795,8 +795,10 @@ isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps t
   sealed by another key opens in its place. Its size and digest are checked once it is opened.
 - **Sealing the secrets is the host's person's choice** (`pikibun mesh keychain on`, on a stopped host), and so is
   undoing it. Each secret file is AES-256-GCM under a key that only the keychain keeps, with its name as additional
-  data; the host checks that the keychain gives the key back before it seals anything, and writes each file whole
-  (`0600`, by a rename) so a file is either the old or the new one.
+  data; the host checks that the keychain gives the key back, and records where it is, before it seals anything,
+  and writes each file whole (`0600`, by a rename) so a file is either the old or the new one. A sealing that
+  stopped partway leaves plain files that are read as they are, and `keychain on` again seals them with the key
+  the record names.
 - **A sealed host fails rather than forgets.** Where the keychain doesn't give the key, or a sealed file doesn't
   open, the host doesn't start, and nothing it keeps is written over with a fresh one.
 - **Not covered:** a program running as the host's user asks the keychain as the host does; sessions and logs are

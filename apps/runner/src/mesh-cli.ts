@@ -45,7 +45,7 @@ import { nearbyTarget, type NearbyHost } from "../../../packages/shared/src/mesh
 import { meshInterfaces, meshLink, meshLinkSentence, meshNetworkNames, meshNetworkOf, type MeshInterface } from "../../../packages/shared/src/mesh-network.js";
 import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
 import { FORMER_AT_ONCE, type FormerBrought, type FormerSessions } from "../../../packages/shared/src/mesh-former.js";
-import { KEYCHAIN_FILE, keychainNames, sealState, StateSeal, systemKeychain, unsealState } from "./mesh/sealed.js";
+import { KEYCHAIN_FILE, keychainNames, keychainOf, sealState, StateSeal, systemKeychain, unsealState } from "./mesh/sealed.js";
 import { diskEncryption, diskWarning } from "./disk-encryption.js";
 import { ConnectorSetupError } from "./protocol.js";
 
@@ -1214,16 +1214,16 @@ export async function meshMain(given: string[], write: Write = text => { process
       write(record ? `This host's secrets are sealed with a key ${keychainNames[record.kind]} keeps (${join(context.directory, KEYCHAIN_FILE)} says which).\n`
         : "This host's secrets are plain files that only its user may read. \"pikibun mesh keychain on\" seals them with a key the operating system's keychain keeps.\n");
       write(disk.state === "encrypted" ? `Its disk is encrypted${disk.by ? ` (${disk.by}${disk.where ? `, ${disk.where}` : ""})` : ""}.\n`
-        : disk.state === "unencrypted" ? `${diskWarning(disk, context.directory)}\n` : "Whether its disk is encrypted couldn't be told here.\n");
+        : disk.state === "unencrypted" ? `${diskWarning(disk, context.directory, record !== undefined)}\n` : "Whether its disk is encrypted couldn't be told here.\n");
       return;
     }
     if (await runningHost(context.directory)) throw new ConnectorSetupError("Stop this host first (\"pikibun connect\", or the app's host): its secrets are written again, and nothing may read them meanwhile.");
     if (rest[0] === "on") {
-      if (record) { write(`This host's secrets are sealed already, with a key ${keychainNames[record.kind]} keeps.\n`); return; }
-      const keychain = await systemKeychain();
+      const keychain = record ? keychainOf(record.kind) : await systemKeychain();
       if (!keychain) throw new ConnectorSetupError("This computer offers no keychain Pikibun can use here: the macOS keychain, Windows' data protection (also from WSL), or a running Secret Service (GNOME Keyring or KWallet) with secret-tool.");
       const done = await sealState(context.directory, keychain).catch((error: unknown) => { throw new ConnectorSetupError(error instanceof Error ? error.message : String(error)); });
-      write(`Sealed ${counted(done.sealed, "file")} with a key ${keychain.name} keeps. The host starts only where it gives that key to the user it runs as; "pikibun mesh keychain off" opens them again.\n`);
+      if (done.resumed && !done.sealed) { write(`This host's secrets are sealed already, with a key ${keychainNames[done.kept]} keeps.\n`); return; }
+      write(`Sealed ${counted(done.sealed, "file")}${done.resumed ? ` that ${done.sealed === 1 ? "was" : "were"} still plain` : ""} with a key ${keychainNames[done.kept]} keeps. The host starts only where it gives that key to the user it runs as; "pikibun mesh keychain off" opens them again.\n`);
       return;
     }
     if (!record) { write("This host's secrets aren't sealed.\n"); return; }

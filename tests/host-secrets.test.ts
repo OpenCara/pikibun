@@ -67,8 +67,14 @@ test("a host's secrets sealed with a key its keychain keeps are read with that k
   assert.ok(files.includes(join(directory, "device.json")) && files.includes(join(directory, "mesh", "credentials", `${credential.id}.json`))
     && files.includes(join(directory, "mesh", recoveryFile(person))) && files.includes(join(directory, "mesh", "backups", "storage.json")), files.join("\n"));
   const sealed = await sealState(directory, keychain);
-  assert.equal(sealed.sealed, files.length);
-  await assert.rejects(sealState(directory, keychain), /sealed already/);
+  assert.deepEqual(sealed, { sealed: files.length, kept: "secret-service", resumed: false });
+  assert.deepEqual(await sealState(directory, keychain), { sealed: 0, kept: "secret-service", resumed: true }, "sealing again seals nothing twice");
+  const recoveryPath = join(directory, "mesh", recoveryFile(person));
+  await writeFile(recoveryPath, `${code}\n`);
+  assert.equal(await StateSeal.for(directory).read(recoveryPath), `${code}\n`, "a file left plain by a sealing that stopped partway is still read");
+  assert.match(await run(directory, "keychain", "on"), /^Sealed 1 file that was still plain with a key the desktop's Secret Service/, "and sealing again finishes it with the key the record names");
+  assert.ok(isSealed(await readFile(recoveryPath, "utf8")));
+  assert.equal(keychain.kept.size, 1, "with no second key");
   for (const path of files) {
     const text = await readFile(path, "utf8");
     assert.ok(isSealed(text), path);
