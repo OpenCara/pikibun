@@ -62,7 +62,10 @@ opens their page, as it did. What it keeps is in the browser's Cache Storage of 
   kept build already has with the same SHA-256 is copied rather than fetched. The page is kept with the
   Content-Security-Policy the site sent with it. One file that differs fails the whole build, and nothing kept
   changes. Where the browser already keeps a build and the site now serves one that is older, unsigned, signed by
-  another key, or no manifest at all, the worker refuses to install, so the browser keeps the worker it had.
+  another key, or no manifest at all, the worker refuses to install, so the browser keeps the worker it had. Where the
+  browser keeps nothing and the site doesn't answer, or answers 5xx, the worker doesn't install either: it can't tell
+  whether the build is signed, and a worker installed knowing nothing would keep nothing until its script changed, so
+  the next visit registers it again. A worker that has kept a build says so to the pages open.
 - **What it keeps.** The build it serves and the one before (for a page still open when the next was taken), and a
   record of which, with the manifest's text and signature, which it verifies again each time it starts: a record
   whose signature doesn't verify is no record. A site that can't be reached, or answers 5xx, changes nothing:
@@ -77,7 +80,8 @@ opens their page, as it did. What it keeps is in the browser's Cache Storage of 
   own (the preview's) today.
 - **Later builds.** On a navigation, at most once a minute, the worker reads the site's manifest again: a newer or
   equal signed build is taken whole, kept, and served from the next load; one it refuses is recorded with its reason,
-  and the pages open are told. The site serving the kept build again clears the refusal. **Proposed**: a build of the
+  and the pages open are told. A worker that keeps nothing (the one notifications registered on a site that was
+  unsigned then) reads it too, and takes a signed build once the site serves one. The site serving the kept build again clears the refusal. **Proposed**: a build of the
   same version with other files is taken, as a release built again is; a site could swap two signed builds of one
   version, which are both the release's.
 - **For good.** Once a browser keeps a signed build of an origin it refuses that origin's unsigned builds until its
@@ -108,7 +112,8 @@ device key. The page reads what the browser keeps itself (Cache Storage), not by
 - **A refusal is said.** A build the worker refused is said in a note at the foot of the page, which the person can
   dismiss, with the version the browser runs and why it kept it.
 - **A first visit checks nothing.** The page then came from the site, and is trusted as served, and so is the first
-  worker it registers.
+  worker it registers. Once that worker has kept the build and said so, the same page watches for its replacement as
+  any other does, the first worker taking the page aside.
 
 The block doesn't forget the device key. It would protect from nothing the replaced worker planned for: a worker
 can copy a key it can't export into a database of its own, as the proof's did
@@ -135,7 +140,7 @@ picks, drops and attaches files, passes with it.
 | **Later, with a signed build kept**, the site serving other files, an older signed build, an unsigned build, a build signed by another key, or a manifest that lists files it doesn't serve | Nothing: none of it is loaded. The kept build is served, the refusal recorded and said. Checked for each. |
 | **The site injecting script into the page** (a cross-site script in what it serves, a changed `index.html`) | Nothing from the site's files: the page and its scripts are the kept ones. The page's Content-Security-Policy is the one the site sent when the build was taken, and isn't signed, so a site that then sent a weaker policy weakens what limits a bug in the signed code. |
 | **Pages of the origin outside the build** (`/api/…`, `/console`) | Their script runs sandboxed in an origin of its own, without the device key. Measured: `self.origin` there is `null`. |
-| **The site serving another `sw.js`** | The browser fetches `sw.js` itself, past the kept worker, on the next navigation, and installs and runs it; nothing a worker or a page does stops it. The new worker's code then has the key at once: the proof's read it, signed with it and copied it 15 to 17 ms after the browser fetched it, even where it then failed its own install. The page the kept worker served blocks a few milliseconds later and says so; it can't undo what was signed, and from the next load the site's worker serves the site's page, which says nothing. What protects the person from then on is the warning, and their removing the browser. |
+| **The site serving another `sw.js`** | The browser fetches `sw.js` itself, past the kept worker, on the next navigation, and installs and runs it; nothing a worker or a page does stops it. The new worker's code then has the key at once: the proof's read it, signed with it and copied it 15 to 18 ms after the browser fetched it, even where it then failed its own install. The page the kept worker served blocks a few milliseconds later and says so; it can't undo what was signed, and from the next load the site's worker serves the site's page, which says nothing. What protects the person from then on is the warning, and their removing the browser. |
 | **The site serving the browser's update one `sw.js` and the page's check another** | Caught, where the page is given the script the browser had: the page blocks. Not caught where the site gives the page the `sw.js` of a newer signed release that changed it, which a site can do only once such a release exists. |
 | **A reload that ignores the cache** (Shift-reload, Ctrl-F5) | Everything: it bypasses the worker (measured), and the page is whatever the site serves. |
 | **The worker replaced with no page of the origin open** (an update after a push, after 24 hours) | Not detected by a page. The kept worker hears `updatefound` while it runs, and tells only pages; nothing else is built. |
@@ -157,8 +162,8 @@ measured the same), by `scripts/web-worker-proof.ts`, against the account servic
   `Cache-Control: max-age=0`, so the HTTP cache doesn't hold it back. A page's own fetch can send
   `Service-Worker: script` (it arrived), and says `Sec-Fetch-Dest: empty`, which it can't change.
 - **The replaced worker runs over the kept one** at once: its install read the device key from IndexedDB (not
-  extractable, as it was made), signed with it and copied the key into a database of its own, 15 to 17 ms after the
-  browser fetched its script, in four runs; the page the kept worker served was seen blocked 28, 34, 100 and 121 ms
+  extractable, as it was made), signed with it and copied the key into a database of its own, 15 to 18 ms after the
+  browser fetched its script, in six runs; the page the kept worker served was seen blocked 28 to 121 ms
   after it (the proof asks every 100 ms or so, so those are when it was seen, not when it blocked). A replaced worker that fails its own install leaves the kept one serving, and had the key first all
   the same.
 - **The kept worker hears of its replacement**: its registration's `updatefound` fires in it, and its message
@@ -173,25 +178,29 @@ measured the same), by `scripts/web-worker-proof.ts`, against the account servic
 ## What was checked
 
 - **In a real browser** (`node --import tsx scripts/web-worker-proof.ts [--site dist/client] [--json out.json]`, in CI's
-  `mesh-wasm` job after `pnpm build`): 21 checks, each asserted, over four browser profiles. The served signed build
+  `mesh-wasm` job after `pnpm build`): 23 checks, each asserted, over six browser profiles. The served signed build
   passes `verify-web`. A first visit trusts it and the worker keeps it; the app made its key; once kept, the page and
   every file of the app came from the worker, and the app runs ("Whose device is this?"); a page and an app file the
   site then changed are never loaded; a newer signed build is taken and served; an older one, an unsigned one and one
   whose signature doesn't verify are each refused, the kept build stays and the page says so; a site replacing
   `sw.js` gets its worker installed and run with the key, and the page blocks and refuses to sign; a site serving the
   browser and the page different scripts is caught; a replaced worker that fails its install leaves the kept one, and
-  the page still blocks; Shift-reload bypasses the worker; `/console` opens sandboxed; a page served from the kept
+  the page still blocks; Shift-reload bypasses the worker; `/console` opens sandboxed; a first visit's page, once its
+  worker kept the build, blocks a worker the site replaces before the page is left; a page served from the kept
   build enrols as a browser through a host and iroh's relay (where `iroh-relay` is installed, as in CI; skipped and
   said otherwise); an unsigned build registers no worker, `verify-web` says it is unsigned, and the worker
-  notifications register answers nothing and keeps nothing. Run on a developer's computer three times as it is now,
-  and once in CI's Chrome 158, all passed. Its earlier forms passed five times more and failed three times, each for a cause found and fixed: the
-  app's realm out of the worker's reach (above), an empty cache the page's reading made, and the proof's own wait
-  for a load that a change of the address's fragment doesn't fire.
+  notifications register answers nothing and keeps nothing, and takes the signed build once the site serves one. Run
+  on a developer's computer three times as it is now, all passed; its form before the last two checks passed three
+  times there and once in CI's Chrome 158. Earlier forms passed five times more and failed three times, each for a
+  cause found and fixed: the app's realm out of the worker's reach (above), an empty cache the page's reading made,
+  and the proof's own wait for a load that a change of the address's fragment doesn't fire.
 - **In Node.js**: `tests/web-build.test.ts` (the manifest's form and every refusal, signing and its refusals, the
   heading that keeps an update's signature from being a web build's, versions, the page's base, the worker built with
   its key, `verify-web` against the account service's static handler) and `tests/web-worker.test.ts` (the worker's
   logic over a Cache Storage in memory: what it takes, answers, refuses, copies and keeps, a record that no longer
-  verifies, the sandbox; and the guard: first visit, unsigned, an unsigned worker, a signed update of the worker,
+  verifies, the sandbox, a worker that can't tell what the site serves not installing, and one keeping nothing taking a
+  signed build later; and the guard: a first visit's page watching once its worker kept the build, a controller
+  changed under a page to the old script, first visit, unsigned, an unsigned worker, a signed update of the worker,
   an older one, the same old script, a site that doesn't answer, another script, signing that waits, a lost worker
   registered again, and the prover that asks before each signature). `tests/nsh-web-fixes.test.ts` covers the realm's
   patch.

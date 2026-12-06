@@ -442,6 +442,25 @@ try {
   }
 
   {
+    const { chrome: other, tab: fifth } = await fresh("chrome-e", newer);
+    await until("the page to keep the build its first worker took", async () => {
+      const state = await fifth.evaluate<{ kind: string }>("import('/mesh-page.js').then(m => m.webGuard.started.then(() => m.webGuard.state))");
+      return state.kind === "kept";
+    });
+    origin.overrides.set("/sw.js", { body: attackerWorker("first-visit", false), type: "text/javascript" });
+    await fifth.evaluate<unknown>("navigator.serviceWorker.getRegistration('/').then(r => r.update()).then(() => true, () => true)");
+    const state = await until("the page to block", async () => {
+      const found = await fifth.evaluate<{ kind: string; reason?: string }>("import('/mesh-page.js').then(m => m.webGuard.started.then(() => m.webGuard.state))");
+      return found.kind === "blocked" ? found : null;
+    });
+    must(/no signed build/.test(state.reason ?? ""), `the first visit's page blocks a worker the site replaces within it: ${JSON.stringify(state)}`);
+    check("the page of a first visit keeps the build once its worker took it, and blocks a worker the site replaces before the page is left");
+    origin.overrides.clear();
+    await stop(other, fifth);
+    cleanups.shift();
+  }
+
+  {
     let stand: Awaited<ReturnType<typeof startStand>> | null = null;
     try {
       stand = await startStand({ site: newer, policy: true });
@@ -492,6 +511,12 @@ try {
     must(!answered.length, `with an unsigned build the worker notifications register leaves every request to the site, as before: ${JSON.stringify(answered)}`);
     must(await fourth.evaluate<string[]>("caches.keys()").then(names => !names.length), "and keeps nothing");
     check("with an unsigned build, the worker that notifications register answers no request itself and keeps nothing, as the push-only worker did");
+    origin.site = first;
+    const took = await fourth.evaluate<{ build?: { version?: string } }>(`new Promise(done => { const channel = new MessageChannel(); channel.port1.onmessage = event => done(event.data); navigator.serviceWorker.controller.postMessage({ type: "pikibun-web-build", check: true }, [channel.port2]); })`);
+    must(took.build?.version === "1.0.0", `the worker takes the signed build the site now serves: ${JSON.stringify(took)}`);
+    const kept = await fourth.reload();
+    must(kept.find(served => served.path === "/")?.fromServiceWorker, "and serves the page from it");
+    check("a worker registered while the site was unsigned takes the signed build once the site serves one, and serves the page from it");
     await stop(other, fourth);
     cleanups.shift();
   }

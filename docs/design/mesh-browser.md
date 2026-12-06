@@ -380,7 +380,7 @@ is what a browser doesn't let a worker stop:
 - **The first visit**, and any after the origin's storage was cleared or dropped: the page is trusted as served.
 - **A reload that ignores the cache** bypasses the worker (measured in Chromium 157).
 - **Replacing the worker.** The browser fetches `sw.js` itself, past the kept worker, and runs another script there
-  at once; in the proof that script read, used and copied the device key 15 to 17 ms after the browser fetched it. The page
+  at once; in the proof that script read, used and copied the device key 15 to 18 ms after the browser fetched it. The page
   the kept worker served then blocks, signs nothing more, and tells its person to remove the browser from another of
   their devices. It can't take back what the new worker signed, and from the next load the origin's page is served
   again, which says nothing. So the first bullet above still holds from then on, for as long as a page of the origin

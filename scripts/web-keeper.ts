@@ -268,10 +268,26 @@ export async function noteWorker(env: KeeperEnvironment, kept: Kept, worker: str
 
 export type Refreshed = { kept: Kept | null; outcome: "took" | "kept" | "none" | "refused"; reason?: string };
 
+export async function install(env: KeeperEnvironment): Promise<Kept | null> {
+  const before = await readKept(env);
+  const offer = await offerOf(env);
+  if (offer.kind === "unreachable" && !before) throw new Error(`This worker can't tell whether the site's build is signed, and isn't installed: ${offer.reason}.`);
+  const decision = decide(before, offer);
+  if (decision.action === "refuse" && before) {
+    await refuse(env, before, decision);
+    throw new Error(`This worker keeps to signed builds and isn't installed: ${decision.reason}.`);
+  }
+  const after = decision.action === "take" && offer.kind === "signed" ? await adopt(env, await stage(env, offer, before), before) : before;
+  return after ? noteWorker(env, after, (await workerDigest(env)) ?? after.worker) : null;
+}
+
 export async function refresh(env: KeeperEnvironment, kept: Kept | null): Promise<Refreshed> {
   const offer = await offerOf(env);
   const decision = decide(kept, offer);
-  if (decision.action === "take" && offer.kind === "signed") return { kept: await adopt(env, await stage(env, offer, kept), kept), outcome: "took" };
+  if (decision.action === "take" && offer.kind === "signed") {
+    const taken = await adopt(env, await stage(env, offer, kept), kept);
+    return { kept: kept ? taken : await noteWorker(env, taken, await workerDigest(env)), outcome: "took" };
+  }
   if (decision.action === "refuse" && kept) return { kept: await refuse(env, kept, decision), outcome: "refused", reason: decision.reason };
   if (kept?.refused && offer.kind === "signed" && offer.sha === kept.current.sha) {
     const next: Kept = { ...kept, refused: null };

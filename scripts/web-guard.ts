@@ -105,15 +105,16 @@ export class WebGuard {
       else registration = await serviceWorker.register(`/${WEB_WORKER}`).catch(() => null);
     }
     this.registration = registration;
-    serviceWorker.addEventListener("controllerchange", () => this.watch(serviceWorker.controller));
+    const controlled = Boolean(serviceWorker.controller);
+    serviceWorker.addEventListener("controllerchange", () => void this.reread().then(() => this.watch(serviceWorker.controller, controlled)));
     serviceWorker.addEventListener("message", event => {
       const data = event.data as { type?: unknown; scriptURL?: unknown; outcome?: unknown } | null;
-      if (data?.type === "pikibun-web-worker" && typeof data.scriptURL === "string") this.watch({ scriptURL: data.scriptURL });
+      if (data?.type === "pikibun-web-worker" && typeof data.scriptURL === "string") this.watch({ scriptURL: data.scriptURL }, true);
       if (data?.type === "pikibun-web-build" && (data.outcome === "refused" || data.outcome === "took")) void this.reread();
     });
     if (registration) {
-      registration.addEventListener("updatefound", () => this.watch(this.registration?.installing ?? null));
-      for (const worker of [registration.installing, registration.waiting]) this.watch(worker);
+      registration.addEventListener("updatefound", () => this.watch(this.registration?.installing ?? null, true));
+      for (const worker of [registration.installing, registration.waiting]) this.watch(worker, true);
     }
     await Promise.all(this.checked.values());
   }
@@ -122,19 +123,20 @@ export class WebGuard {
     if (!this.env.caches) return;
     const kept = await readKept({ ...this.env, caches: this.env.caches });
     if (!kept || this.current.kind === "checking" || this.current.kind === "blocked") return;
+    if (!this.kept) this.startWorker = kept.worker;
     this.kept = kept;
     this.set(this.keptState());
   }
 
-  watch(worker: GuardWorker | null): void {
+  watch(worker: GuardWorker | null, replacing: boolean): void {
     if (!worker || !this.kept) return;
-    const key = worker.scriptURL;
+    const key = `${replacing ? "replacing" : "first"} ${worker.scriptURL}`;
     if (this.checked.has(key)) return;
-    const check = this.check(worker).finally(() => this.checked.delete(key));
+    const check = this.check(worker, replacing).finally(() => this.checked.delete(key));
     this.checked.set(key, check);
   }
 
-  private async check(worker: GuardWorker): Promise<void> {
+  private async check(worker: GuardWorker, replacing: boolean): Promise<void> {
     const kept = this.kept;
     if (this.current.kind === "blocked" || !kept) return;
     this.set({ kind: "checking", version: kept.current.version });
@@ -147,12 +149,12 @@ export class WebGuard {
       const response = await this.env.fetch(url.href, { cache: "no-store", redirect: "error" });
       if (!response.ok) throw new Error(`the site answered ${response.status} for ${WEB_WORKER}`);
       const got = await sha256Hex(new Uint8Array(await response.arrayBuffer()));
-      if (this.trusted.has(got)) {
-        this.set(this.keptState());
+      if (replacing && this.startWorker && got === this.startWorker) {
+        this.set({ kind: "blocked", reason: `the browser took a new ${WEB_WORKER}, and the site gave this page the one this browser already had: it serves the browser other code than it shows` });
         return;
       }
-      if (this.startWorker && got === this.startWorker) {
-        this.set({ kind: "blocked", reason: `the browser took a new ${WEB_WORKER}, and the site gave this page the one this browser already had: it serves the browser other code than it shows` });
+      if (this.trusted.has(got)) {
+        this.set(this.keptState());
         return;
       }
       const signed = new Set<string>();

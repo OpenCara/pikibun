@@ -44,7 +44,7 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    release key, and a service worker keeps a browser to the signed build it first took, serving the page and every
    file of the app from what it checked, and refusing a build that is unsigned, signed otherwise or older. What a
    browser doesn't allow is what is left: a first visit is trust on first use, Shift-reload bypasses the worker, and
-   the site can always replace the worker itself, whose code then has the key at once (measured: 15 to 17 ms after the
+   the site can always replace the worker itself, whose code then has the key at once (measured: 15 to 18 ms after the
    browser fetched it). The page the kept worker served sees that, stops signing and tells its person to remove the
    browser; from the next load the site's page is back. So a site that turns hostile can no longer change the page
    quietly, but it can still act as the browser for as long as its worker runs. Short of a browser's help, a host can

@@ -11,7 +11,7 @@ import { withBase } from "../scripts/nsh.mjs";
 import { signWebBuild, writeWebBuild } from "../scripts/sign-web.mjs";
 import { sha256Hex, WEB_BUILD, WEB_BUILD_SIGNATURE } from "../scripts/web-build.mjs";
 import { SigningRefused, WebGuard, type GuardContainer, type GuardRegistration, type GuardState, type GuardWorker } from "../scripts/web-guard.ts";
-import { answer, BUILD_CACHE_PREFIX, fromBuild, KEPT_CACHE, KEPT_KEY, noteWorker, readKept, refresh, sandboxed, SANDBOX, type KeeperEnvironment, type Kept, type KeptCache, type KeptCaches } from "../scripts/web-keeper.ts";
+import { answer, BUILD_CACHE_PREFIX, fromBuild, install, KEPT_CACHE, KEPT_KEY, noteWorker, readKept, refresh, sandboxed, SANDBOX, type KeeperEnvironment, type Kept, type KeptCache, type KeptCaches } from "../scripts/web-keeper.ts";
 
 const ORIGIN = "https://pikibun.example";
 const WORKER = "self.addEventListener('install', () => {});\n";
@@ -255,6 +255,43 @@ test("what is kept counts only while its signature still verifies", async t => {
   assert.equal(await readKept({ ...env, publicKey: generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).toString("base64") }), null, "another key");
 });
 
+test("a worker installs only once it knows what the site serves: one that can't tell isn't installed, so the next visit tries again", async t => {
+  const served = await site(t);
+  await served.build("1.2.3");
+  const env = environment(served);
+  served.down = true;
+  await assert.rejects(install(env), /can't tell whether the site's build is signed, and isn't installed: the site didn't answer/);
+  served.down = false;
+  served.overrides.set(`/${WEB_BUILD_SIGNATURE}`, async () => new Response("busy", { status: 502 }));
+  await assert.rejects(install(env), /the site answered 502/);
+  served.overrides.clear();
+  const installed = await install(env);
+  assert.equal(installed?.current.version, "1.2.3");
+  assert.equal(installed?.worker, await sha256Hex(WORKER), "it notes the script it was installed from");
+  served.down = true;
+  assert.deepEqual(await install(env), installed, "with a build kept, a site that doesn't answer keeps it");
+  served.down = false;
+  await served.build("1.2.2", changed("favicon.svg", "<svg>old</svg>\n"));
+  await assert.rejects(install(env), /keeps to signed builds and isn't installed: the site serves build 1\.2\.2, older/);
+  assert.match((await readKept(env))!.refused!.reason, /older/);
+
+  const plain = await site(t);
+  await plain.build(null, undefined, false);
+  assert.equal(await install(environment(plain)), null, "an unsigned site's worker installs and keeps nothing");
+});
+
+test("a worker that keeps nothing takes a signed build once the site serves one, and notes its own script", async t => {
+  const served = await site(t);
+  await served.build(null, undefined, false);
+  const env = environment(served);
+  assert.equal((await refresh(env, null)).outcome, "none");
+  await served.build("1.2.3");
+  const taken = await refresh(env, null);
+  assert.equal(taken.outcome, "took");
+  assert.equal(taken.kept?.worker, await sha256Hex(WORKER));
+  assert.deepEqual(await readKept(env), taken.kept);
+});
+
 test("a page of the site outside the build opens sandboxed, in an origin of its own", async () => {
   const response = sandboxed(new Response("<p>console</p>", { status: 200, headers: { "content-type": "text/html", "content-security-policy": "default-src 'self'" } }));
   assert.equal(response.headers.get("content-security-policy"), `default-src 'self', ${SANDBOX}`);
@@ -422,6 +459,36 @@ test("a page whose browser keeps a build but lost its worker registers it again,
   container.registration!.found({ scriptURL: `${ORIGIN}/sw.js` });
   await guard.allowSigning();
   assert.equal(guard.state.kind, "kept");
+});
+
+test("after a first visit's worker keeps the build, the same page watches for its replacement", async t => {
+  const served = await site(t);
+  await served.build("1.2.3");
+  const env = environment(served);
+  const container = new Container();
+  const { guard } = await guarded(served, env, container);
+  assert.equal(guard.state.kind, "trusting");
+  container.registration!.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await install(env);
+  for (const listener of container.listeners.message!) listener({ data: { type: "pikibun-web-build", outcome: "took" } });
+  await settle();
+  assert.deepEqual(guard.state, { kind: "kept", version: "1.2.3", refused: null });
+  container.controller = { scriptURL: `${ORIGIN}/sw.js` };
+  for (const listener of container.listeners.controllerchange!) listener({});
+  await settle();
+  await guard.allowSigning();
+  assert.equal(guard.state.kind, "kept", "the first worker taking the page is no replacement");
+  served.overrides.set("/sw.js", async () => new Response("self.steal = true;"));
+  container.registration!.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await assert.rejects(guard.allowSigning(), SigningRefused);
+});
+
+test("a controller that changes under a page that had one, to a script the page is told is the old one, is caught too", async t => {
+  const { served, env, container } = await keeping(t);
+  const { guard } = await guarded(served, env, container);
+  for (const listener of container.listeners.controllerchange!) listener({});
+  await settle();
+  await assert.rejects(guard.allowSigning(), /other code than it shows/);
 });
 
 test("a page keeps signing through a prover the guard lets through", async () => {

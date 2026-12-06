@@ -1,4 +1,4 @@
-import { adopt, answer, decide, fromBuild, noteWorker, offerOf, readKept, refresh, refuse, sandboxed, stage, view, workerDigest, type Kept, type KeeperEnvironment } from "./web-keeper.ts";
+import { answer, fromBuild, install, readKept, refresh, sandboxed, view, type Kept, type KeeperEnvironment } from "./web-keeper.ts";
 
 declare const PIKIBUN_RELEASE_KEY: string;
 
@@ -103,15 +103,9 @@ function check(): Promise<void> {
 
 scope.addEventListener("install", event => {
   event.waitUntil((async () => {
-    const before = await readKept(env);
-    const offer = await offerOf(env);
-    const decision = decide(before, offer);
-    if (decision.action === "refuse" && before) {
-      await refuse(env, before, decision);
-      throw new Error(`This worker keeps to signed builds and isn't installed: ${decision.reason}.`);
-    }
-    const after = decision.action === "take" && offer.kind === "signed" ? await adopt(env, await stage(env, offer, before), before) : before;
-    if (after) keep(await noteWorker(env, after, await workerDigest(env)));
+    const installed = await install(env);
+    keep(installed);
+    if (installed) await tell({ type: "pikibun-web-build", outcome: "took", build: view(installed) });
     await scope.skipWaiting();
   })());
 });
@@ -129,21 +123,22 @@ scope.registration.addEventListener("updatefound", () => {
 
 scope.addEventListener("fetch", event => {
   const request = event.request;
-  if (known === null || request.method !== "GET" || new URL(request.url).origin !== env.origin) return;
+  if (request.method !== "GET" || new URL(request.url).origin !== env.origin) return;
+  if (request.mode === "navigate" && Date.now() - checkedAt > REFRESH_MS) event.waitUntil(check());
+  if (known === null) return;
   event.respondWith((async () => {
     const found = answer(await kept(), request, env.origin);
     if (found.kind === "file") return fromBuild(env, found.build, found.file);
     if (found.kind === "sandboxed") return sandboxed(await fetch(request));
     return fetch(request);
   })());
-  if (request.mode === "navigate" && Date.now() - checkedAt > REFRESH_MS) event.waitUntil(kept().then(found => (found ? check() : undefined)));
 });
 
 scope.addEventListener("message", event => {
   const data = event.data as { type?: unknown; check?: unknown } | null;
   if (data?.type !== "pikibun-web-build") return;
   event.waitUntil((async () => {
-    if (data.check === true && await kept()) await check();
+    if (data.check === true) await check();
     const reply = { type: "pikibun-web-build", outcome: "state", build: view(await kept()) };
     if (event.ports[0]) event.ports[0].postMessage(reply);
   })());
