@@ -60,7 +60,8 @@ opens their page, as it did. What it keeps is in the browser's Cache Storage of 
 - **Installing.** The worker reads the site's manifest and signature. A build signed by the key it carries is taken:
   each file but `sw.js` and the compressed copies is fetched, checked against its size and SHA-256 and kept; a file a
   kept build already has with the same SHA-256 is copied rather than fetched. The page is kept with the
-  Content-Security-Policy the site sent with it. One file that differs fails the whole build, and nothing kept
+  policies the site sent with it (`Content-Security-Policy`, `Referrer-Policy`, `Permissions-Policy`,
+  `X-Frame-Options`, `X-Content-Type-Options`), and nothing else of the site's answer. One file that differs fails the whole build, and nothing kept
   changes. Where the browser already keeps a build and the site now serves one that is older, unsigned, signed by
   another key, or no manifest at all, the worker refuses to install, so the browser keeps the worker it had. Where the
   browser keeps nothing and the site doesn't answer, or answers 5xx, the worker doesn't install either: it can't tell
@@ -138,7 +139,7 @@ picks, drops and attaches files, passes with it.
 |---|---|
 | **The first visit** in a browser (or after its site data was cleared, or the browser dropped what the origin kept) | Everything, as before: the page and the first worker are trusted as served. A site that serves an unsigned build there, or a signed build with other code beside it, isn't caught. |
 | **Later, with a signed build kept**, the site serving other files, an older signed build, an unsigned build, a build signed by another key, or a manifest that lists files it doesn't serve | Nothing: none of it is loaded. The kept build is served, the refusal recorded and said. Checked for each. |
-| **The site injecting script into the page** (a cross-site script in what it serves, a changed `index.html`) | Nothing from the site's files: the page and its scripts are the kept ones. The page's Content-Security-Policy is the one the site sent when the build was taken, and isn't signed, so a site that then sent a weaker policy weakens what limits a bug in the signed code. |
+| **The site injecting script into the page** (a cross-site script in what it serves, a changed `index.html`) | Nothing from the site's files: the page and its scripts are the kept ones. The page's Content-Security-Policy and the other policies are the ones the site sent when the build was taken, and aren't signed, so a site that then sent a weaker policy weakens what limits a bug in the signed code. |
 | **Pages of the origin outside the build** (`/api/…`, `/console`) | Their script runs sandboxed in an origin of its own, without the device key. Measured: `self.origin` there is `null`. |
 | **The site serving another `sw.js`** | The browser fetches `sw.js` itself, past the kept worker, on the next navigation, and installs and runs it; nothing a worker or a page does stops it. The new worker's code then has the key at once: the proof's read it, signed with it and copied it 15 to 18 ms after the browser fetched it, even where it then failed its own install. The page the kept worker served blocks a few milliseconds later and says so; it can't undo what was signed, and from the next load the site's worker serves the site's page, which says nothing. What protects the person from then on is the warning, and their removing the browser. |
 | **The site serving the browser's update one `sw.js` and the page's check another** | Caught, where the page is given the script the browser had: the page blocks. Not caught where the site gives the page the `sw.js` of a newer signed release that changed it, which a site can do only once such a release exists. |

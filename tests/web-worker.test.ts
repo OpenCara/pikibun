@@ -102,16 +102,28 @@ test("a browser that keeps nothing takes a signed build: each file but the worke
   const served = await site(t);
   await served.build("1.2.3");
   const env = environment(served);
+  const page = served.fetch;
+  served.fetch = async (url, init) => {
+    const response = await page(url, init);
+    if (new URL(url).pathname !== "/index.html") return response;
+    const headers = new Headers(response.headers);
+    for (const [name, value] of [["referrer-policy", "no-referrer"], ["permissions-policy", "camera=()"], ["x-frame-options", "DENY"], ["x-content-type-options", "nosniff"], ["set-cookie", "a=b"]]) headers.set(name!, value!);
+    return new Response(response.body, { status: response.status, headers });
+  };
   const { kept, outcome } = await refresh(env, null);
   assert.equal(outcome, "took");
   assert.equal(kept?.current.version, "1.2.3");
-  assert.equal(kept?.current.policy, pageContentSecurityPolicy());
+  assert.deepEqual(kept?.current.headers, {
+    "content-security-policy": pageContentSecurityPolicy(), "referrer-policy": "no-referrer", "permissions-policy": "camera=()", "x-frame-options": "DENY", "x-content-type-options": "nosniff",
+  }, "the site's own policies for its page, and nothing else of its answer");
   const build = env.caches.stores.get(kept!.current.cache)!;
   assert.ok(kept!.current.cache.startsWith(BUILD_CACHE_PREFIX));
   assert.deepEqual([...build.entries.keys()].sort(), ["app.0123456789.js", "facades/nsh.0123456789.js", "favicon.svg", "index.html"].map(path => `${ORIGIN}/${path}`));
-  const page = await build.match(`${ORIGIN}/index.html`);
-  assert.equal(page?.headers.get("content-security-policy"), pageContentSecurityPolicy());
-  assert.equal(page?.headers.get("content-type"), "text/html; charset=utf-8");
+  const keptPage = await build.match(`${ORIGIN}/index.html`);
+  assert.equal(keptPage?.headers.get("content-security-policy"), pageContentSecurityPolicy());
+  assert.equal(keptPage?.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(keptPage?.headers.get("set-cookie"), null);
+  assert.equal(keptPage?.headers.get("content-type"), "text/html; charset=utf-8");
   assert.deepEqual(await readKept(env), kept, "it is kept for the next start");
 });
 

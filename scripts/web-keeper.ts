@@ -4,6 +4,7 @@ export const KEPT_CACHE = "pikibun-web";
 export const KEPT_KEY = "/__pikibun/web-build";
 export const BUILD_CACHE_PREFIX = "pikibun-web-build-";
 export const PAGE = "index.html";
+export const PAGE_HEADERS = ["content-security-policy", "referrer-policy", "permissions-policy", "x-frame-options", "x-content-type-options"];
 export const SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
 export interface KeptCache {
@@ -31,7 +32,7 @@ export interface KeptBuild {
   sha: string;
   version: string;
   cache: string;
-  policy: string | null;
+  headers: Record<string, string>;
 }
 
 export interface Refusal {
@@ -141,8 +142,9 @@ export function decide(kept: Kept | null, offer: Offer): Decision {
 function keptBuildOf(value: unknown): KeptBuild | null {
   const build = value as Partial<KeptBuild> | null;
   if (!build || typeof build.text !== "string" || typeof build.signature !== "string" || typeof build.sha !== "string" || typeof build.version !== "string"
-    || typeof build.cache !== "string" || !build.cache.startsWith(BUILD_CACHE_PREFIX) || (build.policy !== null && typeof build.policy !== "string")) return null;
-  return { text: build.text, signature: build.signature, sha: build.sha, version: build.version, cache: build.cache, policy: build.policy ?? null };
+    || typeof build.cache !== "string" || !build.cache.startsWith(BUILD_CACHE_PREFIX) || !build.headers || typeof build.headers !== "object"
+    || !Object.entries(build.headers).every(([name, value]) => PAGE_HEADERS.includes(name) && typeof value === "string")) return null;
+  return { text: build.text, signature: build.signature, sha: build.sha, version: build.version, cache: build.cache, headers: { ...build.headers } };
 }
 
 async function stillSigned(build: KeptBuild | null, publicKey: string): Promise<KeptBuild | null> {
@@ -182,8 +184,12 @@ export function view(kept: Kept | null): KeptView | null {
   return { version: kept.current.version, sha: kept.current.sha, worker: buildFile(build, WEB_WORKER)?.sha256 ?? null, refused: kept.refused };
 }
 
-function fileResponse(path: string, bytes: Uint8Array<ArrayBuffer>, policy: string | null): Response {
-  return new Response(bytes, { headers: { "content-type": contentType(path), ...(policy ? { "content-security-policy": policy } : {}) } });
+function fileResponse(path: string, bytes: Uint8Array<ArrayBuffer>, headers: Record<string, string> | null): Response {
+  return new Response(bytes, { headers: { ...headers, "content-type": contentType(path) } });
+}
+
+function pageHeaders(response: Response): Record<string, string> {
+  return Object.fromEntries(PAGE_HEADERS.flatMap(name => { const value = response.headers.get(name); return value === null ? [] : [[name, value]]; }));
 }
 
 async function checked(file: WebBuildFile, bytes: Uint8Array<ArrayBuffer>): Promise<boolean> {
@@ -197,12 +203,12 @@ async function pool<T>(items: T[], width: number, work: (item: T) => Promise<voi
   }));
 }
 
-async function fetched(env: KeeperEnvironment, file: WebBuildFile): Promise<{ bytes: Uint8Array<ArrayBuffer>; policy: string | null }> {
+async function fetched(env: KeeperEnvironment, file: WebBuildFile): Promise<{ bytes: Uint8Array<ArrayBuffer>; headers: Record<string, string> }> {
   const response = await env.fetch(fileUrl(env.origin, file.path), { cache: "no-store", redirect: "error" });
   if (!response.ok) throw new Error(`${file.path}: the site answered ${response.status}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (!await checked(file, bytes)) throw new Error(`${file.path} isn't the file the signed build lists`);
-  return { bytes, policy: response.headers.get("content-security-policy") };
+  return { bytes, headers: pageHeaders(response) };
 }
 
 export async function stage(env: KeeperEnvironment, offer: Extract<Offer, { kind: "signed" }>, kept: Kept | null): Promise<KeptBuild> {
@@ -216,8 +222,8 @@ export async function stage(env: KeeperEnvironment, offer: Extract<Offer, { kind
     for (const file of parseWebBuild(build.text).files) known.set(file.sha256, { cache: build.cache, path: file.path });
   }
   try {
-    const { bytes, policy } = await fetched(env, page);
-    await cache.put(fileUrl(env.origin, PAGE), fileResponse(PAGE, bytes, policy));
+    const { bytes, headers } = await fetched(env, page);
+    await cache.put(fileUrl(env.origin, PAGE), fileResponse(PAGE, bytes, headers));
     const wanted = offer.build.files.filter(file => file.path !== PAGE && keptFile(offer.build, file.path));
     await pool(wanted, 6, async file => {
       const key = fileUrl(env.origin, file.path);
@@ -229,7 +235,7 @@ export async function stage(env: KeeperEnvironment, offer: Extract<Offer, { kind
       const bytes = copiedBytes && await checked(file, copiedBytes) ? copiedBytes : (await fetched(env, file)).bytes;
       await cache.put(key, fileResponse(file.path, bytes, null));
     });
-    return { text: offer.text, signature: offer.signature, sha: offer.sha, version: offer.build.version!, cache: name, policy };
+    return { text: offer.text, signature: offer.signature, sha: offer.sha, version: offer.build.version!, cache: name, headers };
   } catch (error) {
     if (name !== kept?.current.cache && name !== kept?.previous?.cache) await env.caches.delete(name);
     throw error;
@@ -324,8 +330,8 @@ export async function fromBuild(env: KeeperEnvironment, build: KeptBuild, file: 
   if (found) return found;
   try {
     const { bytes } = await fetched(env, file);
-    await cache.put(key, fileResponse(file.path, bytes, file.path === PAGE ? build.policy : null));
-    return fileResponse(file.path, bytes, file.path === PAGE ? build.policy : null);
+    await cache.put(key, fileResponse(file.path, bytes, file.path === PAGE ? build.headers : null));
+    return fileResponse(file.path, bytes, file.path === PAGE ? build.headers : null);
   } catch (error) {
     return new Response(`Pikibun's signed build ${build.version} has ${file.path}, and this browser couldn't get it back as it was signed: ${error instanceof Error ? error.message : String(error)}`,
       { status: 502, headers: { "content-type": "text/plain; charset=utf-8" } });
