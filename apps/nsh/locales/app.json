@@ -36,6 +36,7 @@
   "settings.section.mcp-sharing": { "en": "MCP sharing", "zh": "MCP 共享", "zh-Hant": "MCP 共用", "ja": "MCP 共有", "ko": "MCP 공유" },
   "settings.section.desktop": { "en": "Local hosts", "zh": "本地主机", "zh-Hant": "本機主機", "ja": "ローカルホスト", "ko": "로컬 호스트" },
   "settings.section.appearance": { "en": "Appearance", "zh": "外观", "zh-Hant": "外觀", "ja": "外観", "ko": "모양" },
+  "settings.section.relays": { "en": "Relays", "zh": "中继", "zh-Hant": "中繼", "ja": "リレー", "ko": "릴레이" },
   "settings.you": { "en": "You", "zh": "你", "zh-Hant": "你", "ja": "あなた", "ko": "나" },
   "settings.this_device": { "en": "This device", "zh": "此设备", "zh-Hant": "此裝置", "ja": "このデバイス", "ko": "이 기기" },
   "settings.back_to_app": { "en": "Back to app", "zh": "返回应用", "zh-Hant": "返回應用程式", "ja": "アプリに戻る", "ko": "앱으로 돌아가기" },

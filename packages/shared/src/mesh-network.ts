@@ -1,3 +1,4 @@
+import { relayDescription, relayHost, relayKind } from "./mesh-relays.js";
 import type { MeshPath } from "./mesh-transport.js";
 
 export type MeshNetwork = "local" | "lan" | "tailscale" | "zerotier" | "internet";
@@ -157,13 +158,18 @@ export function meshLink(path: MeshPath, interfaces: readonly MeshInterface[] = 
 }
 
 export function relayName(address: string | undefined): string | undefined {
-  return address ? relayUrl(address)?.host : undefined;
+  return address && relayUrl(address) ? relayHost(address) : undefined;
+}
+
+export function publicRelayLink(link: MeshLink | undefined): boolean {
+  return link?.method === "relay" && link.address !== undefined && relayKind(link.address) === "public";
 }
 
 export function meshLinkMethod(link: MeshLink): string {
   const relay = link.method === "relay" ? relayName(link.address) : undefined;
+  const kind = relay ? (relayKind(link.address!) === "public" ? " (iroh's, public)" : " (private)") : "";
   const time = link.rttMs === undefined ? "" : `, ${link.rttMs} ms`;
-  return `${meshMethodNames[link.method]}${relay ? ` through ${relay}` : ""}${time}`;
+  return `${meshMethodNames[link.method]}${relay ? ` through ${relay}${kind}` : ""}${time}`;
 }
 
 export function meshLinkSummary(link: MeshLink): string {
@@ -171,10 +177,7 @@ export function meshLinkSummary(link: MeshLink): string {
 }
 
 export function meshLinkSentence(link: MeshLink): string {
-  if (link.method === "relay") {
-    const relay = relayName(link.address);
-    return `through ${relay ? `the relay ${relay}` : "a relay"}`;
-  }
+  if (link.method === "relay") return `through ${link.address && relayName(link.address) ? relayDescription(link.address) : "a relay"}`;
   if (link.method !== "direct") return "by a path iroh didn't name";
   const over = link.network === "local" ? " on this computer" : link.network === "internet" ? " over the internet" : link.network === "lan" ? " over the LAN"
     : link.network ? ` over ${meshNetworkNames[link.network]}` : "";

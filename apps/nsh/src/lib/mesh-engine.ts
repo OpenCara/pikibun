@@ -6,10 +6,11 @@ import { MeshClient } from "../../../../packages/client/src/mesh-client";
 import { base64url } from "../../../../packages/shared/src/identity";
 import { keptName, storedLogName, type LogStorage, type MeshKeep, type MeshStorage } from "../../../../packages/shared/src/mesh-storage";
 import type { MeshConnection, MeshPath, MeshStream, MeshTransport, MeshTransportEndpoint } from "../../../../packages/shared/src/mesh-transport";
-import { publicRelays } from "../../../../packages/shared/src/mesh-relays";
+import { choiceRelays, IROH_CHOICE, relayChoiceProblem } from "../../../../packages/shared/src/mesh-relays";
 import type { AppMesh } from "./mesh";
 import { loadNativeMesh } from "./mesh-module";
 import { tailscaleAddresses } from "./nearby";
+import { storedRelayChoice } from "./relays";
 
 interface NativeStream {
   write(bytes: Uint8Array): Promise<void>;
@@ -363,8 +364,10 @@ export function ownNetworks(native: Pick<NativeMesh, "networks">): { name: strin
 export async function engineMesh(name: string): Promise<AppMesh> {
   const native = await nativeMesh();
   const storage = await engineStorage();
+  const stored = await storedRelayChoice().catch(() => undefined);
+  const chosen = stored && !relayChoiceProblem(stored) ? stored : IROH_CHOICE;
   const client = await MeshClient.open({
-    transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: publicRelays(),
+    transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: choiceRelays(chosen),
   });
   const door = createMeshDoor({ client });
   let searched: string[] = [];
@@ -384,6 +387,13 @@ export async function engineMesh(name: string): Promise<AppMesh> {
     nearbySearched: () => searched,
     enrolByToken: (address, token) => client.enrolByToken(address, token),
     addHost: (address, token) => client.addHost(address, token),
+    relays: () => client.relays(),
+    useRelays: async choice => {
+      const next = choice ?? IROH_CHOICE;
+      const problem = relayChoiceProblem(next);
+      if (problem) throw new Error(problem);
+      return client.useRelays(choiceRelays(next));
+    },
     async follow(session, shown, options) {
       const end = await door.follow(session, shown, { signal: options.signal, ...(options.from ? { from: options.from } : {}) });
       return { status: end.status, reason: end.reason };

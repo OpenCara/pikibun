@@ -29,6 +29,7 @@ const hostRequestSchema: z.ZodType<HostRequest> = z.discriminatedUnion("type", [
     type: z.literal("start"), id: requestId, enrol: z.string().min(1).max(meshLimits.addressBytes * 2).optional(),
     name: z.string().min(1).max(100).regex(/^[^\u0000-\u001f\u007f]+$/).optional(), unsandboxedConsent: z.boolean().optional(),
     models: z.array(z.object({ provider: z.string().min(1).max(128), modelId: z.string().min(1).max(256) }).strict()).min(1).max(200).optional(),
+    relays: z.union([z.literal("public"), z.literal("none"), z.array(z.string().min(1).max(meshLimits.relayUrl)).min(1).max(16)]).optional(),
     ...isolationOptions, ...developmentOptions,
   }).strict(),
   z.object({ type: z.literal("stop"), id: requestId }).strict(),
@@ -102,7 +103,7 @@ async function start(request: Start): Promise<void> {
   assertPrerequisites(prerequisites, unsandboxed, "");
   const localModels = await loadConnectorModels({ allowFaux: request.allowFaux, models: request.models });
   if (running) throw new HostFailure("already-running", "The host is already running.");
-  const relays = meshRelays();
+  const relays = request.relays === undefined ? meshRelays() : meshRelays(typeof request.relays === "string" ? [request.relays] : request.relays);
   const verified = !unsandboxed && !backend ? await verifySandboxIsolation() : undefined;
   const connector = createConnector({
     dataDir: stateDir, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),

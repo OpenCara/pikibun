@@ -138,7 +138,7 @@ export type HostRelays = "public" | "none" | string[];
 
 export function hostRelays(choice: RelayChoice): HostRelays {
   const relays = choiceRelays(choice);
-  return relays === "none" ? "none" : relays === "default" || (choice.iroh && !choice.named.length) ? "public" : relays;
+  return relays === "none" ? "none" : relays === "default" || (choice.iroh && !choice.named.length) ? "public" : [...relays];
 }
 
 export function relayChoiceSummary(choice: RelayChoice): string {

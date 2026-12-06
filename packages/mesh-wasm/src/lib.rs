@@ -305,6 +305,15 @@ impl WasmConnection {
                 "rttMs",
                 &JsValue::from_f64((path.rtt().as_secs_f64() * 1000.0).round()),
             );
+            match path.remote_addr() {
+                TransportAddr::Relay(url) => {
+                    set(&object, "address", &JsValue::from_str(url.as_str()))
+                }
+                TransportAddr::Ip(socket) => {
+                    set(&object, "address", &JsValue::from_str(&socket.to_string()))
+                }
+                _ => {}
+            }
         }
         object.into()
     }
