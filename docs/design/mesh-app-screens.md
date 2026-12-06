@@ -350,6 +350,10 @@ Plain files that anything can serve, with no Pikibun server behind them ([decisi
   [a browser keeps them](mesh-browser.md#what-a-browser-keeps). The app's part had a storage of its own with a key
   the page could read; a host refuses such a browser since the browser became a proper peer, and that storage is
   deleted.
+- **A release's build is signed, and a browser keeps to it.** The build lists every file in `web-build.json`; the
+  release signs it, and `sw.js` keeps a browser to the signed build it took, while the page's part stops signing
+  where the site replaces that worker ([signed web builds](mesh-web-signed.md)). Anyone's own build is unsigned, and
+  runs as before.
 - **Its relays are the page's to name, unless the browser chose its own.** A file `mesh.json` beside the page,
   `{ "relays": ["https://…"] }`, names them; without it the page uses iroh's public relays. **Proposed**: whoever
   serves the page chooses its relays, as they choose the page. A choice under **Settings → Relays** in the browser

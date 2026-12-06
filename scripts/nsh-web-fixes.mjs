@@ -8,6 +8,16 @@ export const PATCHED_MEASURE_TEXT = "measure_text:(e,t,n,r)=>(++this.measureUses
 
 export const DRAWN_WIDTH = String.raw`const __pikibunInDom=new Map,__pikibunSample="The quick brown fox jumps over the lazy dog, 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ";let __pikibunSpan=null;typeof document<"u"&&document.fonts?.addEventListener?.("loadingdone",()=>__pikibunInDom.clear());function __pikibunDomWidth(f,s){if(typeof document>"u"||!document.body)return null;if(!__pikibunSpan?.isConnected){let b=document.createElement("div");b.setAttribute("aria-hidden","true");b.style.cssText="position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;contain:strict";__pikibunSpan=document.createElement("span");__pikibunSpan.style.cssText="position:absolute;left:0;top:0;white-space:pre;letter-spacing:normal;word-spacing:normal;text-transform:none;font-kerning:auto;font-feature-settings:normal";b.append(__pikibunSpan);document.body.append(b)}__pikibunSpan.style.font=f;__pikibunSpan.textContent=s;return __pikibunSpan.getBoundingClientRect().width}function __pikibunTextWidth(c,f,s){c.font=f;let d=__pikibunInDom.get(f);if(d===void 0){let w=__pikibunDomWidth(f,__pikibunSample);if(w==null)return c.measureText(s).width;let m=c.measureText(__pikibunSample).width;d=Math.abs(w-m)>Math.max(.5,m*.002);__pikibunInDom.set(f,d)}return d&&__pikibunDomWidth(f,s)||c.measureText(s).width}`;
 
+export const REALM_FRAME = "(document.body??document.documentElement).append(x);let d=x.contentWindow";
+export const CONTROLLED_REALM_FRAME = "x.srcdoc=`<!doctype html><title></title>`,(document.body??document.documentElement).append(x);await new Promise(e=>x.addEventListener(`load`,e,{once:!0}));let d=x.contentWindow";
+
+export function controlledRealm(source) {
+  if (source.split(REALM_FRAME).length !== 2) {
+    throw new Error("nsh-web-fixes: the web runtime has no single realm frame to patch. If the pinned Native Shell gives its realm a document a service worker controls, remove controlledRealm; otherwise update REALM_FRAME and CONTROLLED_REALM_FRAME.");
+  }
+  return source.replace(REALM_FRAME, () => CONTROLLED_REALM_FRAME);
+}
+
 const hash10 = text => createHash("sha256").update(text).digest("hex").slice(0, 10);
 
 function only(entries, pattern, what) {
@@ -63,5 +73,7 @@ export function fixWebSite(site) {
     writeWithCompressed(file, text.replaceAll(loader, newLoader), existsSync(`${file}.br`));
   }
   if (!referenced) throw new Error(`nsh-web-fixes: nothing in ${site} loads ${loader}`);
+  const runtime = path.join(site, only(readdirSync(site), /^browser\.[0-9a-f]{10}$/, "browser.<hash>"), "runtime.js");
+  writeWithCompressed(runtime, controlledRealm(readFileSync(runtime, "utf8")), existsSync(`${runtime}.br`));
   return { loader: newLoader };
 }

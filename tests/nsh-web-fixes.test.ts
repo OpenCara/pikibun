@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DRAWN_WIDTH, MEASURE_TEXT, PATCHED_MEASURE_TEXT, checkStrictPage, fixWebSite } from "../scripts/nsh-web-fixes.mjs";
+import { CONTROLLED_REALM_FRAME, DRAWN_WIDTH, MEASURE_TEXT, PATCHED_MEASURE_TEXT, REALM_FRAME, checkStrictPage, controlledRealm, fixWebSite } from "../scripts/nsh-web-fixes.mjs";
 
 const LOADER = `import(\`./browser.991ab24c49/runtime.js\`);const imports={nsh:{${MEASURE_TEXT},measure_numeric_text:()=>0}};`;
 const page = (loader: string, linked = true) => `<link rel="modulepreload" href="./${loader}">\n`
@@ -12,11 +12,13 @@ const page = (loader: string, linked = true) => `<link rel="modulepreload" href=
   + `<script type="application/json" id="nsh-app">{"code":"app.0123456789.js","runtime":"./${loader}","linked":${linked}}</script>\n`
   + `<script type="module" src="nsh-start.40ff64d01a.js"></script>`;
 
-async function site(t: test.TestContext, loader = LOADER) {
+const RUNTIME = `async run(){try{x=document.createElement(\`iframe\`),x.hidden=!0,${REALM_FRAME},h;}catch{}}`;
+
+async function site(t: test.TestContext, loader = LOADER, runtime = RUNTIME) {
   const root = await mkdtemp(join(tmpdir(), "nsh-site-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "browser.991ab24c49"));
-  await writeFile(join(root, "browser.991ab24c49", "runtime.js"), "runtime");
+  await writeFile(join(root, "browser.991ab24c49", "runtime.js"), runtime);
   await writeFile(join(root, "nsh.89070fe10a.js"), loader);
   await writeFile(join(root, "nsh.89070fe10a.js.br"), "stale");
   await writeFile(join(root, "index.html"), page("nsh.89070fe10a.js"));
@@ -32,7 +34,15 @@ test("text is measured as the page draws it, in a renamed loader", async t => {
   assert.ok(existsSync(join(root, `${loader}.br`)) && existsSync(join(root, `${loader}.gz`)));
   assert.equal(await readFile(join(root, "index.html"), "utf8"), page(loader));
   assert.equal(await readFile(join(root, loader), "utf8"), `${DRAWN_WIDTH}\n${LOADER.replace(MEASURE_TEXT, PATCHED_MEASURE_TEXT)}`);
-  assert.equal(await readFile(join(root, "browser.991ab24c49", "runtime.js"), "utf8"), "runtime", "the runtime is left as it is");
+  assert.equal(await readFile(join(root, "browser.991ab24c49", "runtime.js"), "utf8"), RUNTIME.replace(REALM_FRAME, CONTROLLED_REALM_FRAME), "the runtime's realm is a srcdoc frame");
+});
+
+test("the app's realm is a frame of its own document, which a service worker controls, and the runtime waits for it", async t => {
+  const patched = controlledRealm(RUNTIME);
+  assert.match(patched, /x\.srcdoc=`<!doctype html><title><\/title>`,\(document\.body\?\?document\.documentElement\)\.append\(x\);await new Promise\(e=>x\.addEventListener\(`load`,e,\{once:!0\}\)\);let d=x\.contentWindow/);
+  assert.throws(() => controlledRealm(patched), /no single realm frame/, "patched once");
+  const root = await site(t, LOADER, "runtime");
+  assert.throws(() => fixWebSite(root), /no single realm frame/, "a runtime without the frame it patches fails the build");
 });
 
 test("a page the strict script policy would stop fails the build", async t => {

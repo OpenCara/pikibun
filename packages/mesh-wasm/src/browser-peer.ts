@@ -1,5 +1,6 @@
 import { MeshClient } from "../../client/src/mesh-client.js";
 import type { MeshReport } from "../../shared/src/mesh-endpoint.js";
+import type { DeviceProver } from "../../shared/src/mesh-keys.js";
 import type { MeshRelays } from "../../shared/src/mesh-transport.js";
 import { BrowserDevice } from "./browser-device.js";
 import { browserStorage, type BrowserStorage } from "./browser-storage.js";
@@ -13,6 +14,7 @@ export interface BrowserPeerOptions {
   background?: boolean;
   syncMs?: number;
   report?: MeshReport;
+  guard?: () => Promise<void>;
 }
 
 export interface BrowserPeer {
@@ -27,13 +29,22 @@ function source(value: BrowserPeerOptions["wasm"]): value is MeshWasmSource {
   return typeof value === "object" && value !== null && "module" in value;
 }
 
+export function guardedProver(prover: DeviceProver, guard?: () => Promise<void>): DeviceProver {
+  if (!guard) return prover;
+  return {
+    device: prover.device,
+    sign: async message => { await guard(); return prover.sign(message); },
+    prove: async challenge => { await guard(); return prover.prove(challenge); },
+  };
+}
+
 export async function openBrowserPeer(options: BrowserPeerOptions): Promise<BrowserPeer> {
   const kept = options.database === undefined ? {} : { database: options.database };
   const device = await BrowserDevice.open(kept);
   const storage = browserStorage(kept);
   try {
     const client = await MeshClient.open({
-      transport: browserTransport(source(options.wasm) ? loadMeshWasm(options.wasm) : options.wasm), storage, name: options.name, kind: "browser", device: device.prover(),
+      transport: browserTransport(source(options.wasm) ? loadMeshWasm(options.wasm) : options.wasm), storage, name: options.name, kind: "browser", device: guardedProver(device.prover(), options.guard),
       ...(options.relays === undefined ? {} : { relays: options.relays }), ...(options.background === undefined ? {} : { background: options.background }),
       ...(options.syncMs === undefined ? {} : { syncMs: options.syncMs }), ...(options.report ? { report: options.report } : {}),
     });
