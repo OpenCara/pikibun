@@ -37,6 +37,7 @@ export interface RelayFollowerOptions {
 export class RelayFollower {
   #timer?: ReturnType<typeof setTimeout>;
   #checking?: Promise<RelayFollowing>;
+  #queued?: Promise<RelayFollowing>;
   #again = false;
   #told?: string;
   #stopped = false;
@@ -69,7 +70,11 @@ export class RelayFollower {
   }
 
   check(): Promise<RelayFollowing> {
-    this.#checking ??= this.#check().finally(() => { this.#checking = undefined; });
+    if (this.#checking) {
+      this.#queued ??= this.#checking.catch(() => undefined).then(() => { this.#queued = undefined; return this.check(); });
+      return this.#queued;
+    }
+    this.#checking = this.#check().finally(() => { this.#checking = undefined; });
     return this.#checking;
   }
 

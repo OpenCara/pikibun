@@ -14,6 +14,7 @@ import { decodeMeshCode } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { followsPolicy, parseWorkspaceRelays, PIKIBUN_RELAY, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
+import { RelayFollower } from "../packages/shared/src/mesh-relay-policy.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
 const RELAY = "http://127.0.0.1:9/";
@@ -82,6 +83,33 @@ test("a workspace's relays are a list of relays' addresses, and a device's are t
   assert.equal(followsPolicy("https://relay.example.com", team), true);
   assert.equal(followsPolicy("https://euc1-1.relay.n0.iroh.link./", team), false);
   assert.equal(followsPolicy(undefined, team), false);
+});
+
+test("a check asked for while another runs runs once more after it, so a change it came too late for isn't left for the next tick", async () => {
+  let relays: string[] | undefined;
+  let opened: "none" | string[] = "none";
+  let release = () => {};
+  const reopens: string[][] = [];
+  const endpoint = {
+    relays: () => opened,
+    reopen: async (next: "none" | string[]) => { reopens.push(next === "none" ? [] : [...next]); if (reopens.length === 1) await new Promise<void>(resolve => { release = resolve; }); opened = next; return true; },
+  };
+  const logs = {
+    workspaces: async () => [{ id: "w1", name: "Team", role: "owner" }],
+    store: { workspace: async () => ({ settings: relays ? { [WORKSPACE_RELAYS_SETTING]: { relays } } : {} }) },
+  };
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => "none" });
+  relays = [RELAY];
+  const first = follower.check();
+  await until(async () => reopens.length, count => count === 1, "the first pass reopening");
+  relays = [OTHER];
+  const second = follower.check();
+  assert.equal(follower.check(), second, "checks asked for meanwhile share the one pass after it");
+  release();
+  assert.deepEqual((await first).relays, [RELAY]);
+  assert.deepEqual((await second).relays, [OTHER]);
+  assert.deepEqual(reopens, [[RELAY], [OTHER]]);
+  assert.deepEqual(endpoint.relays(), [OTHER]);
 });
 
 test("a workspace's owners and admins name its relays, and every member's host and app takes them in place of its own, and leaves them when they are taken away", { timeout: 180_000 }, async t => {

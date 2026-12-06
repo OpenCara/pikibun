@@ -247,7 +247,8 @@ them once, in its log, and every device of its members follows.
   (`HostMesh`) and an app or a browser (`MeshClient`) read the relays named by every workspace in which their
   person has a role, at start, whenever a pull brings a change, and every 30 seconds, and open their endpoint again
   with them (`MeshEndpoint.reopen`) where they differ from what it has. Where the endpoint is busy it tries again
-  five seconds later. Where no workspace names any, the device uses its own choice again.
+  five seconds later. A check asked for while another runs runs once more after it, so a change that pass read too
+  early for, or a device choice saved meanwhile, isn't left for the next tick. Where no workspace names any, the device uses its own choice again.
 - **The workspace wins over the device. Proposed**: a host's `--relay` and `PIKIBUN_MESH_RELAYS`, the relays a
   local host was given and an app's choice under **Settings → Relays** apply only where none of its workspaces
   names relays. The app's choice is kept for then, and the setting says which workspaces name the relays in use. A
