@@ -69,7 +69,9 @@ opens their page, as it did. What it keeps is in the browser's Cache Storage of 
   the next visit registers it again. A worker that has kept a build says so to the pages open.
 - **What it keeps.** The build it serves and the one before (for a page still open when the next was taken), and a
   record of which, with the manifest's text and signature, which it verifies again each time it starts: a record
-  whose signature doesn't verify is no record. A site that can't be reached, or answers 5xx, changes nothing:
+  whose signature doesn't verify is no record. It also keeps the SHA-256 of the `sw.js` it fetched as it installed,
+  whether it kept a build then or not, as the script the browser runs, which a build taken later carries over: a
+  fetch at that later time would be the site's next script, not the one running. A site that can't be reached, or answers 5xx, changes nothing:
   offline, the kept build is served.
 - **What it answers.** Every navigation in its scope with the kept page (the app's routes are in the address's
   fragment), a file of the build with the kept file, and passes on to the site `sw.js`, the manifest and its
