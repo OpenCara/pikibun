@@ -56,10 +56,18 @@ changes. HTTP over TCP reaches a LAN, a ZeroTier network and a tailnet alike.
 
 An app asks, 48 addresses at a time with 0.9 seconds for each (`findNearby`):
 
-1. **Its own networks' neighbours.** For each private IPv4 address of its own endpoint (10/8, 172.16/12,
-   192.168/16), every other address of the /24 around it: a home or office LAN, and a ZeroTier network, whose
-   addresses are a /24 in most networks. At most four such networks. The command line knows each interface's netmask
-   and sweeps up to a /22 (`pikibun mesh discover`).
+1. **Its own networks' neighbours.** For each private IPv4 network the device is on (10/8, 172.16/12, 192.168/16),
+   every other address in it, with the interface's own netmask, no wider than a /22: a home or office LAN, and a
+   ZeroTier network. At most four such networks. The app asks its native module for its interfaces
+   (`Mesh.networks()`, from `netdev`: name, kind, address and prefix), and sweeps Wi-Fi and Ethernet first, tunnels
+   last, and **cellular never** (`networkPlan`): no host of yours is on a carrier's network. The command line reads
+   the same from Node's `networkInterfaces()` (`pikibun mesh discover`). A module built before `networks()` falls back
+   to the /24 around each of its endpoint's own addresses.
+
+   **Changed**: the app first swept only that fallback. iroh lists the addresses sorted, so on an iPhone its cellular
+   interfaces' 10.x addresses came before the Wi-Fi's 192.168.x and could use up the four networks, and a LAN wider
+   than a /24 was swept only in part: a host on the same Wi-Fi answered when named, and not when looked for. Where
+   none answers, the app now says which networks it looked on.
 2. **Its Tailscale peers.** A tailnet's addresses are spread over 100.64.0.0/10, which no sweep covers, so a desktop
    app (and `pikibun mesh discover`) asks `tailscale status --json` for the peers that are online, and asks each. On
    a Mac it tries the App Store build's own command too.
@@ -234,6 +242,9 @@ person whose device holds the connection.
 - An impostor that answers `host-token` in a host's name, given nothing after, never the token, and what it was
   given refused by the real host.
 - A host found nearby dialled at the address it answered with, where the address given named nowhere.
+- The networks an app sweeps: its Wi-Fi with its own netmask, before a tunnel, and none of an iPhone's cellular ones,
+  which iroh's sorted addresses put first; and the endpoint's addresses where the module lists no networks. The
+  module's `networks()` is run on Linux by its own test; on an iPhone it was compiled by CI, not run.
 - `pikibun mesh token`, when it ends, its code enrolling two apps, `--new`, `--keep` and `--off`.
 - `tests/mesh.test.ts`: the relays a host uses, and that iroh's four are the ones its binding names.
 - The app's tests (`apps/nsh/tests`, on a stand-in for its mesh): the first screen looks for nothing until asked,

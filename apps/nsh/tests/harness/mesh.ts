@@ -141,6 +141,7 @@ export function standInMesh(options: StandIn = {}): MeshOpener {
         return user.id;
       };
       mesh.nearby = named => answer<NearbyListing[]>("/api/stand-in/nearby", { method: "POST", body: { named } });
+      mesh.nearbySearched = () => ["192.168.0.0/23"];
       mesh.enrolByToken = async (address, token) => {
         await answer("/api/stand-in/enrol-token", { method: "POST", body: { address, token } });
         enrolled = true;

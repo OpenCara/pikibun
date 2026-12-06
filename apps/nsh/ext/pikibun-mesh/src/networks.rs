@@ -11,7 +11,7 @@ pub struct MeshNetwork {
     /// The address, such as `192.168.1.20`.
     pub address: String,
     /// The network's prefix length, such as 24.
-    pub prefix: u8,
+    pub prefix: u32,
 }
 
 fn kind(value: InterfaceType) -> &'static str {
@@ -35,8 +35,24 @@ pub(crate) fn list() -> Vec<MeshNetwork> {
             if net.addr().is_loopback() || net.addr().is_unspecified() {
                 continue;
             }
-            found.push(MeshNetwork { name: interface.name.clone(), kind: kind(interface.if_type).to_owned(), address: net.addr().to_string(), prefix: net.prefix_len() });
+            found.push(MeshNetwork { name: interface.name.clone(), kind: kind(interface.if_type).to_owned(), address: net.addr().to_string(), prefix: u32::from(net.prefix_len()) });
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_ipv4_networks_but_loopback() {
+        for network in list() {
+            let address: std::net::Ipv4Addr = network.address.parse().expect("an IPv4 address");
+            assert!(!address.is_loopback() && !address.is_unspecified(), "{network:?}");
+            assert!(network.prefix <= 32, "{network:?}");
+            assert!(["wifi", "ethernet", "cellular", "tunnel", "other"].contains(&network.kind.as_str()), "{network:?}");
+            assert!(!network.name.is_empty());
+        }
+    }
 }

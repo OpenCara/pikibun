@@ -16,6 +16,12 @@ const where = (host: NearbyListing) => {
   return `${network ? `${meshNetworkNames[network]} · ` : ""}At ${host.at}${host.address.relay ? ", and through its relay from anywhere" : ""}`;
 };
 
+export const searchedText = (subnets: readonly string[] | undefined): string => {
+  if (!subnets) return "";
+  if (!subnets.length) return "This device is on no Wi-Fi or LAN it could look on, so only the addresses named and its Tailscale peers were asked. ";
+  return `Looked on ${subnets.join(", ")}. `;
+};
+
 export const nearbyIntro = {
   enrol: "Hosts on this device's networks (its Wi-Fi or LAN, and Tailscale or ZeroTier networks) answer here. Connect to one with its token, which pikibun mesh token shows on the host: this device becomes one of that host's person's devices.",
   add: "Hosts on this device's networks (its Wi-Fi or LAN, and Tailscale or ZeroTier networks) answer here. A host of another identity, such as one just started with pikibun connect, becomes one of your hosts with its token, which pikibun mesh token shows on it, where its own identity has no other device and shares no workspace.",
@@ -63,7 +69,7 @@ export function NearbyHosts(props: { mesh: AppMesh; mode: "enrol" | "add"; conne
       </View>
       <If when={looking.error()}>{problem => <Banner tone="danger" testID="nearby-problem">{problem()}</Banner>}</If>
       <If when={found() && !found()!.length && !looking.busy()}>
-        <Small testID="nearby-none">No host answered. A host answers where it runs (pikibun connect, or the app's host) on TCP ports 47474 to 47477, unless it was started with --no-discovery; a firewall between the two may hold that back. Name it above to ask it directly.</Small>
+        <Small testID="nearby-none">{`No host answered. ${searchedText(props.mesh.nearbySearched?.())}A host answers where it runs (pikibun connect, or the app's host) on TCP ports 47474 to 47477, unless it was started with --no-discovery; a firewall between the two may hold that back. Name it above to ask it directly.`}</Small>
       </If>
       <Each of={found() ?? []} key={host => host.device}>
         {host => (

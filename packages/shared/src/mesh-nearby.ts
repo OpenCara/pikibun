@@ -102,31 +102,64 @@ function addressOnly(text: string): string {
   return /^[^:]+:\d{1,5}$/.test(text) ? text.replace(/:\d{1,5}$/, "") : text;
 }
 
-export function nearbySweep(own: Iterable<string>, prefix = 24): string[] {
-  const width = Math.min(32, Math.max(22, Math.floor(prefix)));
+const dotted = (ip: number) => [ip >>> 24, (ip >>> 16) & 0xff, (ip >>> 8) & 0xff, ip & 0xff].join(".");
+
+export interface NearbyPlan {
+  addresses: string[];
+  subnets: string[];
+}
+
+export function nearbyPlan(own: Iterable<{ address: string; prefix?: number }>): NearbyPlan {
   const found: string[] = [];
-  const seen = new Set<string>();
+  const subnets: string[] = [];
   const mine = new Set<string>();
-  let subnets = 0;
   for (const item of own) {
-    const four = octets(addressOnly(item));
+    const four = octets(addressOnly(item.address));
     if (!four) continue;
     mine.add(four.join("."));
     const [a, b] = four;
     if (!(a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168))) continue;
+    const width = Math.min(32, Math.max(22, Math.floor(Number.isFinite(item.prefix) ? item.prefix! : 24)));
     const value = ((four[0]! << 24) | (four[1]! << 16) | (four[2]! << 8) | four[3]!) >>> 0;
     const size = 2 ** (32 - width);
     const base = Math.floor(value / size) * size;
-    const key = `${base}/${width}`;
-    if (seen.has(key) || subnets >= nearbyLimits.subnets) continue;
-    seen.add(key);
-    subnets++;
-    for (let offset = 1; offset < size - 1 && found.length < nearbyLimits.sweep * nearbyLimits.subnets; offset++) {
-      const ip = base + offset;
-      found.push([ip >>> 24, (ip >>> 16) & 0xff, (ip >>> 8) & 0xff, ip & 0xff].join("."));
-    }
+    const key = `${dotted(base)}/${width}`;
+    if (subnets.includes(key) || subnets.length >= nearbyLimits.subnets) continue;
+    subnets.push(key);
+    for (let offset = 1; offset < size - 1 && found.length < nearbyLimits.sweep * nearbyLimits.subnets; offset++) found.push(dotted(base + offset));
   }
-  return found.filter(ip => !mine.has(ip));
+  return { addresses: found.filter(ip => !mine.has(ip)), subnets };
+}
+
+export function nearbySweep(own: Iterable<string>, prefix = 24): string[] {
+  return nearbyPlan(Array.from(own, address => ({ address, prefix }))).addresses;
+}
+
+export interface NearbyNetwork {
+  name: string;
+  kind?: string;
+  address: string;
+  prefix: number;
+}
+
+const CELLULAR_NAMES = /^(?:pdp_ip|rmnet|rev_rmnet|v4-rmnet|ccmni|wwan|clat)/i;
+const LAN_NAMES = /^(?:en|eth|wlan|wl|wifi|wi-fi|ethernet)/i;
+const TUNNEL_NAMES = /^(?:utun|ipsec|tun|tap|ppp|gif|stf|wg)/i;
+
+export function networkRank(network: Pick<NearbyNetwork, "name" | "kind">): number | null {
+  if (network.kind === "cellular" || CELLULAR_NAMES.test(network.name)) return null;
+  if (network.kind === "wifi" || network.kind === "ethernet") return 0;
+  if (network.kind === "tunnel" || TUNNEL_NAMES.test(network.name)) return 2;
+  return LAN_NAMES.test(network.name) ? 0 : 1;
+}
+
+export function networkPlan(networks: readonly NearbyNetwork[]): NearbyPlan {
+  const ranked = networks.map((network, index) => ({ network, index, rank: networkRank(network) }))
+    .filter((item): item is { network: NearbyNetwork; index: number; rank: number } => item.rank !== null)
+    .sort((left, right) => left.rank - right.rank || left.index - right.index);
+  const plan = nearbyPlan(ranked.map(({ network }) => ({ address: network.address, prefix: network.prefix })));
+  const own = new Set(networks.map(network => network.address));
+  return { addresses: plan.addresses.filter(ip => !own.has(ip)), subnets: plan.subnets };
 }
 
 export function tailscalePeers(status: unknown): string[] {

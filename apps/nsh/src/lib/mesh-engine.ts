@@ -44,6 +44,7 @@ export interface NativeMesh {
   available(): boolean;
   irohVersion(): string;
   publicKey(secret: Uint8Array): Uint8Array;
+  networks?(): { name: string; kind: string; address: string; prefix: number }[];
   open(options: { secret: Uint8Array; alpn: string; relays?: string[] | null; bind?: string | null; streams?: number | null }): Promise<NativeEndpoint>;
 }
 
@@ -349,6 +350,16 @@ export async function engineStorage(dataDir: string | null | undefined = nshProc
   return { logs: new StoredLogs(), keep: new StoredKeep(), files: false };
 }
 
+export function ownNetworks(native: Pick<NativeMesh, "networks">): { name: string; kind: string; address: string; prefix: number }[] | undefined {
+  if (typeof native.networks !== "function") return undefined;
+  try {
+    const listed = native.networks();
+    return Array.isArray(listed) ? listed.filter(item => item && typeof item.address === "string" && typeof item.name === "string" && typeof item.prefix === "number") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function engineMesh(name: string): Promise<AppMesh> {
   const native = await nativeMesh();
   const storage = await engineStorage();
@@ -356,11 +367,16 @@ export async function engineMesh(name: string): Promise<AppMesh> {
     transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: publicRelays(),
   });
   const door = createMeshDoor({ client });
+  let searched: string[] = [];
   return {
     kind: "app", device: client.device, api: door.api,
     identity: () => client.identity(), enrol: code => client.enrol(code), found: () => client.found(), recover: (code, person, from) => client.recover(code, person, from),
     restore: async (sealed, passphrase) => (await client.restore(sealed, passphrase)).person,
-    nearby: async named => client.nearby({ named, swept: await tailscaleAddresses().catch(() => []) }),
+    nearby: async named => client.nearby({
+      named, swept: await tailscaleAddresses().catch(() => []), networks: ownNetworks(native),
+      searched: subnets => { searched = subnets; },
+    }),
+    nearbySearched: () => searched,
     enrolByToken: (address, token) => client.enrolByToken(address, token),
     addHost: (address, token) => client.addHost(address, token),
     async follow(session, shown, options) {

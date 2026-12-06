@@ -137,6 +137,14 @@ describe("a device that is nobody's yet", () => {
     expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/enrol-token`)).toEqual({ address: nas.address, token });
   });
 
+  test("says which networks it looked on where no host answered", async () => {
+    const app = await nobody({ [`POST ${ORIGIN}/api/stand-in/nearby`]: { body: [] } });
+    await app.waitFor("id:nearby-look");
+    await app.press("id:nearby-look");
+    await app.waitFor("id:nearby-none");
+    expect(app.texts().some(text => text.startsWith("No host answered. Looked on 192.168.0.0/23. A host answers where it runs"))).toBe(true);
+  });
+
   test("says why a host refused its token, and stays nobody's", async () => {
     const nas = { device: "h".repeat(43), name: "Ada's NAS", address: { device: "h".repeat(43) }, token: true, at: "192.168.1.20:47474", whose: "other" };
     const app = await nobody({

@@ -17,6 +17,7 @@ export interface AppMesh {
   recover(code: string, person: string, from: string): Promise<string>;
   restore?(sealed: string, passphrase: string): Promise<string>;
   nearby?(named: readonly string[]): Promise<NearbyListing[]>;
+  nearbySearched?(): string[];
   enrolByToken?(address: MeshAddress, token: string): Promise<string>;
   addHost?(address: MeshAddress, token: string): Promise<string>;
   follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
