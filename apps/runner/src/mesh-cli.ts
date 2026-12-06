@@ -44,6 +44,7 @@ import { discover } from "./mesh/nearby.js";
 import { nearbyTarget, type NearbyHost } from "../../../packages/shared/src/mesh-nearby.js";
 import { meshInterfaces, meshLink, meshLinkSentence, meshNetworkNames, meshNetworkOf, type MeshInterface } from "../../../packages/shared/src/mesh-network.js";
 import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
+import { FORMER_AT_ONCE, type FormerBrought, type FormerSessions } from "../../../packages/shared/src/mesh-former.js";
 import { ConnectorSetupError } from "./protocol.js";
 
 const HELP = `Usage: pikibun mesh <command> [options]
@@ -218,6 +219,14 @@ Sessions:
                           while the host runs, give them: they are sessions of
                           WORKSPACE from then on, and that Pikibun server opens them
                           no more. The others stay as they are, to give later
+  bring                   The sessions the previous version, with a Pikibun server,
+                          left on this host, and which of them are yours to bring:
+                          the ones you owned there, as this host's person
+  bring WORKSPACE SESSION...
+                          While the host runs, bring those sessions, by their ID or
+                          the start of it, into WORKSPACE as yours, wherever their
+                          workspace was. With --all, every one that can be brought.
+                          Members' sessions stay, for adopt to give
 
 Credentials:
   credentials             The credentials this host keeps for its person, without
@@ -360,6 +369,7 @@ Options:
                           their ID, login or name there
   --as WHO                With import: who you were there, likewise
   --give                  With adopt: give the sessions that can be given
+  --all                   With bring: every session that can be brought
   --session ID            With export: the session to export
   --recovery-code CODE    With remove, recover and backup: your recovery code
   --passphrase-file PATH  With backup and restore, and theirs under account: a file
@@ -634,6 +644,33 @@ export function adoptionText(adoption: Adoption): string {
     }
   }
   if (sessions.some(item => item.outcome === "stays" && item.person === undefined)) lines.push(`"pikibun mesh imported ${adoption.workspace.slice(0, 8)}" lists who became whom.`);
+  return `${lines.join("\n")}\n`;
+}
+
+export function formerText(former: FormerSessions): string {
+  const { sessions } = former;
+  const total = sessions.length + former.more;
+  const lines = [`The previous version, with a Pikibun server, left ${counted(total, "session")} on this host, in ${former.directory}${total ? ":" : "."}`];
+  for (const item of sessions) {
+    lines.push(`  ${item.title}`, `    ${item.session}, started ${item.createdAt}, in that server's workspace ${item.workspace}, owned there by ${item.member}`,
+      `    ${item.outcome === "stays" ? `stays: ${item.reason ?? "it can't be brought"}` : "yours to bring"}`);
+  }
+  if (former.more) lines.push(`  and ${counted(former.more, "older one")}, listed once these are brought`);
+  const brings = sessions.filter(item => item.outcome === "brings").length;
+  if (brings) {
+    lines.push(`${counted(brings, "session")} can be brought. "pikibun mesh bring WORKSPACE SESSION..." brings them into one of your workspaces, as yours, while the host runs; --all brings every one.`,
+      "A session brought is that workspace's: its members reach it over Pikibun's network as far as their roles allow.");
+  } else if (total) lines.push("None of them can be brought now.");
+  return `${lines.join("\n")}\n`;
+}
+
+export function broughtText(brought: FormerBrought): string {
+  const lines = [];
+  for (const item of brought.sessions) {
+    lines.push(`  ${item.title}`, `    ${item.session}`, `    ${item.outcome === "brought" ? "brought" : `stays: ${item.reason ?? "it can't be brought"}`}`);
+  }
+  const count = brought.sessions.filter(item => item.outcome === "brought").length;
+  lines.push(`Brought ${counted(count, "session")} into ${brought.name} (${brought.workspace}), as yours.${count < brought.sessions.length ? ` ${brought.sessions.length - count} stay${brought.sessions.length - count === 1 ? "s" : ""} as the previous version left ${brought.sessions.length - count === 1 ? "it" : "them"}.` : ""}`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -934,7 +971,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
     "passphrase-file": { type: "string" }, replace: { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
-    delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" },
+    delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" }, all: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -1158,6 +1195,35 @@ export async function meshMain(given: string[], write: Write = text => { process
       write(adoptionText({ ...round, sessions: [...[...given.values()].filter(item => !round.sessions.some(other => other.session === item.session)), ...round.sessions] }));
       return;
     }
+  }
+  if (command === "bring" && (takes(0) || (rest.length === 1 && values.all) || (rest.length >= 2 && !values.all))) {
+    await mine(context);
+    if (takes(0)) {
+      write(formerText(await act<FormerSessions>(context, { type: "former" }, "none")));
+      return;
+    }
+    const { workspace } = await workspaceOf(context, rest[0]!);
+    const listed = (await act<FormerSessions>(context, { type: "former" }, "none")).sessions;
+    const named = values.all ? undefined
+      : [...new Set(rest.slice(1).map(given => match(listed, given, item => [item.session], "session the previous version left").session))];
+    const brought: FormerBrought["sessions"] = [];
+    const asked = new Set<string>();
+    let into: Pick<FormerBrought, "workspace" | "name"> | undefined;
+    for (let next = listed; ;) {
+      const chosen = (named ?? next.filter(item => item.outcome === "brings").map(item => item.session)).filter(id => !asked.has(id)).slice(0, FORMER_AT_ONCE);
+      if (!chosen.length) break;
+      for (const id of chosen) asked.add(id);
+      const round = await act<FormerBrought>(context, { type: "former-bring", workspace, sessions: chosen }, "none");
+      into = round;
+      brought.push(...round.sessions);
+      if (!named) next = (await act<FormerSessions>(context, { type: "former" }, "none")).sessions;
+    }
+    if (!into) {
+      write("No session the previous version left on this host can be brought now: \"pikibun mesh bring\" says why for each.\n");
+      return;
+    }
+    write(broughtText({ workspace: into.workspace, name: into.name, sessions: brought }));
+    return;
   }
   if ((command === "role" && takes(3)) || (command === "leave" && takes(1))) {
     const { logs, person, workspace } = await workspaceOf(context, rest[0]!);

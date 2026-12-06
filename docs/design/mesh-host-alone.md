@@ -219,6 +219,42 @@ then the listing counts it. Where the new record can't be written for another re
 - **Run again whenever something changed**: another member joined, a session finished, the host offers a model
   again. What was given isn't touched again.
 
+## Bringing the host's person's own sessions
+
+Giving waits for a workspace to be imported and for its owners to record who became whom, which a person moving
+their own work to the beta doesn't need: on their own host, most sessions the previous version left are theirs,
+spread over the Pikibun server's workspaces, some of them private ones. So the host's own person also lists every
+session a Pikibun server made on the host and **brings** the ones they choose into any workspace they start sessions
+in, as theirs (`formerSessions` and `bringFormer` in `apps/runner/src/mesh/sessions.ts`, what an answer holds in
+`packages/shared/src/mesh-former.ts`, `pikibun mesh bring` in `mesh-cli.ts`, and the app's
+`HostFormerSessionsSection` in `apps/nsh/src/settings/host-former.tsx`).
+
+- **Whose they are.** A session the Pikibun server made names its owner there (`ownerId`) and the host's owner there
+  (`connectorOwnerId`). Only one whose two are the same is brought: the host's person owned it there. A member's
+  session on the host stays, with the reason, for `adopt` to give to whom they became. **Proposed**: the host's
+  person could read a member's session from the disk anyway, but bringing it would put that member's conversation
+  where the target workspace's owners and admins read it, which the member never chose. That the host's owner on
+  the Pikibun server is the host's person now is what the host's state directory says: it is the same directory.
+- **Wherever it was.** The Pikibun server's workspace doesn't matter, and nothing need be imported: the person
+  chooses the workspace, where they must have a role that starts sessions (a viewer is brought none). Over the
+  network, a device of theirs that a workspace turned off is refused there, as when it starts a session.
+- **Which can't be brought.** The same as for giving: a portable session, one whose model the host doesn't offer,
+  one whose ID a session of the mesh has, one that is working, and what the runner refuses as it gives (a sandbox the
+  host no longer has). A session working when the previous version stopped stays: its runs were never settled, and
+  the runner moves no session with work in progress. Letting it finish with the previous version brings it.
+- **What bringing does** is what giving does, with the host's person as the owner: the folder moves, the record is
+  written again (`#give`), and the session keeps and loses what a given one does.
+- **Who asks.** `pikibun mesh bring` on the host, or the app through two requests a host answers for its own
+  person's devices alone (`former-sessions` and `former-bring`, actions of `own`, as for its settings), the second
+  one slow. Neither is a session request: another member's device is told nothing of what the previous version left.
+  A request brings 50 sessions at most, and the app sends 10 at a time; the host brings one at a time, after any
+  giving already under way. Asking again for one already brought answers that it was.
+- **The listing** names at most 500 sessions: the ones that can be brought first, newest first, then the ones that
+  stay, so that sessions that stay never hide one that can be brought. It counts the rest, and bringing some lists
+  more; `pikibun mesh bring WORKSPACE --all` lists again after each round, until a round finds nothing new to bring.
+- **One session's failure is its own.** A session whose check or move fails stays, with the reason, and the others of
+  the request go on; the app says how many were brought before a request that failed.
+
 ## What it doesn't protect against
 
 - **Whoever imports a file says where it came from, and the workspace's owners say who became whom.** The export
@@ -311,8 +347,11 @@ answered with a reason and not copied; and what the app or the Pikibun server sh
 
 ## Not built
 
-- **The app**: no screen shows who became whom, or gives sessions; an app's invitation can't name a member of the
-  file. Both are `pikibun mesh` commands on a host.
+- **The app**: no screen shows who became whom, or gives members' sessions; an app's invitation can't name a member
+  of the file. Both are `pikibun mesh` commands on a host. The app brings the host's person's own sessions
+  ([Bringing](#bringing-the-hosts-persons-own-sessions)).
+- **A session working when the previous version stopped** stays until that version lets it finish: nothing settles
+  an interrupted run of a session the mesh doesn't run.
 - **Sessions in another state directory**: the private sessions of the computer's own Pikibun
   (`~/.local/share/pikibun/server`), and portable sessions. `adopt` reads the host's own state directory only, and
   [nothing else reads them](mesh.md#what-went-with-the-pikibun-server).

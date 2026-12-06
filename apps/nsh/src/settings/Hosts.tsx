@@ -14,6 +14,7 @@ import {
 import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
 import { HostExtensionsSection } from "./host-extensions";
+import { HostFormerSessionsSection } from "./host-former";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
 
@@ -239,6 +240,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
           <HostCapabilities connector={connector()} />
         </View>
       </Section>
+      <If when={connector().role === "owner"}><HostFormerSessionsSection connector={connector()} /></If>
       <ModelsSection connector={connector()} refresh={props.refresh} modelKey={modelKey} />
       <Section title="Sharing" testID="host-sharing" info="Turn sharing on for a workspace to let its members run their own sessions on this host; you will see their prompts and repository snapshots. Turn it off to stop them: the host stays connected for your own use and existing session records are unchanged. Agents, session permissions and GitHub credentials are not shared, and personal Pi history is never imported."
         action={shareable() ? <Badge testID="host-sharing-summary" tone={sharedCount() ? "success" : "neutral"}>{sharedCount() ? `Shared with ${sharedCount()} of ${shareable()}` : "Private"}</Badge> : undefined}>

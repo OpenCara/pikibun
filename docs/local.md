@@ -29,7 +29,25 @@ pikibun mesh import ./mesh-export/workspace-ID.json
 
 ## The sessions
 
-A host that served the Pikibun server still has that server's sessions, in its state directory. Once the workspace is imported and its members recorded:
+A host that served the Pikibun server still has that server's sessions, in its state directory: the previous version left them there, and nobody reaches them over Pikibun's network until they are brought into a workspace. There are two ways.
+
+### Your own sessions, into a workspace you choose
+
+The sessions you owned on the Pikibun server, on a host that is yours, are yours to bring into any workspace you start sessions in, whichever workspace they were in there, and with nothing imported first. In the app, open **Settings → Hosts → your host → Sessions from the previous version**, which shows while the host is connected and has some: it lists what the previous version left on the host, with the reason beside each one that stays. Choose sessions (**From workspace** narrows the list to one of the Pikibun server's workspaces, and **Choose all** takes every one shown that can be brought), choose the workspace in **Bring into**, and **Bring**. On the host:
+
+```sh
+pikibun mesh bring                            # what the previous version left here, and which are yours to bring
+pikibun mesh bring WORKSPACE SESSION...       # bring those, by their ID or its start, while the host runs
+pikibun mesh bring WORKSPACE --all            # bring every one that can be
+```
+
+- A session brought keeps its ID, its conversation, its files, its model and where it runs (the sandbox, or the host in the folder it had), and is yours in that workspace, whose members reach it as far as their roles allow. It commits as any session of the mesh does, and loses its session roles and the schedules the Pikibun server kept for it.
+- **Only your own.** A session that was another member's on the Pikibun server stays, even on your host: it goes to the person they became, below, once its workspace is imported. A session that is working (or was when the previous version stopped: let it finish there first), whose model the host no longer offers, a portable one, and one whose ID the host already has stay too, each with its reason.
+- Only the host's own person lists and brings them: the app asks the host, which answers its person's devices alone.
+
+### Every member's, once the workspace is imported
+
+Once the workspace is imported and its members recorded:
 
 ```sh
 pikibun mesh adopt                    # this host's sessions a Pikibun server made, by workspace

@@ -37,6 +37,7 @@ import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
 import { checkSessionExport, sessionExportName, workspaceExport, workspaceExportName, type ExportedHost } from "../../shared/src/mesh-exports";
 import { preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
+import { parseFormerChoice, parseFormerSession, type FormerSession } from "../../shared/src/mesh-former";
 
 export * from "./mesh-names";
 
@@ -91,6 +92,10 @@ function repositoryRow(workspace: string, repository: MeshRepository): Workspace
     id: repository.id, workspaceId: workspace, provider: repository.provider, host: repository.host, repositoryId: "", fullName: repository.fullName, ref: repository.ref ?? "HEAD",
     private: false, createdAt: "", forbidDefaultBranchPush: false, lfs: repository.lfs === true, readAs: "members",
   };
+}
+
+function formerSessions(value: unknown): FormerSession[] {
+  return Array.isArray(value) ? value.map(parseFormerSession).filter((item): item is FormerSession => item !== undefined) : [];
 }
 
 function invalid(message: string): ApiError {
@@ -1382,6 +1387,18 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { grants: said.grants };
     },
     "GET /api/connectors/:host/directories": async ({ params, query }) => ({ directories: (await ownAsk(await ownHost(params.host), "host-directories", { path: query.get("path") || "~" })).listing }),
+    "GET /api/connectors/:host/former-sessions": async ({ params }) => {
+      const said = await ownAsk(await ownHost(params.host), "former-sessions", undefined, Math.max(askMs, DESCRIBE_MS * 6));
+      return { sessions: formerSessions(said.sessions), more: typeof said.more === "number" && Number.isSafeInteger(said.more) && said.more > 0 ? said.more : 0,
+        directory: typeof said.directory === "string" ? said.directory : "" };
+    },
+    "POST /api/connectors/:host/former-sessions": async ({ params, body }) => {
+      const host = await ownHost(params.host);
+      const choice = parseFormerChoice({ workspace: (await state(text(body.workspaceId, "A workspace", 128))).id, sessions: body.sessionIds });
+      if (!choice) throw invalid("Choose a workspace, and 1 to 50 sessions to bring into it.");
+      const said = await ownAsk(host, "former-bring", choice, MOVE_MS);
+      return { workspaceId: typeof said.workspace === "string" ? said.workspace : choice.workspace, name: typeof said.name === "string" ? said.name : "", sessions: formerSessions(said.sessions) };
+    },
     "DELETE /api/connectors/:host": async ({ params }) => {
       const mine = await identity();
       if (!mine.devices.some(device => device.key === params.host && device.kind === "host")) throw new ApiError(403, "refused", "A host is removed by its own person: it is one of their devices.");

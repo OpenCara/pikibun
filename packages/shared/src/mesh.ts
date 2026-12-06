@@ -94,7 +94,7 @@ export const meshOwnActions = ["credentials", "credential-add", "credential-remo
   "backups", "backup-take", "backup-hand", "backup-remove", "host-storage", "claim-github", "claims-check", "github-device", "github-device-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
   "sources", "source-connect", "source-remove", "source-resolve",
-  "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup"] as const;
+  "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup", "former-sessions", "former-bring"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
 export const meshNotificationActions = ["feed", "handled", "push"] as const;
@@ -186,7 +186,7 @@ export function meshSlowRequest(request: MeshRequest): boolean {
   if (request.type === "lent") return request.action === "mcp-call" || request.action === "source-read";
   if (request.type === "session-create") return request.from !== undefined;
   if (request.type === "session") return request.action === "handover" || request.action === "backup";
-  return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand");
+  return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand" || request.action === "former-bring");
 }
 
 export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent") && request.body === true;

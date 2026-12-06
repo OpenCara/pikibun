@@ -77,6 +77,8 @@ import { PEER_OFF, peerTurnedOff } from "../../../../packages/shared/src/mesh-pe
 import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
+import { FORMER_LISTED, parseFormerChoice, type FormerBrought, type FormerSession, type FormerSessions } from "../../../../packages/shared/src/mesh-former.js";
+import { WORK_MARKER } from "../session.js";
 
 const ALLOWED_FILE = "allowed.json";
 const SESSIONS_DIRECTORY = "sessions";
@@ -111,6 +113,8 @@ const LENT_CALL_TIMEOUT = 75_000;
 const OWN_BACKUPS: readonly MeshOwnAction[] = ["backups", "backup-take", "backup-hand", "backup-remove", "host-storage"];
 const OWN_MCP: readonly MeshOwnAction[] = ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish"];
 const OWN_SOURCES: readonly MeshOwnAction[] = ["sources", "source-connect", "source-remove", "source-resolve"];
+const OWN_FORMER: readonly MeshOwnAction[] = ["former-sessions", "former-bring"];
+const NOT_RUNNING_TO_GIVE = "This host gives sessions while it runs (\"pikibun connect\", or the app's host)";
 const boundItem = (source: LentSource): BoundItem => ({ id: source.item, type: source.type, title: source.title, url: source.url });
 const NO_PARCEL = "That host has set nothing aside for this one under that name, or it waited longer than fifteen minutes";
 const BUNDLE_RETRY_MS = 60_000;
@@ -244,6 +248,15 @@ function plain(value: unknown, most: number, fallback: string): string {
   return text || fallback;
 }
 
+function formerItem(made: ServerMade): Omit<FormerSession, "outcome" | "reason"> {
+  const { session, model } = made.binding;
+  return {
+    session: made.id, title: plain(session.title, 200, "Untitled session"), createdAt: plain(session.createdAt, 40, new Date(0).toISOString()), workspace: plain(session.workspaceId, 128, "unknown"),
+    member: plain(session.ownerId, 128, "unknown"), model: { provider: plain(model.provider, 100, "unknown"), modelId: plain(model.modelId, 200, "unknown") },
+    ...(session.hostEnvironment === true ? { onHost: true as const } : {}),
+  };
+}
+
 function refusalText(decision: SessionDecision, action: string): string {
   if (decision.refusal === "device") return "This host's copy of that person's log no longer lists this device";
   if (decision.refusal === "expired") return "This browser's key has expired: enrol it again from one of your devices";
@@ -327,9 +340,9 @@ export class MeshSessions {
       },
     }, options.push);
     this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, {
-      handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || this.notifications.handles(action),
+      handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || OWN_FORMER.includes(action) || this.notifications.handles(action),
       perform: (action, body, peer) => (this.notifications.handles(action) ? this.notifications.perform(action, body, peer) : OWN_MCP.includes(action) ? this.ownMcp(action, body)
-        : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : this.#ownBackups(action as "backups", body)),
+        : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : OWN_FORMER.includes(action) ? this.#ownFormer(action, body, peer) : this.#ownBackups(action as "backups", body)),
     }, this.claims);
     const between = this.#betweenHost();
     this.#between = new SessionsBetween(directory, between);
@@ -1352,10 +1365,110 @@ export class MeshSessions {
     };
   }
 
+  #oneGiving<T>(work: () => Promise<T>): Promise<T> {
+    const done = this.#adopting.then(work);
+    this.#adopting = done.catch(() => {});
+    return done;
+  }
+
   adoption(named: string, give = false): Promise<Adoption> {
-    const work = this.#adopting.then(() => this.#adoption(named, give));
-    this.#adopting = work.catch(() => {});
-    return work;
+    return this.#oneGiving(() => this.#adoption(named, give));
+  }
+
+  formerSessions(): Promise<FormerSessions> {
+    return this.#oneGiving(async () => {
+      const models = await this.#runtime?.models();
+      const made = await serverMadeSessions(this.#served.directory, meshRunnerDirectory(this.directory));
+      const brings: FormerSession[] = [];
+      const stays: FormerSession[] = [];
+      for (const item of made) {
+        const reason = await this.#formerRefusal(item, models).catch(() => "it couldn't be read: this host's log says why");
+        if (reason) stays.push({ ...formerItem(item), outcome: "stays", reason });
+        else brings.push({ ...formerItem(item), outcome: "brings" });
+      }
+      const sessions = [...brings, ...stays].slice(0, FORMER_LISTED);
+      return { directory: this.#served.directory, sessions, more: brings.length + stays.length - sessions.length };
+    });
+  }
+
+  bringFormer(named: string, chosen: readonly string[], device?: string): Promise<FormerBrought> {
+    return this.#oneGiving(async () => {
+      const followed = await this.#workspace(named);
+      const host = (await this.logs.me()).person;
+      if (!followed?.state.roles[host]) throw new MeshError(404, "This host keeps no such workspace, or you have no role in it");
+      if (!startsSessions(followed.state, host)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it, and is brought none");
+      if (device && peerTurnedOff(followed.state, host, device)) throw new MeshError(403, PEER_OFF);
+      if (!this.#runtime?.adopt) throw new MeshError(409, NOT_RUNNING_TO_GIVE);
+      const models = await this.#runtime.models();
+      const user = await this.logs.store.user(host);
+      const name = plain(user?.settings.name, 100, "");
+      const made = new Map((await serverMadeSessions(this.#served.directory, meshRunnerDirectory(this.directory))).map(item => [item.id, item]));
+      const sessions: FormerSession[] = [];
+      const unknown = (id: string, reason: string): FormerSession => ({ session: id, title: "Unknown session", createdAt: new Date(0).toISOString(), workspace: "unknown", member: "unknown",
+        model: { provider: "unknown", modelId: "unknown" }, outcome: "stays", reason });
+      for (const id of new Set(chosen)) {
+        const item = made.get(id);
+        try {
+          if (!item) {
+            const mesh = await this.#runtime.session(id);
+            sessions.push(mesh && mesh.owner === host && await this.#current(mesh.workspace) === followed.id
+              ? { session: id, title: plain(mesh.title, 200, "Untitled session"), createdAt: mesh.createdAt, workspace: followed.id, member: host, model: mesh.model, outcome: "brought" }
+              : unknown(id, "this host keeps no session with that ID that a Pikibun server made"));
+            continue;
+          }
+          const reason = await this.#formerRefusal(item, models)
+            ?? await this.#give(item, followed, { person: host, name }, host);
+          sessions.push(reason ? { ...formerItem(item), outcome: "stays", reason } : { ...formerItem(item), outcome: "brought" });
+        } catch (error) {
+          this.#failures.report(`Session ${id}: bringing it into a workspace failed`, error);
+          sessions.push(item ? { ...formerItem(item), outcome: "stays", reason: "it couldn't be brought: this host's log says why" } : unknown(id, "it couldn't be read: this host's log says why"));
+        }
+      }
+      return { workspace: followed.id, name: followed.state.name, sessions };
+    });
+  }
+
+  async #formerRefusal(made: ServerMade, models: readonly { provider: string; modelId: string }[] | undefined): Promise<string | undefined> {
+    const { session, model } = made.binding;
+    if (session.ownerId !== session.connectorOwnerId) {
+      return `it was another member's on that Pikibun server, owned there by ${plain(session.ownerId, 128, "someone")}: "pikibun mesh adopt" gives it to the person they became, once its workspace is imported`;
+    }
+    if (session.portable === true) return "it is a portable session, which another connection of this computer may have open";
+    if (models && !models.some(offered => offered.provider === model.provider && offered.modelId === model.modelId)) return `this host doesn't offer its model now (${plain(`${model.provider}/${model.modelId}`, 120, "unknown")})`;
+    if (made.directory === made.home && await this.#runtime?.session(made.id)) return "this host keeps another session with that ID";
+    if (await lstat(join(made.directory, WORK_MARKER)).then(() => true, () => false)) return "it is working, or was when the previous version stopped: let it finish there first";
+    return undefined;
+  }
+
+  async #give(made: ServerMade, workspace: Followed, owner: { person: string; name: string }, host: string): Promise<string | undefined> {
+    const binding = adoptedBinding(made.binding, {
+      workspace: workspace.id, owner: { person: owner.person, name: owner.name || "Pikibun member", email: `${owner.person}@person.pikibun.invalid` }, host: { device: this.logs.device, person: host },
+    });
+    try {
+      await this.#served.hold?.(made.id);
+      try { await this.#serving().adopt!(made, binding); }
+      finally { await this.#served.free?.(made.id); }
+    } catch (error) {
+      if (error instanceof RunnerError && error.status < 500) return plain(error.message, 300, "it couldn't be given").replace(/^This session /, "it ").replace(/\.$/, "");
+      this.#failures.report(`Session ${made.id}: giving it to its workspace failed`, error);
+      return "it couldn't be given: this host's log says why";
+    }
+    await unlink(join(this.directory, SESSIONS_DIRECTORY, `${made.id}.json`)).catch(() => {});
+    this.#records.delete(made.id);
+    this.#raw.delete(made.id);
+    return undefined;
+  }
+
+  async #ownFormer(action: MeshOwnAction, body: unknown, peer: string): Promise<unknown> {
+    try {
+      if (action === "former-sessions") return await this.formerSessions();
+      const choice = parseFormerChoice(body);
+      if (!choice) throw new RunnerError(400, "Name a workspace, and the sessions to bring into it, 50 at most at a time");
+      return await this.bringFormer(choice.workspace, choice.sessions, peer);
+    } catch (error) {
+      if (error instanceof MeshError) throw new RunnerError(error.status, error.message);
+      throw error;
+    }
   }
 
   async #adoption(named: string, give: boolean): Promise<Adoption> {
@@ -1365,7 +1478,7 @@ export class MeshSessions {
     const origin = await importOrigin(this.logs, followed.id);
     if (!origin) throw new MeshError(409, "That workspace wasn't imported from a Pikibun server, so no session a Pikibun server made is its");
     const { source } = origin;
-    if (give && !this.#runtime?.adopt) throw new MeshError(409, "This host gives sessions while it runs (\"pikibun connect\", or the app's host)");
+    if (give && !this.#runtime?.adopt) throw new MeshError(409, NOT_RUNNING_TO_GIVE);
     const models = await this.#runtime?.models();
     const sessions: AdoptedSession[] = [];
     let given = 0;
@@ -1395,22 +1508,8 @@ export class MeshSessions {
     if (models && !models.some(offered => offered.provider === model.provider && offered.modelId === model.modelId)) return stays(`this host doesn't offer its model now (${plain(`${model.provider}/${model.modelId}`, 120, "unknown")})`);
     if (made.directory === made.home && await this.#runtime?.session(made.id)) return stays("this host keeps another session with that ID");
     if (!give) return { ...whose, outcome: "gives" };
-    const binding = adoptedBinding(made.binding, {
-      workspace: workspace.id, owner: { person, name: name || "Pikibun member", email: `${person}@person.pikibun.invalid` }, host: { device: this.logs.device, person: host },
-    });
-    try {
-      await this.#served.hold?.(made.id);
-      try { await this.#serving().adopt!(made, binding); }
-      finally { await this.#served.free?.(made.id); }
-    } catch (error) {
-      if (error instanceof RunnerError && error.status < 500) return stays(plain(error.message, 300, "it couldn't be given").replace(/^This session /, "it ").replace(/\.$/, ""));
-      this.#failures.report(`Session ${made.id}: giving it to its workspace failed`, error);
-      return stays("it couldn't be given: this host's log says why");
-    }
-    await unlink(join(this.directory, SESSIONS_DIRECTORY, `${made.id}.json`)).catch(() => {});
-    this.#records.delete(made.id);
-    this.#raw.delete(made.id);
-    return { ...whose, outcome: "given" };
+    const refused = await this.#give(made, workspace, { person, name }, host);
+    return refused ? stays(refused) : { ...whose, outcome: "given" };
   }
 
   async #list(asker: Asker, named: string): Promise<MeshResponse> {

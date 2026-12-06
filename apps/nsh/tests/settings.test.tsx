@@ -1229,6 +1229,70 @@ describe("settings", () => {
     expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)).toEqual({ buildCaches: "workspace", buildCacheGiB: 50 });
   });
 
+  test("Hosts list the sessions the previous version left, and their owner brings the chosen ones into a workspace once confirmed", async () => {
+    const former = (session: string, title: string, workspace: string, extra: Record<string, unknown> = {}) => ({
+      session, title, createdAt: "2026-11-20T10:00:00.000Z", workspace, member: "github:1", model: { provider: "anthropic", modelId: "claude-sonnet" }, outcome: "brings", ...extra,
+    });
+    const listed = [
+      former("f1", "Fix the parser", "old-team-0001"), former("f2", "Draft the release notes", "old-team-0001"),
+      former("f3", "Bo's review", "old-team-0001", { member: "github:2", outcome: "stays", reason: "it was another member's on that Pikibun server" }),
+      former("f4", "A spike", "old-play-0002"),
+    ];
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ id: "w2", name: "Difference Engine", ownerId: "u2", role: "viewer" }, workspace] } },
+      [`GET ${ORIGIN}/api/connectors/c1/former-sessions`]: { body: { sessions: listed, more: 0, directory: "/Users/ada/.local/share/pikibun/connector/runner" } },
+      [`POST ${ORIGIN}/api/connectors/c1/former-sessions`]: (request: { body?: string | null }) => {
+        const asked = JSON.parse(request.body ?? "{}") as { sessionIds: string[] };
+        return { body: { workspaceId: "w1", name: "Analytical Engine", sessions: listed.filter(item => asked.sessionIds.includes(item.session)).map(item => ({ ...item, outcome: "brought" })) } };
+      },
+    });
+    await app.press("id:host-row-c1");
+    await app.waitFor("id:host-former-f1");
+    expect(app.texts().join(" ")).toContain("Stays: it was another member's on that Pikibun server");
+    expect(app.texts()).toContain("3 to bring");
+    await app.press("id:host-former-from");
+    await app.press("text:Workspace old-team (3)");
+    await app.waitUntil(() => !app.shows("id:host-former-f4"));
+    await app.press("id:host-former-all");
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return dialog.title === "Bring 2 sessions into Analytical Engine?" ? "Bring" : "Cancel"; });
+    await app.press("id:host-former-bring");
+    await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/connectors/c1/former-sessions`) !== undefined);
+    expect(asked).toEqual(["Bring 2 sessions into Analytical Engine?"]);
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/connectors/c1/former-sessions`)).toEqual({ workspaceId: "w1", sessionIds: ["f1", "f2"] });
+    await app.waitFor("text:Brought 2 sessions into Analytical Engine.");
+    app.dispose();
+
+    const none = await openSettings("hosts");
+    await none.press("id:host-row-c1");
+    await none.waitFor("id:host-admins");
+    await none.waitUntil(() => none.requests().some(item => item.url === `${ORIGIN}/api/connectors/c1/former-sessions`));
+    await none.waitUntil(() => !none.shows("id:host-former"));
+    expect(none.shows("id:host-models")).toBe(true);
+  });
+
+  test("Hosts say how many sessions were brought before a later batch failed", async () => {
+    const many = Array.from({ length: 12 }, (_, index) => ({ session: `f${index}`, title: `Session ${index}`, createdAt: "2026-11-20T10:00:00.000Z", workspace: "old-team-0001",
+      member: "github:1", model: { provider: "anthropic", modelId: "claude-sonnet" }, outcome: "brings" }));
+    let posts = 0;
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors/c1/former-sessions`]: { body: { sessions: many, more: 0, directory: "/Users/ada/.local/share/pikibun/connector/runner" } },
+      [`POST ${ORIGIN}/api/connectors/c1/former-sessions`]: (request: { body?: string | null }) => {
+        posts++;
+        if (posts > 1) return { status: 504, body: { error: "ada-mac didn't answer in time." } };
+        const asked = JSON.parse(request.body ?? "{}") as { sessionIds: string[] };
+        return { body: { workspaceId: "w1", name: "Analytical Engine", sessions: many.filter(item => asked.sessionIds.includes(item.session)).map(item => ({ ...item, outcome: "brought" })) } };
+      },
+    });
+    await app.press("id:host-row-c1");
+    await app.waitFor("id:host-former-f0");
+    await app.press("id:host-former-all");
+    app.onDialog(dialog => (dialog.title === "Bring 12 sessions into Analytical Engine?" ? "Bring" : "Cancel"));
+    await app.press("id:host-former-bring");
+    await app.waitFor("text:ada-mac didn't answer in time. Before that, 10 sessions had been brought into Analytical Engine.");
+    expect(posts).toBe(2);
+  });
+
   test("Hosts start with an hour's command time limit, and their owner lifts it with No limit or sets a time again", async () => {
     const app = await openSettings("hosts", {
       [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0",
