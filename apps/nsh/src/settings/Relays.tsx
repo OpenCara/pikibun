@@ -1,15 +1,15 @@
 import { signal, untracked, View } from "nsh";
 import {
   IROH_CHOICE, MOST_NAMED_RELAYS, normalRelay, PIKIBUN_RELAY, relayChoiceProblem, relayChoiceSummary, relayDescription, relayHost, relayMode, relayProblem, relaysChoice, sameRelayChoice,
-  type RelayChoice, type RelayMode, type RelayPlace,
+  type RelayChoice, type RelayMode, type RelayPlace, type RelayPolicy,
 } from "../../../../packages/shared/src/mesh-relays";
 import { session } from "../lib/auth";
-import { createAction } from "../lib/resource";
+import { createAction, createResource } from "../lib/resource";
 import { deviceRelayChoice, relayPlace, saveRelayChoice, storedRelayChoice } from "../lib/relays";
 import { hostsHere } from "../lib/this-computer";
 import { createConnections, hostLink, PublicRelayNote } from "../hosts";
 import { TextField } from "../form";
-import { Button, CardBody, Feedback, Note, Row, Section, Segmented, Small } from "../ui";
+import { Button, CardBody, Feedback, Note, Row, Section, Segmented, Small, StatusDot } from "../ui";
 import { SectionPage, type SectionProps } from "./parts";
 
 export interface RelayDraft {
@@ -121,8 +121,10 @@ export function Relays(_props: SectionProps) {
   const action = createAction();
   const connections = createConnections(() => "/api/connectors");
   const changed = () => !sameRelayChoice(draft.choice(), deviceRelayChoice() ?? inUse() ?? IROH_CHOICE);
+  const policy = createResource<{ policy: RelayPolicy | null }>(() => "/api/relays/workspaces", 30_000);
+  const governing = () => (policy.data()?.policy?.relays.length ? policy.data()!.policy! : undefined);
   const save = (choice: RelayChoice | undefined) => {
-    let reopened: boolean | undefined;
+    let reopened: boolean | "workspace" | undefined;
     void action.run(async () => {
       reopened = mesh.useRelays ? await mesh.useRelays(choice) : undefined;
       await saveRelayChoice(choice);
@@ -131,7 +133,8 @@ export function Relays(_props: SectionProps) {
       else if (inUse()) draft.reset(inUse()!);
     }, () => {
       const saved = choice ? "Saved on this device." : "This device uses its default relays again.";
-      const applied = reopened === true ? " It opened its endpoint again with them: it is reached through them from now on, and its connections to hosts were made afresh."
+      const applied = reopened === "workspace" ? " Your workspaces name the relays this device uses, so it takes this choice only once none of them does."
+        : reopened === true ? " It opened its endpoint again with them: it is reached through them from now on, and its connections to hosts were made afresh."
         : reopened === false ? " A request was under way, so the endpoint wasn't opened again: it takes them the next time Pikibun opens."
           : " It takes them the next time Pikibun opens.";
       return `${saved}${applied}${hostsHere ? " Local hosts that use this device's relays take them from their next start." : ""}`;
@@ -145,6 +148,14 @@ export function Relays(_props: SectionProps) {
       <Section title="Relays" testID="relays-choice"
         info="Two devices talk directly where their networks allow, and through a relay otherwise. A relay carries what is encrypted between the two ends and reads none of it; it learns which devices talk to which, from which addresses, when and how much. This device's relays are where it is reached, and what it uses where a direct path isn't found. A host is reached at the relay its own address names, which its own setting chooses.">
         <Row title="In use now" testID="relays-in-use" hint={inUse() ? relayChoiceSummary(inUse()!) : "This build doesn't say"} />
+        <If when={governing()}>
+          {named => (
+            <Row title="Named by your workspaces" testID="relays-workspaces" leading={<StatusDot tone={named().conflict ? "warning" : "success"} />}
+              hint={`${named().from.map(item => item.name).join(", ")} ${named().from.length === 1 ? "names" : "name"} ${named().relays.map(url => relayHost(url) ?? url).join(", ")}: this device uses them, whatever is chosen below.`
+                + (named().conflict ? " Those workspaces name different relays: this device is reached at whichever answers first, which another workspace's members may not be let through." : "")
+                + (named().unusable?.length ? ` A browser can't use ${named().unusable!.map(url => relayHost(url) ?? url).join(", ")}.` : "")} />
+          )}
+        </If>
         <CardBody>
           <RelayEditor draft={draft} place={place()} testID="relays" disabled={action.busy() || !loaded()} />
           <If when={browser}>

@@ -141,6 +141,65 @@ export function hostRelays(choice: RelayChoice): HostRelays {
   return relays === "none" ? "none" : relays === "default" || (choice.iroh && !choice.named.length) ? "public" : [...relays];
 }
 
+export const WORKSPACE_RELAYS_SETTING = "relays";
+
+export interface WorkspaceRelays {
+  workspace: string;
+  name: string;
+  relays: string[];
+}
+
+export interface RelayPolicy {
+  relays: string[];
+  from: WorkspaceRelays[];
+  conflict: boolean;
+  unusable?: string[];
+}
+
+export function parseWorkspaceRelays(value: unknown): string[] | undefined {
+  const relays = (value as { relays?: unknown } | null)?.relays;
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "relays") || !Array.isArray(relays)) return undefined;
+  if (!relays.length || relays.length > MOST_NAMED_RELAYS) return undefined;
+  const urls: string[] = [];
+  for (const item of relays) {
+    if (typeof item !== "string" || relayProblem(item)) return undefined;
+    const url = normalRelay(item)!;
+    if (!urls.includes(url)) urls.push(url);
+  }
+  return urls;
+}
+
+export function workspaceRelaysProblem(given: readonly string[]): string | undefined {
+  if (!given.length) return "Name at least one relay, or let members choose theirs";
+  if (given.length > MOST_NAMED_RELAYS) return `Name at most ${MOST_NAMED_RELAYS} relays`;
+  for (const url of given) {
+    const problem = relayProblem(url);
+    if (problem) return `${url}: ${problem}`;
+  }
+  return undefined;
+}
+
+export function workspaceRelaysValue(given: readonly string[]): { relays: string[] } {
+  return { relays: [...new Set(given.map(url => normalRelay(url) ?? url))] };
+}
+
+const sameSet = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every(url => right.includes(url));
+
+export function relayPolicy(set: readonly WorkspaceRelays[], place: RelayPlace = {}): RelayPolicy | undefined {
+  const from = set.filter(item => item.relays.length);
+  if (!from.length) return undefined;
+  const all: string[] = [];
+  for (const item of from) for (const url of item.relays) if (!all.includes(url)) all.push(url);
+  const relays = place.browser ? all.filter(url => !relayProblem(url, place)) : all;
+  const unusable = all.filter(url => !relays.includes(url));
+  return { relays, from: from.map(item => ({ ...item, relays: [...item.relays] })), conflict: from.some(item => !sameSet(item.relays, from[0]!.relays)), ...(unusable.length ? { unusable } : {}) };
+}
+
+export function followsPolicy(relay: string | undefined, policy: Pick<RelayPolicy, "relays">): boolean {
+  const url = relay ? normalRelay(relay) ?? relay : undefined;
+  return url !== undefined && policy.relays.some(item => (normalRelay(item) ?? item) === url);
+}
+
 export function relayChoiceSummary(choice: RelayChoice): string {
   const named = choice.named.map(url => relayHost(url) ?? url).join(", ");
   switch (relayMode(choice)) {

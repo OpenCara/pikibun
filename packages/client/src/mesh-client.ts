@@ -27,6 +27,8 @@ import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
+import { RelayFollower, workspacesRelays } from "../../shared/src/mesh-relay-policy";
+import { followsPolicy, relayPolicy, type RelayPlace, type RelayPolicy } from "../../shared/src/mesh-relays";
 import type { SessionView, WorkspaceRole } from "../../shared/src/types";
 import type { DeviceKind } from "../../shared/src/user-log";
 import { applyViewPatch, isPatchableView, isViewPatch } from "../../shared/src/view-patch";
@@ -51,6 +53,8 @@ export interface MeshClientOptions {
   device?: DeviceProver;
   keys?: MeshKeys;
   relays?: MeshRelays;
+  relayPlace?: RelayPlace;
+  followRelaysMs?: number;
   bind?: string;
   syncMs?: number;
   attendMs?: number;
@@ -154,9 +158,17 @@ export class MeshClient {
   #background = false;
   #closed = false;
   #console?: ConsoleCore;
+  #own: MeshRelays;
+  readonly #relays: RelayFollower;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, private readonly options: MeshClientOptions) {
     this.#report = options.report ?? (() => {});
+    this.#own = endpoint.relays();
+    this.#relays = new RelayFollower(endpoint, logs, {
+      own: () => this.#own, place: options.relayPlace ?? (options.kind === "browser" ? { browser: true } : {}),
+      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}),
+      report: (context, error) => this.#report(context, error),
+    });
   }
 
   static async open(options: MeshClientOptions): Promise<MeshClient> {
@@ -192,7 +204,10 @@ export class MeshClient {
       const opened = new MeshClient(endpoint, logs, options);
       started = opened;
       opened.#version = logs.store.version;
-      if (options.background !== false) opened.#start(options.syncMs ?? SYNC_MS, options.attendMs ?? ATTEND_MS);
+      if (options.background !== false) {
+        opened.#start(options.syncMs ?? SYNC_MS, options.attendMs ?? ATTEND_MS);
+        opened.#relays.start();
+      }
       return opened;
     } catch (error) {
       await endpoint.close();
@@ -206,11 +221,43 @@ export class MeshClient {
 
   relays(): MeshRelays { return this.endpoint.relays(); }
 
-  async useRelays(relays: MeshRelays, options: { waitMs?: number } = {}): Promise<boolean> {
+  async useRelays(relays: MeshRelays, options: { waitMs?: number } = {}): Promise<boolean | "workspace"> {
     if (this.#closed) throw new MeshError(503, "This device's mesh is closed");
-    const reopened = await this.endpoint.reopen(relays, options);
+    const before = this.#own;
+    this.#own = relays;
+    if ((await this.#relays.wanted()).policy?.relays.length) return "workspace";
+    const reopened = await this.endpoint.reopen(relays, options).catch((error: unknown) => { this.#own = before; throw error; });
     if (reopened) this.#soon();
+    else this.#own = before;
     return reopened;
+  }
+
+  async relayPolicy(): Promise<RelayPolicy | undefined> {
+    return (await this.#relays.wanted()).policy;
+  }
+
+  followRelays(): ReturnType<RelayFollower["check"]> {
+    return this.#relays.check();
+  }
+
+  async workspaceRelays(workspace: string): Promise<{ relays: string[]; manages: boolean; hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] }> {
+    const id = await this.logs.current(workspace);
+    const state = await this.logs.store.workspace(id);
+    if (!state) throw new MeshError(404, "This device keeps no such workspace");
+    const own = (await workspacesRelays(this.logs)).find(item => item.workspace === id);
+    const policy = own ? relayPolicy([own]) : undefined;
+    const { person } = await this.logs.me();
+    const role = state.roles[person];
+    const hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] = [];
+    for (const member of Object.keys(state.roles)) {
+      const user = await this.logs.store.user(member).catch(() => undefined);
+      for (const device of user?.devices ?? []) {
+        if (device.kind !== "host") continue;
+        const relay = device.address?.relay;
+        hosts.push({ device: device.key, name: device.name, person: member, ...(relay ? { relay } : {}), follows: policy ? followsPolicy(relay, policy) : true });
+      }
+    }
+    return { relays: own?.relays ?? [], manages: role === "owner" || role === "admin", hosts: hosts.sort((left, right) => left.name.localeCompare(right.name) || left.device.localeCompare(right.device)) };
   }
 
   onChange(listener: () => void): () => void {
@@ -225,6 +272,7 @@ export class MeshClient {
     for (const listener of [...this.#listeners]) {
       try { listener(); } catch (error) { this.#report("Telling a listener that the logs changed failed", error); }
     }
+    if (!this.#closed) void this.#relays.check();
   }
 
   async #done<T>(work: Promise<T>): Promise<T> {
@@ -762,6 +810,7 @@ export class MeshClient {
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.#relays.stop();
     for (const timer of this.#timers) clearTimeout(timer);
     clearTimeout(this.#soonest);
     this.logs.close();

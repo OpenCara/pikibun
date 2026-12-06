@@ -46,6 +46,7 @@ export async function openBrowserPeer(options: BrowserPeerOptions): Promise<Brow
     const client = await MeshClient.open({
       transport: browserTransport(source(options.wasm) ? loadMeshWasm(options.wasm) : options.wasm), storage, name: options.name, kind: "browser", device: guardedProver(device.prover(), options.guard),
       ...(options.relays === undefined ? {} : { relays: options.relays }), ...(options.background === undefined ? {} : { background: options.background }),
+      relayPlace: { browser: true, plainPage: typeof location !== "undefined" && location.protocol === "http:" },
       ...(options.syncMs === undefined ? {} : { syncMs: options.syncMs }), ...(options.report ? { report: options.report } : {}),
     });
     return {

@@ -40,6 +40,7 @@ import { ToolGroups } from "./workspace-tool-groups";
 import { BuildCaches } from "./workspace-build-caches";
 import { AttachmentSettings, CacheWarmingSettings, ChildSessionSettings, GitHubReachSettings, NetworkAccess, PackingSettings, TranscriptSettings } from "./workspace-options";
 import { WorkspaceMemorySettings } from "./workspace-memory";
+import { WorkspaceRelaysSection } from "./workspace-relays";
 import {
   connectionLabel, createWorkspaceConnections, DocumentSources, gitConnectionFor, gitProviderLabel, PushAccess, ReadAsControl, WorkspaceConnections,
 } from "./workspace-sources";
@@ -138,6 +139,7 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
       <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
       <NetworkSection workspace={workspace()} owner={role() === "owner"} />
+      <WorkspaceRelaysSection workspace={workspace()} />
       <WorkspaceExport workspace={workspace()} />
       <Leaving workspace={workspace()} go={props.go} />
     </>

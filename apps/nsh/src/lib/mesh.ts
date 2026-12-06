@@ -24,7 +24,7 @@ export interface AppMesh {
   enrolByToken?(address: MeshAddress, token: string): Promise<string>;
   addHost?(address: MeshAddress, token: string): Promise<string>;
   relays?(): MeshRelays;
-  useRelays?(choice: RelayChoice | undefined): Promise<boolean>;
+  useRelays?(choice: RelayChoice | undefined): Promise<boolean | "workspace">;
   follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
   onChange(listener: () => void): () => void;
 }
@@ -61,7 +61,7 @@ async function pageMesh(name: string): Promise<AppMesh> {
     recover: (code, person, from) => call("mesh.recover", { code, person, from }),
     relays: () => relays,
     async useRelays(choice) {
-      const answer = await call<{ reopened: boolean; relays: MeshRelays }>("mesh.relays", choice ? { relays: choice } : {});
+      const answer = await call<{ reopened: boolean | "workspace"; relays: MeshRelays }>("mesh.relays", choice ? { relays: choice } : {});
       relays = answer.relays;
       return answer.reopened;
     },
