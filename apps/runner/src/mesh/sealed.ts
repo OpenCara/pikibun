@@ -45,7 +45,9 @@ export const run: Run = (program, args, input) => new Promise(resolve => {
     const code = error ? (typeof (error as NodeJS.ErrnoException & { code?: unknown }).code === "number" ? (error as unknown as { code: number }).code : -1) : 0;
     resolve({ code, stdout: String(stdout), stderr: String(stderr) });
   });
-  child.stdin?.end(input ?? "");
+  child.stdin?.on("error", () => {});
+  if (input === undefined) child.stdin?.end();
+  else child.stdin?.end(input);
 });
 
 const decoded = (text: string): Uint8Array | undefined => {
