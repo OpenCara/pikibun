@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gitProviderHosts, gitProviders, validGitHost, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { credentialedApiProviders, type CredentialedApiProvider } from "../../../../packages/shared/src/network.js";
 import { writePrivate } from "../private-file.js";
+import { StateSeal } from "./sealed.js";
 
 export const CREDENTIALS_DIRECTORY = "credentials";
 
@@ -117,9 +118,11 @@ export const apiHostOf = (repository: { provider: GitProvider; host: string }): 
 
 export class HostCredentials {
   readonly directory: string;
+  readonly #seal: StateSeal;
 
   constructor(mesh: string) {
     this.directory = join(mesh, CREDENTIALS_DIRECTORY);
+    this.#seal = StateSeal.for(dirname(mesh));
   }
 
   async list(): Promise<HostCredential[]> {
@@ -133,7 +136,7 @@ export class HostCredentials {
         const path = join(this.directory, name);
         const stat = await lstat(path);
         if (!stat.isFile() || stat.size > credentialLimits.fileBytes) continue;
-        const credential = parsed(id, JSON.parse(await readFile(path, "utf8")));
+        const credential = parsed(id, JSON.parse(await this.#seal.read(path)));
         if (credential) found.push(credential);
       } catch { }
     }
@@ -169,7 +172,7 @@ export class HostCredentials {
     for (const credential of theirs) {
       if (gone[credential.id] !== undefined || mine.some(item => item.id === credential.id) || count >= credentialLimits.credentials) continue;
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      await writePrivate(join(this.directory, `${credential.id}.json`), JSON.stringify({ version: 1, ...credential }), "replace");
+      await this.#seal.write(join(this.directory, `${credential.id}.json`), JSON.stringify({ version: 1, ...credential }), "replace");
       added.push(credential.id);
       count++;
     }
@@ -208,7 +211,7 @@ export class HostCredentials {
       ...(patterns?.length ? { repositories: patterns } : {}), createdAt: new Date(now()).toISOString(), ...(origin !== undefined ? { origin } : {}),
     };
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await writePrivate(join(this.directory, `${credential.id}.json`), JSON.stringify({ version: 1, ...credential }), "create");
+    await this.#seal.write(join(this.directory, `${credential.id}.json`), JSON.stringify({ version: 1, ...credential }), "create");
     return credential;
   }
 

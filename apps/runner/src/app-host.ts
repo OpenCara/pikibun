@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { createConnector, type LocalConnector } from "./connector.js";
+import { diskNotice } from "./disk-encryption.js";
 import { SERVING, hostNotice, assertConnectorPlatform, assertPrerequisites, defaultStateDir, hostIsolation, loadConnectorModels, npmPrerequisite, pythonVenvPrerequisite, appUnsandboxedWarning, verifySandboxIsolation, isolationMessage, type HostIsolation } from "./connect-setup.js";
 import { stdioTransport, type Transport } from "./app-host-transport.js";
 import type { HostError, HostErrorCode, HostEvent, HostIdentity, HostInspection, HostRequest, HostState } from "../../../packages/shared/src/app-host-protocol.js";
@@ -132,6 +133,7 @@ async function start(request: Start): Promise<void> {
       const identity = await hostIdentity(stateDir).catch(() => undefined);
       status("connected", { unsandboxed, ...(sandbox ? { sandbox } : {}), ...(identity ? { identity } : {}) });
       if (connector.mesh) log("info", await hostNotice(connector.mesh).catch(() => "It is running."));
+      void diskNotice(stateDir).then(warning => { if (warning && running?.connector === connector) log("warning", warning); }, () => {});
     },
     async (error: unknown) => {
       if (current.stopRequested) return;

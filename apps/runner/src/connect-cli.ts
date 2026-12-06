@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { createConnector } from "./connector.js";
+import { diskNotice } from "./disk-encryption.js";
 import { SERVING, hostNotice, assertConnectorPlatform, assertPrerequisites, checkPrerequisites, defaultStateDir, loadConnectorModels, unsandboxedWarning, verifySandboxIsolation, isolationMessage } from "./connect-setup.js";
 import { ConnectorSetupError } from "./protocol.js";
 import { meshAnnouncer, meshRelays } from "./mesh/host.js";
@@ -271,6 +272,7 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   try {
     await connector.start();
     if (connector.mesh) process.stderr.write(`${await hostNotice(connector.mesh).catch(() => "It is running.")}\n`);
+    void diskNotice(dataDir).then(warning => { if (warning) process.stderr.write(`${warning}\n`); }, () => {});
     await stopped.promise;
   }
   finally {

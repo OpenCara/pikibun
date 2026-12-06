@@ -1,13 +1,18 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { meshLimits } from "../../../../packages/shared/src/mesh.js";
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
+import { StateSeal } from "./sealed.js";
 
 const DIRECTORY = "backups";
 const INDEX_FILE = "index.json";
 const STORAGE_FILE = "storage.json";
+const KEY_FILE = "key.json";
+const SEALED_MAGIC = Buffer.from("PKBACKUP\u0001", "latin1");
+const NONCE_BYTES = 12;
+const TAG_BYTES = 16;
 const PARCELS = "parcels";
 const KEY = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 const ID = /^[A-Za-z0-9_-]{22}$/;
@@ -95,7 +100,7 @@ export class S3Storage implements ObjectStorage {
     const authorization = `AWS4-HMAC-SHA256 Credential=${this.setting.accessKeyId}/${scope}, SignedHeaders=${signed.join(";")}, Signature=${hmac(key4, toSign).toString("hex")}`;
     const { host: _host, ...sent } = headers;
     return this.request(url, {
-      method, headers: { ...sent, authorization, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: Buffer.from(body) } : {}),
+      method, headers: { ...sent, authorization, ...(body ? { "content-type": "application/octet-stream" } : {}) }, ...(body ? { body: Buffer.from(body) } : {}),
       signal: AbortSignal.timeout(S3_TIMEOUT), redirect: "error",
     });
   }
@@ -163,6 +168,7 @@ export interface KeptBackup {
   from: string;
   storage: "host" | "filesystem" | "s3";
   conversationOnly?: true;
+  sealed?: true;
 }
 
 function keptBackup(value: unknown): KeptBackup | undefined {
@@ -174,17 +180,61 @@ function keptBackup(value: unknown): KeptBackup | undefined {
   return {
     id: input.id, sessionId: input.sessionId, workspace: input.workspace, owner: input.owner, title: input.title, size: input.size as number, sha256: input.sha256,
     createdAt: input.createdAt, from: input.from, storage: input.storage, ...(input.conversationOnly === true ? { conversationOnly: true as const } : {}),
+    ...(input.sealed === true ? { sealed: true as const } : {}),
   };
 }
 
 export const backupDigest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("base64url");
 
+const backupAad = (id: string): Buffer => Buffer.from(`pikibun backup v1\n${id}`);
+
+export function sealBackup(key: Uint8Array, id: string, bytes: Uint8Array): Uint8Array {
+  const nonce = randomBytes(NONCE_BYTES);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(backupAad(id));
+  return new Uint8Array(Buffer.concat([SEALED_MAGIC, nonce, cipher.update(bytes), cipher.final(), cipher.getAuthTag()]));
+}
+
+export function openBackup(key: Uint8Array, id: string, sealed: Uint8Array): Uint8Array | undefined {
+  const bytes = Buffer.from(sealed);
+  const head = SEALED_MAGIC.length + NONCE_BYTES;
+  if (bytes.length < head + TAG_BYTES || !bytes.subarray(0, SEALED_MAGIC.length).equals(SEALED_MAGIC)) return undefined;
+  const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(SEALED_MAGIC.length, head));
+  decipher.setAAD(backupAad(id));
+  decipher.setAuthTag(bytes.subarray(bytes.length - TAG_BYTES));
+  try { return new Uint8Array(Buffer.concat([decipher.update(bytes.subarray(head, bytes.length - TAG_BYTES)), decipher.final()])); }
+  catch { return undefined; }
+}
+
 export class HostBackups {
   readonly #folder: string;
+  readonly #seal: StateSeal;
   #turn: Promise<unknown> = Promise.resolve();
+  #key?: Promise<Uint8Array>;
 
   constructor(directory: string, private readonly request: typeof fetch = fetch) {
     this.#folder = join(directory, DIRECTORY);
+    this.#seal = StateSeal.for(dirname(directory));
+  }
+
+  #backupKey(): Promise<Uint8Array> {
+    this.#key ??= (async () => {
+      const path = join(this.#folder, KEY_FILE);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+        if (text !== undefined) {
+          const value = JSON.parse(await this.#seal.open(KEY_FILE, text)) as { version?: unknown; key?: unknown } | null;
+          const key = value?.version === 1 && typeof value.key === "string" ? Buffer.from(value.key, "base64url") : undefined;
+          if (!key || key.length !== 32) throw new RunnerError(500, `${path} isn't this host's backup key`);
+          return new Uint8Array(key);
+        }
+        await this.#made();
+        await this.#seal.write(path, JSON.stringify({ version: 1, key: randomBytes(32).toString("base64url"), createdAt: new Date().toISOString() }), "create");
+      }
+      throw new RunnerError(500, "This host's backup key couldn't be made");
+    })();
+    this.#key.catch(() => { this.#key = undefined; });
+    return this.#key;
   }
 
   #serial<T>(work: () => Promise<T>): Promise<T> {
@@ -199,7 +249,10 @@ export class HostBackups {
   }
 
   async #setting(): Promise<StorageSetting | undefined> {
-    try { return parseStorageSetting(JSON.parse(await readFile(join(this.#folder, STORAGE_FILE), "utf8"))) ?? undefined; }
+    const text = await readFile(join(this.#folder, STORAGE_FILE), "utf8").catch(() => undefined);
+    if (text === undefined) return undefined;
+    const opened = await this.#seal.open(STORAGE_FILE, text);
+    try { return parseStorageSetting(JSON.parse(opened)) ?? undefined; }
     catch { return undefined; }
   }
 
@@ -219,7 +272,7 @@ export class HostBackups {
       }
       await this.#made();
       if (setting === null) await rm(join(this.#folder, STORAGE_FILE), { force: true });
-      else await writePrivate(join(this.#folder, STORAGE_FILE), `${JSON.stringify(setting, null, 2)}\n`, "replace");
+      else await this.#seal.write(join(this.#folder, STORAGE_FILE), `${JSON.stringify(setting, null, 2)}\n`, "replace");
       return this.storage();
     });
   }
@@ -250,12 +303,12 @@ export class HostBackups {
     return this.#serial(async () => {
       if (bytes.length < 1 || bytes.length > backupLimits.bytes) throw new RunnerError(422, "That backup is too large for a host to keep");
       const setting = await this.#setting();
-      const backup = keptBackup({ ...meta, id: randomBytes(16).toString("base64url"), storage: setting?.kind ?? "host", size: bytes.length, sha256: backupDigest(bytes) });
+      const backup = keptBackup({ ...meta, id: randomBytes(16).toString("base64url"), storage: setting?.kind ?? "host", size: bytes.length, sha256: backupDigest(bytes), sealed: true });
       if (!backup) throw new RunnerError(400, "That isn't a backup's description");
       const before = await this.list();
       if (before.length >= backupLimits.kept) throw new RunnerError(409, `This host keeps ${backupLimits.kept} backups already: remove some`);
       await this.#made();
-      await this.#open(backup.storage, setting).put(`${backup.id}.json`, bytes);
+      await this.#open(backup.storage, setting).put(`${backup.id}.json`, sealBackup(await this.#backupKey(), backup.id, bytes));
       await this.#save([backup, ...before]);
       return backup;
     });
@@ -264,8 +317,10 @@ export class HostBackups {
   async read(id: string): Promise<{ backup: KeptBackup; bytes: Uint8Array } | undefined> {
     const backup = (await this.list()).find(item => item.id === id);
     if (!backup) return undefined;
-    const bytes = await this.#open(backup.storage, await this.#setting()).get(`${backup.id}.json`);
-    if (!bytes) throw new RunnerError(410, "That backup is listed, and its file is gone from where it was saved");
+    const stored = await this.#open(backup.storage, await this.#setting()).get(`${backup.id}.json`);
+    if (!stored) throw new RunnerError(410, "That backup is listed, and its file is gone from where it was saved");
+    const bytes = backup.sealed ? openBackup(await this.#backupKey(), backup.id, stored) : stored;
+    if (!bytes) throw new RunnerError(502, "That backup's file doesn't open with this host's backup key: it was changed where it was saved, or another host's");
     if (bytes.length !== backup.size || backupDigest(bytes) !== backup.sha256) throw new RunnerError(502, "That backup's file isn't the one that was saved");
     return { backup, bytes };
   }
