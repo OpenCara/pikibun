@@ -368,14 +368,19 @@ export async function engineMesh(name: string): Promise<AppMesh> {
   });
   const door = createMeshDoor({ client });
   let searched: string[] = [];
+  let looks = 0;
   return {
     kind: "app", device: client.device, api: door.api,
     identity: () => client.identity(), enrol: code => client.enrol(code), found: () => client.found(), recover: (code, person, from) => client.recover(code, person, from),
     restore: async (sealed, passphrase) => (await client.restore(sealed, passphrase)).person,
-    nearby: async named => client.nearby({
-      named, swept: await tailscaleAddresses().catch(() => []), networks: ownNetworks(native),
-      searched: subnets => { searched = subnets; },
-    }),
+    nearby: async named => {
+      const look = ++looks;
+      searched = [];
+      return client.nearby({
+        named, swept: await tailscaleAddresses().catch(() => []), networks: ownNetworks(native),
+        searched: subnets => { if (look === looks) searched = subnets; },
+      });
+    },
     nearbySearched: () => searched,
     enrolByToken: (address, token) => client.enrolByToken(address, token),
     addHost: (address, token) => client.addHost(address, token),

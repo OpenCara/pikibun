@@ -160,8 +160,8 @@ test("a device's own networks are swept with their netmasks, its Wi-Fi first and
   assert.equal(plan.addresses.length, 509 + 253, "each network's addresses but the device's own");
   assert.deepEqual(networkPlan([{ name: "en0", kind: "wifi", address: "10.0.5.9", prefix: 8 }]).subnets, ["10.0.4.0/22"], "no wider than a /22");
   assert.deepEqual(networkPlan([{ name: "rmnet_data0", address: "10.1.1.1", prefix: 24 }]), { addresses: [], subnets: [] });
-  assert.deepEqual([networkRank({ name: "wlan0" }), networkRank({ name: "eth0", kind: "other" }), networkRank({ name: "zt0" }), networkRank({ name: "ipsec0" }), networkRank({ name: "x", kind: "wifi" }), networkRank({ name: "en2", kind: "cellular" })],
-    [0, 0, 1, 2, 0, null]);
+  assert.deepEqual([networkRank({ name: "wlan0" }), networkRank({ name: "eth0", kind: "other" }), networkRank({ name: "zt0" }), networkRank({ name: "ipsec0" }), networkRank({ name: "x", kind: "wifi" }), networkRank({ name: "en2", kind: "cellular" }), networkRank({ name: "ppp0", kind: "other" })],
+    [0, 0, 1, 2, 0, null, 2], "a VPN over PPP is a tunnel, swept last, not a cellular network");
 });
 
 test("an app sweeps the networks its device lists where it lists them, and its endpoint's addresses where it can't", bounded, async t => {

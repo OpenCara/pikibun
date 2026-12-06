@@ -18,7 +18,7 @@ fn kind(value: InterfaceType) -> &'static str {
     match value {
         InterfaceType::Wireless80211 => "wifi",
         InterfaceType::Ethernet | InterfaceType::Ethernet3Megabit | InterfaceType::FastEthernetT | InterfaceType::FastEthernetFx | InterfaceType::GigabitEthernet => "ethernet",
-        InterfaceType::Wwan | InterfaceType::Wwanpp | InterfaceType::Wwanpp2 | InterfaceType::Wman | InterfaceType::Ppp | InterfaceType::GenericModem => "cellular",
+        InterfaceType::Wwan | InterfaceType::Wwanpp | InterfaceType::Wwanpp2 | InterfaceType::Wman | InterfaceType::GenericModem => "cellular",
         InterfaceType::Tunnel => "tunnel",
         _ => "other",
     }
