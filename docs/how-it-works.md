@@ -5,7 +5,7 @@
  (one of your devices)         (pikibun connect + Pi)      (keeps the same logs)
 ```
 
-- There is **no server**. Hosts, apps and browsers are peers of one network, carried by [iroh](https://www.iroh.computer): each has a key, and reaches the others by it, directly where their networks allow and through a relay otherwise. A relay sees who talks to whom, never what.
+- There is **no server**. Hosts, apps and browsers are peers of one network, carried by [iroh](https://www.iroh.computer): each has a key, and reaches the others by it, directly where their networks allow and through a relay otherwise. A relay sees who talks to whom, never what ([what is end to end, and what isn't](design/mesh-e2ee.md)).
 - **You are your devices.** A log that your devices sign says which keys are yours, your name, and where your hosts are reached. A device joins by a code from one that is already yours; a recovery code, made once, outranks them all.
 - **A workspace is a log too**, which its members' devices sign: its members and their roles, its repositories and network policy, its tool groups, and what members offer it (a host to run sessions on, a credential, an extension) with what its owners and admins answered. Every member's host keeps a copy.
 - A **host** runs the agents and decides everything about its sessions from its own copy of the logs, at each request and each tool call: which device asks, whose it is, and what that person's role allows. Pi's configuration and model credentials, each session's files and its conversation stay there. While a host is off, its sessions can't be read and no work runs on them.
