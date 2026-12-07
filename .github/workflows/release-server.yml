@@ -80,8 +80,8 @@ jobs:
             WEB_SIGNING=required
           secret-envs: |
             app_update_signing_key=APP_UPDATE_SIGNING_KEY
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No cache: a tag's run reads only its own ref's caches and main's, and main builds no image, so each release
+          # wrote about 1.4 GB of buildkit layers that no other run could read, evicting the caches main keeps.
       # The signed manifest and its signature, published with the release beside the image that serves them, so a
       # deployed origin can be checked against them (node scripts/verify-web.mjs).
       - name: The web build's signed manifest
