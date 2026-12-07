@@ -40,7 +40,7 @@ describe("a session's panel", () => {
     await app.waitFor("id:panel-context");
     await app.waitFor("text:84.2K of 200K tokens");
     expect(app.shows("text:42%")).toBe(true);
-    expect(app.shows("text:Pi summarizes the older messages once it passes about 184K tokens")).toBe(true);
+    expect(app.shows("text:Pi summarizes the older messages once it passes about 151K tokens")).toBe(true);
     expect(app.shows("label:Context: 84.2K of 200K tokens, 42%")).toBe(true);
   });
 

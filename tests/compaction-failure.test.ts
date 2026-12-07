@@ -53,19 +53,22 @@ test("the host's own compaction settings win over the reasoning default", () => 
   });
 });
 
-test("the panel's context compacts where Pi does: the window less the reserve the model keeps", () => {
+test("the panel's context compacts where Pi does: the window less the reserve the model keeps and the background margin", () => {
   const sonnet = { provider: "anthropic", modelId: "sonnet" };
-  assert.equal(compactionThreshold(undefined, sonnet, 200_000), 200_000 - 16_384, "Pi's own reserve");
-  assert.equal(compactionThreshold({ reserveTokens: 32_768 }, sonnet, 200_000), 200_000 - 32_768);
+  const background = 32_768;
+  assert.equal(compactionThreshold(undefined, sonnet, 200_000), 200_000 - 16_384 - background, "Pi's own reserve, and its background compaction before it");
+  assert.equal(compactionThreshold({ reserveTokens: 32_768 }, sonnet, 200_000), 200_000 - 32_768 - background);
   const models = [{ provider: "anthropic", id: "sonnet", reasoning: true, contextWindow: 200_000 }];
-  assert.equal(compactionThreshold(hostCompaction({ keepRecentTokens: 4000 }, models), sonnet, 200_000), 180_000);
-  assert.equal(compactionThreshold({ reserveTokens: 32_768, modelOverrides: { "anthropic/sonnet": { reserveTokens: 50_000 } } }, sonnet, 200_000), 150_000);
+  assert.equal(compactionThreshold(hostCompaction({ keepRecentTokens: 4000 }, models), sonnet, 200_000), 180_000 - background);
+  assert.equal(compactionThreshold({ reserveTokens: 32_768, modelOverrides: { "anthropic/sonnet": { reserveTokens: 50_000 } } }, sonnet, 200_000), 150_000 - background);
+  assert.equal(compactionThreshold({ backgroundTokens: 0 }, sonnet, 200_000), 200_000 - 16_384, "without background compaction, only the blocking one");
+  assert.equal(compactionThreshold({ backgroundTokens: 0, modelOverrides: { "anthropic/sonnet": { backgroundTokens: 10_000 } } }, sonnet, 200_000), 200_000 - 16_384 - 10_000);
   assert.equal(compactionThreshold({ enabled: false }, sonnet, 200_000), undefined);
   assert.equal(compactionThreshold({ modelOverrides: { "anthropic/sonnet": { enabled: false } } }, sonnet, 200_000), undefined);
-  assert.equal(compactionThreshold({ enabled: false, modelOverrides: { "anthropic/sonnet": { enabled: true } } }, sonnet, 200_000), 200_000 - 16_384);
+  assert.equal(compactionThreshold({ enabled: false, modelOverrides: { "anthropic/sonnet": { enabled: true } } }, sonnet, 200_000), 200_000 - 16_384 - background);
   assert.equal(compactionThreshold(undefined, sonnet, undefined), undefined);
   assert.equal(compactionThreshold(undefined, sonnet, 0), undefined);
-  assert.equal(compactionThreshold(undefined, sonnet, 8192), 0);
+  assert.equal(compactionThreshold(undefined, sonnet, 40_000), 0);
 });
 
 test("a context's tokens are the provider's last count, and about 4 characters a token since", () => {

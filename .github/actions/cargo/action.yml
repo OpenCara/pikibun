@@ -89,7 +89,29 @@ runs:
         Copy-Item -Path $exe.FullName -Destination (Join-Path $bin 'cargo.exe')
         $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
-    # The dependencies' builds are rustc's: another Rust starts another cache.
+    # huacnlee/cargo collects its own builds after a build, at most once an hour: a project's units unused for a day,
+    # and older builds of a rebuilt dependency after a day. On a runner, "used" is when the restored cache was saved, so
+    # a day after that the first build of every job deleted most of what it had just restored, and the next ones
+    # compiled all of it again: the headless runner in 10 minutes instead of 10 seconds, from December 7th's runs on.
+    # A runner is thrown away after its job, so nothing is collected here; the key's month bounds what a cache keeps.
+    # The key is build.gc.enabled, as the fork's README documents it (https://huacnlee.github.io/cargo/, "[build.gc]").
+    # Cargo ignores a config key it doesn't know, so a renamed key would bring the slowdown back without a word: the
+    # step reads the value back and warns when cargo doesn't see false, and save's summary names any crate a job built
+    # after an exact restore, which is what a collection that still runs looks like.
+    - name: Keep every build on this runner
+      shell: bash
+      run: |
+        cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+        mkdir -p "$cargo_home"
+        printf '\n[build.gc]\nenabled = false\n' >> "$cargo_home/config.toml"
+        seen="$(RUSTC_BOOTSTRAP=1 cargo -Zunstable-options config get --format json-value build.gc.enabled 2>/dev/null || true)"
+        if [ "$seen" != "false" ]; then
+          echo "::warning::cargo reads build.gc.enabled as '$seen', not false: huacnlee/cargo may collect the restored builds"
+        fi
+
+    # The dependencies' builds are rustc's: another Rust starts another cache. The month starts another too: with no
+    # collection, a cache restored from an older one keeps that one's builds of crates since updated, and so grows
+    # with each change of the lockfiles until the month ends. The first run of a month builds from nothing.
     - name: Check cargo and name the cache
       shell: bash
       env:
@@ -102,14 +124,15 @@ runs:
         channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
         if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
         rustc=$(RUSTUP_TOOLCHAIN="$channel" rustc -vV | "${sum[@]}")
-        prefix="cargo-v1-$RUNNER_OS-$RUNNER_ARCH-$CACHE-${rustc:0:12}-"
+        prefix="cargo-v2-$RUNNER_OS-$RUNNER_ARCH-$CACHE-${rustc:0:12}-$(date -u +%Y%m)-"
         { echo "CARGO_CACHE_PREFIX=$prefix"; echo "CARGO_CACHE_KEY=$prefix$LOCKFILES"; } >> "$GITHUB_ENV"
 
     # The registry's index and the fork's builds of the dependencies, one zstd tarball an object, cargo/<key>.tar.zst:
     # the job's own key, or else the newest of the job's name. The keys reach this step and the save alone, never the
     # build's steps, whose build scripts could read them. The bucket deletes an object 14 days after it was
     # written; restoring a job's own key copies the object onto itself, which counts as writing it, so only a cache no
-    # job used for 14 days goes.
+    # job used for 14 days goes. The save stores the job's key again when its builds compiled crates into shared-deps
+    # all the same, and lists them in the job's log and summary.
     - name: Restore the dependencies' builds
       shell: bash
       env:

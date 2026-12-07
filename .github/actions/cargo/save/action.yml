@@ -1,8 +1,8 @@
 name: Cargo, save
 description: >
   Stores the dependency builds that .github/actions/cargo restored and the job added to, as cargo/<key>.tar.zst in the
-  repository's R2 bucket, unless that object was restored as it is or there are no keys. Runs after the job's builds,
-  with the same R2 inputs.
+  repository's R2 bucket, unless that object was restored as it is and the job's builds compiled nothing into it, or
+  there are no keys. Lists the crates the builds compiled. Runs after the job's builds, with the same R2 inputs.
 
 inputs:
   r2-endpoint:
