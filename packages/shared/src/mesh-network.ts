@@ -130,6 +130,21 @@ export function meshNetworkOf(address: string, interfaces: readonly MeshInterfac
   return undefined;
 }
 
+function linkLocal(address: string): boolean {
+  const host = hostOf(address.trim());
+  const four = octets(host);
+  if (four) return four[0] === 169 && four[1] === 254;
+  const six = hextets(host);
+  return six !== null && (six[0]! & 0xffc0) === 0xfe80;
+}
+
+export function steadyAddresses(direct: readonly string[]): string[] {
+  return [...new Set(direct)].filter(address => {
+    const network = meshNetworkOf(address);
+    return network !== undefined && network !== "internet" && network !== "local" && !linkLocal(address);
+  }).sort();
+}
+
 export function meshInterfaces(found: Record<string, readonly InterfaceEntry[] | undefined>): MeshInterface[] {
   const hints: MeshInterface[] = [];
   for (const [name, entries] of Object.entries(found)) {

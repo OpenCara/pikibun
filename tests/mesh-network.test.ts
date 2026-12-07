@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { MeshEndpoint } from "../packages/shared/src/mesh-endpoint.js";
-import { meshInterfaces, meshLink, meshLinkMethod, meshLinkSentence, meshLinkSummary, meshNetworkOf, pathAddress, irohRelayLink } from "../packages/shared/src/mesh-network.js";
+import { meshInterfaces, meshLink, meshLinkMethod, meshLinkSentence, meshLinkSummary, meshNetworkOf, pathAddress, irohRelayLink, steadyAddresses } from "../packages/shared/src/mesh-network.js";
 
 test("an address says which network it is on", () => {
   const cases: [string, string | undefined][] = [
@@ -15,6 +15,14 @@ test("an address says which network it is on", () => {
     ["nas.local:47474", "lan"], ["nas", undefined], ["not an address", undefined],
   ];
   for (const [address, network] of cases) assert.equal(meshNetworkOf(address), network, address);
+});
+
+test("a host's steady addresses are those on its LAN, Tailscale and ZeroTier, not the internet's, a link's own or this computer's loopback, which another device would dial as its own", () => {
+  assert.deepEqual(steadyAddresses([
+    "203.0.113.7:35315", "192.168.1.20:41234", "100.101.102.103:41234", "127.0.0.1:41234", "[::1]:41234", "169.254.3.4:41234", "[fe80::1]:41234", "[2001:db8::7]:41234",
+    "[fd7a:115c:a1e0::1234]:41234", "192.168.1.20:41234",
+  ]), ["100.101.102.103:41234", "192.168.1.20:41234", "[fd7a:115c:a1e0::1234]:41234"]);
+  assert.deepEqual(steadyAddresses(["203.0.113.7:35315"]), []);
 });
 
 test("an interface of this computer names the network a private address is on", () => {

@@ -72,6 +72,19 @@ test("a host makes its person the first time it starts, with a recovery code bes
   assert.ok(!quiet.includes(RECOVERY_REMINDER), "and nothing once its owner forgot it here");
 });
 
+test("a host with a relay signs it with its addresses on its private networks, so a device beside it dials it directly, and not its address on the internet", bounded, async t => {
+  const a = await host(t, "Laptop");
+  const relay = "https://relay.example/";
+  const signed = async () => (await a.logs.me()).state.devices.find(device => device.key === a.device)?.address;
+  await a.logs.publish({ device: a.device, relay, direct: ["203.0.113.7:35315", "192.168.1.20:41234", "100.101.102.103:41234"] });
+  assert.deepEqual(await signed(), { device: a.device, relay, direct: ["100.101.102.103:41234", "192.168.1.20:41234"] });
+  const count = (await a.logs.store.entries(a.person)).length;
+  await a.logs.publish({ device: a.device, relay, direct: ["192.168.1.20:41234", "203.0.113.7:40000", "100.101.102.103:41234"] });
+  assert.equal((await a.logs.store.entries(a.person)).length, count, "its address on the internet changing, as a NAT maps it again, signs nothing");
+  await a.logs.publish({ device: a.device, relay, direct: ["203.0.113.7:35315"] });
+  assert.deepEqual(await signed(), { device: a.device, relay }, "and with only that, it signs its relay alone");
+});
+
 test("a second host becomes a device of the first's person by a code that works once", bounded, async t => {
   const [a, b, c] = await Promise.all([host(t, "Laptop"), host(t, "Desktop"), host(t, "Other")]);
   assert.notEqual(a.person, b.person);

@@ -7,6 +7,7 @@ import { MeshError, type MeshAsked, type MeshEndpoint, type MeshReport } from ".
 import { newRecoveryCode, randomToken, recoverySigner, sha256, type DeviceSigner, type MeshKeys } from "./mesh-keys.js";
 import { backupLimits, groupedRecoveryCode, keepBackup, type BackupLog, type KeptBackup, type PersonBackup } from "./mesh-backup.js";
 import { HOST_TOKEN, newHostToken, TOKEN_PROOF, tokenProof } from "./mesh-nearby.js";
+import { steadyAddresses } from "./mesh-network.js";
 import { MeshPreferences } from "./mesh-preferences.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
@@ -777,7 +778,8 @@ export class MeshLogs {
     if (this.options.kind !== "host") return;
     const { person, state } = await this.me();
     const mine = state.devices.find(device => device.key === this.device);
-    const reached = address.relay ? { relay: address.relay } : address.direct?.length ? { direct: [...address.direct].sort() } : {};
+    const steady = steadyAddresses(address.direct ?? []);
+    const reached = address.relay ? { relay: address.relay, ...(steady.length ? { direct: steady } : {}) } : address.direct?.length ? { direct: [...address.direct].sort() } : {};
     const published = mine?.address ? { ...(mine.address.relay ? { relay: mine.address.relay } : {}), ...(mine.address.direct ? { direct: [...mine.address.direct].sort() } : {}) } : {};
     if (!mine || JSON.stringify(reached) === JSON.stringify(published)) return;
     await this.store.sign(this.signer, "user", { log: person }, { type: "address", ...reached });
