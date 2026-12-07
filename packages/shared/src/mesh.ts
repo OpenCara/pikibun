@@ -1,3 +1,4 @@
+import { meshDatabaseActions, type MeshDatabaseAction } from "./workspace-database.js";
 import { base64url, canonicalJson, fromBase64url, IDENTITY_KEY } from "./identity.js";
 import { proofNonce, proofSignature } from "./mesh-proof.js";
 import { validHostDirectory } from "./host-directory.js";
@@ -158,6 +159,7 @@ export type MeshRequest =
   | { type: "parcel"; person: string; id: string; done?: true; session?: string }
   | { type: "lent"; person: string; workspace: string; offer: string; action: MeshLentAction; session?: string; owner?: string; body?: true }
   | { type: "between"; person: string; workspace: string; action: MeshBetweenAction; body: true }
+  | { type: "database"; person: string; workspace: string; action: MeshDatabaseAction; body?: true }
   | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
   | { type: "session-watch"; person: string; session: string; since?: string; brief?: true }
   | { type: "own"; person: string; action: MeshOwnAction; body?: true }
@@ -180,13 +182,14 @@ export type MeshBundleRequest = Extract<MeshRequest, { type: "bundle" }>;
 export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
 export type MeshLentRequest = Extract<MeshRequest, { type: "lent" }>;
 export type MeshBetweenRequest = Extract<MeshRequest, { type: "between" }>;
+export type MeshDatabaseRequest = Extract<MeshRequest, { type: "database" }>;
 export type MeshSessionsChangedRequest = Extract<MeshRequest, { type: "sessions-changed" }>;
 export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest
-  | MeshBetweenRequest | MeshSessionsChangedRequest>;
+  | MeshBetweenRequest | MeshDatabaseRequest | MeshSessionsChangedRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "sessions-changed", "own", "notifications", "through", "relay", "bundle", "parcel", "lent", "between"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "sessions-changed", "own", "notifications", "through", "relay", "bundle", "parcel", "lent", "between", "database"];
 
-export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent", "between"];
+export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent", "between", "database"];
 
 export const meshPipeRequestTypes: readonly MeshRequest["type"][] = ["relay"];
 
@@ -199,7 +202,7 @@ export function meshSlowRequest(request: MeshRequest): boolean {
   return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand" || request.action === "former-bring");
 }
 
-export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent" || request.type === "between") && request.body === true;
+export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent" || request.type === "between" || request.type === "database") && request.body === true;
 
 export const meshStreamRequestTypes: readonly MeshRequest["type"][] = ["session-watch"];
 
@@ -415,6 +418,10 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "between" && only(input, ["type", "person", "workspace", "action", "body"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
     && (meshBetweenActions as readonly unknown[]).includes(input.action) && input.body === true) {
     return { type: "between", person: input.person, workspace: input.workspace, action: input.action as MeshBetweenAction, body: true };
+  }
+  if (input.type === "database" && only(input, ["type", "person", "workspace", "action"], ["body"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+    && (meshDatabaseActions as readonly unknown[]).includes(input.action) && (input.body === undefined || input.body === true)) {
+    return { type: "database", person: input.person, workspace: input.workspace, action: input.action as MeshDatabaseAction, ...(input.body === true ? { body: true as const } : {}) };
   }
   if (input.type === "parcel" && only(input, ["type", "person", "id"], ["done", "session"]) && text(input.person, LOG_ID) && text(input.id, PARCEL_ID) && (input.done === undefined || input.done === true)
     && (input.session === undefined || (input.done === true && text(input.session, HOSTED_SESSION_ID)))) {

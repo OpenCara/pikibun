@@ -31,7 +31,7 @@ import { SectionPage, type SectionProps } from "./parts";
 import { CodeCard } from "./Profile";
 import { parseMeshLink } from "../lib/mesh";
 import { exportText, saveExport, savedText } from "../lib/exports";
-import { WorkspaceDatabaseSection } from "./workspace-database";
+import { WorkspaceDatabaseHomeSection } from "./workspace-database-home";
 import { WorkspaceExtensions } from "./workspace-extensions";
 import { WorkspaceAutoModels } from "./workspace-auto-models";
 import { WorkspaceMcpServers } from "./workspace-mcp-servers";
@@ -178,7 +178,7 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <CacheWarmingSettings workspace={workspace()} admin={admin()} />
       <BuildCaches workspace={workspace()} />
       <PackingSettings workspace={workspace()} admin={admin()} />
-      <WorkspaceDatabaseSection workspace={workspace()} owner={role() === "owner"} />
+      <WorkspaceDatabaseHomeSection workspace={workspace()} />
     </>
   );
   const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, sessions };

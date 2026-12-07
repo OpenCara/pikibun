@@ -1583,6 +1583,32 @@ describe("settings", () => {
     }
   });
 
+  test("Workspaces shows which host keeps the database, offers one of yours, and lets an owner choose one a member offered, once confirmed", async () => {
+    const mineKey = "M".repeat(43);
+    const theirsKey = "T".repeat(43);
+    let home: { device: string; name: string; owner: string } | null = null;
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/database-home`]: () => ({ body: { home, offered: [{ device: theirsKey, name: "grace-box", owner: "grace", offered: true }],
+        mine: [{ device: mineKey, name: "ada-mac", owner: "ada", offered: false }], admin: true } }),
+      [`PUT ${ORIGIN}/api/workspaces/w1/database-home`]: (request: { body?: string }) => {
+        const body = JSON.parse(request.body ?? "{}") as { home?: string };
+        if (body.home) home = { device: body.home, name: "grace-box", owner: "grace" };
+        return { body: { ok: true } };
+      },
+    });
+    await openWorkspace(app, "sessions");
+    await app.waitFor("id:workspace-database-home");
+    await app.waitFor("text:No host keeps it yet");
+    await app.press(`id:workspace-database-offer-${mineKey}`);
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/workspaces/w1/database-home`));
+    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/database-home`)).toEqual({ offer: { device: mineKey, offered: true } });
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return "Keep it there"; });
+    await app.press(`id:workspace-database-choose-${theirsKey}`);
+    await app.waitFor("text:Kept by grace-box");
+    expect(asked).toEqual(["Keep this workspace's database on grace-box?"]);
+  });
+
   test("Hosts says a connector predates build caches, and shows admins the owner's choice read-only", async () => {
     const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
       browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "owner", buildCacheGiB: 64, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };

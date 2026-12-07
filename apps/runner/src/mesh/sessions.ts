@@ -19,7 +19,7 @@ import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
 import { isPersonal, PERSONAL_BROWSER, PERSONAL_MOVE, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
-  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshDatabaseRequest, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
   type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -41,6 +41,12 @@ import { FailureLog, type LogLine } from "../failure-log.js";
 import { cleanTitle, namesSession, sessionTitleRequest } from "../../../../packages/shared/src/session-titles.js";
 import type { SessionsToolRequest, SessionsToolResult } from "../../../../packages/shared/src/cross-session.js";
 import { SessionsBetween, type AwayHost, type BetweenHost } from "./between.js";
+import { HostDatabase } from "./database.js";
+import { extensionSwitchOn } from "../../../../packages/shared/src/piki-extensions.js";
+import {
+  addNote, databaseHome, DatabaseRefusal, memoryView, parseDatabase, noteIds, resolveNotes, saveMemory, type MeshDatabaseAction, type WorkspaceDatabaseDocument,
+} from "../../../../packages/shared/src/workspace-database.js";
+import { memoryNoteResolutions, memoryToolActions, type WorkspaceMemoryPrompt } from "../../../../packages/shared/src/workspace-memory.js";
 import { HostSchedules, type ScheduleFields } from "./schedules.js";
 import { writePrivate } from "../private-file.js";
 import { importOrigin } from "../imported-members.js";
@@ -116,6 +122,10 @@ const LENT_LISTED_MS = 10 * 60_000;
 const LENT_RETRY_MS = 60_000;
 const LENT_CALL_TIMEOUT = 75_000;
 const ACROSS_MS = 60_000;
+const MEMORY_MS = 30_000;
+const DATABASE_MS = 20_000;
+const COPY_MS = 24 * 3_600_000;
+const NO_DATABASE = "This workspace keeps no database yet: a member offers one of their hosts to keep it (Settings → Workspaces → the workspace → Database), and an owner or admin chooses it";
 const ACROSS_LIST_MS = 15_000;
 const ACROSS_CREATE_MS = 120_000;
 const ACTS_FOR_NOBODY = "This host acts for you on other hosts only once you let it: on one of your devices, trust it with your own account (Settings → Hosts, or pikibun mesh serve on one of your hosts). It reaches your sessions on itself only until then";
@@ -315,6 +325,9 @@ export class MeshSessions {
   readonly backups: HostBackups;
   readonly claims: HostClaims;
   readonly mcp: HostMcp;
+  readonly databases: HostDatabase;
+  readonly #memories = new Map<string, { at: number; prompt?: WorkspaceMemoryPrompt }>();
+  readonly #copied = new Map<string, number>();
   readonly sources: HostSources;
   readonly #lentTools = new Map<string, { at: number; listed?: Pick<RemoteMcpSessionServer, "tools" | "readOnlyTools"> }>();
   readonly #lentFetches = new Map<string, Promise<Pick<RemoteMcpSessionServer, "tools" | "readOnlyTools"> | undefined>>();
@@ -342,6 +355,7 @@ export class MeshSessions {
       fakeIp: async () => (host ? (host.config ? await host.config() : (await host.describe()).config).fakeIpTunnels : false),
     }));
     this.sources = new HostSources(directory, this.#now);
+    this.databases = new HostDatabase(directory, this.#now);
     this.host = options.host;
     this.notifications = new HostNotifications(directory, logs, endpoint, this.#now, this.#failures, {
       reads: async (person, session) => {
@@ -463,6 +477,175 @@ export class MeshSessions {
     return this.#between.ask(session, request);
   }
 
+  async database(request: MeshDatabaseRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
+    await this.review();
+    const followed = await this.#workspace(request.workspace);
+    if (!followed || !followed.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
+    const user = await this.logs.store.user(request.person);
+    const standing = deviceStanding(user, peer, this.#now(), asked.proven());
+    if (standing === "enrolled" && peerTurnedOff(followed.state, request.person, peer)) throw new MeshError(403, PEER_OFF);
+    const host = standing === "enrolled" ? undefined : await this.#hostOf(followed.state, peer);
+    if (standing !== "enrolled" && !(host && servesOn(user, peer))) throw new MeshError(403, "That person hasn't let the asking device act for them");
+    const body = request.body ? await asked.body() : {};
+    try { return { type: "session", status: 200, body: await this.#databaseAct(followed, request.person, request.action, body, peer) }; }
+    catch (error) {
+      if (error instanceof DatabaseRefusal || error instanceof RunnerError) return { type: "session", status: error.status, body: { error: plain(error.message, 1000, "The workspace's database refused that") } };
+      throw error;
+    }
+  }
+
+  #admin(state: WorkspaceLogState, person: string): boolean {
+    return state.roles[person] === "owner" || state.roles[person] === "admin";
+  }
+
+  async #databaseAct(followed: Followed, person: string, action: MeshDatabaseAction, body: unknown, peer?: string): Promise<unknown> {
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    const home = databaseHome(followed.state);
+    if (action === "copy") return { copy: await this.databases.latestCopy(followed.id) ?? null };
+    if (action === "keep") {
+      if (!home || home.device !== peer) throw new DatabaseRefusal(403, "Only the host that keeps this workspace's database sends copies of it");
+      return { kept: await this.databases.keepCopy(followed.id, input.copy) };
+    }
+    if (!home) throw new DatabaseRefusal(404, NO_DATABASE);
+    if (home.device !== this.logs.device) throw new DatabaseRefusal(409, "This host doesn't keep this workspace's database: another host does");
+    await this.#bootstrap(followed);
+    const at = new Date(this.#now()).toISOString();
+    const enabled = extensionSwitchOn("piki:memory", workspaceExtensions(followed.state));
+    const admin = this.#admin(followed.state, person);
+    if (action === "memory") return memoryView(await this.databases.read(followed.id), enabled, admin);
+    if (action === "memory-note") {
+      if (!startsSessions(followed.state, person)) throw new DatabaseRefusal(403, "A viewer proposes no notes for the workspace's memory");
+      const session = typeof input.session === "string" && input.session.length <= 200 ? input.session : null;
+      return this.databases.change(followed.id, doc => {
+        const made = addNote(doc, { id: randomBytes(12).toString("base64url"), author: person, session, ...(typeof input.sessionTitle === "string" ? { sessionTitle: input.sessionTitle } : {}),
+          text: typeof input.text === "string" ? input.text : "", at });
+        return { doc: made.doc, answer: { note: made.note, view: memoryView(made.doc, enabled, admin) } };
+      });
+    }
+    if (action === "memory-update" || action === "memory-resolve") {
+      if (!admin) {
+        throw new DatabaseRefusal(403, action === "memory-update" ? "Only the workspace's owners and admins change its memory and instructions: propose a note instead"
+          : "Only the workspace's owners and admins accept or dismiss notes");
+      }
+      return this.databases.change<unknown>(followed.id, doc => {
+        if (action === "memory-update") {
+          const accept = input.accept === undefined ? [] : noteIds(input.accept as string | string[]);
+          const saved = saveMemory(doc, person, { instructions: input.instructions, memory: input.memory }, input.revision, accept, at);
+          return { doc: saved.doc, answer: { accepted: saved.accepted, view: memoryView(saved.doc, enabled, admin) } };
+        }
+        const status = input.status as (typeof memoryNoteResolutions)[number];
+        const done = resolveNotes(doc, person, noteIds(input.notes as string | string[]), status, at);
+        return { doc: done.doc, answer: { resolved: done.resolved, view: memoryView(done.doc, enabled, admin) } };
+      });
+    }
+    return this.#scheduleAct(followed, person, action, input, at);
+  }
+
+  async #scheduleAct(_followed: Followed, _person: string, _action: MeshDatabaseAction, _input: Record<string, unknown>, _at: string): Promise<unknown> {
+    throw new DatabaseRefusal(501, "That isn't something this host's workspace database does");
+  }
+
+  async #bootstrap(followed: Followed): Promise<void> {
+    if (await this.databases.has(followed.id) || !this.endpoint) return;
+    const me = await this.logs.me();
+    let best: WorkspaceDatabaseDocument | undefined;
+    for (const address of (await this.logs.peers([followed.id])).slice(0, 16)) {
+      try {
+        const answer = await this.endpoint.ask(address, { type: "database", person: me.person, workspace: followed.id, action: "copy" }, "session", { timeoutMs: 5_000 });
+        const copy = answer.status === 200 ? (answer.body as { copy?: unknown } | null)?.copy : undefined;
+        const parsed = copy ? parseDatabase(copy, followed.id) : undefined;
+        if (parsed && (!best || parsed.savedAt > best.savedAt)) best = parsed;
+      } catch { }
+    }
+    if (best) await this.databases.adopt(followed.id, best);
+  }
+
+  async #databaseCall(followed: Followed, person: string, action: MeshDatabaseAction, body: Record<string, unknown>): Promise<unknown> {
+    const home = databaseHome(followed.state);
+    if (!home) throw new RunnerError(404, NO_DATABASE);
+    if (home.device === this.logs.device) {
+      try { return await this.#databaseAct(followed, person, action, body, this.logs.device); }
+      catch (error) { if (error instanceof DatabaseRefusal) throw new RunnerError(error.status, error.message); throw error; }
+    }
+    const address = await this.#addressOf(home.device);
+    if (!address || !this.endpoint) throw new RunnerError(502, "The host that keeps this workspace's database can't be reached from here");
+    let answer;
+    try { answer = await this.endpoint.ask(address, { type: "database", person, workspace: followed.id, action, body: true }, "session", { timeoutMs: DATABASE_MS, body }); }
+    catch (error) {
+      if (error instanceof MeshError) throw new RunnerError(error.status === 403 || error.status === 404 ? error.status : 502, `The host that keeps this workspace's database: ${plain(error.message, 300, "it couldn't be reached")}`);
+      throw error;
+    }
+    if (answer.status !== 200) throw new RunnerError(answer.status, plain((answer.body as { error?: unknown } | null)?.error, 600, "The workspace's database refused that"));
+    return answer.body;
+  }
+
+  async #memoryAnswer(followed: Followed): Promise<{ memory?: WorkspaceMemoryPrompt }> {
+    if (!extensionSwitchOn("piki:memory", workspaceExtensions(followed.state)) || !databaseHome(followed.state)) return {};
+    const held = this.#memories.get(followed.id);
+    if (held && this.#now() - held.at < MEMORY_MS) return held.prompt ? { memory: held.prompt } : {};
+    const me = await this.logs.me();
+    let prompt = held?.prompt;
+    try {
+      const view = await this.#databaseCall(followed, me.person, "memory", {}) as { memory?: { instructions: string; memory: string; revision: number }; pendingNotes?: number };
+      if (view.memory) prompt = { instructions: view.memory.instructions, memory: view.memory.memory, revision: view.memory.revision, pendingNotes: view.pendingNotes ?? 0 };
+    } catch (error) {
+      this.#failures.report("Reading the workspace's memory from the host that keeps it failed; sessions use what was read last", error);
+    }
+    this.#memories.set(followed.id, { at: this.#now(), ...(prompt ? { prompt } : {}) });
+    return prompt ? { memory: prompt } : {};
+  }
+
+  async #memoryTool(session: HostedSession, followed: Followed, request: Record<string, unknown>): Promise<unknown> {
+    if (!extensionSwitchOn("piki:memory", workspaceExtensions(followed.state))) {
+      throw new RunnerError(403, "Workspace memory is turned off in this workspace (piki:memory). Its owners and admins add it under Settings → Workspaces → Extensions.");
+    }
+    const action = request.action as (typeof memoryToolActions)[number];
+    const actor = typeof request.actorId === "string" ? request.actorId : "";
+    if (!memoryToolActions.includes(action) || !actor) throw new RunnerError(400, `action is one of ${memoryToolActions.join(", ")}`);
+    this.#memories.delete(followed.id);
+    const kept = await this.#record(session.id);
+    if (action === "read" || action === "notes") {
+      const view = await this.#databaseCall(followed, actor, "memory", {}) as { memory: unknown; notes: unknown; pendingNotes: number };
+      return action === "read" ? { action, memory: view.memory, pendingNotes: view.pendingNotes } : { action, notes: view.notes, pendingNotes: view.pendingNotes };
+    }
+    if (action === "note") {
+      const made = await this.#databaseCall(followed, actor, "memory-note", { text: request.text, session: session.id, sessionTitle: plain(kept.title ?? session.title, 200, "") }) as { note: unknown; view: { pendingNotes: number } };
+      return { action, note: made.note, pendingNotes: made.view.pendingNotes };
+    }
+    if (action === "update") {
+      const saved = await this.#databaseCall(followed, actor, "memory-update", { revision: request.revision, ...(request.memory !== undefined ? { memory: request.memory } : {}),
+        ...(request.instructions !== undefined ? { instructions: request.instructions } : {}), ...(request.accept !== undefined ? { accept: request.accept } : {}) }) as { accepted: number; view: { memory: { revision: number; updatedAt: string | null }; pendingNotes: number } };
+      return { action, memory: { revision: saved.view.memory.revision, updatedAt: saved.view.memory.updatedAt }, accepted: saved.accepted, pendingNotes: saved.view.pendingNotes };
+    }
+    const done = await this.#databaseCall(followed, actor, "memory-resolve", { notes: request.notes, status: request.status }) as { resolved: number; view: { pendingNotes: number } };
+    return { action, status: request.status, resolved: done.resolved, pendingNotes: done.view.pendingNotes };
+  }
+
+  async copyDatabases(): Promise<number> {
+    if (!this.endpoint) return 0;
+    let sent = 0;
+    const me = await this.logs.me();
+    for (const workspace of await this.logs.workspaces()) {
+      if (workspace.continued) continue;
+      const followed = await this.#workspace(workspace.id);
+      if (!followed || databaseHome(followed.state)?.device !== this.logs.device || !await this.databases.has(followed.id)) continue;
+      if (this.#now() - (this.#copied.get(followed.id) ?? 0) < COPY_MS) continue;
+      this.#copied.set(followed.id, this.#now());
+      const copy = await this.databases.read(followed.id);
+      for (const [member, role] of Object.entries(followed.state.roles)) {
+        if (role !== "owner") continue;
+        for (const device of (await this.logs.store.user(member))?.devices ?? []) {
+          if (device.kind !== "host" || !device.address || device.key === this.logs.device) continue;
+          try {
+            await this.endpoint.ask(device.address, { type: "database", person: me.person, workspace: followed.id, action: "keep", body: true }, "session", { timeoutMs: DATABASE_MS, body: { copy } });
+            sent++;
+          } catch (error) { this.#failures.report("Sending a copy of a workspace's database to an owner's host failed", error); }
+        }
+      }
+    }
+    return sent;
+  }
+
   async #reachAcross(workspace: string, person: string): Promise<{ hosts: AwayHost[]; refusal?: string }> {
     const followed = await this.#workspace(workspace);
     if (!followed || !this.endpoint) return { hosts: [] };
@@ -520,6 +703,7 @@ export class MeshSessions {
     this.#runtime = runtime;
     this.#sweeping = setInterval(() => {
       void this.packDue().catch(error => this.#failures.report("Packing the sessions archived a week ago failed", error));
+      void this.copyDatabases().catch(error => this.#failures.report("Copying the workspaces' databases to their owners' hosts failed", error));
       void this.own.sync();
     }, PACK_SWEEP_MS);
     this.#sweeping.unref();
@@ -691,7 +875,7 @@ export class MeshSessions {
     return {
       ...(alone ? { ownerPrivate: true as const } : {}),
       extensions: [...workspaceExtensions(followed.state).filter(extension => !unread.some(item => item.source === extension.source)), ...unread], automaticTools: false,
-      toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}),
+      toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}), ...(await this.#memoryAnswer(followed)),
       ...(servers.length ? { remoteTools: remoteMcpSessionTools(servers).definitions, remoteServers: servers.map(server => ({ prefix: server.prefix, name: server.name })) } : {}),
     };
   }
@@ -774,6 +958,7 @@ export class MeshSessions {
       if (lent.offer.member === me.person) throw new RunnerError(409, `The ${documentKindNames[lent.source.provider]} account that reads this source is on another of its lender's hosts, which this one doesn't ask`);
       return this.#throughLender({ member: lent.offer.member, id: lent.source.id, name: lent.source.title }, followed, session, "source-read", item === null ? {} : { item });
     }
+    if (route === "memory") return this.#memoryTool(session, followed, request);
     const prefix = remoteMcpRoutePrefix(route);
     if (!prefix) throw new RunnerError(503, "A session of the mesh has no Pikibun server to ask for that, and nothing else gives it yet");
     const lent = workspaceMcp(followed.state).find(item => item.mcp.prefix === prefix);

@@ -13,6 +13,7 @@ import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
+import { offeredDatabase } from "../../shared/src/workspace-database";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
@@ -566,6 +567,23 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }
     const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
     if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : `${host.name} refused that.`);
+    return said;
+  }
+
+  async function manages(held: WorkspaceLogState): Promise<boolean> {
+    const role = held.roles[(await identity()).person];
+    return role === "owner" || role === "admin";
+  }
+
+  async function databaseAsk(workspace: string, action: Parameters<MeshClient["askDatabase"]>[1], body?: unknown): Promise<Record<string, unknown>> {
+    let answer;
+    try { answer = await client.askDatabase(workspace, action, body, { timeoutMs: Math.max(askMs, 5_000) }); }
+    catch (error) {
+      if (error instanceof MeshError) throw new ApiError(error.status, error.status === 502 || error.status === 504 ? "host_unreachable" : "refused", error.message);
+      throw error;
+    }
+    const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
+    if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : "The host that keeps the workspace's database refused that.");
     return said;
   }
 
@@ -1528,6 +1546,54 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (typeof body.enabled !== "boolean") throw invalid("Git LFS is on or off.");
       const changed = await client.changeRepository(held.id, params.repository!, { lfs: body.enabled });
       return { repository: repositoryRow(held.id, changed.repository) };
+    },
+    "GET /api/workspaces/:workspace/memory": async ({ params }) => {
+      const held = await state(params.workspace!);
+      if (!await client.databaseHome(held.id)) {
+        return { memory: { instructions: "", memory: "", revision: 0, updatedBy: null, updatedAt: null }, notes: [], pendingNotes: 0, enabled: false,
+          admin: await manages(held.state), database: false };
+      }
+      return databaseAsk(held.id, "memory");
+    },
+    "PUT /api/workspaces/:workspace/memory": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      return (await databaseAsk(held.id, "memory-update", body)).view;
+    },
+    "POST /api/workspaces/:workspace/memory/notes": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      return (await databaseAsk(held.id, "memory-resolve", body)).view;
+    },
+    "GET /api/workspaces/:workspace/database-home": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const home = await client.databaseHome(held.id);
+      const hosts = await client.hosts(held.id);
+      const offers = (await client.offers(held.id)).flatMap(offer => {
+        const device = offeredDatabase(offer);
+        return device ? [{ device, offer }] : [];
+      });
+      const row = (device: string) => {
+        const found = hosts.find(host => host.device === device);
+        const offer = offers.find(item => item.device === device);
+        return { device, name: found?.name ?? device.slice(0, 8), owner: found?.owner ?? "A member", offered: offer !== undefined, ...(offer?.offer.answer === "accepted" ? { accepted: true } : {}) };
+      };
+      return {
+        home: home ? { device: home.device, name: row(home.device).name, owner: row(home.device).owner } : null,
+        offered: offers.map(item => row(item.device)), mine: hosts.filter(host => host.yours).map(host => row(host.device)),
+        admin: await manages(held.state),
+      };
+    },
+    "PUT /api/workspaces/:workspace/database-home": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const offer = body.offer as { device?: unknown; offered?: unknown } | undefined;
+      if (offer) {
+        if (typeof offer.device !== "string" || typeof offer.offered !== "boolean") throw invalid("An offer names one of your hosts, and whether it is offered.");
+        await client.offerDatabase(held.id, key(offer.device, "A host"), offer.offered);
+      } else if (body.home === null || typeof body.home === "string") {
+        if (!await manages(held.state)) throw new ApiError(403, "refused", "Only the workspace's owners and admins choose which host keeps its database.");
+        await client.chooseDatabaseHome(held.id, body.home === null ? null : key(body.home as string, "A host"));
+      } else throw invalid("Offer a host, or choose the one that keeps the database.");
+      forget(held.id);
+      return { ok: true };
     },
     "GET /api/workspaces/:workspace/network-policy": async ({ params }) => {
       const held = await state(params.workspace!);
