@@ -38,7 +38,10 @@ reason it fails with; after any other rejection `server/discover` gets 5 seconds
 A tool's arguments that its input schema marks with `x-mcp-header` go as `Mcp-Param-<name>` headers too (as they are
 when printable ASCII without surrounding spaces, otherwise `=?base64?…?=`): the bindings are read from the schema when
 the tools are listed and kept with each tool (`paramHeaders`), since the schema Pikibun keeps is fitted and has lost
-them; a tool whose annotation is invalid is left out, counted as unusable. A result that asks for more input
+them; a tool whose annotation is invalid is left out, counted as unusable. A `paramHeaders` field in the server's own
+`tools/list` answer is dropped before the list is read, so bindings come from annotations alone. A value longer than
+a connection's header may be (4,096 characters as sent) refuses the call before `tools/call` goes, saying which
+argument; to a server of an earlier revision, which gets no such headers, it goes as it is. A result that asks for more input
 (`input_required`) or has a result type Pikibun doesn't know fails the call with a reason saying so.
 
 A server signs in with:

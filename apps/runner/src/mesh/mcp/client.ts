@@ -77,8 +77,14 @@ export function mcpParamHeaderValues(bindings: readonly McpParamHeader[] | undef
   for (const { path, header } of bindings ?? []) {
     let value: unknown = args;
     for (const key of path) value = value && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
-    if (typeof value === 'string') headers[`Mcp-Param-${header}`] = mcpHeaderValue(value);
-    else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isSafeInteger(value))) headers[`Mcp-Param-${header}`] = String(value);
+    const sent = typeof value === 'string' ? mcpHeaderValue(value)
+      : typeof value === 'boolean' || (typeof value === 'number' && Number.isSafeInteger(value)) ? String(value) : undefined;
+    if (sent === undefined) continue;
+    if (sent.length > remoteMcpLimits.headerValue) {
+      throw new RemoteMcpError(`The argument ${path.join('.').slice(0, 200)} goes in the Mcp-Param-${header} header, which carries at most ${remoteMcpLimits.headerValue} characters; `
+        + `this one is ${sent.length} as sent. Nothing ran`);
+    }
+    headers[`Mcp-Param-${header}`] = sent;
   }
   return headers;
 }
@@ -168,9 +174,9 @@ export class RemoteMcpSession {
     return answer!.result;
   }
 
-  async call(method: string, params: Record<string, unknown>, extra?: Record<string, string>): Promise<unknown> {
+  async call(method: string, params: Record<string, unknown>, extra?: () => Record<string, string>): Promise<unknown> {
     await this.initialize();
-    const result = await this.request(method, params, this.#stateless ? extra : undefined);
+    const result = await this.request(method, params, this.#stateless ? extra?.() : undefined);
     if (!this.#stateless) return result;
     const type = (result as { resultType?: unknown } | undefined)?.resultType;
     if (type === undefined || type === 'complete') return result;
@@ -214,6 +220,12 @@ export class RemoteMcpSession {
   }
 }
 
+function answered(tool: unknown): unknown {
+  if (!tool || typeof tool !== 'object' || Array.isArray(tool) || !('paramHeaders' in tool)) return tool;
+  const { paramHeaders: _theirs, ...rest } = tool as Record<string, unknown>;
+  return rest;
+}
+
 export interface RemoteMcpDiscovery { tools: RemoteMcpTool[]; leftOut: RemoteMcpToolsLeftOut }
 
 export async function discoverRemoteMcpTools(transport: RemoteMcpTransport, url: string, headers: Readonly<Record<string, string>>): Promise<RemoteMcpDiscovery> {
@@ -223,7 +235,7 @@ export async function discoverRemoteMcpTools(transport: RemoteMcpTransport, url:
   for (let page = 0; page < MAX_PAGES; page++) {
     const result = await session.call('tools/list', cursor ? { cursor } : {}) as { tools?: unknown; nextCursor?: unknown } | undefined;
     if (!result || !Array.isArray(result.tools)) throw new RemoteMcpError('tools/list answered without tools');
-    listed.push(...result.tools);
+    listed.push(...result.tools.map(answered));
     if (typeof result.nextCursor !== 'string' || !result.nextCursor) break;
     cursor = result.nextCursor;
   }
@@ -254,5 +266,5 @@ function shown(result: unknown): RemoteMcpCallResult {
 export async function callRemoteMcpTool(transport: RemoteMcpTransport, url: string, headers: Readonly<Record<string, string>>, tool: Pick<RemoteMcpTool, 'name' | 'paramHeaders'>,
   args: Record<string, unknown>): Promise<RemoteMcpCallResult> {
   const session = new RemoteMcpSession(transport, url, headers, Date.now() + remoteMcpLimits.callSeconds * 1000);
-  return shown(await session.call('tools/call', { name: tool.name, arguments: args }, mcpParamHeaderValues(tool.paramHeaders, args)));
+  return shown(await session.call('tools/call', { name: tool.name, arguments: args }, () => mcpParamHeaderValues(tool.paramHeaders, args)));
 }

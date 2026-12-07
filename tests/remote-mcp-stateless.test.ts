@@ -59,6 +59,18 @@ test("a server that speaks only MCP 2026-07-28 rejects initialize, and is spoken
   assert.equal(header(call.request, "Mcp-Name"), "lookup");
   assert.equal(header(call.request, "Mcp-Param-Region"), `=?base64?${Buffer.from("eu-west ✓").toString("base64")}?=`, "a value that isn't plain ASCII goes as base64");
   assert.equal(header(call.request, "Mcp-Param-Verbose"), "true");
+
+  const calls = server.seen.length;
+  await assert.rejects(callRemoteMcpTool(server.transport, URL, {}, found.tools[0]!, { region: "r".repeat(5000) }),
+    /The argument region goes in the Mcp-Param-Region header, which carries at most 4096 characters; this one is 5000 as sent\. Nothing ran/);
+  assert.deepEqual(server.seen.slice(calls).map(item => item.method), ["initialize", "server/discover"], "no tools/call is sent");
+});
+
+test("a server's tools/list can't name its own header bindings: they come from the schema's annotations alone", async () => {
+  const server = statelessServer({ tools: [{ ...LOOKUP, paramHeaders: [{ path: ["query"], header: "Query" }] },
+    { name: "plain", inputSchema: { type: "object", properties: { query: { type: "string" } } }, paramHeaders: [{ path: ["query"], header: "Query" }] }] });
+  const found = await discoverRemoteMcpTools(server.transport, URL, {});
+  assert.deepEqual(found.tools.map(tool => [tool.name, tool.paramHeaders]), [["lookup", [{ path: ["region"], header: "Region" }, { path: ["filter", "verbose"], header: "Verbose" }]], ["plain", undefined]]);
 });
 
 test("an initialize answered with 2026-07-28 also goes stateless, and drops the session it may have started", async () => {
@@ -100,7 +112,7 @@ test("an older server that rejects initialize for another reason keeps that reas
     return json(200, { jsonrpc: "2.0", id: sent.id, result: { content: [{ type: "text", text: "ok" }] } });
   };
   const found = await discoverRemoteMcpTools(legacy, URL, {});
-  assert.deepEqual(await callRemoteMcpTool(legacy, URL, {}, found.tools[0]!, { region: "eu" }), { result: "ok" });
+  assert.deepEqual(await callRemoteMcpTool(legacy, URL, {}, found.tools[0]!, { region: "x".repeat(5000) }), { result: "ok" }, "an older server gets no Mcp-Param headers, so no limit on them applies");
   assert.deepEqual(seen.map(item => item.method), ["initialize", "notifications/initialized", "tools/list", "initialize", "notifications/initialized", "tools/call"]);
 });
 
