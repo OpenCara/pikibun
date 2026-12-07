@@ -178,7 +178,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const { person } = await identity();
     const kept = await client.workspaces();
     const chosen = await preferences();
-    const personal: MeshWorkspace = { id: person, name: PERSONAL_NAME, ownerId: person, role: "owner", members: 1, first: true, personal: true };
+    const personal: MeshWorkspace = { id: person, name: PERSONAL_NAME, ownerId: person, role: client.logs.kind === "browser" ? "viewer" : "owner", members: 1, first: true, personal: true };
     const shown: MeshWorkspace[] = [];
     for (const item of kept) {
       if (!item.role || item.continued) continue;

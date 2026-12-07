@@ -382,6 +382,8 @@ test("a person's personal sessions are in no workspace: they run on their own ho
 
   const tab = await app(t, "Ana's browser", memoryStorage(), { kind: "browser", device: await newBrowserKey() });
   await tab.client.enrol(await mine.logs.enrolCode("browser"));
+  const shown = (await tab.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces[0];
+  assert.deepEqual([shown?.id, shown?.role], [person, "viewer"], "a browser is shown them as a viewer, so the app starts nothing there from it");
   const read = await until(() => tab.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`).catch(() => undefined), found => found !== undefined, "the browser reading the personal session");
   assert.ok(read!.view.entries.length > 0);
   await assert.rejects(post(tab.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "from-a-page" }), refused(403, "refused", /browser reads your personal sessions/), "a browser sends them nothing");

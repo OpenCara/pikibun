@@ -56,7 +56,8 @@ A browser's key is enrolled for seven days, and a page's script can sign with it
 browser is a command run as them. A browser therefore reads personal sessions (lists them, views and watches them,
 reads their entries and activity) and does nothing else in them. Starting one, sending a message, and every other
 action that needs more than `read` is refused with "A browser reads your personal sessions, and does nothing else in
-them". An app or a host of the person's does those.
+them". An app or a host of the person's does those. A browser's app is shown **Personal** with the role `viewer`, so
+it never picks it to start a session in, as it would otherwise for the first workspace in the list.
 
 **Proposed**: read-only for browsers, rather than letting a browser act after a confirmation of its own.
 
