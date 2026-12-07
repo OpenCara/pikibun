@@ -18,7 +18,7 @@ import { HostFormerSessionsSection } from "./host-former";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
 
-const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. A connected host's row says which network this device reaches it on (this computer, a LAN, Tailscale, ZeroTier or the internet) and how: directly, or through a relay, which it names and marks as iroh's public relay or a private one. Status refreshes every 10 seconds.";
+const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. A connected host's row says which network this device reaches it on (this computer, a LAN, Tailscale, ZeroTier or the internet) and how: directly, or through a relay, which it names and marks as public (Pikibun's or iroh's) or private. Status refreshes every 10 seconds.";
 
 const count = (value: number, singular: string, plural: string) => `${value} ${value === 1 ? singular : plural}`;
 const modelCount = (connector: ConnectorInfo) => {

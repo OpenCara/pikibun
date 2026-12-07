@@ -136,8 +136,8 @@ proposed here and still to be confirmed.
    still relay, by a plain HTTP address or through a tunnel; in the one such case measured, the peers stayed on the
    relay. Each device signs "reach me through this relay" into its user's log and an invite link carries the first
    address, so iroh's hosted lookup service isn't used. **Later, proposed**: the owner asked for a relay of the
-   project's own at `relay.pikibun.com`, first listed among the public relays and since made private, for the
-   workspaces its administrator shares it with in the console ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)),
+   project's own at `relay.pikibun.com`, first listed among the public relays, then made private, and now the public
+   relay every host and app uses where its workspaces name none ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)),
    and for hosts that answer the devices on their own networks that look for them, with a token that connects one
    ([Hosts on a device's networks](mesh-nearby.md)).
 

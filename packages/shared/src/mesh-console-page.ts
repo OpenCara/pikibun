@@ -348,10 +348,15 @@ function relayCard(relay, data) {
         relay.milliseconds !== undefined ? el("span", { class: "muted small" }, " · " + relay.milliseconds + " ms") : null,
         relay.checkedAt ? el("div", { class: "small muted" }, "Checked " + ago(relay.checkedAt)) : null,
         relay.status === "down" && relay.error ? el("div", { class: "small muted", title: relay.error }, relay.error.slice(0, 80)) : null)),
-    el("p", { class: "muted" }, "A private relay: it carries only the devices of the members of the workspaces shared with it, which it asks this console about as each one connects. Its members' hosts and apps use it once a shared workspace's owner or admin names it among the workspace's relays: Settings → Workspaces → Relays, or ",
-      el("span", { class: "mono" }, "pikibun mesh relays WORKSPACE " + (relay.url || "https://relay.example.com")), "."),
   ];
-  if (!relay.answering) parts.push(el("p", { class: "error" }, "RELAY_ACCESS_TOKEN isn't set: the relay can't ask this console, so it admits nobody. Give the server and the relay the same token."));
+  if (!relay.answering) {
+    parts.push(el("p", { class: "muted" }, "A public relay: it carries any device and asks this console nothing, as Pikibun's public relay does, which every host and app uses where none of its workspaces names relays. For a private relay that asks this console whom to carry, give the server and the relay the same RELAY_ACCESS_TOKEN."));
+    parts.push(feedback("relay"));
+    return el("div", { class: "card" }, ...parts);
+  }
+  parts.push(
+    el("p", { class: "muted" }, "A private relay: it carries only the devices of the members of the workspaces shared with it, which it asks this console about as each one connects. Its members' hosts and apps use it once a shared workspace's owner or admin names it among the workspace's relays: Settings → Workspaces → Relays, or ",
+      el("span", { class: "mono" }, "pikibun mesh relays WORKSPACE " + (relay.url || "https://relay.example.com")), "."));
   parts.push(el("div", { class: "stats" }, stat(relay.shared.filter(id => data.networks.some(network => network.id === id)).length, "Workspaces shared"),
     stat(relay.admitted, "Devices admitted"), stat(relay.refused.length, "Refused lately"),
     el("div", { class: "stat" }, el("b", {}, relay.askedAt ? ago(relay.askedAt) : "never"), el("span", {}, "Last asked"))));

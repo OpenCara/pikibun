@@ -34,25 +34,25 @@ export function WorkspaceRelaysSection(props: { workspace: Workspace }) {
   const save = async (relays: string[] | null) => {
     if (relays === null) {
       if (!await confirm({ title: `Take ${props.workspace.name}'s relays away?`, confirmLabel: "Take them away",
-        message: "Its members' devices then use iroh's public relays, or those another of their workspaces names." })) return;
+        message: "Its members' devices then use Pikibun's public relay, relay.pikibun.com, or those another of their workspaces names." })) return;
     } else if (!await confirm({ title: `Name these relays for ${props.workspace.name}?`, confirmLabel: "Name them",
-      message: `Every device of its members, hosts and apps, will be reached through ${relays.map(url => relayHost(url) ?? url).join(", ")}, as soon as it hears of this. A relay that doesn't let them through leaves them reached only where a direct path is found: make sure each relay admits this workspace's members (a host's own relay does; relay.pikibun.com does once its administrator shares it with the workspace).` })) return;
+      message: `Every device of its members, hosts and apps, will be reached through ${relays.map(url => relayHost(url) ?? url).join(", ")}, as soon as it hears of this. A relay that doesn't let them through leaves them reached only where a direct path is found: make sure each relay admits this workspace's members (a host's own relay does, and so does relay.pikibun.com, which is open to everyone).` })) return;
     void action.run(async () => {
       const answer = await session().api<WorkspaceRelaysView>(path(), { method: "PUT", body: { relays } });
       resource.replace(answer);
       draft.set(null);
-    }, relays === null ? "Its members' devices use iroh's public relays again, or those another of their workspaces names, from the time they hear of it." : "Saved in the workspace's log: its members' devices take these relays as they hear of it, within a minute while they are online.");
+    }, relays === null ? "Its members' devices use Pikibun's public relay, relay.pikibun.com, again, or those another of their workspaces names, from the time they hear of it." : "Saved in the workspace's log: its members' devices take these relays as they hear of it, within a minute while they are online.");
   };
   const elsewhere = () => (view()?.relays.length ? (view()?.hosts ?? []).filter(item => !item.follows) : []);
   return (
     <Section title="Relays" testID="workspace-relays" info={<View style={{ gap: 8 }}>
       <Note>Where two devices find no direct path, a relay carries what passes between them: encrypted, so it reads none of it, but it learns which devices talk, from which addresses, when and how much.</Note>
-      <Note>An owner or admin names the relays every device of this workspace's members uses, hosts, apps and browsers, so that they all reach each other through the same ones and through no other. Where no workspace of a device names any, it uses iroh's public relays (a browser, those its page names). A device in several workspaces that name different relays is reached at whichever of them answers first.</Note>
+      <Note>An owner or admin names the relays every device of this workspace's members uses, hosts, apps and browsers, so that they all reach each other through the same ones and through no other. Where no workspace of a device names any, it uses Pikibun's public relay, relay.pikibun.com (a browser, those its page names). A device in several workspaces that name different relays is reached at whichever of them answers first.</Note>
       <Note>A host is reached through the relay its own address names: the list below says which, for each of the members' hosts.</Note>
     </View>}>
       <ResourceState inline loading={resource.loading() && !view()} error={resource.error()} retry={resource.refresh}>
         <Row title="This workspace's relays" testID="workspace-relays-current"
-          hint={view()?.relays.length ? view()!.relays.map(url => relayDescription(url)).join(", ") : "None named: its members' devices use iroh's public relays, or those another of their workspaces names"} />
+          hint={view()?.relays.length ? view()!.relays.map(url => relayDescription(url)).join(", ") : "None named: its members' devices use Pikibun's public relay, relay.pikibun.com, or those another of their workspaces names"} />
         <If when={view()?.manages}>
           <CardBody>
             <View style={{ gap: 8 }}>

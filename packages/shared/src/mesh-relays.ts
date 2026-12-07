@@ -19,7 +19,9 @@ export const IROH_RELAYS: readonly string[] = [
   "https://usw1-1.relay.n0.iroh.link./",
 ];
 
-export const PUBLIC_RELAYS: readonly string[] = [...IROH_RELAYS];
+export const PUBLIC_RELAYS: readonly string[] = [PIKIBUN_RELAY];
+
+export const PUBLIC_RELAYS_NAME = "Pikibun's public relay, relay.pikibun.com";
 
 export function publicRelays(): string[] {
   return [...PUBLIC_RELAYS];
@@ -33,10 +35,23 @@ function hostname(url: string): string | undefined {
 
 export type RelayKind = "public" | "private";
 
-export function relayKind(url: string): RelayKind | undefined {
+export function irohRelay(url: string): boolean {
   const name = hostname(url);
-  if (name === undefined) return undefined;
-  return IROH_DOMAINS.some(domain => name === domain || name.endsWith(`.${domain}`)) ? "public" : "private";
+  return name !== undefined && IROH_DOMAINS.some(domain => name === domain || name.endsWith(`.${domain}`));
+}
+
+export function pikibunRelay(url: string): boolean {
+  const name = hostname(url);
+  return name !== undefined && name === hostname(PIKIBUN_RELAY);
+}
+
+export function relayKind(url: string): RelayKind | undefined {
+  if (hostname(url) === undefined) return undefined;
+  return irohRelay(url) || pikibunRelay(url) ? "public" : "private";
+}
+
+export function relayKindLabel(url: string): string {
+  return irohRelay(url) ? "iroh's, public" : pikibunRelay(url) ? "Pikibun's, public" : "private";
 }
 
 export function relayHost(url: string | undefined): string | undefined {
@@ -51,8 +66,8 @@ export function relayHost(url: string | undefined): string | undefined {
 
 export function relayDescription(url: string): string {
   const host = relayHost(url) ?? url;
-  if (relayKind(url) === "public") return `iroh's public relay ${host}`;
-  return hostname(url) === hostname(PIKIBUN_RELAY) ? `Pikibun's private relay ${host}` : `the private relay ${host}`;
+  if (irohRelay(url)) return `iroh's public relay ${host}`;
+  return pikibunRelay(url) ? `Pikibun's public relay ${host}` : `the private relay ${host}`;
 }
 
 export const MOST_NAMED_RELAYS = 8;
@@ -75,9 +90,8 @@ export function relayProblem(text: string, place: RelayPlace = {}): string | und
   const url = normalRelay(text);
   if (!url) return "A relay is an https:// address with no path, query or password (http:// for one without a certificate)";
   if (url.length > meshLimits.relayUrl) return "That address is too long";
-  if (relayKind(url) === "public") return "That is one of iroh's public relays, which devices use where no workspace names relays: name a relay of your own, or none";
+  if (irohRelay(url)) return "That is one of iroh's public relays, which a workspace doesn't name: name relay.pikibun.com, a relay of your own, or none";
   if (place.browser && /^http:/i.test(url) && !place.plainPage) return "A page served over HTTPS reaches only a relay with a certificate: its address starts with https://";
-  if (place.browser && hostname(url) === hostname(PIKIBUN_RELAY)) return "relay.pikibun.com carries only the devices its workspaces' logs name, and a browser's key is in no log: it can't carry this browser";
   return undefined;
 }
 

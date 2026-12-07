@@ -181,7 +181,7 @@ Workspaces:
   relays WORKSPACE [RELAY...]
                           The relays every device of its members uses: as an owner
                           or admin, name them by their addresses, or take them away
-                          with --clear, for iroh's public relays. Without one, show
+                          with --clear, for relay.pikibun.com. Without one, show
                           them
   offers WORKSPACE        What its members offer it (hosts and credentials), and what its
                           owners and admins answered
@@ -411,9 +411,8 @@ Options:
 A code works once, for 15 minutes, and only while the host that showed it is running:
 where no host runs, "enrol" and "invite" wait for it to be used.
 
-A host uses the relays its workspaces name ("relays" above), and iroh's public relays
-where none does. relay.pikibun.com is private: a workspace names it once its
-administrator shares the workspace with it.
+A host uses the relays its workspaces name ("relays" above), and Pikibun's public
+relay, relay.pikibun.com, where none does.
 `;
 
 const WAIT_FOR_CODE_MS = 15 * 60_000;
@@ -1560,7 +1559,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     const shown = (relays: readonly string[]) => relays.map(url => relayDescription(url)).join(", ");
     if (rest.length === 1 && !values.clear) {
       const relays = parseWorkspaceRelays((await logs.store.workspace(workspace))?.settings[WORKSPACE_RELAYS_SETTING]);
-      write(relays ? `Every device of its members is reached through ${shown(relays)}.\n` : "It names no relays: its members' devices use iroh's public relays, or those another of their workspaces names.\n");
+      write(relays ? `Every device of its members is reached through ${shown(relays)}.\n` : "It names no relays: its members' devices use Pikibun's public relay, relay.pikibun.com, or those another of their workspaces names.\n");
       const status = await runningHost(context.directory);
       if (status) write(`This host is reached ${status.address.relay ? `through ${relayDescription(status.address.relay)}` : "through no relay"}.\n`);
       return;
@@ -1572,7 +1571,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     const value = values.clear ? null : workspaceRelaysValue(given);
     const announced = await act<Announced>(context, { type: "setting", workspace, key: WORKSPACE_RELAYS_SETTING, value }, "dial");
     write(`${value ? `Every device of its members is reached through ${shown(value.relays)} from when it hears of this, within a minute while it runs. Each relay must let the workspace's members through.`
-      : "Its members' devices use iroh's public relays again, or those another of their workspaces names, from when they hear of this."}\n${reached(announced)}\n`);
+      : "Its members' devices use Pikibun's public relay, relay.pikibun.com, again, or those another of their workspaces names, from when they hear of this."}\n${reached(announced)}\n`);
     return;
   }
   if (command === "offers" && takes(1)) {

@@ -1,5 +1,5 @@
 import { untracked } from "nsh";
-import { relayDescription, relayHost, relayKind, type RelayPolicy } from "../../../../packages/shared/src/mesh-relays";
+import { irohRelay, PUBLIC_RELAYS_NAME, relayDescription, relayHost, type RelayPolicy } from "../../../../packages/shared/src/mesh-relays";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-transport";
 import { session } from "../lib/auth";
 import { createResource } from "../lib/resource";
@@ -10,8 +10,8 @@ import { SectionPage, type SectionProps } from "./parts";
 export function relaysSummary(relays: MeshRelays): string {
   if (relays === "default") return "iroh's public relays";
   if (relays === "none") return "No relay: direct paths only";
-  const named = [...new Set(relays.filter(url => relayKind(url) !== "public").map(url => relayHost(url) ?? url))];
-  const iroh = relays.some(url => relayKind(url) === "public");
+  const named = [...new Set(relays.filter(url => !irohRelay(url)).map(url => relayHost(url) ?? url))];
+  const iroh = relays.some(url => irohRelay(url));
   return !named.length ? "iroh's public relays" : `${named.join(", ")}${iroh ? ", and iroh's public relays" : ""}`;
 }
 
@@ -36,7 +36,7 @@ export function Relays(_props: SectionProps) {
         <Row title="In use now" testID="relays-in-use" hint={inUse()} />
         <If when={governing()} else={
           <Row title="Named by your workspaces" testID="relays-workspaces-none" leading={<StatusDot tone="neutral" />}
-            hint={policy.data() ? `None of your workspaces names relays: this device uses ${browser ? "the relays its page names, or iroh's public relays" : "iroh's public relays"}.` : "Checking…"} />
+            hint={policy.data() ? `None of your workspaces names relays: this device uses ${browser ? "the relays its page names, or iroh's public relays" : PUBLIC_RELAYS_NAME}.` : "Checking…"} />
         }>
           {named => (
             <Row title="Named by your workspaces" testID="relays-workspaces" leading={<StatusDot tone={named().conflict ? "warning" : "success"} />}

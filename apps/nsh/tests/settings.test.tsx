@@ -478,7 +478,7 @@ describe("settings", () => {
     await app.waitFor("id:host-row-c3");
     const texts = () => app.texts().join("\n");
     expect(texts()).toContain("LAN · Direct, 3 ms · 1 model");
-    expect(texts()).toContain("Internet · Relay through relay.pikibun.com (private), 84 ms · 1 model");
+    expect(texts()).toContain("Internet · Relay through relay.pikibun.com (Pikibun's, public), 84 ms · 1 model");
     expect(app.shows("id:public-relay-note")).toBe(false);
     expect(app.texts().some(text => text.startsWith("1 model"))).toBe(true);
     await app.press("id:host-row-c1");
@@ -490,8 +490,8 @@ describe("settings", () => {
     await app.press("id:host-row-c2");
     await app.waitFor("id:host-connection");
     expect(app.texts()).toContain("Internet");
-    expect(texts()).toContain("Through Pikibun's private relay relay.pikibun.com");
-    expect(texts()).toContain("Only whoever runs it learns which devices talk to which");
+    expect(texts()).toContain("Through Pikibun's public relay relay.pikibun.com");
+    expect(texts()).toContain("Pikibun runs it for everyone, the relay every device uses where its workspaces name none");
     expect(texts()).toContain("Over the internet, to the relay and from it to the host");
     await app.press("id:hosts-back");
     await app.press("id:host-row-c4");
@@ -511,7 +511,7 @@ describe("settings", () => {
     await app.waitFor("id:public-relay-note");
     const texts = () => app.texts().join("\n");
     expect(texts()).toContain("Internet · Relay through euc1-1.relay.n0.iroh.link (iroh's, public), 40 ms · 1 model");
-    expect(texts()).toContain("Internet · Relay through relay.pikibun.com (private), 20 ms · 1 model");
+    expect(texts()).toContain("Internet · Relay through relay.pikibun.com (Pikibun's, public), 20 ms · 1 model");
     expect(texts()).toContain("far-box is reached through iroh's public relays");
     expect(texts()).not.toContain("office-box is reached");
     await app.press("id:host-row-c2");
@@ -524,14 +524,14 @@ describe("settings", () => {
     await app.waitFor("id:settings-relays");
     await app.waitFor("id:relays-host-c2");
     expect(texts()).toContain("iroh's public relay euc1-1.relay.n0.iroh.link");
-    expect(texts()).toContain("Pikibun's private relay relay.pikibun.com");
+    expect(texts()).toContain("Pikibun's public relay relay.pikibun.com");
   });
 
   test("Relays shows what this device uses and which workspaces name it, and offers no choice of its own: a workspace's owners and admins choose", async () => {
     const app = await openSettings("relays", {}, { storage: { ...signedIn, "pikibun.relays": JSON.stringify({ iroh: false, named: ["https://relay.example.com/"] }) } });
     await app.waitFor("id:relays-workspaces-none");
     const texts = () => app.texts().join("\n");
-    await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses iroh's public relays."));
+    await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses Pikibun's public relay, relay.pikibun.com."));
     expect(texts()).toContain("Settings → Workspaces → the workspace → Relays");
     for (const retired of ["id:relays-save", "id:relays-mode-named", "id:relays-default", "id:relays-url"]) expect(app.shows(retired)).toBe(false);
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
@@ -562,10 +562,10 @@ describe("settings", () => {
     await openWorkspace(app);
     await app.waitFor("id:workspace-relays");
     const texts = () => app.texts().join("\n");
-    await app.waitUntil(() => texts().includes("None named: its members' devices use iroh's public relays"));
+    await app.waitUntil(() => texts().includes("None named: its members' devices use Pikibun's public relay, relay.pikibun.com"));
     expect(app.enabled("id:workspace-relays-save")).toBe(false);
     await app.type("id:workspace-relays-add", "https://euc1-1.relay.n0.iroh.link");
-    await app.waitUntil(() => texts().includes("devices use where no workspace names relays"));
+    await app.waitUntil(() => texts().includes("iroh's public relays, which a workspace doesn't name"));
     expect(app.enabled("id:workspace-relays-add-button")).toBe(false);
     await app.clear("id:workspace-relays-add");
     await app.type("id:workspace-relays-add", "relay.example.com");

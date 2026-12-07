@@ -14,7 +14,7 @@ import { endpointDevice, IROH_RELAY_INSTALL, IROH_RELAY_VERSION, ownRelayFirst, 
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
 import { decodeMeshCode, type MeshCode } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { IROH_RELAYS, PIKIBUN_RELAY } from "../packages/shared/src/mesh-relays.js";
+import { IROH_RELAYS, PIKIBUN_RELAY, PUBLIC_RELAYS } from "../packages/shared/src/mesh-relays.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { loadConfig } from "../apps/server/src/config.js";
@@ -182,15 +182,16 @@ test("a host's own relay comes first among the relays it uses; endpoint IDs are 
   assert.equal(IROH_RELAY_VERSION, "1.5.0", "the version CI installs (.github/workflows/ci.yml) and the one named to people");
 });
 
-test("relay.pikibun.com's deploy runs the version CI tests, with the configuration a host writes for a private relay, asking the console", async () => {
+test("relay.pikibun.com's deploy runs the version CI tests, with the configuration a host writes for a relay open to everyone, the public relay", async () => {
   const root = new URL("../", import.meta.url);
   const deployed = await readFile(new URL("deploy/relay/relay.toml", root), "utf8");
   const contact = /^contact = "([^"]+)"$/m.exec(deployed)![1]!;
-  const plan = relayPlan({ url: "https://relay.pikibun.com", contact, access: "members" });
-  assert.equal(deployed, relayConfig(plan, "/var/lib/iroh-relay", `http://127.0.0.1:8788${RELAY_ACCESS_PATH}`));
+  const plan = relayPlan({ url: "https://relay.pikibun.com", contact, access: "everyone" });
+  assert.equal(deployed, relayConfig(plan, "/var/lib/iroh-relay"));
   assert.equal(plan.url, PIKIBUN_RELAY);
-  assert.match(await readFile(new URL("deploy/relay/docker-compose.yml", root), "utf8"), /IROH_RELAY_HTTP_BEARER_TOKEN: \$\{RELAY_ACCESS_TOKEN:\?/,
-    "the relay asks with the console's token, and doesn't start without one");
+  assert.deepEqual([...PUBLIC_RELAYS], [PIKIBUN_RELAY], "it is the relay every device uses where no workspace names relays");
+  assert.doesNotMatch(await readFile(new URL("deploy/relay/docker-compose.yml", root), "utf8"), /IROH_RELAY_HTTP_BEARER_TOKEN/,
+    "a public relay asks nobody whom to carry");
   assert.match(await readFile(new URL("deploy/relay/Dockerfile", root), "utf8"), new RegExp(`^ARG IROH_RELAY_VERSION=${IROH_RELAY_VERSION.replaceAll(".", "\\.")}$`, "m"));
   assert.match(await readFile(new URL(".github/workflows/ci.yml", root), "utf8"), new RegExp(`IROH_RELAY_VERSION: ${IROH_RELAY_VERSION.replaceAll(".", "\\.")}\n`));
 });
@@ -320,7 +321,7 @@ test("a relay that asks the console carries the devices of the workspaces shared
   const ada = await started(t, adaDirectory, { relays: [url] });
   const cy = await started(t, cyDirectory, { relays: [url] });
   const onRelay = { device: ada.device, relay: url };
-  const reached = await until(() => cy.endpoint.ping(onRelay, { timeoutMs: 5_000 }).catch(() => undefined), value => value !== undefined, "Cy reaching Ada through relay.pikibun.com's stand-in", 20);
+  const reached = await until(() => cy.endpoint.ping(onRelay, { timeoutMs: 5_000 }).catch(() => undefined), value => value !== undefined, "Cy reaching Ada through a private relay that asks the console", 20);
   assert.ok(reached, "a member's device reaches a host of a shared workspace from its address on the relay alone");
 
   const stranger = await started(t, await made(), { relays: [url] });

@@ -79,7 +79,7 @@ test("a workspace's relays are a list of relays' addresses, and a device's are t
   const both = relayPolicy([team, play])!;
   assert.deepEqual([both.relays, both.conflict], [["https://relay.example.com/", PIKIBUN_RELAY, "http://10.0.0.2:3340/"], true], "where they differ, all of them, and the device says so");
   const browser = relayPolicy([play], { browser: true })!;
-  assert.deepEqual([browser.relays, browser.unusable], [[], [PIKIBUN_RELAY, "http://10.0.0.2:3340/"]], "a browser leaves out what it can't use");
+  assert.deepEqual([browser.relays, browser.unusable], [[PIKIBUN_RELAY], ["http://10.0.0.2:3340/"]], "a browser leaves out what it can't use, and keeps relay.pikibun.com, which is open to everyone");
   assert.equal(followsPolicy("https://relay.example.com", team), true);
   assert.equal(followsPolicy("https://euc1-1.relay.n0.iroh.link./", team), false);
   assert.equal(followsPolicy(undefined, team), false);
@@ -150,7 +150,7 @@ test("a workspace's owners and admins name its relays, and every member's host a
   assert.equal(await client.enrol(await a.logs.enrolCode()), a.person);
   await until(async () => { await client.sync(); return client.logs.store.workspace(ws); }, state => state !== undefined, "the app holding the workspace");
   await assert.rejects(b.logs.setWorkspace(ws, WORKSPACE_RELAYS_SETTING, { relays: [RELAY] }), (error: unknown) => error instanceof MeshError && error.status === 403, "a member names no relays");
-  assert.match(await run(a.directory, "relays", "Team"), /^It names no relays: its members' devices use iroh's public relays, or those another of their workspaces names\.\n/);
+  assert.match(await run(a.directory, "relays", "Team"), /^It names no relays: its members' devices use Pikibun's public relay, relay\.pikibun\.com, or those another of their workspaces names\.\n/);
 
   assert.match(await run(a.directory, "relays", "Team", RELAY), /^Every device of its members is reached through the private relay 127\.0\.0\.1:9 from when it hears of this/);
   await assert.rejects(run(a.directory, "relays", "Team", "https://aps1-1.relay.n0.iroh.link./"), /iroh's public relays/);
@@ -180,7 +180,7 @@ test("a workspace's owners and admins name its relays, and every member's host a
   await a.logs.setWorkspace(other, WORKSPACE_RELAYS_SETTING, { relays: [OTHER] });
   const both = await a.followRelays();
   assert.deepEqual([both.relays, both.policy?.conflict], [[OTHER, RELAY], true], "a host in two workspaces that name different relays uses both");
-  assert.match(await run(a.directory, "relays", "Team", "--clear"), /^Its members' devices use iroh's public relays again/);
+  assert.match(await run(a.directory, "relays", "Team", "--clear"), /^Its members' devices use Pikibun's public relay, relay\.pikibun\.com, again/);
   assert.deepEqual((await a.followRelays()).relays, [OTHER], "and leaves one taken away");
   await a.logs.setWorkspace(other, WORKSPACE_RELAYS_SETTING, null);
   assert.deepEqual((await a.followRelays()).relays, "none", "and those it was started with once no workspace names any");
