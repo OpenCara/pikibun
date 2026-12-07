@@ -1,5 +1,5 @@
 import { untracked } from "nsh";
-import { relayDescription, relayHost, relayKind, type RelayPolicy } from "../../../../packages/shared/src/mesh-relays";
+import { irohRelay, relayDescription, relayHost, type RelayPolicy } from "../../../../packages/shared/src/mesh-relays";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-transport";
 import { session } from "../lib/auth";
 import { createResource } from "../lib/resource";
@@ -10,8 +10,8 @@ import { SectionPage, type SectionProps } from "./parts";
 export function relaysSummary(relays: MeshRelays): string {
   if (relays === "default") return "iroh's public relays";
   if (relays === "none") return "No relay: direct paths only";
-  const named = [...new Set(relays.filter(url => relayKind(url) !== "public").map(url => relayHost(url) ?? url))];
-  const iroh = relays.some(url => relayKind(url) === "public");
+  const named = [...new Set(relays.filter(url => !irohRelay(url)).map(url => relayHost(url) ?? url))];
+  const iroh = relays.some(url => irohRelay(url));
   return !named.length ? "iroh's public relays" : `${named.join(", ")}${iroh ? ", and iroh's public relays" : ""}`;
 }
 
@@ -19,10 +19,19 @@ export function Relays(_props: SectionProps) {
   const mesh = untracked(session).mesh;
   const browser = mesh.kind === "browser";
   const connections = createConnections(() => "/api/connectors");
-  const policy = createResource<{ policy: RelayPolicy | null }>(() => "/api/relays/workspaces", 30_000);
+  const policy = createResource<{ policy: RelayPolicy | null; inUse?: MeshRelays }>(() => "/api/relays/workspaces", 30_000);
   const governing = () => (policy.data()?.policy?.relays.length ? policy.data()!.policy! : undefined);
+  const differs = () => {
+    const named = governing();
+    const used = policy.data()?.inUse;
+    return named !== undefined && used !== undefined && JSON.stringify(used) !== JSON.stringify(named.relays);
+  };
   const inUse = () => {
     const named = governing();
+    const used = policy.data()?.inUse;
+    if (used !== undefined) {
+      return relaysSummary(used) + (differs() ? ", in place of the relays your workspaces name, which don't answer or this device hasn't taken yet" : "");
+    }
     if (named) return relaysSummary(named.relays);
     const relays = mesh.relays?.();
     return relays === undefined ? "This build doesn't say" : relaysSummary(relays);
@@ -36,11 +45,11 @@ export function Relays(_props: SectionProps) {
         <Row title="In use now" testID="relays-in-use" hint={inUse()} />
         <If when={governing()} else={
           <Row title="Named by your workspaces" testID="relays-workspaces-none" leading={<StatusDot tone="neutral" />}
-            hint={policy.data() ? `None of your workspaces names relays: this device uses ${browser ? "the relays its page names, or iroh's public relays" : "iroh's public relays"}.` : "Checking…"} />
+            hint={policy.data() ? `None of your workspaces names relays: this device uses ${browser ? "the relays its page names, or relay.pikibun.com" : "relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer"}.` : "Checking…"} />
         }>
           {named => (
             <Row title="Named by your workspaces" testID="relays-workspaces" leading={<StatusDot tone={named().conflict ? "warning" : "success"} />}
-              hint={`${named().from.map(item => item.name).join(", ")} ${named().from.length === 1 ? "names" : "name"} ${named().relays.map(url => relayHost(url) ?? url).join(", ")}: this device uses them.`
+              hint={`${named().from.map(item => item.name).join(", ")} ${named().from.length === 1 ? "names" : "name"} ${named().relays.map(url => relayHost(url) ?? url).join(", ")}: ${differs() ? "this device uses them once they answer, and others meanwhile." : "this device uses them."}`
                 + (named().conflict ? " Those workspaces name different relays: this device is reached at whichever answers first, which another workspace's members may not be let through." : "")
                 + (named().unusable?.length ? ` A browser can't use ${named().unusable!.map(url => relayHost(url) ?? url).join(", ")}.` : "")} />
           )}

@@ -19,7 +19,9 @@ export const IROH_RELAYS: readonly string[] = [
   "https://usw1-1.relay.n0.iroh.link./",
 ];
 
-export const PUBLIC_RELAYS: readonly string[] = [...IROH_RELAYS];
+export const PUBLIC_RELAYS: readonly string[] = [PIKIBUN_RELAY];
+
+export const DEFAULT_WORKSPACE_RELAYS: readonly string[] = [PIKIBUN_RELAY];
 
 export function publicRelays(): string[] {
   return [...PUBLIC_RELAYS];
@@ -33,10 +35,23 @@ function hostname(url: string): string | undefined {
 
 export type RelayKind = "public" | "private";
 
-export function relayKind(url: string): RelayKind | undefined {
+export function irohRelay(url: string): boolean {
   const name = hostname(url);
-  if (name === undefined) return undefined;
-  return IROH_DOMAINS.some(domain => name === domain || name.endsWith(`.${domain}`)) ? "public" : "private";
+  return name !== undefined && IROH_DOMAINS.some(domain => name === domain || name.endsWith(`.${domain}`));
+}
+
+export function pikibunRelay(url: string): boolean {
+  const name = hostname(url);
+  return name !== undefined && name === hostname(PIKIBUN_RELAY);
+}
+
+export function relayKind(url: string): RelayKind | undefined {
+  if (hostname(url) === undefined) return undefined;
+  return irohRelay(url) || pikibunRelay(url) ? "public" : "private";
+}
+
+export function relayKindLabel(url: string): string {
+  return irohRelay(url) ? "iroh's, public" : pikibunRelay(url) ? "Pikibun's, public" : "private";
 }
 
 export function relayHost(url: string | undefined): string | undefined {
@@ -51,8 +66,8 @@ export function relayHost(url: string | undefined): string | undefined {
 
 export function relayDescription(url: string): string {
   const host = relayHost(url) ?? url;
-  if (relayKind(url) === "public") return `iroh's public relay ${host}`;
-  return hostname(url) === hostname(PIKIBUN_RELAY) ? `Pikibun's private relay ${host}` : `the private relay ${host}`;
+  if (irohRelay(url)) return `iroh's public relay ${host}`;
+  return pikibunRelay(url) ? `Pikibun's public relay ${host}` : `the private relay ${host}`;
 }
 
 export const MOST_NAMED_RELAYS = 8;
@@ -75,9 +90,8 @@ export function relayProblem(text: string, place: RelayPlace = {}): string | und
   const url = normalRelay(text);
   if (!url) return "A relay is an https:// address with no path, query or password (http:// for one without a certificate)";
   if (url.length > meshLimits.relayUrl) return "That address is too long";
-  if (relayKind(url) === "public") return "That is one of iroh's public relays, which devices use where no workspace names relays: name a relay of your own, or none";
+  if (irohRelay(url)) return "That is one of iroh's public relays, which a workspace doesn't name: name relay.pikibun.com, a relay of your own, or none";
   if (place.browser && /^http:/i.test(url) && !place.plainPage) return "A page served over HTTPS reaches only a relay with a certificate: its address starts with https://";
-  if (place.browser && hostname(url) === hostname(PIKIBUN_RELAY)) return "relay.pikibun.com carries only the devices its workspaces' logs name, and a browser's key is in no log: it can't carry this browser";
   return undefined;
 }
 
@@ -87,6 +101,7 @@ export interface WorkspaceRelays {
   workspace: string;
   name: string;
   relays: string[];
+  chosen?: boolean;
 }
 
 export interface RelayPolicy {
@@ -99,7 +114,7 @@ export interface RelayPolicy {
 export function parseWorkspaceRelays(value: unknown): string[] | undefined {
   const relays = (value as { relays?: unknown } | null)?.relays;
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "relays") || !Array.isArray(relays)) return undefined;
-  if (!relays.length || relays.length > MOST_NAMED_RELAYS) return undefined;
+  if (relays.length > MOST_NAMED_RELAYS) return undefined;
   const urls: string[] = [];
   for (const item of relays) {
     if (typeof item !== "string" || relayProblem(item)) return undefined;
@@ -109,8 +124,12 @@ export function parseWorkspaceRelays(value: unknown): string[] | undefined {
   return urls;
 }
 
+export function workspaceRelaysOf(value: unknown): { relays: string[]; chosen: boolean } {
+  const relays = value === undefined || value === null ? undefined : parseWorkspaceRelays(value);
+  return relays ? { relays, chosen: true } : { relays: [...DEFAULT_WORKSPACE_RELAYS], chosen: false };
+}
+
 export function workspaceRelaysProblem(given: readonly string[]): string | undefined {
-  if (!given.length) return "Name at least one relay, or take the workspace's relays away";
   if (given.length > MOST_NAMED_RELAYS) return `Name at most ${MOST_NAMED_RELAYS} relays`;
   for (const url of given) {
     const problem = relayProblem(url);
@@ -126,7 +145,7 @@ export function workspaceRelaysValue(given: readonly string[]): { relays: string
 const sameSet = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every(url => right.includes(url));
 
 export function relayPolicy(set: readonly WorkspaceRelays[], place: RelayPlace = {}): RelayPolicy | undefined {
-  const from = set.filter(item => item.relays.length);
+  const from = set.filter(item => item.relays.length && !(place.browser && item.chosen === false));
   if (!from.length) return undefined;
   const all: string[] = [];
   for (const item of from) for (const url of item.relays) if (!all.includes(url)) all.push(url);

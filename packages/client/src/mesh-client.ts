@@ -27,8 +27,8 @@ import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
-import { RelayFollower, workspacesRelays } from "../../shared/src/mesh-relay-policy";
-import { followsPolicy, relayPolicy, type RelayPlace, type RelayPolicy } from "../../shared/src/mesh-relays";
+import { RelayFollower, relayAnswers } from "../../shared/src/mesh-relay-policy";
+import { followsPolicy, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, type RelayPlace, type RelayPolicy } from "../../shared/src/mesh-relays";
 import type { SessionView, WorkspaceRole } from "../../shared/src/types";
 import type { DeviceKind } from "../../shared/src/user-log";
 import { applyViewPatch, isPatchableView, isViewPatch } from "../../shared/src/view-patch";
@@ -166,7 +166,7 @@ export class MeshClient {
     this.#own = endpoint.relays();
     this.#relays = new RelayFollower(endpoint, logs, {
       own: () => this.#own, place: options.relayPlace ?? (options.kind === "browser" ? { browser: true } : {}),
-      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}),
+      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(options.kind === "browser" ? {} : { probe: url => relayAnswers(url) }),
       report: (context, error) => this.#report(context, error),
     });
   }
@@ -229,12 +229,12 @@ export class MeshClient {
     return this.#relays.check();
   }
 
-  async workspaceRelays(workspace: string): Promise<{ relays: string[]; manages: boolean; hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] }> {
+  async workspaceRelays(workspace: string): Promise<{ relays: string[]; chosen: boolean; manages: boolean; hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] }> {
     const id = await this.logs.current(workspace);
     const state = await this.logs.store.workspace(id);
     if (!state) throw new MeshError(404, "This device keeps no such workspace");
-    const own = (await workspacesRelays(this.logs)).find(item => item.workspace === id);
-    const policy = own ? relayPolicy([own]) : undefined;
+    const own = workspaceRelaysOf(state.settings[WORKSPACE_RELAYS_SETTING]);
+    const policy = relayPolicy([{ workspace: id, name: id, ...own }]);
     const { person } = await this.logs.me();
     const role = state.roles[person];
     const hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] = [];
@@ -246,7 +246,7 @@ export class MeshClient {
         hosts.push({ device: device.key, name: device.name, person: member, ...(relay ? { relay } : {}), follows: policy ? followsPolicy(relay, policy) : true });
       }
     }
-    return { relays: own?.relays ?? [], manages: role === "owner" || role === "admin", hosts: hosts.sort((left, right) => left.name.localeCompare(right.name) || left.device.localeCompare(right.device)) };
+    return { relays: own.relays, chosen: own.chosen, manages: role === "owner" || role === "admin", hosts: hosts.sort((left, right) => left.name.localeCompare(right.name) || left.device.localeCompare(right.device)) };
   }
 
   onChange(listener: () => void): () => void {
@@ -262,6 +262,10 @@ export class MeshClient {
       try { listener(); } catch (error) { this.#report("Telling a listener that the logs changed failed", error); }
     }
     if (!this.#closed) void this.#relays.check();
+  }
+
+  async #adopt(relay: string | undefined): Promise<void> {
+    await this.#relays.adopt(relay).catch(error => this.#report("Taking the relay a code names failed", error));
   }
 
   async #done<T>(work: Promise<T>): Promise<T> {
@@ -311,6 +315,7 @@ export class MeshClient {
   async enrol(code: string): Promise<string> {
     const decoded = decodeMeshCode(code);
     if (decoded?.kind !== "enrol") throw new MeshError(400, "That isn't a code that enrols a device: one of your devices shows one");
+    await this.#adopt(decoded.address.relay);
     return this.#done((async () => {
       const person = await this.logs.enrolWith(decoded);
       await this.logs.syncWith(decoded.address).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
@@ -325,6 +330,7 @@ export class MeshClient {
     if (!secret) throw new MeshError(400, "That isn't a host's token: \"pikibun mesh token\" on the host shows it, as five groups of five letters and digits");
     if (this.options.kind === "browser") throw new MeshError(400, "A host's token enrols a host or an app, not a browser: enrol a browser with a code from one of your devices");
     if (await this.logs.known()) throw new MeshError(409, "This device is one of a person's devices already: add the host to your devices with its token instead");
+    await this.#adopt(address.relay);
     return this.#done((async () => {
       const person = await this.logs.enrolAt(address, await this.logs.tokenAt(address, secret));
       await this.logs.syncWith(address).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
@@ -386,6 +392,7 @@ export class MeshClient {
   async recover(recoveryCode: string, person: string, from: string | MeshAddress): Promise<string> {
     const address = typeof from === "string" ? decodeMeshAddress(from) : from;
     if (!address) throw new MeshError(400, "That isn't a mesh address");
+    await this.#adopt(address.relay);
     return this.#done((async () => {
       const recovered = await this.logs.recover(recoveryCode, person, address);
       await this.logs.syncWith(address, RECOVERED_WAIT_MS).catch(error => { if (!(error instanceof MeshError)) this.#report("Fetching this person's workspaces failed", error); });
@@ -526,6 +533,7 @@ export class MeshClient {
   async join(code: string): Promise<{ workspace: string; role: WorkspaceRole }> {
     const decoded = decodeMeshCode(code);
     if (decoded?.kind !== "join") throw new MeshError(400, "That isn't an invitation to a workspace: an owner or admin of it shows one");
+    await this.#adopt(decoded.address.relay);
     const joined = await this.#done(this.logs.join(decoded));
     this.#soon();
     return joined;

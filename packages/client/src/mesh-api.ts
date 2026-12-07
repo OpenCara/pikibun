@@ -1297,7 +1297,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "PUT /api/workspaces/:workspace/relays": async ({ params, body }) => {
       const held = await state(params.workspace!);
       if (Object.keys(body).some(name => name !== "relays") || (body.relays !== null && (!Array.isArray(body.relays) || body.relays.some(item => typeof item !== "string")))) {
-        throw invalid("A workspace's relays are a list of relays' addresses, or null to let each member choose theirs.");
+        throw invalid("A workspace's relays are a list of relays' addresses (empty for none, so that its members' devices use iroh's public relays), or null for the default, relay.pikibun.com.");
       }
       const given = body.relays as string[] | null;
       if (given !== null) {
@@ -1308,7 +1308,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       void client.followRelays();
       return client.workspaceRelays(held.id);
     },
-    "GET /api/relays/workspaces": async () => ({ policy: await client.relayPolicy() ?? null }),
+    "GET /api/relays/workspaces": async () => ({ policy: await client.relayPolicy() ?? null, inUse: client.relays() }),
     "POST /api/workspaces/ask": async ({ body }) => {
       const asked = await client.askToJoin(text(body.link, "A network's link", 16384).trim());
       return { ...asked, workspaceId: asked.workspace };
