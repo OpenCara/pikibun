@@ -189,7 +189,8 @@ recovering), where it held none with a role, in a browser whose page named no re
   default as any device does.
 
 What is left on iroh's: a device whose workspaces all named none, and devices while `relay.pikibun.com` doesn't
-answer. A device offline from the internet but on a LAN with its hosts also finds it unanswered and reopens on
+answer. **Settings → Relays** says what the device uses now (`inUse` of `GET /api/relays/workspaces`, its endpoint's
+relays), and that it differs from what its workspaces name while it falls back. A device offline from the internet but on a LAN with its hosts also finds it unanswered and reopens on
 iroh's, which drops its connections once; it comes back when the internet does.
 
 ### A private relay that asks the console

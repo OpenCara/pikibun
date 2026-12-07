@@ -19,10 +19,15 @@ export function Relays(_props: SectionProps) {
   const mesh = untracked(session).mesh;
   const browser = mesh.kind === "browser";
   const connections = createConnections(() => "/api/connectors");
-  const policy = createResource<{ policy: RelayPolicy | null }>(() => "/api/relays/workspaces", 30_000);
+  const policy = createResource<{ policy: RelayPolicy | null; inUse?: MeshRelays }>(() => "/api/relays/workspaces", 30_000);
   const governing = () => (policy.data()?.policy?.relays.length ? policy.data()!.policy! : undefined);
   const inUse = () => {
     const named = governing();
+    const used = policy.data()?.inUse;
+    if (used !== undefined) {
+      const differs = named !== undefined && JSON.stringify(used) !== JSON.stringify(named.relays);
+      return relaysSummary(used) + (differs ? ", in place of the relays your workspaces name, which don't answer or this device hasn't taken yet" : "");
+    }
     if (named) return relaysSummary(named.relays);
     const relays = mesh.relays?.();
     return relays === undefined ? "This build doesn't say" : relaysSummary(relays);

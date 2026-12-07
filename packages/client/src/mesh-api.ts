@@ -1307,7 +1307,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       void client.followRelays();
       return client.workspaceRelays(held.id);
     },
-    "GET /api/relays/workspaces": async () => ({ policy: await client.relayPolicy() ?? null }),
+    "GET /api/relays/workspaces": async () => ({ policy: await client.relayPolicy() ?? null, inUse: client.relays() }),
     "POST /api/workspaces/ask": async ({ body }) => {
       const asked = await client.askToJoin(text(body.link, "A network's link", 16384).trim());
       return { ...asked, workspaceId: asked.workspace };

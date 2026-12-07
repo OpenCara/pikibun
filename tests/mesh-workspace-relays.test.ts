@@ -255,7 +255,8 @@ test("a workspace's owners and admins name its relays, and every member's host a
   const door = createMeshDoor({ client, askMs: 5_000 });
   const seen = await door.api<{ relays: string[]; manages: boolean; hosts: { name: string; follows: boolean }[] }>(`/api/workspaces/${ws}/relays`);
   assert.deepEqual([seen.relays, seen.manages, seen.hosts.map(item => item.name).sort()], [[RELAY], true, ["Member's host", "Owner's host"]]);
-  assert.deepEqual((await door.api<{ policy: { relays: string[] } | null }>("/api/relays/workspaces")).policy?.relays, [RELAY]);
+  const workspacesRelays = await door.api<{ policy: { relays: string[] } | null; inUse: string[] }>("/api/relays/workspaces");
+  assert.deepEqual([workspacesRelays.policy?.relays, workspacesRelays.inUse], [[RELAY], [RELAY]], "and says what the device uses now, which a fallback may make differ");
   await assert.rejects(door.api(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: ["ftp://nowhere"] } }), (error: unknown) => error instanceof ApiError && error.status === 400);
   const cleared = await door.api<{ relays: string[]; chosen: boolean }>(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: null } });
   assert.deepEqual([cleared.relays, cleared.chosen], [[PIKIBUN_RELAY], false], "taken away, the workspace names the default again");

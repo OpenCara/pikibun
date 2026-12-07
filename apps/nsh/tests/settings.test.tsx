@@ -537,6 +537,18 @@ describe("settings", () => {
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
   });
 
+  test("Relays says what this device uses now, iroh's while relay.pikibun.com doesn't answer, and not only what its workspaces name", async () => {
+    const app = await openSettings("relays", {
+      [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: { relays: ["https://relay.pikibun.com/"], conflict: false,
+        from: [{ workspace: "w1", name: "Analytical Engine", relays: ["https://relay.pikibun.com/"], chosen: false }] },
+        inUse: ["https://aps1-1.relay.n0.iroh.link./", "https://euc1-1.relay.n0.iroh.link./", "https://use1-1.relay.n0.iroh.link./", "https://usw1-1.relay.n0.iroh.link./"] } },
+    });
+    await app.waitFor("id:relays-workspaces");
+    const texts = () => app.texts().join("\n");
+    await app.waitUntil(() => texts().includes("iroh's public relays, in place of the relays your workspaces name, which don't answer or this device hasn't taken yet"));
+    expect(texts()).toContain("Analytical Engine names relay.pikibun.com: this device uses them.");
+  });
+
   test("Relays says when the device's workspaces name the relays it uses", async () => {
     const app = await openSettings("relays", {
       [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: { relays: ["https://relay.example.com/", "https://relay.pikibun.com/"], conflict: true,
