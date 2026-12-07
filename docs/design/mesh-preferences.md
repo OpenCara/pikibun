@@ -31,8 +31,8 @@ Settings › Profile has a **Backup** section, between the recovery code and the
     copy it somewhere that isn't the device.
   - With no data folder, the text is handed to the share sheet if it is at most 1 MiB, the most one takes; otherwise
     the section offers to copy it. It offers that too where saving failed, so that nothing has to be typed again.
-  - Native Shell (0.7.2) has no dialog that saves a file where its user chooses: the share sheet and the data folder
-    are what it has. So a copy stays in the data folder after it was shared, sealed as it was saved; a later backup on
+  - Native Shell (0.7.2, 0.8.1 too) has no dialog that saves a file where its user chooses: the share sheet (since
+    0.8, `nsh-extra`'s, on iPhones, Macs and Android) and the data folder are what it has. So a copy stays in the data folder after it was shared, sealed as it was saved; a later backup on
     the same day replaces it.
 - **Keeping it in an account** is a row of the section: where one of the person's hosts is signed in to an account
   service, it names the service and the backup it keeps, and keeps the one this device seals there through that host

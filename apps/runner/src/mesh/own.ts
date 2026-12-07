@@ -11,6 +11,7 @@ import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { CredentialRefused, credentialSummary, parseCredentials, parseRemoved, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
 import { GitHubApi } from "./github.js";
+import { validRepositoryName } from "../../../../packages/shared/src/repositories.js";
 import { GitHubDeviceSignIns } from "./github-device.js";
 import type { HostFacet } from "./host-settings.js";
 import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
@@ -124,11 +125,16 @@ export class OwnRequests {
       return this.forget(id);
     }
     if (action === "credential-repositories") {
-      const id = fields(body, ["id"])?.id;
-      const credential = (await this.credentials.list()).find(item => item.id === id);
+      const input = fields(body, ["id", "fullName"]);
+      const fullName = input?.fullName;
+      if (fullName !== undefined && !validRepositoryName("github", fullName)) {
+        throw new RunnerError(400, "A repository is looked up by its owner/name");
+      }
+      const credential = (await this.credentials.list()).find(item => item.id === input?.id);
       if (!credential) throw new RunnerError(404, "This host keeps no credential with that ID");
       if (credential.provider !== "github") throw new RunnerError(501, "An account's repositories are listed for github.com alone: add a repository by its address");
-      return new GitHubApi(credential.token).repositories();
+      const api = new GitHubApi(credential.token);
+      return fullName ? api.repository(fullName) : api.repositories();
     }
     if (action === "preferences") {
       const theirs = parseKeptPreferences(fields(body, ["preferences"])?.preferences);

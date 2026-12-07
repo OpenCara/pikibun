@@ -43,7 +43,7 @@ export interface InstructionsInput {
   memory?: WorkspaceMemoryPrompt;
 }
 
-export const sudoInstructions = "This session runs on its host itself, as its owner, in their private workspace. To run a command as root, "
+export const sudoInstructions = "This session runs on its host itself, as its owner, who alone works in it. To run a command as root, "
   + "use sudo -A (--askpass), from any tool that runs a program, such as python {program: \"python3\", args: [\"-c\", "
   + "\"import subprocess; subprocess.run([\\\"sudo\\\", \\\"-A\\\", \\\"apt-get\\\", \\\"install\\\", \\\"-y\\\", \\\"make\\\"], check=True)\"]}: "
   + "sudo then asks the host's owner for their password in Pikibun, in a box of its own beside the chat, showing them the command, "

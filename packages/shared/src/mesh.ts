@@ -149,6 +149,7 @@ export type MeshRequest =
   | { type: "join-asks"; workspace: string }
   | { type: "join-refuse"; workspace: string; person: string }
   | { type: "sessions"; person: string; workspace: string }
+  | { type: "sessions-changed"; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
     from?: MeshParcelSource }
   | { type: "parcel"; person: string; id: string; done?: true; session?: string }
@@ -174,9 +175,11 @@ export type MeshRelayRequest = Extract<MeshRequest, { type: "relay" }>;
 export type MeshBundleRequest = Extract<MeshRequest, { type: "bundle" }>;
 export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
 export type MeshLentRequest = Extract<MeshRequest, { type: "lent" }>;
-export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest>;
+export type MeshSessionsChangedRequest = Extract<MeshRequest, { type: "sessions-changed" }>;
+export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest
+  | MeshSessionsChangedRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "own", "notifications", "through", "relay", "bundle", "parcel", "lent"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "sessions-changed", "own", "notifications", "through", "relay", "bundle", "parcel", "lent"];
 
 export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent"];
 
@@ -393,6 +396,7 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)) {
     return { type: "sessions", person: input.person, workspace: input.workspace };
   }
+  if (input.type === "sessions-changed" && only(input, ["type", "workspace"]) && text(input.workspace, LOG_ID)) return { type: "sessions-changed", workspace: input.workspace };
   if (input.type === "lent" && only(input, ["type", "person", "workspace", "offer", "action"], ["session", "owner", "body"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
     && text(input.offer, REPOSITORY_ID) && (meshLentActions as readonly unknown[]).includes(input.action) && (input.session === undefined || text(input.session, HOSTED_SESSION_ID))
     && (input.owner === undefined || text(input.owner, LOG_ID)) && (input.body === undefined || input.body === true)) {

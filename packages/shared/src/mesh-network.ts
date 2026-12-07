@@ -1,4 +1,4 @@
-import { relayDescription, relayHost, relayKind } from "./mesh-relays.js";
+import { irohRelay, relayDescription, relayHost, relayKindLabel } from "./mesh-relays.js";
 import type { MeshPath } from "./mesh-transport.js";
 
 export type MeshNetwork = "local" | "lan" | "tailscale" | "zerotier" | "internet";
@@ -176,13 +176,13 @@ export function relayName(address: string | undefined): string | undefined {
   return address && relayUrl(address) ? relayHost(address) : undefined;
 }
 
-export function publicRelayLink(link: MeshLink | undefined): boolean {
-  return link?.method === "relay" && link.address !== undefined && relayKind(link.address) === "public";
+export function irohRelayLink(link: MeshLink | undefined): boolean {
+  return link?.method === "relay" && link.address !== undefined && irohRelay(link.address);
 }
 
 export function meshLinkMethod(link: MeshLink): string {
   const relay = link.method === "relay" ? relayName(link.address) : undefined;
-  const kind = relay ? (relayKind(link.address!) === "public" ? " (iroh's, public)" : " (private)") : "";
+  const kind = relay ? ` (${relayKindLabel(link.address!)})` : "";
   const time = link.rttMs === undefined ? "" : `, ${link.rttMs} ms`;
   return `${meshMethodNames[link.method]}${relay ? ` through ${relay}${kind}` : ""}${time}`;
 }

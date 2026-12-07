@@ -3,6 +3,7 @@ import { createMeshDoor, type MeshDoor } from "./mesh-api";
 import type { FollowedView, MeshClient } from "./mesh-client";
 import { MeshError, type MeshRelays } from "../../shared/src/mesh-endpoint";
 import { validRelayUrl } from "../../shared/src/mesh";
+import { PUBLIC_RELAYS } from "../../shared/src/mesh-relays";
 import type { MeshKeep } from "../../shared/src/mesh-storage";
 
 type Answer = { ok: true; value: unknown } | { ok: false; status: number; code: string; message: string };
@@ -11,12 +12,12 @@ async function pageRelays(): Promise<MeshRelays> {
   let named: unknown;
   try {
     const response = await fetch(new URL("mesh.json", document.baseURI), { cache: "no-store" });
-    if (!response.ok) return "default";
+    if (!response.ok) return [...PUBLIC_RELAYS];
     named = (await response.json() as { relays?: unknown } | null)?.relays;
   } catch {
-    return "default";
+    return [...PUBLIC_RELAYS];
   }
-  if (named === undefined) return "default";
+  if (named === undefined) return [...PUBLIC_RELAYS];
   if (!Array.isArray(named) || !named.length || !named.every(validRelayUrl)) throw new Error("This page's mesh.json names its relays as a list of https:// addresses, and this one doesn't.");
   return named as string[];
 }
@@ -29,6 +30,7 @@ function refusal(error: unknown): Answer {
 
 export interface MeshPageEvents {
   changed(): void;
+  sessions?(): void;
   shown(frame: { id: number; view: FollowedView["view"]; revision: string }): void;
 }
 
@@ -46,7 +48,9 @@ export function openMeshPage(events: MeshPageEvents, open: MeshPageOpener): Mesh
       if (!await ed25519()) throw new Error("This browser can't be one of your devices: it has no Ed25519 in WebCrypto. Chrome 137, Firefox 129 and Safari 17, or later, do.");
       const { client } = await open(name, await pageRelays());
       client.onChange(() => events.changed());
-      return { client, door: createMeshDoor({ client }) };
+      const door = createMeshDoor({ client });
+      door.onSessions(() => events.sessions?.());
+      return { client, door };
     })();
     starting.catch(() => { starting = undefined; });
     return starting;

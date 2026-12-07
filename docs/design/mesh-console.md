@@ -92,8 +92,9 @@ starts without the console and says why, since signing in and the web app don't 
 
 ## The relay
 
-**Built**: the console answers a relay's access requests, `relay.pikibun.com`'s, for the workspaces an administrator
-shares it with ([how](mesh-relays.md#relaypikibuncom)): the nearest thing to ZeroTier's authorising of a member, at
+**Built**: the console answers a private relay's access requests, for the workspaces an administrator shares it with
+([how](mesh-relays.md#a-private-relay-that-asks-the-console); `relay.pikibun.com` was one, and is now public and asks
+nothing): the nearest thing to ZeroTier's authorising of a member, at
 the transport and not as an authority. The page's **Relay** card shows whether the relay answers its ping, which
 workspaces are shared with **Share the relay** and **Stop sharing**, **Open for 15 minutes** for a device the logs
 don't name yet, how many devices are admitted, when the relay last asked, and the devices it refused lately

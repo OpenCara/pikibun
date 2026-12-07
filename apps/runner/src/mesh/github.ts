@@ -193,6 +193,12 @@ function fit(view: GitHubIssueView): GitHubIssueView {
 
 const sharedMemory = new GitHubMemory();
 
+const moved = (status: number) => status === 301 || status === 302 || status === 307 || status === 308;
+
+class GitHubMoved extends RunnerError {
+  constructor() { super(502, "GitHub could not complete the read. Try again later"); }
+}
+
 export class GitHubApi {
   constructor(private readonly token: string, private readonly memory: GitHubMemory = sharedMemory) {}
 
@@ -224,6 +230,7 @@ export class GitHubApi {
       if (response.status === 401) throw new RunnerError(409, "GitHub no longer accepts the credential this host uses for it: its person replaces it (pikibun mesh credential github.com)");
       if (limited) throw new RunnerError(429, rateLimitText(this.memory.limit(this.token, response)));
       if (response.status === 404 || response.status === 410) throw new RunnerError(404, "GitHub has no such issue or pull request in this repository, or the credential this host uses can't read it");
+      if (moved(response.status)) throw new GitHubMoved();
       if (response.status === 403) throw new RunnerError(403, "The credential this host uses for GitHub cannot read this repository");
       throw new RunnerError(502, "GitHub could not complete the read. Try again later");
     }
@@ -414,6 +421,19 @@ export class GitHubApi {
       truncated = found.length >= most;
     }
     return { repositories: found.slice(0, most), truncated: truncated || found.length > most };
+  }
+
+  async repository(fullName: string): Promise<{ repositories: { id: string; fullName: string; defaultBranch: string; private: boolean }[]; truncated: boolean }> {
+    let value: Record<string, unknown>;
+    try { value = record((await this.get(`/repos/${fullName}`, 1024 * 1024)).value); }
+    catch (error) {
+      if (error instanceof GitHubMoved) throw new RunnerError(404, `GitHub has moved ${fullName}: it was renamed or transferred, so look it up by its new owner/name`);
+      if (error instanceof RunnerError && error.status === 404) throw new RunnerError(404, `GitHub has no repository ${fullName}, or this account can't read it`);
+      throw error;
+    }
+    const found = string(value.full_name);
+    if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(found)) throw new RunnerError(502, "GitHub returned an unexpected repository");
+    return { repositories: [{ id: String(integer(value.id) ?? found), fullName: found, defaultBranch: string(value.default_branch) || "main", private: value.private === true }], truncated: false };
   }
 
   async defaultBranch(fullName: string): Promise<string> {

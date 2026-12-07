@@ -171,7 +171,7 @@ test("a person's preferences go between their own devices through their own host
   const workspaces = await phone.client.workspaces();
   assert.equal(workspaces.length, 1);
   const hidden = await put<{ workspaces: MeshWorkspace[] }>(phone.api, `/api/workspaces/${ws}/hidden`, { hidden: true });
-  assert.deepEqual(hidden.workspaces.map(item => [item.id, item.hidden === true]), [[ws, true]]);
+  assert.deepEqual(hidden.workspaces.filter(item => !item.personal).map(item => [item.id, item.hidden === true]), [[ws, true]]);
   await until(() => values(laptop), found => found.hiddenWorkspaces?.[0] === ws, "hiding a workspace reaching the laptop");
 
   const { person } = await desktop.logs.me();
@@ -186,7 +186,7 @@ test("a person's preferences go between their own devices through their own host
   await tablet.client.sync();
   await tablet.client.sharePreferences();
   assert.deepEqual((await tablet.api<{ preferences: Preferences }>("/api/me/preferences")).preferences, { theme: "dark", language: "ko", hiddenWorkspaces: [ws] }, "a new device of theirs gets them");
-  assert.deepEqual((await tablet.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.map(item => item.hidden === true), [true]);
+  assert.deepEqual((await tablet.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.filter(item => !item.personal).map(item => item.hidden === true), [true]);
 
   assert.equal(await cy.logs.keep.read(PREFERENCES_FILE), undefined, "another member's host keeps none of them");
   await assert.rejects(askOwn(cy.endpoint, cy.person, laptop.address(), "preferences", { preferences: {} }), refused(404, /another person's/));

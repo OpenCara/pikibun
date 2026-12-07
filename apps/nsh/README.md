@@ -272,8 +272,8 @@ Where a phone is pushed to, the iPhone app, while open, shows from the feed only
 already pushed (`pushed` in the feed), so a notification never shows twice on it.
 
 `nsh-extra` is a Rust module, and an app that lists one builds every target from source. So `nsh.json` lists none:
-`scripts/nsh.mjs` adds it for `--target ios` alone, and the app imports it at run time (`pushModule`), finding none
-in every other build. See [upstream workarounds](../../docs/design/upstream-workarounds.md). Building for iOS
+`scripts/nsh.mjs` adds it, with `push` and `share`, for `--target ios`, `macos` and `android`, and the app imports it
+at run time (`pushModule`, on iOS only, and `shareModule`), finding none in every other build. See [upstream workarounds](../../docs/design/upstream-workarounds.md). Building for iOS
 (`pnpm nsh run --target ios`, `pnpm nsh package App.tsx --target ios`) therefore needs the Rust toolchain with the
 `aarch64-apple-ios` target (`aarch64-apple-ios-sim` for the simulator). `tests/push.test.tsx` runs the app against a
 stand-in for the module (`tests/harness/push.tsx`), since the headless runner doesn't link it.

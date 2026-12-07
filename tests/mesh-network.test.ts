@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { MeshEndpoint } from "../packages/shared/src/mesh-endpoint.js";
-import { meshInterfaces, meshLink, meshLinkMethod, meshLinkSentence, meshLinkSummary, meshNetworkOf, pathAddress, publicRelayLink, steadyAddresses } from "../packages/shared/src/mesh-network.js";
+import { meshInterfaces, meshLink, meshLinkMethod, meshLinkSentence, meshLinkSummary, meshNetworkOf, pathAddress, irohRelayLink, steadyAddresses } from "../packages/shared/src/mesh-network.js";
 
 test("an address says which network it is on", () => {
   const cases: [string, string | undefined][] = [
@@ -64,17 +64,17 @@ test("a link says its network and method, in words", () => {
 
   const relayed = meshLink({ kind: "relay", rttMs: 80, address: "https://relay.pikibun.com/" });
   assert.deepEqual(relayed, { method: "relay", network: "internet", address: "https://relay.pikibun.com/", rttMs: 80 });
-  assert.equal(meshLinkSummary(relayed), "Internet · Relay through relay.pikibun.com (private), 80 ms");
-  assert.equal(meshLinkSentence(relayed), "through Pikibun's private relay relay.pikibun.com");
+  assert.equal(meshLinkSummary(relayed), "Internet · Relay through relay.pikibun.com (Pikibun's, public), 80 ms");
+  assert.equal(meshLinkSentence(relayed), "through Pikibun's public relay relay.pikibun.com");
   assert.equal(meshLinkMethod(meshLink({ kind: "relay" })), "Relay");
   assert.equal(meshLinkSentence(meshLink({ kind: "relay" })), "through a relay");
   assert.equal(meshLinkSummary(meshLink({ kind: "relay", address: "http://192.168.1.2:3340/" })), "LAN · Relay through 192.168.1.2:3340 (private)");
   const iroh = meshLink({ kind: "relay", rttMs: 40, address: "relay:https://euc1-1.relay.n0.iroh.link./" });
   assert.equal(meshLinkSummary(iroh), "Internet · Relay through euc1-1.relay.n0.iroh.link (iroh's, public), 40 ms");
   assert.equal(meshLinkSentence(iroh), "through iroh's public relay euc1-1.relay.n0.iroh.link");
-  assert.equal(publicRelayLink(iroh), true);
-  assert.equal(publicRelayLink(relayed), false);
-  assert.equal(publicRelayLink(lan), false);
+  assert.equal(irohRelayLink(iroh), true);
+  assert.equal(irohRelayLink(relayed), false, "Pikibun's public relay is the default, and not one of iroh's");
+  assert.equal(irohRelayLink(lan), false);
 
   const tailnet = meshLink({ kind: "direct", address: "100.101.102.103:41641" });
   assert.equal(meshLinkSummary(tailnet), "Tailscale · Direct");

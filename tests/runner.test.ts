@@ -569,7 +569,7 @@ test("in the private workspace, the host owner's session on the host asks them f
   await send("elsewhere", "echo \"askpass=${SUDO_ASKPASS:-none}\"");
   await idle(session);
   assert.match((await ranCommands(session)).at(-1)!.result ?? "", /askpass=none/, "outside the private workspace commands get no helper");
-  await assert.rejects(answer("test:alice", { id: "anything", password: "hunter2" }), /private workspace/);
+  await assert.rejects(answer("test:alice", { id: "anything", password: "hunter2" }), /personal sessions/);
   assert.deepEqual(await answer("test:alice", { id: "anything", decline: true }), { answered: false }, "a decline is taken, and finds no prompt");
   assert.doesNotMatch((session as unknown as { agentInstructions(mode: string): string }).agentInstructions("write"), /sudo -A/);
 });

@@ -26,7 +26,7 @@ test("the page's policy lets Native Shell's web runtime start, and no more", () 
   assert.doesNotMatch(policy, /'unsafe-eval'|'sha256-|'nonce-/, "no eval, no hashes or nonces");
   assert.equal(directive(policy, "frame-src"), "frame-src 'self' https://*.trycloudflare.com", "frames: the runtime's own, and a session's app through its quick tunnel");
   assert.doesNotMatch(policy.split("; ").filter(item => !item.startsWith("frame-src ")).join("; "), /\*/, "no wildcard but the quick tunnels' subdomains");
-  assert.equal(directive(policy, "connect-src"), "connect-src 'self' blob: data:", "requests go to this server only");
+  assert.equal(directive(policy, "connect-src"), "connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com", "requests go to this server, and the page's mesh to relay.pikibun.com, and nowhere else");
   for (const kept of ["object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'", "form-action 'self'", "default-src 'self'"]) {
     assert.ok(policy.split("; ").includes(kept), kept);
   }

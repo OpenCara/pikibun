@@ -134,6 +134,8 @@ With [Workspace management](extensions.md#workspace-management-pikiworkspace) (`
 
 ## Your private workspace
 
+> **In the mesh** there is no private workspace: your **Personal** sessions take its place. They are in no workspace, run directly on your own hosts, and only your devices reach them. See [Personal sessions](design/mesh-personal-sessions.md).
+
 Every account has one workspace that is its alone, named **Private** at first (you can rename it under **General → Rename**) and marked with a lock. It is pinned at the top of the sidebar, above the workspaces you create or join, and it is where **New session** starts until you choose another. Pikibun makes it the first time you open the app, for new accounts and existing ones alike.
 
 - Nobody else can join it: it takes no members (**Add member** is refused) and has no invite link, and your hosts can't be shared into it. Its page under **Settings → Workspaces** has no **Members** section.
