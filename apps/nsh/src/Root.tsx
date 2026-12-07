@@ -22,11 +22,11 @@ import { applyStoredLanguage } from "./lib/language";
 import { appearanceAppliers, applyStoredAppearance } from "./settings/Appearance";
 import { followPreferences } from "./lib/preferences";
 import { findSection, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
-import { canCreateSessions, findMeshRow, meshRefusal, shortId, type PaletteSession } from "./shared";
+import { canCreateSessions, shortId, type PaletteSession } from "./shared";
 import { SharedSession } from "./screens/SharedSession";
 import { layout, palette } from "./theme";
 import { Logo } from "./logo";
-import { Banner, IconButton, IdentityBadge, Loading, NavItem } from "./ui";
+import { IconButton, IdentityBadge, Loading, NavItem } from "./ui";
 
 const NEW_SESSION_KEY = "mod+shift+o";
 const COMMANDS_KEY = "mod+k";
