@@ -1,5 +1,5 @@
 # iroh's relay at relay.pikibun.com (or any name relay.toml gives it): Pikibun's public relay, open to everyone, which
-# every host and app uses where none of its workspaces names relays (PUBLIC_RELAYS, packages/shared/src/mesh-relays.ts).
+# every workspace names until its owners and admins choose others (DEFAULT_WORKSPACE_RELAYS, packages/shared/src/mesh-relays.ts).
 # The runbook is docs/relays.md, "relay.pikibun.com".
 #
 # Before the first start: point relay.pikibun.com's A (and AAAA) record at this computer, with no proxy in front (the

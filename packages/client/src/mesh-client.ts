@@ -27,8 +27,8 @@ import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
-import { RelayFollower, workspacesRelays } from "../../shared/src/mesh-relay-policy";
-import { followsPolicy, relayPolicy, type RelayPlace, type RelayPolicy } from "../../shared/src/mesh-relays";
+import { RelayFollower } from "../../shared/src/mesh-relay-policy";
+import { followsPolicy, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, type RelayPlace, type RelayPolicy } from "../../shared/src/mesh-relays";
 import type { SessionView, WorkspaceRole } from "../../shared/src/types";
 import type { DeviceKind } from "../../shared/src/user-log";
 import { applyViewPatch, isPatchableView, isViewPatch } from "../../shared/src/view-patch";
@@ -229,12 +229,12 @@ export class MeshClient {
     return this.#relays.check();
   }
 
-  async workspaceRelays(workspace: string): Promise<{ relays: string[]; manages: boolean; hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] }> {
+  async workspaceRelays(workspace: string): Promise<{ relays: string[]; chosen: boolean; manages: boolean; hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] }> {
     const id = await this.logs.current(workspace);
     const state = await this.logs.store.workspace(id);
     if (!state) throw new MeshError(404, "This device keeps no such workspace");
-    const own = (await workspacesRelays(this.logs)).find(item => item.workspace === id);
-    const policy = own ? relayPolicy([own]) : undefined;
+    const own = workspaceRelaysOf(state.settings[WORKSPACE_RELAYS_SETTING]);
+    const policy = relayPolicy([{ workspace: id, name: id, ...own }]);
     const { person } = await this.logs.me();
     const role = state.roles[person];
     const hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] = [];
@@ -246,7 +246,7 @@ export class MeshClient {
         hosts.push({ device: device.key, name: device.name, person: member, ...(relay ? { relay } : {}), follows: policy ? followsPolicy(relay, policy) : true });
       }
     }
-    return { relays: own?.relays ?? [], manages: role === "owner" || role === "admin", hosts: hosts.sort((left, right) => left.name.localeCompare(right.name) || left.device.localeCompare(right.device)) };
+    return { relays: own.relays, chosen: own.chosen, manages: role === "owner" || role === "admin", hosts: hosts.sort((left, right) => left.name.localeCompare(right.name) || left.device.localeCompare(right.device)) };
   }
 
   onChange(listener: () => void): () => void {

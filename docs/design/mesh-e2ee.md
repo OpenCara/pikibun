@@ -63,13 +63,13 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    travels over iroh. Checked by `tests/mesh-moves.test.ts`: what a host and a folder keep shows nothing of the
    backup, a backup sealed by another key and another backup's file in its place are refused, and moves, backups and
    restores through the app work as before.
-3. **Relays learn who talks to whom.** By default hosts and apps use Pikibun's public relay, `relay.pikibun.com`. They
+3. **Relays learn who talks to whom.** By default a workspace names Pikibun's public relay, `relay.pikibun.com`, for its members' hosts and apps. They
    read nothing, but learn the graph of a team's devices, their addresses and their activity. A private relay
    (`pikibun connect --serve-relay`) narrows that to whoever runs it.
    **Built** ([a workspace's relays](mesh-relays.md#a-workspaces-relays)): a workspace's owners and admins name
    the relays every device of its members uses, hosts, apps and browsers, in the workspace's log; each device opens
    its endpoint again with them, with the same key, as it hears of them. A device none of whose workspaces names relays
-   uses `relay.pikibun.com` (a browser, its page's), and no device chooses its own any more: Settings → Relays shows
+   uses iroh's public relays (a browser, its page's), and no device chooses its own any more: Settings → Relays shows
    what is in use, and `--relay` and `PIKIBUN_MESH_RELAYS` are ignored but for `none`. **Proposed**: the owner
    chose this, as E2EE keeps every relay from reading what it carries; what a relay learns is then the workspace's
    admins' to decide. Where a connection to a host goes through a relay, the Hosts list and the host's page name it

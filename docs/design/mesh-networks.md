@@ -25,7 +25,7 @@ own. What a team has is a workspace, and a workspace already has what a network 
 | A unique ID | Its log's ID: the hash of its founding operation, 43 characters, which `pikibun mesh create` prints |
 | Its members | The people its log gives a role, and through each person's log, their devices: the network's peers |
 | Its administrators | Its owners and admins, ranked as [who may change whom](mesh-log.md#who-may-change-whom) says |
-| Who carries its traffic | The relays its hosts sign, and `relay.pikibun.com` where none names others ([the relay](mesh-relays.md#relaypikibuncom)) |
+| Who carries its traffic | The relays its hosts sign, which are `relay.pikibun.com` until its owners and admins choose others ([the relay](mesh-relays.md#relaypikibuncom)) |
 
 So a **network** is the name the console and the app give a workspace when they manage its peers, and its **network
 ID** is the workspace's log ID. No second ID is made: a second one would need a place that keeps the two together,

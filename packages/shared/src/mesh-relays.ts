@@ -19,9 +19,9 @@ export const IROH_RELAYS: readonly string[] = [
   "https://usw1-1.relay.n0.iroh.link./",
 ];
 
-export const PUBLIC_RELAYS: readonly string[] = [PIKIBUN_RELAY];
+export const PUBLIC_RELAYS: readonly string[] = [...IROH_RELAYS];
 
-export const PUBLIC_RELAYS_NAME = "Pikibun's public relay, relay.pikibun.com";
+export const DEFAULT_WORKSPACE_RELAYS: readonly string[] = [PIKIBUN_RELAY];
 
 export function publicRelays(): string[] {
   return [...PUBLIC_RELAYS];
@@ -101,6 +101,7 @@ export interface WorkspaceRelays {
   workspace: string;
   name: string;
   relays: string[];
+  chosen?: boolean;
 }
 
 export interface RelayPolicy {
@@ -113,7 +114,7 @@ export interface RelayPolicy {
 export function parseWorkspaceRelays(value: unknown): string[] | undefined {
   const relays = (value as { relays?: unknown } | null)?.relays;
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "relays") || !Array.isArray(relays)) return undefined;
-  if (!relays.length || relays.length > MOST_NAMED_RELAYS) return undefined;
+  if (relays.length > MOST_NAMED_RELAYS) return undefined;
   const urls: string[] = [];
   for (const item of relays) {
     if (typeof item !== "string" || relayProblem(item)) return undefined;
@@ -123,8 +124,12 @@ export function parseWorkspaceRelays(value: unknown): string[] | undefined {
   return urls;
 }
 
+export function workspaceRelaysOf(value: unknown): { relays: string[]; chosen: boolean } {
+  const relays = value === undefined || value === null ? undefined : parseWorkspaceRelays(value);
+  return relays ? { relays, chosen: true } : { relays: [...DEFAULT_WORKSPACE_RELAYS], chosen: false };
+}
+
 export function workspaceRelaysProblem(given: readonly string[]): string | undefined {
-  if (!given.length) return "Name at least one relay, or take the workspace's relays away";
   if (given.length > MOST_NAMED_RELAYS) return `Name at most ${MOST_NAMED_RELAYS} relays`;
   for (const url of given) {
     const problem = relayProblem(url);
@@ -140,7 +145,7 @@ export function workspaceRelaysValue(given: readonly string[]): { relays: string
 const sameSet = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every(url => right.includes(url));
 
 export function relayPolicy(set: readonly WorkspaceRelays[], place: RelayPlace = {}): RelayPolicy | undefined {
-  const from = set.filter(item => item.relays.length);
+  const from = set.filter(item => item.relays.length && !(place.browser && item.chosen === false));
   if (!from.length) return undefined;
   const all: string[] = [];
   for (const item of from) for (const url of item.relays) if (!all.includes(url)) all.push(url);

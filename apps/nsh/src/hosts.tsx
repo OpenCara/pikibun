@@ -62,7 +62,7 @@ function methodHint(link: MeshLink): string {
     const kind = !named ? "" : irohRelay(named)
       ? " iroh's makers run it for everyone, rate-limited: it learns which devices talk to which, from which addresses, when and how much."
       : pikibunRelay(named)
-        ? " Pikibun runs it for everyone, the relay every device uses where its workspaces name none: it learns which devices talk to which, from which addresses, when and how much."
+        ? " Pikibun runs it for everyone, the relay a workspace uses unless its owners and admins choose others: it learns which devices talk to which, from which addresses, when and how much."
         : " Only whoever runs it learns which devices talk to which, from which addresses, when and how much.";
     return `Through ${through}, as no direct path was found (yet): it carries the encrypted traffic, and sees who talks to whom, never what.${kind}`;
   }

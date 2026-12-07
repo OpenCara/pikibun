@@ -160,25 +160,25 @@ own), and a host that is somebody's in earnest has other devices or workspaces.
 ## The public relays
 
 **Changed**: the owner first asked for a public relay at `relay.pikibun.com`, listed first, then made it private,
-for the workspaces its administrator shares it with, and now made it the public relay, the only one a host and an app
-use by default ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)).
+for the workspaces its administrator shares it with, and now made it public again, as the relay every workspace
+names by default, which its owners and admins keep or remove ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)).
 
-- **A host and an app use the public relay where none of their workspaces names relays**: `relay.pikibun.com`
-  alone (`PUBLIC_RELAYS`, in `packages/shared/src/mesh-relays.ts`), open to everyone. iroh's four public relays
-  (`IROH_RELAYS`) aren't listed beside it: iroh keeps as its home the one that answers fastest, which would often be
-  iroh's. A workspace's owners and admins may name others ([a workspace's relays](mesh-relays.md#a-workspaces-relays)).
-  Where `relay.pikibun.com` is down, a device that uses it alone is reached only by a direct path. The host's address names its home relay,
-  in its person's log, in its answer nearby and in its token's code, and a peer dials the host there whatever relays
-  the peer itself uses. That is what "a host lists itself on a relay" comes to: iroh keeps one home relay, not a
-  place on several.
-- **What it replaces**: iroh's own public relays, the four `IROH_RELAYS` names. A test checks that the four listed
-  are the ones iroh's binding names, so a change there is seen; a browser whose page names no relays still uses them.
+- **A host and an app use the public relays where none of their workspaces names relays**: iroh's four
+  (`PUBLIC_RELAYS`, in `packages/shared/src/mesh-relays.ts`). A workspace names `relay.pikibun.com` until its owners
+  and admins choose others or none ([a workspace's relays](mesh-relays.md#a-workspaces-relays)), so in practice an
+  enrolled device uses it, and iroh's only while it enrols or where its workspaces named none. iroh connects to the
+  one that answers first as its home and keeps it, so a relay that is down or not yet set up is passed over. The
+  host's address names its home relay, in its person's log, in its answer nearby and in its token's code, and a peer
+  dials the host there whatever relays the peer itself uses. That is what "a host lists itself on a relay" comes
+  to: iroh keeps one home relay, not a place on several.
+- **What it replaces**: iroh's own public relays alone, which are the same four. A test checks that the four listed
+  are the ones iroh's binding names, so a change there is seen.
 - **No longer named on a host**: `--relay URL` and `PIKIBUN_MESH_RELAYS` are ignored but for `none`, since a
   workspace's owners and admins name the relays. Where no workspace names any, the app's own builds use the public
-  relay, and the web build what its `mesh.json` names, or iroh's (a page's relays must be allowed by its Content
+  relays, and the web build what its `mesh.json` names, or iroh's (a page's relays must be allowed by its Content
   Security Policy, so whoever serves it chooses them).
-- **A relay learns who talks to whom**, and nothing of what they say; Pikibun's learns it of every device that uses
-  it, which is every device whose workspaces name no relays.
+- **A relay learns who talks to whom**, and nothing of what they say; Pikibun's learns it of every device of the
+  workspaces that keep the default.
   It runs as iroh's own relay server with QUIC address discovery, which is what lets two peers behind NAT find a
   direct path ([what iroh costs](mesh.md#what-iroh-costs)).
 

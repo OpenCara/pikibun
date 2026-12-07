@@ -47,7 +47,7 @@ import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
 import { FORMER_AT_ONCE, type FormerBrought, type FormerSessions } from "../../../packages/shared/src/mesh-former.js";
 import { KEYCHAIN_FILE, keychainNames, keychainOf, sealState, StateSeal, systemKeychain, unsealState } from "./mesh/sealed.js";
 import { diskEncryption, diskWarning } from "./disk-encryption.js";
-import { parseWorkspaceRelays, relayDescription, WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../../packages/shared/src/mesh-relays.js";
+import { DEFAULT_WORKSPACE_RELAYS, relayDescription, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../../../packages/shared/src/mesh-relays.js";
 import { ConnectorSetupError } from "./protocol.js";
 
 const HELP = `Usage: pikibun mesh <command> [options]
@@ -179,10 +179,10 @@ Workspaces:
                           for subdomains) with the package registries unless
                           --no-registries. Without one, show it
   relays WORKSPACE [RELAY...]
-                          The relays every device of its members uses: as an owner
-                          or admin, name them by their addresses, or take them away
-                          with --clear, for relay.pikibun.com. Without one, show
-                          them
+                          The relays every device of its members uses, relay.pikibun.com
+                          by default: as an owner or admin, name them by their
+                          addresses, --none for none (iroh's public relays), or
+                          --clear for the default again. Without one, show them
   offers WORKSPACE        What its members offer it (hosts and credentials), and what its
                           owners and admins answered
   accept WORKSPACE OFFER  As an owner or admin, accept an offer, named by its ID, the
@@ -411,8 +411,8 @@ Options:
 A code works once, for 15 minutes, and only while the host that showed it is running:
 where no host runs, "enrol" and "invite" wait for it to be used.
 
-A host uses the relays its workspaces name ("relays" above), and Pikibun's public
-relay, relay.pikibun.com, where none does.
+A host uses the relays its workspaces name ("relays" above), relay.pikibun.com unless
+a workspace's owners and admins chose others, and iroh's public relays where none names any.
 `;
 
 const WAIT_FOR_CODE_MS = 15 * 60_000;
@@ -986,7 +986,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
     "passphrase-file": { type: "string" }, replace: { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
-    delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" }, all: { type: "boolean" }, clear: { type: "boolean" },
+    delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" }, all: { type: "boolean" }, clear: { type: "boolean" }, none: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -1557,21 +1557,25 @@ export async function meshMain(given: string[], write: Write = text => { process
   if (command === "relays" && rest.length >= 1) {
     const { logs, workspace } = await workspaceOf(context, rest[0]!);
     const shown = (relays: readonly string[]) => relays.map(url => relayDescription(url)).join(", ");
-    if (rest.length === 1 && !values.clear) {
-      const relays = parseWorkspaceRelays((await logs.store.workspace(workspace))?.settings[WORKSPACE_RELAYS_SETTING]);
-      write(relays ? `Every device of its members is reached through ${shown(relays)}.\n` : "It names no relays: its members' devices use Pikibun's public relay, relay.pikibun.com, or those another of their workspaces names.\n");
+    if (rest.length === 1 && !values.clear && !values.none) {
+      const { relays, chosen } = workspaceRelaysOf((await logs.store.workspace(workspace))?.settings[WORKSPACE_RELAYS_SETTING]);
+      write(!relays.length ? "It names no relays: its members' devices use iroh's public relays, or those another of their workspaces names.\n"
+        : `Every device of its members is reached through ${shown(relays)}${chosen ? "" : ", the default"}.\n`);
       const status = await runningHost(context.directory);
       if (status) write(`This host is reached ${status.address.relay ? `through ${relayDescription(status.address.relay)}` : "through no relay"}.\n`);
       return;
     }
-    if (values.clear && rest.length > 1) throw new ConnectorSetupError("relays WORKSPACE --clear takes no relay.");
-    const given = rest.slice(1);
+    if ((values.clear || values.none) && rest.length > 1) throw new ConnectorSetupError(`relays WORKSPACE --${values.clear ? "clear" : "none"} takes no relay.`);
+    if (values.clear && values.none) throw new ConnectorSetupError("Choose --clear, for the default relay, or --none, for no relay.");
+    const given = values.none ? [] : rest.slice(1);
     const problem = values.clear ? undefined : workspaceRelaysProblem(given);
     if (problem) throw new ConnectorSetupError(`${problem}.`.replace(/\.\.$/, "."));
     const value = values.clear ? null : workspaceRelaysValue(given);
     const announced = await act<Announced>(context, { type: "setting", workspace, key: WORKSPACE_RELAYS_SETTING, value }, "dial");
-    write(`${value ? `Every device of its members is reached through ${shown(value.relays)} from when it hears of this, within a minute while it runs. Each relay must let the workspace's members through.`
-      : "Its members' devices use Pikibun's public relay, relay.pikibun.com, again, or those another of their workspaces names, from when they hear of this."}\n${reached(announced)}\n`);
+    const said = !value ? `Every device of its members is reached through ${shown(DEFAULT_WORKSPACE_RELAYS)}, the default, again from when it hears of this, within a minute while it runs.`
+      : !value.relays.length ? "It names no relays: its members' devices use iroh's public relays, or those another of their workspaces names, from when they hear of this."
+        : `Every device of its members is reached through ${shown(value.relays)} from when it hears of this, within a minute while it runs. Each relay must let the workspace's members through.`;
+    write(`${said}\n${reached(announced)}\n`);
     return;
   }
   if (command === "offers" && takes(1)) {

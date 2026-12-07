@@ -65,7 +65,7 @@ export interface MeshStatus {
   updatedAt: string;
 }
 
-export const RETIRED_RELAYS = "A host's relays are no longer chosen where it runs: it uses the relays its workspaces' owners and admins name (Settings → Workspaces → Relays, or \"pikibun mesh relays WORKSPACE RELAY\"), and Pikibun's public relay, relay.pikibun.com, where none does. The relays given here are ignored.";
+export const RETIRED_RELAYS = "A host's relays are no longer chosen where it runs: it uses the relays its workspaces' owners and admins name (Settings → Workspaces → Relays, or \"pikibun mesh relays WORKSPACE RELAY\"), relay.pikibun.com unless they chose others, and iroh's public relays where they named none. The relays given here are ignored.";
 
 export function meshRelays(given?: readonly string[], env: string | undefined = process.env[MESH_RELAYS_ENV], warn?: (line: string) => void): MeshRelays {
   const values = given?.length ? [...given] : (env ?? "").split(",").map(value => value.trim()).filter(Boolean);

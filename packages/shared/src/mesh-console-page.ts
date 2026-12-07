@@ -350,7 +350,7 @@ function relayCard(relay, data) {
         relay.status === "down" && relay.error ? el("div", { class: "small muted", title: relay.error }, relay.error.slice(0, 80)) : null)),
   ];
   if (!relay.answering) {
-    parts.push(el("p", { class: "muted" }, "A public relay: it carries any device and asks this console nothing, as Pikibun's public relay does, which every host and app uses where none of its workspaces names relays. For a private relay that asks this console whom to carry, give the server and the relay the same RELAY_ACCESS_TOKEN."));
+    parts.push(el("p", { class: "muted" }, "A public relay: it carries any device and asks this console nothing, as Pikibun's public relay does, which every workspace names until its owners and admins choose others. For a private relay that asks this console whom to carry, give the server and the relay the same RELAY_ACCESS_TOKEN."));
     parts.push(feedback("relay"));
     return el("div", { class: "card" }, ...parts);
   }

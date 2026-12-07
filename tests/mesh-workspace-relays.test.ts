@@ -12,9 +12,9 @@ import { createMeshDoor } from "../packages/client/src/mesh-api.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { decodeMeshCode } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { followsPolicy, parseWorkspaceRelays, PIKIBUN_RELAY, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
+import { DEFAULT_WORKSPACE_RELAYS, followsPolicy, parseWorkspaceRelays, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
-import { RelayFollower } from "../packages/shared/src/mesh-relay-policy.js";
+import { plainRelays, RelayFollower } from "../packages/shared/src/mesh-relay-policy.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
 const RELAY = "http://127.0.0.1:9/";
@@ -63,11 +63,18 @@ async function run(directory: string, ...args: string[]): Promise<string> {
 
 test("a workspace's relays are a list of relays' addresses, and a device's are those its workspaces name, all of them where they differ", () => {
   assert.deepEqual(parseWorkspaceRelays({ relays: ["relay.example.com", "https://relay.example.com/", "http://10.0.0.2:3340"] }), ["https://relay.example.com/", "http://10.0.0.2:3340/"]);
-  for (const invalid of [{ relays: [] }, { relays: ["https://euc1-1.relay.n0.iroh.link./"] }, { relays: ["ftp://x"] }, { relays: ["https://x/path"] }, { relays: "https://x" }, { relays: ["https://x"], more: 1 },
+  assert.deepEqual(parseWorkspaceRelays({ relays: [] }), [], "a workspace may name no relay");
+  for (const invalid of [{ relays: ["https://euc1-1.relay.n0.iroh.link./"] }, { relays: ["ftp://x"] }, { relays: ["https://x/path"] }, { relays: "https://x" }, { relays: ["https://x"], more: 1 },
     { relays: Array.from({ length: 9 }, (_, index) => `https://relay${index}.example.com`) }, null, ["https://x"]]) {
     assert.equal(parseWorkspaceRelays(invalid), undefined, JSON.stringify(invalid));
   }
-  assert.match(workspaceRelaysProblem([])!, /at least one/);
+  assert.equal(workspaceRelaysProblem([]), undefined, "naming none is a choice too: its members' devices then use iroh's public relays");
+  assert.deepEqual(workspaceRelaysOf(undefined), { relays: [PIKIBUN_RELAY], chosen: false }, "a workspace that chose nothing names relay.pikibun.com");
+  assert.deepEqual(workspaceRelaysOf(null), { relays: [...DEFAULT_WORKSPACE_RELAYS], chosen: false });
+  assert.deepEqual(workspaceRelaysOf({ relays: ["ftp://x"] }), { relays: [PIKIBUN_RELAY], chosen: false }, "and so does one whose setting can't be read");
+  assert.deepEqual(workspaceRelaysOf({ relays: [] }), { relays: [], chosen: true }, "one that removed it names none");
+  assert.deepEqual(workspaceRelaysOf({ relays: ["relay.example.com"] }), { relays: ["https://relay.example.com/"], chosen: true });
+  assert.deepEqual([plainRelays("default"), plainRelays([...PUBLIC_RELAYS]), plainRelays("none"), plainRelays([RELAY])], [true, true, false, false]);
   assert.match(workspaceRelaysProblem(["https://use1-1.relay.n0.iroh.link./"])!, /iroh's public relays/);
   assert.equal(workspaceRelaysProblem(["relay.example.com"]), undefined);
   assert.deepEqual(workspaceRelaysValue(["relay.example.com", "https://relay.example.com"]), { relays: ["https://relay.example.com/"] });
@@ -83,6 +90,26 @@ test("a workspace's relays are a list of relays' addresses, and a device's are t
   assert.equal(followsPolicy("https://relay.example.com", team), true);
   assert.equal(followsPolicy("https://euc1-1.relay.n0.iroh.link./", team), false);
   assert.equal(followsPolicy(undefined, team), false);
+  const unchosen = { workspace: "d", name: "Default", relays: [PIKIBUN_RELAY], chosen: false };
+  assert.deepEqual(relayPolicy([unchosen])?.relays, [PIKIBUN_RELAY], "the default is a workspace's relay like any other");
+  assert.equal(relayPolicy([unchosen], { browser: true }), undefined, "but a browser keeps its page's, which its Content-Security-Policy allows");
+  assert.equal(relayPolicy([{ ...team, relays: [] }]), undefined, "a workspace that names none leaves each device to its own");
+});
+
+test("a device opened with the public relays takes relay.pikibun.com from a workspace that chose nothing, and iroh's from one that named none", async () => {
+  let setting: unknown;
+  const logs = { workspaces: async () => [{ id: "w1", name: "Team", role: "member" }], store: { workspace: async () => ({ settings: setting === undefined ? {} : { [WORKSPACE_RELAYS_SETTING]: setting } }) } };
+  const endpoint = { relays: () => [...PUBLIC_RELAYS], reopen: async () => true };
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS] });
+  assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY]);
+  setting = { relays: [] };
+  assert.deepEqual((await follower.wanted()).relays, [...PUBLIC_RELAYS]);
+  setting = { relays: [RELAY] };
+  assert.deepEqual((await follower.wanted()).relays, [RELAY]);
+  setting = null;
+  assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY]);
+  const browser = new RelayFollower(endpoint as never, logs as never, { own: () => "default", place: { browser: true } });
+  assert.equal((await browser.wanted()).relays, "default", "a browser keeps its page's relays until its workspace chooses some");
 });
 
 test("a check asked for while another runs runs once more after it, so a change it came too late for isn't left for the next tick", async () => {
@@ -150,7 +177,8 @@ test("a workspace's owners and admins name its relays, and every member's host a
   assert.equal(await client.enrol(await a.logs.enrolCode()), a.person);
   await until(async () => { await client.sync(); return client.logs.store.workspace(ws); }, state => state !== undefined, "the app holding the workspace");
   await assert.rejects(b.logs.setWorkspace(ws, WORKSPACE_RELAYS_SETTING, { relays: [RELAY] }), (error: unknown) => error instanceof MeshError && error.status === 403, "a member names no relays");
-  assert.match(await run(a.directory, "relays", "Team"), /^It names no relays: its members' devices use Pikibun's public relay, relay\.pikibun\.com, or those another of their workspaces names\.\n/);
+  assert.match(await run(a.directory, "relays", "Team"), /^Every device of its members is reached through Pikibun's public relay relay\.pikibun\.com, the default\.\n/);
+  assert.deepEqual((await a.followRelays()).relays, "none", "a host opened with no relay isn't moved to the default, only to relays a workspace chose");
 
   assert.match(await run(a.directory, "relays", "Team", RELAY), /^Every device of its members is reached through the private relay 127\.0\.0\.1:9 from when it hears of this/);
   await assert.rejects(run(a.directory, "relays", "Team", "https://aps1-1.relay.n0.iroh.link./"), /iroh's public relays/);
@@ -172,16 +200,21 @@ test("a workspace's owners and admins name its relays, and every member's host a
   assert.deepEqual([seen.relays, seen.manages, seen.hosts.map(item => item.name).sort()], [[RELAY], true, ["Member's host", "Owner's host"]]);
   assert.deepEqual((await door.api<{ policy: { relays: string[] } | null }>("/api/relays/workspaces")).policy?.relays, [RELAY]);
   await assert.rejects(door.api(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: ["ftp://nowhere"] } }), (error: unknown) => error instanceof ApiError && error.status === 400);
-  const cleared = await door.api<{ relays: string[] }>(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: null } });
-  assert.deepEqual(cleared.relays, []);
-  assert.deepEqual((await client.followRelays()).relays, "none", "with none named any more, the app goes back to the relays it was opened with");
+  const cleared = await door.api<{ relays: string[]; chosen: boolean }>(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: null } });
+  assert.deepEqual([cleared.relays, cleared.chosen], [[PIKIBUN_RELAY], false], "taken away, the workspace names the default again");
+  assert.deepEqual((await client.followRelays()).relays, "none", "which an app opened with no relay doesn't take, going back to the relays it was opened with");
+  const none = await door.api<{ relays: string[]; chosen: boolean }>(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: [] } });
+  assert.deepEqual([none.relays, none.chosen], [[], true], "an owner removes the default explicitly by naming none");
+  await door.api(`/api/workspaces/${ws}/relays`, { method: "PUT", body: { relays: null } });
 
   const other = await a.logs.foundWorkspace("Play");
   await a.logs.setWorkspace(other, WORKSPACE_RELAYS_SETTING, { relays: [OTHER] });
   const both = await a.followRelays();
   assert.deepEqual([both.relays, both.policy?.conflict], [[OTHER, RELAY], true], "a host in two workspaces that name different relays uses both");
-  assert.match(await run(a.directory, "relays", "Team", "--clear"), /^Its members' devices use Pikibun's public relay, relay\.pikibun\.com, again/);
+  assert.match(await run(a.directory, "relays", "Team", "--clear"), /^Every device of its members is reached through Pikibun's public relay relay\.pikibun\.com, the default, again/);
   assert.deepEqual((await a.followRelays()).relays, [OTHER], "and leaves one taken away");
-  await a.logs.setWorkspace(other, WORKSPACE_RELAYS_SETTING, null);
-  assert.deepEqual((await a.followRelays()).relays, "none", "and those it was started with once no workspace names any");
+  assert.match(await run(a.directory, "relays", "Play", "--none"), /^It names no relays: its members' devices use iroh's public relays/);
+  assert.match(await run(a.directory, "relays", "Play"), /^It names no relays/);
+  await assert.rejects(run(a.directory, "relays", "Play", "--none", RELAY), /takes no relay/);
+  assert.deepEqual((await a.followRelays()).relays, "none", "and those it was started with once no workspace chose any");
 });
