@@ -42,7 +42,7 @@ Read once at start-up from the environment ([`apps/server/.env.example`](../apps
 | `TEST_AUTH_ENABLED`, `TEST_AUTH_SECRET`, `TEST_AUTH_EXPIRES_AT` | Loopback development only |
 | `MESH_CONSOLE`, `MESH_DIR`, `MESH_RELAYS`, `MESH_CONSOLE_NAME` | The [mesh console](#the-mesh-console): `on` to run it, where it keeps its device key and logs (`/data/mesh`), its relays, and its name |
 
-`LOCAL_MODE`, `SESSION_SECRET`, `VAULT_KEY`, `GIT_DIRECT`, the storage and workspace database settings and `SIGNUP=invite` went with what they configured; an environment that still sets them is not refused, and `SIGNUP=invite` is.
+`LOCAL_MODE`, `SESSION_SECRET`, `VAULT_KEY`, `GIT_DIRECT`, the storage and workspace database settings and `SIGNUP=invite` went with what they configured; an environment that still sets them is not refused, and `SIGNUP=invite` is: set `SIGNUP=off` (or `open`) in its place. The deploy workflow (`scripts/deploy-server.sh`) does that itself, turning `SIGNUP=invite` into `SIGNUP=off`.
 
 ## The mesh console
 

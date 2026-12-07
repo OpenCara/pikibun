@@ -56,6 +56,10 @@ unset_env() {
   sed -i --follow-symlinks "/^$1=/d" .env
 }
 set_env PIKIBUN_IMAGE "$image"
+if grep -q '^SIGNUP=invite$' .env; then
+  set_env SIGNUP off
+  echo "SIGNUP=invite went with invite links: set SIGNUP=off in $(pwd)/.env (SIGNUP=open lets anyone sign up)"
+fi
 if [ -n "$client" ]; then
   unset_env STATIC_CLIENT
   set_env STATIC_DIR "$static_dir"

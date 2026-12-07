@@ -79,6 +79,23 @@ test("updating an existing symlinked environment file preserves its link and doe
   assert.match(env, /^PIKIBUN_IMAGE=ghcr.io\/opencara\/pikibun:0.26.0$/m);
 });
 
+test("SIGNUP=invite, which servers now refuse, becomes off, and other SIGNUP settings are kept", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, "APP_ORIGIN=https://pikibun.com\nSIGNUP=invite\n");
+  const result = f.run("nsh");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /SIGNUP=invite went with invite links/);
+  const env = await readFile(join(f.root, ".env"), "utf8");
+  assert.match(env, /^SIGNUP=off$/m);
+  assert.equal(env.match(/^SIGNUP=/gm)?.length, 1);
+  for (const kept of ["open", "off"]) {
+    const g = await fixture(t, `SIGNUP=${kept}\n`);
+    const again = g.run("nsh");
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.doesNotMatch(again.stdout, /SIGNUP=invite/);
+    assert.match(await readFile(join(g.root, ".env"), "utf8"), new RegExp(`^SIGNUP=${kept}$`, "m"));
+  }
+});
+
 test("unknown clients fail before Docker or environment changes", { skip: process.platform === "win32" }, async t => {
   const original = "APP_ORIGIN=https://pikibun.com\n";
   const f = await fixture(t, original);
