@@ -866,13 +866,13 @@ test("the view tells how full the shared conversation's context window is, and w
   } });
   const id = "context-session";
   const session = await service.provision(binding(id), await ticket(id, "create"));
-  assert.deepEqual((await session.view()).context, { tokens: 0, window: 200_000, compactsAt: 200_000 - 16_384 });
+  assert.deepEqual((await session.view()).context, { tokens: 0, window: 200_000, compactsAt: 200_000 - 16_384 - 32_768 });
   await session.submit(await ticket(id, "submit"), { content: "x".repeat(4000), requestId: "long" }, "write");
   await idle(session);
   const after = (await session.view()).context;
   assert.ok(after && after.tokens >= 1000, `about 4 characters a token, or the provider's count: ${JSON.stringify(after)}`);
   assert.equal(after.window, 200_000);
-  assert.equal(after.compactsAt, 200_000 - 16_384);
+  assert.equal(after.compactsAt, 200_000 - 16_384 - 32_768);
 });
 
 test("the view tells what the session spent, from pi-durable's usage, and its last request's prompt", hostMode, async t => {

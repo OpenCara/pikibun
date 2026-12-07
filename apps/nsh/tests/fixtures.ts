@@ -45,7 +45,7 @@ export const view = {
   stoppable: true,
   rewindable: true,
   agent: { provider: "anthropic", modelId: "claude-sonnet", thinkingLevel: "medium" },
-  context: { tokens: 84_210, window: 200_000, compactsAt: 183_616 },
+  context: { tokens: 84_210, window: 200_000, compactsAt: 150_848 },
   usage: {
     total: { input: 12_400, output: 8_900, cacheRead: 310_000, cacheWrite: 41_000, cost: 1.84 },
     models: [{ model: "anthropic/claude-sonnet", input: 12_400, output: 8_900, cacheRead: 310_000, cacheWrite: 41_000, cost: 1.84 }],

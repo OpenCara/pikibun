@@ -1,4 +1,4 @@
-import type { CompactionSettings } from "@earendil-works/pi-durable";
+import { DEFAULT_COMPACTION_POLICY, type CompactionSettings } from "@earendil-works/pi-durable";
 import type { CompactionFailure } from "../../../packages/shared/src/types.js";
 import type { HostCompaction } from "../../../packages/shared/src/host-config.js";
 
@@ -13,7 +13,8 @@ export function compactionFailure(detail: unknown): CompactionFailure | undefine
   return typeof detail === "string" ? compactionFailures.get(detail) : undefined;
 }
 
-export const PI_RESERVE_TOKENS = 16_384;
+export const PI_RESERVE_TOKENS = DEFAULT_COMPACTION_POLICY.reserveTokens;
+export const PI_BACKGROUND_TOKENS = DEFAULT_COMPACTION_POLICY.backgroundTokens;
 export const REASONING_RESERVE_TOKENS = 65_536;
 
 export function reasoningReserveTokens(model: { reasoning?: boolean; contextWindow?: number }): number | undefined {
@@ -36,12 +37,18 @@ export function hostCompaction(host: CompactionSettings | undefined, models: Ite
   return { ...host, modelOverrides };
 }
 
+/**
+ * Where pi-durable starts compacting, as its generation does: it blocks to compact above the window less the reserve,
+ * and starts a background compaction `backgroundTokens` earlier (32K by default), which is the first one a growing
+ * conversation meets.
+ */
 export function compactionThreshold(settings: CompactionSettings | undefined, model: { provider: string; modelId: string }, contextWindow: number | undefined): number | undefined {
   if (!Number.isSafeInteger(contextWindow) || contextWindow! <= 0) return undefined;
   const override = settings?.modelOverrides?.[`${model.provider}/${model.modelId}`];
   if ((override?.enabled ?? settings?.enabled) === false) return undefined;
   const reserve = override?.reserveTokens ?? settings?.reserveTokens ?? PI_RESERVE_TOKENS;
-  return Math.max(0, contextWindow! - reserve);
+  const background = override?.backgroundTokens ?? settings?.backgroundTokens ?? PI_BACKGROUND_TOKENS;
+  return Math.max(0, contextWindow! - reserve - Math.max(0, background));
 }
 
 export function configuredCompaction(pi: CompactionSettings | undefined, configured: HostCompaction | undefined): CompactionSettings | undefined {
