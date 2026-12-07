@@ -438,6 +438,12 @@ test("a host keeps its own settings, and changes them and its models for its per
   await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
   const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
   assert.deepEqual(offered.models.map(model => model.modelId), ["faux-1"], "a model its host turned off is offered to nobody");
+  type Reported = { hosts: { id: string; report?: { installed: { source: string }[]; remoteInstalls: boolean; autoCache?: boolean }; availability?: Record<string, { status: string }> }[] };
+  const reported = (await ana.api<Reported>(`/api/workspaces/${ws}/extensions`)).hosts.find(item => item.id === mine.device)!;
+  assert.ok(reported.report?.installed.some(item => item.source === "piki:git"), "the person's own host says which extensions it has");
+  assert.deepEqual([reported.report!.autoCache, reported.report!.remoteInstalls], [false, false], "a host without the sandbox fetches nothing, and the app asks a host of the mesh to install nothing");
+  assert.deepEqual([reported.availability?.["piki:git"]?.status, reported.availability?.["npm:pi-web-access@0.46.0"]?.status], ["installed", "missing"],
+    "each of the workspace's extensions is installed on it, fetched on first use, or missing");
   await assert.rejects(ana.client.start(mine.address(), { workspace: ws, title: "On a model that is off", model: { provider: "faux", modelId: "faux-2" } }), (error: unknown) => /offers no such model/.test((error as Error).message));
   await assert.rejects(ana.api(`${at}/models`, { method: "PATCH", body: { provider: "faux", enabled: false } }), refused(400, "refused", /provider and modelId/));
   assert.deepEqual((await ana.api<{ models: MeshModel[] }>(`${at}/models`, { method: "PATCH", body: { provider: "faux", modelId: "faux-2", enabled: true } })).models.map(model => model.modelId), ["faux-1", "faux-2"]);

@@ -33,12 +33,12 @@ function flagsOf(source: string, hosts: readonly ExtensionHost[]): ExtensionFlag
   const known = pikiExtension(source);
   if (known?.controlPlane) return [...known.settings ?? []];
   for (const host of hosts) {
-    const installed = host.report?.installed.find(item => item.source === source);
+    const installed = [...(host.report?.installed ?? []), ...(host.report?.cached ?? [])].find(item => item.source === source);
     if (installed) return installed.modules.flatMap(module => module.flags);
   }
   return undefined;
 }
-const installedOn = (hosts: readonly ExtensionHost[]): InstalledExtension[] => hosts.flatMap(host => host.report?.installed ?? []);
+const installedOn = (hosts: readonly ExtensionHost[]): InstalledExtension[] => hosts.flatMap(host => [...(host.report?.installed ?? []), ...(host.report?.cached ?? [])]);
 
 function AvailabilityBadge(props: { availability?: ExtensionAvailability; source: string }) {
   return (

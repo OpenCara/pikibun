@@ -59,6 +59,24 @@ ones installed there, and its cache), and its tunnels.
 The extensions a host's person requires of every session, the files it shares with extensions, and the
 extensions whose model providers it loads are [the host's own settings](mesh-host-settings.md#what-they-are).
 
+## What a host says it has
+
+A host tells its own person's apps which extensions it has, with the rest of what it says about itself (the
+`host` ask, `HostDescription.extensions`): the packages installed there and Pikibun's own, whether it fetches
+pinned `npm:` packages into its sandbox's cache on first use (`autoCache`), and the ones it fetched since it
+started (`cached`). It checks its store again before it answers, so a package installed with `pikibun extensions`
+shows at once.
+
+The workspace's Extensions page (`GET /api/workspaces/:id/extensions`) asks each host of the workspace that is the
+person's own, works out for each of the workspace's extensions whether that host has it installed, fetches it on
+first use, has another version, or lacks it (`extensionAvailability`), and names what a package is and its tools
+from what the hosts reported, `cached` included. A host that is offline, or another member's, says nothing, and
+stays **Not reported**: a host answers the `host` ask for its own person's devices only.
+
+The page's report says `remoteInstalls: false` whatever the host runs with, since the app can't yet ask a host of
+the mesh to install an extension (`/api/connectors/:id/extensions/requests` waits in the app's map). So the page
+offers no **Install** button that would only fail; `pikibun extensions` on the host installs one.
+
 ## From the app and the command line
 
 - **The app** (Settings › Workspaces › the workspace › Extensions) asks by the names it had: the list, offering
@@ -108,7 +126,8 @@ schedules, memory, build caches and the models chosen for auto mode.
 - **No session loaded a third-party package in a test**: the checks are of what a host tells the runner, and of
   Pikibun's own tools going on and off. The runner's own tests cover loading, with a Pikibun server's answers.
 - **A host's page that lists what is installed**, and asking a host to install or remove an extension:
-  `pikibun extensions` on the host does both. A host's settings for extensions are kept and told
+  `pikibun extensions` on the host does both. The workspace's page says what each of the person's own hosts has
+  ([above](#what-a-host-says-it-has)); another member's hosts say nothing there yet. A host's settings for extensions are kept and told
   ([its settings](mesh-host-settings.md)); that a session ran a required extension, or a model from one, wasn't
   checked.
 - **Extensions that need what the mesh lacks**: none of Pikibun's own. `source_read` is answered by the host that

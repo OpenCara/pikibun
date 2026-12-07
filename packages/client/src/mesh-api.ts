@@ -32,6 +32,7 @@ import type { WorkspaceConnection } from "../../shared/src/workspace-connections
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
 import type { HostConfig } from "../../shared/src/host-config";
+import { extensionAvailability, parseHostExtensionsReport, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
 import type { HostHardware } from "../../shared/src/hardware";
@@ -580,6 +581,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return found;
   }
 
+  function hostReport(said: Record<string, unknown> | undefined): HostExtensionsReport | undefined {
+    if (!said || said.extensions === undefined) return undefined;
+    try { return parseHostExtensionsReport(said.extensions); } catch { return undefined; }
+  }
+
   function namedSchedule(schedule: Schedule, device: string): Schedule {
     const named = (id: string) => meshSessionName(id, device);
     return {
@@ -971,12 +977,22 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/workspaces/:workspace/extensions": async ({ params }) => {
       const held = await state(params.workspace!);
       const { person } = await identity();
-      const hosts = (await client.hosts(held.id)).map(host => ({ id: host.device, name: host.name, ownerId: host.person, ownerName: host.owner ?? shortId(host.person) }));
+      const extensions = await client.extensions(held.id);
+      const own = new Map((await client.ownHosts()).map(host => [host.device, host]));
+      const hosts = await Promise.all((await client.hosts(held.id)).map(async host => {
+        const row = { id: host.device, name: host.name, ownerId: host.person, ownerName: host.owner ?? shortId(host.person) };
+        const mine = own.get(host.device);
+        const report = hostReport(mine ? await describedHost(mine) : undefined);
+        if (!report) return row;
+        const availability: Record<string, ExtensionAvailability> = Object.fromEntries(extensions.map(extension => [extension.source,
+          extensionAvailability(extension.source, report.installed, { ...(extension.integrity ? { integrity: extension.integrity } : {}), autoCache: report.autoCache === true })]));
+        return { ...row, report: { ...report, remoteInstalls: false }, reportedAt: new Date(now()).toISOString(), availability };
+      }));
       const offered = held.state.offers.flatMap(offer => {
         const extension = offeredExtension(offer);
         return extension ? [{ id: offer.id, source: extension.source, memberId: offer.member, state: offer.answer ?? "offered", mine: offer.member === person }] : [];
       });
-      return { extensions: await client.extensions(held.id), hosts, admin: managesOffers(held.state, person), offered };
+      return { extensions, hosts, admin: managesOffers(held.state, person), offered };
     },
     "PUT /api/workspaces/:workspace/extensions": async ({ params, body }) => {
       const held = await state(params.workspace!);

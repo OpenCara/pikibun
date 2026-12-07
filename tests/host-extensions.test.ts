@@ -172,6 +172,9 @@ test("Pi extensions load through Pi's own loader, and the host reports what each
   assert.match(broken!.modules[0]!.error!, /broken on purpose/);
   const report = { installed: loaded.map(item => item.summary), remoteInstalls: true };
   assert.deepEqual(parseHostExtensionsReport(report), report);
+  const fetched = { ...report, autoCache: true, cached: [loaded[0]!.summary] };
+  assert.deepEqual(parseHostExtensionsReport(fetched), fetched, "a mesh host's report also names what it fetched into its cache");
+  assert.throws(() => parseHostExtensionsReport({ ...report, cached: "nothing" }), /Invalid extensions report/);
   await assert.rejects(store.add(parseExtensionSource("npm:missing@1.0.0")), /no package missing/);
   assert.equal((await store.list()).length, 4, "a failed install leaves nothing behind");
   await store.remove("pi-search");

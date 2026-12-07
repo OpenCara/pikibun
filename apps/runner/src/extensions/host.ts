@@ -78,6 +78,11 @@ export class HostExtensions {
     return { installed: this.#loaded.map(item => item.summary), remoteInstalls: this.options.remoteInstalls };
   }
 
+  describedReport(): HostExtensionsReport {
+    const cached = [...this.#cached.values()].map(item => item.summary).slice(0, extensionLimits.installed);
+    return { ...this.report(), autoCache: this.canAutoCache(), ...(this.autoCacheRefused ? { autoCacheRefused: true as const } : {}), ...(cached.length ? { cached } : {}) };
+  }
+
   async applyManaged(pins: readonly ManagedExtensionPin[] | undefined): Promise<boolean> {
     if (!this.managesExtensions) return false;
     let managed: LoadedSource[];
