@@ -531,7 +531,7 @@ describe("settings", () => {
     const app = await openSettings("relays", {}, { storage: { ...signedIn, "pikibun.relays": JSON.stringify({ iroh: false, named: ["https://relay.example.com/"] }) } });
     await app.waitFor("id:relays-workspaces-none");
     const texts = () => app.texts().join("\n");
-    await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses iroh's public relays."));
+    await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer."));
     expect(texts()).toContain("Settings → Workspaces → the workspace → Relays");
     for (const retired of ["id:relays-save", "id:relays-mode-named", "id:relays-default", "id:relays-url"]) expect(app.shows(retired)).toBe(false);
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
@@ -627,7 +627,7 @@ describe("settings", () => {
   test("Relays in a browser says it uses its page's relays where no workspace names any", async () => {
     const app = await openSettings("relays", {}, { host: { params: { browser: true } } });
     await app.waitFor("id:relays-workspaces-none");
-    await app.waitUntil(() => app.texts().join("\n").includes("None of your workspaces names relays: this device uses the relays its page names, or iroh's public relays."));
+    await app.waitUntil(() => app.texts().join("\n").includes("None of your workspaces names relays: this device uses the relays its page names, or relay.pikibun.com."));
   });
 
   test("a host's owner renames it from its page", async () => {

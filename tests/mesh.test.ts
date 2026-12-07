@@ -107,7 +107,7 @@ test("mesh requests and answers are parsed strictly", () => {
   }
 });
 
-test("a host uses iroh's public relays where no workspace names relays: the relays it is given where it runs are ignored, and said to be, but for none, for tests and networks with no relay", () => {
+test("a host uses relay.pikibun.com where no workspace names relays: the relays it is given where it runs are ignored, and said to be, but for none, for tests and networks with no relay", () => {
   const said: string[] = [];
   const warn = (line: string) => { said.push(line); };
   assert.deepEqual(meshRelays(undefined, undefined, warn), [...PUBLIC_RELAYS]);
@@ -115,8 +115,8 @@ test("a host uses iroh's public relays where no workspace names relays: the rela
   assert.deepEqual(meshRelays(undefined, "public", warn), [...PUBLIC_RELAYS]);
   assert.deepEqual(meshRelays(undefined, "iroh", warn), [...PUBLIC_RELAYS]);
   assert.deepEqual(said, []);
-  assert.deepEqual(PUBLIC_RELAYS, [...IROH_RELAYS]);
-  assert.ok(!PUBLIC_RELAYS.includes(PIKIBUN_RELAY), "relay.pikibun.com is the relay a workspace names by default, which its owners and admins may remove");
+  assert.deepEqual(PUBLIC_RELAYS, [PIKIBUN_RELAY], "relay.pikibun.com is what a device opens with, before any workspace names relays");
+  assert.ok(!PUBLIC_RELAYS.some(url => IROH_RELAYS.includes(url)), "iroh's are its fallback where it doesn't answer, not listed beside it");
   assert.ok(PUBLIC_RELAYS.every(validRelayUrl));
   assert.deepEqual([...IROH_RELAYS].sort(), [...loadIroh().RelayMode.defaultMode().relayMap().urls()].sort(), "iroh's public relays are the ones its own default names");
   assert.equal(meshRelays(undefined, "none", warn), "none");

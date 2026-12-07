@@ -18,7 +18,7 @@ The image listens on port 8787 with plain HTTP: terminate TLS in a reverse proxy
 
 ## The web app
 
-`pnpm build` writes the web app to `dist/client`, which the image holds and `STATIC_DIR` names. It is a peer of the network through iroh compiled to WebAssembly, so building it needs Rust ([how](design/mesh-browser.md#building-it)). A file `mesh.json` beside it, `{ "relays": ["https://…"] }`, names the relays the page uses; without it the page uses iroh's public relays, and its Content-Security-Policy must let it connect to whichever it uses ([the web build](design/mesh-app-screens.md#the-web-build)).
+`pnpm build` writes the web app to `dist/client`, which the image holds and `STATIC_DIR` names. It is a peer of the network through iroh compiled to WebAssembly, so building it needs Rust ([how](design/mesh-browser.md#building-it)). A file `mesh.json` beside it, `{ "relays": ["https://…"] }`, names the relays the page uses; without it the page uses `relay.pikibun.com`, which the server's Content-Security-Policy allows; a page served elsewhere must let it connect to whichever it uses ([the web build](design/mesh-app-screens.md#the-web-build)).
 
 The project's released images carry a web build signed with Pikibun's release key, which a browser's service worker then keeps to, at any origin that serves it; an image or a build of your own is unsigned and runs as before ([signed web builds](design/mesh-web-signed.md)). `node scripts/verify-web.mjs https://your.origin` checks what your origin serves against the build's manifest, and says whether it is signed. A browser that kept a signed build of your origin refuses an unsigned one there later, until its site data is cleared.
 

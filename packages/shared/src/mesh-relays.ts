@@ -19,7 +19,7 @@ export const IROH_RELAYS: readonly string[] = [
   "https://usw1-1.relay.n0.iroh.link./",
 ];
 
-export const PUBLIC_RELAYS: readonly string[] = [...IROH_RELAYS];
+export const PUBLIC_RELAYS: readonly string[] = [PIKIBUN_RELAY];
 
 export const DEFAULT_WORKSPACE_RELAYS: readonly string[] = [PIKIBUN_RELAY];
 

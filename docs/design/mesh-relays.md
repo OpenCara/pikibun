@@ -132,9 +132,9 @@ again, and the relay **every workspace names by default**, which its owners and 
   false`. An owner or admin keeps it, names others in its place, or names none: `{ "relays": [] }`, which the
   setting now takes (**Name no relay**, `pikibun mesh relays WORKSPACE --none`). Taking the setting away (`null`,
   **Use the default**, `--clear`) names the default again.
-- **Not hidden in each device**: `PUBLIC_RELAYS`, what a host and a native app open with, are iroh's four again,
-  used where no workspace names relays: while a device enrols, before it holds a log, or where every workspace of it
-  named none. So removing `relay.pikibun.com` from a workspace is a real choice, which its members' devices follow.
+- **Not hidden in each device**: removing `relay.pikibun.com` from a workspace is a real choice, which its members'
+  devices follow: a device whose workspaces all named none uses iroh's public relays. What a device uses before it
+  holds any workspace is `relay.pikibun.com` too ([below](#where-a-device-falls-back-to-irohs-relays)).
 - **Which devices the default moves** (`RelayFollower.wanted`, `packages/shared/src/mesh-relay-policy.ts`): one
   opened with the public relays (`plainRelays`: `PUBLIC_RELAYS` or iroh's `default`). A host that serves a relay of
   its own keeps it, a host or a test started with `--relay none` keeps none, and the console keeps its
@@ -159,6 +159,38 @@ again, and the relay **every workspace names by default**, which its owners and 
   everyone, that its Compose file passes no token, that it is the default, and that the Dockerfile and CI install
   the same version the code names. `tests/mesh-workspace-relays.test.ts` checks the default, naming none, and which
   devices it moves.
+
+### Where a device falls back to iroh's relays
+
+**Changed** ([#660](https://github.com/OpenCara/pikibun/issues/660)): after the workspace default, a device still
+used iroh's public relays while it held no workspace (enrolling, joining, connecting with a host's token, founding or
+recovering), where it held none with a role, in a browser whose page named no relays, in the console with
+`MESH_RELAYS` unset, and on a host given `--relay public` or `iroh`. The owner chose all five remedies:
+
+- **A. `relay.pikibun.com` is the device fallback too**: `PUBLIC_RELAYS` is `relay.pikibun.com` alone, what a host
+  (`meshRelays`) and a native app open with. iroh's are kept for a device whose workspaces all named none
+  (`RelayFollower.wanted`, `fallback: "none-named"`), so removing the default stays a real choice. A device opened
+  with iroh's (an older build's choice, `--relay iroh`) counts as opened with the public relays (`plainRelays`).
+- **B. iroh's after it, as a fallback only**: listing both to iroh would let it keep the fastest as home, often iroh's.
+  Instead, a device that uses `relay.pikibun.com` by default (opened with the public relays, and no workspace named
+  it explicitly) asks its `/ping` (`relayAnswers`, 3 seconds, at most every half minute) and, where it doesn't
+  answer, opens with iroh's (`fallback: "unanswered"`) and says so in its log, coming back once it answers. A
+  workspace that names `relay.pikibun.com` explicitly keeps it, answering or not. A browser doesn't ask: its page's
+  policy decides what it reaches.
+- **C. The code's relay**: a code that enrols, joins or connects with a host's token names the address of the device
+  that made it, relay included. Before using it, an app (`MeshClient.enrol`, `enrolByToken`, `join`, `recover`)
+  adopts that relay (`RelayFollower.adopt`) until it holds a workspace that names relays, so it is reached where the
+  inviting device is. Nothing is added to the codes, which older apps decode strictly. A host that uses a code
+  (`pikibun mesh join`, `--enrol`) doesn't adopt it yet: it takes its workspaces' relays at its next check.
+- **D. The web build**: a page with no `mesh.json` uses `relay.pikibun.com` (`packages/client/src/mesh-page.ts`), and
+  the page Pikibun's server serves allows it (`connect-src ... https://relay.pikibun.com wss://relay.pikibun.com`,
+  `apps/server/src/static.ts`). A page served elsewhere must allow it too, or name its own relays.
+- **E. The console**: `MESH_RELAYS` unset or `public` is `relay.pikibun.com`, and the console takes its workspaces'
+  default as any device does.
+
+What is left on iroh's: a device whose workspaces all named none, and devices while `relay.pikibun.com` doesn't
+answer. A device offline from the internet but on a LAN with its hosts also finds it unanswered and reopens on
+iroh's, which drops its connections once; it comes back when the internet does.
 
 ### A private relay that asks the console
 
@@ -217,7 +249,7 @@ whole workspace is what keeps its members reaching each other through the same r
 ### Where no workspace names relays
 
 A device none of whose workspaces names relays (each named none, or it holds no log yet) uses what it was opened
-with: a host and a native app iroh's public relays; a browser the relays its page names (`mesh.json`), or iroh's; the console its `MESH_RELAYS`; a host that
+with: a host and a native app `relay.pikibun.com`, or iroh's where all its workspaces named none ([below](#where-a-device-falls-back-to-irohs-relays)); a browser the relays its page names (`mesh.json`), or `relay.pikibun.com`; the console its `MESH_RELAYS`; a host that
 serves a relay of its own, that one first. That is every device while it enrols or joins, before it holds a
 workspace's log, and a person with only their private workspace.
 

@@ -12,7 +12,7 @@ import { createMeshDoor } from "../packages/client/src/mesh-api.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { decodeMeshCode } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { DEFAULT_WORKSPACE_RELAYS, followsPolicy, parseWorkspaceRelays, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
+import { DEFAULT_WORKSPACE_RELAYS, followsPolicy, IROH_RELAYS, parseWorkspaceRelays, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { plainRelays, RelayFollower } from "../packages/shared/src/mesh-relay-policy.js";
 
@@ -103,13 +103,70 @@ test("a device opened with the public relays takes relay.pikibun.com from a work
   const follower = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS] });
   assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY]);
   setting = { relays: [] };
-  assert.deepEqual((await follower.wanted()).relays, [...PUBLIC_RELAYS]);
+  assert.deepEqual(await follower.wanted(), { relays: [...IROH_RELAYS], fallback: "none-named" }, "a workspace that removed relay.pikibun.com is a real choice: iroh's");
   setting = { relays: [RELAY] };
   assert.deepEqual((await follower.wanted()).relays, [RELAY]);
   setting = null;
   assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY]);
-  const browser = new RelayFollower(endpoint as never, logs as never, { own: () => "default", place: { browser: true } });
-  assert.equal((await browser.wanted()).relays, "default", "a browser keeps its page's relays until its workspace chooses some");
+  const browser = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS], place: { browser: true } });
+  setting = { relays: [] };
+  assert.deepEqual((await browser.wanted()).relays, [...PUBLIC_RELAYS], "a browser keeps its page's relays, which its Content-Security-Policy allows, where its workspaces name none");
+  const iroh = new RelayFollower(endpoint as never, logs as never, { own: () => [...IROH_RELAYS] });
+  setting = undefined;
+  assert.deepEqual((await iroh.wanted()).relays, [PIKIBUN_RELAY], "a device opened with iroh's, by an older build or --relay iroh, takes the default too");
+});
+
+test("where relay.pikibun.com doesn't answer, a device that uses it by default falls back to iroh's, and comes back when it answers", async () => {
+  let up = false;
+  let now = 0;
+  const asked: string[] = [];
+  let setting: unknown;
+  let held = true;
+  const logs = { workspaces: async () => (held ? [{ id: "w1", name: "Team", role: "member" }] : []), store: { workspace: async () => ({ settings: setting === undefined ? {} : { [WORKSPACE_RELAYS_SETTING]: setting } }) } };
+  const endpoint = { relays: () => [...PUBLIC_RELAYS], reopen: async () => true };
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS], now: () => now, probe: async url => { asked.push(url); return up; } });
+  assert.deepEqual(await follower.wanted(), { policy: relayPolicy([{ workspace: "w1", name: "Team", relays: [PIKIBUN_RELAY], chosen: false }]), relays: [...IROH_RELAYS], fallback: "unanswered" });
+  assert.deepEqual(asked, [PIKIBUN_RELAY]);
+  up = true;
+  assert.deepEqual((await follower.wanted()).relays, [...IROH_RELAYS], "asked again only every half minute");
+  now = 30_000;
+  assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY]);
+  assert.equal(asked.length, 2);
+  held = false;
+  up = false;
+  now = 60_000;
+  assert.deepEqual((await follower.wanted()).relays, [...IROH_RELAYS], "a device with no workspace yet falls back the same way");
+  held = true;
+  setting = { relays: [PIKIBUN_RELAY] };
+  assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY], "a workspace that chose relay.pikibun.com keeps it, answering or not");
+  setting = { relays: [RELAY] };
+  assert.deepEqual((await follower.wanted()).relays, [RELAY]);
+  assert.equal(asked.length, 3, "and nothing is asked of a relay nobody uses by default");
+});
+
+test("a device takes the relay a code names until it holds a workspace that names relays", async () => {
+  let held = false;
+  const reopens: string[][] = [];
+  let opened: string[] = [...PUBLIC_RELAYS];
+  const logs = { workspaces: async () => (held ? [{ id: "w1", name: "Team", role: "member" }] : []), store: { workspace: async () => ({ settings: {} }) } };
+  const endpoint = { relays: () => opened, reopen: async (next: string[]) => { reopens.push([...next]); opened = [...next]; return true; } };
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS] });
+  await follower.adopt("relay.example.com");
+  await follower.adopt("not a relay");
+  assert.deepEqual(reopens, [["https://relay.example.com/"]], "the inviting device's relay, before the code is used");
+  held = true;
+  await follower.check();
+  assert.deepEqual(reopens.at(-1), [PIKIBUN_RELAY], "and its workspaces' once it holds them");
+  held = false;
+  await follower.check();
+  assert.deepEqual(reopens.at(-1), [PIKIBUN_RELAY], "the code's relay is forgotten once a workspace named relays");
+  const none = new RelayFollower(endpoint as never, logs as never, { own: () => "none" });
+  const before = reopens.length;
+  await none.adopt("https://relay.example.com/");
+  assert.equal(reopens.length, before, "a device opened with no relay, or with relays of its own, takes none from a code");
+  const browser = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS], place: { browser: true } });
+  await browser.adopt("https://relay.example.com/");
+  assert.equal(reopens.length, before, "nor does a browser, whose page's policy decides");
 });
 
 test("a check asked for while another runs runs once more after it, so a change it came too late for isn't left for the next tick", async () => {

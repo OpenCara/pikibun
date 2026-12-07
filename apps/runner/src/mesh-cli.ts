@@ -412,7 +412,8 @@ A code works once, for 15 minutes, and only while the host that showed it is run
 where no host runs, "enrol" and "invite" wait for it to be used.
 
 A host uses the relays its workspaces name ("relays" above), relay.pikibun.com unless
-a workspace's owners and admins chose others, and iroh's public relays where none names any.
+a workspace's owners and admins chose others, and iroh's public relays where they named
+none or relay.pikibun.com doesn't answer.
 `;
 
 const WAIT_FOR_CODE_MS = 15 * 60_000;

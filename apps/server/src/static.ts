@@ -2,6 +2,7 @@ import { createReadStream, readdirSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
+import { PUBLIC_RELAYS } from '../../../packages/shared/src/mesh-relays.js';
 import { QUICK_TUNNEL_DOMAIN } from '../../../packages/shared/src/tunnel.js';
 
 const contentTypes: Record<string, string> = {
@@ -46,7 +47,7 @@ export function pageContentSecurityPolicy(): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://avatars.githubusercontent.com",
     "font-src 'self' data:",
-    "connect-src 'self' blob: data:",
+    `connect-src 'self' blob: data: ${PUBLIC_RELAYS.flatMap(url => [url.replace(/\/$/, ""), url.replace(/^https:/, "wss:").replace(/\/$/, "")]).join(" ")}`,
     "worker-src 'self' blob:",
     `frame-src 'self' https://*.${QUICK_TUNNEL_DOMAIN}`,
     "object-src 'none'",

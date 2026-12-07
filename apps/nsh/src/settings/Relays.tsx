@@ -36,7 +36,7 @@ export function Relays(_props: SectionProps) {
         <Row title="In use now" testID="relays-in-use" hint={inUse()} />
         <If when={governing()} else={
           <Row title="Named by your workspaces" testID="relays-workspaces-none" leading={<StatusDot tone="neutral" />}
-            hint={policy.data() ? `None of your workspaces names relays: this device uses ${browser ? "the relays its page names, or iroh's public relays" : "iroh's public relays"}.` : "Checking…"} />
+            hint={policy.data() ? `None of your workspaces names relays: this device uses ${browser ? "the relays its page names, or relay.pikibun.com" : "relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer"}.` : "Checking…"} />
         }>
           {named => (
             <Row title="Named by your workspaces" testID="relays-workspaces" leading={<StatusDot tone={named().conflict ? "warning" : "success"} />}

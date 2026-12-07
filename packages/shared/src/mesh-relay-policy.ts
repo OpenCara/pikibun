@@ -1,10 +1,23 @@
 import type { MeshEndpoint } from "./mesh-endpoint.js";
 import type { MeshLogs } from "./mesh-logs.js";
-import { PUBLIC_RELAYS, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, type RelayPlace, type RelayPolicy, type WorkspaceRelays } from "./mesh-relays.js";
+import { validRelayUrl } from "./mesh.js";
+import { IROH_RELAYS, normalRelay, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, type RelayPlace, type RelayPolicy, type WorkspaceRelays } from "./mesh-relays.js";
 import type { MeshRelays } from "./mesh-transport.js";
 
 const FOLLOW_MS = 30_000;
 const RETRY_MS = 5_000;
+const PROBED_MS = 30_000;
+const PROBE_TIMEOUT_MS = 3_000;
+
+export async function relayAnswers(url: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<boolean> {
+  const fetching = (globalThis as { fetch?: typeof fetch }).fetch;
+  if (!fetching) return true;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), timeoutMs);
+  try { return (await fetching(new URL("ping", url).href, { signal: stop.signal })).ok; }
+  catch { return false; }
+  finally { clearTimeout(timer); }
+}
 
 export async function workspacesRelays(logs: Pick<MeshLogs, "workspaces" | "store">): Promise<WorkspaceRelays[]> {
   const found: WorkspaceRelays[] = [];
@@ -21,8 +34,10 @@ export async function workspacesRelays(logs: Pick<MeshLogs, "workspaces" | "stor
 const named = (relays: MeshRelays): string => JSON.stringify(relays);
 
 export function plainRelays(relays: MeshRelays): boolean {
-  return relays === "default" || (typeof relays !== "string" && named(relays) === named(PUBLIC_RELAYS));
+  return relays === "default" || (typeof relays !== "string" && (named(relays) === named(PUBLIC_RELAYS) || named(relays) === named(IROH_RELAYS)));
 }
+
+const onlyPikibun = (relays: MeshRelays): boolean => typeof relays !== "string" && relays.length === 1 && relays[0] === PIKIBUN_RELAY;
 
 export interface RelayFollowing {
   policy?: RelayPolicy;
@@ -37,6 +52,8 @@ export interface RelayFollowerOptions {
   everyMs?: number;
   log?(line: string): void;
   report?(context: string, error: unknown): void;
+  probe?(url: string): Promise<boolean>;
+  now?(): number;
 }
 
 export class RelayFollower {
@@ -47,6 +64,8 @@ export class RelayFollower {
   #told?: string;
   #stopped = false;
   #policy?: RelayPolicy;
+  #provisional?: string[];
+  #probed?: { at: number; up: boolean };
 
   constructor(private readonly endpoint: Pick<MeshEndpoint, "relays" | "reopen">, private readonly logs: Pick<MeshLogs, "workspaces" | "store">, private readonly options: RelayFollowerOptions) {}
 
@@ -72,13 +91,36 @@ export class RelayFollower {
     this.#timer = undefined;
   }
 
-  async wanted(): Promise<{ policy?: RelayPolicy; relays: MeshRelays }> {
+  async adopt(relay: string | undefined): Promise<void> {
+    const url = relay && validRelayUrl(relay) ? relay : relay ? normalRelay(relay) : undefined;
+    if (!url || this.options.place?.browser || !plainRelays(this.options.own())) return;
+    this.#provisional = [normalRelay(url) ?? url];
+    await this.check();
+  }
+
+  async wanted(): Promise<{ policy?: RelayPolicy; relays: MeshRelays; fallback?: "none-named" | "unanswered" }> {
     const own = this.options.own();
+    const plain = plainRelays(own) && !this.options.place?.browser;
     const set = await workspacesRelays(this.logs);
-    const policy = relayPolicy(plainRelays(own) ? set : set.filter(item => item.chosen !== false), this.options.place ?? {});
+    const policy = relayPolicy(plain ? set : set.filter(item => item.chosen !== false), this.options.place ?? {});
     this.#policy = policy;
-    if (!policy?.relays.length) return { ...(policy ? { policy } : {}), relays: own };
-    return { policy, relays: this.options.arrange ? this.options.arrange(policy.relays) : [...policy.relays] };
+    if (policy?.relays.length) {
+      this.#provisional = undefined;
+      const relays = this.options.arrange ? this.options.arrange(policy.relays) : [...policy.relays];
+      return plain && policy.from.every(item => item.chosen === false) ? { policy, ...await this.#answered(relays) } : { policy, relays };
+    }
+    const kept = policy ? { policy } : {};
+    if (!plain) return { ...kept, relays: own };
+    if (set.length && set.every(item => item.chosen && !item.relays.length)) return { ...kept, relays: [...IROH_RELAYS], fallback: "none-named" };
+    if (this.#provisional) return { ...kept, relays: [...this.#provisional] };
+    return { ...kept, ...await this.#answered(own === "default" ? own : [...PUBLIC_RELAYS]) };
+  }
+
+  async #answered(relays: MeshRelays): Promise<{ relays: MeshRelays; fallback?: "unanswered" }> {
+    if (!this.options.probe || !onlyPikibun(relays)) return { relays };
+    const now = this.options.now?.() ?? Date.now();
+    if (!this.#probed || now - this.#probed.at >= PROBED_MS) this.#probed = { at: now, up: await this.options.probe(PIKIBUN_RELAY).catch(() => false) };
+    return this.#probed.up ? { relays } : { relays: [...IROH_RELAYS], fallback: "unanswered" };
   }
 
   check(): Promise<RelayFollowing> {
@@ -92,14 +134,14 @@ export class RelayFollower {
 
   async #check(): Promise<RelayFollowing> {
     try {
-      const { policy, relays } = await this.wanted();
+      const { policy, relays, fallback } = await this.wanted();
       if (this.#stopped || named(relays) === named(this.endpoint.relays())) {
         this.#again = false;
         return { ...(policy ? { policy } : {}), relays };
       }
       const reopened = await this.endpoint.reopen(relays);
       this.#again = !reopened;
-      if (reopened) this.#tell(policy);
+      if (reopened) this.#tell(policy, relays, fallback);
       return { ...(policy ? { policy } : {}), relays, reopened };
     } catch (error) {
       this.#again = true;
@@ -108,8 +150,11 @@ export class RelayFollower {
     }
   }
 
-  #tell(policy: RelayPolicy | undefined): void {
-    const line = !policy ? "No workspace of this device names relays any more: it uses those it was started with again, iroh's public relays unless it was told otherwise."
+  #tell(policy: RelayPolicy | undefined, relays: MeshRelays, fallback?: "none-named" | "unanswered"): void {
+    const shown = typeof relays === "string" ? (relays === "none" ? "no relay" : "iroh's public relays") : relays.join(", ");
+    const line = fallback === "unanswered" ? `relay.pikibun.com doesn't answer: it uses iroh's public relays until it does.`
+      : fallback === "none-named" ? "Its workspaces name no relay: it uses iroh's public relays."
+      : !policy?.relays.length ? `No workspace of this device names relays: it uses ${shown}.`
       : `It uses the relays ${policy.from.map(item => item.name).join(" and ")} name${policy.from.length === 1 ? "s" : ""}: ${policy.relays.join(", ")}.`
         + (policy.conflict ? " Those workspaces name different relays, so it is reached at whichever of them answers first, which members of the others may not be admitted to." : "")
         + (policy.unusable?.length ? ` It can't use ${policy.unusable.join(", ")}.` : "");
