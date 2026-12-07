@@ -1,12 +1,11 @@
 # What comes back from the Pikibun server, and how, on the mesh
 
-Status: phases 1 and 2 are built ([MCP servers](#phase-1-remote-mcp-servers-built),
-[sessions across hosts](#phase-2-sessions-across-hosts-from-an-agent)). The rest is **proposed**: the owner
-decided these come back (a workspace's database with its memory, auto mode, a workspace's schedules, sessions across
-hosts from an agent, the forge features, a new session's repositories, read-only share links, and OAuth pages that
-come back to the host), and this note says how each is built on [the mesh](mesh.md), where there is no server that
-knows every host. Each later phase is one pull request, in the order below, and each changes this note to say what
-was built.
+Status: phases 1 to 9 are **built**. The owner decided these come back (a workspace's database with its memory, auto
+mode, a workspace's schedules, sessions across hosts from an agent, the forge features, a new session's repositories,
+read-only share links, and OAuth pages that come back to the host), and this note says how each is built on
+[the mesh](mesh.md), where there is no server that knows every host. Each phase's section says where what was built
+differs from what was proposed. Phase 9 signs in only where a host has a client: the project's own clients are
+still to be registered.
 
 [What went with the Pikibun server](mesh.md#what-went-with-the-pikibun-server) lists what is gone. Three facts of the
 mesh shape every answer here:
@@ -26,13 +25,13 @@ mesh shape every answer here:
 |---|---|---|
 | 1 | Remote MCP servers checked against ElevenLabs, Higgsfield, Runway, Notion and Tripo; sign-in by a client ID document; MCP behind a fake-IP proxy | Built |
 | 2 | Sessions across hosts from an agent | Built |
-| 3 | A workspace's database, its memory in it | A home host, offered and accepted |
-| 4 | A workspace's schedules | Phases 2 and 3 |
-| 5 | Auto mode | Phase 2 |
-| 6 | A new session's repositories, pinned to a commit | Nothing new |
-| 7 | The forge features | A member's own tokens on their hosts |
-| 8 | Read-only share links | The web page as a peer ([a browser](mesh-browser.md)) |
-| 9 | OAuth for document providers, coming back to the host | Clients the project registers |
+| 3 | A workspace's database, its memory in it | Built |
+| 4 | A workspace's schedules | Built |
+| 5 | Auto mode | Built |
+| 6 | A new session's repositories, pinned to a commit | Built |
+| 7 | The forge features | Built |
+| 8 | Read-only share links | Built |
+| 9 | OAuth for document providers, coming back to the host | Built; the project's clients are still to be registered |
 
 Incoming webhooks are no phase: [what they would be for](#incoming-webhooks) is a question for the owner first.
 
@@ -136,6 +135,12 @@ database, kept by one host, its home**.
 **Proposed**: one home, not every host's copy; a Postgres only where the home host reaches it (no member's host
 other than the home's is given its password); the memory still opt-in (`piki:memory`).
 
+**Built**: the offer is `database.<host>` and the owner's or admin's choice the setting `database.home`. The home keeps
+the database as a file sealed in its state (no SQLite or Postgres yet), with the memory, its notes and the
+schedules; hosts and apps ask it with a new request, `database`. Sessions read the memory through it every 30 seconds
+at most. It sends a sealed copy to the owners' hosts each day, and a new home starts from the newest copy it finds.
+Backups stay on each owner's host.
+
 ## Phase 4: a workspace's schedules
 
 A schedule that belongs to the workspace and to no session is a row of its database (phase 3), with the person who
@@ -144,6 +149,10 @@ and the message. **The home host keeps the clock**: when one is due it asks the 
 send the message, as its maker (phase 2's rule: the home host must be one the maker's log lets act for them, which
 it is where the home is their own host; otherwise they say so once). The settings page lists and edits them as it
 did. A run while the chosen host is off is retried every five minutes for an hour, then marked missed.
+
+**Built**: the home checks every 30 seconds and runs what is due once, computing the next time from when it ran. A run
+it may not start pauses the schedule with the reason, rather than retrying. A run
+archives its session once it ended, unless the schedule keeps it open.
 
 ## Phase 5: auto mode
 
@@ -154,12 +163,20 @@ chooses with the same code (`assessTask`, `modelTier` in `packages/shared/src/au
 allowed models (a log setting, `auto.models`). The app and an agent's `create` with `auto` both use it. The choice is
 shown with its reasons, as before.
 
+**Built**: the app sends `auto: true`, and the session's host chooses among its own models that the workspace
+(`piki:auto-mode`'s models setting) and the member (Your Auto models, a setting in their log) allow. It doesn't choose
+the host. An agent's `create` with model `auto` chooses the model the same way and says why.
+
 ## Phase 6: a new session's repositories, pinned to a commit
 
 A session starts empty and clones on demand. A new session may again name repositories of the workspace and, for
 each, a branch, tag or commit: the host clones them before the first message, with the credential that serves them
 ([credentials](mesh-credentials.md)), and checks out what was named. The request to start a session carries the
 list; nothing changes in the log.
+
+**Built**: `session-create` carries the list. The host checks that each repository is the workspace's and each ref is
+plain. The agent's instructions tell it to clone each one and check out what was named before anything else, so the
+host doesn't clone them itself.
 
 ## Phase 7: the forge features
 
@@ -170,6 +187,12 @@ list; nothing changes in the log.
 | Who may push to a repository's default branch | A field of the repository's setting in the log (`protect: "owners" \| "admins" \| "everyone"`), which the pushing host checks before it pushes |
 | Push identities | A member lends the workspace a token, which its hosts push the sessions' own branches with (built); a GitHub App or a bot's OAuth identity would need a minting service, which is **not** proposed |
 | The GitHub repositories a workspace's sessions reach beyond its own | A log setting `github.reach` listing them, which the hosts' GitHub tools read |
+
+**Built**: pull requests on every forge are opened by the pushing host, with the credential that pushed
+(`apps/runner/src/mesh/forges.ts`). The default-branch rule is a field of the repository's setting. GitHub reach is
+each member's own setting in their log, Your GitHub reach, rather than a list per workspace: it covers that member's
+own messages in their own sessions, on their own host. The app reads a session's pull request, with its files and
+commits, from the session's host.
 
 ## Phase 8: read-only share links
 
@@ -185,6 +208,12 @@ The first option of [share links](mesh-notifications.md#share-links-proposed): n
 - It works while the host is up. Whoever has the link reads; whoever serves the page and runs the relay sees what is
   read, as for any browser of the mesh.
 
+**Built**: the link is `https://pikibun.com/#/shared/<token>`, where the token carries the host's address, the session
+and the secret. The host keeps the secret itself rather than its hash, so a link that is turned off ends at once. The
+session's owner or a workspace manager turns it off. Any device, enrolled or not, asks with a new request, `share`.
+The page shows the title and the conversation as a viewer reads it, without side asks or who sent each message, and
+follows the session while its host is on.
+
 ## Phase 9: OAuth that comes back to the host, for document providers
 
 MCP servers' OAuth already comes back to the host (a loopback address, and since phase 1 a client ID document where
@@ -193,6 +222,16 @@ beforehand. The project registers one **public, native** client with each (PKCE,
 that matters: Google's installed-app clients, Microsoft's public clients, Dropbox's PKCE apps, Notion's public
 integration) and ships their IDs in the host. A host then signs in to each as it does to an MCP server, and the page
 comes back to `127.0.0.1`. Tencent Docs, whose OAuth takes no loopback address, stays out.
+
+**Built**: a host signs in to Notion, Google Drive, Dropbox and OneDrive (`apps/runner/src/mesh/sources/oauth.ts`)
+with PKCE where the provider takes it. The page comes back to `http://127.0.0.1:38421/callback`, the port MCP
+sign-ins use. The host keeps the tokens sealed and refreshes them a minute before they expire. The app's
+**Sign in** under Connected accounts → Documents asks one of the person's hosts (`POST
+/api/source-accounts/:provider/sign-in`, own actions `source-sign-in` and `source-sign-in-finish`) and opens the page.
+Where the browser runs on another device and the page can't come back, the person pastes its address into the app,
+which hands it to the host. `publishedOAuthClients` in `packages/shared/src/source-oauth.ts` is still empty until the
+project registers its clients, so for now a host signs in only where its person sets `PIKIBUN_<KIND>_CLIENT_ID` (and,
+for Google Drive and Notion, `_SECRET`). A host with no client doesn't list the provider.
 
 ## Incoming webhooks
 

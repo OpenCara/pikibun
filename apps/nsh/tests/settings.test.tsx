@@ -199,6 +199,31 @@ describe("settings", () => {
     expect(app.requests().some(request => request.url.endsWith("/api/auth/github"))).toBe(false);
   });
 
+  test("Profile signs in to a document provider on one of the person's hosts, and finishes with the pasted address where the page couldn't come back", async () => {
+    const page = "https://www.dropbox.com/oauth2/authorize?client_id=dropbox-app&state=s1";
+    const redirect = "http://127.0.0.1:38421/callback";
+    let accounts: unknown[] = [];
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/source-accounts`]: () => ({ body: { accounts, oauth: ["dropbox"] } }),
+      [`POST ${ORIGIN}/api/source-accounts/dropbox/sign-in`]: { body: { signIn: { url: page, redirect, expiresAt: "2099-01-01T00:10:00.000Z", connectorId: "d1", connectorName: "Studio Mac" } } },
+      [`POST ${ORIGIN}/api/source-accounts/sign-in/finish`]: () => {
+        accounts = [{ provider: "dropbox", method: "oauth", name: "ana@example.com", createdAt: "2026-12-01T00:00:00.000Z", connectorId: "d1", connectorName: "Studio Mac" }];
+        return { body: { account: accounts[0] } };
+      },
+    });
+    await app.waitFor("id:document-accounts");
+    await app.press("id:document-sign-in-dropbox");
+    await app.waitFor("id:document-sign-in");
+    expect(app.openedUrls()).toContain(page);
+    await app.waitFor("text:Signing in to Dropbox on Studio Mac");
+    await app.type("id:document-sign-in-address", `${redirect}?code=abc&state=s1`);
+    await app.press("id:document-sign-in-finish");
+    await app.waitUntil(() => !app.shows("id:document-sign-in"));
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/source-accounts/sign-in/finish`)).toEqual({ connectorId: "d1", address: `${redirect}?code=abc&state=s1` });
+    await app.waitFor("text:ana@example.com · signed in");
+    await app.waitFor("text:Signed in to Dropbox.");
+  });
+
   test("Profile connects a remote MCP server once and uses the connection in a workspace whose server signs in with members' own accounts", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     const mine = { id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: [], workspaces: [], offeredIn: [{ id: "w1", name: workspace.name }], createdAt: at, updatedAt: at };

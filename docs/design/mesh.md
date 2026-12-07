@@ -409,29 +409,28 @@ listed here. What the steps name was built in the mesh first. The rest was the s
 **is gone when the branch merges**: nothing in the mesh does it, and the app says so where it was asked for
 ([the map](mesh-app-screens.md#the-map), the names that wait for nothing planned). Whether each comes back, and
 as what, is the owner's to decide. The owner decided that most of it comes back:
-[What comes back from the Pikibun server](mesh-brought-back.md) says how, in phases.
+[What comes back from the Pikibun server](mesh-brought-back.md) says how, in phases, all of them built. The table
+says which phase brought a row back.
 
 | Gone, and not built again | What is there instead |
 |---|---|
-| Dropbox, OneDrive and Tencent Docs as document sources, signing in to Notion or Google Drive with OAuth, and a source read with each member's own account | [Notion, Google Drive and Feishu accounts](mesh-connections.md#document-accounts) kept by a secret on a person's host, and read with the lender's account |
+| Tencent Docs as a document source, and a source read with each member's own account | [Document accounts](mesh-connections.md#document-accounts) kept on a person's host, by a secret (Notion, Google Drive, Feishu) or by signing in on the provider's page, which comes back to the host (Notion, Google Drive, Dropbox, OneDrive: [phase 9](mesh-brought-back.md#phase-9-oauth-that-comes-back-to-the-host-for-document-providers)), and read with the lender's account |
 | An HTTP API given as tools, an MCP server each member signs in to themselves, and one on a private address | [A person's MCP servers](mesh-connections.md#remote-mcp-servers), lent to a workspace and called through their host |
-| A workspace's database | Nothing |
-| A workspace's memory | Nothing |
+| A workspace's database in Postgres | The workspace's database, kept sealed by the host an owner chose ([phase 3](mesh-brought-back.md#phase-3-a-workspaces-database-with-its-memory-in-it)) |
+| A workspace's memory | Back, in that database |
 | Build caches | Nothing: a session builds from what its sandbox holds |
-| Choosing a host and a model automatically (auto mode), and placing a session on the least loaded host | A person chooses a host and a model; an agent starts sessions on its own host |
+| Placing a session on the least loaded host | A person chooses a host; auto mode chooses the model among the host's ([phase 5](mesh-brought-back.md#phase-5-auto-mode)) |
 | A workspace's presets, and deleting and restoring a workspace | A member leaves; the first owner hands the workspace over |
 | Sessions a person keeps on their own computer for themselves alone (private sessions, `pikibun serve`), and portable sessions | [Personal sessions](mesh-personal-sessions.md): in no workspace, on the person's own hosts, run directly on the host and answered to their devices alone |
 | A person's environment variables for their sessions | Nothing |
-| Schedules that belong to a workspace and no session, and a workspace's list of schedules | [A session's schedules](mesh-between-sessions.md#schedules), on its host |
-| Sessions, messages and schedules across hosts, from an agent | Sessions and messages are back ([across hosts](mesh-between-sessions.md#across-hosts)); schedules across hosts wait for [phase 4](mesh-brought-back.md#phase-4-a-workspaces-schedules) |
-| Pull requests on forges other than github.com, reading a pull request's files in the app, and who may push to a default branch | A push to any forge with a token; a pull request on github.com; a session listed with the one it opened |
-| Choosing a new session's repositories, pinned to a commit | A session clones its workspace's repositories as it needs them |
+| Schedules that belong to a workspace and no session, and sessions and messages across hosts from an agent | Back: [a workspace's schedules](mesh-brought-back.md#phase-4-a-workspaces-schedules), kept in its database and run by its home, and sessions and messages [across hosts](mesh-between-sessions.md#across-hosts) |
+| Pull requests opened with a GitHub App or a bot's OAuth push identity | A push identity is a token a member lends; pull requests on every forge, the default-branch rule and reading a pull request's files are back ([phase 7](mesh-brought-back.md#phase-7-the-forge-features)) |
 | Playing a video or a sound from a session's files | Nothing |
 | A host's admins; a host's extensions page; renaming a host | `pikibun extensions` on the host; a device keeps the name it was enrolled with |
 | The administration pages, and suspending an account | Removing a member is the log's; the account service lists and suspends accounts |
 | Automatic backups, and downloading one | [A session's backups](mesh-moves.md#backups), made when its owner asks; [exports](mesh-exports.md) of a session and of a workspace, which a person keeps |
 | Notifications pushed to the iPhone app through Expo | [Notifications](mesh-notifications.md#the-phone-apps) while the app is open, and Web Push to a browser |
-| A page for someone who is no member (share links) | An [open question](#open-questions) |
+| Share links that let someone who is no member write or ask | Read-only share links are back, answered by the session's host while it is on ([phase 8](mesh-brought-back.md#phase-8-read-only-share-links)) |
 
 What is left of the server is **proposed** too, since the account of decision 13 isn't designed yet and this is
 only what it could stand on ([the account service](../self-hosting.md)): signing in with GitHub or a username and

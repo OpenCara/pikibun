@@ -97,7 +97,7 @@ export interface MeshBody {
 export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "bundle-put",
   "backups", "backup-take", "backup-hand", "backup-remove", "host-storage", "claim-github", "claims-check", "github-device", "github-device-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
-  "sources", "source-connect", "source-remove", "source-resolve",
+  "sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish",
   "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup", "former-sessions", "former-bring"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 

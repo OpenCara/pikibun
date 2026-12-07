@@ -158,7 +158,8 @@ test("a host keeps a document account by its secret, finds what a link names, an
   const api = notion(t);
   const directory = await temporary(t);
   const sources = new HostSources(directory, () => Date.UTC(2026, 11, 1));
-  await assert.rejects(sources.connect("dropbox", { provider: "dropbox" }), refusedRunner(400, /sign in on a page that comes back to a Pikibun server/));
+  await assert.rejects(sources.connect("dropbox", { provider: "dropbox" }), refusedRunner(400, /signs in on its own page: sign in under the host's document accounts in the app/));
+  await assert.rejects(sources.connect("tencent-docs", { provider: "tencent-docs" }), refusedRunner(400, /Tencent Docs only lets a registered website sign in/));
   await assert.rejects(sources.connect("notion", { provider: "notion", token: "short" }), refusedRunner(400, /internal integration secret/));
   await assert.rejects(sources.connect("notion", { provider: "notion", token: `ntn_${"z".repeat(40)}` }), refusedRunner(403, /rejected the account/));
   assert.deepEqual(await sources.connect("notion", { provider: "notion", token: TOKEN }), { provider: "notion", method: "secret", name: "Acme", createdAt: "2026-12-01T00:00:00.000Z" });
@@ -179,6 +180,67 @@ test("a host keeps a document account by its secret, finds what a link names, an
   assert.equal(await sources.remove("notion"), true);
   assert.equal(await sources.remove("notion"), false);
   assert.ok(api.asked.includes("GET /users/me"));
+});
+
+test("a host signs in to a document provider on its page, which comes back to the host or is pasted, and refreshes the token", bounded, async t => {
+  const real = globalThis.fetch;
+  const asked: { path: string; body: URLSearchParams }[] = [];
+  let issued = 0;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.host !== "api.dropboxapi.com") return real(input, init);
+    if (url.pathname === "/oauth2/token") {
+      const body = new URLSearchParams(String(init?.body ?? ""));
+      asked.push({ path: url.pathname, body });
+      if (body.get("code") === "refused") return Response.json({ error: "invalid_grant" }, { status: 400 });
+      issued++;
+      return Response.json({ access_token: `access-${issued}`, ...(body.get("grant_type") === "authorization_code" ? { refresh_token: "refresh-1" } : {}), expires_in: 14_400 });
+    }
+    if (url.pathname === "/2/users/get_current_account") return Response.json({ email: "ana@example.com", name: { display_name: "Ana" } });
+    return Response.json({}, { status: 404 });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = real; });
+  let now = Date.UTC(2026, 11, 1);
+  const directory = await temporary(t);
+  const none = new HostSources(directory, () => now, { env: {}, callbackPort: 0 });
+  assert.deepEqual(none.oauth.offered(), [], "a build that carries no client, on a host whose person set none, signs in to nothing");
+  await assert.rejects(none.signIn("dropbox"), refusedRunner(409, /no Dropbox sign-in.*PIKIBUN_DROPBOX_CLIENT_ID/));
+  const sources = new HostSources(directory, () => now, { env: { PIKIBUN_DROPBOX_CLIENT_ID: "dropbox-app", PIKIBUN_NOTION_CLIENT_ID: "notion-app" }, callbackPort: 0 });
+  t.after(() => sources.oauth.close());
+  assert.deepEqual(sources.oauth.offered(), ["dropbox"], "Notion needs its client's secret as well");
+  await assert.rejects(sources.signIn("tencent-docs"), refusedRunner(400));
+  await assert.rejects(sources.finishSignIn("http://127.0.0.1/callback?code=x&state=y"), refusedRunner(409, /No sign-in/));
+
+  const started = await sources.signIn("dropbox");
+  const page = new URL(started.url);
+  assert.equal(page.origin + page.pathname, "https://www.dropbox.com/oauth2/authorize");
+  assert.match(started.redirect, /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+  assert.deepEqual([page.searchParams.get("client_id"), page.searchParams.get("redirect_uri"), page.searchParams.get("code_challenge_method")], ["dropbox-app", started.redirect, "S256"]);
+  const state = page.searchParams.get("state")!;
+  await assert.rejects(sources.finishSignIn("not an address"), refusedRunner(400, /starts with http:\/\/127\.0\.0\.1/));
+  await assert.rejects(sources.finishSignIn(`${started.redirect}?code=abc&state=forged`), refusedRunner(400, /isn't the one this sign-in ends at/));
+
+  const back = await real(`${started.redirect}?code=abc&state=${encodeURIComponent(state)}`);
+  assert.equal(back.status, 200);
+  assert.match(await back.text(), /Signed in to Dropbox/);
+  const exchange = asked.at(-1)!.body;
+  assert.deepEqual([exchange.get("grant_type"), exchange.get("code"), exchange.get("redirect_uri"), exchange.get("client_id"), exchange.get("client_secret")], ["authorization_code", "abc", started.redirect, "dropbox-app", null]);
+  assert.ok((exchange.get("code_verifier") ?? "").length >= 43);
+  assert.deepEqual(await sources.list(), [{ provider: "dropbox", method: "oauth", name: "ana@example.com", createdAt: "2026-12-01T00:00:00.000Z" }]);
+  if (process.platform !== "win32") assert.equal((await stat(join(directory, "sources", "dropbox.json"))).mode & 0o777, 0o600);
+  await assert.rejects(sources.finishSignIn(`${started.redirect}?code=abc&state=${encodeURIComponent(state)}`), refusedRunner(409, /No sign-in/), "a sign-in finishes once");
+
+  const again = await sources.signIn("dropbox");
+  const pasted = await sources.finishSignIn(`${again.redirect}?code=def&state=${encodeURIComponent(new URL(again.url).searchParams.get("state")!)}`);
+  assert.deepEqual([pasted.provider, pasted.method, pasted.name], ["dropbox", "oauth", "ana@example.com"], "where the page couldn't come back, its pasted address finishes it");
+  const third = await sources.signIn("dropbox");
+  await assert.rejects(sources.finishSignIn(`${third.redirect}?code=refused&state=${encodeURIComponent(new URL(third.url).searchParams.get("state")!)}`), (error: unknown) => (error as { status?: number }).status === 403 && /rejected/.test(String((error as Error).message)));
+
+  assert.equal(await sources.oauth.refreshed("dropbox", { mode: "oauth", accessToken: "access-2", refreshToken: "refresh-1", expiresAt: now + 4 * 3_600_000 }), null, "a token far from expiring isn't refreshed");
+  now += 4 * 3_600_000;
+  const fresh = await sources.oauth.refreshed("dropbox", { mode: "oauth", accessToken: "access-2", refreshToken: "refresh-1", expiresAt: now + 30_000 });
+  assert.deepEqual(fresh, { mode: "oauth", accessToken: `access-${issued}`, refreshToken: "refresh-1", expiresAt: now + 14_400_000 }, "a refresh keeps the refresh token the provider didn't replace");
+  assert.deepEqual([asked.at(-1)!.body.get("grant_type"), asked.at(-1)!.body.get("refresh_token")], ["refresh_token", "refresh-1"]);
 });
 
 test("a member lends a workspace a document, and a session on another member's host reads it through the lender's", bounded, async t => {
@@ -255,7 +317,7 @@ test("pikibun mesh source keeps an account and lends what it reads, and the app'
   last();
   await mesh("sources");
   assert.match(last(), /keeps no document account/);
-  await assert.rejects(mesh("source", "dropbox"), /sign in on a page that comes back to a Pikibun server/);
+  await assert.rejects(mesh("source", "dropbox"), /signs in on its own page: sign in under the host's document accounts in the app/);
   await mesh("source", "notion");
   const kept = last();
   assert.match(kept, /Kept Notion: Acme\./);
@@ -280,7 +342,9 @@ test("pikibun mesh source keeps an account and lends what it reads, and the app'
   const declined = (status: number, code: string, text?: RegExp) => (error: unknown) => error instanceof ApiError && error.status === status && error.code === code && (!text || text.test(error.message));
   assert.deepEqual(await ana.api("/api/source-accounts"), { accounts: [], oauth: [] });
   await assert.rejects(ana.api("/api/source-accounts/notion", { method: "PUT", body: { token: "short" } }), declined(400, "refused", /integration secret/));
-  await assert.rejects(ana.api("/api/source-accounts/notion/oauth/start"), declined(410, "gone", /secret a person pastes/));
+  await assert.rejects(ana.api("/api/source-accounts/notion/oauth/start"), declined(410, "gone", /a host signs in itself/));
+  await assert.rejects(ana.api("/api/source-accounts/dropbox/sign-in", { method: "POST", body: {} }), declined(409, "no_host", /carries the provider's client/));
+  await assert.rejects(ana.api("/api/source-accounts/sign-in/finish", { method: "POST", body: { connectorId: "elsewhere", address: "http://127.0.0.1:38421/callback" } }), declined(404, "not_found"));
   const account = await ana.api<{ provider: string; name: string }>("/api/source-accounts/notion", { method: "PUT", body: { token: TOKEN } });
   assert.deepEqual([account.provider, account.name], ["notion", "Acme"]);
   const accounts = await ana.api<{ accounts: { provider: string; name: string; connectorId: string }[] }>("/api/source-accounts");

@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 87 are asked of a host, 2 are kept on the device, 48 are gone, and 33 wait (0 for step 7, 5 for an open question, and 28 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
+The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 89 are asked of a host, 2 are kept on the device, 48 are gone, and 33 wait (0 for step 7, 5 for an open question, and 28 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (91)
 
@@ -104,7 +104,7 @@ The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now
 | `GET, PUT /api/workspaces/:workspace/auto-mode/models` | The models a member lets Auto choose for their own messages in a workspace, a setting in their log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (91)
+### Asked of a host (93)
 
 | The app asks | What it is |
 |---|---|
@@ -144,7 +144,9 @@ The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now
 | `POST /api/sessions/:session/sudo` | A session's sudo prompt, answered by its host's own person in their own session |
 | `GET /api/sessions/:session/audit` | A session's activity: what its host recorded of who changed it |
 | `GET /api/source-accounts` | A person's document accounts, each kept by one of their own hosts, which reads with it |
-| `PUT, DELETE /api/source-accounts/:provider` | Keeping a Notion, Google Drive or Feishu account by its secret on one of a person's hosts, and forgetting it |
+| `PUT, DELETE /api/source-accounts/:provider` | Keeping a Notion, Google Drive or Feishu account by its secret on one of a person's hosts, and forgetting any document account |
+| `POST /api/source-accounts/:provider/sign-in` | Signing one of a person's hosts in to Notion, Google Drive, Dropbox or OneDrive on the provider's page, which comes back to 127.0.0.1 on the host's computer |
+| `POST /api/source-accounts/sign-in/finish` | Ending a document provider's sign-in with the address its page went to, where the browser isn't on the host's computer |
 | `GET, POST /api/mcp-connections` | A person's remote MCP servers, each kept with its sign-in by one of their own hosts, which calls it |
 | `DELETE /api/mcp-connections/:connection` | Forgetting an MCP server and its sign-in, on the host that keeps it |
 | `POST /api/mcp-connections/:connection/discover` | Asking an MCP server for its tools again, by the host that keeps it |
@@ -221,7 +223,7 @@ The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now
 | `GET /api/deleted-workspaces` | Deleted workspaces | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
-| `GET /api/source-accounts/:provider/oauth/start` | Signing in to a document provider on its own page | a host keeps the accounts that sign in with a secret a person pastes (Notion, Google Drive, Feishu): the others' sign-in comes back to a Pikibun server, and the mesh has none |
+| `GET /api/source-accounts/:provider/oauth/start` | Signing in to a document provider on a page that came back to a Pikibun server | a host signs in itself: its sign-in page comes back to the host's own computer (POST /api/source-accounts/:provider/sign-in) |
 | `PUT /api/workspaces/:workspace/sources/:source/read-as` | Whose account reads a workspace's source | a document is read with the account of the member who lent it, on their host |
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |

@@ -120,19 +120,26 @@ their workspace**, a workspace of one included.
 
 ### What a host keeps
 
-One account for each provider, kept by its secret (`mesh/sources/<provider>.json`):
+One account for each provider, sealed in `mesh/sources/<provider>.json`, kept by a secret or by signing in:
 
-| Provider | The secret |
-|---|---|
-| Notion | An internal integration's secret |
-| Google Drive | A service account's JSON key |
-| Feishu, Lark | A custom app's App ID and App Secret |
+| Provider | The secret | Signing in |
+|---|---|---|
+| Notion | An internal integration's secret | A public integration |
+| Google Drive | A service account's JSON key | A desktop-app OAuth client |
+| Dropbox | — | A PKCE app, no secret |
+| OneDrive and SharePoint | — | A Microsoft public client |
+| Feishu, Lark | A custom app's App ID and App Secret | — |
 
-The host checks the secret with the provider before it keeps it, and names the account as the provider does.
+The host checks a secret with the provider before it keeps it, and names the account as the provider does.
 
-**Dropbox, OneDrive and Tencent Docs are not built.** They sign in only on a page that comes back to a client
-registered with them beforehand, with a secret of its own, which a Pikibun server's operator configured. A host
-has no such registration, and a loopback address is no help without one.
+**Signing in** ([phase 9](mesh-brought-back.md#phase-9-oauth-that-comes-back-to-the-host-for-document-providers))
+opens the provider's page with PKCE where the provider takes it. The page comes back to
+`http://127.0.0.1:38421/callback` on the host, or the person pastes the address it went to into the app, which hands
+it to the host (own actions `source-sign-in` and `source-sign-in-finish`). The host keeps the access and refresh
+tokens and refreshes them a minute before they expire. A host signs in only to providers it has a client for: one
+the project publishes (none yet), or one its person sets with `PIKIBUN_<KIND>_CLIENT_ID` (and, for Notion and Google
+Drive, `_SECRET`). The app lists **Sign in** only for those. Tencent Docs signs in only to a registered website, so
+it isn't built.
 
 ### Lending a document
 
@@ -225,7 +232,8 @@ and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map)
 - **OAuth in a real browser**, and a server that needs a registered client. Discovery, registration and the
   authorization page were checked against ElevenLabs, Higgsfield, Runway, Notion and Tripo Studio
   ([phase 1](mesh-brought-back.md#phase-1-remote-mcp-servers-built)); nobody signed in.
-- **Dropbox, OneDrive, Tencent Docs**; signing in to Notion or Google Drive with OAuth.
+- **Signing in to a real document provider**: the sign-in was driven against a stand-in for Dropbox's token
+  endpoint only, and the Dropbox and OneDrive readers ran against nothing. Tencent Docs isn't built.
 - **An HTTP API given as tools**, which a Pikibun server took beside MCP servers.
 - **A server on a private address.**
 - **A Read-only message running a tool marked as reading**: the mark reaches the session's tool list, and no check

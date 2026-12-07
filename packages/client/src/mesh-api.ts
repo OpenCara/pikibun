@@ -407,10 +407,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return record(summary, { host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names);
   }
 
-  interface KeptDocuments { provider: string; method: "secret"; name: string; createdAt: string }
+  interface KeptDocuments { provider: string; method: "secret" | "oauth"; name: string; createdAt: string }
 
-  async function keptDocuments(): Promise<{ found: { host: OwnHost; account: KeptDocuments }[] }> {
+  async function keptDocuments(): Promise<{ found: { host: OwnHost; account: KeptDocuments }[]; signIn: Map<string, OwnHost[]> }> {
     const found: { host: OwnHost; account: KeptDocuments }[] = [];
+    const signIn = new Map<string, OwnHost[]>();
     await Promise.all((await client.ownHosts()).filter(host => host.address).map(async host => {
       let said: Record<string, unknown>;
       try { said = await ownAsk(host, "sources"); }
@@ -419,10 +420,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return;
       }
       for (const item of Array.isArray(said.accounts) ? said.accounts as Partial<KeptDocuments>[] : []) {
-        if (item && documentKind(item.provider) && typeof item.name === "string" && typeof item.createdAt === "string") found.push({ host, account: { provider: item.provider, method: "secret", name: item.name, createdAt: item.createdAt } });
+        if (item && documentKind(item.provider) && typeof item.name === "string" && typeof item.createdAt === "string") found.push({ host, account: { provider: item.provider, method: item.method === "oauth" ? "oauth" : "secret", name: item.name, createdAt: item.createdAt } });
       }
+      for (const kind of Array.isArray(said.oauth) ? said.oauth : []) if (documentKind(kind)) signIn.set(kind, [...signIn.get(kind) ?? [], host]);
     }));
-    return { found: found.sort((left, right) => (left.account.provider < right.account.provider ? -1 : left.account.provider > right.account.provider ? 1 : 0)) };
+    return { signIn, found: found.sort((left, right) => (left.account.provider < right.account.provider ? -1 : left.account.provider > right.account.provider ? 1 : 0)) };
   }
 
   interface KeptServer { id: string; name: string; url: string }
@@ -1059,7 +1061,19 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/source-accounts": async () => {
       const kept = await keptDocuments();
-      return { accounts: kept.found.map(item => ({ ...item.account, connectorId: item.host.device, connectorName: item.host.name })), oauth: [] };
+      return { accounts: kept.found.map(item => ({ ...item.account, connectorId: item.host.device, connectorName: item.host.name })), oauth: [...kept.signIn.keys()].sort() };
+    },
+    "POST /api/source-accounts/:provider/sign-in": async ({ params, body }) => {
+      const hosts = (await keptDocuments()).signIn.get(params.provider ?? "") ?? [];
+      const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "no_host", "None of your hosts that are up signs in to that provider: a host signs in to Notion, Google Drive, Dropbox and OneDrive where its build carries the provider's client, or its person set one.");
+      const said = (await ownAsk(chosen, "source-sign-in", { provider: params.provider }, DESCRIBE_MS * 6)).signIn as Record<string, unknown>;
+      return { signIn: { ...said, connectorId: chosen.device, connectorName: chosen.name } };
+    },
+    "POST /api/source-accounts/sign-in/finish": async ({ body }) => {
+      const chosen = (await client.ownHosts()).find(item => item.address && item.device === body.connectorId);
+      if (!chosen) throw new ApiError(404, "not_found", "That host isn't one of yours that is up.");
+      return { account: (await ownAsk(chosen, "source-sign-in-finish", { address: body.address }, DESCRIBE_MS * 6)).account };
     },
     "PUT /api/source-accounts/:provider": async ({ params, body }) => {
       if (!documentKind(params.provider)) throw invalid("That isn't a kind of document account.");

@@ -167,8 +167,10 @@ gone("POST", "/api/deleted-workspaces/:workspace/restore", "Restoring a deleted 
 gone("DELETE", "/api/deleted-workspaces/:workspace", "Deleting a workspace for good", deleted);
 
 host("GET", "/api/source-accounts", "A person's document accounts, each kept by one of their own hosts, which reads with it");
-host("PUT DELETE", "/api/source-accounts/:provider", "Keeping a Notion, Google Drive or Feishu account by its secret on one of a person's hosts, and forgetting it");
-gone("GET", "/api/source-accounts/:provider/oauth/start", "Signing in to a document provider on its own page", "a host keeps the accounts that sign in with a secret a person pastes (Notion, Google Drive, Feishu): the others' sign-in comes back to a Pikibun server, and the mesh has none");
+host("PUT DELETE", "/api/source-accounts/:provider", "Keeping a Notion, Google Drive or Feishu account by its secret on one of a person's hosts, and forgetting any document account");
+gone("GET", "/api/source-accounts/:provider/oauth/start", "Signing in to a document provider on a page that came back to a Pikibun server", "a host signs in itself: its sign-in page comes back to the host's own computer (POST /api/source-accounts/:provider/sign-in)");
+host("POST", "/api/source-accounts/:provider/sign-in", "Signing one of a person's hosts in to Notion, Google Drive, Dropbox or OneDrive on the provider's page, which comes back to 127.0.0.1 on the host's computer");
+host("POST", "/api/source-accounts/sign-in/finish", "Ending a document provider's sign-in with the address its page went to, where the browser isn't on the host's computer");
 const mcp = "A person's remote MCP servers and their sign-ins";
 host("GET POST", "/api/mcp-connections", "A person's remote MCP servers, each kept with its sign-in by one of their own hosts, which calls it");
 host("DELETE", "/api/mcp-connections/:connection", "Forgetting an MCP server and its sign-in, on the host that keeps it");

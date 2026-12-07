@@ -138,7 +138,7 @@ const ACROSS_CREATE_MS = 120_000;
 const ACTS_FOR_NOBODY = "This host acts for you on other hosts only once you let it: on one of your devices, trust it with your own account (Settings → Hosts, or pikibun mesh serve on one of your hosts). It reaches your sessions on itself only until then";
 const OWN_BACKUPS: readonly MeshOwnAction[] = ["backups", "backup-take", "backup-hand", "backup-remove", "host-storage"];
 const OWN_MCP: readonly MeshOwnAction[] = ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish"];
-const OWN_SOURCES: readonly MeshOwnAction[] = ["sources", "source-connect", "source-remove", "source-resolve"];
+const OWN_SOURCES: readonly MeshOwnAction[] = ["sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish"];
 const OWN_FORMER: readonly MeshOwnAction[] = ["former-sessions", "former-bring"];
 const NOT_RUNNING_TO_GIVE = "This host gives sessions while it runs (\"pikibun connect\", or the app's host)";
 const boundItem = (source: LentSource): BoundItem => ({ id: source.item, type: source.type, title: source.title, url: source.url });
@@ -1146,8 +1146,10 @@ export class MeshSessions {
 
   async ownSources(action: MeshOwnAction, body: unknown): Promise<unknown> {
     const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
-    if (action === "sources") return { accounts: await this.sources.list(), kinds: hostDocumentKinds };
+    if (action === "sources") return { accounts: await this.sources.list(), kinds: hostDocumentKinds, oauth: this.sources.oauth.offered() };
     if (action === "source-connect") return { account: await this.sources.connect(input.provider, input) };
+    if (action === "source-sign-in") return { signIn: await this.sources.signIn(input.provider) };
+    if (action === "source-sign-in-finish") return { account: await this.sources.finishSignIn(input.address) };
     if (action === "source-remove") {
       if (!await this.sources.remove(input.provider)) throw new RunnerError(404, "This host keeps no such account");
       return { removed: true, withdrawn: await this.#withdrawSources(String(input.provider)) };
