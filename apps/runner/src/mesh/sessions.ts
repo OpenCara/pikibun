@@ -30,7 +30,9 @@ import { gitIdentity, memberTools,
 } from "../../../../packages/shared/src/mesh-sessions.js";
 import { parseSudoAnswer } from "../../../../packages/shared/src/sudo.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
-import { permissions, type AuthorizationRequest, type AuthorizationResult, type Permission, type SessionRole, type SessionView } from "../../../../packages/shared/src/types.js";
+import {
+  permissions, sessionActivities, type AuthorizationRequest, type AuthorizationResult, type Permission, type SessionActivity, type SessionRole, type SessionView,
+} from "../../../../packages/shared/src/types.js";
 import { isRevision } from "../../../../packages/shared/src/view-patch.js";
 import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
@@ -140,6 +142,7 @@ interface KeptSession {
   brief?: true;
   archivedAt?: string;
   packedAt?: string;
+  activity?: SessionActivity;
   events: SessionEvent[];
 }
 
@@ -173,6 +176,7 @@ function keptSession(value: unknown): KeptSession {
   if (pull) kept.pull = pull;
   if (typeof input.parent === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.parent)) kept.parent = input.parent;
   if (input.brief === true) kept.brief = true;
+  if ((sessionActivities as readonly unknown[]).includes(input.activity)) kept.activity = input.activity as SessionActivity;
   for (const key of ["archivedAt", "packedAt"] as const) {
     const at = input[key];
     if (typeof at === "string" && at.length <= 40 && Number.isFinite(Date.parse(at))) kept[key] = at;
@@ -366,7 +370,8 @@ export class MeshSessions {
       },
       kept: async session => {
         const kept = await this.#record(session.id);
-        return { title: plain(kept.title ?? session.title, 200, "Untitled session"), archived: Boolean(kept.archivedAt), ...(kept.parent ? { parent: kept.parent } : {}) };
+        return { title: plain(kept.title ?? session.title, 200, "Untitled session"), archived: Boolean(kept.archivedAt), ...(kept.parent ? { parent: kept.parent } : {}),
+          ...(kept.activity ? { activity: kept.activity } : {}) };
       },
       view: async (session, writes) => this.#views.whole(await this.#rawView(session.id), { brief: false, writes }),
       submit: async (session, person, mode, input) => {
@@ -475,7 +480,14 @@ export class MeshSessions {
       githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
       githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request),
       pushCredential: (session, request) => this.pushCredential(session, request), pushComplete: (session, request) => this.pushComplete(session, request),
-      activity: (session, activity) => this.notifications.activity(session, activity) };
+      activity: (session, activity) => { this.notifications.activity(session, activity); this.#keepActivity(session, activity); } };
+  }
+
+  #keepActivity(session: HostedSession, activity: SessionActivity): void {
+    void this.#oneAtATime(session.id, async () => {
+      const now = await this.#record(session.id);
+      if (now.activity !== activity) await this.#saveRecord(session.id, { ...now, activity });
+    }).catch(error => this.#failures.report(`Session ${session.id}: keeping its activity failed`, error));
   }
 
   #serving(): SessionRuntime {
@@ -1299,7 +1311,7 @@ export class MeshSessions {
       id: hosted.id, workspace, owner: hosted.owner, title: plain(kept.title ?? hosted.title, 200, "Untitled session"), createdAt: hosted.createdAt, model: hosted.model,
       ...(kept.archivedAt ? { archived: true as const } : {}), ...(kept.packedAt ? { packed: true as const } : {}), ...(kept.brief ? { brief: true as const } : {}),
       ...(kept.pull ? { pull: { url: kept.pull.url, number: kept.pull.number, state: kept.pull.state } } : {}), ...(kept.parent ? { parent: kept.parent } : {}),
-      ...(scheduled ? { scheduled } : {}),
+      ...(scheduled ? { scheduled } : {}), ...(kept.activity && !kept.archivedAt ? { activity: kept.activity } : {}),
     };
   }
 
