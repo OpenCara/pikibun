@@ -8,6 +8,7 @@ import { BUNDLE_FORMAT, bundledSkills, bundleKinds, BundleRefused, parseBundle, 
 import { HostBundles } from "./bundles.js";
 import { HostClaims } from "./claims.js";
 import { HostMcp, mcpSummary } from "./mcp/store.js";
+import { publicHttpsTransport } from "./mcp/transport.js";
 import { documentAdapter, hostDocumentKinds, HostSources } from "./sources/store.js";
 import type { BoundItem } from "./sources/document-http.js";
 import { documentKindNames, documentKinds, validSourceItem, type GrantSource } from "../../../../packages/shared/src/sources.js";
@@ -319,7 +320,10 @@ export class MeshSessions {
     this.backups = new HostBackups(directory);
     this.#parcels = new HostParcels(directory, this.#now);
     this.claims = new HostClaims(logs, this.credentials, this.#now);
-    this.mcp = new HostMcp(directory, this.#now, options.mcp);
+    const host = options.host;
+    this.mcp = new HostMcp(directory, this.#now, options.mcp ?? publicHttpsTransport(undefined, {
+      fakeIp: async () => (host ? (host.config ? await host.config() : (await host.describe()).config).fakeIpTunnels : false),
+    }));
     this.sources = new HostSources(directory, this.#now);
     this.host = options.host;
     this.notifications = new HostNotifications(directory, logs, endpoint, this.#now, this.#failures, {

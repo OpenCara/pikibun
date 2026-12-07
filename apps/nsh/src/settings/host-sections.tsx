@@ -171,14 +171,13 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
         trailing={capabilities().unsandboxed ? <Badge tone="danger">Every session</Badge>
           : owner() ? <Checkbox label={capabilities().ownerHostSessions ? "Allow members' sessions on the host" : "Allow sessions on the host"} checked={config().hostSessions} disabled={!editable()} onChange={hostSessions => set({ hostSessions })} />
           : <Badge tone={saved().hostSessions ? "danger" : "neutral"}>{saved().hostSessions ? "On" : "Off"}</Badge>} />
-      <If when={!capabilities().unsandboxed}>
-        <Row title="Fake-IP proxy" hint={!owner() ? "Only the host's owner changes this"
-          : !capabilities().fakeIpTunnels ? "This host's connector predates this setting: update it (npx pikibun@latest connect) for it to apply"
-          : "Where this machine's DNS answers with a local proxy's fake-IP addresses (198.18.0.0/15: Clash, mihomo, sing-box, Surge), sessions reach any host the network policy allows through them, not only hosts it names exactly and package registries. That proxy then connects where Pikibun can't check"}
-          trailing={owner() ? <Checkbox label="Trust for every host" checked={config().fakeIpTunnels} disabled={!editable() || (!config().fakeIpTunnels && !capabilities().fakeIpTunnels)}
-            onChange={fakeIpTunnels => set({ fakeIpTunnels })} />
-            : <Badge tone={saved().fakeIpTunnels ? "warning" : "neutral"}>{saved().fakeIpTunnels ? "On" : "Off"}</Badge>} />
-      </If>
+      <Row title="Fake-IP proxy" hint={!owner() ? "Only the host's owner changes this"
+        : !capabilities().fakeIpTunnels ? "This host's connector predates this setting: update it (npx pikibun@latest connect) for it to apply"
+        : capabilities().unsandboxed ? "Where this machine's DNS answers with a local proxy's fake-IP addresses (198.18.0.0/15: Clash, mihomo, sing-box, Surge), the remote MCP servers this host keeps are reached through them only while this is on. That proxy then connects where Pikibun can't check"
+        : "Where this machine's DNS answers with a local proxy's fake-IP addresses (198.18.0.0/15: Clash, mihomo, sing-box, Surge), sessions reach any host the network policy allows through them, not only hosts it names exactly and package registries, and the remote MCP servers this host keeps are reached through them. That proxy then connects where Pikibun can't check"}
+        trailing={owner() ? <Checkbox label="Trust for every host" checked={config().fakeIpTunnels} disabled={!editable() || (!config().fakeIpTunnels && !capabilities().fakeIpTunnels)}
+          onChange={fakeIpTunnels => set({ fakeIpTunnels })} />
+          : <Badge tone={saved().fakeIpTunnels ? "warning" : "neutral"}>{saved().fakeIpTunnels ? "On" : "Off"}</Badge>} />
       <If when={!capabilities().hostConfig}>
         <Row title="Update the host's connector" hint="This host's connector predates configuration in Pikibun and keeps its connect options until it is updated (npx pikibun@latest connect). What you save here applies then." />
       </If>

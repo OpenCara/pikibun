@@ -4,13 +4,13 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import {
-  remoteMcpHeaders, remoteMcpLimits, remoteMcpSignInHeaders, remoteMcpToolKey, remoteMcpToolList, remoteMcpUrl,
+  MCP_HOST_CALLBACK_PORT, MCP_HOST_CLIENT_ID, remoteMcpHeaders, remoteMcpLimits, remoteMcpSignInHeaders, remoteMcpToolKey, remoteMcpToolList, remoteMcpUrl,
   type RemoteMcpSignIn, type RemoteMcpTool, type RemoteMcpToolsLeftOut, type RemoteMcpTransport,
 } from "../../../../../packages/shared/src/remote-mcp.js";
 import { StateSeal } from "../sealed.js";
 import { RunnerError } from "../../protocol.js";
 import { callRemoteMcpTool, discoverRemoteMcpTools, RemoteMcpError, RemoteMcpUnauthorized, type RemoteMcpCallResult } from "./client.js";
-import { authorizationUrl, discoverOAuth, oauthSecret, registerClient, tokenRequest, type McpOAuthClient, type McpOAuthSecret } from "./oauth.js";
+import { authorizationUrl, discoverOAuth, httpsUrl, metadataClient, oauthSecret, registerClient, tokenRequest, type McpOAuthClient, type McpOAuthSecret } from "./oauth.js";
 import { publicHttpsTransport, RemoteMcpRefused } from "./transport.js";
 
 const DIRECTORY = "mcp";
@@ -85,7 +85,14 @@ function parsed(id: string, value: unknown): McpConnection | undefined {
   };
 }
 
-interface Pending { client: McpOAuthClient; state: string; verifier: string; expires: number; server: Server }
+interface Pending { client: McpOAuthClient; state: string; verifier: string; expires: number; server: Server; fixedPort: boolean }
+
+export interface HostMcpOptions { clientId?: string; callbackPort?: number }
+
+function clientIdOf(given: string | undefined): string {
+  const configured = given ?? process.env.PIKIBUN_MCP_CLIENT_ID;
+  return configured && httpsUrl(configured) ? configured : MCP_HOST_CLIENT_ID;
+}
 
 export class HostMcp {
   readonly #folder: string;
@@ -94,9 +101,14 @@ export class HostMcp {
   #turn: Promise<unknown> = Promise.resolve();
   readonly #seal: StateSeal;
 
-  constructor(directory: string, private readonly now: () => number, private readonly transport: RemoteMcpTransport = publicHttpsTransport()) {
+  readonly #clientId: string;
+  readonly #callbackPort: number;
+
+  constructor(directory: string, private readonly now: () => number, private readonly transport: RemoteMcpTransport = publicHttpsTransport(), options: HostMcpOptions = {}) {
     this.#folder = join(directory, DIRECTORY);
     this.#seal = StateSeal.for(dirname(directory));
+    this.#clientId = clientIdOf(options.clientId);
+    this.#callbackPort = options.callbackPort ?? MCP_HOST_CALLBACK_PORT;
   }
 
   #serial<T>(work: () => Promise<T>): Promise<T> {
@@ -268,10 +280,17 @@ export class HostMcp {
           (error: unknown) => { response.writeHead(400, plain).end(`${error instanceof Error ? error.message : "The sign-in failed"}.\n`); });
       });
       listening = server;
-      await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve()); });
+      const fixedPort = !found.registrationEndpoint && found.clientIdMetadata === true;
+      if (fixedPort) for (const [other, waiting] of this.#pending) if (waiting.fixedPort) await this.#forget(other);
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", error => reject((error as NodeJS.ErrnoException).code === "EADDRINUSE"
+          ? new RunnerError(409, `${connection.name} signs in at a fixed address on this computer, 127.0.0.1:${this.#callbackPort}, and another program is listening there: close it, or finish another host's sign-in on this computer first`)
+          : error));
+        server.listen(fixedPort ? this.#callbackPort : 0, "127.0.0.1", () => resolve());
+      });
       const redirect = `http://127.0.0.1:${(server.address() as AddressInfo).port}${CALLBACK}`;
-      const client = await registerClient(this.transport, found, redirect);
-      const pending: Pending = { client, state: randomBytes(24).toString("base64url"), verifier: randomBytes(48).toString("base64url"), expires: this.now() + SIGN_IN_MS, server };
+      const client = fixedPort ? metadataClient(found, this.#clientId, redirect) : await registerClient(this.transport, found, redirect);
+      const pending: Pending = { client, state: randomBytes(24).toString("base64url"), verifier: randomBytes(48).toString("base64url"), expires: this.now() + SIGN_IN_MS, server, fixedPort };
       this.#pending.set(id, pending);
       const timer = setTimeout(() => { if (this.#pending.get(id) === pending) void this.#forget(id); }, SIGN_IN_MS);
       timer.unref();

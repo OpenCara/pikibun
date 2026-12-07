@@ -408,7 +408,8 @@ The branch deletes the Pikibun server but for signing in (decision 13), with eve
 listed here. What the steps name was built in the mesh first. The rest was the server's own, has no step, and
 **is gone when the branch merges**: nothing in the mesh does it, and the app says so where it was asked for
 ([the map](mesh-app-screens.md#the-map), the names that wait for nothing planned). Whether each comes back, and
-as what, is the owner's to decide.
+as what, is the owner's to decide. The owner decided that most of it comes back:
+[What comes back from the Pikibun server](mesh-brought-back.md) says how, in phases.
 
 | Gone, and not built again | What is there instead |
 |---|---|

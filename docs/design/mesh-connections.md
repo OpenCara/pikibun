@@ -63,8 +63,16 @@ the same sign-in would lock each other out (decision 6). An MCP server's sign-in
 made it and is not passed between a person's trusted hosts: that host renews it a minute before it runs out, once
 for however many calls are waiting, and again when the server answers 401.
 
-A server whose authorization server lets no client register itself can't be signed in to this way: the host says
-so, and it is given a token instead.
+**Where an authorization server lets no client register itself** but takes a client ID metadata document
+(ElevenLabs, for one), the host signs in with Pikibun's document instead, which the account service serves at
+`https://pikibun.com/oauth/mcp-host-client.json`: its `client_id` is that address and its one redirect a fixed
+address, `http://127.0.0.1:38421/callback`, where the host listens for that sign-in alone. Registration comes first
+where both are offered. A server that offers neither can't be signed in to this way: the host says so, and it is
+given a token instead ([why, and what was checked](mesh-brought-back.md#phase-1-remote-mcp-servers-built)).
+
+**Behind a fake-IP proxy** (a host whose DNS answers with `198.18.0.0/15`), a server's name is reached once the
+host's owner trusts that proxy (**Fake-IP proxy** in the host's configuration, as for tunnels), and refused until
+then, saying so.
 
 ### Lending one
 
@@ -196,7 +204,9 @@ and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map)
 
 - **Any real MCP server, authorization server or document provider.** Google Drive and Feishu ran against nothing:
   their code is the Pikibun server's, moved to the host with its refusals reworded, and only Notion's was driven.
-- **OAuth in a real browser**, and a server that needs a registered client.
+- **OAuth in a real browser**, and a server that needs a registered client. Discovery, registration and the
+  authorization page were checked against ElevenLabs, Higgsfield, Runway, Notion and Tripo Studio
+  ([phase 1](mesh-brought-back.md#phase-1-remote-mcp-servers-built)); nobody signed in.
 - **Dropbox, OneDrive, Tencent Docs**; signing in to Notion or Google Drive with OAuth.
 - **An HTTP API given as tools**, which a Pikibun server took beside MCP servers.
 - **A server on a private address.**
