@@ -1526,7 +1526,9 @@ describe("settings", () => {
       await app.press("id:host-config-save");
       await app.waitUntil(() => Boolean(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)));
       expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)).toEqual({ fakeIpTunnels: true });
-      expect(asked[0]).toContain(unsandboxed ? "The remote MCP servers" : "Sessions on");
+      expect(asked[0]).toContain("Git LFS files it downloads for sessions");
+      expect(asked[0]).toContain(unsandboxed ? "A workspace's network policy doesn't apply to either" : "the remote MCP servers this host keeps, which the policy doesn't cover");
+      expect(app.texts().join(" ")).toContain(unsandboxed ? "A workspace's network policy doesn't apply to either" : "which the policy doesn't cover");
     }
   });
 
