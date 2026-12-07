@@ -33,6 +33,13 @@ r2() { aws --endpoint-url "$ENDPOINT" "$@"; }
 seconds() { date +%s; }
 rate() { awk -v bytes="$1" -v took="$2" 'BEGIN { if (took < 1) took = 1; printf "%.0f MB in %d s, %.0f MB/s", bytes / 1e6, took, bytes / 1e6 / took }'; }
 
+restored_list="$temp/cargo-cache-restored.list"
+compiled() {
+  local deps="$cargo_home/targets/shared-deps"
+  [[ -d "$deps" ]] || return 0
+  find "$deps" -type f \( -name '*.rlib' -o -name '*.rmeta' \) -exec ls -i {} + 2>/dev/null | awk '{ print $1, $NF }' | LC_ALL=C sort
+}
+
 restore() {
   local object="cargo/$CARGO_CACHE_KEY.tar.zst" found="" exact=false
   if r2 s3api head-object --bucket "$BUCKET" --key "$object" >/dev/null 2>&1; then
@@ -82,8 +89,21 @@ save() {
     echo "Nothing to save to: no R2 bucket or keys here."
     return 0
   fi
-  if [[ "${CARGO_CACHE_HIT:-}" == "true" ]]; then
-    echo "cargo/$CARGO_CACHE_KEY.tar.zst was restored as it is: not saving it again."
+  local names="" count=0
+  if [[ -f "$restored_list" ]]; then
+    names=$(compiled | LC_ALL=C comm -13 "$restored_list" - | awk '{ print $2 }' \
+      | sed -E 's#.*/##; s#^lib##; s#-[0-9a-f]{8,}\.(rlib|rmeta)$##' | sort -u)
+  fi
+  if [[ -n "$names" ]]; then
+    count=$(printf '%s\n' "$names" | wc -l | tr -d ' ')
+    echo "The builds compiled $count crates into shared-deps: $(printf '%s\n' "$names" | sed -n '1,60p' | tr '\n' ' ')"
+    if [[ "${CARGO_CACHE_HIT:-}" == "true" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+      { echo "### Rust: $count crates compiled despite an exact cache restore"; echo; echo "So cargo/$CARGO_CACHE_KEY.tar.zst is saved again, unless it outgrew its limit (the save's log says)."; echo;
+        printf '%s\n' "$names" | sed -n '1,200p' | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+    fi
+  fi
+  if [[ "${CARGO_CACHE_HIT:-}" == "true" && "$count" == "0" ]]; then
+    echo "cargo/$CARGO_CACHE_KEY.tar.zst was restored as it is and the builds added nothing to it: not saving it again."
     return 0
   fi
   local dirs=() dir
@@ -99,6 +119,11 @@ save() {
   tar -c -C "$cargo_home" "${dirs[@]}" | zstd -T0 -3 -q -o "$archive" -f
   bytes=$(wc -c < "$archive" | tr -d ' ')
   echo "Packed ${dirs[*]} in $(( $(seconds) - began )) s."
+  if (( bytes > ${CARGO_CACHE_MAX_BYTES:-4000000000} )); then
+    echo "::warning::cargo/$CARGO_CACHE_KEY.tar.zst would be $(( bytes / 1000000 )) MB, more than ${CARGO_CACHE_MAX_BYTES:-4000000000} bytes: not saving it. The crates listed above are what grew it."
+    rm -f "$archive"
+    return 0
+  fi
   began=$(seconds)
   if ! r2 s3 cp "$archive" "s3://$BUCKET/cargo/$CARGO_CACHE_KEY.tar.zst" --no-progress --only-show-errors; then
     echo "::warning::Couldn't upload cargo/$CARGO_CACHE_KEY.tar.zst to R2; the next run builds from an older cache or nothing."
@@ -111,7 +136,7 @@ save() {
 }
 
 case "$mode" in
-  restore) restore ;;
+  restore) restore; compiled > "$restored_list" ;;
   save) save ;;
   *) echo "r2.sh restore|save" >&2; exit 2 ;;
 esac

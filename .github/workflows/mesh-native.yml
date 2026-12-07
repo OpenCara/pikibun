@@ -3,9 +3,19 @@ name: Mesh in Native Shell
 # toolchain it pins, and proved by a cut-down app (apps/nsh-mesh) against a Pikibun host that runs iroh's Node.js
 # binding: docs/design/mesh-native.md. Then the app itself (apps/nsh), built with the module, against such a host. The
 # app's other tests stand in for the mesh, so CI's other jobs need no Rust; its packages link the module, which
-# release-app.yml builds. This workflow runs for the pull requests that change what it builds or what the proof speaks,
-# once they are ready for review (a draft's pushes would each start an hour of Rust; run it by hand on a draft's
-# branch), for the same changes on main, whose caches every pull request then starts from, and by hand.
+# release-app.yml builds.
+#
+# When it runs, and what:
+# - Pull requests that change what it builds (the module, its locks, the terminal's host, the manifest, the proof app,
+#   the scripts that link it, this CI) or the logs' rules the proof checks Native Shell's engine against Node.js on,
+#   once they are ready for review (a draft's pushes would each start Rust builds; run it by hand on a draft's branch):
+#   the macOS jobs alone (`pr: true` below), which tell whether the module builds, links and reaches a host.
+# - The rest of the mesh's TypeScript (the host's side, the client, the shared protocol) changes in nearly every mesh
+#   pull request and builds nothing here: those run the whole matrix on main once merged, and every night, as do the
+#   changes above. A break that shows only with the module linked, or only on Windows, then shows on main or by the
+#   next morning, not on its pull request; the app's headless tests on every pull request still run its logic.
+# - Pushes to main and the nightly run keep every job's cache warm, which pull requests start from.
+# - By hand: every job.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -17,16 +27,12 @@ on:
       - apps/nsh/src/lib/mesh*.ts
       - apps/nsh/tests/mesh-engine.test.tsx
       - apps/nsh-mesh/**
-      - apps/runner/src/mesh/**
-      - packages/client/src/mesh*.ts
       - packages/shared/src/identity.ts
       - packages/shared/src/log-rules.ts
-      - packages/shared/src/mesh*.ts
       - packages/shared/src/user-log.ts
       - packages/shared/src/workspace-log.ts
       - scripts/mesh-native.ts
       - scripts/nsh.mjs
-      - tests/helpers/logs.ts
       - .github/actions/cargo/**
       - .github/workflows/mesh-native.yml
   push:
@@ -51,6 +57,8 @@ on:
       - tests/helpers/logs.ts
       - .github/actions/cargo/**
       - .github/workflows/mesh-native.yml
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,11 +71,8 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  # Every job builds Native Shell's runners and hosts with the module, from source: about 700 crates when nothing is
-  # built yet. huacnlee/cargo (.github/actions/cargo) builds the ones from crates.io once for every build of the job,
-  # and the job's cache in the repository's R2 bucket keeps them for its next run (.github/actions/cargo/save), so a run
-  # compiles the few crates that changed and links: proof (Windows) took 44 minutes with nothing cached and 6.5 with its
-  # cache.
+  # The jobs to run: every entry not paused, or on a pull request only those marked `pr`. A job's `if` can't read the
+  # matrix, so this job writes it.
   #
   # proof: the app settles the rules' random logs as Node.js does, keeps the transport's contract between two endpoints
   # of its own, and reaches a host started on loopback with no relay: headless on Native Shell's engine, in a terminal
@@ -77,75 +82,65 @@ jobs:
   # refuse or be down, so this one job may fail without failing the run. app: Pikibun's own app, built with the module,
   # is enrolled by a host's code, shows its person's workspace and starts a session it follows: headless and in a
   # terminal.
+  #
+  # Paused for now (`paused: true`): only the macOS (arm64) and Windows (x64) entries run; drop the flag to bring one
+  # back.
+  plan:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          JOBS: |
+            [
+              { "name": "proof (Linux)", "paused": true, "cache": "proof-linux", "os": "ubuntu-latest",
+                "apt": "libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth",
+                "first": "pnpm test:mesh-native", "second": "pnpm test:mesh-native --target tui",
+                "third": "dbus-run-session -- xvfb-run -a pnpm test:mesh-native --target linux" },
+              { "name": "proof (macOS)", "pr": true, "cache": "proof-macos", "os": "macos-latest",
+                "first": "pnpm test:mesh-native", "second": "pnpm test:mesh-native --target tui",
+                "third": "pnpm test:mesh-native --target macos" },
+              { "name": "proof (Windows)", "cache": "proof-windows", "os": "windows-latest",
+                "first": "pnpm test:mesh-native", "second": "pnpm test:mesh-native --target tui",
+                "third": "pnpm test:mesh-native --target windows" },
+              { "name": "app (Linux)", "paused": true, "cache": "app-linux", "os": "ubuntu-latest",
+                "apt": "libgtk-4-dev libwebkitgtk-6.0-dev",
+                "first": "pnpm test:mesh-native --app", "second": "pnpm test:mesh-native --app --target tui" },
+              { "name": "app (macOS)", "pr": true, "cache": "app-macos", "os": "macos-latest",
+                "first": "pnpm test:mesh-native --app", "second": "pnpm test:mesh-native --app --target tui" },
+              { "name": "app (Windows)", "cache": "app-windows", "os": "windows-latest",
+                "first": "pnpm test:mesh-native --app", "second": "pnpm test:mesh-native --app --target tui" },
+              { "name": "relay (Linux)", "paused": true, "cache": "relay-linux", "os": "ubuntu-latest", "lenient": true,
+                "first": "pnpm test:mesh-native --relays default" },
+              { "name": "ios", "paused": true, "cache": "ios", "os": "macos-latest", "rust": "aarch64-apple-ios-sim aarch64-apple-ios",
+                "first": "pnpm test:mesh-native --target ios", "second": "pnpm test:mesh-native --package ios" },
+              { "name": "packages (Linux, Android)", "paused": true, "cache": "packages-linux-android", "os": "ubuntu-latest",
+                "apt": "libgtk-4-dev libwebkitgtk-6.0-dev", "rust": "aarch64-linux-android armv7-linux-androideabi",
+                "first": "pnpm test:mesh-native --package linux", "second": "pnpm test:mesh-native --package android" },
+              { "name": "packages (macOS)", "pr": true, "cache": "packages-macos", "os": "macos-latest",
+                "first": "pnpm test:mesh-native --package macos" },
+              { "name": "packages (Windows)", "cache": "packages-windows", "os": "windows-latest",
+                "first": "pnpm test:mesh-native --package windows" }
+            ]
+        run: |
+          matrix=$(jq -c --arg event "$EVENT" '{ include: [ .[] | select((.paused // false) | not) | select($event != "pull_request" or (.pr // false)) ] }' <<< "$JOBS")
+          echo "$matrix" | jq -r '.include[].name'
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  # Every job builds Native Shell's runners and hosts with the module, from source: about 700 crates when nothing is
+  # built yet. huacnlee/cargo (.github/actions/cargo) builds the ones from crates.io once for every build of the job,
+  # and the job's cache in the repository's R2 bucket keeps them for its next run (.github/actions/cargo/save), so a run
+  # compiles the few crates that changed and links: proof (Windows) took 44 minutes with nothing cached and 6.5 with its
+  # cache.
   mesh:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # Paused for now: only the macOS (arm64) and Windows (x64) entries run; uncomment the others to bring them back.
-#          - name: proof (Linux)
-#            cache: proof-linux
-#            os: ubuntu-latest
-#            apt: libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth
-#            first: pnpm test:mesh-native
-#            second: pnpm test:mesh-native --target tui
-#            third: dbus-run-session -- xvfb-run -a pnpm test:mesh-native --target linux
-          - name: proof (macOS)
-            cache: proof-macos
-            os: macos-latest
-            first: pnpm test:mesh-native
-            second: pnpm test:mesh-native --target tui
-            third: pnpm test:mesh-native --target macos
-          - name: proof (Windows)
-            cache: proof-windows
-            os: windows-latest
-            first: pnpm test:mesh-native
-            second: pnpm test:mesh-native --target tui
-            third: pnpm test:mesh-native --target windows
-#          - name: app (Linux)
-#            cache: app-linux
-#            os: ubuntu-latest
-#            apt: libgtk-4-dev libwebkitgtk-6.0-dev
-#            first: pnpm test:mesh-native --app
-#            second: pnpm test:mesh-native --app --target tui
-          - name: app (macOS)
-            cache: app-macos
-            os: macos-latest
-            first: pnpm test:mesh-native --app
-            second: pnpm test:mesh-native --app --target tui
-          - name: app (Windows)
-            cache: app-windows
-            os: windows-latest
-            first: pnpm test:mesh-native --app
-            second: pnpm test:mesh-native --app --target tui
-#          - name: relay (Linux)
-#            cache: relay-linux
-#            os: ubuntu-latest
-#            lenient: true
-#            first: pnpm test:mesh-native --relays default
-#          - name: ios
-#            cache: ios
-#            os: macos-latest
-#            rust: aarch64-apple-ios-sim aarch64-apple-ios
-#            first: pnpm test:mesh-native --target ios
-#            second: pnpm test:mesh-native --package ios
-#          - name: packages (Linux, Android)
-#            cache: packages-linux-android
-#            os: ubuntu-latest
-#            apt: libgtk-4-dev libwebkitgtk-6.0-dev
-#            rust: aarch64-linux-android armv7-linux-androideabi
-#            first: pnpm test:mesh-native --package linux
-#            second: pnpm test:mesh-native --package android
-          - name: packages (macOS)
-            cache: packages-macos
-            os: macos-latest
-            first: pnpm test:mesh-native --package macos
-          - name: packages (Windows)
-            cache: packages-windows
-            os: windows-latest
-            first: pnpm test:mesh-native --package windows
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.name }}
-    if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.lenient == true }}
     timeout-minutes: 120
