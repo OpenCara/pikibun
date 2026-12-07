@@ -49,6 +49,7 @@ export interface MeshClientOptions {
   storage: MeshStorage;
   name: string;
   kind?: Exclude<DeviceKind, "host">;
+  privateWorkspace?: boolean;
   secret?: Uint8Array;
   device?: DeviceProver;
   keys?: MeshKeys;
@@ -379,6 +380,7 @@ export class MeshClient {
       const person = await this.logs.found();
       const recoveryCode = await this.logs.savedRecovery(person);
       if (!recoveryCode) throw new MeshError(409, "This device became a person's while it was making one");
+      await this.#private();
       return { person, recoveryCode };
     })());
   }
@@ -440,6 +442,11 @@ export class MeshClient {
     return { hosts: hosts.length, reached };
   }
 
+  async #private(): Promise<void> {
+    if (this.options.privateWorkspace !== true) return;
+    await this.logs.ensurePrivateWorkspace().catch(error => this.#report("Making this person's private workspace failed", error));
+  }
+
   #preferred(): void {
     for (const listener of [...this.#listeners]) {
       try { listener(); } catch (error) { this.#report("Telling a listener that the preferences changed failed", error); }
@@ -488,6 +495,7 @@ export class MeshClient {
       try {
         if (!await this.logs.known()) return { peers: 0, reached: 0, added: 0 };
         const synced = await this.logs.sync();
+        await this.#private();
         this.#attended = new Set(await this.attending().catch(() => []));
         if (!this.#closed) void this.sharePreferences().catch(error => this.#report("Passing private preferences to this person's hosts failed", error));
         return synced;

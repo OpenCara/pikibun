@@ -73,7 +73,7 @@ export interface MeshMember {
   unconfirmed?: WorkspaceRole;
 }
 
-export type MeshWorkspace = Workspace & { members: number; first: boolean; continues?: string; successors?: string[] };
+export type MeshWorkspace = Workspace & { members: number; first: boolean; private?: true; continues?: string; successors?: string[] };
 
 export interface MeshTold {
   told: { peers: number; reached: number };

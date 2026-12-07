@@ -70,8 +70,8 @@ interface App extends MeshDoor {
   storage: MeshStorage;
 }
 
-async function app(t: TestContext, name: string, storage: MeshStorage = memoryStorage()): Promise<App> {
-  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false });
+async function app(t: TestContext, name: string, storage: MeshStorage = memoryStorage(), options: { privateWorkspace?: boolean } = {}): Promise<App> {
+  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false, ...options });
   t.after(() => client.close());
   return { client, storage, ...createMeshDoor({ client, askMs: 1_500 }) };
 }
@@ -206,6 +206,61 @@ test("workspaces, members, roles, invitations, tool groups and a hand-over are r
   assert.deepEqual([followed?.id, followed?.role, followed?.first], [handed.successor, "member", false], "the workspace it became is listed in the old one's place");
   assert.deepEqual((await ana.api<{ members: MeshMember[] }>(`/api/workspaces/${ws}/members`)).members.map(member => [member.displayName, member.role]), [["Bo", "owner"], ["Ana", "member"]],
     "and a name that carries the old ID leads to it");
+});
+
+test("a person's app makes their private workspace, listed first and never hidden, which nobody joins and which isn't handed over, and their other devices are given it", bounded, async t => {
+  const [tablet, phone, cy] = await Promise.all([app(t, "Tablet", memoryStorage(), { privateWorkspace: true }), app(t, "Phone", memoryStorage(), { privateWorkspace: true }), host(t, "Cy's host")]);
+  const made = await tablet.client.found();
+  const [own] = (await tablet.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces;
+  assert.deepEqual(own, { id: own!.id, name: "Private", ownerId: made.person, role: "owner", members: 1, first: true, personal: true, private: true }, "it is made with the person");
+  assert.equal(await tablet.client.logs.privateWorkspace(), own!.id);
+
+  const team = (await post<{ workspace: MeshWorkspace }>(tablet.api, "/api/workspaces", { name: "Atelier" })).workspace;
+  assert.equal(team.personal, undefined);
+  await put(tablet.api, "/api/workspaces/order", { workspaceIds: [team.id, own!.id] });
+  const shown = await put<{ workspaces: MeshWorkspace[] }>(tablet.api, `/api/workspaces/${own!.id}/hidden`, { hidden: true });
+  assert.deepEqual(shown.workspaces.map(item => [item.name, item.hidden === true]), [["Private", false], ["Atelier", false]], "it stays first, and shown, whatever the person's order says");
+  assert.equal((await tablet.api<{ workspace: MeshWorkspace }>(`/api/workspaces/${own!.id}`, { method: "PATCH", body: { name: "Mine" } })).workspace.name, "Mine", "its person renames it");
+
+  await assert.rejects(post(tablet.api, `/api/workspaces/${own!.id}/invitations`, { role: "member" }), refused(403, "refused", /alone/), "it has no invitation");
+  await assert.rejects(tablet.api(`/api/workspaces/${own!.id}/network/link`), refused(403, "refused", /alone/), "nor a link to ask to join by");
+  await assert.rejects(tablet.api(`/api/workspaces/${own!.id}/members/${cy.person}`, { method: "PATCH", body: { role: "member" } }), refused(403, "refused", /alone/), "and takes no member");
+  await assert.rejects(post(tablet.api, `/api/workspaces/${own!.id}/hand-over`, { member: made.person }), refused(403, "refused", /handed over/));
+  assert.deepEqual((await tablet.api<{ members: MeshMember[] }>(`/api/workspaces/${own!.id}/members`)).members.map(member => member.userId), [made.person]);
+
+  assert.equal(await phone.client.enrol(await tablet.client.enrolCode()), made.person);
+  await phone.client.sync();
+  const given = (await phone.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces;
+  assert.deepEqual(given.map(item => [item.id, item.personal === true]), [[own!.id, true], [team.id, false]], "a device enrolled later is given it, and makes no other");
+  assert.deepEqual((await phone.client.logs.workspaces()).map(item => item.id).sort(), [own!.id, team.id].sort());
+});
+
+test("a person from before private workspaces is given one when their app syncs, once it has reached their other devices or has none", bounded, async t => {
+  const storage = memoryStorage();
+  const laptop = await host(t, "Laptop");
+  const old = await app(t, "Phone", storage);
+  await old.client.enrol(await laptop.logs.enrolCode());
+  await old.client.sync();
+  assert.deepEqual(await old.api("/api/workspaces"), { workspaces: [] }, "a client that wasn't asked to makes none");
+  await old.client.close();
+
+  const opened = await app(t, "Phone", storage, { privateWorkspace: true });
+  assert.equal(await opened.client.logs.ensurePrivateWorkspace(), undefined, "until it has reached one of its person's other devices, which may hold it, it waits");
+  await opened.client.sync();
+  const own = await opened.client.logs.privateWorkspace();
+  assert.ok(own, "and makes it at the sync that reached one");
+  await until(() => laptop.logs.workspaces(), found => found.some(item => item.id === own && item.role === "owner"), "the person's host being told of it");
+  assert.equal((await laptop.logs.store.workspace(own!))?.private, true);
+
+  const lone = await app(t, "Lone tablet", memoryStorage());
+  const person = (await lone.client.found()).person;
+  await lone.client.close();
+  const alone = await app(t, "Lone tablet", lone.storage, { privateWorkspace: true });
+  await alone.client.sync();
+  const listed = (await alone.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces;
+  assert.deepEqual(listed.map(item => [item.name, item.ownerId, item.personal]), [["Private", person, true]], "a person with no other device has it made at the next sync");
+  await alone.client.sync();
+  assert.equal((await alone.client.logs.workspaces()).length, 1, "and only once");
 });
 
 test("a person offers their host to a workspace from an app, and an owner or admin answers the offer from theirs", bounded, async t => {

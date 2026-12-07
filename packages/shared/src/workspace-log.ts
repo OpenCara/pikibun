@@ -56,6 +56,7 @@ export interface WorkspaceFounding {
   settings?: Record<string, Json>;
   offers?: WorkspaceOffer[];
   predecessor?: { log: string; heads: string[] };
+  private?: true;
 }
 
 export type WorkspaceAction =
@@ -81,6 +82,7 @@ export interface WorkspaceLogState {
   offers: WorkspaceOffer[];
   successors: string[];
   predecessor?: { log: string; heads: string[] };
+  private?: true;
   heads: string[];
   waiting: string[];
   refused: { id: string; reason: Refusal }[];
@@ -139,7 +141,7 @@ function parseOffers(value: unknown): WorkspaceOffer[] | undefined {
 }
 
 function parseFounding(input: Record<string, unknown>): WorkspaceFounding {
-  if (!exact(input, ["type", "kind", "rules", "nonce", "name", "founder"], ["owners", "roles", "settings", "offers", "predecessor"]) || input.kind !== "workspace"
+  if (!exact(input, ["type", "kind", "rules", "nonce", "name", "founder"], ["owners", "roles", "settings", "offers", "predecessor", "private"]) || input.kind !== "workspace"
     || !Number.isSafeInteger(input.rules) || (input.rules as number) < 1 || typeof input.nonce !== "string" || !NONCE.test(input.nonce)
     || !workspaceName(input.name) || !identity(input.founder)) malformed();
   const founding: WorkspaceFounding = { type: "found", kind: "workspace", rules: input.rules as number, nonce: input.nonce, name: input.name, founder: input.founder };
@@ -178,6 +180,10 @@ function parseFounding(input: Record<string, unknown>): WorkspaceFounding {
     const heads = predecessor.heads as unknown[];
     if (heads.some((head, index) => !operation(head) || (index > 0 && !((heads[index - 1] as string) < head)))) malformed();
     founding.predecessor = { log: predecessor.log, heads: [...heads as string[]] };
+  }
+  if (input.private !== undefined) {
+    if (input.private !== true || founding.owners || founding.roles || founding.predecessor) malformed();
+    founding.private = true;
   }
   return founding;
 }
@@ -230,6 +236,7 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
     founder, start, actors, out: "none", tiers: TIER, ranks: RANK,
     changes: actions.map(action => action.type === "role" ? { subject: action.member, role: action.role } : undefined),
     refused: actions.map((action, node) => node === 0 ? undefined : action.type === "found" ? "malformed" : !vouched(node) ? "device"
+      : founding.private && (action.type === "role" || action.type === "succeed") ? "unauthorised"
       : limited[node] && action.type === "succeed" ? "browser" : undefined),
     limited,
     permits: (node, level) => {
@@ -310,6 +317,7 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
       offers,
       successors: [...successors].sort(),
       ...(founding.predecessor ? { predecessor: founding.predecessor } : {}),
+      ...(founding.private ? { private: true as const } : {}),
       heads: graph.heads, waiting: graph.waiting,
       refused: [...judged.reasons.keys()].sort((left, right) => left - right).map(node => ({ id: ids[node]!, reason: judged.reasons.get(node)! })),
     },
@@ -325,6 +333,7 @@ export function resolveWorkspace(log: string, entries: Iterable<LogEntry<Workspa
 }
 
 export function successorFounding(state: WorkspaceLogState, options: { founder: string; nonce: string; former?: MemberRole }): WorkspaceFounding {
+  if (state.private) throw new Error("A private workspace is its founder's alone, and isn't handed over");
   if (!state.roles[options.founder]) throw new Error("A workspace is handed to one of its members");
   if (state.heads.length > logLimits.seen) throw new Error("The workspace's log has too many open ends to hand over: sign an operation that names them first");
   const handed = options.founder !== state.founder;

@@ -54,6 +54,8 @@ const NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 const REQUEST_DAYS = 7;
 const ASK_TIMEOUT = 15_000;
 const CLOSED = "This workspace takes no requests to join here: an owner or admin turns them on, and its link names their hosts";
+const PRIVATE = "A private workspace is its person's alone: nobody else joins it, and it isn't handed over";
+export const PRIVATE_WORKSPACE_NAME = "Private";
 
 export const JOIN_REQUESTS_SETTING = "join.requests";
 
@@ -152,6 +154,7 @@ export class MeshLogs {
   readonly #attending = new Map<string, { device: string; logs: Set<string> }>();
   readonly #requesting = new Map<string, Promise<void>>();
   #person?: string;
+  #reachedOwn = false;
   #pulling: Promise<unknown> = Promise.resolve();
   #closed = false;
 
@@ -251,6 +254,37 @@ export class MeshLogs {
     const known = await this.known();
     if (!known) throw new MeshError(409, "This device is nobody's yet: enrol it with a code from one of your devices");
     return known;
+  }
+
+  async privateWorkspace(person?: string): Promise<string | undefined> {
+    const whose = person ?? (await this.me()).person;
+    let chosen: string | undefined;
+    for (const log of await this.store.logs()) {
+      if (log.kind !== "workspace" || (chosen !== undefined && log.id > chosen)) continue;
+      const state = await this.store.workspace(log.id).catch(() => undefined);
+      if (state?.private && state.founder === whose) chosen = log.id;
+    }
+    return chosen;
+  }
+
+  async #foundPrivate(person: string): Promise<string> {
+    const founding = await this.#signed(() => this.store.sign(this.signer, "workspace", { actor: person }, {
+      type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: randomToken(18), name: PRIVATE_WORKSPACE_NAME, founder: person, private: true,
+      offers: starterExtensionOffers(person, () => randomToken(32)),
+    }));
+    return founding.id;
+  }
+
+  async ensurePrivateWorkspace(): Promise<{ workspace: string; founded: boolean } | undefined> {
+    if (this.options.kind === "browser" || this.#closed) return undefined;
+    const { person, state } = await this.me();
+    const kept = await this.privateWorkspace(person);
+    if (kept) return { workspace: kept, founded: false };
+    const alone = !state.devices.some(device => device.key !== this.device && device.kind !== "browser");
+    if (!alone && !this.#reachedOwn) return undefined;
+    const workspace = await this.#foundPrivate(person);
+    void this.announce([workspace]);
+    return { workspace, founded: true };
   }
 
   async me(): Promise<{ person: string; state: UserLogState }> {
@@ -534,7 +568,9 @@ export class MeshLogs {
     if (!joining?.devices.some(device => device.key === peer && (device.kind === "browser") === proven)) throw new MeshError(403, "The asking device isn't one of that person's");
     const workspace = offer.workspace!;
     const role = offer.role!;
-    if (!(await this.#workspace(workspace)).roles[request.person]) {
+    const joined = await this.#workspace(workspace);
+    if (joined.private) throw new MeshError(403, PRIVATE);
+    if (!joined.roles[request.person]) {
       await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "role", member: request.person, role }));
     }
     void this.announce([workspace]);
@@ -571,7 +607,7 @@ export class MeshLogs {
     }
     const { person } = await this.me();
     const mine = state.roles[person];
-    const open = (mine === "owner" || mine === "admin") && state.settings[JOIN_REQUESTS_SETTING] === "on";
+    const open = (mine === "owner" || mine === "admin") && state.settings[JOIN_REQUESTS_SETTING] === "on" && !state.private;
     const listed = async () => (await this.store.user(request.person))?.devices.some(device => device.key === peer && (device.kind === "browser") === proven) ?? false;
     if (!await listed()) {
       if (open) await this.pull(from, [request.person]);
@@ -806,7 +842,9 @@ export class MeshLogs {
     };
     for (const address of shuffled(await this.peers([person])).slice(0, SYNC_PEERS)) {
       const theirs = await this.#reach().ask(address, { type: "kept" }, "kept", { timeoutMs: ANNOUNCE_TIMEOUT }).then(answer => answer.logs, () => []);
+      const before = reached;
       await from(address, [person, ...new Set([...workspaces, ...theirs])], true);
+      if (reached > before) this.#reachedOwn = true;
       for (const workspace of theirs) added += await this.pull(address, await this.people(workspace)).catch(() => 0);
     }
     for (const workspace of workspaces) {
@@ -1125,6 +1163,7 @@ export class MeshLogs {
     this.#full("A browser's key hands no workspace over: use one of your other devices");
     const { person } = await this.me();
     const state = await this.#workspace(workspace);
+    if (state.private) throw new MeshError(403, PRIVATE);
     if (state.founder !== person) throw new MeshError(403, "Only a workspace's first owner hands it over");
     if (state.successors.length) throw new MeshError(409, "This workspace was handed over already");
     let founding;
@@ -1193,7 +1232,9 @@ export class MeshLogs {
   async inviteCode(workspace: string, role: (typeof invitedRoles)[number]): Promise<string> {
     this.#full("A browser shows no code, as nobody dials one: invite from one of your other devices");
     const { person } = await this.me();
-    const mine = (await this.#workspace(workspace)).roles[person];
+    const invited = await this.#workspace(workspace);
+    if (invited.private) throw new MeshError(403, PRIVATE);
+    const mine = invited.roles[person];
     if (mine !== "owner" && !(mine === "admin" && role !== "admin")) throw new MeshError(403, "Only an owner invites an admin, and only owners and admins invite anyone");
     const secret = await this.#offer({ kind: "join", workspace, role, expiresAt: new Date(this.#now() + OFFER_MINUTES * 60_000).toISOString() });
     return encodeMeshCode({ kind: "join", address: this.#reach().address(), secret, workspace });
@@ -1212,7 +1253,7 @@ export class MeshLogs {
 
   async setRole(workspace: string, member: string, role: MemberRole): Promise<Announced> {
     const { person } = await this.me();
-    await this.#workspace(workspace);
+    if ((await this.#workspace(workspace)).private) throw new MeshError(403, PRIVATE);
     await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "role", member, role }));
     return this.announce([workspace], [member]);
   }
@@ -1248,6 +1289,7 @@ export class MeshLogs {
 
   async networkLink(workspace: string): Promise<string> {
     const state = await this.#workspace(workspace);
+    if (state.private) throw new MeshError(403, PRIVATE);
     const hosts: MeshAddress[] = [];
     const add = (address: MeshAddress | undefined) => {
       if (address && (address.relay || address.direct?.length) && hosts.length < networkLinkLimits.hosts && !hosts.some(item => item.device === address.device)) hosts.push(address);

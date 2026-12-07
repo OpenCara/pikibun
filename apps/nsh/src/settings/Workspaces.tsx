@@ -137,11 +137,13 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <General workspace={workspace()} admin={admin()} role={role()} />
       <If when={admin()}><Presets workspace={workspace()} /></If>
       <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
-      <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
-      <NetworkSection workspace={workspace()} owner={role() === "owner"} />
+      <If when={!workspace().personal}>
+        <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
+        <NetworkSection workspace={workspace()} owner={role() === "owner"} />
+      </If>
       <WorkspaceRelaysSection workspace={workspace()} />
       <WorkspaceExport workspace={workspace()} />
-      <Leaving workspace={workspace()} go={props.go} />
+      <If when={!workspace().personal}><Leaving workspace={workspace()} go={props.go} /></If>
     </>
   );
   const sourcesTab = () => (
@@ -166,7 +168,7 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <WorkspaceExtensions workspace={workspace()} />
       <WorkspaceAutoModels workspace={workspace()} />
       <WorkspaceMcpServers workspace={workspace()} go={props.go} />
-      <ToolGroups workspace={workspace()} owner={role() === "owner"} />
+      <If when={!workspace().personal}><ToolGroups workspace={workspace()} owner={role() === "owner"} /></If>
     </>
   );
   const sessions = () => (

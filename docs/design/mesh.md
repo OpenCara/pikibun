@@ -419,7 +419,7 @@ as what, is the owner's to decide.
 | Build caches | Nothing: a session builds from what its sandbox holds |
 | Choosing a host and a model automatically (auto mode), and placing a session on the least loaded host | A person chooses a host and a model; an agent starts sessions on its own host |
 | A workspace's presets, and deleting and restoring a workspace | A member leaves; the first owner hands the workspace over |
-| Sessions a person keeps on their own computer for themselves alone (private sessions, `pikibun serve`), and portable sessions | Every host is a peer: a workspace of one member, on one's own host |
+| Sessions a person keeps on their own computer for themselves alone (private sessions, `pikibun serve`), and portable sessions | Every host is a peer: a person's [private workspace](mesh-private-workspace.md), which their app makes and nobody else joins, on their own hosts |
 | A person's environment variables for their sessions | Nothing |
 | Schedules that belong to a workspace and no session, and a workspace's list of schedules | [A session's schedules](mesh-between-sessions.md#schedules), on its host |
 | Sessions, messages and schedules across hosts, from an agent | [The sessions of one host](mesh-between-sessions.md#other-sessions) |

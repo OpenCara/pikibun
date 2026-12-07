@@ -1602,6 +1602,20 @@ describe("settings", () => {
     }
   });
 
+  test("Workspaces shows a private workspace with no members, network, hand-over or tool groups, which nobody else joins", async () => {
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, personal: true }, { id: "w3", name: "Shared", ownerId: "u1", role: "owner" }] } },
+    });
+    await app.waitFor("id:workspace-w1");
+    await app.press("id:workspace-w1");
+    await app.waitFor("id:workspace-rename");
+    for (const id of ["workspace-members", "workspace-mesh-network", "workspace-leaving"]) expect(app.shows(`id:${id}`)).toBe(false);
+    await app.press("id:workspaces-back");
+    await app.press("id:workspace-w3");
+    await app.waitFor("id:workspace-members");
+    expect(app.shows("id:workspace-leaving")).toBe(true);
+  });
+
   test("Workspaces shows members the build caches without letting them change any", async () => {
     const stamp = "2026-11-20T10:00:00.000Z";
     const app = await openSettings("workspaces", {

@@ -364,7 +364,7 @@ export async function engineMesh(name: string): Promise<AppMesh> {
   const native = await nativeMesh();
   const storage = await engineStorage();
   const client = await MeshClient.open({
-    transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: publicRelays(),
+    transport: nativeTransport(native), storage, name, kind: "app", privateWorkspace: true, keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: publicRelays(),
   });
   const door = createMeshDoor({ client });
   let searched: string[] = [];

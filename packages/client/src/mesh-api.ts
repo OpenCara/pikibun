@@ -173,18 +173,21 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const { person } = await identity();
     const kept = await client.workspaces();
     const chosen = await preferences();
+    const own = await client.logs.privateWorkspace(person);
     const shown: MeshWorkspace[] = [];
     for (const item of kept) {
       if (!item.role || item.continued) continue;
       const found = await client.logs.store.workspace(item.id);
       if (!found) continue;
+      const personal = item.id === own;
       shown.push({
         id: item.id, name: item.name, ownerId: found.founder, role: item.role, members: item.members, first: found.founder === person,
-        ...(chosen.hidden.includes(item.id) ? { hidden: true } : {}), ...(item.continues ? { continues: item.continues } : {}), ...(item.choose ? { successors: item.choose } : {}),
+        ...(personal ? { personal: true } : {}), ...(found.private ? { private: true } : {}),
+        ...(chosen.hidden.includes(item.id) && !personal ? { hidden: true } : {}), ...(item.continues ? { continues: item.continues } : {}), ...(item.choose ? { successors: item.choose } : {}),
       });
     }
-    const place = (id: string) => { const at = chosen.order.indexOf(id); return at < 0 ? chosen.order.length : at; };
-    return shown.sort((left, right) => place(left.id) - place(right.id) || left.name.localeCompare(right.name) || (left.id < right.id ? -1 : 1));
+    const place = (item: MeshWorkspace) => { if (item.personal) return -1; const at = chosen.order.indexOf(item.id); return at < 0 ? chosen.order.length : at; };
+    return shown.sort((left, right) => place(left) - place(right) || left.name.localeCompare(right.name) || (left.id < right.id ? -1 : 1));
   }
 
   const claims = new Map<string, { at: number; login: string | null }>();

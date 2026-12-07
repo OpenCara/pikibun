@@ -288,6 +288,39 @@ test("the first owner hands the workspace over by founding its successor, where 
   assert.deepEqual(successorFounding(team.state(), { founder: fay, nonce }).roles, { [ada]: "admin", [max]: "member" }, "a founder can also hand it to themselves, to start a shorter log");
 });
 
+test("a private workspace is its founder's alone: nobody is added to it, nobody else's change counts, and it isn't handed over", async () => {
+  const own = await Workspace.found(fay, { private: true });
+  assert.equal(own.state().private, true);
+  assert.deepEqual(own.state().roles, { [fay]: "owner" });
+  assert.equal((await Workspace.found()).state().private, undefined, "a workspace founded without it is shared, as before");
+
+  const base = { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce, name: "Private", founder: fay };
+  assert.deepEqual(parseWorkspaceAction({ ...base, private: true }, true), { ...base, private: true });
+  for (const [more, why] of [
+    [{ private: false }, "private is true or left out"],
+    [{ private: true, owners: [olga] }, "it founds with no other owner"],
+    [{ private: true, roles: { [max]: "member" } }, "nor any member"],
+    [{ private: true, predecessor: { log: own.log, heads: [own.log] } }, "and continues no workspace"],
+  ] as [Record<string, unknown>, string][]) assert.throws(() => parseWorkspaceAction({ ...base, ...more }, true), /Invalid workspace operation/, why);
+
+  for (const [role, member] of [["member", max], ["admin", ada], ["owner", olga], ["viewer", vic]] as [MemberRole, string][]) {
+    assert.equal(own.reason(await own.role(fay, member, role)), "unauthorised", `its founder adds no ${role}`);
+  }
+  assert.equal(own.reason(await own.role(fay, fay, "none")), "unauthorised", "and can't leave it");
+  assert.equal(own.reason(await own.act(eve, { type: "name", name: "Mine now" })), "unauthorised");
+  const elsewhere = await Workspace.found(fay);
+  assert.equal(own.reason(await own.act(fay, { type: "succeed", successor: elsewhere.log })), "unauthorised", "it names no successor");
+  assert.deepEqual(own.state().roles, { [fay]: "owner" });
+  assert.deepEqual(own.state().successors, []);
+  assert.throws(() => successorFounding(own.state(), { founder: fay, nonce }), /isn't handed over/);
+
+  await own.act(fay, { type: "name", name: "Mine" });
+  await own.act(fay, { type: "setting", key: "network", value: { mode: "open", domains: [], packageRegistries: true } });
+  assert.equal(own.state().name, "Mine", "its founder still names it and changes its settings");
+  assert.deepEqual(Object.keys(own.state().settings), ["network"]);
+  assert.deepEqual(resolve(own.log, [...own.entries].reverse()), own.state());
+});
+
 test("the state is the same whatever order operations arrive in, and operations whose past is missing wait", async () => {
   const team = await Workspace.found(fay, { owners: [olga], roles: { [ada]: "admin" } });
   const start = team.heads();

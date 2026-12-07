@@ -150,6 +150,9 @@ A log's first operation founds it, and its ID is the log's.
   [moves over from a Pikibun server](mesh.md#moving-an-existing-workspace), and how a successor starts where its
   predecessor ended.
 - Whoever signs it gets nothing by signing: only the founder it names, and the people it lists, hold anything.
+- It may say the workspace is **private** (`private: true`), with no owners, members or predecessor: then every
+  `role` and `succeed` operation in the log is refused, and the founder is its one member for as long as it lives
+  ([a person's private workspace](mesh-private-workspace.md)). Older Pikibun reads such a founding as malformed.
 
 ## Who may change whom
 
