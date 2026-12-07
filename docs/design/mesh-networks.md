@@ -42,7 +42,7 @@ The app is a device of its person, with its own key, so it is the console on any
 manages that network, as its own person (`ConsoleCore` in `packages/shared/src/mesh-console-core.ts`, over the
 device's `MeshLogs`, behind `/api/workspaces/:workspace/network…`).
 
-- **Overview → Network**: the network's ID; its members' devices, each with its state, and for a host whether it
+- **Network → Network**: the network's ID; its members' devices, each with its state, and for a host whether it
   answers and how it is reached (its network, direct or through a relay, from what the workspace's hosts report as
   **Settings → Hosts** does); and for owners and admins each device's actions and the requests to join.
   **Overview → Members** invites, changes roles and removes members, as before. Every host of every member, and how

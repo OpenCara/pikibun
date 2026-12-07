@@ -8,7 +8,7 @@ Run one of your own where your team depends on a relay: members who use Pikibun 
 
 ## A workspace's relays
 
-A workspace's owners and admins name the relays every device of its members uses, so that they all reach each other through the same relays and through no other: **Settings → Workspaces →** the workspace **→ Relays**, or on a host:
+A workspace's owners and admins name the relays every device of its members uses, so that they all reach each other through the same relays and through no other: **Settings → Workspaces →** the workspace **→ Network → Relays**, or on a host:
 
 ```sh
 pikibun mesh relays Team https://relay.example.com      # name them (up to 8), in place of relay.pikibun.com
