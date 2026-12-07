@@ -17,7 +17,7 @@ import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import {
   retiredToolNames, toolNames, type GitHubCommentRequest, type GitHubIssueRequest, type GitHubIssueResult, type GitHubIssueView, type GitHubMergeRequest, type GitHubMergeResult, type GitHubReadRequest,
   type PushCompleteRequest, type PushCompletionResult, type PushCredential, type PushCredentialRequest,
-  type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type RunnerBinding, type RunnerTicket, type ScheduleToolRequest, type ScheduleToolResult, type SessionActivity, type SessionView,
+  type AuthorizationRequest, type AuthorizationResult, type RunnerAction, type StartClone, type RunnerBinding, type RunnerTicket, type ScheduleToolRequest, type ScheduleToolResult, type SessionActivity, type SessionView,
 } from "../../../../packages/shared/src/types.js";
 import type { LogLine } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
@@ -83,6 +83,7 @@ export interface SessionStart {
   onHost?: true;
   directory?: string;
   instructions?: string;
+  clones?: StartClone[];
 }
 
 export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel" | "title" | "fork" | "backup">
@@ -143,6 +144,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
       status: "ready", createdAt, connectorId: start.host.device, connectorOwnerId: start.host.person, repositoryMode: "clone",
       branch: sessionBranchName(start.title, start.id),
       ...(start.onHost ? { hostEnvironment: true as const } : {}), ...(start.onHost && start.directory ? { hostDirectory: start.directory } : {}),
+      ...(start.clones?.length ? { startClones: start.clones } : {}),
     },
     owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.gitName ?? start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
     agent: {

@@ -8,6 +8,7 @@ import { knownDefinedProgramTool } from "./defined-tools.js";
 import { gitProviderHosts, gitProviders, repositoryPath, validCloneDirectory, validGitHost, validPushBranch, validPushTag, validRepositoryId, validRepositoryName, type SessionRepository, type TokenGitProvider } from "../../../packages/shared/src/repositories.js";
 import { validSessionBranch } from "../../../packages/shared/src/git-push.js";
 import { validHostDirectory } from "../../../packages/shared/src/host-directory.js";
+import { startClones } from "../../../packages/shared/src/mesh.js";
 
 export class RunnerError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
@@ -94,6 +95,8 @@ export function validateBinding(value: unknown, id: string, allowNativeModels = 
   validateRepositories(b.session.repositories);
   if (b.session.repositoryMode !== undefined && (b.session.repositoryMode !== "clone" || b.session.repositories?.length))
     throw new RunnerError(400, "Invalid session repository mode");
+  if (b.session.startClones !== undefined && (b.session.repositoryMode !== "clone" || !startClones(b.session.startClones)))
+    throw new RunnerError(400, "Invalid repositories to start with");
   if (b.session.branch !== undefined && (b.session.repositoryMode !== "clone" || !validSessionBranch(b.session.branch, b.session.id)))
     throw new RunnerError(400, "Invalid session branch");
   if (b.session.hostDirectory !== undefined && (b.session.hostEnvironment !== true || !validHostDirectory(b.session.hostDirectory)))

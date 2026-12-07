@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { forgeApi } from "../apps/runner/src/mesh/forges.js";
 import { remoteRef, startingFolders } from "../apps/runner/src/mesh/remote-refs.js";
+import { parseMeshSessionPull } from "../packages/shared/src/mesh.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
 
 interface Asked { method: string; url: string; authorization: string; body: unknown }
@@ -92,6 +93,17 @@ test("a host checks a branch or tag a new session names on the repository's remo
   assert.equal(await remoteRef(remote, undefined, "0123abcd"), "unchecked", "a commit isn't listed, so it isn't refused");
   await assert.rejects(remoteRef(pathToFileURL(join(directory, "none")).href, undefined, "main"), (error: unknown) => error instanceof RunnerError && error.status === 409);
   assert.deepEqual(startingFolders([{ fullName: "acme/widget" }, { fullName: "other/widget" }, { fullName: "team/tools/cli" }]), ["acme-widget", "other-widget", "cli"]);
+});
+
+test("a session keeps the pull request it opened on any forge, by its page's address", () => {
+  for (const [url, number] of [["https://github.com/acme/widget/pull/3", 3], ["https://gitlab.example.com/team/tools/widget/-/merge_requests/7", 7], ["https://code.example.org:3000/team/widget/pulls/4", 4],
+    ["https://bitbucket.org/team/widget/pull-requests/9", 9], ["https://dev.azure.com/org/My%20Project/_git/widget/pullrequest/42", 42], ["https://git.example.com/acme/widget/pull/5", 5]] as const) {
+    assert.deepEqual(parseMeshSessionPull({ url, number, state: "open" }), { url, number, state: "open" }, url);
+  }
+  for (const url of ["http://github.com/acme/widget/pull/3", "https://user@github.com/acme/widget/pull/3", "https://github.com/acme/widget/pull/3?x=1", "https://github.com/acme/widget/issues/3", "javascript:alert(1)//pull/3"]) {
+    assert.equal(parseMeshSessionPull({ url, number: 3, state: "open" }), null, url);
+  }
+  assert.equal(parseMeshSessionPull({ url: "https://github.com/acme/widget/pull/3", number: 4, state: "open" }), null, "the number is the address's");
 });
 
 test("a forge's refusal reaches the session in words, as a refusal and not a crash", async () => {

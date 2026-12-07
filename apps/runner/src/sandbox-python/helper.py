@@ -24,7 +24,7 @@ for fd_name in os.listdir('/proc/self/fd' if os.path.isdir('/proc/self/fd') else
             pass
 os.umask(0o077)
 PUSH_KINDS = ('clone-push-prepare', 'clone-push-pack')
-LONG_KINDS = PUSH_KINDS + ('clone-backup', 'clone-restore')
+LONG_KINDS = PUSH_KINDS + ('clone-backup', 'clone-restore', 'clone-start')
 PROCESS_LIMIT = 4096
 
 
@@ -1096,6 +1096,44 @@ def bundle_prerequisites(path):
     return found
 
 
+def start_ref(value):
+    return value is None or (isinstance(value, str) and (re.fullmatch('[0-9a-f]{7,40}', value) is not None or branch_name(value)))
+
+
+def clone_start(request):
+    path, url, ref = request.get('path'), request.get('url'), request.get('ref')
+    if (not clone_path(path) or '/' in path or not isinstance(url, str) or not re.fullmatch(r'https://[\x21-\x7e]{1,2040}', url)
+            or not start_ref(ref)):
+        raise ValueError('invalid clone to start with')
+    directory = os.path.join(WORK, path)
+    if os.path.lexists(directory):
+        return 'present'
+    staging = os.path.join(WORK, '.' + path + '.pikibun-start')
+    if os.path.lexists(staging):
+        if os.path.islink(staging) or not os.path.isdir(staging):
+            raise ValueError('something else is already at the clone\'s path')
+        shutil.rmtree(staging)
+    env = dict(os.environ, GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
+    child = subprocess.run(GIT_HARDENED + ['-c', 'protocol.http.allow=always', 'clone', '--quiet', '--', url, staging], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=WORK, env=env, close_fds=True)
+    if child.returncode:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise ValueError('the repository could not be cloned')
+    try:
+        if ref is not None:
+            missing = 'the repository has no branch, tag or commit ' + ref
+            if clone_git(staging, ['checkout', '--quiet', ref, '--'])[0] != 0:
+                clone_git_checked(staging, ['-c', 'protocol.http.allow=always', 'fetch', '--quiet', '--no-tags', 'origin', ref], reason=missing)
+                clone_git_checked(staging, ['checkout', '--quiet', '--detach', 'FETCH_HEAD', '--'], reason=missing)
+        if os.path.lexists(directory):
+            raise ValueError('something else is already at the clone\'s path')
+        os.rename(staging, directory)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return 'cloned'
+
+
 def clone_restore(request):
     path, url, reference = request['path'], request['url'], request.get('reference')
     granted = [line for line in os.environ.get('SANDBOX_MIRRORS', '').split('\n') if line.startswith('/')]
@@ -1534,6 +1572,12 @@ def main():
         if egress is not None:
             egress_relay(egress['socket'], int(egress['port']))
         clone_restore(request)
+        return
+    if kind == 'clone-start':
+        egress = request.get('egress')
+        if egress is not None:
+            egress_relay(egress['socket'], int(egress['port']))
+        print(json.dumps(clone_start(request), ensure_ascii=True))
         return
     if kind == 'bash':
         egress = request.get('egress')

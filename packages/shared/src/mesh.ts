@@ -2,7 +2,7 @@ import { meshDatabaseActions, type MeshDatabaseAction } from "./workspace-databa
 import { base64url, canonicalJson, fromBase64url, IDENTITY_KEY } from "./identity.js";
 import { proofNonce, proofSignature } from "./mesh-proof.js";
 import { validHostDirectory } from "./host-directory.js";
-import { sessionActivities, thinkingLevels, type SessionActivity, type ThinkingLevel } from "./types.js";
+import { sessionActivities, thinkingLevels, type SessionActivity, type StartClone, type ThinkingLevel } from "./types.js";
 
 export const MESH_ALPN = "pikibun/mesh/1";
 
@@ -125,7 +125,7 @@ export interface MeshSessionSummary {
 export const meshPullStates = ["draft", "open", "merged", "closed"] as const;
 export interface MeshSessionPull { url: string; number: number; state: (typeof meshPullStates)[number] }
 
-const PULL_URL = /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}\/pull\/([1-9][0-9]{0,9})$/;
+const PULL_URL = /^https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[1-9][0-9]{0,4})?(?:\/[A-Za-z0-9._~%-]{1,200}){1,8}\/(?:-\/merge_requests|pull|pulls|pull-requests|pullrequest)\/([1-9][0-9]{0,9})$/;
 
 export function parseMeshSessionPull(value: unknown): MeshSessionPull | null {
   const input = record(value);
@@ -368,6 +368,17 @@ function logIds(value: unknown, most: number, sorted = false): value is string[]
 }
 
 export const START_REF = /^(?![-/])(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/;
+const START_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+export function startClone(value: unknown): value is StartClone {
+  const input = record(value);
+  return !!input && only(input, ["path", "url", "ref"]) && typeof input.path === "string" && START_FOLDER.test(input.path) && input.path.toLowerCase() !== ".git"
+    && typeof input.url === "string" && /^https:\/\/[\x21-\x7e]{1,2040}$/.test(input.url) && (input.ref === null || (typeof input.ref === "string" && START_REF.test(input.ref)));
+}
+
+export function startClones(value: unknown): value is StartClone[] {
+  return Array.isArray(value) && value.length <= 20 && value.every(startClone) && new Set(value.map(item => (item as StartClone).path.toLowerCase())).size === value.length;
+}
 
 export function parseStartRepositories(value: unknown): { id: string; ref?: string }[] | null {
   if (!Array.isArray(value) || value.length > 20) return null;

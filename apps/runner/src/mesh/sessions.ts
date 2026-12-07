@@ -15,7 +15,7 @@ import { documentKindNames, documentKinds, validSourceItem, type GrantSource } f
 import { remoteMcpRoutePrefix, remoteMcpSessionTools, remoteMcpToolList, type RemoteMcpSessionServer, type RemoteMcpTransport } from "../../../../packages/shared/src/remote-mcp.js";
 import { backupDigest, HostBackups, HostParcels } from "./backups.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
-import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
+import type { RunnerBinding, StartClone } from "../../../../packages/shared/src/types.js";
 import { isPersonal, PERSONAL_BROWSER, PERSONAL_MOVE, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
@@ -335,8 +335,14 @@ export function startingRepositories(chosen: readonly { repository: MeshReposito
     const folder = folders[index]!;
     return `- ${repository.host}/${repository.fullName}${ref ? ` at ${ref}` : ""}: git clone ${remote} ${folder}${ref ? ` && git -C ${folder} checkout ${ref}` : ""}`;
   });
-  return "This session was started with repositories of its workspace that its person chose. Before you start on the first message, clone each into the worktree "
-    + `and check out what is named, then work from there:\n${lines.join("\n")}`;
+  return "This session was started with repositories of its workspace that its person chose. Its host clones each into the worktree before the first message, "
+    + "in the folder named here, at what is named. Where a folder is missing (a session that runs directly on its host's computer clones them itself), "
+    + `clone it first, then work from there:\n${lines.join("\n")}`;
+}
+
+export function startingClones(chosen: readonly { repository: MeshRepository; ref?: string }[]): StartClone[] {
+  const folders = startingFolders(chosen.map(item => item.repository));
+  return chosen.map(({ repository, ref }, index) => ({ path: folders[index]!, url: meshRepositoryRemote(repository), ref: ref ?? null }));
 }
 
 export class MeshSessions {
@@ -668,7 +674,7 @@ export class MeshSessions {
         const taken = doc.schedules.filter(item => item.enabled && item.nextRunAt !== null && Date.parse(item.nextRunAt) <= now).slice(0, 10);
         if (!taken.length) return { answer: [] as WorkspaceScheduleRow[] };
         const schedules = doc.schedules.map(item => (taken.some(due => due.id === item.id)
-          ? { ...item, nextRunAt: new Date(now + SCHEDULE_RETRY_MS).toISOString(), retryingSince: item.retryingSince ?? item.nextRunAt!, lastRunAt: new Date(now).toISOString() } : item));
+          ? { ...item, nextRunAt: new Date(now + SCHEDULE_RETRY_MS).toISOString(), retryingSince: item.retryingSince ?? new Date(now).toISOString(), lastRunAt: new Date(now).toISOString() } : item));
         return { doc: { ...doc, schedules, savedAt: new Date(now).toISOString() }, answer: taken };
       });
       for (const schedule of due) {
@@ -677,7 +683,7 @@ export class MeshSessions {
             ? { ...item, enabled: false, nextRunAt: null, lastError: "Paused: its owner may no longer start sessions in this workspace" } : item)) }, answer: undefined }));
           continue;
         }
-        const taken = { ...schedule, retryingSince: schedule.retryingSince ?? schedule.nextRunAt! };
+        const taken = { ...schedule, retryingSince: schedule.retryingSince ?? new Date(now).toISOString() };
         await this.#runWorkspaceSchedule(followed, taken, true).catch(error => this.#failures.report("Running a workspace's schedule failed", error));
         ran++;
       }
@@ -2059,7 +2065,7 @@ export class MeshSessions {
           owner: this.#owner(asker.person, user?.settings),
           host: { device: this.logs.device, person: host.person },
           ...(onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
-          ...(chosen.length ? { instructions: startingRepositories(chosen) } : {}),
+          ...(chosen.length ? { instructions: startingRepositories(chosen), clones: startingClones(chosen) } : {}),
         });
       this.#allow(asker, workspace.id, STARTED, hosted);
       if (received) await received.done(hosted.id);

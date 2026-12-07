@@ -151,7 +151,7 @@ it is where the home is their own host; otherwise they say so once). The setting
 did. A run while the chosen host is off is retried every five minutes for an hour, then marked missed.
 
 **Built**: the home checks every 30 seconds. A due run stays due until the schedule's host takes it: one the host
-doesn't take is tried again every five minutes for an hour (`retryingSince` on the row), then recorded as missed, and
+doesn't take is tried again every five minutes for an hour from its first try (`retryingSince` on the row), then recorded as missed, and
 the next time is computed from then. A run the home may not start pauses the schedule with the reason. A one-shot run
 archives its session once it ended, and at once where its message wasn't taken; the host keeps the sessions it still
 has to archive in a file, so a restart doesn't leave them open.
@@ -178,10 +178,13 @@ list; nothing changes in the log.
 
 **Built**: `session-create` carries the list. The host checks that each repository is the workspace's and each ref is
 plain, and asks the repository's remote (`git ls-remote`, with the credential that serves it) for each named branch or
-tag: one it lacks fails the start; a commit can't be listed, so it isn't checked. The agent's instructions tell it to
-clone each one, into a folder of its own (`owner-name` where two share a name), and check out what was named before
-anything else. The clone runs in the session's sandbox through its egress proxy, as every clone does, so the
-credential never enters the sandbox and the files belong to the sandbox's user; the host doesn't clone them itself.
+tag: one it lacks fails the start; a commit can't be listed, so it isn't checked. The session's binding names each
+clone (`startClones`: a folder of its own, `owner-name` where two share a name, its URL and its ref). Before its first
+message runs, the session clones each one in its sandbox (the helpers' `clone-start`) through its egress proxy, as
+every clone does, so the credential never enters the sandbox, and checks out what was named, fetching a commit the
+clone lacks. Messages wait in the queue meanwhile; a clone that fails leaves the session's repositories failed, with
+the reason, until a restart tries again. A session that runs directly on its host's computer has no sandbox to clone
+in: its agent is told to clone them.
 
 ## Phase 7: the forge features
 
@@ -195,7 +198,7 @@ credential never enters the sandbox and the files belong to the sandbox's user; 
 
 **Built**: pull requests on every forge are opened by the pushing host, with the credential that pushed
 (`apps/runner/src/mesh/forges.ts`); a second push of a branch finds its open pull request. The session keeps the pull
-request on any forge, its host looks at its state, and the app reads its files and commits from the session's host.
+request on any forge (a session's `pull` is any https address ending in the forge's pull or merge request path), its host looks at its state, and the app reads its files and commits from the session's host.
 The default-branch rule is a boolean field of the repository's setting, `forbidDefaultBranch`, which forbids every
 session's push there, not a choice of who may. The pushing host refuses such a push unless it read the default branch
 and the branch isn't it; on a plain Git server, which has no API that says, only the session's own branch is pushed. GitHub reach is

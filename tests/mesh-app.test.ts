@@ -1004,7 +1004,9 @@ test("a new session may name the workspace's repositories it starts on, each at 
   const made = (await start([{ id: added.repository.id, ref: "v1.2.0" }, { id: other.repository.id }])).session;
   assert.deepEqual(checked, ["https://github.com/acme/widget.git nope", "https://github.com/acme/widget.git v1.2.0"], "the host checks each named ref before the session starts");
   const binding = JSON.parse(await readFile(join(shared.directory, "mesh", "runner", "sessions", parseMeshSessionName(made.id)!.session, "binding.json"), "utf8")) as { agent: { instructions: string } };
-  assert.match(binding.agent.instructions, /Before you start on the first message, clone each into the worktree/);
+  assert.match(binding.agent.instructions, /Its host clones each into the worktree before the first message/);
+  assert.deepEqual((JSON.parse(await readFile(join(shared.directory, "mesh", "runner", "sessions", parseMeshSessionName(made.id)!.session, "binding.json"), "utf8")) as { session: { startClones?: unknown } }).session.startClones,
+    [{ path: "acme-widget", url: "https://github.com/acme/widget.git", ref: "v1.2.0" }, { path: "other-widget", url: "https://github.com/other/widget.git", ref: null }], "the session's binding names what its host clones");
   assert.match(binding.agent.instructions, /- github\.com\/acme\/widget at v1\.2\.0: git clone https:\/\/github\.com\/acme\/widget\.git acme-widget && git -C acme-widget checkout v1\.2\.0/);
   assert.match(binding.agent.instructions, /- github\.com\/other\/widget: git clone https:\/\/github\.com\/other\/widget\.git other-widget\n?/, "two repositories of one name clone into folders of their own");
 

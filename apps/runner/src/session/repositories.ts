@@ -1,6 +1,6 @@
 import type { EgressGrant, EgressRepository } from "../../../../packages/shared/src/network.js";
 import { bindingRemote } from "../../../../packages/shared/src/repositories.js";
-import { repositoryPreparationPhases, type RepositoryPreparationItem, type RepositoryPreparationView } from "../../../../packages/shared/src/types.js";
+import { repositoryPreparationPhases, type RepositoryPreparationItem, type RepositoryPreparationView, type StartClone } from "../../../../packages/shared/src/types.js";
 import { repositoryForRemote, type MirrorProgress } from "../egress.js";
 import { RunnerError } from "../protocol.js";
 import type { IsolatedWorkspace } from "../workspace.js";
@@ -106,6 +106,31 @@ export class SessionRepositories {
         update(entry.path, { phase: "done" });
       }
       this.#cloneFailures = failures;
+    })();
+    this.#track(epoch, { status: "preparing", done, controller, items });
+  }
+
+  prepareStart(clones: readonly StartClone[], started: () => Promise<void>): void {
+    const epoch = ++this.#epoch;
+    const controller = new AbortController();
+    const authorize = async () => { controller.signal.throwIfAborted(); await this.options.authorize(); };
+    const items: RepositoryPreparationItem[] = clones.map(({ path }) => ({ path, phase: "queued", percent: null, done: null, total: null, bytes: 0 }));
+    const update: ProgressUpdate = (path, change) => { const item = items.find(each => each.path === path); if (item) Object.assign(item, change); };
+    const done = (async () => {
+      for (const clone of clones) {
+        controller.signal.throwIfAborted();
+        update(clone.path, { phase: "connecting" });
+        if (!repositoryForRemote((await this.options.grant()).repositories, clone.url)) throw new RunnerError(409, `${clone.path} is no longer one of this workspace's repositories`);
+        update(clone.path, { phase: "receiving" });
+        try { await this.options.workspace().cloneStart(clone.path, clone.url, clone.ref, authorize); }
+        catch (error) {
+          if (controller.signal.aborted || error instanceof RunnerError) throw error;
+          const said = error instanceof Error ? /sandbox: ([a-z0-9 ,.'()/_-]{1,200})$/i.exec(error.message.trim())?.[1] : undefined;
+          throw new RunnerError(502, `${clone.path} could not be cloned${said ? `: ${said}` : ""}`);
+        }
+        update(clone.path, { phase: "done" });
+      }
+      await started();
     })();
     this.#track(epoch, { status: "preparing", done, controller, items });
   }

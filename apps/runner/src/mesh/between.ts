@@ -204,6 +204,15 @@ export class SessionsBetween {
   }
 
   async start(): Promise<void> {
+    for (const key of [...await this.#archivingNow()]) {
+      const [id, person] = key.split("\0") as [string, string];
+      const session = await this.host.session(id).catch(() => null);
+      if (session === null) continue;
+      const view = session ? await this.host.view(session, false).catch(() => undefined) : undefined;
+      if (session && (!view || view.busy || view.entries.some(entry => entry.role === "assistant"))) continue;
+      await this.#keepArchiving(held => held.delete(key));
+      if (session) await this.host.archive(session, person).catch(error => this.host.report("Archiving a scheduled session whose message wasn't taken before a restart failed", error));
+    }
     if ((await this.#read()).some(item => item.notify === "pending") || (await this.#archivingNow()).size) this.#watch();
   }
 
