@@ -56,6 +56,7 @@ export interface HostFacet {
   directories(path: string): Promise<HostDirectoryListing>;
   grant(input: unknown): Promise<HostGrant[]>;
   revoke(input: unknown): Promise<HostGrant[]>;
+  extension?(action: "install" | "remove", source: string): Promise<HostExtensionsReport>;
   granted(workspaces: readonly string[], person: string): Promise<{ commands: boolean; sessions: boolean }>;
 }
 

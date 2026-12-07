@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
-import { chmod, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConnector } from "../apps/runner/src/connector.js";
+import { HostExtensions } from "../apps/runner/src/extensions/host.js";
+import { ExtensionStore } from "../apps/runner/src/extensions/store.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { SessionListings } from "../apps/runner/src/mesh/session-listings.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
@@ -401,8 +403,20 @@ test("a person's personal sessions are in no workspace: they run on their own ho
 test("a host keeps its own settings, and changes them and its models for its person's devices alone", sessions, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-settings-")));
   await chmod(directory, 0o700);
+  const store = new ExtensionStore(join(directory, "fake-extensions"), async (args, cwd) => {
+    const spec = args.at(-1)!;
+    const name = spec.slice(0, spec.lastIndexOf("@"));
+    if (name !== "pi-team") throw new Error(`no package ${name}`);
+    await mkdir(join(cwd, "node_modules", name), { recursive: true });
+    await writeFile(join(cwd, "node_modules", name, "package.json"), JSON.stringify({ name, version: "1.0.0", pi: { extensions: ["./index.js"] } }));
+    await writeFile(join(cwd, "node_modules", name, "index.js"), "export default function () {}");
+    const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
+    manifest.dependencies[name] = "1.0.0";
+    await writeFile(join(cwd, "package.json"), JSON.stringify(manifest));
+  });
   const connector = createConnector({
     dataDir: directory, allowFaux: true, unsandboxed: true, browser: { supported: false }, tunnel: { supported: false }, hardware: null, version: "9.9.9",
+    extensions: new HostExtensions(store, { remoteInstalls: true }),
     localModels: { manifest: () => Promise.resolve([fauxModel, { ...fauxModel, modelId: "faux-2", name: "A second one" }]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
     acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: { ...loopback, syncMs: 3_600_000, name: "My host" },
   });
@@ -441,9 +455,25 @@ test("a host keeps its own settings, and changes them and its models for its per
   type Reported = { hosts: { id: string; report?: { installed: { source: string }[]; remoteInstalls: boolean; autoCache?: boolean }; availability?: Record<string, { status: string }> }[] };
   const reported = (await ana.api<Reported>(`/api/workspaces/${ws}/extensions`)).hosts.find(item => item.id === mine.device)!;
   assert.ok(reported.report?.installed.some(item => item.source === "piki:git"), "the person's own host says which extensions it has");
-  assert.deepEqual([reported.report!.autoCache, reported.report!.remoteInstalls], [false, false], "a host without the sandbox fetches nothing, and the app asks a host of the mesh to install nothing");
+  assert.deepEqual([reported.report!.autoCache, reported.report!.remoteInstalls], [false, true], "a host without the sandbox fetches nothing, and takes installs from its person's apps");
   assert.deepEqual([reported.availability?.["piki:git"]?.status, reported.availability?.["npm:pi-web-access@0.46.0"]?.status], ["installed", "missing"],
     "each of the workspace's extensions is installed on it, fetched on first use, or missing");
+
+  const requests = `/api/connectors/${mine.device}/extensions/requests`;
+  const installed = await ana.api<{ done: boolean; report?: { installed: { source: string }[] } }>(requests, { method: "POST", body: { action: "install", source: "npm:pi-team@1.0.0" } });
+  assert.equal(installed.done, true, "the app asks the person's own host to install an extension, and it is done when the host answers");
+  assert.ok(installed.report?.installed.some(item => item.source === "npm:pi-team@1.0.0"));
+  await put(ana.api, `/api/workspaces/${ws}/extensions`, { source: "npm:pi-team@1.0.0", enabled: true, tools: "automatic", settings: {} });
+  const listedAfter = (await ana.api<Reported>(`/api/workspaces/${ws}/extensions`)).hosts.find(item => item.id === mine.device)!;
+  assert.equal(listedAfter.availability?.["npm:pi-team@1.0.0"]?.status, "installed");
+  await assert.rejects(ana.api(requests, { method: "POST", body: { action: "install", source: "npm:nothing-here@1.0.0" } }), refused(400, "refused", /no package nothing-here/),
+    "an install that fails says why");
+  await assert.rejects(ana.api(requests, { method: "POST", body: { action: "install", source: "piki:git" } }), refused(400, "refused", /built into the connector/));
+  await assert.rejects(ana.api(requests, { method: "POST", body: { action: "upgrade", source: "npm:pi-team@1.0.0" } }), refused(400, "invalid_input"));
+  await assert.rejects(bo.api(requests, { method: "POST", body: { action: "install", source: "npm:pi-team@1.0.0" } }), refused(403, "refused"),
+    "another person's app installs nothing on this host");
+  const removed = await ana.api<{ report?: { installed: { source: string }[] } }>(requests, { method: "POST", body: { action: "remove", source: "npm:pi-team@1.0.0" } });
+  assert.ok(!removed.report?.installed.some(item => item.source === "npm:pi-team@1.0.0"), "and removes one");
   await assert.rejects(ana.client.start(mine.address(), { workspace: ws, title: "On a model that is off", model: { provider: "faux", modelId: "faux-2" } }), (error: unknown) => /offers no such model/.test((error as Error).message));
   await assert.rejects(ana.api(`${at}/models`, { method: "PATCH", body: { provider: "faux", enabled: false } }), refused(400, "refused", /provider and modelId/));
   assert.deepEqual((await ana.api<{ models: MeshModel[] }>(`${at}/models`, { method: "PATCH", body: { provider: "faux", modelId: "faux-2", enabled: true } })).models.map(model => model.modelId), ["faux-1", "faux-2"]);

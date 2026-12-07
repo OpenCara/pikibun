@@ -247,7 +247,7 @@ export function SessionView(props: {
         {missing => (
           <Banner testID="session-missing-extensions" tone="warning" title={missing().length === 1 ? "An extension is missing on this host" : `${missing().length} extensions are missing on this host`}
             actions={<Button small variant="outline" label="Dismiss" onPress={() => dismissedMissing.set(missing().join("\n"))} />}>
-            {`This workspace runs ${missing().join(", ")}, which ${host()?.name ?? "this session's host"} doesn't have at that version, so this session runs without ${missing().length === 1 ? "it" : "them"}. The host's owner installs ${missing().length === 1 ? "it" : "them"} there with pikibun extensions.`}
+            {`This workspace runs ${missing().join(", ")}, which ${host()?.name ?? "this session's host"} doesn't have at that version, so this session runs without ${missing().length === 1 ? "it" : "them"}. The host's owner installs ${missing().length === 1 ? "it" : "them"} from the workspace's Extensions, or with pikibun extensions on the host.`}
           </Banner>
         )}
       </If>

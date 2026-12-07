@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 74 are asked of a host, 2 are kept on the device, 50 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 38 are new: 32 the logs', 4 asked of a host, and 2 the device's.
+The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 75 are asked of a host, 2 are kept on the device, 50 are gone, and 48 wait (0 for step 7, 10 for an open question, and 38 for nothing that is planned: they went with the Pikibun server). 38 are new: 32 the logs', 4 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (83)
 
@@ -99,7 +99,7 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (78)
+### Asked of a host (79)
 
 | The app asks | What it is |
 |---|---|
@@ -149,6 +149,7 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `PATCH /api/connectors/:host/config` | A host's own settings, which the host keeps and changes for its own person's devices |
 | `PATCH /api/connectors/:host/models` | Which of its models a host offers, which it keeps and changes for its own person's devices |
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it |
+| `POST /api/connectors/:host/extensions/requests` | Installing or removing an extension on one of the person's own hosts, which the host does while it is asked |
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 | `GET, POST /api/connectors/:host/former-sessions` | The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace (new) |
 | `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
@@ -216,7 +217,7 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (49)
+### Waiting (48)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -231,7 +232,7 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Nothing planned |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
 | `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | An open question |
-| `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Nothing planned |
+| `GET, PATCH /api/connectors/:host/extensions` | A host's extensions | Nothing planned |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Nothing planned |
 | `GET /api/sessions/:session/pull-request` | A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state | Nothing planned |
 | `PUT /api/sessions/:session/audience-sharing`<br>`GET, PUT, DELETE /api/sessions/:session/link`<br>`GET /api/shared`<br>`GET /api/shared/view`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |

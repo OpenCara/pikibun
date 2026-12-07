@@ -220,7 +220,7 @@ host("PATCH", `${C}/models`, "Which of its models a host offers, which it keeps 
 waits("open", "PUT DELETE", `${C}/admins/:person`, hostSettings);
 host("PUT DELETE", `${C}/host-grants/:workspace`, "Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it");
 waits("later", "GET PATCH", `${C}/extensions`, "A host's extensions");
-waits("later", "POST", `${C}/extensions/requests`, "A host's extensions");
+host("POST", `${C}/extensions/requests`, "Installing or removing an extension on one of the person's own hosts, which the host does while it is asked");
 host("GET", `${C}/directories`, "Browsing the directories of one of the person's own hosts");
 host("GET POST", `${C}/former-sessions`, "The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace", true);
 

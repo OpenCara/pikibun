@@ -169,10 +169,18 @@ export class OwnRequests {
         : kind === "skill" ? skills[0]!.description : `${skills.length} skill${skills.length === 1 ? "" : "s"}: ${skills.map(skill => skill.name).join(", ")}`;
       return { bundle: { kind, name: kind === "skill" ? skills[0]!.name : input.name, description, digest: kept!.digest, bytes: kept!.bytes, skills: skills.map(skill => ({ name: skill.name, description: skill.description })) } };
     }
-    if (action === "host" || action === "host-config" || action === "host-model" || action === "host-directories" || action === "host-grant" || action === "host-grant-remove") {
+    if (action === "host" || action === "host-config" || action === "host-model" || action === "host-directories" || action === "host-grant" || action === "host-grant-remove" || action === "host-extension") {
       const host = this.host;
       if (!host) throw new RunnerError(501, "This host runs no sessions, so it has no settings of its own");
       if (action === "host") return host.describe();
+      if (action === "host-extension") {
+        const input = fields(body, ["action", "source"]);
+        if (!input || (input.action !== "install" && input.action !== "remove") || typeof input.source !== "string" || !input.source || input.source.length > 1000) {
+          throw new RunnerError(400, "An extension is installed or removed by its source");
+        }
+        if (!host.extension) throw new RunnerError(501, "This host installs no extensions");
+        return { extensions: await host.extension(input.action, input.source) };
+      }
       if (action === "host-grant") return { grants: await host.grant(body) };
       if (action === "host-grant-remove") return { grants: await host.revoke(body) };
       if (action === "host-config") return { config: await host.configure(body) };

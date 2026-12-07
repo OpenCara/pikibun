@@ -89,9 +89,15 @@ first use, has another version, or lacks it (`extensionAvailability`), and names
 from what the hosts reported, `cached` included. A host that is offline, or another member's, says nothing, and
 stays **Not reported**: a host answers the `host` ask for its own person's devices only.
 
-The page's report says `remoteInstalls: false` whatever the host runs with, since the app can't yet ask a host of
-the mesh to install an extension (`/api/connectors/:id/extensions/requests` waits in the app's map). So the page
-offers no **Install** button that would only fail; `pikibun extensions` on the host installs one.
+**Installing from the app.** The page's **Install** and **Update** buttons ask the host directly with the
+`host-extension` ask (`POST /api/connectors/:id/extensions/requests` in the app's map). It is one of a person's own
+asks, so a host takes it from its own person's devices alone. Installing an extension puts third-party code on
+that host, and on one without the sandbox it runs as the host's user, so no other member asks for it, as with a
+Pikibun server. The host installs or removes the package there and then (`HostExtensions.apply`) and answers with
+its report, or with why it couldn't. A host whose connector runs with `--no-remote-installs` refuses. An npm
+install can take a while, so the ask is a slow one: the host answers within five minutes rather than thirty
+seconds, and the app waits as long. With a Pikibun server, the request waited in the server until the connector
+collected it. Here nothing waits: the host has to be online, and the page says at once how it went.
 
 ## From the app and the command line
 
@@ -141,8 +147,8 @@ schedules, memory, build caches and the models chosen for auto mode.
   a plugin's files do travel so ([skills and plugins](mesh-skills.md)): they are text, and a package is code.
 - **No session loaded a third-party package in a test**: the checks are of what a host tells the runner, and of
   Pikibun's own tools going on and off. The runner's own tests cover loading, with a Pikibun server's answers.
-- **A host's page that lists what is installed**, and asking a host to install or remove an extension:
-  `pikibun extensions` on the host does both. The workspace's page says what each of the person's own hosts has
+- **A host's page that lists what is installed** (`GET /api/connectors/:id/extensions` still waits): the
+  workspace's page says what each of the person's own hosts has, and installs on them
   ([above](#what-a-host-says-it-has)); another member's hosts say nothing there yet. A host's settings for extensions are kept and told
   ([its settings](mesh-host-settings.md)); that a session ran a required extension, or a model from one, wasn't
   checked.

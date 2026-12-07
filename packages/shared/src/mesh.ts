@@ -90,7 +90,7 @@ export interface MeshBody {
   cancel(): void;
 }
 
-export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "bundle-put",
+export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "host-extension", "bundle-put",
   "backups", "backup-take", "backup-hand", "backup-remove", "host-storage", "claim-github", "claims-check", "github-device", "github-device-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
   "sources", "source-connect", "source-remove", "source-resolve",
@@ -190,7 +190,7 @@ export function meshSlowRequest(request: MeshRequest): boolean {
   if (request.type === "lent") return request.action === "mcp-call" || request.action === "source-read";
   if (request.type === "session-create") return request.from !== undefined;
   if (request.type === "session") return request.action === "handover" || request.action === "backup";
-  return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand" || request.action === "former-bring");
+  return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand" || request.action === "former-bring" || request.action === "host-extension");
 }
 
 export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent") && request.body === true;

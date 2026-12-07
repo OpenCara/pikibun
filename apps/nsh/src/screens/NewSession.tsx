@@ -353,7 +353,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
           {missing => (
             <Banner testID="new-missing-extensions" tone="warning" title={`${host()?.name ?? "This host"} lacks ${missing().length === 1 ? "an extension" : `${missing().length} extensions`} of this workspace`}
               actions={settings(workspaceSettings, "Extensions", "new-missing-extensions-settings", "agents")}>
-              <Text>{`${missing().join(", ")}: a session started there runs without ${missing().length === 1 ? "it" : "them"} until the host's owner installs ${missing().length === 1 ? "it" : "them"} with pikibun extensions, or updates its connector for Pikibun's own.`}</Text>
+              <Text>{`${missing().join(", ")}: a session started there runs without ${missing().length === 1 ? "it" : "them"} until the host's owner installs ${missing().length === 1 ? "it" : "them"} from the workspace's Extensions, or with pikibun extensions on the host, or updates its connector for Pikibun's own.`}</Text>
             </Banner>
           )}
         </If>

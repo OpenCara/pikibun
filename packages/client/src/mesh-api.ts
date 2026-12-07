@@ -57,6 +57,7 @@ const GITHUB_SIGN_IN_MS = 40_000;
 const ACCOUNT_MS = 20_000;
 const ACCOUNT_SAVE_MS = 90_000;
 const MOVE_MS = 5 * 60_000;
+const INSTALL_MS = 5 * 60_000;
 const CLAIMS_MS = 10 * 60_000;
 const PREFERENCES_MS = 60_000;
 const NOTED_MOST = 500;
@@ -986,7 +987,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         if (!report) return row;
         const availability: Record<string, ExtensionAvailability> = Object.fromEntries(extensions.map(extension => [extension.source,
           extensionAvailability(extension.source, report.installed, { ...(extension.integrity ? { integrity: extension.integrity } : {}), autoCache: report.autoCache === true })]));
-        return { ...row, report: { ...report, remoteInstalls: false }, reportedAt: new Date(now()).toISOString(), availability };
+        return { ...row, report, reportedAt: new Date(now()).toISOString(), availability };
       }));
       const offered = held.state.offers.flatMap(offer => {
         const extension = offeredExtension(offer);
@@ -1460,6 +1461,16 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         });
       }
       return { connectors: await withSettings([...hosts.values()], true) };
+    },
+    "POST /api/connectors/:host/extensions/requests": async ({ params, body }) => {
+      const host = await ownHost(params.host);
+      if ((body.action !== "install" && body.action !== "remove") || typeof body.source !== "string" || !body.source || body.source.length > 1000) {
+        throw invalid("An extension is installed or removed by its source.");
+      }
+      const said = await ownAsk(host, "host-extension", { action: body.action, source: body.source }, INSTALL_MS);
+      described.delete(host.device);
+      const report = hostReport(said);
+      return { done: true, ...(report ? { report } : {}) };
     },
     "PATCH /api/connectors/:host/config": async ({ params, body }) => {
       const host = await ownHost(params.host);

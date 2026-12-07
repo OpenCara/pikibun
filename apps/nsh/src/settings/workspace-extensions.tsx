@@ -130,9 +130,12 @@ export function WorkspaceExtensions(props: { workspace: Workspace }) {
     return done;
   }
   function install(host: ExtensionHost, source: string) {
+    let done = false;
     void action.run(async () => {
-      await session().api(`/api/connectors/${segment(host.id)}/extensions/requests`, { method: "POST", body: { action: "install", source } });
-    }, `Asked ${host.name} to install it: it does within half a minute while it is online. Its page shows how it went.`);
+      done = (await session().api<{ done?: boolean }>(`/api/connectors/${segment(host.id)}/extensions/requests`, { method: "POST", body: { action: "install", source } })).done === true;
+      if (done) resource.refresh();
+    }, () => (done ? `Installed on ${host.name}. Its sessions run it from their next message.`
+      : `Asked ${host.name} to install it: it does within half a minute while it is online. Its page shows how it went.`));
   }
   async function remove(extension: WorkspaceExtension) {
     if (!await confirm({ title: "Remove this extension?", confirmLabel: "Remove", destructive: true,
