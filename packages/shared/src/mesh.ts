@@ -1,7 +1,7 @@
 import { base64url, canonicalJson, fromBase64url, IDENTITY_KEY } from "./identity.js";
 import { proofNonce, proofSignature } from "./mesh-proof.js";
 import { validHostDirectory } from "./host-directory.js";
-import { thinkingLevels, type ThinkingLevel } from "./types.js";
+import { sessionActivities, thinkingLevels, type SessionActivity, type ThinkingLevel } from "./types.js";
 
 export const MESH_ALPN = "pikibun/mesh/1";
 
@@ -115,6 +115,7 @@ export interface MeshSessionSummary {
   pull?: MeshSessionPull;
   parent?: string;
   scheduled?: string;
+  activity?: SessionActivity;
 }
 
 export const meshPullStates = ["draft", "open", "merged", "closed"] as const;
@@ -486,7 +487,8 @@ function parseModelChoice(value: unknown): { provider: string; modelId: string }
 
 export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | null {
   const input = record(value);
-  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks, "pull", "parent", "scheduled"]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
+  if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks, "pull", "parent", "scheduled", "activity"]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
+    || (input.activity !== undefined && !(sessionActivities as readonly unknown[]).includes(input.activity))
     || (input.parent !== undefined && (typeof input.parent !== "string" || !HOSTED_SESSION_ID.test(input.parent)))
     || (input.scheduled !== undefined && (typeof input.scheduled !== "string" || !TIMESTAMP.test(input.scheduled)))
     || typeof input.id !== "string" || !HOSTED_SESSION_ID.test(input.id)
@@ -499,6 +501,7 @@ export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | nu
     id: input.id, workspace: input.workspace, owner: input.owner, title: input.title, createdAt: input.createdAt, model,
     ...Object.fromEntries(meshSessionMarks.filter(mark => input[mark] === true).map(mark => [mark, true as const])), ...(pull ? { pull } : {}),
     ...(typeof input.parent === "string" ? { parent: input.parent } : {}), ...(typeof input.scheduled === "string" ? { scheduled: input.scheduled } : {}),
+    ...(input.activity !== undefined ? { activity: input.activity as SessionActivity } : {}),
   };
 }
 

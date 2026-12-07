@@ -267,6 +267,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
       ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
       ...(summary.parent ? { parentSessionId: meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
+      ...(summary.activity ? { activity: summary.activity } : {}),
     };
     records.set(name, made);
     return made;

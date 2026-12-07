@@ -1,5 +1,6 @@
 import type { HttpApiDefinition } from "./http-apis.js";
 import { fitInputSchema, type InputSchema } from "./input-schema.js";
+import { mcpParamHeaders, storedMcpParamHeaders, type McpParamHeader } from "./mcp-param-headers.js";
 import { reservedToolNames, toolDefinitionLimits, type BrokeredToolDefinition } from "./tool-definitions.js";
 
 export const REMOTE_MCP_EXTENSION = "piki:remote-mcp";
@@ -26,6 +27,7 @@ export interface RemoteMcpTool {
   description: string;
   inputSchema: InputSchema;
   readOnlyHint?: boolean;
+  paramHeaders?: McpParamHeader[];
 }
 
 export const remoteMcpSignInAsValues = ["workspace", "members", "members-then-workspace"] as const;
@@ -238,16 +240,18 @@ export function remoteMcpToolList(value: unknown): { tools: RemoteMcpTool[]; lef
   let bytes = 0;
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) { leftOut.unusable++; continue; }
-    const tool = item as { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown } };
+    const tool = item as { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown }; paramHeaders?: unknown };
     if (typeof tool.name === "string" && tools.some(other => other.name === tool.name)) continue;
     if (typeof tool.name !== "string" || !MCP_TOOL.test(tool.name)) { leftOut.unusable++; continue; }
     let inputSchema: InputSchema | undefined;
     try { inputSchema = fitInputSchema(tool.inputSchema ?? { type: "object" }); } catch { inputSchema = undefined; }
     if (!inputSchema) { leftOut.unusable++; continue; }
+    const paramHeaders = tool.paramHeaders === undefined ? mcpParamHeaders(tool.inputSchema) : storedMcpParamHeaders(tool.paramHeaders);
+    if (!Array.isArray(paramHeaders)) { leftOut.unusable++; continue; }
     if (tools.length >= remoteMcpLimits.tools) { leftOut.overLimit++; continue; }
     const description = typeof tool.description === "string" ? tool.description.slice(0, remoteMcpLimits.description) : "";
     const kept: RemoteMcpTool = { name: tool.name, description, inputSchema,
-      ...(typeof tool.annotations?.readOnlyHint === "boolean" ? { readOnlyHint: tool.annotations.readOnlyHint } : {}) };
+      ...(typeof tool.annotations?.readOnlyHint === "boolean" ? { readOnlyHint: tool.annotations.readOnlyHint } : {}), ...(paramHeaders.length ? { paramHeaders } : {}) };
     const size = new TextEncoder().encode(JSON.stringify(kept)).length;
     if (bytes + size > remoteMcpLimits.toolsBytes) { leftOut.overLimit++; continue; }
     bytes += size;

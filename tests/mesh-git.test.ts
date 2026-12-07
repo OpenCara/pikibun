@@ -182,6 +182,7 @@ test("an archived session's files are packed by its owner, or by its host a week
   await until(view, shown => !shown.view.busy && /Deterministic test provider result/.test(texts(shown.view)), "the file to be written");
   const file = async () => said("files", { path: "notes.txt" });
   assert.equal(((await file())[1] as { files: { text?: string } }).files.text, "kept while packed");
+  await until(async () => (await laptop.sessions.listAt(to, ws)).sessions[0]?.activity, activity => activity === "done", "the host keeping that the session is done");
 
   assert.deepEqual(await said("archive", {}), [200, { session: { ...made, archived: true } }]);
   const packed = await said("pack", {});
@@ -192,7 +193,7 @@ test("an archived session's files are packed by its owner, or by its host a week
   assert.ok(refused[0] === 409 && /packed/.test(JSON.stringify(refused[1])), `a packed session's files aren't read: ${JSON.stringify(refused)}`);
   assert.ok(texts((await view()).view).includes("TEST_WRITE notes.txt"), "its conversation still is");
 
-  assert.deepEqual(await said("unarchive", {}), [200, { session: made }]);
+  assert.deepEqual(await said("unarchive", {}), [200, { session: { ...made, activity: "done" } }]);
   assert.equal(((await until(file, answer => answer[0] === 200, "the files to be unpacked", 300))[1] as { files: { text?: string } }).files.text, "kept while packed");
   assert.equal((await said("submit", { content: "TEST_READ notes.txt", requestId: "read" }))[0], 200);
   await until(view, shown => !shown.view.busy && /Deterministic test provider result:\s+kept while packed/.test(texts(shown.view)), "the session to read its file again");

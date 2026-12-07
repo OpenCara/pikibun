@@ -237,7 +237,7 @@ export class HostMcp {
     const connection = await this.#named(id);
     const tool = connection.tools.find(item => remoteMcpToolKey(item.name) === key);
     if (!tool) throw new RunnerError(404, `${connection.name} has no such tool any more. Nothing ran`);
-    try { return await this.#with(connection, fresh => callRemoteMcpTool(this.transport, fresh.url, this.#headers(fresh), tool.name, args)); }
+    try { return await this.#with(connection, fresh => callRemoteMcpTool(this.transport, fresh.url, this.#headers(fresh), tool, args)); }
     catch (error) { throw refusal(error, connection.name); }
   }
 

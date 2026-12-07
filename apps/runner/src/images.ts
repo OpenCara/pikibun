@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { Extension, ToolExecutionApi } from "@earendil-works/pi-durable";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { imageLimits, type ImageLimits, type ImageProcessor, type PreparedImage } from "@earendil-works/pi-durable/tools";
 import { entryImageLimits } from "../../../packages/shared/src/entry-images.js";
 
@@ -16,7 +16,16 @@ const MAX_DECODE_BYTES = 512 * 1024 * 1024;
 const PREPARE_TIMEOUT_MS = 30_000;
 const MAX_WAITING = 8;
 const KNOWN_KEPT = 256;
-const ANIMATED_GIF = "image/x-animated-gif";
+const PROCESSOR_IDLE_MS = 5_000;
+const ANIMATED_TYPES: Readonly<Record<string, string>> = { "image/gif": "image/x-animated-gif", "image/webp": "image/x-animated-webp" };
+
+function declaredType(mimeType: string, header: ImageHeader): string {
+  return header.animated ? ANIMATED_TYPES[mimeType] ?? mimeType : mimeType;
+}
+
+function asDeclared(prepared: PreparedImage, declared: string, mimeType: string): PreparedImage {
+  return declared !== mimeType && prepared.convertedFrom === declared ? { ...prepared, convertedFrom: mimeType } : prepared;
+}
 
 export const IMAGE_ERROR = "The image cannot be decoded or fitted to the model's image limits";
 export const IMAGE_BUSY = "Too many images are being prepared at once; read this file again shortly";
@@ -71,7 +80,7 @@ type ImageHeader = { readonly width: number; readonly height: number; readonly b
 let processor: Promise<ImageProcessor> | undefined;
 
 function imageProcessor(): Promise<ImageProcessor> {
-  processor ??= createNodePhotonImages({ idleMs: 0 }).catch((error: unknown) => { processor = undefined; throw error; });
+  processor ??= createNodePiImages({ idleMs: PROCESSOR_IDLE_MS }).catch((error: unknown) => { processor = undefined; throw error; });
   return processor;
 }
 
@@ -143,7 +152,7 @@ async function prepareForModel(bytes: Uint8Array, limits: ImageLimits): Promise<
   if (bytes.byteLength > MAX_IMAGE_BYTES) return undefined;
   const mimeType = imageType(bytes) ?? bmpType(bytes);
   const header = mimeType && imageHeader(bytes, mimeType);
-  if (!mimeType || !header || (header.animated && mimeType === "image/webp")) return undefined;
+  if (!mimeType || !header) return undefined;
   if (header.width * header.height * (header.bytesPerPixel + 8) > MAX_DECODE_BYTES) return undefined;
   const bounds = boundedImageLimits(limits);
   const key = digest(bytes, mimeType);
@@ -152,12 +161,13 @@ async function prepareForModel(bytes: Uint8Array, limits: ImageLimits): Promise<
     return { data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"), mimeType };
   }
   const view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const prepared = await inTurn("model", () => prepareWithin(view, header.animated ? ANIMATED_GIF : mimeType, bounds));
+  const declared = declaredType(mimeType, header);
+  const prepared = await inTurn("model", () => prepareWithin(view, declared, bounds));
   if (prepared === BUSY || !prepared) return prepared;
   const data = Buffer.from(prepared.data, "base64");
   if (!imageHeader(data, prepared.mimeType)) return undefined;
   remember(digest(data, prepared.mimeType));
-  return prepared.convertedFrom === ANIMATED_GIF ? { ...prepared, convertedFrom: "image/gif" } : prepared;
+  return asDeclared(prepared, declared, mimeType);
 }
 
 export async function prepareImage(bytes: Uint8Array, limits: ImageLimits): Promise<{ readonly image: PreparedImage } | { readonly error: string }> {
@@ -202,8 +212,7 @@ async function makeThumbnail(data: string, mimeType: string): Promise<Thumbnail 
   const header = imageHeader(bytes, mimeType);
   if (!header || header.width * header.height * (header.bytesPerPixel + 8) > MAX_DECODE_BYTES) return undefined;
   const view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (header.animated && mimeType === "image/webp") return undefined;
-  const prepared = await inTurn("thumbnail", () => prepareWithin(view, header.animated ? ANIMATED_GIF : mimeType, THUMBNAIL_LIMITS));
+  const prepared = await inTurn("thumbnail", () => prepareWithin(view, declaredType(mimeType, header), THUMBNAIL_LIMITS));
   if (prepared === BUSY) return "busy";
   return prepared ? { data: prepared.data, mimeType: prepared.mimeType } : undefined;
 }

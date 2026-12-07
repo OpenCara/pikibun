@@ -1132,7 +1132,8 @@ export class RunnerSession {
           if ((await this.sharedFiles(source, sandbox.home, warn)).length) this.warnOnce(warn, source, "the host's files shared with it reach extensions only in the Linux sandbox, so it runs without them here");
           return [];
         },
-        ...(options?.complete ? { complete: options.complete } : {}), ...(options?.appended ? { appended: options.appended } : {}), ...(options?.entries ? { entries: options.entries } : {}) });
+        ...(options?.complete ? { complete: options.complete } : {}), ...(options?.appended ? { appended: options.appended } : {}), ...(options?.used ? { used: options.used } : {}),
+        ...(options?.entries ? { entries: options.entries } : {}) });
     }
     if (!(sandbox instanceof Sandbox)) return undefined;
     const nodeBin = sandbox.nodeBin;
@@ -1154,7 +1155,8 @@ export class RunnerSession {
             return false;
           });
         },
-        ...(options?.complete ? { complete: options.complete } : {}), ...(options?.appended ? { appended: options.appended } : {}), ...(options?.entries ? { entries: options.entries } : {}),
+        ...(options?.complete ? { complete: options.complete } : {}), ...(options?.appended ? { appended: options.appended } : {}), ...(options?.used ? { used: options.used } : {}),
+        ...(options?.entries ? { entries: options.entries } : {}),
         launch: sandboxLaunch({
       socketDirectory: serviceSocketDirectory(key, this.directory), nodeBin, worktree: sandbox.worktree,
       start: async (command, binds, onOutput, signal, files) => {

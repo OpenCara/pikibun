@@ -130,6 +130,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   const summary = { id: session, workspace, owner: person, title: "Fix the parser", createdAt: "2026-11-30T10:00:00.000Z", model: faux };
   const answers: MeshResponse[] = [
     { type: "sessions", workspace, sessions: [summary], creates: true, models: [fauxModel] },
+    { type: "sessions", workspace, sessions: [{ ...summary, activity: "waiting" }], creates: true, models: [] },
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ ...fauxModel, thinkingLevels: ["off", "low", "high"], thinkingLevel: "high" }, { ...fauxModel, modelId: "faux-2", thinkingLevels: ["off"] }] },
     { type: "session", status: 200, body: { submissionId: "x" } },
     { type: "session", status: 403, body: null },
@@ -137,6 +138,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   for (const answer of answers) assert.deepEqual(parseMeshResponse(answer), answer);
   for (const invalid of [
     { type: "sessions", workspace, sessions: [{ ...summary, owner: "short" }], creates: true, models: [] }, { type: "sessions", workspace, sessions: [], creates: "yes", models: [] },
+    ...["busy", "toString", 1, null].map(activity => ({ type: "sessions", workspace, sessions: [{ ...summary, activity }], creates: true, models: [] })),
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ provider: "faux", modelId: "m" }] }, { type: "session", status: 99, body: {} }, { type: "session", status: 200 },
     ...[{ thinkingLevels: [] }, { thinkingLevels: ["huge"] }, { thinkingLevels: ["low", "low"] }, { thinkingLevels: "high" }, { thinkingLevel: "huge" },
       { thinkingLevels: ["off", "low"], thinkingLevel: "high" }, { cost: 1 }].map(extra => ({ type: "sessions", workspace, sessions: [], creates: true, models: [{ ...fauxModel, ...extra }] })),
@@ -613,11 +615,13 @@ test("a session's host keeps its title, how it shows tool output, whether it is 
   const full = await settled(b, a, id, /Deterministic test provider result:\s+line 0 of a long file/);
   const results = (view: SessionView) => view.entries.filter(entry => entry.role === "toolResult").map(entry => entry.text ?? "").join("\n");
   assert.match(results(full), /line 59 of a long file/);
+  await until(listed, found => found[0]?.activity === "done", "the host keeping that the session is done");
   assert.equal((await said(b, "output", { toolOutput: "short" }))[0], 400);
-  assert.deepEqual(await said(b, "output", { toolOutput: "brief" }), [200, { session: { ...made, title: "As the admin has it", brief: true } }]);
+  assert.deepEqual(await said(b, "output", { toolOutput: "brief" }), [200, { session: { ...made, title: "As the admin has it", brief: true, activity: "done" } }],
+    "a session is listed with what it is doing");
   const brief = (await c.sessions.actAt(to, id, "view", {})).body as { view: SessionView };
   assert.ok(!/line 59 of a long file/.test(results(brief.view)) && results(brief.view).length < results(full).length, "brief tool output is what everyone is sent, whatever they asked for");
-  assert.deepEqual(await said(b, "output", { toolOutput: "full" }), [200, { session: { ...made, title: "As the admin has it" } }]);
+  assert.deepEqual(await said(b, "output", { toolOutput: "full" }), [200, { session: { ...made, title: "As the admin has it", activity: "done" } }]);
 
   await assert.rejects(c.sessions.actAt(to, id, "archive", {}), refused(403, /Only a session's owner, or an owner or admin of its workspace, may archive it/));
   assert.equal((await said(b, "unarchive", {}))[0], 409);
@@ -638,7 +642,7 @@ test("a session's host keeps its title, how it shows tool output, whether it is 
   assert.ok(packing[0] >= 400 && packing[0] < 500, `a session that runs without the sandbox isn't packed: ${JSON.stringify(packing)}`);
   assert.deepEqual(await listed(), [archived], "and isn't marked as packed");
   await assert.rejects(c.sessions.actAt(to, id, "unarchive", {}), refused(403, /may unarchive it/));
-  assert.deepEqual(await said(d, "unarchive", {}), [200, { session: { ...made, title: "As the admin has it" } }]);
+  assert.deepEqual(await said(d, "unarchive", {}), [200, { session: { ...made, title: "As the admin has it", activity: "done" } }], "an archived session is listed as archived, not with what it last did");
   assert.equal((await said(b, "submit", { content: "TEST_READ notes.txt", requestId: "again" }))[0], 200, "and takes messages again");
   await settled(b, a, id, /Deterministic test provider result:\s+written over the mesh/);
 
