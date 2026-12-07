@@ -1,4 +1,6 @@
+import { CronError, isTimeZone, nextCronTime, parseCron } from "./cron.js";
 import { fromBase64url } from "./identity.js";
+import { thinkingLevels, type AccessMode, type ThinkingLevel } from "./types.js";
 import { DEVICE_KEY } from "./mesh-log.js";
 import type { WorkspaceLogState, WorkspaceOffer } from "./workspace-log.js";
 import {
@@ -8,7 +10,7 @@ import {
 export const DATABASE_HOME_SETTING = "database.home";
 export const databaseLimits = Object.freeze({ resolvedNotes: 200, schedules: 200, copies: 7, bytes: 4 * 1024 * 1024 });
 
-export const meshDatabaseActions = ["memory", "memory-note", "memory-update", "memory-resolve", "schedules", "schedule-put", "schedule-remove", "schedule-ran", "copy", "keep"] as const;
+export const meshDatabaseActions = ["memory", "memory-note", "memory-update", "memory-resolve", "schedules", "schedule-put", "schedule-remove", "schedule-run", "copy", "keep"] as const;
 export type MeshDatabaseAction = (typeof meshDatabaseActions)[number];
 
 export interface WorkspaceScheduleRow {
@@ -17,13 +19,17 @@ export interface WorkspaceScheduleRow {
   owner: string;
   host: string;
   model: { provider: string; modelId: string };
+  thinkingLevel?: ThinkingLevel;
   cron: string;
-  timezone: string;
-  message: string;
-  paused?: string;
-  lastRunAt?: string;
-  lastResult?: string;
-  lastSession?: string;
+  timeZone: string;
+  content: string;
+  access: AccessMode;
+  oneShot: boolean;
+  enabled: boolean;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastError: string | null;
+  lastSessionId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -61,18 +67,72 @@ function parsedNote(value: unknown): WorkspaceMemoryNote | undefined {
   };
 }
 
+const stamp = (value: unknown): string | null => (typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value)) ? value : null);
+
 export function parsedSchedule(value: unknown): WorkspaceScheduleRow | undefined {
   const input = value as Record<string, unknown> | null;
   const model = input?.model as Record<string, unknown> | undefined;
   if (!input || typeof input !== "object" || !text(input.id, 64) || !NOTE_ID.test(input.id) || !text(input.name, 100) || !NAME.test(input.name) || !text(input.owner, 64)
     || typeof input.host !== "string" || !DEVICE_KEY.test(input.host) || !model || typeof model.provider !== "string" || typeof model.modelId !== "string"
-    || !text(input.cron, 100) || !text(input.timezone, 64) || !text(input.message, 20_000) || !input.message.trim() || !text(input.createdAt, 40) || !text(input.updatedAt, 40)) return undefined;
+    || !text(input.cron, 100) || !isTimeZone(input.timeZone) || !text(input.content, scheduleLimits.content) || !input.content.trim() || !stamp(input.createdAt) || !stamp(input.updatedAt)) return undefined;
+  try { parseCron(input.cron); } catch { return undefined; }
   return {
     id: input.id, name: input.name, owner: input.owner, host: input.host, model: { provider: model.provider.slice(0, 100), modelId: model.modelId.slice(0, 200) },
-    cron: input.cron, timezone: input.timezone, message: input.message, ...(text(input.paused, 300) ? { paused: input.paused } : {}),
-    ...(text(input.lastRunAt, 40) ? { lastRunAt: input.lastRunAt } : {}), ...(text(input.lastResult, 300) ? { lastResult: input.lastResult } : {}),
-    ...(text(input.lastSession, 300) ? { lastSession: input.lastSession } : {}), createdAt: input.createdAt, updatedAt: input.updatedAt,
+    ...(thinkingLevels.includes(input.thinkingLevel as ThinkingLevel) ? { thinkingLevel: input.thinkingLevel as ThinkingLevel } : {}),
+    cron: input.cron, timeZone: input.timeZone, content: input.content, access: input.access === "read" ? "read" : "auto", oneShot: input.oneShot !== false, enabled: input.enabled === true,
+    nextRunAt: input.enabled === true ? stamp(input.nextRunAt) : null, lastRunAt: stamp(input.lastRunAt), lastError: text(input.lastError, 300) ? input.lastError : null,
+    lastSessionId: text(input.lastSessionId, 300) ? input.lastSessionId : null, createdAt: input.createdAt as string, updatedAt: input.updatedAt as string,
   };
+}
+
+export const scheduleLimits = Object.freeze({ content: 20_000, perOwner: 50 });
+
+export function nextScheduleRun(cron: string, timeZone: string, after: number): string | null {
+  const next = nextCronTime(parseCron(cron), timeZone, after);
+  return next === null ? null : new Date(next).toISOString();
+}
+
+export interface ScheduleChange {
+  name?: unknown; cron?: unknown; timeZone?: unknown; content?: unknown; access?: unknown; oneShot?: unknown; enabled?: unknown;
+  host?: unknown; model?: unknown; thinkingLevel?: unknown;
+}
+
+export function putSchedule(doc: WorkspaceDatabaseDocument, actor: string, id: string | null, change: ScheduleChange, at: number, newId: string)
+  : { doc: WorkspaceDatabaseDocument; schedule: WorkspaceScheduleRow } {
+  const refuse = (message: string): never => { throw new DatabaseRefusal(400, message); };
+  const existing = id === null ? undefined : doc.schedules.find(item => item.id === id);
+  if (id !== null && !existing) throw new DatabaseRefusal(404, "This workspace has no such schedule");
+  const name = change.name === undefined ? existing?.name : change.name;
+  if (typeof name !== "string" || !NAME.test(name.trim())) refuse("A schedule has a name of one line, at most 100 characters.");
+  const cron = change.cron === undefined ? existing?.cron : change.cron;
+  if (typeof cron !== "string") refuse("A schedule has a cron expression of five fields.");
+  try { parseCron(cron as string); } catch (error) { if (error instanceof CronError) refuse(error.message); throw error; }
+  const timeZone = change.timeZone === undefined ? existing?.timeZone ?? "UTC" : change.timeZone;
+  if (!isTimeZone(timeZone)) refuse("Unknown time zone.");
+  const content = change.content === undefined ? existing?.content : change.content;
+  if (typeof content !== "string" || !content.trim() || content.length > scheduleLimits.content) refuse(`A schedule sends a message of 1 to ${scheduleLimits.content} characters.`);
+  const host = change.host === undefined ? existing?.host : change.host;
+  if (typeof host !== "string" || !DEVICE_KEY.test(host)) refuse("A schedule runs on a host, named by its key.");
+  const model = (change.model === undefined ? existing?.model : change.model) as { provider?: unknown; modelId?: unknown } | undefined;
+  if (!model || typeof model.provider !== "string" || typeof model.modelId !== "string" || !model.provider || !model.modelId) refuse("A schedule runs on a model of its host.");
+  const thinkingLevel = change.thinkingLevel === undefined ? existing?.thinkingLevel : change.thinkingLevel === null ? undefined : change.thinkingLevel;
+  if (thinkingLevel !== undefined && !thinkingLevels.includes(thinkingLevel as ThinkingLevel)) refuse("thinkingLevel is a reasoning level, or null.");
+  const enabled = change.enabled === undefined ? existing?.enabled ?? true : change.enabled === true;
+  const timing = !existing || change.cron !== undefined || change.timeZone !== undefined || change.enabled !== undefined;
+  const nextRunAt = enabled ? (timing ? nextScheduleRun(cron as string, timeZone as string, at) : existing!.nextRunAt) : null;
+  if (enabled && nextRunAt === null) refuse("This schedule never comes round.");
+  const owner = existing && actor !== existing.owner && (change.content !== undefined || change.model !== undefined || change.host !== undefined || change.access !== undefined) ? actor : existing?.owner ?? actor;
+  if (!existing && doc.schedules.filter(item => item.owner === actor).length >= scheduleLimits.perOwner) throw new DatabaseRefusal(429, `A member keeps at most ${scheduleLimits.perOwner} schedules in a workspace.`);
+  if (!existing && doc.schedules.length >= databaseLimits.schedules) throw new DatabaseRefusal(429, `A workspace keeps at most ${databaseLimits.schedules} schedules.`);
+  const stampAt = new Date(at).toISOString();
+  const schedule: WorkspaceScheduleRow = {
+    id: existing?.id ?? newId, name: (name as string).trim(), owner, host: host as string, model: { provider: model!.provider as string, modelId: model!.modelId as string },
+    ...(thinkingLevel ? { thinkingLevel: thinkingLevel as ThinkingLevel } : {}), cron: cron as string, timeZone: timeZone as string, content: content as string,
+    access: (change.access === undefined ? existing?.access : change.access) === "read" ? "read" : "auto", oneShot: (change.oneShot === undefined ? existing?.oneShot : change.oneShot) !== false,
+    enabled, nextRunAt, lastRunAt: existing?.lastRunAt ?? null, lastError: enabled ? null : existing?.lastError ?? null, lastSessionId: existing?.lastSessionId ?? null,
+    createdAt: existing?.createdAt ?? stampAt, updatedAt: stampAt,
+  };
+  return { doc: { ...doc, schedules: existing ? doc.schedules.map(item => (item.id === schedule.id ? schedule : item)) : [...doc.schedules, schedule], savedAt: stampAt }, schedule };
 }
 
 export function parseDatabase(value: unknown, workspace: string): WorkspaceDatabaseDocument | undefined {

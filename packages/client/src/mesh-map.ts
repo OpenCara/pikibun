@@ -205,10 +205,10 @@ waits("later", "PUT DELETE", `${W}/build-caches/:cache`, "A workspace's build ca
 host("GET PUT", `${W}/memory`, "A workspace's memory: its instructions and what its sessions learned, kept in the workspace's database by the host that keeps it");
 host("POST", `${W}/memory/notes`, "Accepting or dismissing the notes agents proposed for a workspace's memory, on the host that keeps its database");
 logs("GET PUT", `${W}/database-home`, "Which host keeps a workspace's database: the hosts its members offered, and the one an owner or admin chose, settings and offers in its log", true);
-const schedules = "A workspace's schedules across its hosts: each host keeps and runs its own sessions' schedules, which a session's panel lists";
-waits("later", "GET POST", `${W}/schedules`, schedules);
-waits("later", "PATCH DELETE", `${W}/schedules/:schedule`, schedules);
-waits("later", "POST", `${W}/schedules/:schedule/run`, schedules);
+const schedules = "A workspace's schedules that belong to no session, kept in its database by the host that keeps it, which starts each run on the host the schedule names";
+host("GET POST", `${W}/schedules`, schedules);
+host("PATCH DELETE", `${W}/schedules/:schedule`, schedules);
+host("POST", `${W}/schedules/:schedule/run`, schedules);
 waits("later", "GET", `${W}/auto-mode`, "Choosing a host and a model automatically");
 waits("later", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model automatically");
 waits("later", "POST", `${W}/preset`, "A workspace's presets");

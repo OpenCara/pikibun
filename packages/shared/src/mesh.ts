@@ -81,7 +81,7 @@ export interface MeshParcelSource { host: string; parcel: string; sha256: string
 export const meshLentActions = ["mcp-tools", "mcp-call", "source-read"] as const;
 export type MeshLentAction = (typeof meshLentActions)[number];
 
-export const meshBetweenActions = ["list", "read", "search", "ask", "send", "stop", "archive", "create", "notify"] as const;
+export const meshBetweenActions = ["list", "read", "search", "ask", "send", "stop", "archive", "create", "notify", "schedule-run"] as const;
 export type MeshBetweenAction = (typeof meshBetweenActions)[number];
 
 export interface MeshPiped {

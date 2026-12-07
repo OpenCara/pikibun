@@ -8,12 +8,12 @@ import {
 } from "../../shared/src/notifications";
 import { meshLink } from "../../shared/src/mesh-network";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
-import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
+import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, startsSessions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
 import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
-import { offeredDatabase } from "../../shared/src/workspace-database";
+import { offeredDatabase, type WorkspaceScheduleRow } from "../../shared/src/workspace-database";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
@@ -568,6 +568,18 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
     if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : `${host.name} refused that.`);
     return said;
+  }
+
+  function scheduleChange(body: Record<string, unknown>): Record<string, unknown> {
+    const change: Record<string, unknown> = {};
+    for (const name of ["name", "cron", "timeZone", "content", "access", "oneShot", "enabled", "thinkingLevel"]) if (body[name] !== undefined) change[name] = body[name];
+    if (body.modelId !== undefined) {
+      const model = typeof body.modelId === "string" ? MODEL_NAME.exec(body.modelId) : null;
+      if (!model) throw invalid("A workspace's schedule runs on a model of one of its hosts, as the list of models names it.");
+      change.host = model[1];
+      change.model = { provider: model[2], modelId: model[3] };
+    }
+    return change;
   }
 
   async function manages(held: WorkspaceLogState): Promise<boolean> {
@@ -1562,6 +1574,47 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "POST /api/workspaces/:workspace/memory/notes": async ({ params, body }) => {
       const held = await state(params.workspace!);
       return (await databaseAsk(held.id, "memory-resolve", body)).view;
+    },
+    "GET /api/workspaces/:workspace/schedules": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const person = (await identity()).person;
+      const admin = await manages(held.state);
+      const models: ScheduleModelChoice[] = [];
+      for (const found of await asked(held.id).catch(() => [])) {
+        if (!found.creates) continue;
+        for (const model of found.models) {
+          models.push({ id: `${found.host.device}/${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId,
+            ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), host: found.host.device, ...(found.host.yours ? {} : { foreignHost: true }) });
+        }
+      }
+      const home = await client.databaseHome(held.id);
+      const rows = home ? ((await databaseAsk(held.id, "schedules")).schedules as WorkspaceScheduleRow[] | undefined) ?? [] : [];
+      const names = new Map((await client.members(held.id).catch(() => [])).map(member => [member.person, member.name]));
+      const schedules: Schedule[] = rows.map(row => ({
+        id: row.id, workspaceId: held.id, sessionId: null, ownerId: row.owner, ...(names.get(row.owner) ? { ownerName: names.get(row.owner)! } : {}), name: row.name, cron: row.cron,
+        timeZone: row.timeZone, content: row.content, access: row.access, runIn: "child", oneShot: row.oneShot, modelId: `${row.host}/${row.model.provider}/${row.model.modelId}`,
+        ...(row.thinkingLevel ? { thinkingLevel: row.thinkingLevel } : {}), enabled: row.enabled, nextRunAt: row.nextRunAt, lastRunAt: row.lastRunAt, lastSubmissionId: null,
+        lastSessionId: row.lastSessionId, lastError: row.lastError, createdBy: row.owner, createdAt: row.createdAt, updatedAt: row.updatedAt, canManage: admin || row.owner === person,
+      }));
+      return { schedules, canCreate: Boolean(home) && startsSessions(held.state, person), admin, models };
+    },
+    "POST /api/workspaces/:workspace/schedules": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      return { schedule: (await databaseAsk(held.id, "schedule-put", { change: scheduleChange(body) })).schedule };
+    },
+    "PATCH /api/workspaces/:workspace/schedules/:schedule": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      return { schedule: (await databaseAsk(held.id, "schedule-put", { id: params.schedule, change: scheduleChange(body) })).schedule };
+    },
+    "DELETE /api/workspaces/:workspace/schedules/:schedule": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return databaseAsk(held.id, "schedule-remove", { id: params.schedule });
+    },
+    "POST /api/workspaces/:workspace/schedules/:schedule/run": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const ran = (await databaseAsk(held.id, "schedule-run", { id: params.schedule })).schedule as WorkspaceScheduleRow | undefined;
+      if (ran?.lastError) throw new ApiError(502, "refused", ran.lastError);
+      return { submissionId: "", ...(ran?.lastSessionId ? { startedSessionId: ran.lastSessionId } : {}) };
     },
     "GET /api/workspaces/:workspace/database-home": async ({ params }) => {
       const held = await state(params.workspace!);

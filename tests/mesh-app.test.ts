@@ -903,6 +903,60 @@ test("a workspace's database is kept by the host an owner chose among those memb
     .then(answer => { if (answer.status !== 200) throw new Error(String((answer.body as { error?: string }).error)); }), /Only the host that keeps this workspace's database sends copies/);
 });
 
+test("a workspace's schedules are kept in its database, and its home starts each run on the schedule's host as its owner, once the owner lets that home act for them", { ...sessions, timeout: 420_000 }, async t => {
+  const [mine, theirs] = await Promise.all([host(t, "Ana's host", { serves: true }), host(t, "Bo's host", { serves: true })]);
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.enrol(await theirs.logs.enrolCode());
+  const ws = await mine.logs.foundWorkspace("Team");
+  await theirs.logs.join(decodeMeshCode(await mine.logs.inviteCode(ws, "collaborator")) as never);
+  const synced = async () => { await Promise.all([mine.logs.sync(), theirs.logs.sync(), ana.client.sync(), bo.client.sync()]); };
+  await until(async () => { await synced(); return (await mine.logs.peers([ws])).map(address => address.device); }, devices => devices.includes(theirs.device), "the hosts knowing each other");
+  for (const door of [ana, bo]) await until(async () => { await door.client.sync(); return door.client.workspaces(); }, found => found.some(item => item.id === ws), "each app holding the workspace");
+  type Listing = { schedules: Schedule[]; canCreate: boolean; admin: boolean; models: { id: string; host?: string }[] };
+  const at = `/api/workspaces/${ws}/schedules`;
+  assert.deepEqual([(await ana.api<Listing>(at)).schedules, (await ana.api<Listing>(at)).canCreate], [[], false], "with no host keeping the database, there is nowhere to keep a schedule");
+  await put(bo.api, `/api/workspaces/${ws}/database-home`, { offer: { device: theirs.device, offered: true } });
+  await until(async () => { await synced(); return ana.api<{ offered: { device: string }[] }>(`/api/workspaces/${ws}/database-home`); }, found => found.offered.length === 1, "Bo's offer");
+  await put(ana.api, `/api/workspaces/${ws}/database-home`, { home: theirs.device });
+  await until(async () => { await synced(); return (await theirs.logs.store.workspace(ws))?.settings["database.home"]; }, value => value === theirs.device, "Bo's host keeping the database");
+
+  const listing = await until(() => ana.api<Listing>(at), found => found.canCreate && found.models.some(model => model.host === mine.device), "the models of Ana's host to schedule on");
+  const model = listing.models.find(item => item.host === mine.device)!;
+  const made = (await post<{ schedule: { id: string; owner: string; nextRunAt: string | null } }>(ana.api, at, { name: "Nightly", cron: "0 3 * * *", timeZone: "UTC", content: "Check the gizmo", access: "auto", oneShot: true, modelId: model.id })).schedule;
+  assert.deepEqual([made.owner, typeof made.nextRunAt], [mine.person, "string"]);
+  await assert.rejects(post(ana.api, at, { name: "Too often", cron: "* * * * *", timeZone: "UTC", content: "x", modelId: model.id }), refused(400, "refused", /at least 5 minutes apart/));
+  await assert.rejects(api(bo, "PATCH", `${at}/${made.id}`, { content: "mine now" }), refused(403, "refused", /Only a schedule's owner/));
+  const listed = await ana.api<Listing>(at);
+  assert.deepEqual(listed.schedules.map(item => [item.name, item.modelId, item.runIn, item.canManage]), [["Nightly", model.id, "child", true]]);
+
+  await assert.rejects(post(ana.api, `${at}/${made.id}/run`), refused(502, "refused", /acts for the schedule's owner only once they let it/));
+  assert.deepEqual((await ana.api<Listing>(at)).schedules.map(item => item.enabled), [false], "a run its home may not start pauses the schedule");
+  await put(ana.api, `/api/served-hosts/${theirs.device}`);
+  await until(async () => { await synced(); return servesOnFor(theirs, mine.person, theirs.device); }, yes => yes, "Bo's host hearing that Ana lets it act for her");
+  await api(ana, "PATCH", `${at}/${made.id}`, { enabled: true });
+  const ran = await post<{ startedSessionId?: string }>(ana.api, `${at}/${made.id}/run`);
+  assert.equal(parseMeshSessionName(ran.startedSessionId ?? "")?.host, mine.device, "the run starts on the schedule's host, Ana's");
+  const started = await shown(ana, ran.startedSessionId!, view => view.entries.some(entry => entry.role === "user" && entry.text === "Check the gizmo"));
+  assert.ok(started.entries.length > 0);
+  await until(async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === ran.startedSessionId)?.status, status => status === "archived",
+    "the session its run started archived once the run ended");
+
+  await theirs.sessions.databases.change(ws, doc => ({ doc: { ...doc, schedules: doc.schedules.map(item => ({ ...item, nextRunAt: new Date(Date.now() - 1000).toISOString() })) }, answer: undefined }));
+  assert.equal(await theirs.sessions.runWorkspaceSchedules(), 1, "its home runs a schedule when its time comes");
+  const after = (await ana.api<Listing>(at)).schedules[0]!;
+  assert.ok(after.lastSessionId && after.lastSessionId !== ran.startedSessionId && Date.parse(after.nextRunAt!) > Date.now(), "once, with its next time computed from now");
+  await api(ana, "DELETE", `${at}/${made.id}`);
+  assert.deepEqual((await ana.api<Listing>(at)).schedules, []);
+});
+
+async function servesOnFor(host: Host, person: string, device: string): Promise<boolean> {
+  const user = await host.logs.store.user(person);
+  return Object.entries(user?.settings ?? {}).some(([key, value]) => key.startsWith("served.") && value === true && key.endsWith(Array.from(Buffer.from(device, "base64url"), byte => byte.toString(16).padStart(2, "0")).join("")));
+}
+
+const api = <T>(door: App, method: "PATCH" | "DELETE", path: string, body?: unknown) => door.api<T>(path, { method, ...(body === undefined ? {} : { body }) });
+
 function splitHost(id: string): string | undefined {
   return parseMeshSessionName(id)?.host;
 }

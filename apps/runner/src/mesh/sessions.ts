@@ -44,7 +44,7 @@ import { SessionsBetween, type AwayHost, type BetweenHost } from "./between.js";
 import { HostDatabase } from "./database.js";
 import { extensionSwitchOn } from "../../../../packages/shared/src/piki-extensions.js";
 import {
-  addNote, databaseHome, DatabaseRefusal, memoryView, parseDatabase, noteIds, resolveNotes, saveMemory, type MeshDatabaseAction, type WorkspaceDatabaseDocument,
+  addNote, databaseHome, DatabaseRefusal, memoryView, nextScheduleRun, parseDatabase, putSchedule, type ScheduleChange, type WorkspaceScheduleRow, noteIds, resolveNotes, saveMemory, type MeshDatabaseAction, type WorkspaceDatabaseDocument,
 } from "../../../../packages/shared/src/workspace-database.js";
 import { memoryNoteResolutions, memoryToolActions, type WorkspaceMemoryPrompt } from "../../../../packages/shared/src/workspace-memory.js";
 import { HostSchedules, type ScheduleFields } from "./schedules.js";
@@ -123,6 +123,7 @@ const LENT_RETRY_MS = 60_000;
 const LENT_CALL_TIMEOUT = 75_000;
 const ACROSS_MS = 60_000;
 const MEMORY_MS = 30_000;
+const WORKSPACE_SCHEDULES_MS = 30_000;
 const DATABASE_MS = 20_000;
 const COPY_MS = 24 * 3_600_000;
 const NO_DATABASE = "This workspace keeps no database yet: a member offers one of their hosts to keep it (Settings → Workspaces → the workspace → Database), and an owner or admin chooses it";
@@ -319,6 +320,7 @@ export class MeshSessions {
   readonly #unpackable = new Set<string>();
   readonly #through = new Map<string, { at: number; address: MeshAddress | null }>();
   #sweeping?: ReturnType<typeof setInterval>;
+  #scheduling?: ReturnType<typeof setInterval>;
 
   readonly credentials: HostCredentials;
   readonly bundles: HostBundles;
@@ -467,8 +469,8 @@ export class MeshSessions {
     });
     this.#allow({ person }, workspace.id, STARTED, hosted);
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
-    await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), parent: origin.id, ...(brief ? { brief: true as const } : {}) },
-      person, "session.created", { parent: origin.id })));
+    await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(origin.id ? { parent: origin.id } : {}), ...(brief ? { brief: true as const } : {}) },
+      person, "session.created", origin.id ? { parent: origin.id } : { by: "a workspace schedule" })));
     this.#listings.changed(workspace.id);
     return hosted;
   }
@@ -541,8 +543,87 @@ export class MeshSessions {
     return this.#scheduleAct(followed, person, action, input, at);
   }
 
-  async #scheduleAct(_followed: Followed, _person: string, _action: MeshDatabaseAction, _input: Record<string, unknown>, _at: string): Promise<unknown> {
-    throw new DatabaseRefusal(501, "That isn't something this host's workspace database does");
+  async #scheduleAct(followed: Followed, person: string, action: MeshDatabaseAction, input: Record<string, unknown>, _at: string): Promise<unknown> {
+    const admin = this.#admin(followed.state, person);
+    if (action === "schedules") return { schedules: (await this.databases.read(followed.id)).schedules };
+    const id = typeof input.id === "string" ? input.id : null;
+    if (action === "schedule-put") {
+      if (!startsSessions(followed.state, person)) throw new DatabaseRefusal(403, "A viewer makes no schedules");
+      const change = input.change && typeof input.change === "object" && !Array.isArray(input.change) ? input.change as ScheduleChange : {};
+      return this.databases.change<unknown>(followed.id, doc => {
+        const existing = id === null ? undefined : doc.schedules.find(item => item.id === id);
+        if (existing && existing.owner !== person && !admin) throw new DatabaseRefusal(403, "Only a schedule's owner, or an owner or admin of the workspace, changes it");
+        const put = putSchedule(doc, person, id, change, this.#now(), randomBytes(12).toString("base64url"));
+        return { doc: put.doc, answer: { schedule: put.schedule } };
+      });
+    }
+    const schedule = (await this.databases.read(followed.id)).schedules.find(item => item.id === id);
+    if (!schedule) throw new DatabaseRefusal(404, "This workspace has no such schedule");
+    if (schedule.owner !== person && !admin) throw new DatabaseRefusal(403, "Only a schedule's owner, or an owner or admin of the workspace, deletes or runs it");
+    if (action === "schedule-remove") {
+      return this.databases.change<unknown>(followed.id, doc => ({ doc: { ...doc, schedules: doc.schedules.filter(item => item.id !== schedule.id) }, answer: { deleted: schedule.id } }));
+    }
+    if (action === "schedule-run") return { schedule: await this.#runWorkspaceSchedule(followed, schedule) };
+    throw new DatabaseRefusal(400, "That isn't something a workspace's database does");
+  }
+
+  async #runWorkspaceSchedule(followed: Followed, schedule: WorkspaceScheduleRow): Promise<WorkspaceScheduleRow | undefined> {
+    let session: string | undefined;
+    let error: RunnerError | undefined;
+    const body = { schedule: { id: schedule.id, name: schedule.name, content: schedule.content, access: schedule.access, oneShot: schedule.oneShot, model: schedule.model,
+      ...(schedule.thinkingLevel ? { thinkingLevel: schedule.thinkingLevel } : {}) } };
+    try {
+      if (schedule.host === this.logs.device) session = (await this.#between.runScheduled(schedule.owner, followed.id, body)).session;
+      else {
+        const me = await this.logs.me();
+        const owner = await this.logs.store.user(schedule.owner);
+        if (schedule.owner !== me.person && !servesOn(owner, this.logs.device)) {
+          throw new RunnerError(403, "The host that keeps this workspace's database acts for the schedule's owner only once they let it: they trust it with their own account");
+        }
+        session = ((await this.#askAcross(schedule.host, schedule.owner, followed.id, "schedule-run", body)) as { session?: string }).session;
+      }
+    } catch (failed) {
+      if (!(failed instanceof RunnerError)) throw failed;
+      error = failed;
+    }
+    const pause = error !== undefined && (error.status === 403 || error.status === 404 || error.status === 410);
+    return this.databases.change(followed.id, doc => {
+      let changed: WorkspaceScheduleRow | undefined;
+      const schedules = doc.schedules.map(item => {
+        if (item.id !== schedule.id) return item;
+        changed = { ...item, lastRunAt: new Date(this.#now()).toISOString(), lastError: error ? plain(error.message, 300, "The run failed") : null,
+          lastSessionId: session ? `${session}.${schedule.host}` : item.lastSessionId, ...(pause ? { enabled: false, nextRunAt: null } : {}) };
+        return changed;
+      });
+      return { doc: { ...doc, schedules, savedAt: new Date(this.#now()).toISOString() }, answer: changed };
+    });
+  }
+
+  async runWorkspaceSchedules(): Promise<number> {
+    let ran = 0;
+    for (const workspace of await this.logs.workspaces()) {
+      if (workspace.continued) continue;
+      const followed = await this.#workspace(workspace.id);
+      if (!followed || databaseHome(followed.state)?.device !== this.logs.device || !await this.databases.has(followed.id)) continue;
+      const now = this.#now();
+      const due = await this.databases.change(followed.id, doc => {
+        const taken = doc.schedules.filter(item => item.enabled && item.nextRunAt !== null && Date.parse(item.nextRunAt) <= now).slice(0, 10);
+        if (!taken.length) return { answer: [] as WorkspaceScheduleRow[] };
+        const schedules = doc.schedules.map(item => (taken.some(due => due.id === item.id)
+          ? { ...item, nextRunAt: nextScheduleRun(item.cron, item.timeZone, now), lastRunAt: new Date(now).toISOString() } : item));
+        return { doc: { ...doc, schedules, savedAt: new Date(now).toISOString() }, answer: taken };
+      });
+      for (const schedule of due) {
+        if (!followed.state.roles[schedule.owner] || !startsSessions(followed.state, schedule.owner)) {
+          await this.databases.change(followed.id, doc => ({ doc: { ...doc, schedules: doc.schedules.map(item => (item.id === schedule.id
+            ? { ...item, enabled: false, nextRunAt: null, lastError: "Paused: its owner may no longer start sessions in this workspace" } : item)) }, answer: undefined }));
+          continue;
+        }
+        await this.#runWorkspaceSchedule(followed, schedule).catch(error => this.#failures.report("Running a workspace's schedule failed", error));
+        ran++;
+      }
+    }
+    return ran;
   }
 
   async #bootstrap(followed: Followed): Promise<void> {
@@ -707,6 +788,8 @@ export class MeshSessions {
       void this.own.sync();
     }, PACK_SWEEP_MS);
     this.#sweeping.unref();
+    this.#scheduling = setInterval(() => { void this.runWorkspaceSchedules().catch(error => this.#failures.report("Running the workspaces' schedules failed", error)); }, WORKSPACE_SCHEDULES_MS);
+    this.#scheduling.unref();
     await this.#between.start();
     await this.#schedules.start();
   }
@@ -2370,6 +2453,7 @@ export class MeshSessions {
     this.#stopping.abort();
     this.#listings.close();
     if (this.#sweeping) clearInterval(this.#sweeping);
+    if (this.#scheduling) clearInterval(this.#scheduling);
     await this.namings();
     await this.#between.close();
     await this.#schedules.close();

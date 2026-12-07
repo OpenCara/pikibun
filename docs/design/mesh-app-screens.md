@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 266 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 77 are asked of a host, 2 are kept on the device, 50 are gone, and 46 wait (0 for step 7, 10 for an open question, and 36 for nothing that is planned: they went with the Pikibun server). 40 are new: 34 the logs', 4 asked of a host, and 2 the device's.
+The table has 266 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 82 are asked of a host, 2 are kept on the device, 50 are gone, and 41 wait (0 for step 7, 10 for an open question, and 31 for nothing that is planned: they went with the Pikibun server). 40 are new: 34 the logs', 4 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (85)
 
@@ -100,7 +100,7 @@ The table has 266 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET, PUT /api/workspaces/:workspace/database-home` | Which host keeps a workspace's database: the hosts its members offered, and the one an owner or admin chose, settings and offers in its log (new) |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (81)
+### Asked of a host (86)
 
 | The app asks | What it is |
 |---|---|
@@ -149,6 +149,7 @@ The table has 266 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `POST /api/mcp-connections/:connection/sign-in/finish` | Ending an OAuth sign-in with the address its page went to, where the browser isn't on the host's computer |
 | `GET, PUT /api/workspaces/:workspace/memory` | A workspace's memory: its instructions and what its sessions learned, kept in the workspace's database by the host that keeps it |
 | `POST /api/workspaces/:workspace/memory/notes` | Accepting or dismissing the notes agents proposed for a workspace's memory, on the host that keeps its database |
+| `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run` | A workspace's schedules that belong to no session, kept in its database by the host that keeps it, which starts each run on the host the schedule names |
 | `PATCH /api/connectors/:host/config` | A host's own settings, which the host keeps and changes for its own person's devices |
 | `PATCH /api/connectors/:host/models` | Which of its models a host offers, which it keeps and changes for its own person's devices |
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it |
@@ -219,7 +220,7 @@ The table has 266 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (46)
+### Waiting (41)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -228,7 +229,6 @@ The table has 266 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `POST /api/workspaces/:workspace/mcp-servers`<br>`GET, POST, PATCH /api/workspaces/:workspace/mcp-servers/*`<br>`DELETE /api/workspaces/:workspace/mcp-servers/:connection/*` | A workspace's MCP servers | Nothing planned |
 | `GET, PUT, DELETE /api/workspaces/:workspace/database`<br>`POST /api/workspaces/:workspace/database/import`<br>`PUT /api/workspaces/:workspace/database/automatic-backups`<br>`PUT, DELETE /api/workspaces/:workspace/database/consent` | A workspace's database | Nothing planned |
 | `GET /api/workspaces/:workspace/build-caches`<br>`PUT, DELETE /api/workspaces/:workspace/build-caches/:cache` | A workspace's build caches | Nothing planned |
-| `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run` | A workspace's schedules across its hosts: each host keeps and runs its own sessions' schedules, which a session's panel lists | Nothing planned |
 | `GET /api/workspaces/:workspace/auto-mode`<br>`GET, PUT /api/workspaces/:workspace/auto-mode/models` | Choosing a host and a model automatically | Nothing planned |
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Nothing planned |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |

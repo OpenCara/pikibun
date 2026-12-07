@@ -356,6 +356,7 @@ export class SessionsBetween {
 
   async across(peer: string, person: string, workspace: string, action: MeshBetweenAction, body: unknown): Promise<unknown> {
     if (action === "notify") return this.#notified(peer, person, body);
+    if (action === "schedule-run") return this.runScheduled(person, workspace, body);
     const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
     const said = input.origin && typeof input.origin === "object" && !Array.isArray(input.origin) ? input.origin as Record<string, unknown> : {};
     const chainOf = Array.isArray(input.chain) ? input.chain : [];
@@ -409,6 +410,40 @@ export class SessionsBetween {
     };
     await this.#serial(async messages => this.#write([...messages.map(item => (item.id === sent.id && item.notify === "pending" ? { ...item, notify: "delivered" as const } : item)), told]));
     return { delivered: true };
+  }
+
+  readonly #archiving = new Set<string>();
+
+  async runScheduled(person: string, workspace: string, body: unknown): Promise<{ session: string }> {
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    const schedule = input.schedule && typeof input.schedule === "object" && !Array.isArray(input.schedule) ? input.schedule as Record<string, unknown> : {};
+    const model = schedule.model as { provider?: unknown; modelId?: unknown } | undefined;
+    if (typeof schedule.id !== "string" || !MESSAGE.test(schedule.id) || typeof schedule.name !== "string" || typeof schedule.content !== "string" || !schedule.content.trim()
+      || schedule.content.length > 20_000 || !model || typeof model.provider !== "string" || typeof model.modelId !== "string") {
+      throw new RunnerError(400, "That schedule's run isn't one this host takes");
+    }
+    if (!await this.host.takes(workspace, person)) throw new RunnerError(403, "This host takes no session of the schedule's owner in this workspace: its person hasn't shared it with the workspace");
+    if (!(await this.host.models()).some(item => item.provider === model.provider && item.modelId === model.modelId)) throw new RunnerError(404, "This host no longer offers the schedule's model");
+    const at = new Date(this.host.now());
+    const title = `${schedule.name.split("\n")[0]!.slice(0, 150)} · ${at.toISOString().slice(0, 16).replace("T", " ")}`;
+    const started = await this.host.start({ id: "", workspace }, person, { title, model: { provider: model.provider as string, modelId: model.modelId as string } });
+    const thinkingLevel = thinkingLevels.includes(schedule.thinkingLevel as ThinkingLevel) ? schedule.thinkingLevel as ThinkingLevel : undefined;
+    const options = { ...(schedule.access === "read" ? { access: "read" as const } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) };
+    await this.host.submit(started, person, "submit", { content: schedule.content, requestId: `ws:${schedule.id}:${at.getTime()}`, ...(Object.keys(options).length ? { options } : {}) });
+    if (schedule.oneShot !== false) { this.#archiving.add(`${started.id}\0${person}`); this.#watch(); }
+    return { session: started.id };
+  }
+
+  async #archiveDone(): Promise<void> {
+    for (const key of [...this.#archiving]) {
+      const [id, person] = key.split("\0") as [string, string];
+      const session = await this.host.session(id);
+      if (!session) { this.#archiving.delete(key); continue; }
+      const view = await this.host.view(session, false).catch(() => undefined);
+      if (!view || view.busy || !view.entries.some(entry => entry.role === "assistant")) continue;
+      this.#archiving.delete(key);
+      await this.host.archive(session, person).catch(error => this.host.report("Archiving a scheduled session once its run ended failed", error));
+    }
   }
 
   async #perform(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
@@ -564,6 +599,7 @@ export class SessionsBetween {
     this.#sweeping = true;
     let delivered = 0;
     try {
+      await this.#archiveDone();
       const pending = (await this.#read()).filter(item => item.notify === "pending").slice(0, 20);
       for (const message of pending) {
         if (this.#closed) break;
@@ -581,7 +617,7 @@ export class SessionsBetween {
           await settle("failed", { notifyError: (error instanceof Error ? error.message : String(error)).slice(0, 300) });
         }
       }
-      if (!(await this.#read()).some(item => item.notify === "pending") && this.#sweep) { clearInterval(this.#sweep); this.#sweep = undefined; }
+      if (!(await this.#read()).some(item => item.notify === "pending") && !this.#archiving.size && this.#sweep) { clearInterval(this.#sweep); this.#sweep = undefined; }
     } finally { this.#sweeping = false; }
     return delivered;
   }
