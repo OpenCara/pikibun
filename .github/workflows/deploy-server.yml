@@ -17,8 +17,9 @@ name: Deploy server
 #
 # On the server, scripts/deploy-server.sh pulls the image by digest, records it as PIKIBUN_IMAGE in the deploy
 # directory's .env, sets the web client the production origin serves (the Native Shell client, nsh, the only one images
-# carry now; any separate preview origin is removed), recreates the pikibun service with `docker compose up -d` and
-# waits for its health check.
+# carry now; any separate preview origin is removed), turns a SIGNUP=invite it finds there into SIGNUP=off (invite went
+# with the server's workspaces and their invite links, and a server that reads it refuses to start; off, the image's
+# default, is what it comes to), recreates the pikibun service with `docker compose up -d` and waits for its health check.
 #
 # The server is reached only on the tailnet (its OpenSSH is off; tailscaled serves SSH), so the job first joins the
 # tailnet as an ephemeral node tagged TS_TAGS, through a Tailscale OAuth client, and the tailnet policy's ssh rules let
