@@ -137,7 +137,7 @@ endpoint's own ([Requests](mesh.md#what-is-built)), kept by the code above the t
 - **A relay's certificate is checked against the roots compiled in** (Mozilla's, `webpki-roots`), not the system's
   store. So a relay with a certificate from a private authority is refused; one addressed by `http://` has none.
 - **No lookup service**, as on hosts: a peer is dialled by an address that carries its relay or its own addresses.
-- **The versions are pinned**: `iroh = "=1.5.0"`, `nsh-core = "=0.7.2"` and `tokio = "=1.54.1"` in `Cargo.toml`,
+- **The versions are pinned**: `iroh = "=1.5.0"`, `nsh-core = "=0.8.1"` and `tokio = "=1.54.1"` in `Cargo.toml`,
   Rust 1.100.0 in `rust-toolchain.toml`, which is the release part 5b's crate pins, and every crate below them in the
   lock files the proof keeps
   ([What it costs](#building-from-source)).
@@ -464,7 +464,7 @@ With it:
 - **The crates are pinned**: `apps/nsh/locks/Cargo.lock` is copied to where Cargo reads it, and a build that
   resolved anything else fails. `PIKIBUN_NSH_UPDATE_LOCKS=1` writes what it resolved back, to review. A terminal
   host has a lock of its own (`apps/nsh/tui/Cargo.lock`, [the terminal app](tui.md#the-host-is-built-with-iroh)),
-  and so does an iPhone build (`locks/ios.Cargo.lock`), which links `nsh-extra` too: Native Shell names an app's
+  and so do the iPhone, Mac and Android builds (`locks/extra.Cargo.lock`), which link `nsh-extra` too: Native Shell names an app's
   programs after its modules, so two modules make other names than one.
 - **One file of the app says whether iroh is there**: `apps/nsh/src/lib/mesh-module.ts`. As it is checked in it
   loads nothing; a linked build's copy, written for that command, imports the module by name.

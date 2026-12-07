@@ -34,7 +34,9 @@ export interface SettingsSection {
   Component: (props: SectionProps) => JSX.Element;
 }
 
-const sectionList: Omit<SettingsSection, "label">[] = [
+type SectionId = "profile" | "notifications" | "hosts" | "workspaces" | "mcp-sharing" | "desktop" | "appearance" | "relays";
+
+const sectionList: (Omit<SettingsSection, "label" | "id"> & { id: SectionId })[] = [
   { id: "profile", icon: "user", scope: "server", Component: Profile,
     keywords: ["Identity", "Display name", "Git author name", "Git author email", "Environment variables", "Connected accounts", "Git accounts", "Document accounts",
       "Remote MCP servers", "Devices", "Enrol a device", "Recovery code", "Person", "This app", "App updates"] },

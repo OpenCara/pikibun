@@ -1,8 +1,9 @@
 import { mkdir, writeFile } from "fs/promises";
 import nshProcess from "process";
-import { platform, Share } from "nsh";
+import { platform } from "nsh";
 import { savedFolder, saveTextFile, type SavedFile } from "./files";
 import { pageAvailable } from "./page";
+import { shareSheet } from "./share";
 
 export const EXPORTS_FOLDER = "exports";
 
@@ -18,8 +19,9 @@ export async function saveExport(name: string, text: string): Promise<SavedFile>
   await mkdir(folder, { recursive: true });
   const path = `${folder}${platform.os === "windows" ? "\\" : "/"}${name}`;
   await writeFile(path, text);
-  if (!await Share.available().catch(() => false)) return { how: "kept", name, path };
-  const shown = await Share.show({ title: name, files: [path] }).catch(() => undefined);
+  const share = await shareSheet();
+  if (!share) return { how: "kept", name, path };
+  const shown = await share.show({ title: name, files: [path] }).catch(() => undefined);
   return shown?.action === "shared" ? { how: "shared", name, path } : { how: "kept", name, path };
 }
 
