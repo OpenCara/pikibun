@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConnector } from "../apps/runner/src/connector.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { SessionListings } from "../apps/runner/src/mesh/session-listings.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { admission, RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
@@ -571,6 +573,27 @@ test("an app that listed a host's sessions is told when they change, and a host 
   assert.ok(Date.now() - asking < 10_000, `the list came after ${Date.now() - asking} ms, while the host that is off had twenty seconds to answer`);
   assert.deepEqual(listed.sessions.map(item => item.id), [made.id], "the host that answered is listed");
   assert.equal(late, 0);
+});
+
+test("a host stops telling a connection of a workspace's sessions only where it refused being told, never because it was slow", async t => {
+  const asked: string[] = [];
+  let answer: () => Promise<{ type: "ok" }> = () => Promise.resolve({ type: "ok" });
+  const endpoint = {
+    connected: () => [{ device: "phone", connection: "phone", proven: false }],
+    ask: ((to: { device: string }, request: { workspace: string }) => { asked.push(`${to.device} ${request.workspace}`); return answer(); }) as never,
+  };
+  const listings = new SessionListings(endpoint, () => {});
+  t.after(() => listings.close());
+  listings.listed("phone", "phone", "w1");
+  const told = async () => { const before = asked.length; listings.changed("w1"); await until(() => Promise.resolve(asked.length), count => count > before, "the phone being told"); await delay(20); };
+  answer = () => Promise.reject(new MeshError(504, "The peer couldn't be reached in time"));
+  await told();
+  answer = () => Promise.reject(new MeshError(404, "This device doesn't answer that request"));
+  await told();
+  answer = () => Promise.resolve({ type: "ok" });
+  listings.changed("w1");
+  await delay(400);
+  assert.deepEqual(asked, ["phone w1", "phone w1"], "told after a timeout, and not after a refusal");
 });
 
 test("a session's agent works with its host's other sessions: it lists them, starts one, messages it, reads its answer and is told when it ends", sessions, async t => {

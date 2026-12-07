@@ -27,8 +27,10 @@ role that person has in the session's workspace, and what that role and the work
   starts, or its title, archived or packed mark, tool output, pull request, parent or activity changes, it sends
   `sessions-changed` on every such connection still open, 150 ms later so that one burst is told once
   (`apps/runner/src/mesh/session-listings.ts`). It says only which workspace changed: the device asks again, and
-  is answered as any `sessions` is. A device that refuses it, as one from before it does, isn't told of that
-  workspace again on that connection, and still sees changes when it next asks.
+  is answered as any `sessions` is. A device that refuses it as a request it doesn't know, as one from before it
+  does, isn't told of that workspace again on that connection, and still sees changes when it next asks. One that
+  was slow to answer, or that the host couldn't reach, is told again next time. The app asks once per notice, and
+  notices that come while it is asking make it ask once more when it is done, rather than cancel what it asked.
 - **Why.** The app asked for its sessions every thirty seconds, ten while one worked, so a session started or
   renamed on a host, from its command line or another device, reached a phone on the same LAN up to half a minute
   later, however close the host was. A device that was told asks at once.

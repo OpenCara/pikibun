@@ -84,7 +84,24 @@ export function createAppData(): AppData {
   const sideAskRequest = signal<SideAskRequest | null>(null);
   let working: Accessor<boolean> = () => false;
   const sessions = createResource<{ sessions: SessionRecord[] }>(() => "/api/sessions", () => (working() ? 10_000 : 30_000));
-  const stopListening = untracked(session).mesh.onSessions?.(() => { if (!inBackground()) void sessions.refresh(); });
+  let refreshing = false;
+  let stale = false;
+  const refreshTold = () => {
+    if (inBackground()) return;
+    if (refreshing) { stale = true; return; }
+    refreshing = true;
+    void (async () => {
+      try {
+        do {
+          stale = false;
+          await sessions.refresh();
+        } while (stale && !inBackground());
+      } finally {
+        refreshing = false;
+      }
+    })();
+  };
+  const stopListening = untracked(session).mesh.onSessions?.(refreshTold);
   if (stopListening) cleanup(stopListening);
   const workspaces = createResource<{ workspaces: Workspace[] }>(() => "/api/workspaces");
   const pendingOrder = signal<readonly string[] | null>(null);

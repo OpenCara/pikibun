@@ -1,4 +1,4 @@
-import type { MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
+import { MeshError, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 
 const TOLD_AFTER_MS = 150;
 const TELL_TIMEOUT = 5_000;
@@ -57,8 +57,9 @@ export class SessionListings {
     for (const [connection, listening] of this.#listening) {
       for (const workspace of workspaces) {
         if (!listening.workspaces.has(workspace)) continue;
-        told.push(this.endpoint.ask({ device: connection }, { type: "sessions-changed", workspace }, "ok", { timeoutMs: TELL_TIMEOUT }).catch(() => {
-          if (this.#listening.get(connection) === listening) listening.workspaces.delete(workspace);
+        told.push(this.endpoint.ask({ device: connection }, { type: "sessions-changed", workspace }, "ok", { timeoutMs: TELL_TIMEOUT }).catch((error: unknown) => {
+          const refused = error instanceof MeshError && (error.status === 400 || error.status === 404);
+          if (refused && this.#listening.get(connection) === listening) listening.workspaces.delete(workspace);
         }));
       }
     }
