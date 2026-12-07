@@ -18,6 +18,31 @@ const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const capableHost = { ...host, hostSessions: true, capabilities: { ...host.capabilities, chatImages: true, fileUploads: true } };
 
 describe("a session's view", () => {
+  test("warns that its host lacks some of the workspace's extensions, and leaves out the ones the host is fetching", async () => {
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+      [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, extensions: { running: [], missing: ["npm:pi-team@1.0.0"], fetching: ["npm:pi-web-access@0.46.0"] } }, revision: "r1" } },
+    }) });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:session-missing-extensions");
+    expect(app.shows("text:An extension is missing on this host")).toBe(true);
+    expect(app.texts().some(item => item.startsWith("This workspace runs npm:pi-team@1.0.0, which ada-mac doesn't have at that version"))).toBe(true);
+    expect(app.texts().some(item => item.includes("pi-web-access"))).toBe(false);
+    expect(app.texts().some(item => item.includes("The host's owner installs it from the workspace's Extensions") && !item.includes("connector"))).toBe(true);
+    await app.press("text:Dismiss");
+    await app.waitUntil(() => !app.shows("id:session-missing-extensions"));
+  });
+
+  test("says a missing extension of Pikibun's own comes with a newer connector, not from pikibun extensions", async () => {
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+      [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, extensions: { running: [], missing: ["npm:pi-team@1.0.0", "piki:glab"] } }, revision: "r1" } },
+    }) });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:session-missing-extensions");
+    const said = app.texts().find(item => item.startsWith("This workspace runs npm:pi-team@1.0.0, piki:glab")) ?? "";
+    expect(said).toContain("The host's owner installs npm:pi-team@1.0.0 from the workspace's Extensions, or with pikibun extensions on the host.");
+    expect(said).toContain("piki:glab comes with newer connectors: the host's owner updates its connector (npx pikibun@latest connect).");
+  });
+
   test("links to its pull request and says when it's read-only", async () => {
     const pull = { url: "https://github.com/OpenCara/pikibun/pull/12", number: 12, state: "open" };
     const frozen = { ...sessionRecord, frozen: true, pullRequest: pull };
@@ -414,6 +439,23 @@ describe("a new session", () => {
     expect(bodyOf(app, "POST", "/api/sessions/s3/submit").options).toEqual({ auto: true });
     expect(app.requests().some(request => request.method === "POST" && request.url.endsWith("/auto-mode"))).toBe(false);
     expect(app.storage()["pikibun.lastChat"]).toBeUndefined();
+  });
+
+  test("warns that the chosen host lacks some of the workspace's extensions, and still starts the session", async () => {
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
+      [`GET ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { admin: true, extensions: [
+        { source: "npm:pi-web-access@0.46.0", enabled: true, tools: "automatic", settings: {} }, { source: "npm:pi-team@1.0.0", enabled: true, tools: "automatic", settings: {} },
+        { source: "npm:pi-off@1.0.0", enabled: false, tools: "automatic", settings: {} }, { source: "piki:git", enabled: true, tools: "automatic", settings: {} },
+      ], hosts: [{ id: "c1", name: "ada-mac", ownerId: "u1", ownerName: "ada", availability: {
+        "npm:pi-web-access@0.46.0": { status: "auto-cache" }, "npm:pi-team@1.0.0": { status: "missing" }, "npm:pi-off@1.0.0": { status: "missing" }, "piki:git": { status: "installed" },
+      } }] } },
+    }) });
+    await app.press("id:new-session");
+    await app.waitFor("id:new-missing-extensions");
+    expect(app.shows("text:ada-mac lacks an extension of this workspace")).toBe(true);
+    expect(app.texts().some(item => item.startsWith("npm:pi-team@1.0.0: a session started there runs without it"))).toBe(true);
+    expect(app.texts().some(item => item.includes("pi-web-access") || item.includes("pi-off"))).toBe(false);
+    await app.waitUntil(() => app.enabled("id:new-start"));
   });
 
   test("opens its host's details from the link under the chat box, and closes them again", async () => {

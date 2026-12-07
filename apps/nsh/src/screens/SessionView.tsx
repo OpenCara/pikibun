@@ -35,8 +35,20 @@ import { drawsHeaders, headerInPage, PageFrame, PageHeader, pageStyle } from "./
 import type { PageRoute } from "../lib/page";
 import { panelTabs, SessionPanel } from "../session-panel";
 import { createSessionActions } from "../lib/session-actions";
+import { isPikiExtensionSource } from "../../../../packages/shared/src/host-extensions";
 
 const releaseChatBox = platform.desktop ? () => Keyboard.dismiss() : undefined;
+
+function missingExtensionsText(missing: readonly string[], host: string): string {
+  const own = missing.filter(isPikiExtensionSource);
+  const packages = missing.filter(source => !isPikiExtensionSource(source));
+  const them = (items: readonly string[]) => (items.length === 1 ? "it" : "them");
+  return [
+    `This workspace runs ${missing.join(", ")}, which ${host} doesn't have at that version, so this session runs without ${them(missing)}.`,
+    ...(packages.length ? [`The host's owner installs ${own.length ? packages.join(", ") : them(packages)} from the workspace's Extensions, or with pikibun extensions on the host.`] : []),
+    ...(own.length ? [`${own.length === packages.length + own.length ? (own.length === 1 ? "It comes" : "They come") : `${own.join(", ")} ${own.length === 1 ? "comes" : "come"}`} with newer connectors: the host's owner updates its connector (npx pikibun@latest connect).`] : []),
+  ].join(" ");
+}
 
 export function SessionView(props: {
   id: string; page: boolean; front?: () => boolean; openSession: (id: string) => void; onBack?: () => void; go: (route: PageRoute) => void; toolbar?: JSX.Element;
@@ -115,6 +127,8 @@ export function SessionView(props: {
   const browserWarning = () => (readOnly() ? undefined
     : live.view()?.extensions?.unavailable?.find(item => item.source === "piki:browser" && ["missing", "failed", "downloading"].includes(item.reason)));
   const dismissedBrowser = signal(false);
+  const missingExtensions = () => (readOnly() ? [] : live.view()?.extensions?.missing ?? []);
+  const dismissedMissing = signal("");
 
   effect(() => {
     const activity = live.view()?.activity;
@@ -238,6 +252,14 @@ export function SessionView(props: {
           <Banner tone={warning().reason === "downloading" ? "info" : "warning"} title={warning().reason === "downloading" ? "The browser isn't ready yet" : "No browser on this host"}
             actions={<Button small variant="outline" label="Dismiss" onPress={() => dismissedBrowser.set(true)} />}>
             {`The workspace has the browser tool on, but this session can't use it. ${browserUnavailableText(warning().reason)}`}
+          </Banner>
+        )}
+      </If>
+      <If when={missingExtensions().length && permissions().includes("write") && dismissedMissing() !== missingExtensions().join("\n") ? missingExtensions() : null}>
+        {missing => (
+          <Banner testID="session-missing-extensions" tone="warning" title={missing().length === 1 ? "An extension is missing on this host" : `${missing().length} extensions are missing on this host`}
+            actions={<Button small variant="outline" label="Dismiss" onPress={() => dismissedMissing.set(missing().join("\n"))} />}>
+            {missingExtensionsText(missing(), host()?.name ?? "this session's host")}
           </Banner>
         )}
       </If>

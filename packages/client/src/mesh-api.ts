@@ -38,6 +38,7 @@ import type { WorkspaceConnection } from "../../shared/src/workspace-connections
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
 import type { HostConfig } from "../../shared/src/host-config";
+import { extensionAvailability, parseHostExtensionsReport, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
 import type { HostHardware } from "../../shared/src/hardware";
@@ -62,6 +63,7 @@ const GITHUB_SIGN_IN_MS = 40_000;
 const ACCOUNT_MS = 20_000;
 const ACCOUNT_SAVE_MS = 90_000;
 const MOVE_MS = 5 * 60_000;
+const INSTALL_MS = 5 * 60_000;
 const CLAIMS_MS = 10 * 60_000;
 const PREFERENCES_MS = 60_000;
 const NOTED_MOST = 500;
@@ -631,6 +633,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return found;
   }
 
+  function hostReport(said: Record<string, unknown> | undefined): HostExtensionsReport | undefined {
+    if (!said || said.extensions === undefined) return undefined;
+    try { return parseHostExtensionsReport(said.extensions); } catch { return undefined; }
+  }
+
   function namedSchedule(schedule: Schedule, device: string): Schedule {
     const named = (id: string) => meshSessionName(id, device);
     return {
@@ -1022,12 +1029,22 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/workspaces/:workspace/extensions": async ({ params }) => {
       const held = await state(params.workspace!);
       const { person } = await identity();
-      const hosts = (await client.hosts(held.id)).map(host => ({ id: host.device, name: host.name, ownerId: host.person, ownerName: host.owner ?? shortId(host.person) }));
+      const extensions = await client.extensions(held.id);
+      const own = new Map((await client.ownHosts()).map(host => [host.device, host]));
+      const hosts = await Promise.all((await client.hosts(held.id)).map(async host => {
+        const row = { id: host.device, name: host.name, ownerId: host.person, ownerName: host.owner ?? shortId(host.person) };
+        const mine = own.get(host.device);
+        const report = hostReport(mine ? await describedHost(mine) : undefined);
+        if (!report) return row;
+        const availability: Record<string, ExtensionAvailability> = Object.fromEntries(extensions.map(extension => [extension.source,
+          extensionAvailability(extension.source, report.installed, { ...(extension.integrity ? { integrity: extension.integrity } : {}), autoCache: report.autoCache === true })]));
+        return { ...row, report, reportedAt: new Date(now()).toISOString(), availability };
+      }));
       const offered = held.state.offers.flatMap(offer => {
         const extension = offeredExtension(offer);
         return extension ? [{ id: offer.id, source: extension.source, memberId: offer.member, state: offer.answer ?? "offered", mine: offer.member === person }] : [];
       });
-      return { extensions: await client.extensions(held.id), hosts, admin: managesOffers(held.state, person), offered };
+      return { extensions, hosts, admin: managesOffers(held.state, person), offered };
     },
     "PUT /api/workspaces/:workspace/extensions": async ({ params, body }) => {
       const held = await state(params.workspace!);
@@ -1507,6 +1524,35 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         });
       }
       return { connectors: await withSettings([...hosts.values()], true) };
+    },
+    "GET /api/connectors/:host/extensions": async ({ params }) => {
+      const host = await ownHost(params.host);
+      const report = hostReport(await describedHost(host));
+      const found = await Promise.all((await workspaces()).map(async workspace => {
+        const listed = workspace.personal ? undefined : (await client.hosts(workspace.id).catch(() => [])).find(item => item.device === host.device);
+        if (!workspace.personal && !listed) return undefined;
+        const held = await state(workspace.id).catch(() => undefined);
+        if (!held) return undefined;
+        const extensions = workspaceExtensions(held.state).filter(item => item.enabled).map(item => ({
+          source: item.source,
+          availability: extensionAvailability(item.source, report?.installed ?? [], { ...(item.integrity ? { integrity: item.integrity } : {}), autoCache: report?.autoCache === true }),
+        }));
+        return { id: workspace.id, name: workspace.name, shared: listed?.offer === "accepted", extensions: report ? extensions : [] };
+      }));
+      return {
+        role: "owner", automaticTools: false, requests: [], fixed: true, workspaces: found.filter(item => item !== undefined),
+        ...(report ? { report, reportedAt: new Date(now()).toISOString(), autoCache: report.autoCache === true, ...(report.autoCacheRefused ? { hostAutoCacheRefused: true } : {}) } : {}),
+      };
+    },
+    "POST /api/connectors/:host/extensions/requests": async ({ params, body }) => {
+      const host = await ownHost(params.host);
+      if ((body.action !== "install" && body.action !== "remove") || typeof body.source !== "string" || !body.source || body.source.length > 1000) {
+        throw invalid("An extension is installed or removed by its source.");
+      }
+      const said = await ownAsk(host, "host-extension", { action: body.action, source: body.source }, INSTALL_MS);
+      described.delete(host.device);
+      const report = hostReport(said);
+      return { done: true, ...(report ? { report } : {}) };
     },
     "PATCH /api/connectors/:host/config": async ({ params, body }) => {
       const host = await ownHost(params.host);

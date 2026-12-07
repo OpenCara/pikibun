@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Message, Models } from "@earendil-works/pi-ai";
 import type { CompactionSettings, Conversation, EntryRecord, Harness, UsageState } from "@earendil-works/pi-durable";
 import type { BrowserUnavailableReason } from "../../../../packages/shared/src/browser.js";
-import { extensionPackageKey, missingRequiredExtensions, sessionExtensions, type WorkspaceExtension, type WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
+import { extensionPackageKey, isExtensionIntegrity, missingRequiredExtensions, sessionExtensions, type WorkspaceExtension, type WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import type { HostConfig, RequiredExtension } from "../../../../packages/shared/src/host-config.js";
 import { sessionToolsOff } from "../../../../packages/shared/src/piki-extensions.js";
 import type { TunnelUnavailableReason } from "../../../../packages/shared/src/tunnel.js";
@@ -195,6 +195,8 @@ export interface ExtensionViewSource {
     workspace(workspaceId: string): Promise<WorkspaceExtensionsAnswer>;
     installed(): readonly LoadedSource[];
     peekCached?(extensions: readonly WorkspaceExtension[], autoCache?: boolean): Promise<LoadedSource[]>;
+    canAutoCache?(autoCache?: boolean): boolean;
+    fetchFailed?(extension: WorkspaceExtension): string | undefined;
   } | undefined;
   sandboxed?: boolean;
   builtins(): SessionBuiltins | undefined;
@@ -229,8 +231,12 @@ export async function extensionView(source: ExtensionViewSource): Promise<Pick<S
       source.toolNames());
     const running = chosen.map((item, index) => ({ source: item.source, dev: item.dev, tools: settled[index]!.kept, ...(item.required ? { required: true as const } : {}) }));
     const requiredPackages = new Set(required.map(item => extensionPackageKey(item.source)));
-    const missing = answer.extensions.filter(item => item.enabled && !requiredPackages.has(extensionPackageKey(item.source))
-      && !chosen.some(candidate => candidate.source === item.source)).map(item => item.source);
+    const absent = answer.extensions.filter(item => item.enabled && !requiredPackages.has(extensionPackageKey(item.source))
+      && !chosen.some(candidate => candidate.source === item.source));
+    const fetches = source.sandboxed === true && config.canAutoCache?.(answer.autoCache) === true;
+    const fetching = fetches ? absent.filter(item => item.source.startsWith("npm:") && isExtensionIntegrity(item.integrity) && !config.fetchFailed?.(item)
+      && !storeInstalled.some(stored => !stored.dev && stored.source === item.source)).map(item => item.source) : [];
+    const missing = absent.map(item => item.source).filter(item => !fetching.includes(item));
     const builtin = source.builtins()?.select(enabled, new Set(running.flatMap(item => item.tools))).map(item => item.name) ?? [];
     const off = source.definedToolsOff(sessionToolsOff(answer.extensions), answer.extensions, answer.remoteTools ?? []);
     const browserReason = off.has("browser") ? undefined : source.browserUnavailable();
@@ -238,8 +244,8 @@ export async function extensionView(source: ExtensionViewSource): Promise<Pick<S
     const unavailable = [...(browserReason ? [{ source: "piki:browser", tools: ["browser"], reason: browserReason }] : []),
       ...(tunnelReason ? [{ source: "piki:tunnel", tools: ["tunnel"], reason: tunnelReason }] : []),
       ...source.missingPrograms(off).map(item => ({ source: item.source, tools: [item.tool], reason: "programs", programs: item.programs }))];
-    return running.length || missing.length || builtin.length || missingRequired.length || unavailable.length
-      ? { extensions: { running, missing, ...(builtin.length ? { builtin } : {}), ...(missingRequired.length ? { missingRequired } : {}),
+    return running.length || missing.length || fetching.length || builtin.length || missingRequired.length || unavailable.length
+      ? { extensions: { running, missing, ...(fetching.length ? { fetching } : {}), ...(builtin.length ? { builtin } : {}), ...(missingRequired.length ? { missingRequired } : {}),
         ...(unavailable.length ? { unavailable } : {}) } } : {};
   } catch { return {}; }
 }

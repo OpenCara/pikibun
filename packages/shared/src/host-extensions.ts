@@ -128,6 +128,7 @@ export interface HostExtensionsReport {
   tunnel?: HostTunnelStatus;
   autoCache?: boolean;
   autoCacheRefused?: true;
+  cached?: InstalledExtension[];
 }
 
 export type ExtensionSettings = Record<string, boolean | string>;
@@ -290,7 +291,8 @@ function parseInstalled(value: unknown): InstalledExtension {
 
 export function parseHostExtensionsReport(value: unknown): HostExtensionsReport {
   if (!isPlainObject(value)) throw new Error("Invalid extensions report");
-  only(value, ["installed", "remoteInstalls", "browser", "tunnel", "autoCache", "autoCacheRefused"], "extensions report");
+  only(value, ["installed", "remoteInstalls", "browser", "tunnel", "autoCache", "autoCacheRefused", "cached"], "extensions report");
+  if (value.cached !== undefined && (!Array.isArray(value.cached) || value.cached.length > extensionLimits.installed)) throw new Error("Invalid extensions report");
   if ((value.autoCache !== undefined && typeof value.autoCache !== "boolean") || (value.autoCacheRefused !== undefined && value.autoCacheRefused !== true)) {
     throw new Error("Invalid extensions report");
   }
@@ -300,7 +302,8 @@ export function parseHostExtensionsReport(value: unknown): HostExtensionsReport 
   return { installed, remoteInstalls: value.remoteInstalls, ...(value.browser !== undefined ? { browser: parseHostBrowserStatus(value.browser) } : {}),
     ...(value.tunnel !== undefined ? { tunnel: parseHostTunnelStatus(value.tunnel) } : {}),
     ...(typeof value.autoCache === "boolean" ? { autoCache: value.autoCache } : {}),
-    ...(value.autoCacheRefused === true ? { autoCacheRefused: true as const } : {}) };
+    ...(value.autoCacheRefused === true ? { autoCacheRefused: true as const } : {}),
+    ...(Array.isArray(value.cached) ? { cached: value.cached.map(parseInstalled) } : {}) };
 }
 
 export type ExtensionAvailability = { status: "installed" } | { status: "auto-cache" } | { status: "other-version"; installed: string } | { status: "missing" };

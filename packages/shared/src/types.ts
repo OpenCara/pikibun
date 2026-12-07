@@ -651,7 +651,7 @@ export interface SessionView {
   access?: AccessMode;
   repositories?: RepositoryPreparationView;
   activity?: SessionActivity;
-  extensions?: { running: { source: string; dev: boolean; tools: string[]; required?: true }[]; missing: string[]; builtin?: string[]; missingRequired?: string[];
+  extensions?: { running: { source: string; dev: boolean; tools: string[]; required?: true }[]; missing: string[]; fetching?: string[]; builtin?: string[]; missingRequired?: string[];
     unavailable?: { source: string; tools: string[]; reason: string; programs?: string[] }[] };
   tunnel?: SessionTunnelView;
   sudo?: SudoPromptView;

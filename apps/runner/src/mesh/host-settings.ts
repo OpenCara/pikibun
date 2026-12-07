@@ -4,6 +4,7 @@ import type { LocalModelSummary } from "../../../../packages/shared/src/connecto
 import { newHostBuiltinExtensions, parseHostConfigChange, readHostConfig, type HostConfig } from "../../../../packages/shared/src/host-config.js";
 import type { HostDirectoryListing } from "../../../../packages/shared/src/host-directory.js";
 import type { HostHardware } from "../../../../packages/shared/src/hardware.js";
+import type { HostExtensionsReport } from "../../../../packages/shared/src/host-extensions.js";
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 
@@ -44,6 +45,7 @@ export interface HostDescription {
   version?: string;
   hardware?: HostHardware;
   grants: HostGrant[];
+  extensions?: HostExtensionsReport;
 }
 
 export interface HostFacet {
@@ -55,6 +57,7 @@ export interface HostFacet {
   directories(path: string): Promise<HostDirectoryListing>;
   grant(input: unknown): Promise<HostGrant[]>;
   revoke(input: unknown): Promise<HostGrant[]>;
+  extension?(action: "install" | "remove", source: string): Promise<HostExtensionsReport>;
   granted(workspaces: readonly string[], person: string): Promise<{ commands: boolean; sessions: boolean }>;
 }
 

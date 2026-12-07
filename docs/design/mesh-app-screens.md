@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 90 are asked of a host, 2 are kept on the device, 48 are gone, and 32 wait (0 for step 7, 5 for an open question, and 27 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
+The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 92 are asked of a host, 2 are kept on the device, 48 are gone, and 30 wait (0 for step 7, 5 for an open question, and 25 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (91)
 
@@ -104,7 +104,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `GET, PUT /api/workspaces/:workspace/auto-mode/models` | The models a member lets Auto choose for their own messages in a workspace, a setting in their log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (94)
+### Asked of a host (96)
 
 | The app asks | What it is |
 |---|---|
@@ -159,6 +159,8 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `PATCH /api/connectors/:host/config` | A host's own settings, which the host keeps and changes for its own person's devices |
 | `PATCH /api/connectors/:host/models` | Which of its models a host offers, which it keeps and changes for its own person's devices |
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it |
+| `GET /api/connectors/:host/extensions` | Which extensions one of the person's own hosts has, and which of its workspaces' it lacks or fetches on first use |
+| `POST /api/connectors/:host/extensions/requests` | Installing or removing an extension on one of the person's own hosts, which the host does while it is asked |
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 | `GET, POST /api/connectors/:host/former-sessions` | The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace (new) |
 | `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
@@ -229,7 +231,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (32)
+### Waiting (30)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -241,7 +243,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Nothing planned |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
 | `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | An open question |
-| `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Nothing planned |
+| `PATCH /api/connectors/:host/extensions` | A host's settings for extensions, which a host of the mesh takes from its connector's flags | Nothing planned |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Nothing planned |
 | `PUT /api/sessions/:session/audience-sharing`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
 <!-- the map ends -->

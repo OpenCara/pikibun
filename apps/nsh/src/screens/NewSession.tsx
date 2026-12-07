@@ -88,6 +88,8 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const models = createResource<{ models: ModelDefinition[] }>(() => `${workspacePath}/models`);
   const connections = createResource<{ connectors: ConnectorInfo[] }>(() => `${workspacePath}/connectors`, 10_000);
   const repos = createResource<WorkspaceRepositoryList>(() => `${workspacePath}/repositories`);
+  const extensionHosts = createResource<{ extensions: { source: string; enabled: boolean }[]; hosts: { id: string; availability?: Record<string, { status: string }> }[] }>(
+    () => (props.workspace.personal ? null : `${workspacePath}/extensions`), 30_000);
   const choice = signal("");
   const draftId = newSessionDraftId(props.workspace.id);
   const content = createDraft(draftId);
@@ -242,6 +244,14 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     return null;
   };
 
+  const missingOnHost = () => {
+    const current = host();
+    const found = extensionHosts.data();
+    const availability = current ? found?.hosts.find(item => item.id === current.id)?.availability : undefined;
+    if (!availability) return [];
+    return found!.extensions.filter(item => item.enabled && ["missing", "other-version"].includes(availability[item.source]?.status ?? "")).map(item => item.source);
+  };
+
   const hostLabel = () => {
     const current = host();
     return current ? current.name : loading() ? "Loading…" : "No host";
@@ -366,6 +376,14 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             <Banner tone={alert().tone} title={alert().title}
               actions={alert().trust ? trustSwitch(alert().trust!) : alert().retry ? <Button small variant="outline" label="Retry" onPress={alert().retry!} /> : alert().refresh ? refreshHost() : alert().action}>
               {alert().trust ? undefined : <Text>{alert().text}</Text>}
+            </Banner>
+          )}
+        </If>
+        <If when={!blocking() && missingOnHost().length ? missingOnHost() : null}>
+          {missing => (
+            <Banner testID="new-missing-extensions" tone="warning" title={`${host()?.name ?? "This host"} lacks ${missing().length === 1 ? "an extension" : `${missing().length} extensions`} of this workspace`}
+              actions={settings(workspaceSettings, "Extensions", "new-missing-extensions-settings", "agents")}>
+              <Text>{`${missing().join(", ")}: a session started there runs without ${missing().length === 1 ? "it" : "them"} until the host's owner installs ${missing().length === 1 ? "it" : "them"} from the workspace's Extensions, or with pikibun extensions on the host, or updates its connector for Pikibun's own.`}</Text>
             </Banner>
           )}
         </If>

@@ -7,7 +7,7 @@ import type { SandboxBackendConfig } from "./sandbox-backend.js";
 import { exactMode, hostServicesSupported } from "./platform.js";
 import type { LocalModels } from "./local-pi.js";
 import { modelSummary } from "./local-pi.js";
-import { ConnectorSetupError } from "./protocol.js";
+import { ConnectorSetupError, RunnerError } from "./protocol.js";
 import { recoverResourceOrphans } from "./resources.js";
 import type { RunnerConfig } from "./session.js";
 import { HostExtensions } from "./extensions/host.js";
@@ -195,6 +195,8 @@ export class LocalConnector {
       installed: () => extensions.loaded,
       ensureCached: (items, autoCache, signal) => extensions.ensureCached(items, autoCache, signal),
       peekCached: (items, autoCache) => extensions.peekCached(items, autoCache),
+      canAutoCache: autoCache => extensions.canAutoCache(autoCache),
+      fetchFailed: item => extensions.fetchFailed(item),
       lastKnown: workspace => extensions.lastKnown(workspace),
       cached: (workspace, fetch) => extensions.workspace(workspace, fetch),
       ...(this.options.localModels.modelRegistry ? { modelRegistry: this.options.localModels.modelRegistry } : {}),
@@ -235,10 +237,12 @@ export class LocalConnector {
         const disabled = (model: LocalModelSummary) => off.has(modelKey(model.provider, model.modelId));
         const hardware = await probe?.report().catch(() => undefined);
         const version = this.options.version ?? buildVersion;
+        const extensions = this.hostExtensions;
+        await extensions?.refreshIfChanged().catch(() => {});
         return {
           config: await settings.config(), models: all.filter(model => !disabled(model)), disabledModels: all.filter(disabled),
           platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
-          grants: await settings.grants(),
+          grants: await settings.grants(), ...(extensions ? { extensions: extensions.describedReport() } : {}),
         };
       },
       config: () => settings.config(),
@@ -250,6 +254,13 @@ export class LocalConnector {
       model: (provider, modelId, enabled) => settings.setModel(provider, modelId, enabled),
       grant: input => settings.grant(input),
       revoke: input => settings.revoke(input),
+      extension: async (action, source) => {
+        const extensions = this.hostExtensions;
+        if (!extensions) throw new RunnerError(501, "This host installs no extensions");
+        const [result] = await extensions.apply([{ id: "mesh", action, source }]);
+        if (!result?.ok) throw new RunnerError(extensions.options.remoteInstalls ? 400 : 409, result?.error ?? `${source} couldn't be ${action === "install" ? "installed" : "removed"}`);
+        return extensions.describedReport();
+      },
       granted: (workspaces, person) => settings.granted(workspaces, person),
       directories: path => listHostDirectories(path, { refused: [this.options.dataDir, ...(this.directory ? [this.directory] : [])] }),
     };

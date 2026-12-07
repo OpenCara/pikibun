@@ -172,6 +172,9 @@ test("Pi extensions load through Pi's own loader, and the host reports what each
   assert.match(broken!.modules[0]!.error!, /broken on purpose/);
   const report = { installed: loaded.map(item => item.summary), remoteInstalls: true };
   assert.deepEqual(parseHostExtensionsReport(report), report);
+  const fetched = { ...report, autoCache: true, cached: [loaded[0]!.summary] };
+  assert.deepEqual(parseHostExtensionsReport(fetched), fetched, "a mesh host's report also names what it fetched into its cache");
+  assert.throws(() => parseHostExtensionsReport({ ...report, cached: "nothing" }), /Invalid extensions report/);
   await assert.rejects(store.add(parseExtensionSource("npm:missing@1.0.0")), /no package missing/);
   assert.equal((await store.list()).length, 4, "a failed install leaves nothing behind");
   await store.remove("pi-search");
@@ -370,6 +373,35 @@ test("an extension's handler that fails is skipped, except a tool_call guard, wh
   assert.match(JSON.stringify(await s.answer("go")), /guard broke/);
   assert.deepEqual(s.ran, []);
   assert.ok(s.warnings.some(warning => /prompt broke/.test(warning)));
+});
+
+test("a host fetches a pinned package once when a session's creation and its first message both want it, and says when its fetch failed", async t => {
+  const { store } = await storeWith(t, {});
+  const integrity = `sha512-${"B".repeat(86)}==`;
+  const wanted = { source: "npm:pi-fetched@1.0.0", enabled: true, tools: "automatic" as const, settings: {}, integrity };
+  let fetches = 0;
+  let release!: () => void;
+  let failing = false;
+  const loaded = { installed: { source: wanted.source }, root: "", files: [], summary: { source: wanted.source, dev: false, modules: [] } };
+  const cache = { sandboxed: true, prune: async () => {}, getIfCached: async () => undefined,
+    ensure: async () => { fetches++; if (failing) throw new Error("npm couldn't be reached"); await new Promise<void>(done => { release = done; }); return loaded; } };
+  let now = 0;
+  const host = new HostExtensions(store, { remoteInstalls: true, autoCache: true, pikiExtensions: [], cache: cache as never, now: () => now, log: () => {} });
+  await host.load();
+  const both = Promise.all([host.ensureCached([wanted]), host.ensureCached([wanted])]);
+  await delay(10);
+  release();
+  assert.deepEqual((await both).map(items => items.map(item => item.summary.source)), [[wanted.source], [wanted.source]]);
+  assert.equal(fetches, 1, "the two share one fetch");
+  assert.equal(host.fetchFailed(wanted), undefined);
+  assert.deepEqual(host.describedReport().cached?.map(item => item.source), [wanted.source]);
+
+  failing = true;
+  const other = { ...wanted, source: "npm:pi-unreachable@1.0.0", integrity: `sha512-${"C".repeat(86)}==` };
+  assert.deepEqual(await host.ensureCached([other]), []);
+  assert.equal(host.fetchFailed(other), "npm couldn't be reached");
+  now += 11 * 60_000;
+  assert.equal(host.fetchFailed(other), undefined, "it is tried again later, so it isn't failed for good");
 });
 
 test("a host carries out the installs its owner asks for in Pikibun, unless it refuses them, and caches each workspace's choice", async t => {

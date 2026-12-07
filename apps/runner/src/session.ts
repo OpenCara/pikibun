@@ -193,6 +193,8 @@ export type RunnerConfig = {
     installed(): readonly LoadedSource[];
     ensureCached?(extensions: readonly WorkspaceExtension[], autoCache?: boolean, signal?: AbortSignal): Promise<LoadedSource[]>;
     peekCached?(extensions: readonly WorkspaceExtension[], autoCache?: boolean): Promise<LoadedSource[]>;
+    canAutoCache?(autoCache?: boolean): boolean;
+    fetchFailed?(extension: WorkspaceExtension): string | undefined;
     workspace(workspaceId: string): Promise<WorkspaceExtensionsAnswer>;
     lastKnown?(workspaceId: string): WorkspaceExtensionsAnswer | undefined;
     modelRegistry?: ModelRegistry;
@@ -1101,6 +1103,13 @@ export class RunnerSession {
     this.#currentModel = agent?.model
       ? { provider: agent.model.provider, modelId: agent.model.modelId, ...(agent.thinkingLevel ? { thinkingLevel: agent.thinkingLevel } : {}) }
       : undefined;
+  }
+
+  async prefetchExtensions(): Promise<void> {
+    const config = this.config.extensions;
+    if (!config?.ensureCached || !this.sandboxedExtensionChannel() || this.closing) return;
+    const answer = await config.workspace(this.binding.session.workspaceId).catch(() => undefined);
+    if (answer?.extensions.some(item => item.enabled)) await config.ensureCached(answer.extensions, answer.autoCache).catch(() => []);
   }
 
   private sandboxedExtensionChannel(): boolean {
