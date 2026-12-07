@@ -1640,17 +1640,16 @@ describe("settings", () => {
     await app.waitFor("text:ccache deleted.");
   });
 
-  test("Workspaces offers no delete to admins, nor on a private workspace", async () => {
+  test("Workspaces offers no delete to admins, and leaves out personal sessions, which are in no workspace", async () => {
     const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, personal: true }, { id: "w3", name: "Shared", ownerId: "u9", role: "admin" }] } },
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, name: "Personal", personal: true }, { id: "w3", name: "Shared", ownerId: "u9", role: "admin" }] } },
     });
-    for (const id of ["w1", "w3"]) {
-      await app.waitFor(`id:workspace-${id}`);
-      await app.press(`id:workspace-${id}`);
-      await app.waitFor("id:workspace-rename");
-      expect(app.shows("id:workspace-delete")).toBe(false);
-      await app.press("id:workspaces-back");
-    }
+    await app.waitFor("id:workspace-w3");
+    expect(app.shows("id:workspace-w1")).toBe(false);
+    expect(app.shows("id:settings-workspace-w1")).toBe(false);
+    await app.press("id:workspace-w3");
+    await app.waitFor("id:workspace-rename");
+    expect(app.shows("id:workspace-delete")).toBe(false);
   });
 
   test("Workspaces shows members the build caches without letting them change any", async () => {

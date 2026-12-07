@@ -26,14 +26,14 @@ export function createInstallChat(go: (route: PageRoute) => void) {
     const { api, user } = untracked(session);
     if (!data.workspaces().some(item => item.personal)) await data.refreshWorkspaces();
     const workspace = data.workspaces().find(item => item.personal && item.ownerId === user.id);
-    if (!workspace) throw new Error("Your private workspace isn't available. Reload Pikibun and try again.");
+    if (!workspace) throw new Error("Your personal sessions aren't available. Reload Pikibun and try again.");
     const { models } = await api<{ models: ModelDefinition[] }>(`/api/workspaces/${segment(workspace.id)}/models`);
     const offered = models.filter(item => item.connectorId === host.id && host.models.some(model => model.provider === item.provider && model.modelId === item.modelId));
     const usable = (wanted: { provider: string; modelId: string }) => offered.some(item => item.provider === wanted.provider && item.modelId === wanted.modelId);
     const remembered = data.lastChat()?.connectorId === host.id ? data.lastChat() : undefined;
     const selection = preferredSelection(host, remembered, offered[0], usable);
     const model = offered.find(item => item.provider === selection.model?.provider && item.modelId === selection.model?.modelId) ?? offered[0];
-    if (!model) throw new Error(`${host.name} offers no model in your private workspace.`);
+    if (!model) throw new Error(`${host.name} offers no model for your personal sessions.`);
     const onHost = Boolean(host.hostSessions);
     const chat = { host: host.name, missing, onHost };
     const options = chatOptionsBody(host, selection, "submit");

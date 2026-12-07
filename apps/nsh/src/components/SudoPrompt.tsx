@@ -42,7 +42,7 @@ export function SudoPrompt(props: { sessionId: string; prompt: SudoPromptView; h
         )}
       </If>
       <If when={answers()}
-        else={<Small>{props.canAnswer ? "sudo takes a password only in sessions of your private workspace. Decline it here, and run the command in a terminal instead."
+        else={<Small>{props.canAnswer ? "sudo takes a password only in your personal sessions. Decline it here, and run the command in a terminal instead."
           : "Waiting for the host's owner to answer it. Only they can, and only in their own sessions."}</Small>}>
         <TextField testID="sudo-password" masked autoFocus value={password()} onChange={value => password.set(value)} onSubmit={() => answer(false)}
           placeholder="Your password" accessibilityLabel="Your password for sudo" autoCapitalize="none" autoCorrect={false} maxLength={1024} disabled={action.busy()} />

@@ -15,7 +15,9 @@ import { ApiError, type Api } from "../packages/client/src/api.js";
 import { createViewCache, startLiveSession, type LiveSession, type StreamStatus } from "../packages/client/src/live-session.js";
 import { createMeshDoor, parseMeshSessionName, type MeshDeviceRow, type MeshDoor, type MeshHost, type MeshMember, type MeshWorkspace } from "../packages/client/src/mesh-api.js";
 import type { MeshOffer } from "../packages/client/src/mesh-names.js";
-import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { MeshClient, type MeshClientOptions } from "../packages/client/src/mesh-client.js";
+import { listSessions } from "../packages/shared/src/mesh-asks.js";
+import { newBrowserKey } from "../packages/shared/src/mesh-keys.js";
 import { meshMap } from "../packages/client/src/mesh-map.js";
 import { sessionBranchName } from "../packages/shared/src/git-push.js";
 import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
@@ -72,8 +74,8 @@ interface App extends MeshDoor {
   storage: MeshStorage;
 }
 
-async function app(t: TestContext, name: string, storage: MeshStorage = memoryStorage()): Promise<App> {
-  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false });
+async function app(t: TestContext, name: string, storage: MeshStorage = memoryStorage(), extra: Partial<Pick<MeshClientOptions, "kind" | "device">> = {}): Promise<App> {
+  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false, ...extra });
   t.after(() => client.close());
   return { client, storage, ...createMeshDoor({ client, askMs: 1_500 }) };
 }
@@ -147,7 +149,9 @@ test("workspaces, members, roles, invitations, tool groups and a hand-over are r
   await bo.client.setName("Bo");
   await cy.logs.set("name", "Cy");
 
-  assert.deepEqual(await ana.api("/api/workspaces"), { workspaces: [] });
+  const shared = async (door: App) => (await door.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.filter(item => !item.personal);
+  assert.deepEqual((await ana.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces, [{ id: first.person, name: "Personal", ownerId: first.person, role: "owner", members: 1, first: true, personal: true }],
+    "a person with no workspace has their personal sessions listed, which are in none");
   const founded = await post<{ workspace: MeshWorkspace }>(ana.api, "/api/workspaces", { name: "Studio" });
   const ws = founded.workspace.id;
   assert.deepEqual(founded.workspace, { id: ws, name: "Studio", ownerId: first.person, role: "owner", members: 1, first: true });
@@ -159,7 +163,7 @@ test("workspaces, members, roles, invitations, tool groups and a hand-over are r
   await assert.rejects(post(bo.api, "/api/workspaces/join", { code: await ana.client.enrolCode() }), refused(400, "invalid_input", /enrols a device/));
   assert.deepEqual(await post(bo.api, "/api/workspaces/join", { code: invitation.code }), { workspace: ws, role: "collaborator", workspaceId: ws });
   await assert.rejects(post(bo.api, "/api/workspaces/join", { code: invitation.code }), refused(403, "refused"), "an invitation works once");
-  assert.deepEqual((await bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.map(item => [item.id, item.name, item.role, item.first]), [[ws, "Atelier", "collaborator", false]]);
+  assert.deepEqual((await shared(bo)).map(item => [item.id, item.name, item.role, item.first]), [[ws, "Atelier", "collaborator", false]]);
   await assert.rejects(post(bo.api, `/api/workspaces/${ws}/invitations`, { role: "member" }), refused(403, "refused"));
   assert.deepEqual(await cy.logs.join(decodeMeshCode((await post<{ code: string }>(ana.api, `/api/workspaces/${ws}/invitations`, { role: "member" })).code) as never), { workspace: ws, role: "member" });
 
@@ -168,7 +172,7 @@ test("workspaces, members, roles, invitations, tool groups and a hand-over are r
     [[first.person, "owner", "Ana", true, 1], [second.person, "collaborator", "Bo", false, 1], [cy.person, "member", "Cy", false, 1]]);
   const told = await ana.api<{ told: { peers: number; reached: number } }>(`/api/workspaces/${ws}/members/${second.person}`, { method: "PATCH", body: { role: "admin" } });
   assert.ok(told.told.reached >= 1, JSON.stringify(told));
-  await until(() => bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces"), found => found.workspaces[0]?.role === "admin", "the promotion reaching the member's app");
+  await until(() => shared(bo), found => found[0]?.role === "admin", "the promotion reaching the member's app");
   await assert.rejects(ana.api(`/api/workspaces/${ws}/members/${second.person}`, { method: "PATCH", body: { role: "king" } }), refused(400, "invalid_input"));
   await assert.rejects(bo.api(`/api/workspaces/${ws}/members/${first.person}`, { method: "DELETE" }), refused(403, "refused"), "nobody changes a senior");
 
@@ -186,24 +190,27 @@ test("workspaces, members, roles, invitations, tool groups and a hand-over are r
 
   const other = (await post<{ workspace: MeshWorkspace }>(ana.api, "/api/workspaces", { name: "Zoo" })).workspace.id;
   const ordered = await ana.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces/order", { method: "PUT", body: { workspaceIds: [other, ws] } });
-  assert.deepEqual(ordered.workspaces.map(item => item.name), ["Zoo", "Atelier"]);
+  assert.deepEqual(ordered.workspaces.map(item => item.name), ["Personal", "Zoo", "Atelier"], "personal sessions stay first");
   const hidden = await ana.api<{ workspaces: MeshWorkspace[] }>(`/api/workspaces/${other}/hidden`, { method: "PUT", body: { hidden: true } });
-  assert.deepEqual(hidden.workspaces.map(item => [item.name, item.hidden === true]), [["Zoo", true], ["Atelier", false]]);
+  assert.deepEqual(hidden.workspaces.map(item => [item.name, item.hidden === true]), [["Personal", false], ["Zoo", true], ["Atelier", false]]);
+  await assert.rejects(put(ana.api, `/api/workspaces/${first.person}/hidden`, { hidden: true }), refused(409, "personal"), "and can't be hidden");
+  await assert.rejects(ana.api(`/api/workspaces/${first.person}`, { method: "PATCH", body: { name: "Mine" } }), refused(409, "personal", /in no workspace/), "nor renamed, as they are in no workspace");
+  await assert.rejects(post(ana.api, `/api/workspaces/${first.person}/invitations`, { role: "member" }), refused(409, "personal"));
   assert.match((await ana.storage.keep.read("preferences.json"))!, /"workspaceOrder"/, "the order and what is hidden are kept on the device, in no log");
-  assert.deepEqual((await bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.map(item => item.name), ["Atelier"]);
+  assert.deepEqual((await shared(bo)).map(item => item.name), ["Atelier"]);
 
   await ana.api(`/api/workspaces/${ws}/members/${cy.person}`, { method: "DELETE" });
   await until(() => cy.logs.workspaces(), found => found.every(item => item.role === undefined), "the removed member's host hearing of it");
   await bo.api(`/api/workspaces/${ws}/members/${second.person}`, { method: "DELETE" });
   await until(() => ana.api<{ members: MeshMember[] }>(`/api/workspaces/${ws}/members`), found => found.members.length === 1, "the owner's app hearing that a member left");
-  assert.deepEqual(await bo.api("/api/workspaces"), { workspaces: [] }, "a workspace someone left is no longer in their list");
+  assert.deepEqual(await shared(bo), [], "a workspace someone left is no longer in their list");
 
   const again = await post<{ code: string }>(ana.api, `/api/workspaces/${ws}/invitations`, { role: "admin" });
   await post(bo.api, "/api/workspaces/join", { code: again.code });
   await assert.rejects(post(bo.api, `/api/workspaces/${ws}/hand-over`, { member: second.person }), refused(403, "refused", /first owner/));
   const handed = await post<{ successor: string }>(ana.api, `/api/workspaces/${ws}/hand-over`, { member: second.person, former: "member" });
-  const mine = await until(() => bo.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces"), found => found.workspaces[0]?.id === handed.successor, "the new first owner's app following the successor");
-  assert.deepEqual(mine.workspaces.map(item => [item.id, item.name, item.role, item.first, item.continues]), [[handed.successor, "Atelier", "owner", true, ws]]);
+  const mine = await until(() => shared(bo), found => found[0]?.id === handed.successor, "the new first owner's app following the successor");
+  assert.deepEqual(mine.map(item => [item.id, item.name, item.role, item.first, item.continues]), [[handed.successor, "Atelier", "owner", true, ws]]);
   const followed = (await ana.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces.find(item => item.name === "Atelier");
   assert.deepEqual([followed?.id, followed?.role, followed?.first], [handed.successor, "member", false], "the workspace it became is listed in the old one's place");
   assert.deepEqual((await ana.api<{ members: MeshMember[] }>(`/api/workspaces/${ws}/members`)).members.map(member => [member.displayName, member.role]), [["Bo", "owner"], ["Ana", "member"]],
@@ -337,6 +344,60 @@ function live(door: MeshDoor, session: string, options: { hidden?: () => boolean
   return { live: started, record: () => record, view: () => view, statuses, errors };
 }
 
+test("a person's personal sessions are in no workspace: they run on their own host, as them, and are answered to their own devices alone, a browser only reading them", sessions, async t => {
+  const mine = await host(t, "My host", { serves: true });
+  const theirs = await host(t, "Their host", { serves: true });
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.enrol(await theirs.logs.enrolCode());
+  const person = mine.person;
+  await until(async () => { await ana.client.sync(); return ana.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the app knowing where its person's host is reached");
+
+  const [personal] = (await ana.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces;
+  assert.deepEqual([personal?.id, personal?.name, personal?.personal], [person, "Personal", true]);
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${person}/models`), found => found.models.length > 0, "the person's own host offering its models there");
+  assert.deepEqual(offered.models.map(model => [model.connectorId, model.modelId]), [[mine.device, "faux-1"]], "only the person's own hosts are asked");
+  assert.deepEqual((await ana.api<{ members: MeshMember[] }>(`/api/workspaces/${person}/members`)).members.map(member => [member.userId, member.role, member.you]), [[person, "owner", true]]);
+  for (const read of ["extensions", "attachments", "transcripts", "network-policy", "repositories", "connectors"]) await ana.api(`/api/workspaces/${person}/${read}`);
+  for (const settings of ["network", "network/link", "relays", "export"]) {
+    await assert.rejects(ana.api(`/api/workspaces/${person}/${settings}`), refused(409, "personal"), "what only a workspace has is refused, saying why");
+  }
+
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: person, modelId: offered.models[0]!.id, title: "Mine alone" })).session;
+  assert.deepEqual([made.workspaceId, made.ownerId, made.connectorId], [person, person, mine.device]);
+  await post(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "personal" });
+  await until(() => ana.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`), found => !found.view.busy && /Deterministic test provider result/.test(found.view.entries.map(entry => entry.text).join("\n")), "the personal session answering");
+  assert.ok((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.some(item => item.id === made.id && item.workspaceId === person), "it is listed with the person's other sessions");
+
+  const boPerson = theirs.person;
+  const team = await mine.logs.foundWorkspace("Team");
+  await bo.client.join(await mine.logs.inviteCode(team, "admin"));
+  await mine.sessions.share(team, true);
+  assert.equal((await mine.sessions.workspace(person)).ownerPrivate, true, "sudo takes its person's password in their personal sessions");
+  assert.equal((await mine.sessions.workspace(team)).ownerPrivate, undefined, "and not in a workspace someone else is in");
+  for (const asked of [person, boPerson]) {
+    await assert.rejects(listSessions(bo.client.endpoint, boPerson, mine.address(), asked, { timeoutMs: 5_000 }), (error: unknown) => (error as { status?: number }).status === 404,
+      "another member of a workspace the host's person is in is answered nothing of them, and has none of their own on a host that isn't theirs");
+  }
+  await assert.rejects(bo.client.start(mine.address(), { workspace: boPerson, title: "Theirs on mine", model: { provider: "faux", modelId: "faux-1" } }), (error: unknown) => (error as { status?: number }).status === 404);
+  assert.deepEqual((await bo.api<{ models: ModelDefinition[] }>(`/api/workspaces/${boPerson}/models`)).models.map(model => model.connectorId), [theirs.device], "each person's personal sessions are on their own hosts");
+
+  const tab = await app(t, "Ana's browser", memoryStorage(), { kind: "browser", device: await newBrowserKey() });
+  await tab.client.enrol(await mine.logs.enrolCode("browser"));
+  const shown = (await tab.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces[0];
+  assert.deepEqual([shown?.id, shown?.role], [person, "viewer"], "a browser is shown them as a viewer, so the app starts nothing there from it");
+  const read = await until(() => tab.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`).catch(() => undefined), found => found !== undefined, "the browser reading the personal session");
+  assert.ok(read!.view.entries.length > 0);
+  await assert.rejects(post(tab.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "from-a-page" }), refused(403, "refused", /browser reads your personal sessions/), "a browser sends them nothing");
+  await assert.rejects(post(tab.api, "/api/sessions", { workspaceId: person, modelId: offered.models[0]!.id }), (error: unknown) => error instanceof ApiError && error.status === 403 && /browser reads/.test(error.message), "nor starts one");
+  const id = parseMeshSessionName(made.id)!.session;
+  for (const action of ["unarchive", "pack", "archive"] as const) {
+    await assert.rejects(tab.client.act(mine.address(), id, action, {}), (error: unknown) => (error as { status?: number }).status === 403, `nor ${action}s one, though that only reads or manages`);
+  }
+  const moved = await ana.client.act(mine.address(), id, "handover", { to: theirs.device });
+  assert.deepEqual([moved.status, /isn't moved to another host/.test(String((moved.body as { error?: string }).error))], [409, true], "a personal session stays on its host");
+});
+
 test("a host keeps its own settings, and changes them and its models for its person's devices alone", sessions, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-settings-")));
   await chmod(directory, 0o700);
@@ -431,6 +492,9 @@ test("a person's session runs directly on their own sandboxed host, in the folde
   await post(ana.api, `/api/sessions/${inSandbox.id}/submit`, { content: "TEST_WRITE inside.txt\nin the sandbox", requestId: "sandboxed" });
   await until(() => ana.api<{ view: SessionView }>(`/api/sessions/${inSandbox.id}/view`), found => !found.view.busy && /Deterministic test provider result/.test(found.view.entries.map(entry => entry.text).join("\n")), "the sandboxed session's answer");
   await assert.rejects(readFile(join(chosen, "inside.txt"), "utf8"), /ENOENT/, "a session that didn't ask for the host runs in the sandbox as before");
+  const personal = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: mine.person, modelId: `${mine.device}/faux/faux-1`, title: "Personal" })).session;
+  const binding = JSON.parse(await readFile(join(directory, "mesh", "runner", "sessions", parseMeshSessionName(personal.id)!.session, "binding.json"), "utf8")) as { session: { hostEnvironment?: boolean } };
+  assert.equal(binding.session.hostEnvironment, true, "a personal session runs on the host itself without asking, sandbox or not");
 
   await bo.client.join(await mine.logs.inviteCode(ws, "collaborator"));
   await mine.sessions.share(ws, true);

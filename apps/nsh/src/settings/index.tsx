@@ -82,7 +82,7 @@ export function findSection(id: string | undefined): SettingsSection {
 function createSettingsSearch(shown: () => string | undefined) {
   const data = useAppData();
   const query = signal("");
-  const results = computed(() => searchSettings(query(), visibleSections(shown()), data.workspaces(),
+  const results = computed(() => searchSettings(query(), visibleSections(shown()), data.workspaces().filter(workspace => !workspace.personal),
     section => scopeTitle(settingsSections.find(item => item.id === section.id)?.scope ?? "server")));
   return { query, results, searching: () => query().trim() !== "" };
 }
@@ -194,7 +194,7 @@ export function SettingsSidebar(props: { section: string; id?: string; onOpen: (
                           <NavItem testID={`settings-section-${section().id}`} icon={section().icon} label={section().label}
                             active={props.section === section().id && !(section().id === "workspaces" && props.id)} onPress={() => props.onOpen({ section: section().id })} />
                           <If when={section().id === "workspaces"}>
-                            <Each of={data.workspaces()} key={workspace => workspace.id}>
+                            <Each of={data.workspaces().filter(workspace => !workspace.personal)} key={workspace => workspace.id}>
                               {workspace => (
                                 <NavItem testID={`settings-workspace-${workspace().id}`} label={workspace().name} style={{ paddingLeft: 32, minHeight: 30, paddingVertical: 4 }}
                                   leading={<IdentityBadge name={workspace().name} id={workspace().id} size={16} />}

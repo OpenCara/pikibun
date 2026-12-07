@@ -1,5 +1,6 @@
 import type { WorkspaceExtension } from "../../shared/src/host-extensions";
 import { hostOffer, workspaceExtensions, type LentCredential, type LentMcp, type LentSource, type OfferedBundle } from "../../shared/src/mesh-offers";
+import { isPersonal, personalState } from "../../shared/src/mesh-personal";
 import type { BundleKind } from "../../shared/src/mesh-bundles";
 import { GITHUB_CLAIM_SETTING, githubClaim, type GithubClaim } from "../../shared/src/mesh-claims";
 import { servedHostKey, servedHosts, trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
@@ -7,7 +8,7 @@ import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity } from "../../shared/s
 import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
 } from "../../shared/src/mesh-workspace";
 import type { NetworkPolicy } from "../../shared/src/network";
-import type { OfferAnswer, WorkspaceOffer } from "../../shared/src/workspace-log";
+import type { OfferAnswer, WorkspaceLogState, WorkspaceOffer } from "../../shared/src/workspace-log";
 import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
 import type { Json } from "../../shared/src/log-rules";
 import { findNearby, hostToken, nearbyPlan, networkPlan, reachedAt, type NearbyAsk, type NearbyHost, type NearbyNetwork } from "../../shared/src/mesh-nearby";
@@ -524,10 +525,22 @@ export class MeshClient {
 
   workspaces(): Promise<KeptWorkspace[]> { return this.logs.workspaces(); }
 
-  members(workspace: string): Promise<Member[]> { return this.logs.members(workspace); }
+  async members(workspace: string): Promise<Member[]> {
+    const { person, state } = await this.logs.me();
+    if (!isPersonal(workspace, person)) return this.logs.members(workspace);
+    const name = state.settings.name;
+    return [{ person, role: "owner", ...(typeof name === "string" ? { name } : {}), devices: state.devices.length, you: true }];
+  }
+
+  async #held(workspace: string): Promise<WorkspaceLogState> {
+    const { person } = await this.logs.me();
+    const state = isPersonal(workspace, person) ? personalState(person) : await this.logs.store.workspace(await this.logs.current(workspace));
+    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    return state;
+  }
 
   async setting(workspace: string, key: string): Promise<Json | undefined> {
-    return (await this.logs.store.workspace(await this.logs.current(workspace)))?.settings[key];
+    return (await this.#held(workspace).catch(() => undefined))?.settings[key];
   }
 
   async foundWorkspace(name: string): Promise<string> {
@@ -605,8 +618,7 @@ export class MeshClient {
 
   async hosts(workspace: string): Promise<WorkspaceHost[]> {
     const { person } = await this.logs.me();
-    const state = await this.logs.store.workspace(await this.logs.current(workspace));
-    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
+    const state = await this.#held(workspace);
     const hosts: WorkspaceHost[] = [];
     for (const member of Object.keys(state.roles).sort()) {
       const user = await this.logs.store.user(member);
@@ -624,9 +636,7 @@ export class MeshClient {
   }
 
   async offers(workspace: string): Promise<WorkspaceOffer[]> {
-    const state = await this.logs.store.workspace(await this.logs.current(workspace));
-    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
-    return state.offers;
+    return (await this.#held(workspace)).offers;
   }
 
   async offer(workspace: string, name: string, value: Json): Promise<Announced & { offer: string }> {
@@ -638,9 +648,7 @@ export class MeshClient {
   }
 
   async repositories(workspace: string): Promise<MeshRepository[]> {
-    const state = await this.logs.store.workspace(await this.logs.current(workspace));
-    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
-    return workspaceRepositories(state.settings);
+    return workspaceRepositories((await this.#held(workspace)).settings);
   }
 
   async addRepository(workspace: string, repository: Omit<MeshRepository, "id">): Promise<Announced & { repository: MeshRepository }> {
@@ -656,9 +664,7 @@ export class MeshClient {
   }
 
   async sessionSetting<Name extends SessionSettingName>(workspace: string, name: Name): Promise<SessionSettings[Name]> {
-    const state = await this.logs.store.workspace(await this.logs.current(workspace));
-    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
-    return workspaceSessionSetting(state.settings, name);
+    return workspaceSessionSetting((await this.#held(workspace)).settings, name);
   }
 
   async setSessionSetting<Name extends SessionSettingName>(workspace: string, name: Name, change: unknown): Promise<Announced & { settings: SessionSettings[Name] }> {
@@ -666,9 +672,7 @@ export class MeshClient {
   }
 
   async network(workspace: string): Promise<NetworkPolicy> {
-    const state = await this.logs.store.workspace(await this.logs.current(workspace));
-    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
-    return workspaceNetwork(state.settings);
+    return workspaceNetwork((await this.#held(workspace)).settings);
   }
 
   async setNetwork(workspace: string, policy: unknown): Promise<Announced & { policy: NetworkPolicy }> {
@@ -717,9 +721,7 @@ export class MeshClient {
   }
 
   async extensions(workspace: string): Promise<WorkspaceExtension[]> {
-    const state = await this.logs.store.workspace(await this.logs.current(workspace));
-    if (!state) throw new MeshError(404, "This device doesn't keep that workspace");
-    return workspaceExtensions(state);
+    return workspaceExtensions(await this.#held(workspace));
   }
 
   async offerExtension(workspace: string, extension: unknown, offered = true): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {

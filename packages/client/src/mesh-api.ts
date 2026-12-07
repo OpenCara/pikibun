@@ -13,6 +13,7 @@ import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
+import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
 import { takesSessions } from "./mesh-client";
@@ -124,6 +125,8 @@ function worktreePath(value: string | null): string {
   return path;
 }
 
+const WORKSPACE_ONLY = /^\/api\/workspaces\/:workspace\/(network|network\/requests|network\/link|relays|export)$/;
+
 function parameters(pattern: string, path: string): Record<string, string> {
   const wanted = pattern.split("/");
   const given = path.split("/");
@@ -188,6 +191,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function state(workspace: string): Promise<{ id: string; state: WorkspaceLogState }> {
+    const me = await client.logs.known();
+    if (me && isPersonal(workspace, me)) return { id: me, state: personalState(me) };
     const id = await client.logs.current(workspace);
     const found = await client.logs.store.workspace(id);
     if (!found) throw new ApiError(404, "not_found", "This device doesn't keep that workspace.");
@@ -198,6 +203,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const { person } = await identity();
     const kept = await client.workspaces();
     const chosen = await preferences();
+    const personal: MeshWorkspace = { id: person, name: PERSONAL_NAME, ownerId: person, role: client.logs.kind === "browser" ? "viewer" : "owner", members: 1, first: true, personal: true };
     const shown: MeshWorkspace[] = [];
     for (const item of kept) {
       if (!item.role || item.continued) continue;
@@ -209,7 +215,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       });
     }
     const place = (id: string) => { const at = chosen.order.indexOf(id); return at < 0 ? chosen.order.length : at; };
-    return shown.sort((left, right) => place(left.id) - place(right.id) || left.name.localeCompare(right.name) || (left.id < right.id ? -1 : 1));
+    return [personal, ...shown.sort((left, right) => place(left.id) - place(right.id) || left.name.localeCompare(right.name) || (left.id < right.id ? -1 : 1))];
   }
 
   const claims = new Map<string, { at: number; login: string | null }>();
@@ -1811,8 +1817,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     if (!handler) throw new ApiError(501, "unbuilt", `${row.what}: the app doesn't ask the mesh for this yet.`);
     if (request.signal?.aborted) throw new DOMException("The request was given up", "AbortError");
     const body = request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {};
+    const params = parameters(row.path, plain);
+    if (params.workspace !== undefined && row.path.startsWith("/api/workspaces/:workspace") && (method !== "GET" || WORKSPACE_ONLY.test(row.path))) {
+      const me = await client.logs.known();
+      if (me && isPersonal(params.workspace, me)) throw new ApiError(409, "personal", "Your personal sessions are in no workspace: there is nothing of a workspace to change. They run on your own hosts, as you, with each host's own settings.");
+    }
     try {
-      return await handler({ params: parameters(row.path, plain), query: new URLSearchParams(at < 0 ? "" : path.slice(at + 1)), body }) as T;
+      return await handler({ params, query: new URLSearchParams(at < 0 ? "" : path.slice(at + 1)), body }) as T;
     } catch (error) {
       throw refused(error);
     }
