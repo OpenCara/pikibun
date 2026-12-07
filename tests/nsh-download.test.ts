@@ -126,7 +126,7 @@ test("the mesh's module is linked into every package but the web's, and into a t
   assert.deepEqual(["windows", "linux", null, "ios-simulator", "tui", "ios", "macos", "android"].map(target => meshCargoLock(target).kept),
     ["locks/Cargo.lock", "locks/Cargo.lock", "locks/Cargo.lock", "locks/Cargo.lock", "tui/Cargo.lock", "locks/extra.Cargo.lock", "locks/extra.Cargo.lock", "locks/extra.Cargo.lock"],
     "the crates a build resolves are pinned by a lock file of its kind: the targets with nsh-extra share one");
-  for (const target of ["windows", "tui", "ios"]) assert.match(readFileSync(new URL(`../apps/nsh/${meshCargoLock(target).kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.5\.0"/);
+  for (const target of ["windows", "tui", "ios"]) assert.match(readFileSync(new URL(`../apps/nsh/${meshCargoLock(target).kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.6\.0"/);
   const extra = readFileSync(new URL("../apps/nsh/locks/extra.Cargo.lock", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.ok(extra.includes(`name = "nsh-extra"\nversion = "${NSH_VERSION.slice(1)}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${NSH_TARGET_MODULES.ios!["nsh-extra"]!.sha256}"`),
     "the lock takes the crate the pinned SHA-256 names");

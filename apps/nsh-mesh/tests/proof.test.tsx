@@ -17,7 +17,7 @@ test("the engine signs, verifies and hashes as the logs' rules need, and settles
   const texts = shown(app);
   console.log(steps(texts));
   expect(line(texts, "proof")).toBe("proof: done");
-  expect(line(texts, "engine")).toContain("iroh 1.5.0");
+  expect(line(texts, "engine")).toContain("iroh 1.6.0");
   expect(line(texts, "crypto")).toContain("Ed25519 and SHA-256 in WebCrypto");
   expect(line(texts, "edges")).toMatch(/verify here as [01x]{12}/);
   expect(line(texts, "keys")).toContain("signs with it as that device");

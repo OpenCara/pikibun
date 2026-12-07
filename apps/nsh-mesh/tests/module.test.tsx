@@ -8,7 +8,7 @@ const shown = (app: { texts(): string[] }) => app.texts().flatMap(text => text.s
 
 test("the module is linked, and derives a device's public key from its secret", () => {
   expect(Mesh.available()).toBe(true);
-  expect(Mesh.irohVersion()).toBe("1.5.0");
+  expect(Mesh.irohVersion()).toBe("1.6.0");
   expect(hex(Mesh.publicKey(unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")))).toBe("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
   expect(() => Mesh.publicKey(new Uint8Array(31))).toThrow("32 bytes");
 });

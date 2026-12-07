@@ -55,11 +55,11 @@ pikibun connect --serve-relay http://203.0.113.5:3340
 ### iroh's relay, as a program beside the host
 
 iroh's Node.js binding has an endpoint and no relay server, so the host runs iroh's own: the `iroh-relay` binary,
-version 1.5.0, the one CI installs for the browser's proof and the one these tests run against. A person installs
-it with Rust's cargo (`cargo install iroh-relay --version 1.5.0 --features server --locked`); the host finds it on
+version 1.6.0, the one CI installs for the browser's proof and the one these tests run against. A person installs
+it with Rust's cargo (`cargo install iroh-relay --version 1.6.0 --features server --locked`); the host finds it on
 `PATH`, or as `--iroh-relay PATH` or `IROH_RELAY` name it, and where it can't start it, says how to install it and
-starts nothing. The binding is 1.2 and the relay 1.5, as for the measurements, where an iroh relay 1.5.0 carried the
-binding's connections.
+starts nothing. The binding is 1.2 and the relay 1.6; in the measurements an iroh relay 1.5.0 carried the binding's
+connections.
 
 - **Its configuration is written for each start**, to `mesh/relay/relay.toml` in the host's state (`0600`), from the
   options: iroh's own keys and nothing else, so what the file says is iroh's to document.
@@ -117,7 +117,7 @@ The host answers that, on `127.0.0.1` at a port of its own, from its own logs:
 ## `relay.pikibun.com`
 
 What the project needs to serve its relay, for the owner to run: `deploy/relay` holds a Dockerfile that builds iroh's
-relay 1.5.0 from crates.io with its lock file, a `relay.toml` for `relay.pikibun.com`, and a Compose file that runs it
+relay 1.6.0 from crates.io with its lock file, a `relay.toml` for `relay.pikibun.com`, and a Compose file that runs it
 on the computer's own network as a user of its own, with only the right to bind low ports. The runbook is
 [Relays](../relays.md#relaypikibuncom).
 
@@ -344,7 +344,7 @@ changes nothing that passes.
 
 ## What was checked
 
-`tests/mesh-relay.test.ts`, on one computer over loopback, against iroh's relay 1.5.0 where it is installed (CI's
+`tests/mesh-relay.test.ts`, on one computer over loopback, against iroh's relay 1.6.0 where it is installed (CI's
 `mesh-wasm` job installs it and runs the file; the `tests` jobs skip the three that need it):
 
 - The address and its options: plain HTTP, Let's Encrypt and files; refusals of a path, a query, credentials, no

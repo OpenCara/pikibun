@@ -83,7 +83,7 @@ async function localRelay(work: string): Promise<string> {
   let output = "";
   relay.stderr!.on("data", chunk => { output = `${output}${chunk}`.slice(-4000); });
   const failed = new Promise<never>((_resolve, reject) => {
-    relay.once("error", error => reject(new Error(`iroh's relay couldn't be started (${error.message}): cargo install iroh-relay --version 1.5.0 --features server --locked, or name its binary in IROH_RELAY`)));
+    relay.once("error", error => reject(new Error(`iroh's relay couldn't be started (${error.message}): cargo install iroh-relay --version 1.6.0 --features server --locked, or name its binary in IROH_RELAY`)));
     relay.once("exit", code => reject(new Error(`iroh's relay ended (${code}):\n${output}`)));
   });
   failed.catch(() => {});

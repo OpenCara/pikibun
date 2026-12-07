@@ -179,7 +179,7 @@ test("a host's own relay comes first among the relays it uses; endpoint IDs are 
   const device = Buffer.alloc(32, 7).toString("base64url");
   assert.equal(endpointDevice(hex(device)), device);
   for (const invalid of ["", "0".repeat(63), "G".repeat(64), "A".repeat(64), `${"0".repeat(64)}0`]) assert.equal(endpointDevice(invalid), undefined, invalid);
-  assert.equal(IROH_RELAY_VERSION, "1.5.0", "the version CI installs (.github/workflows/ci.yml) and the one named to people");
+  assert.equal(IROH_RELAY_VERSION, "1.6.0", "the version CI installs (.github/workflows/ci.yml) and the one named to people");
 });
 
 test("relay.pikibun.com's deploy runs the version CI tests, with the configuration a host writes for a relay open to everyone, the one a workspace names by default", async () => {
