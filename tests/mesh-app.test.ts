@@ -950,6 +950,34 @@ test("a workspace's schedules are kept in its database, and its home starts each
   assert.deepEqual((await ana.api<Listing>(at)).schedules, []);
 });
 
+test("auto mode: the session's host chooses each message's model among its own that the workspace and the member let Auto choose, and an agent starts a session on the model Auto picks", { ...sessions, timeout: 300_000 }, async t => {
+  const models: MeshModel[] = [{ provider: "faux", modelId: "faux-1", name: "Faux mini" }, { provider: "faux", modelId: "faux-2", name: "Faux opus" }];
+  const shared = await host(t, "Ana's host", { serves: true, models });
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding the workspace");
+  assert.deepEqual(await ana.api(`/api/workspaces/${ws}/auto-mode`), { enabled: false });
+  await put(ana.api, `/api/workspaces/${ws}/extensions`, { source: "piki:auto-mode", enabled: true, tools: "automatic", settings: {} });
+  assert.deepEqual(await ana.api(`/api/workspaces/${ws}/auto-mode`), { enabled: true });
+  const chosen = await put<{ settings: { selected: string[] | null; workspace: string[] | null } }>(ana.api, `/api/workspaces/${ws}/auto-mode/models`, { models: ["faux/faux-1"] });
+  assert.deepEqual(chosen.settings, { selected: ["faux/faux-1"], workspace: null });
+  await until(async () => (await shared.logs.store.user(shared.person))?.settings["auto.models"], value => value !== undefined, "the host hearing Ana's Auto models");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length === 2, "the host offering its models");
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models.find(model => model.modelId === "faux-1")!.id, title: "Auto" })).session;
+  await post(ana.api, `/api/sessions/${made.id}/submit`, { content: "Rename a variable", requestId: "auto-1", options: { auto: true } });
+  const ran = await shown(ana, made.id, view => !view.busy && view.entries.some(entry => entry.kind === "workspace.run-auto"));
+  assert.match(ran.entries.find(entry => entry.kind === "workspace.run-auto")!.text, /Faux mini|faux-1/, "Auto chose among the one model Ana lets it");
+
+  await put(ana.api, `/api/workspaces/${ws}/auto-mode/models`, { models: null });
+  await until(async () => (await shared.logs.store.user(shared.person))?.settings["auto.models"], value => JSON.stringify(value) === "{}", "the host hearing Ana lets Auto choose any model");
+  const content = `TEST_CALL sessions ${JSON.stringify({ action: "create", model: "auto", title: "Hard", message: "Carefully refactor the architecture across the whole codebase, a complex migration of the protocol and the parser" })}`;
+  await post(ana.api, `/api/sessions/${made.id}/submit`, { content, requestId: "auto-2" });
+  const said = await shown(ana, made.id, view => !view.busy && view.entries.some(entry => entry.role === "assistant" && entry.text.includes('"auto"')));
+  const result = JSON.parse(said.entries.filter(entry => entry.role === "assistant" && entry.text.includes('"auto"')).at(-1)!.text.split("\n").slice(1).join("\n")) as { model: { modelId: string; auto: { complexity: string } } };
+  assert.deepEqual([result.model.modelId, result.model.auto.complexity], ["faux-2", "complex"], "for a complex task Auto picks the larger model");
+});
+
 async function servesOnFor(host: Host, person: string, device: string): Promise<boolean> {
   const user = await host.logs.store.user(person);
   return Object.entries(user?.settings ?? {}).some(([key, value]) => key.startsWith("served.") && value === true && key.endsWith(Array.from(Buffer.from(device, "base64url"), byte => byte.toString(16).padStart(2, "0")).join("")));

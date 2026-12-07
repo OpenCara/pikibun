@@ -209,8 +209,8 @@ const schedules = "A workspace's schedules that belong to no session, kept in it
 host("GET POST", `${W}/schedules`, schedules);
 host("PATCH DELETE", `${W}/schedules/:schedule`, schedules);
 host("POST", `${W}/schedules/:schedule/run`, schedules);
-waits("later", "GET", `${W}/auto-mode`, "Choosing a host and a model automatically");
-waits("later", "GET PUT", `${W}/auto-mode/models`, "Choosing a host and a model automatically");
+logs("GET", `${W}/auto-mode`, "Whether Auto chooses each message's model in a workspace: an extension of its log, which the session's host answers by choosing among its own models");
+logs("GET PUT", `${W}/auto-mode/models`, "The models a member lets Auto choose for their own messages in a workspace, a setting in their log");
 waits("later", "POST", `${W}/preset`, "A workspace's presets");
 logs("GET", `${W}/export`, "A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list");
 

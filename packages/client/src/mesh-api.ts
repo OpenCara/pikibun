@@ -14,6 +14,9 @@ import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } fr
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import { offeredDatabase, type WorkspaceScheduleRow } from "../../shared/src/workspace-database";
+import { AUTO_MODE_SOURCE, autoModeModels } from "../../shared/src/auto-mode";
+import { extensionSwitchOn } from "../../shared/src/piki-extensions";
+import { workspaceExtensions } from "../../shared/src/mesh-offers";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
@@ -1574,6 +1577,20 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "POST /api/workspaces/:workspace/memory/notes": async ({ params, body }) => {
       const held = await state(params.workspace!);
       return (await databaseAsk(held.id, "memory-resolve", body)).view;
+    },
+    "GET /api/workspaces/:workspace/auto-mode": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { enabled: extensionSwitchOn(AUTO_MODE_SOURCE, workspaceExtensions(held.state)) };
+    },
+    "GET /api/workspaces/:workspace/auto-mode/models": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { settings: { selected: await client.autoModels(held.id), workspace: autoModeModels(workspaceExtensions(held.state)) ?? null } };
+    },
+    "PUT /api/workspaces/:workspace/auto-mode/models": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (body.models !== null && (!Array.isArray(body.models) || body.models.some(item => typeof item !== "string"))) throw invalid("Auto's models are a list of models, or null for every model.");
+      await client.setAutoModels(held.id, body.models as string[] | null);
+      return { settings: { selected: await client.autoModels(held.id), workspace: autoModeModels(workspaceExtensions(held.state)) ?? null } };
     },
     "GET /api/workspaces/:workspace/schedules": async ({ params }) => {
       const held = await state(params.workspace!);

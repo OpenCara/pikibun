@@ -34,6 +34,7 @@ import type { SessionView, WorkspaceRole } from "../../shared/src/types";
 import type { DeviceKind } from "../../shared/src/user-log";
 import { applyViewPatch, isPatchableView, isViewPatch } from "../../shared/src/view-patch";
 import type { MemberRole } from "../../shared/src/workspace-log";
+import { AUTO_MODELS_SETTING, memberAutoModels, withMemberAutoModels } from "../../shared/src/auto-choice";
 import { DATABASE_HOME_SETTING, databaseHome, databaseOfferName, databaseOffers, offeredDatabase, type MeshDatabaseAction } from "../../shared/src/workspace-database";
 
 const DEVICE_FILE = "device.json";
@@ -723,6 +724,15 @@ export class MeshClient {
       if (offered.offer.answer !== "accepted") await this.#done(this.logs.answerOffer(id, offered.offer.id, "accepted"));
     }
     await this.#done(this.logs.setWorkspace(id, DATABASE_HOME_SETTING, device));
+  }
+
+  async autoModels(workspace: string): Promise<string[] | null> {
+    return memberAutoModels((await this.logs.me()).state, await this.logs.current(workspace));
+  }
+
+  async setAutoModels(workspace: string, models: readonly string[] | null): Promise<void> {
+    const { state } = await this.logs.me();
+    return this.#done(this.logs.set(AUTO_MODELS_SETTING, withMemberAutoModels(state, await this.logs.current(workspace), models)));
   }
 
   async ownHosts(): Promise<OwnHost[]> {

@@ -11,6 +11,7 @@ import { accessModes, thinkingLevels, type AccessMode, type Permission, type Ses
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import type { HostedSession } from "./runtime.js";
+import { autoPick } from "../../../../packages/shared/src/auto-choice.js";
 
 const FILE = "messages.json";
 const BYTES = 8 * 1024 * 1024;
@@ -89,6 +90,7 @@ export interface BetweenHost {
   models(): Promise<MeshModel[]>;
   childModels(session: { workspace: string }): Promise<boolean>;
   takes(workspace: string, person: string): Promise<boolean>;
+  autoModels?(workspace: string, person: string): Promise<MeshModel[] | undefined>;
   name(person: string): Promise<string | undefined>;
   admission(session: string, person: string, requestId: string): string;
   host(): Promise<{ name: string; owner: string; sandboxed: boolean }>;
@@ -571,7 +573,14 @@ export class SessionsBetween {
     if (children >= crossSessionLimits.children) throw new RunnerError(429, `A session starts at most ${crossSessionLimits.children} sessions.`);
     if (request.message !== undefined) this.#sendable(origin, chain, null);
     const offered = await this.host.models();
-    const named = request.modelId ?? placement?.models?.find(pattern => offered.some(model => `${model.provider}/${model.modelId}` === pattern || model.modelId === pattern));
+    let auto: ReturnType<typeof autoPick<MeshModel>> | undefined;
+    if (request.modelId === "auto") {
+      const pool = this.host.autoModels ? await this.host.autoModels(origin.local?.workspace ?? workspace, request.actorId) : undefined;
+      if (!pool) throw new RunnerError(403, "Auto mode is turned off in this workspace (piki:auto-mode): name a model, as list shows them.");
+      auto = autoPick(request.message ?? request.title ?? origin.title, pool);
+      if (!auto) throw new RunnerError(409, "None of this host's models is one Auto may choose here: name a model.");
+    }
+    const named = auto ? `${auto.model.provider}/${auto.model.modelId}` : request.modelId ?? placement?.models?.find(pattern => offered.some(model => `${model.provider}/${model.modelId}` === pattern || model.modelId === pattern));
     if ((request.modelId !== undefined || request.thinkingLevel !== undefined || placement?.models?.length) && !await this.host.childModels(origin)) {
       throw new RunnerError(403, "This workspace runs the sessions agents start on their parent's model and reasoning level. Leave out model, thinking and placement models.");
     }
@@ -589,7 +598,8 @@ export class SessionsBetween {
     const sent = request.message === undefined ? undefined
       : await this.#deliver(origin, workspace, request, chain, started, "create", request.message, request.access, request.notify === true, thinkingLevel);
     return {
-      session: await this.#summary(started, permissions), model: { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}) },
+      session: await this.#summary(started, permissions), model: { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}),
+        ...(auto ? { auto: { complexity: auto.complexity, reasons: auto.reasons } } : {}) },
       ...(sent ? { message: sent } : {}),
     };
   }

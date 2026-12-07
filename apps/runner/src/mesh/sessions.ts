@@ -19,7 +19,7 @@ import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
 import { isPersonal, PERSONAL_BROWSER, PERSONAL_MOVE, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
-  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshDatabaseRequest, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshDatabaseRequest, type MeshModel, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
   type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -42,6 +42,8 @@ import { cleanTitle, namesSession, sessionTitleRequest } from "../../../../packa
 import type { SessionsToolRequest, SessionsToolResult } from "../../../../packages/shared/src/cross-session.js";
 import { SessionsBetween, type AwayHost, type BetweenHost } from "./between.js";
 import { HostDatabase } from "./database.js";
+import { AUTO_MODE_SOURCE, autoModelAllowed, autoModeModels } from "../../../../packages/shared/src/auto-mode.js";
+import { memberAutoModels } from "../../../../packages/shared/src/auto-choice.js";
 import { extensionSwitchOn } from "../../../../packages/shared/src/piki-extensions.js";
 import {
   addNote, databaseHome, DatabaseRefusal, memoryView, nextScheduleRun, parseDatabase, putSchedule, type ScheduleChange, type WorkspaceScheduleRow, noteIds, resolveNotes, saveMemory, type MeshDatabaseAction, type WorkspaceDatabaseDocument,
@@ -431,6 +433,10 @@ export class MeshSessions {
       childModels: async session => {
         const followed = await this.#workspace(session.workspace);
         return followed ? workspaceSessionSetting(followed.state.settings, "child-sessions").childModels : false;
+      },
+      autoModels: async (workspace, person) => {
+        const followed = await this.#workspace(workspace);
+        return followed && extensionSwitchOn(AUTO_MODE_SOURCE, workspaceExtensions(followed.state)) ? this.autoModels(followed, person) : undefined;
       },
       takes: async (workspace, person) => {
         const followed = await this.#workspace(workspace);
@@ -2080,10 +2086,29 @@ export class MeshSessions {
       if (answer.stopped) await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted(await this.#record(hosted.id), asker.person, "session.tunnel.stopped")));
       return { stopped: answer.stopped };
     }
-    const answer = await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, body);
+    const answer = await this.#serving().act(hosted.id, action as RuntimeAction, asker.person, await this.#autoCandidates(judged.workspace!, asker.person, action, body));
     if (action === "submit") this.notifications.sent(hosted.id, asker.person);
     if ((action === "submit" || action === "ask") && kept.naming && typeof input?.content === "string" && namesSession(input.content)) this.#nameLater(hosted, input.content);
     return shapedAnswer(action, answer);
+  }
+
+  async autoModels(workspace: Followed, person: string): Promise<MeshModel[]> {
+    const allowed = autoModeModels(workspaceExtensions(workspace.state));
+    const selected = memberAutoModels(await this.logs.store.user(person), workspace.id);
+    return (await this.#serving().models()).filter(model => autoModelAllowed(allowed, model) && autoModelAllowed(selected ?? undefined, model));
+  }
+
+  async #autoCandidates(workspace: Followed, person: string, action: string, body: unknown): Promise<unknown> {
+    if (action !== "submit" && action !== "ask") return body;
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
+    const options = input?.options && typeof input.options === "object" && !Array.isArray(input.options) ? input.options as Record<string, unknown> : undefined;
+    if (options?.auto !== true) return body;
+    if (!extensionSwitchOn(AUTO_MODE_SOURCE, workspaceExtensions(workspace.state))) throw new RunnerError(403, "Auto mode is turned off in this workspace (piki:auto-mode): choose a model");
+    const candidates = await this.autoModels(workspace, person);
+    if (!candidates.length) throw new RunnerError(409, "None of this host's models is one Auto may choose here: choose a model, or let Auto choose among more under Your Auto models");
+    const { auto: _auto, ...rest } = options;
+    return { ...input, options: { ...rest, auto: { candidates: candidates.map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name,
+      ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), ...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel } : {}) })) } } };
   }
 
   async exportSession(person: string, session: string): Promise<SessionExport> {
