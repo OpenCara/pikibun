@@ -27,8 +27,20 @@ describe("a session's view", () => {
     expect(app.shows("text:An extension is missing on this host")).toBe(true);
     expect(app.texts().some(item => item.startsWith("This workspace runs npm:pi-team@1.0.0, which ada-mac doesn't have at that version"))).toBe(true);
     expect(app.texts().some(item => item.includes("pi-web-access"))).toBe(false);
+    expect(app.texts().some(item => item.includes("The host's owner installs it from the workspace's Extensions") && !item.includes("connector"))).toBe(true);
     await app.press("text:Dismiss");
     await app.waitUntil(() => !app.shows("id:session-missing-extensions"));
+  });
+
+  test("says a missing extension of Pikibun's own comes with a newer connector, not from pikibun extensions", async () => {
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+      [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, extensions: { running: [], missing: ["npm:pi-team@1.0.0", "piki:glab"] } }, revision: "r1" } },
+    }) });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:session-missing-extensions");
+    const said = app.texts().find(item => item.startsWith("This workspace runs npm:pi-team@1.0.0, piki:glab")) ?? "";
+    expect(said).toContain("The host's owner installs npm:pi-team@1.0.0 from the workspace's Extensions, or with pikibun extensions on the host.");
+    expect(said).toContain("piki:glab comes with newer connectors: the host's owner updates its connector (npx pikibun@latest connect).");
   });
 
   test("links to its pull request and says when it's read-only", async () => {

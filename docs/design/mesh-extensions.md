@@ -103,10 +103,18 @@ collected it. Here nothing waits: the host has to be online, and the page says a
 from the same `host` ask, for the person's own hosts alone. It lists what the host has installed and, for each
 workspace the host is in, which of the workspace's extensions it lacks, has at another version, or fetches on first
 use, with **Install**, **Update** and **Remove** going through `host-extension` as above. Nothing waits, so the
-page keeps no list of requests. The two settings a Pikibun server kept for a host, whether every session may run
-extension tools and whether it fetches packages into its sandbox, are its connector's own on the mesh (every
-session's extension tools run only for the host's person and the members they granted host commands). So the
-page shows them read-only (`fixed`) instead of offering a choice that couldn't be kept.
+page keeps no list of requests. A Pikibun server kept two settings for a host, and neither has a place on the mesh,
+so the page shows both read-only (`fixed`) instead of offering a choice that couldn't be kept:
+
+- **Whether every session may run extension tools** is always off on a host of the mesh (`automaticTools` is
+  false). An extension that runs in the session's sandbox runs its tools for anyone who may send the session
+  messages whatever this says. Only one that runs on the machine itself, outside the sandbox, keeps its tools to
+  the host's person and the members they granted host commands. No connector flag changes it.
+- **Whether the host fetches packages into its sandbox** is the connector's own: `--auto-cache-extensions` and
+  `--no-auto-cache-extensions` set it.
+
+The host's person's personal sessions are listed with the workspaces, under their personal name, since they run
+the starter set too.
 
 ## From the app and the command line
 
@@ -157,8 +165,8 @@ schedules, memory, build caches and the models chosen for auto mode.
 - **No session loaded a third-party package in a test**: the checks are of what a host tells the runner, and of
   Pikibun's own tools going on and off. The runner's own tests cover loading, with a Pikibun server's answers.
 - **A host's settings for extensions, set from the app** (`PATCH /api/connectors/:id/extensions` still waits).
-  Letting every session run extension tools, and whether the host fetches packages into its sandbox, are its
-  connector's flags on a host of the mesh. The host's page shows them read-only and says so. Another member's
+  Letting every session run extension tools stays off on a host of the mesh, and whether the host fetches
+  packages into its sandbox is its connector's flag. The host's page shows both read-only and says so. Another member's
   hosts say nothing of their extensions yet, on either page. A host's settings for extensions are kept and told
   ([its settings](mesh-host-settings.md)); that a session ran a required extension, or a model from one, wasn't
   checked.

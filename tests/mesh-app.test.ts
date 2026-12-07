@@ -474,6 +474,9 @@ test("a host keeps its own settings, and changes them and its models for its per
   const team = page.workspaces.find(item => item.id === ws);
   assert.deepEqual(["npm:pi-team@1.0.0", "npm:pi-web-access@0.46.0"].map(source => team?.extensions.find(item => item.source === source)?.availability.status), ["installed", "missing"],
     "and which of each workspace's extensions it has");
+  const personal = page.workspaces.find(item => item.id !== ws);
+  assert.equal(personal?.extensions.find(item => item.source === "npm:pi-web-access@0.46.0")?.availability.status, "missing",
+    "its person's personal sessions are listed too: they run the starter set");
   await assert.rejects(bo.api(`/api/connectors/${mine.device}/extensions`), refused(403, "refused"), "another person's app reads nothing of this host's extensions");
   await assert.rejects(ana.api(requests, { method: "POST", body: { action: "install", source: "npm:nothing-here@1.0.0" } }), refused(400, "refused", /no package nothing-here/),
     "an install that fails says why");

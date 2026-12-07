@@ -990,6 +990,9 @@ test("view: extensions show what runs, what is missing, the built-ins, and tools
     "a pinned package the host fetches into its sandbox is being fetched, not missing; one without a digest is missing");
   assert.deepEqual(await extensionView({ ...quiet, sandboxed: true, config: fetcher("npm couldn't be reached") }), { extensions: { running: [], missing: ["npm:pinned@1.0.0", "npm:unpinned@1.0.0"] } },
     "one whose fetch failed is missing again");
+  const broken = { ...(fetcher() as object), installed: () => [{ summary: { source: "npm:pinned@1.0.0", dev: false, modules: [], error: "it doesn't load" } }] } as never;
+  assert.deepEqual(await extensionView({ ...quiet, sandboxed: true, config: broken }), { extensions: { running: [], missing: ["npm:pinned@1.0.0", "npm:unpinned@1.0.0"] } },
+    "one the host has installed but can't load is missing: the session never runs a fetched copy in its place");
   assert.deepEqual(await extensionView({ ...quiet, sandboxed: false, config: fetcher() }), { extensions: { running: [], missing: ["npm:pinned@1.0.0", "npm:unpinned@1.0.0"] } },
     "a session outside the sandbox runs nothing the host fetched");
 });

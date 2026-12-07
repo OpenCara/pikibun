@@ -733,6 +733,8 @@ describe("settings", () => {
     expect(app.shows("text:Fetched on first use")).toBe(true);
     expect(app.shows("id:host-auto-cache")).toBe(false);
     expect(app.texts().some(item => item.includes("Set by this host's connector"))).toBe(true);
+    expect(app.texts().some(item => item.startsWith("Where an extension runs in the session's sandbox, its tools run for anyone who may send the session messages"))).toBe(true);
+    expect(app.texts().some(item => item.includes("tools") && item.includes("pikibun connect's flags"))).toBe(false);
     await app.press("text:Install");
     await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/connectors/c1/extensions/requests`) !== undefined);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/connectors/c1/extensions/requests`)).toEqual({ action: "install", source: "npm:pi-team@1.0.0" });

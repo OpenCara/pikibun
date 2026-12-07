@@ -20,7 +20,7 @@ import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
 import {
-  bundleOffers, extensionOfferName, managesOffers, mcpOffers, mcpPrefix, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, sourceOffers, workspaceMcp, workspaceSources,
+  bundleOffers, extensionOfferName, managesOffers, mcpOffers, mcpPrefix, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, sourceOffers, workspaceExtensions, workspaceMcp, workspaceSources,
   type LentSource, type OfferedBundle,
 } from "../../shared/src/mesh-offers";
 import { documentKind } from "../../shared/src/sources";
@@ -1465,15 +1465,16 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/connectors/:host/extensions": async ({ params }) => {
       const host = await ownHost(params.host);
       const report = hostReport(await describedHost(host));
-      const kept = (await workspaces()).filter(item => !item.personal);
-      const found = await Promise.all(kept.map(async workspace => {
-        const listed = (await client.hosts(workspace.id).catch(() => [])).find(item => item.device === host.device);
-        if (!listed) return undefined;
-        const extensions = (await client.extensions(workspace.id).catch(() => [])).filter(item => item.enabled).map(item => ({
+      const found = await Promise.all((await workspaces()).map(async workspace => {
+        const listed = workspace.personal ? undefined : (await client.hosts(workspace.id).catch(() => [])).find(item => item.device === host.device);
+        if (!workspace.personal && !listed) return undefined;
+        const held = await state(workspace.id).catch(() => undefined);
+        if (!held) return undefined;
+        const extensions = workspaceExtensions(held.state).filter(item => item.enabled).map(item => ({
           source: item.source,
           availability: extensionAvailability(item.source, report?.installed ?? [], { ...(item.integrity ? { integrity: item.integrity } : {}), autoCache: report?.autoCache === true }),
         }));
-        return { id: workspace.id, name: workspace.name, shared: listed.offer === "accepted", extensions: report ? extensions : [] };
+        return { id: workspace.id, name: workspace.name, shared: listed?.offer === "accepted", extensions: report ? extensions : [] };
       }));
       return {
         role: "owner", automaticTools: false, requests: [], fixed: true, workspaces: found.filter(item => item !== undefined),

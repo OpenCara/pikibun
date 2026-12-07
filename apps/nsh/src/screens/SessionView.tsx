@@ -35,8 +35,20 @@ import { drawsHeaders, headerInPage, PageFrame, PageHeader, pageStyle } from "./
 import type { PageRoute } from "../lib/page";
 import { panelTabs, SessionPanel } from "../session-panel";
 import { createSessionActions } from "../lib/session-actions";
+import { isPikiExtensionSource } from "../../../../packages/shared/src/host-extensions";
 
 const releaseChatBox = platform.desktop ? () => Keyboard.dismiss() : undefined;
+
+function missingExtensionsText(missing: readonly string[], host: string): string {
+  const own = missing.filter(isPikiExtensionSource);
+  const packages = missing.filter(source => !isPikiExtensionSource(source));
+  const them = (items: readonly string[]) => (items.length === 1 ? "it" : "them");
+  return [
+    `This workspace runs ${missing.join(", ")}, which ${host} doesn't have at that version, so this session runs without ${them(missing)}.`,
+    ...(packages.length ? [`The host's owner installs ${own.length ? packages.join(", ") : them(packages)} from the workspace's Extensions, or with pikibun extensions on the host.`] : []),
+    ...(own.length ? [`${own.length === packages.length + own.length ? (own.length === 1 ? "It comes" : "They come") : `${own.join(", ")} ${own.length === 1 ? "comes" : "come"}`} with newer connectors: the host's owner updates its connector (npx pikibun@latest connect).`] : []),
+  ].join(" ");
+}
 
 export function SessionView(props: {
   id: string; page: boolean; front?: () => boolean; openSession: (id: string) => void; onBack?: () => void; go: (route: PageRoute) => void; toolbar?: JSX.Element;
@@ -247,7 +259,7 @@ export function SessionView(props: {
         {missing => (
           <Banner testID="session-missing-extensions" tone="warning" title={missing().length === 1 ? "An extension is missing on this host" : `${missing().length} extensions are missing on this host`}
             actions={<Button small variant="outline" label="Dismiss" onPress={() => dismissedMissing.set(missing().join("\n"))} />}>
-            {`This workspace runs ${missing().join(", ")}, which ${host()?.name ?? "this session's host"} doesn't have at that version, so this session runs without ${missing().length === 1 ? "it" : "them"}. The host's owner installs ${missing().length === 1 ? "it" : "them"} from the workspace's Extensions, or with pikibun extensions on the host.`}
+            {missingExtensionsText(missing(), host()?.name ?? "this session's host")}
           </Banner>
         )}
       </If>

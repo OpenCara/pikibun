@@ -234,7 +234,8 @@ export async function extensionView(source: ExtensionViewSource): Promise<Pick<S
     const absent = answer.extensions.filter(item => item.enabled && !requiredPackages.has(extensionPackageKey(item.source))
       && !chosen.some(candidate => candidate.source === item.source));
     const fetches = source.sandboxed === true && config.canAutoCache?.(answer.autoCache) === true;
-    const fetching = fetches ? absent.filter(item => item.source.startsWith("npm:") && isExtensionIntegrity(item.integrity) && !config.fetchFailed?.(item)).map(item => item.source) : [];
+    const fetching = fetches ? absent.filter(item => item.source.startsWith("npm:") && isExtensionIntegrity(item.integrity) && !config.fetchFailed?.(item)
+      && !storeInstalled.some(stored => !stored.dev && stored.source === item.source)).map(item => item.source) : [];
     const missing = absent.map(item => item.source).filter(item => !fetching.includes(item));
     const builtin = source.builtins()?.select(enabled, new Set(running.flatMap(item => item.tools))).map(item => item.name) ?? [];
     const off = source.definedToolsOff(sessionToolsOff(answer.extensions), answer.extensions, answer.remoteTools ?? []);

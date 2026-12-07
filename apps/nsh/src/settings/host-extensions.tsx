@@ -207,6 +207,7 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
   }
   const settable = () => owner() && data()?.fixed !== true;
   const fixedHint = " Set by this host's connector: pikibun connect's flags on the host change it";
+  const fixedToolsHint = "Where an extension runs in the session's sandbox, its tools run for anyone who may send the session messages. Where it runs on this machine, outside the sandbox, they run only for you and members you granted host commands: a host of the mesh doesn't let every session run those";
   async function remove(source: string) {
     if (!await confirm({ title: "Remove this extension from the host?", confirmLabel: "Remove", destructive: true,
       message: `Sessions on this host stop running ${source} once it is removed, in every workspace that uses it.` })) return;
@@ -441,7 +442,7 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
                 options={[{ value: "host", label: "Host default" }, { value: "on", label: "On" }, { value: "off", label: "Off" }]}
                 onChange={value => setAutoCache(value as "on" | "off" | "host")} />} />
           </If>
-          <If when={settable()} else={<Row title="Extension tools for every session" hint={owner() ? `Only your sessions, and those of members you granted host commands, run the tools of extensions that run on this machine.${fixedHint}` : undefined} trailing={<Badge tone={data()?.automaticTools ? "warning" : "neutral"}>{data()?.automaticTools ? "Allowed" : "Off"}</Badge>} />}>
+          <If when={settable()} else={<Row title="Extension tools for every session" hint={owner() && data()?.fixed ? fixedToolsHint : undefined} trailing={<Badge tone={data()?.automaticTools ? "warning" : "neutral"}>{data()?.automaticTools ? "Allowed" : "Off"}</Badge>} />}>
             <Row title="Let every session run extension tools" hint="For extensions that run on this machine, outside the sandbox. Off: only your sessions, and those of members you granted host commands, run their tools; everyone else's are refused"
               trailing={<CheckControl label="Let every session run extension tools" checked={Boolean(data()?.automaticTools)} disabled={action.busy()} onChange={setAutomatic} />} />
           </If>
