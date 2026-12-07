@@ -29,6 +29,7 @@ function refusal(error: unknown): Answer {
 
 export interface MeshPageEvents {
   changed(): void;
+  sessions?(): void;
   shown(frame: { id: number; view: FollowedView["view"]; revision: string }): void;
 }
 
@@ -46,7 +47,9 @@ export function openMeshPage(events: MeshPageEvents, open: MeshPageOpener): Mesh
       if (!await ed25519()) throw new Error("This browser can't be one of your devices: it has no Ed25519 in WebCrypto. Chrome 137, Firefox 129 and Safari 17, or later, do.");
       const { client } = await open(name, await pageRelays());
       client.onChange(() => events.changed());
-      return { client, door: createMeshDoor({ client }) };
+      const door = createMeshDoor({ client });
+      door.onSessions(() => events.sessions?.());
+      return { client, door };
     })();
     starting.catch(() => { starting = undefined; });
     return starting;

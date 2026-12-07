@@ -35,12 +35,12 @@ after(() => { setTimeout(() => { process.stderr.write("tests/mesh-app.test.ts: s
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, options: { serves?: boolean; models?: MeshModel[] } = {}): Promise<Host> {
+async function host(t: TestContext, name: string, options: { serves?: boolean; models?: MeshModel[]; enrol?: string } = {}): Promise<Host> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-host-")));
   await chmod(directory, 0o700);
   const remove = () => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const mesh = await HostMesh.start(directory, {
-    ...loopback, syncMs: 3_600_000, name,
+    ...loopback, syncMs: 3_600_000, name, ...(options.enrol ? { enrol: options.enrol } : {}),
     ...(options.serves ? {
       sessions: (authority, device) => new RunnerRuntime({
         directory: join(directory, "mesh", "runner"), device,
@@ -533,6 +533,44 @@ test("the pull request a session opened is kept by its host, shown with the sess
   assert.equal(asked.filter(call => call === `GET ${repo}/pulls/31`).length, looks, "one that was merged or closed isn't asked about again");
   const events = (await ana.api<{ events: { action: string }[] }>(`/api/sessions/${made.id}/audit`)).events.map(event => event.action).reverse();
   assert.deepEqual(events, ["session.created", "session.pull_request.opened", "session.pull_request.open", "session.pull_request.merged"]);
+});
+
+test("an app that listed a host's sessions is told when they change, and a host that doesn't answer holds back no list", sessions, async t => {
+  const shared = await host(t, "Shared host", { serves: true });
+  const phone = await app(t, "Ana's phone");
+  const laptop = await app(t, "Ana's laptop");
+  await phone.client.enrol(await shared.logs.enrolCode());
+  await laptop.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  for (const device of [phone, laptop]) {
+    await until(async () => { await device.client.sync(); return device.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  }
+  const offered = await until(() => laptop.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  assert.deepEqual((await phone.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, []);
+  let told = 0;
+  phone.onSessions(() => { told++; });
+
+  const made = (await post<{ session: SessionRecord }>(laptop.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "From the laptop" })).session;
+  await until(() => Promise.resolve(told), count => count > 0, "the phone being told that the host's sessions changed");
+  assert.deepEqual((await phone.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.map(item => [item.id, item.title]), [[made.id, "From the laptop"]],
+    "what the phone was told of it lists at once, without waiting for the answer it kept");
+
+  const before = told;
+  await laptop.api(`/api/sessions/${made.id}`, { method: "PATCH", body: { title: "Renamed" } });
+  await until(() => Promise.resolve(told), count => count > before, "the phone being told of the new title");
+  await until(() => phone.api<{ sessions: SessionRecord[] }>("/api/sessions"), found => found.sessions[0]?.title === "Renamed", "the phone listing the new title");
+
+  const spare = await host(t, "Spare host", { serves: true, enrol: await shared.logs.enrolCode() });
+  await until(async () => { await phone.client.sync(); return phone.client.hosts(ws); }, found => found.length === 2 && found.every(item => item.address), "the phone knowing both hosts");
+  await spare.close();
+  const quick = { client: phone.client, ...createMeshDoor({ client: phone.client, askMs: 20_000, quickMs: 500 }) };
+  let late = 0;
+  quick.onSessions(() => { late++; });
+  const asking = Date.now();
+  const listed = await quick.api<{ sessions: SessionRecord[] }>("/api/sessions");
+  assert.ok(Date.now() - asking < 10_000, `the list came after ${Date.now() - asking} ms, while the host that is off had twenty seconds to answer`);
+  assert.deepEqual(listed.sessions.map(item => item.id), [made.id], "the host that answered is listed");
+  assert.equal(late, 0);
 });
 
 test("a session's agent works with its host's other sessions: it lists them, starts one, messages it, reads its answer and is told when it ends", sessions, async t => {
