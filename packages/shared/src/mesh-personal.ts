@@ -1,5 +1,5 @@
+import type { MeshSessionAction } from "./mesh.js";
 import { starterExtensionOffers } from "./mesh-offers.js";
-import type { Permission } from "./types.js";
 import { WORKSPACE_RULES, type WorkspaceLogState } from "./workspace-log.js";
 
 export const PERSONAL_NAME = "Personal";
@@ -8,7 +8,11 @@ export const PERSONAL_BROWSER = "A browser reads your personal sessions, and doe
 
 export const isPersonal = (workspace: string, person: string): boolean => workspace === person;
 
-export const personalAllows = (permission: Permission, browser: boolean): boolean => !browser || permission === "read";
+export const PERSONAL_MOVE = "A personal session runs on its host itself, and isn't moved to another host or made there from another's backup yet: start a new personal session there";
+
+export const personalBrowserActions: readonly MeshSessionAction[] = ["view", "entries", "artifacts", "resources", "activity", "connections", "schedules", "export"];
+
+export const personalAllows = (action: MeshSessionAction | "start", browser: boolean): boolean => !browser || (personalBrowserActions as readonly string[]).includes(action);
 
 export function personalState(person: string): WorkspaceLogState {
   let next = 0;

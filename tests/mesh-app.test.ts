@@ -388,6 +388,12 @@ test("a person's personal sessions are in no workspace: they run on their own ho
   assert.ok(read!.view.entries.length > 0);
   await assert.rejects(post(tab.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "from-a-page" }), refused(403, "refused", /browser reads your personal sessions/), "a browser sends them nothing");
   await assert.rejects(post(tab.api, "/api/sessions", { workspaceId: person, modelId: offered.models[0]!.id }), (error: unknown) => error instanceof ApiError && error.status === 403 && /browser reads/.test(error.message), "nor starts one");
+  const id = parseMeshSessionName(made.id)!.session;
+  for (const action of ["unarchive", "pack", "archive"] as const) {
+    await assert.rejects(tab.client.act(mine.address(), id, action, {}), (error: unknown) => (error as { status?: number }).status === 403, `nor ${action}s one, though that only reads or manages`);
+  }
+  const moved = await ana.client.act(mine.address(), id, "handover", { to: theirs.device });
+  assert.deepEqual([moved.status, /isn't moved to another host/.test(String((moved.body as { error?: string }).error))], [409, true], "a personal session stays on its host");
 });
 
 test("a host keeps its own settings, and changes them and its models for its person's devices alone", sessions, async t => {

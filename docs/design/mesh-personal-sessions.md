@@ -34,13 +34,19 @@ A host resolves its own person's ID to a state of its own making (`personalState
 | Repositories, sources, lent credentials and MCP servers, tool groups | None |
 
 From that state everything a host decides for a workspace's session holds as it is, with no other code path. That
-covers who may read, write and manage it, sudo, the extensions it loads, the other-sessions tool, schedules, moving
-it to another host, and the review of what the host allowed. Another host can't stand in for the person's: it
-resolves only its own person's ID. A move or a backup therefore goes only between the person's own hosts, and a
-session from a workspace is never made a personal one, or the other way around.
+covers who may read, write and manage it, sudo, the extensions it loads, the other-sessions tool, schedules, backups,
+and the review of what the host allowed. Another host can't stand in for the person's: it resolves only its own
+person's ID. A session from a workspace is never made a personal one, or the other way around.
+
+**It isn't moved.** A host makes a session from another host's backup only where it has a sandbox (Linux), and makes
+it in that sandbox. A personal session belongs on the host itself, and that restore path hasn't been built to run on
+the host. So a personal session isn't handed to another host, and a host makes none from another host's backup. Both
+are refused with "A personal session runs on its host itself, and isn't moved to another host or made there from
+another's backup yet". A backup onto the same host is restored with its binding as it was, on the host.
 
 **It runs on the host.** A personal session starts directly on the host, not in its sandbox, whether or not the
-person asked for that: on a host with a sandbox, `session-create` is taken as if `onHost` were set. A host without a
+person asked for that: on a host with a sandbox, `session-create` is taken as if `onHost` were set, and so is a
+child session an agent starts from a personal one. A host without a
 sandbox runs every session directly on it anyway. The person's own Git and forge sign-ins, `HOME`, ssh agent and
 network are the session's, as for any session the host's person runs on the host.
 
@@ -53,10 +59,11 @@ person, which includes personal sessions. That is the rule the host's own sudo c
 
 A browser's key is enrolled for seven days, and a page's script can sign with it
 ([the browser](mesh-browser.md)). A personal session runs as the person on their computer, so a message from a
-browser is a command run as them. A browser therefore reads personal sessions (lists them, views and watches them,
-reads their entries and activity) and does nothing else in them. Starting one, sending a message, and every other
-action that needs more than `read` is refused with "A browser reads your personal sessions, and does nothing else in
-them". An app or a host of the person's does those. A browser's app is shown **Personal** with the role `viewer`, so
+browser is a command run as them. A browser therefore reads personal sessions and does nothing else in them. It may
+list, watch and view them, and read their entries, artifacts, resources, activity, connections and schedules, and
+export them (`personalBrowserActions`). That is a list of actions, not of permissions, since unarchiving and packing
+count as reading elsewhere. Anything else, starting one and sending a message included, is refused with "A browser
+reads your personal sessions, and does nothing else in them". An app or a host of the person's does those. A browser's app is shown **Personal** with the role `viewer`, so
 it never picks it to start a session in, as it would otherwise for the first workspace in the list.
 
 **Proposed**: read-only for browsers, rather than letting a browser act after a confirmation of its own.

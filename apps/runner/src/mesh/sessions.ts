@@ -15,7 +15,7 @@ import { remoteMcpRoutePrefix, remoteMcpSessionTools, remoteMcpToolList, type Re
 import { backupDigest, HostBackups, HostParcels } from "./backups.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
-import { isPersonal, PERSONAL_BROWSER, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
+import { isPersonal, PERSONAL_BROWSER, PERSONAL_MOVE, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
   type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
@@ -416,9 +416,11 @@ export class MeshSessions {
     if (!workspace || !await this.#takes(person, workspace)) throw new RunnerError(403, "This host takes no session of yours in this workspace: its person hasn't shared it with the workspace, or you start none there");
     const user = await this.logs.store.user(person);
     const host = await this.logs.me();
+    const onHost = isPersonal(workspace.id, person) && this.host?.unsandboxed === false;
     const hosted = await runtime.start({
       id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
       owner: this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
+      ...(onHost ? { onHost: true as const } : {}),
     });
     this.#allow({ person }, workspace.id, STARTED, hosted);
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
@@ -1535,7 +1537,7 @@ export class MeshSessions {
     if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     if (!startsSessions(workspace.state, asker.person)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it");
     const personal = isPersonal(workspace.id, asker.person);
-    if (personal && !personalAllows("write", asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
+    if (personal && !personalAllows("start", asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
     if (!await this.#takes(asker.person, workspace)) {
       throw new MeshError(403, "This host takes sessions in this workspace from its own person only: its person hasn't offered it to the workspace (\"pikibun mesh share\"), or no owner or admin accepted that");
     }
@@ -1565,6 +1567,7 @@ export class MeshSessions {
     const received = request.from ? await this.#fetched(request.from) : undefined;
     if (received && received.binding.owner.id !== asker.person) throw new MeshError(403, "Only a session's owner moves it to another host, or starts one from its backup");
     if (received && await this.#current(received.binding.session.workspaceId).catch(() => "") !== workspace.id) throw new MeshError(409, "That session is another workspace's");
+    if (received && personal && received.binding.session.connectorId !== this.logs.device) throw new MeshError(409, PERSONAL_MOVE);
     const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
     this.#starting.set(request.session, planned);
     try {
@@ -1608,7 +1611,7 @@ export class MeshSessions {
     const judged = hosted && await this.#judge(asker, hosted, sessionActionPermissions[request.action], ownerSessionActions.includes(request.action), managerSessionActions.includes(request.action));
     if (!hosted || !judged?.workspace || judged.decision.refusal === "member") throw new MeshError(404, NO_SESSION);
     if (!judged.decision.allowed) throw new MeshError(403, refusalText(judged.decision, request.action));
-    if (isPersonal(judged.workspace.id, asker.person) && !personalAllows(sessionActionPermissions[request.action], asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
+    if (isPersonal(judged.workspace.id, asker.person) && !personalAllows(request.action, asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
     this.#allow(asker, judged.workspace.id, request.action, hosted, judged.standing);
     const body = request.body ? await asked.body() : {};
     try {
@@ -1760,6 +1763,7 @@ export class MeshSessions {
     const me = await this.logs.me();
     const here = to === undefined || to === this.logs.device;
     if (action === "handover") {
+      if (isPersonal(judged.workspace!.id, hosted.owner)) throw new RunnerError(409, PERSONAL_MOVE);
       if (here) throw new RunnerError(400, to ? "This session is on that host already" : "A session is handed to a host, named by its device key");
       if (!await this.#hostOf(judged.workspace!.state, to!)) throw new RunnerError(404, "That isn't a host of a member of this session's workspace");
     } else if (here) {
