@@ -72,7 +72,7 @@ test("a host makes its person the first time it starts, with a recovery code bes
   assert.ok(!quiet.includes(RECOVERY_REMINDER), "and nothing once its owner forgot it here");
 });
 
-test("a host with a relay signs it with its addresses on this computer and its private networks, so a device beside it dials it directly, and not its address on the internet", bounded, async t => {
+test("a host with a relay signs it with its addresses on its private networks, so a device beside it dials it directly, and not its address on the internet", bounded, async t => {
   const a = await host(t, "Laptop");
   const relay = "https://relay.example/";
   const signed = async () => (await a.logs.me()).state.devices.find(device => device.key === a.device)?.address;

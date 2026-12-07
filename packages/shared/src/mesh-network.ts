@@ -141,7 +141,7 @@ function linkLocal(address: string): boolean {
 export function steadyAddresses(direct: readonly string[]): string[] {
   return [...new Set(direct)].filter(address => {
     const network = meshNetworkOf(address);
-    return network !== undefined && network !== "internet" && !linkLocal(address);
+    return network !== undefined && network !== "internet" && network !== "local" && !linkLocal(address);
   }).sort();
 }
 
