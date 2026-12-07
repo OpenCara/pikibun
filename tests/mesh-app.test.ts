@@ -930,8 +930,9 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
     id: "", workspaceId: ws, ownerId: person, ownerName: "Ana", agentVersionId: "mesh", title: "From the door", policyVersion: 1, status: "ready", createdAt: "",
     permissions: ["read", "ask", "write", "approve", "manage"], connectorId: shared.device, connectorOwnerId: shared.person, visibility: "workspace", viewable: true,
   });
-  assert.deepEqual((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [made]);
-  assert.deepEqual((await ana.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session, made);
+  const idle = await until(() => ana.api<{ sessions: SessionRecord[] }>("/api/sessions"), found => found.sessions[0]?.activity === "idle", "the host keeping the new session's activity");
+  assert.deepEqual(idle.sessions, [{ ...made, activity: "idle" }], "a session is listed with what it is doing, which its status shows whether or not it is open");
+  assert.deepEqual((await ana.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session, { ...made, activity: "idle" });
   const read = (await reader.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
   assert.deepEqual(read.map(item => [item.id, item.permissions]), [[made.id, ["read"]]], "what a person may do in a session is shown from the rules a host decides by");
 
@@ -939,9 +940,10 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.match(sent.submissionId, /\S/);
   const view = await shown(ana, made.id, found => !found.busy && /Deterministic test provider result/.test(texts(found)));
   assert.equal(view.sessionId, name!.session);
-  const named = await until(() => ana.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`), found => found.session.title !== "From the door", "the host naming the session from its first message");
+  const named = await until(() => ana.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`), found => found.session.title !== "From the door" && found.session.activity === "done",
+    "the host naming the session from its first message, and keeping that it is done");
   assert.match(named.session.title, /^\S.{0,49}$/, "its own model names it, in a line");
-  assert.deepEqual(named.session, { ...made, title: named.session.title });
+  assert.deepEqual(named.session, { ...made, title: named.session.title, activity: "done" });
   const once = await ana.api<{ view: SessionView; revision: string }>(`/api/sessions/${made.id}/view`);
   assert.deepEqual(once.view.entries.map(entry => entry.id), view.entries.map(entry => entry.id));
   assert.match(once.revision, /^[0-9a-f]{32}$/);
@@ -968,8 +970,8 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   const patch = <T>(body: unknown) => ana.api<T>(`/api/sessions/${made.id}`, { method: "PATCH", body });
   await assert.rejects(patch({ title: "Notes", toolOutput: "brief" }), refused(400, "invalid_input", /one at a time/));
   await assert.rejects(patch({ title: "two\nlines" }), refused(400, "refused", /single non-empty line/));
-  assert.deepEqual((await patch<{ session: SessionRecord }>({ title: "The notes" })).session, { ...made, title: "The notes" }, "and a person's own name for it stands");
-  assert.deepEqual((await patch<{ session: SessionRecord }>({ toolOutput: "brief" })).session, { ...made, title: "The notes", toolOutput: "brief" });
+  assert.deepEqual((await patch<{ session: SessionRecord }>({ title: "The notes" })).session, { ...made, title: "The notes", activity: "done" }, "and a person's own name for it stands");
+  assert.deepEqual((await patch<{ session: SessionRecord }>({ toolOutput: "brief" })).session, { ...made, title: "The notes", toolOutput: "brief", activity: "done" });
   assert.deepEqual((await reader.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session.toolOutput, "brief", "which every member's app is told");
   await patch({ toolOutput: "full" });
   await assert.rejects(reader.api(`/api/sessions/${made.id}`, { method: "PATCH", body: { title: "Theirs" } }), refused(403, "refused"));
@@ -980,7 +982,7 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [archived], "an archived session is still listed, as archived");
   await assert.rejects(post(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "archived" }), refused(409, "refused", /archived: unarchive it first/));
   assert.equal((await ana.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`)).view.entries.length > 0, true, "and still read");
-  assert.deepEqual((await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/unarchive`)).session, { ...made, title: "The notes" });
+  assert.deepEqual((await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/unarchive`)).session, { ...made, title: "The notes", activity: "done" });
   assert.deepEqual(await post(ana.api, `/api/sessions/${made.id}/tunnel/stop`, {}), { stopped: false });
   await assert.rejects(post(ana.api, `/api/sessions/${made.id}/sudo`, { id: "p1", decline: true }), refused(403, "refused", /host's own person/));
   const activity = (await reader.api<{ events: { actorId: string; action: string; createdAt: string }[] }>(`/api/sessions/${made.id}/audit`)).events;
