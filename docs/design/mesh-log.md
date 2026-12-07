@@ -79,7 +79,11 @@ member.
 - **A device removes itself**, like a member who leaves: it stops acting at once, and it stands for the others once
   an older device confirms it.
 - **Where a host is reached.** A host signs its own address (a relay, and direct addresses where they are
-  stable), and the last one it signed stands. Nobody sets another device's. **Proposed:** only a `host` is listed
+  stable), and the last one it signed stands. With a relay, the direct addresses it signs are those on this
+  computer and on its private networks (LAN, Tailscale, ZeroTier), never one on the internet, which a NAT maps
+  again often, nor a link-local one; with no relay, all of them (`publish` in `mesh-logs.ts`). Signing its relay
+  alone had every device, even one on the same computer, dial it through the relay first: the first answer took
+  about two seconds through iroh's public relay, against 2 ms dialled at its LAN address. Nobody sets another device's. **Proposed:** only a `host` is listed
   with one. An address an app or a browser signs is a valid operation that the state leaves out, so a log that
   holds such operations from before reads the same on every device. Until the first half of part 5d every device
   was listed with the address it signed ([why not](mesh-apps.md#where-it-is-reached)).
