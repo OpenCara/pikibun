@@ -895,6 +895,29 @@ A host answers its peers' requests for the sessions it keeps for the mesh, with 
   often a member asks; the host's own person reads every session on it; and a modified host skips all of this for
   what it runs.
 
+## An agent's sessions on other hosts
+
+A session's agent reaches the sessions of its workspace on other hosts, for the person whose message it works on
+([design](mesh-between-sessions.md#other-sessions)). The asking host is not that person's device in general, so the
+host asked has to decide whether it may speak for them at all. What keeps that safe:
+
+- **The person said so.** A host answers another host's `between` request for a person only where that person's own
+  log lists the asking host as one of their devices, or says `served.<that host>`: the same setting that lets their
+  tokens serve their sessions there. A host of someone else acts for nobody it wasn't told it may.
+- **Then as their device would.** The person's role, the session's owner and its session roles decide each action,
+  with the same function an app's request is decided by; a host that a person lets act for them gets nothing that
+  person's own device wouldn't.
+- **The asking host is a member's.** The asking key must be a host of a member of the workspace, and not turned off
+  in it.
+- **Chains stay bounded across hosts.** The hop count and the sessions a message came through travel with the request,
+  named by session and host, so three hops and no message back to where it came from hold across hosts too. A
+  Read-only message changes nothing on any host.
+- **A notification is taken only for a message sent.** A host takes the end of a message from the host it sent it
+  to, for that message, once, and puts it in the session that sent it.
+- **Not covered:** the asking host carries the chain and the Read-only mark, so a modified host can lie about them
+  (it can do no more than the person it acts for, who let it); and the host that ran the message learns the titles
+  and contents it read.
+
 ## Sessions a Pikibun server made, given to the mesh
 
 A host starts with no Pikibun server, and gives the sessions such a server made to the people their owners became

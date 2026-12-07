@@ -598,7 +598,7 @@ test("a session's agent works with its host's other sessions: it lists them, sta
   assert.match(String((await call({ action: "read", session: `s${"0".repeat(32)}` })).said), /has no such session of this workspace/);
   assert.match(String((await call({ action: "send", session: origin, message: "to myself" })).said), /That is this session itself/);
   assert.match(String((await call({ action: "create", host_environment: true })).said), /runs in its host's sandbox/);
-  assert.match(String((await call({ action: "create", placement: { hosts: ["elsewhere"] } })).said), /on its own session's host only/);
+  assert.match(String((await call({ action: "create", placement: { hosts: ["elsewhere"] } })).said), /isn't a host of this workspace that this host reaches/);
 
   const authority = shared.sessions.authority();
   const hosted = (id: string) => ({ id, workspace: ws, owner: person, title: "x", createdAt: new Date().toISOString(), model: faux });
@@ -621,6 +621,101 @@ test("a session's agent works with its host's other sessions: it lists them, sta
   assert.equal((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === childName)?.status, "archived");
   assert.match(String((await call({ action: "send", session: child.id, message: "after it was archived" })).said), /archived/);
 });
+
+test("a session's agent works with sessions on the workspace's other hosts, as its person, only where that person lets its host act for them", { ...sessions, timeout: 420_000 }, async t => {
+  const [mine, theirs] = await Promise.all([host(t, "Ana's host", { serves: true }), host(t, "Bo's host", { serves: true })]);
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.enrol(await theirs.logs.enrolCode());
+  const ws = await mine.logs.foundWorkspace("Team");
+  await theirs.logs.join(decodeMeshCode(await mine.logs.inviteCode(ws, "collaborator")) as never);
+  await until(async () => { await mine.logs.sync(); await theirs.logs.sync(); return (await mine.logs.peers([ws])).map(address => address.device); },
+    devices => devices.includes(theirs.device), "Ana's host knowing where Bo's is reached");
+  for (const door of [ana, bo]) await until(async () => { await door.client.sync(); return door.client.workspaces(); }, found => found.some(item => item.id === ws), "each app holding the workspace");
+  const start = async (door: App, title: string, device: string) => {
+    const offered = await until(() => door.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.some(model => model.connectorId === device), "a host offering its models");
+    return (await post<{ session: SessionRecord }>(door.api, "/api/sessions", { workspaceId: ws, modelId: offered.models.find(model => model.connectorId === device)!.id, title, trustedConnectorId: device })).session;
+  };
+  const parent = await start(ana, "Ana's parent", mine.device);
+  const bos = await start(bo, "Bo's notes", theirs.device);
+  await post(bo.api, `/api/sessions/${bos.id}/submit`, { content: "Remember the gizmo", requestId: "bo-1" });
+  await shown(bo, bos.id, view => !view.busy && view.entries.some(entry => entry.role === "assistant"));
+  const bosId = parseMeshSessionName(bos.id)!.session;
+  const away = `${bosId}.${theirs.device}`;
+  let asked = 0;
+  const caller = (door: App, session: string) => async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const content = `TEST_CALL sessions ${JSON.stringify({ ...args, _: ++asked })}`;
+    await post(door.api, `/api/sessions/${session}/submit`, { content, requestId: `call-${asked}` });
+    const answered = (view: SessionView) => {
+      const from = view.entries.findIndex(entry => entry.role === "user" && entry.text === content);
+      return from < 0 ? undefined : view.entries.slice(from + 1).find(entry => entry.role === "assistant" && /^(Deterministic test provider result:|Denied:)/.test(entry.text))?.text;
+    };
+    const said = answered(await shown(door, session, found => answered(found) !== undefined))!;
+    const body = said.slice(said.indexOf("\n") + 1);
+    try { return JSON.parse(body) as Record<string, unknown>; } catch { return { said: body }; }
+  };
+  const call = caller(ana, parent.id);
+
+  const listed = await call({ action: "list" });
+  const rows = (listed.sessions as { id: string; title: string; host?: string }[]).map(item => [item.id, item.title, item.host]);
+  assert.deepEqual(rows, [[parseMeshSessionName(parent.id)!.session, "Ana's parent", undefined], [away, "Bo's notes", theirs.device]], String(listed.said ?? ""));
+  assert.deepEqual((listed.hosts as { id: string; agentMayStart: boolean }[]).map(item => [item.id, item.agentMayStart]), [[mine.device, true], [theirs.device, false]],
+    "Bo's host is listed, and starts none of Ana's sessions while it isn't the workspace's");
+  assert.deepEqual((listed.models as { host: string }[]).map(item => item.host), [mine.device, theirs.device]);
+
+  const read = await call({ action: "read", session: away, limit: 5 });
+  assert.deepEqual([(read.session as { id: string }).id, (read.entries as { text: string }[]).some(entry => entry.text === "Remember the gizmo")], [away, true], String(read.said ?? ""));
+  const found = await call({ action: "search", query: "gizmo" });
+  assert.deepEqual((found.results as { session: { id: string } }[]).map(item => item.session.id), [away], String(found.said ?? ""));
+
+  const sent = await call({ action: "send", session: away, message: "What about the gizmo?", notify: true });
+  const message = sent.message as { id: string; targetSessionId: string; originSessionId: string; hops: number; notify?: string };
+  assert.deepEqual([message.targetSessionId, message.originSessionId, message.hops, message.notify], [away, parseMeshSessionName(parent.id)!.session, 1, "pending"], String(sent.said ?? ""));
+  const delivered = await shown(bo, bos.id, view => !view.busy && view.entries.some(entry => entry.role === "user" && entry.text.includes(`xs:${message.id}`)));
+  assert.match(delivered.entries.find(entry => entry.text.includes(`xs:${message.id}`))!.text, /^\[Pikibun cross-session message xs:\S+ · from session "Ana's parent" \(\S+\) · sent by /);
+  const told = await shown(ana, parent.id, view => view.entries.some(entry => entry.role === "user" && entry.text.includes(`finished message xs:${message.id}`)));
+  assert.match(told.entries.find(entry => entry.text.includes(`finished message xs:${message.id}`))!.text,
+    new RegExp(`^\\[Pikibun notification xs:${message.id}-n · session "Bo's notes" \\(${away}\\) finished message xs:${message.id} · for [^\\]]+ · hop 2\\]\\n\\nIts message ended`),
+    "Bo's host tells Ana's that the message it sent was answered, and Ana's tells her session");
+  await shown(ana, parent.id, view => !view.busy);
+  const outcome = await call({ action: "read", session: away, message_id: message.id, limit: 1 });
+  assert.equal((outcome.outcome as { done: boolean }).done, true, String(outcome.said ?? ""));
+
+  assert.match(String((await call({ action: "create", title: "Over there", placement: { hosts: [theirs.device] } })).said), /takes no session of yours in this workspace/);
+  await theirs.sessions.share(ws, true);
+  const offer = await until(async () => { await mine.logs.sync(); return (await mine.logs.store.workspace(ws))?.offers.find(item => item.member === theirs.person); }, item => item !== undefined, "Bo's offer of his host");
+  await mine.logs.answerOffer(ws, offer!.id, "accepted");
+  await until(async () => { await theirs.logs.sync(); return (await theirs.logs.store.workspace(ws))?.offers.find(item => item.id === offer!.id)?.answer; }, answer => answer === "accepted", "Bo's host hearing it is the workspace's");
+  const created = await call({ action: "create", title: "Over there", message: "Start on the gizmo", placement: { hosts: [theirs.device] } });
+  const child = created.session as { id: string; parentSessionId?: string; ownerId: string; host?: string };
+  assert.deepEqual([child.host, child.ownerId, child.parentSessionId, splitHost(child.id)], [theirs.device, mine.person, parseMeshSessionName(parent.id)!.session, theirs.device], String(created.said ?? ""));
+  const childName = child.id;
+  await shown(ana, childName, view => !view.busy && view.entries.some(entry => entry.role === "assistant"));
+  const records = (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
+  assert.equal(records.find(item => item.id === childName)?.parentSessionId, parent.id, "the app lists the session under the one on another host that started it");
+
+  const there = caller(ana, childName);
+  const refused = await there({ action: "list" });
+  assert.deepEqual([(refused.sessions as { id: string }[]).every(item => !item.id.includes(".")), (refused.unreached as { host: string; reason: string }[]).map(item => item.host)],
+    [true, [mine.device]], String(refused.said ?? ""));
+  assert.match((refused.unreached as { reason: string }[])[0]!.reason, /acts for you on other hosts only once you let it/);
+  assert.match(String((await there({ action: "read", session: `${parseMeshSessionName(parent.id)!.session}.${mine.device}` })).said), /acts for you on other hosts only once you let it/);
+  await put(ana.api, `/api/served-hosts/${theirs.device}`);
+  const allowed = await until(async () => { await mine.logs.sync(); await theirs.logs.sync(); return there({ action: "list" }); },
+    result => (result.sessions as { id: string }[] | undefined)?.some(item => item.id === `${parseMeshSessionName(parent.id)!.session}.${mine.device}`) === true, "Ana letting Bo's host act for her", 10);
+  assert.equal(allowed.unreached, undefined);
+  const back = await there({ action: "read", session: `${parseMeshSessionName(parent.id)!.session}.${mine.device}`, limit: 50 });
+  assert.equal((back.session as { title: string }).title, "Ana's parent", String(back.said ?? ""));
+
+  const stranger = mine.sessions.authority();
+  await assert.rejects(stranger.crossSessions({ id: parseMeshSessionName(parent.id)!.session, workspace: ws, owner: mine.person, title: "x", createdAt: new Date().toISOString(), model: faux },
+    { sessionId: parseMeshSessionName(parent.id)!.session, actorId: theirs.person, admissionId: "a person's message", callId: "c", action: "read", targetSessionId: away } as never),
+  (error: unknown) => /acts for you on other hosts only once you let it/.test((error as Error).message), "Ana's host acts on Bo's for Bo only once Bo lets it");
+});
+
+function splitHost(id: string): string | undefined {
+  return parseMeshSessionName(id)?.host;
+}
 
 test("a session's schedules are kept and run by its host: a message to the session, or a new session each time, when its time comes", sessions, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-schedules-")));

@@ -38,8 +38,11 @@ export interface CrossSessionSummary {
   permissions: Permission[];
   parentSessionId?: string;
   self?: true;
+  host?: string;
   createdAt: string;
 }
+
+export interface UnreachedHost { host: string; name: string; reason: string }
 
 export interface PlacementHostSummary {
   id: string;
@@ -136,9 +139,9 @@ export interface SessionSearchSkipped {
 }
 
 export type SessionsToolResult =
-  | { query: string; searched: number; results: SessionSearchResult[]; skipped?: SessionSearchSkipped[]; more?: number }
+  | { query: string; searched: number; results: SessionSearchResult[]; skipped?: SessionSearchSkipped[]; more?: number; unreached?: UnreachedHost[] }
   | { sessions: CrossSessionSummary[]; models: { id: string; name: string; provider: string; modelId: string; thinkingLevels?: ThinkingLevel[]; host?: string }[];
-    hosts?: PlacementHostSummary[]; childModels: boolean }
+    hosts?: PlacementHostSummary[]; childModels: boolean; unreached?: UnreachedHost[] }
   | { session: CrossSessionSummary; busy: boolean; entries: Pick<EntryView, "id" | "role" | "kind" | "actorId" | "text" | "error">[];
     message?: CrossSessionMessage; outcome?: CrossSessionOutcome }
   | { message: CrossSessionMessage }

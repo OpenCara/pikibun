@@ -1,6 +1,7 @@
 # What comes back from the Pikibun server, and how, on the mesh
 
-Status: phase 1 is built ([MCP servers](#phase-1-remote-mcp-servers-built)). The rest is **proposed**: the owner
+Status: phases 1 and 2 are built ([MCP servers](#phase-1-remote-mcp-servers-built),
+[sessions across hosts](#phase-2-sessions-across-hosts-from-an-agent)). The rest is **proposed**: the owner
 decided these come back (a workspace's database with its memory, auto mode, a workspace's schedules, sessions across
 hosts from an agent, the forge features, a new session's repositories, read-only share links, and OAuth pages that
 come back to the host), and this note says how each is built on [the mesh](mesh.md), where there is no server that
@@ -24,7 +25,7 @@ mesh shape every answer here:
 | Phase | What | Needs |
 |---|---|---|
 | 1 | Remote MCP servers checked against ElevenLabs, Higgsfield, Runway, Notion and Tripo; sign-in by a client ID document; MCP behind a fake-IP proxy | Built |
-| 2 | Sessions across hosts from an agent | The log's `served.` |
+| 2 | Sessions across hosts from an agent | Built |
 | 3 | A workspace's database, its memory in it | A home host, offered and accepted |
 | 4 | A workspace's schedules | Phases 2 and 3 |
 | 5 | Auto mode | Phase 2 |
@@ -81,8 +82,9 @@ Bringing HTTP APIs back on hosts is the same shape as an MCP server a member len
 
 ## Phase 2: sessions across hosts from an agent
 
-Today an agent's `sessions` tool reaches the sessions of its own host and workspace
-([between sessions](mesh-between-sessions.md)). It reaches every host of the workspace that answers:
+Built as below; [Across hosts](mesh-between-sessions.md#across-hosts) says how, and what was and wasn't run. The
+owner confirmed the rule for whose request it is. Before it, an agent's `sessions` tool reached the sessions of its
+own host and workspace only. It reaches every host of the workspace that answers:
 
 - **list and search** ask each host in the workspace's hosts list (`sessions`, as an app does), at most 16 at once,
   each with a time limit, and say which hosts didn't answer.
@@ -101,7 +103,9 @@ tool groups and a session's roles all hold.
 session, a Read-only message changing nothing. Notifications of an answer come back by a request from the other
 host to the asking one (`notify`), which the asking host takes only for a message it sent.
 
-**Proposed**: a session an agent starts on another host runs in that host's sandbox, as on its own.
+A session an agent starts on another host runs in that host's sandbox, as on its own. In the app, **Trust with your
+account** on another member's host (Settings → Hosts) writes that `served.` setting; it asked the mesh's door for
+the person's own hosts' trust before, which refused every host that wasn't theirs.
 
 ## Phase 3: a workspace's database, with its memory in it
 

@@ -423,7 +423,7 @@ as what, is the owner's to decide. The owner decided that most of it comes back:
 | Sessions a person keeps on their own computer for themselves alone (private sessions, `pikibun serve`), and portable sessions | Every host is a peer: a workspace of one member, on one's own host |
 | A person's environment variables for their sessions | Nothing |
 | Schedules that belong to a workspace and no session, and a workspace's list of schedules | [A session's schedules](mesh-between-sessions.md#schedules), on its host |
-| Sessions, messages and schedules across hosts, from an agent | [The sessions of one host](mesh-between-sessions.md#other-sessions) |
+| Sessions, messages and schedules across hosts, from an agent | Sessions and messages are back ([across hosts](mesh-between-sessions.md#across-hosts)); schedules across hosts wait for [phase 4](mesh-brought-back.md#phase-4-a-workspaces-schedules) |
 | Pull requests on forges other than github.com, reading a pull request's files in the app, and who may push to a default branch | A push to any forge with a token; a pull request on github.com; a session listed with the one it opened |
 | Choosing a new session's repositories, pinned to a commit | A session clones its workspace's repositories as it needs them |
 | Playing a video or a sound from a session's files | Nothing |

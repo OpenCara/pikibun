@@ -11,10 +11,9 @@ the host that runs the session answers both, from what it keeps.
 
 ## Other sessions
 
-A session's agent works with **the sessions of its own host, in its own workspace**, as the person whose message
-it is working on and with that person's permissions in each of them. A session on another host isn't listed and
-isn't reached: nothing in the mesh lets a host act for a person on another person's host, and a host starting
-sessions elsewhere for its own person isn't built.
+A session's agent works with **the sessions of its workspace on every host that answers**, as the person whose
+message it is working on and with that person's permissions in each of them. Its own host answers for its own
+sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
 
 - **list** gives those sessions, the models its host offers, the host itself, and whether the workspace lets a
   session choose the model of the sessions it starts ([a setting of the workspace's log](mesh-sessions.md#what-a-workspaces-log-sets-for-its-sessions)).
@@ -39,9 +38,38 @@ started and the messages between it and others (`connections`).
 Every member of a workspace reads all its sessions, so the Pikibun server's question of whether two sessions'
 readers differ doesn't arise, and its consent for that is gone.
 
-**Proposed**: that an agent reaches only its own host's sessions; that a session an agent starts always runs in
-the sandbox, where a Pikibun server let a person's own message start one directly on a host; and that placement
-(choosing among hosts by load and hardware) is gone with the server that knew every host.
+**Proposed**: that a session an agent starts always runs in the sandbox, where a Pikibun server let a person's own
+message start one directly on a host; and that placement (choosing among hosts by load and hardware) waits for
+[auto mode](mesh-brought-back.md#phase-5-auto-mode).
+
+### Across hosts
+
+Built as [phase 2](mesh-brought-back.md#phase-2-sessions-across-hosts-from-an-agent) of what comes back from the
+Pikibun server (`between` in `packages/shared/src/mesh.ts`; `apps/runner/src/mesh/between.ts`).
+
+- **Names.** A session on another host is named by its ID, a dot and its host's key (`s1a2….<host>`), as the app
+  names sessions; one on the agent's own host by its ID alone. list, search and every answer use those names, and
+  the agent gives them back as it found them.
+- **list and search** ask every host of the workspace's members that has an address and isn't turned off, at most
+  16 at once, fifteen seconds each, and put their sessions, models and hosts after the host's own. Hosts that didn't
+  answer, or that this host may not ask for the person, are listed under `unreached` with why.
+- **read, ask, send, stop, archive** go to the session's host. **create** starts a session on another host where
+  `placement.hosts` names that one host; it runs on the asking session's model where that host offers it, and on
+  the model named otherwise.
+- **Whose request it is.** The asking host sends `between`: the person, the workspace, the action, and a body with
+  the asking session (its ID, title and, for create, its model), the hop count, the sessions the message came
+  through (each with its host) and whether it is Read-only. The host asked answers only where the person's log
+  lists the asking host as one of their devices, or says `served.<asking host>`: what **Trust with your account**
+  on another member's host (Settings → Hosts), and `pikibun mesh serve`, write. Where it doesn't, the asking host
+  says so before asking anyone. Then it decides each action as for that person's own device.
+- **Messages and their notifications.** The host asked keeps a message it delivered from another host as it keeps
+  its own, with where it came from, so `wait` and a read with `message_id` find it, and so its chain bounds what the
+  session that got it sends next. Where it was sent with `notify`, that host tells the asking one when the work on it
+  ended (`between`, action `notify`), and the asking host, which kept the message it sent, puts the notification in
+  the session that sent it. A notification that can't be delivered yet (the asking host is off, or its session is
+  busy) is tried again every three seconds, for a day.
+- **The session an agent started on another host** records the one that started it by its name, so the app lists it
+  under that session wherever each runs.
 
 ## Schedules
 
@@ -67,6 +95,12 @@ or admin doesn't take a member's schedule over, as they could on a Pikibun serve
 
 ## What was checked
 
+`tests/mesh-app.test.ts`, *a session's agent works with sessions on the workspace's other hosts*: Ana's session on
+her own host lists Bo's session on his, reads it, finds it by search, messages it with `notify` and is told when it
+ended; starts a session on Bo's host only once his host is the workspace's, which the app lists under hers; and from
+that session on Bo's host, her agent reaches her own host's sessions only once she trusts Bo's host with her account
+(`unreached` until then). Ana's host refuses to act for Bo, who never let it.
+
 `tests/mesh-app.test.ts`, with a session whose model is the deterministic test provider calling the tools
 (`TEST_CALL`), on a host with no sandbox:
 
@@ -82,7 +116,9 @@ or admin doesn't take a member's schedule over, as they could on a Pikibun serve
 
 ## Not built, not checked
 
-- **Sessions on other hosts**: listing, reading, messaging or starting them from a session.
+- **Across hosts**: two hosts on one computer, each with a session, over loopback with no relay. No relay, no
+  host that is off while a notification waits, and no third host were run; nor a host that someone else's served
+  setting was taken away from while its agent worked.
 - **A workspace's schedules page**: the schedules that start new sessions are listed under the session they were
   made in. Nothing lists a workspace's schedules across its hosts, and none is made without a session.
 - **The limits** (twenty schedules, fifty, twenty open sessions, twenty sessions started, 2,000 messages): written,

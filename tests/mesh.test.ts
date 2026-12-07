@@ -99,6 +99,12 @@ test("mesh requests and answers are parsed strictly", () => {
   for (const invalid of [null, "ping", { type: "ping" }, { type: "ping", nonce: "short" }, { type: "ping", nonce, extra: true }, { type: "pong", nonce }, { type: "sync", nonce }]) {
     assert.equal(parseMeshRequest(invalid), null, JSON.stringify(invalid));
   }
+  const log = "A".repeat(43);
+  const between = { type: "between", person: log, workspace: log, action: "read", body: true };
+  assert.deepEqual(parseMeshRequest(between), between, "a host asks another for a person's sessions with a body that says what");
+  for (const invalid of [{ ...between, body: undefined }, { ...between, action: "wait" }, { ...between, person: "short" }, { ...between, session: "s1" }]) {
+    assert.equal(parseMeshRequest(invalid), null, JSON.stringify(invalid));
+  }
   assert.deepEqual(parseMeshResponse({ type: "pong", nonce }), { type: "pong", nonce });
   assert.deepEqual(parseMeshResponse({ type: "error", status: 404, error: "This host doesn't answer that request" }), { type: "error", status: 404, error: "This host doesn't answer that request" });
   for (const invalid of [null, { type: "pong" }, { type: "pong", nonce, more: 1 }, { type: "error", status: 200, error: "fine" }, { type: "error", status: 404 },
