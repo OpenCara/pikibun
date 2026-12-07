@@ -59,7 +59,8 @@ export function Workspaces(props: SectionProps) {
   const data = useAppData();
   const creating = signal(false);
   const joining = signal(false);
-  const workspace = () => data.workspaces().find(item => item.id === props.id);
+  const listed = () => data.workspaces().filter(item => !item.personal);
+  const workspace = () => listed().find(item => item.id === props.id);
   effect(() => { if (!props.id) forgetWorkspaceTab(); });
   const sheet = <NewWorkspaceSheet open={creating()} onClose={() => creating.set(false)} created={created => props.go({ name: "new", workspaceId: created.id })} />;
   const error = <Banner tone="danger" title="Unable to load workspaces" actions={<Button small variant="outline" label="Try again" onPress={data.refreshWorkspaces} />}>{data.workspacesError()}</Banner>;
@@ -84,7 +85,7 @@ export function Workspaces(props: SectionProps) {
       <SectionPage testID="settings-workspaces">
         <If when={!(data.workspacesLoading() && !data.workspaces().length)} else={<Small>Loading…</Small>}>
           <If when={!(data.workspacesError() && !data.workspaces().length)} else={error}>
-            <If when={data.workspaces().length > 0}
+            <If when={listed().length > 0}
               else={<EmptyState title="No workspaces yet" action={<>
                 <Button variant="primary" icon="plus" label="New workspace" testID="new-workspace" onPress={() => creating.set(true)} />
                 <Button variant="outline" icon="key" label="Join by a code" testID="join-workspace-open" onPress={() => joining.set(true)} />
@@ -94,7 +95,7 @@ export function Workspaces(props: SectionProps) {
                   <Button small variant="outline" icon="key" label="Join by a code" testID="join-workspace-open" onPress={() => joining.set(true)} />
                   <Button small variant="outline" icon="plus" label="New workspace" testID="new-workspace" onPress={() => creating.set(true)} />
                 </>}>
-                <Each of={data.workspaces()} key={item => item.id}>
+                <Each of={listed()} key={item => item.id}>
                   {item => (
                     <Row testID={`workspace-${item().id}`} leading={<IdentityBadge name={item().name} id={item().id} />} title={item().name}
                       hint={roleLabel[workspaceRole(item(), session().user)]} chevron onPress={() => props.go({ name: "settings", section: "workspaces", id: item().id })} />

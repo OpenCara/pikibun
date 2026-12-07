@@ -140,7 +140,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const repositoriesReady = () => repos.waits() || Boolean(repositories() && !repos.error() && !repos.loading() && (sourceCount() || !repositoriesRequired()));
   const trusted = () => !foreign() || Boolean(host() && trustedHost() === host()!.id);
   const hostSessions = () => Boolean(host()?.hostSessions);
-  const runOnHost = () => hostSessions() && (onHost() ?? (data.environmentChosen(host()?.id) ?? (foreign() ? "sandbox" : "host")) === "host");
+  const runOnHost = () => hostSessions() && (personal() || (onHost() ?? (data.environmentChosen(host()?.id) ?? (foreign() ? "sandbox" : "host")) === "host"));
   const hostDirectory = signal("");
   const choosesDirectory = () => runOnHost() && host()?.capabilities.hostDirectories === true;
   const directory = () => (choosesDirectory() ? hostDirectory().trim() : "");
@@ -287,7 +287,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
         <View testID="new-context" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", rowGap: 4, columnGap: 2, paddingHorizontal: 4 }}>
           {props.workspacePicker}
           {hostPicker()}
-          <If when={hostSessions()}>{environmentPicker()}</If>
+          <If when={hostSessions() && !personal()}>{environmentPicker()}</If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2, marginLeft: "auto" }}>
             <If when={repositoryCount()}>
               {count => <Text style={{ fontSize: text.small, color: palette().faint, paddingHorizontal: 8 }}>{count()}</Text>}
@@ -295,7 +295,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             <If when={host()}>
               <Chip small testID="new-host-details" label="Host details" expanded={showDetails()} onPress={() => showDetails.update(open => !open)} />
             </If>
-            <If when={props.go}>
+            <If when={props.go && !personal()}>
               <IconButton testID="new-workspace-settings" icon="settings" label="Workspace settings" size={control.xsmall} onPress={() => props.go!(workspaceSettings)} />
             </If>
           </View>

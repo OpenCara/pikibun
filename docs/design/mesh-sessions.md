@@ -197,8 +197,8 @@ and not rename or archive it, as on a Pikibun server (`managesSession`).
 
 **Proposed, for the owner**: that an archived session is still read by every member (a Pikibun server's was too);
 that archiving stops a session's work, which a Pikibun server didn't do itself; and that a sudo password needs a
-workspace of one member, where a Pikibun server asked for the person's private workspace, which the mesh doesn't
-have.
+workspace of one member, where a Pikibun server asked for the person's private workspace. A host also tells its
+runner so (`ownerPrivate`), which a person's [personal sessions](mesh-personal-sessions.md) always are.
 
 What a host records is its own and nobody else's: it isn't signed, isn't in any log, and goes with the host. A
 member reads it to see what happened; nothing decides by it.

@@ -15,6 +15,7 @@ import { remoteMcpRoutePrefix, remoteMcpSessionTools, remoteMcpToolList, type Re
 import { backupDigest, HostBackups, HostParcels } from "./backups.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
+import { isPersonal, PERSONAL_BROWSER, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
   type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
@@ -495,6 +496,8 @@ export class MeshSessions {
   }
 
   async #workspace(log: string): Promise<Followed | undefined> {
+    const { person } = await this.logs.me();
+    if (isPersonal(log, person)) return { id: person, state: personalState(person) };
     const id = await this.#current(log);
     const state = await this.logs.store.workspace(id).catch(() => undefined);
     return state ? { id, state } : undefined;
@@ -583,7 +586,10 @@ export class MeshSessions {
     const servers = await this.#mcpServers(followed);
     const read = new Set(workspaceSources(followed.state).map(item => item.source.provider));
     const unread = documentKinds.filter(kind => !read.has(kind)).map(kind => ({ source: `piki:${kind}`, enabled: false, tools: "automatic" as const, settings: {} }));
+    const members = Object.keys(followed.state.roles);
+    const alone = members.length === 1 && members[0] === (await this.logs.me()).person;
     return {
+      ...(alone ? { ownerPrivate: true as const } : {}),
       extensions: [...workspaceExtensions(followed.state).filter(extension => !unread.some(item => item.source === extension.source)), ...unread], automaticTools: false,
       toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}),
       ...(servers.length ? { remoteTools: remoteMcpSessionTools(servers).definitions, remoteServers: servers.map(server => ({ prefix: server.prefix, name: server.name })) } : {}),
@@ -1528,6 +1534,8 @@ export class MeshSessions {
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
     if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     if (!startsSessions(workspace.state, asker.person)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it");
+    const personal = isPersonal(workspace.id, asker.person);
+    if (personal && !personalAllows("write", asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
     if (!await this.#takes(asker.person, workspace)) {
       throw new MeshError(403, "This host takes sessions in this workspace from its own person only: its person hasn't offered it to the workspace (\"pikibun mesh share\"), or no owner or admin accepted that");
     }
@@ -1546,6 +1554,7 @@ export class MeshSessions {
     if (request.onHost && this.host?.unsandboxed !== false) {
       throw new MeshError(409, this.host ? "This host has no sandbox, so every session on it already runs directly on its computer, each in a folder of its own" : "This host runs no session directly on its computer");
     }
+    const onHost = request.onHost === true || (personal && this.host?.unsandboxed === false);
     const source = request.fork ? await runtime.session(request.fork.session) : undefined;
     if (request.fork) {
       const judged = source && await this.#judge(asker, source, "read", false, false);
@@ -1570,7 +1579,7 @@ export class MeshSessions {
           id: request.session, workspace: workspace.id, title: request.title, model: request.model,
           owner: this.#owner(asker.person, user?.settings),
           host: { device: this.logs.device, person: host.person },
-          ...(request.onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
+          ...(onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
         });
       this.#allow(asker, workspace.id, STARTED, hosted);
       if (received) await received.done(hosted.id);
@@ -1599,6 +1608,7 @@ export class MeshSessions {
     const judged = hosted && await this.#judge(asker, hosted, sessionActionPermissions[request.action], ownerSessionActions.includes(request.action), managerSessionActions.includes(request.action));
     if (!hosted || !judged?.workspace || judged.decision.refusal === "member") throw new MeshError(404, NO_SESSION);
     if (!judged.decision.allowed) throw new MeshError(403, refusalText(judged.decision, request.action));
+    if (isPersonal(judged.workspace.id, asker.person) && !personalAllows(sessionActionPermissions[request.action], asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
     this.#allow(asker, judged.workspace.id, request.action, hosted, judged.standing);
     const body = request.body ? await asked.body() : {};
     try {

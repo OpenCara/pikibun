@@ -249,7 +249,7 @@ export function installablePrograms(item: UnavailableExtension): MissingPrograms
 function ExtensionsSection(props: { extensions: NonNullable<SessionView["extensions"]>; host: ConnectorInfo | undefined; go: DetailsProps["go"] }) {
   const chat = createAction();
   return (
-    <Section title="Extensions" info="Pi extensions the workspace chose, as this session's host has them installed. They run on the host, outside the sandbox; their tool calls run only for the host's owner and members granted host commands, unless the host's owner lets every session run them. Built-in ones come with Pikibun, as the host's configuration turns them on. Where the host lacks a program one needs, its owner can start a chat on the host, in their private workspace, whose agent installs it.">
+    <Section title="Extensions" info="Pi extensions the workspace chose, as this session's host has them installed. They run on the host, outside the sandbox; their tool calls run only for the host's owner and members granted host commands, unless the host's owner lets every session run them. Built-in ones come with Pikibun, as the host's configuration turns them on. Where the host lacks a program one needs, its owner can start a chat on the host, in their personal sessions, whose agent installs it.">
       <Each of={props.extensions.running} key={item => item.source}>
         {item => <Row leading={icon("tool")} title={item().source} hint={item().tools.length ? `Tools: ${item().tools.join(", ")}` : "No tools: prompt or hooks only"}
           trailing={item().dev ? <Badge tone="warning">Dev</Badge> : <Badge tone="success">{item().required ? "Required by the host" : "Running"}</Badge>} />}

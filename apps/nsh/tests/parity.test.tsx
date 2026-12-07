@@ -207,14 +207,15 @@ describe("a new session", () => {
     expect(older.shows("id:new-host-directory-browse")).toBe(false);
   });
 
-  test("in a private workspace runs on its host by default too", async () => {
+  test("among personal sessions always runs on its host, with no sandbox to choose and no workspace settings", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
-      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, name: "Private", personal: true }] } },
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, name: "Personal", personal: true }] } },
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
     }) });
     await app.press("id:new-session");
-    await app.waitFor("id:new-environment");
-    expect(environment(app)).toBe("host");
+    await app.waitFor("text:ada-mac");
+    expect(app.shows("id:new-environment")).toBe(false);
+    expect(app.shows("id:new-workspace-settings")).toBe(false);
     await app.type("id:new-message", "Profile the GPU build");
     await app.waitUntil(() => app.enabled("id:new-start"));
     await app.press("id:new-start");
