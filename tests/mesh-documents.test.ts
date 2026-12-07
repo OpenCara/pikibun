@@ -343,7 +343,7 @@ test("pikibun mesh source keeps an account and lends what it reads, and the app'
   assert.deepEqual(await ana.api("/api/source-accounts"), { accounts: [], oauth: [] });
   await assert.rejects(ana.api("/api/source-accounts/notion", { method: "PUT", body: { token: "short" } }), declined(400, "refused", /integration secret/));
   await assert.rejects(ana.api("/api/source-accounts/notion/oauth/start"), declined(410, "gone", /a host signs in itself/));
-  await assert.rejects(ana.api("/api/source-accounts/dropbox/sign-in", { method: "POST", body: {} }), declined(409, "no_host", /carries the provider's client/));
+  await assert.rejects(ana.api("/api/source-accounts/dropbox/sign-in", { method: "POST", body: {} }), declined(409, "refused", /carries the provider's client/));
   await assert.rejects(ana.api("/api/source-accounts/sign-in/finish", { method: "POST", body: { connectorId: "elsewhere", address: "http://127.0.0.1:38421/callback" } }), declined(404, "not_found"));
   const account = await ana.api<{ provider: string; name: string }>("/api/source-accounts/notion", { method: "PUT", body: { token: TOKEN } });
   assert.deepEqual([account.provider, account.name], ["notion", "Acme"]);

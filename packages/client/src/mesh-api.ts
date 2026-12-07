@@ -1066,7 +1066,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "POST /api/source-accounts/:provider/sign-in": async ({ params, body }) => {
       const hosts = (await keptDocuments()).signIn.get(params.provider ?? "") ?? [];
       const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
-      if (!chosen) throw new ApiError(409, "no_host", "None of your hosts that are up signs in to that provider: a host signs in to Notion, Google Drive, Dropbox and OneDrive where its build carries the provider's client, or its person set one.");
+      if (!chosen) throw new ApiError(409, "refused", "None of your hosts that are up signs in to that provider: a host signs in to Notion, Google Drive, Dropbox and OneDrive where its build carries the provider's client, or its person set one.");
       const said = (await ownAsk(chosen, "source-sign-in", { provider: params.provider }, DESCRIBE_MS * 6)).signIn as Record<string, unknown>;
       return { signIn: { ...said, connectorId: chosen.device, connectorName: chosen.name } };
     },

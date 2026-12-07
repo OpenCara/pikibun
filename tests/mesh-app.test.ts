@@ -289,7 +289,10 @@ test("a workspace's repositories and its network policy are settings of its log,
 
   const lfs = await owner.api<{ repository: { lfs: boolean } }>(`/api/workspaces/${ws}/repositories/${added.repository.id}/lfs`, { method: "PUT", body: { enabled: true } });
   assert.equal(lfs.repository.lfs, true);
-  await assert.rejects(owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}/push-policy`, { method: "PUT", body: { forbidDefaultBranch: true } }), refused(501, "waits", /no step of the move builds it again/));
+  const protectedBranch = await owner.api<{ repository: { forbidDefaultBranchPush?: boolean; forbidDefaultBranch?: boolean } }>(`/api/workspaces/${ws}/repositories/${added.repository.id}/push-policy`, { method: "PUT", body: { forbidDefaultBranch: true } });
+  assert.equal(protectedBranch.repository.forbidDefaultBranchPush ?? protectedBranch.repository.forbidDefaultBranch, true, "an owner forbids pushes to a repository's default branch in its setting");
+  await assert.rejects(owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}/push-policy`, { method: "PUT", body: { forbidDefaultBranch: "yes" } }), refused(400, "invalid_input"));
+  await assert.rejects(member.api(`/api/workspaces/${ws}/repositories/${added.repository.id}/push-policy`, { method: "PUT", body: { forbidDefaultBranch: false } }), refused(403, "refused"), "a member changes none");
   await owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}`, { method: "DELETE" });
   await assert.rejects(owner.api(`/api/workspaces/${ws}/repositories/${added.repository.id}`, { method: "DELETE" }), refused(404, "refused"));
   assert.deepEqual((await repositories(owner)).repositories.map(item => item.fullName), ["team/tools/cli"]);
@@ -1493,7 +1496,7 @@ test("what waits and what is gone are refused in words, nothing is asked of a Pi
   const tablet = await app(t, "Tablet");
   await tablet.client.found();
   const ws = (await post<{ workspace: MeshWorkspace }>(tablet.api, "/api/workspaces", { name: "Studio" })).workspace.id;
-  await assert.rejects(tablet.api(`/api/workspaces/${ws}/memory`), refused(501, "waits", /^A workspace's memory: not on the mesh yet \(it went with the Pikibun server/));
+  await assert.rejects(tablet.api(`/api/workspaces/${ws}/database`), refused(501, "waits", /not on the mesh yet \(it went with the Pikibun server/));
   await assert.rejects(post(tablet.api, "/api/auth/password/login", { username: "ana", password: "secret" }), refused(410, "gone", /went with the Pikibun server: a device is enrolled by a code/));
   await assert.rejects(tablet.api(`/api/workspaces/${ws}`, { method: "DELETE" }), refused(410, "gone", /a member leaves it/));
   const exported = await tablet.api<{ export: { format: string; workspace: { id: string } } }>(`/api/workspaces/${ws}/export`);
