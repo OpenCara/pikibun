@@ -26,6 +26,21 @@ Both follow one shape, which is decision 6's:
 (`mesh/mcp/<id>.json`). The host then asks the server for its tools (`tools/list`, over MCP's streamable HTTP) and
 keeps the list with the server: up to 1,024 tools and 2 MB, as a Pikibun server did.
 
+It speaks both revisions of MCP, as Pi 1.8.0 does (`mesh/mcp/client.ts`). Every connection starts with `initialize`
+(offering `2025-06-18`, then sending the version the answer chose, with its `Mcp-Session-Id`), so every server that
+answers it works as before, and no older server is asked anything it may not know. A server that rejects
+`initialize` with a JSON-RPC error (over HTTP 400 or not), or answers it with `2026-07-28`, is asked
+`server/discover` and, where it lists `2026-07-28`, spoken to statelessly: no session and no
+`notifications/initialized`; each request carries `_meta` with the protocol version, Pikibun as the client and no
+capabilities, and `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name` headers. A rejection with one
+of that revision's own error codes (-32020 to -32022) proves a stateless server, so its `server/discover` answer is the
+reason it fails with; after any other rejection `server/discover` gets 5 seconds, and the reason is `initialize`'s.
+A tool's arguments that its input schema marks with `x-mcp-header` go as `Mcp-Param-<name>` headers too (as they are
+when printable ASCII without surrounding spaces, otherwise `=?base64?…?=`): the bindings are read from the schema when
+the tools are listed and kept with each tool (`paramHeaders`), since the schema Pikibun keeps is fitted and has lost
+them; a tool whose annotation is invalid is left out, counted as unusable. A result that asks for more input
+(`input_required`) or has a result type Pikibun doesn't know fails the call with a reason saying so.
+
 A server signs in with:
 
 - **a token**, sent as `Authorization: Bearer`; **a header** of any allowed name, such as `X-API-Key`; **a username
