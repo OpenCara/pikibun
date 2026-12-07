@@ -650,7 +650,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     if (!path?.trim()) return ownAsk(host, "credential-repositories", { id });
     const fullName = repositoryFullName("github", "github.com", path);
     if (!fullName) throw invalid("That isn't a github.com repository's address or owner/name.");
-    const answer = await ownAsk(host, "credential-repositories", { id, fullName });
+    const answer = await ownAsk(host, "credential-repositories", { id, fullName }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404 && /keeps no credential/.test(error.message)) return ownAsk(host, "credential-repositories", { id });
+      throw error;
+    });
     const listed = Array.isArray(answer.repositories) ? answer.repositories as { fullName?: unknown }[] : [];
     const repositories = listed.filter(item => typeof item?.fullName === "string" && item.fullName.toLowerCase() === fullName.toLowerCase());
     if (!repositories.length) throw new ApiError(404, "not_found", `GitHub has no repository ${fullName}, or this account can't read it.`);

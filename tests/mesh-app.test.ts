@@ -720,6 +720,7 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
     if (url.host !== "api.github.com") return real(input, init);
     assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
     if (url.pathname === "/repos/quabug/black-eight") return Response.json({ id: 9, full_name: "quabug/black-eight", default_branch: "main", private: false });
+    if (url.pathname === "/repos/ada/old-name") return new Response(null, { status: 301, headers: { location: "https://api.github.com/repositories/7" } });
     return Response.json(url.pathname === "/user/repos" ? [{ id: 7, full_name: "ada/engine", default_branch: "trunk", private: true }, { id: 8, full_name: "not a name", default_branch: "main" }] : {}, { status: url.pathname === "/user/repos" ? 200 : 404 });
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = real; });
@@ -730,6 +731,19 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
     "a repository looked up by its address is that repository, not the first one the token reaches");
   await assert.rejects(lookup("https://github.com/ada/missing"), (error: unknown) => error instanceof ApiError && error.status === 404 && /ada\/missing/.test(error.message));
   await assert.rejects(lookup("not a repository"), refused(400, "invalid_input"));
+  await assert.rejects(lookup("https://github.com/ada/old-name"), (error: unknown) => error instanceof ApiError && error.status === 404 && /moved ada\/old-name/.test(error.message),
+    "a renamed or transferred repository is said to have moved");
+  const asked = await ana.client.askOwn(mine.device, "credential-repositories", { id: made.id, fullName: "../.." });
+  assert.equal(asked.status, 400, "the host refuses a name that isn't a repository's");
+  const askOwn = ana.client.askOwn.bind(ana.client);
+  ana.client.askOwn = (async (device, action, body, options) => (body && typeof body === "object" && "fullName" in body
+    ? { status: 404, body: { error: "This host keeps no credential with that ID" } }
+    : askOwn(device, action, body, options))) as typeof ana.client.askOwn;
+  assert.deepEqual(await lookup("https://github.com/ada/engine"), { repositories: [{ id: "7", fullName: "ada/engine", defaultBranch: "trunk", private: true }], truncated: false },
+    "a host from before lookups by name is asked for its list, and only the repository named is kept");
+  await assert.rejects(lookup("https://github.com/quabug/black-eight"), (error: unknown) => error instanceof ApiError && error.status === 404,
+    "and none other is taken in its place");
+  ana.client.askOwn = askOwn;
 
   assert.deepEqual(await ana.api("/api/trusted-hosts"), { hosts: [] });
   await assert.rejects(ana.api(`/api/trusted-hosts/${other.device}`, { method: "PUT" }), refused(404, "refused", /isn't one of your hosts/));

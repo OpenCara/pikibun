@@ -11,6 +11,7 @@ import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { CredentialRefused, credentialSummary, parseCredentials, parseRemoved, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
 import { GitHubApi } from "./github.js";
+import { validRepositoryName } from "../../../../packages/shared/src/repositories.js";
 import { GitHubDeviceSignIns } from "./github-device.js";
 import type { HostFacet } from "./host-settings.js";
 import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
@@ -126,7 +127,7 @@ export class OwnRequests {
     if (action === "credential-repositories") {
       const input = fields(body, ["id", "fullName"]);
       const fullName = input?.fullName;
-      if (fullName !== undefined && (typeof fullName !== "string" || !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(fullName))) {
+      if (fullName !== undefined && !validRepositoryName("github", fullName)) {
         throw new RunnerError(400, "A repository is looked up by its owner/name");
       }
       const credential = (await this.credentials.list()).find(item => item.id === input?.id);
