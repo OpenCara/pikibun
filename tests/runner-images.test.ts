@@ -79,6 +79,8 @@ async function read(session: RunnerSession, path: string) {
   return { model: reply.text.split("\n").slice(1), transcript: result.text, view: JSON.stringify(view) };
 }
 
+const ANIMATED_WEBP = Buffer.from("UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAwAAAgAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAMAAAIAAGQAAAJWUDhMDwAAAC8DgAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAIAAGQAAABWUDhMDwAAAC8DgAAABxDR//4HIqL/AQA=", "base64");
+
 async function readsImagesAsTheModelSeesThem(t: TestContext, unsandboxed: boolean) {
   const session = await service(t, unsandboxed);
   await session.sandbox.initialize();
@@ -90,6 +92,7 @@ async function readsImagesAsTheModelSeesThem(t: TestContext, unsandboxed: boolea
   await writeFile(join(worktree, "notes.png"), text);
   await writeFile(join(worktree, "broken.png"), Buffer.concat([PNG_SIGNATURE, header(3, 2)]));
   await writeFile(join(worktree, "moving.gif"), gif(2));
+  await writeFile(join(worktree, "moving.webp"), ANIMATED_WEBP);
 
   const pixels = await read(session, "pixels.dat");
   assert.equal(pixels.model.length, 2);
@@ -115,6 +118,10 @@ async function readsImagesAsTheModelSeesThem(t: TestContext, unsandboxed: boolea
 
   const moving = await read(session, "moving.gif");
   assert.equal(moving.model[0], "Read image file [image/png]", "an animated GIF goes to the model as its first frame, a PNG");
+
+  const animated = await read(session, "moving.webp");
+  assert.equal(animated.model[0], "Read image file [image/png]", "so does an animated WebP");
+  assert.match(animated.model[1]!, /^image image\/png sha256:[0-9a-f]{64}$/);
 }
 
 test("host read_file gives the model images by signature, prepared to fit, and keeps other files text", hostMode, t => readsImagesAsTheModelSeesThem(t, true));

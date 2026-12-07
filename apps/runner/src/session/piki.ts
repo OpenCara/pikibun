@@ -8,6 +8,7 @@ import type { ApiReach } from "../../../../packages/shared/src/network.js";
 import { EXTENSION_ARGUMENTS_SHOWN, type ExtensionToolOperation, type RunnerBinding } from "../../../../packages/shared/src/types.js";
 import type { ExtensionHost } from "../extensions/adapter.js";
 import { completeWith, ModelCallBudget, modelCallSources, type ModelCallRecord } from "../extensions/complete.js";
+import { usageLimits, type ExtensionUsage } from "../extensions/usage.js";
 import { cliRules } from "../extensions/piki/cli-engine.js";
 import type { CliDefinition } from "../../../../packages/shared/src/cli-definitions.js";
 import { sandboxShellCommand, type CliRun, type PikiSandboxRun, type PikiSession } from "../extensions/piki/command.js";
@@ -55,6 +56,8 @@ const MODEL_CALLS_REFUSED_HERE = "This host's connector runs with --no-extension
 export class SessionPiki {
   readonly #pikiCalls = new Map<string, PikiCall>();
   readonly #modelCalls = new ModelCallBudget();
+  readonly #usageRecords = new ModelCallBudget(() => usageLimits.perHour);
+  readonly #usageRefused = new Set<string>();
 
   constructor(private readonly options: SessionPikiOptions) {}
 
@@ -101,7 +104,23 @@ export class SessionPiki {
       warn: (source, message) => { process.stderr.write(`Session ${binding.session.id}, extension ${source}: ${message.replace(/[\x00-\x1f]/g, " ").slice(0, 500)}\n`); },
       ...(this.options.extensionProcess ? { extensionProcess: this.options.extensionProcess } : {}),
       ...(this.options.extensionEntries ? { entries: this.options.extensionEntries } : {}),
+      recordUsage: (source, record) => { void this.#recordExtensionUsage(source, record); },
     };
+  }
+
+  async #recordExtensionUsage(source: string, record: ExtensionUsage): Promise<void> {
+    if (!this.#usageRecords.take(source)) {
+      if (!this.#usageRefused.has(source)) this.#log(source, `appendUsage() recorded nothing: it recorded ${usageLimits.perHour} within an hour in this session, the most a host counts`);
+      this.#usageRefused.add(source);
+      return;
+    }
+    this.#usageRefused.delete(source);
+    const { usage } = record;
+    const model = `${record.provider}/${record.model}`;
+    this.#log(source, `recorded ${record.kind} usage${record.note ? ` (${record.note})` : ""} of ${model}: ${usage.input + usage.cacheRead + usage.cacheWrite} prompt and ${usage.output} output tokens`);
+    if (!this.options.recordModelUsage) return;
+    try { await this.options.recordModelUsage(model, usage); }
+    catch (error) { this.#log(source, `its recorded usage couldn't be added to the session's: ${error instanceof Error ? error.message : String(error)}`); }
   }
 
   #log(source: string, message: string): void {

@@ -518,6 +518,12 @@ connector to keep or to send is untrusted.
   (64 KB an entry, 256 entries and 1 MB per extension, at most two writes a second), so a process can't grow the
   session's store without limit. It takes an entry only from the process that runs that source, so the session's shared
   process can't write the entries of a guard that runs outside the sandbox.
+- **Usage an extension reports is a number it shows, not a charge.** `pi.appendUsage` adds to the session's usage and
+  cost (`UsageDoc`), which people read and nothing bills or limits by. The connector checks every record again on its
+  side (`extensions/usage.ts`: printable names of at most 256 characters, finite token counts and costs no less than
+  zero and within bounds), takes it only from the process that runs its source, as entries, and counts at most 600 an
+  hour from each extension in a session, each a commit to the session's store. At worst an extension inflates or adds
+  to what the session shows it spent, which it could already claim in its own output.
 - **An extension never starts a run.** In Pi, `pi.sendUserMessage` while the agent is idle starts it. In Pikibun every
   run is a person's message: it acts with its sender's permissions and tool group and the owner's accounts, under an
   admission the Pikibun server gave for that message, and a Read-only message stays read-only. A run an extension

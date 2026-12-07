@@ -32,6 +32,7 @@ import { SessionDefinitions, type SessionDefinitionsOptions } from "../apps/runn
 import type { ProgramToolDefinition, ToolDefinition } from "../packages/shared/src/tool-definitions.js";
 import { SessionPiki, type SessionPikiOptions } from "../apps/runner/src/session/piki.js";
 import type { PikiSandboxRun } from "../apps/runner/src/extensions/piki/command.js";
+import { usageLimits } from "../apps/runner/src/extensions/usage.js";
 import { contextView, extensionView, lastRequest, sessionView, SessionUsage, usageView, type ExtensionViewSource, type ViewSource } from "../apps/runner/src/session/view.js";
 import { INPUT_EMPTY, RunQueue, steersInto, submissionRequestId, type RunContent, type RunQueueOptions } from "../apps/runner/src/session/run-queue.js";
 import { ConversationIdle, type ConversationId } from "@earendil-works/pi-durable";
@@ -752,6 +753,30 @@ test("piki: an extension's model calls are budgeted per source, recorded in the 
   await assert.rejects(refusing.complete!(request("npm:ext"), signal), /--no-extension-model-calls/);
   await refusing.complete!(request("piki:prompt-audit"), signal);
   assert.equal(called, 122, "Pikibun's own prompt audit still audits");
+});
+
+test("piki: usage an extension records with pi.appendUsage() joins the session's, logged, and a host counts at most so many records an hour from each", async () => {
+  const usage = { input: 10, output: 5, cacheRead: 1, cacheWrite: 2, totalTokens: 18, cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 } };
+  const recorded: string[] = [];
+  const lines: string[] = [];
+  const { host } = pikiFixture(toolState(), { recordModelUsage: async (key, used) => { recorded.push(`${key} ${used.totalTokens} ${used.cost.total}`); }, log: line => { lines.push(line); } });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  host.recordUsage!("npm:ext", { kind: "subagent", provider: "fixture", model: "explorer", usage, note: "scout" });
+  await settle();
+  assert.deepEqual(recorded, ["fixture/explorer 18 0.3"]);
+  assert.deepEqual(lines, ["Session s1, extension npm:ext: recorded subagent usage (scout) of fixture/explorer: 13 prompt and 5 output tokens"]);
+  for (let index = 1; index < usageLimits.perHour + 3; index++) host.recordUsage!("npm:ext", { kind: "subagent", provider: "fixture", model: "explorer", usage });
+  await settle();
+  assert.equal(recorded.length, usageLimits.perHour, "records over the hour's count are dropped");
+  assert.equal(lines.filter(line => /appendUsage\(\) recorded nothing: it recorded 600 within an hour/.test(line)).length, 1, "and that is logged once");
+  host.recordUsage!("npm:other", { kind: "subagent", provider: "fixture", model: "explorer", usage });
+  await settle();
+  assert.equal(recorded.length, usageLimits.perHour + 1, "another extension has its own count");
+
+  const failing = pikiFixture(toolState(), { recordModelUsage: async () => { throw new Error("closed"); }, log: line => { lines.push(line); } }).host;
+  failing.recordUsage!("npm:ext", { kind: "subagent", provider: "fixture", model: "explorer", usage });
+  await settle();
+  assert.match(lines.at(-1)!, /npm:ext: its recorded usage couldn't be added to the session's: closed$/);
 });
 
 test("piki: an extension's tool runs for a message that may act, while its extension applies, for someone with host commands, and its record says how it ended", async () => {

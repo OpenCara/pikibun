@@ -13,7 +13,8 @@ import { noPikiSession, type PikiSession } from "./piki/command.js";
 import { wholeForScripts } from "../script-output.js";
 import { modelCallSources } from "./complete.js";
 import type { AppendedHandler, CommandAnswer, CompleteHandler, StoredEntry, ExtensionChannel, ExtensionCommandDescription, ExtensionMethod, ExtensionParams, ExtensionRequests, ExtensionSkill,
-  ExtensionToolDescription, ListedSkill } from "./protocol.js";
+  ExtensionToolDescription, ListedSkill, UsedHandler } from "./protocol.js";
+import { extensionUsage, type ExtensionUsage } from "./usage.js";
 import { addedPrompt, directChannel, ExtensionWorker, modelDescription } from "./worker.js";
 import { ProcessChannel } from "./process.js";
 import { extensionNamespace, namespaceKey, reservedNamespaceKeys } from "../session/namespaces.js";
@@ -34,8 +35,9 @@ export interface ExtensionHost {
   warn(source: string, message: string): void;
   readonly piki?: PikiSession;
   extensionProcess?(warn: (source: string, message: string) => void,
-    options?: { complete?: CompleteHandler; key?: string; appended?: AppendedHandler; entries?(source: string): StoredEntry[] | undefined }): ExtensionChannel;
+    options?: { complete?: CompleteHandler; key?: string; appended?: AppendedHandler; used?: UsedHandler; entries?(source: string): StoredEntry[] | undefined }): ExtensionChannel;
   readonly entries?: EntryStorage;
+  recordUsage?(source: string, record: ExtensionUsage): void;
   complete?: CompleteHandler;
   modelCallsAllowed?(source: string): Promise<boolean>;
 }
@@ -158,10 +160,16 @@ export class SessionExtensions {
     this.#entries = new SessionEntries(host.entries, (source, message) => host.warn(source, message));
   }
 
-  private kept(channel: () => ExtensionChannel | undefined, only?: string): { appended: AppendedHandler; entries(source: string): StoredEntry[] | undefined } {
+  private kept(channel: () => ExtensionChannel | undefined, only?: string): { appended: AppendedHandler; used: UsedHandler; entries(source: string): StoredEntry[] | undefined } {
     const own = (source: string) => this.#opened.find(item => item.source === (only ?? source))?.channel === channel();
     return {
       appended: (source, entry) => { if (own(source)) this.#entries.append(only ?? source, entry); },
+      used: (source, record) => {
+        if (!own(source)) return;
+        const usage = extensionUsage(record);
+        if (typeof usage === "string") this.host.warn(only ?? source, `appendUsage() recorded nothing: ${usage}`);
+        else this.host.recordUsage?.(only ?? source, usage);
+      },
       entries: source => own(source) ? this.#entries.list(only ?? source) : undefined,
     };
   }
@@ -189,9 +197,11 @@ export class SessionExtensions {
     const { host } = this;
     const warn = (source: string, message: string) => host.warn(source, message);
     if (inConnector) {
-      return this.#connector ??= directChannel(new ExtensionWorker({ directory: host.directory, warn, factories: source => this.#factories.get(source),
+      if (this.#connector) return this.#connector;
+      const { appended, used } = this.kept(() => this.#connector);
+      return this.#connector = directChannel(new ExtensionWorker({ directory: host.directory, warn, factories: source => this.#factories.get(source),
         live: { model: () => host.model(), thinkingLevel: () => host.thinkingLevel?.(), ...(host.modelRegistry ? { modelRegistry: host.modelRegistry } : {}) },
-        appended: this.kept(() => this.#connector).appended }));
+        appended, used }));
     }
     const kept = this.kept(() => this.#isolated);
     return this.#isolated ??= host.extensionProcess?.(warn, kept) ?? new ProcessChannel({ directory: host.directory, warn, ...kept });
