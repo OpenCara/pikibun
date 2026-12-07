@@ -355,6 +355,7 @@ test("a host keeps its own settings, and changes them and its models for its per
   const listed = async () => (await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === mine.device)!;
   const first = await until(listed, row => row?.config !== undefined, "the host saying what its settings are");
   assert.deepEqual([first.online, first.version, first.capabilities.hostConfig, first.capabilities.unsandboxed, first.capabilities.platform], [true, "9.9.9", true, true, process.platform]);
+  assert.equal(first.capabilities.fakeIpTunnels, true, "a mesh host's egress proxy takes its owner's trust in a fake-IP proxy, so the setting isn't shown as needing a newer connector");
   assert.deepEqual([first.config!.commandTimeoutSeconds, first.config!.builtinExtensions, first.config!.repositoryCache, first.config!.cacheWarming], [3600, ["pi:tool-search"], "off", true],
     "a host that was told nothing has the settings a new host had");
   assert.deepEqual([first.models.map(model => model.modelId), first.disabledModels], [["faux-1", "faux-2"], []]);
@@ -365,6 +366,10 @@ test("a host keeps its own settings, and changes them and its models for its per
   assert.deepEqual((await listed()).config, changed.config);
   const kept = JSON.parse(await readFile(join(directory, "mesh", "host.json"), "utf8")) as { version: number; config: Record<string, unknown> };
   assert.deepEqual([kept.version, kept.config], [1, { commandTimeoutSeconds: 600, cacheWarming: false, builtinExtensions: [] }], "it keeps what it was told, and no more, in a file of its own");
+  const trusted = await ana.api<{ config: MeshHost["config"] }>(`${at}/config`, { method: "PATCH", body: { fakeIpTunnels: true } });
+  assert.equal(trusted.config!.fakeIpTunnels, true, "its owner trusts the host's fake-IP proxy");
+  assert.equal((await listed()).config!.fakeIpTunnels, true);
+  await ana.api(`${at}/config`, { method: "PATCH", body: { fakeIpTunnels: false } });
   await assert.rejects(ana.api(`${at}/config`, { method: "PATCH", body: { commandTimeoutSeconds: 5 } }), refused(400, "refused", /between 30 and 3600 seconds/));
   await assert.rejects(ana.api(`${at}/config`, { method: "PATCH", body: { nonsense: true } }), refused(400, "refused", /Invalid host configuration/));
   assert.equal((await listed()).config!.commandTimeoutSeconds, 600);
