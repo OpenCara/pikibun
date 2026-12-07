@@ -1,10 +1,10 @@
-import { computed, context, signal, Storage, untracked, type Accessor } from "nsh";
+import { cleanup, computed, context, signal, Storage, untracked, type Accessor } from "nsh";
 import {
   chatPreference, parseChatPreference, segment, type ChatPreference, type ChatSelection, type ConnectorInfo, type SessionActivity,
   type SessionRecord, type Workspace,
 } from "../shared";
 import { session } from "./auth";
-import { createResource } from "./resource";
+import { createResource, inBackground } from "./resource";
 import { orderWorkspaces } from "./workspace-order";
 
 const LAST_CHAT_KEY = "pikibun.lastChat";
@@ -84,6 +84,25 @@ export function createAppData(): AppData {
   const sideAskRequest = signal<SideAskRequest | null>(null);
   let working: Accessor<boolean> = () => false;
   const sessions = createResource<{ sessions: SessionRecord[] }>(() => "/api/sessions", () => (working() ? 10_000 : 30_000));
+  let refreshing = false;
+  let stale = false;
+  const refreshTold = () => {
+    if (inBackground()) return;
+    if (refreshing) { stale = true; return; }
+    refreshing = true;
+    void (async () => {
+      try {
+        do {
+          stale = false;
+          await sessions.refresh();
+        } while (stale && !inBackground());
+      } finally {
+        refreshing = false;
+      }
+    })();
+  };
+  const stopListening = untracked(session).mesh.onSessions?.(refreshTold);
+  if (stopListening) cleanup(stopListening);
   const workspaces = createResource<{ workspaces: Workspace[] }>(() => "/api/workspaces");
   const pendingOrder = signal<readonly string[] | null>(null);
   const pendingHidden = signal<Readonly<Record<string, boolean>>>({});

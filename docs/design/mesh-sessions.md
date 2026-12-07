@@ -20,6 +20,20 @@ role that person has in the session's workspace, and what that role and the work
 | `session-create` | The person, the workspace, an ID for the new session, its title and model | The session's record |
 | `session` | The person, a session by its ID, an action, and a body where the action takes one | The action's status and answer |
 | `session-watch` | The person, a session, and the revision of its view the asker already has | A stream: the view, then what changed, for as long as the asker may read it |
+| `sessions-changed` | A workspace by its log's ID. A host sends it to a device, never the other way | `ok`: the device asks for that workspace's sessions again |
+
+- **A device that listed a host's sessions is told when they change.** A host notes, for each connection, the
+  workspaces it answered `sessions` for there (64 a connection, 256 connections), and when a session of one of them
+  starts, or its title, archived or packed mark, tool output, pull request, parent or activity changes, it sends
+  `sessions-changed` on every such connection still open, 150 ms later so that one burst is told once
+  (`apps/runner/src/mesh/session-listings.ts`). It says only which workspace changed: the device asks again, and
+  is answered as any `sessions` is. A device that refuses it as a request it doesn't know, as one from before it
+  does, isn't told of that workspace again on that connection, and still sees changes when it next asks. One that
+  was slow to answer, or that the host couldn't reach, is told again next time. The app asks once per notice, and
+  notices that come while it is asking make it ask once more when it is done, rather than cancel what it asked.
+- **Why.** The app asked for its sessions every thirty seconds, ten while one worked, so a session started or
+  renamed on a host, from its command line or another device, reached a phone on the same LAN up to half a minute
+  later, however close the host was. A device that was told asks at once.
 
 - **A workspace is named by its log's ID**, never by a Pikibun server's row. A host
   [follows a workspace that was handed over](mesh-hosts.md#handing-a-workspace-over), so it takes the ID of any log in

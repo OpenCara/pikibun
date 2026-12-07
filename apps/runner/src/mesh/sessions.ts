@@ -78,6 +78,7 @@ import { servesOn } from "../../../../packages/shared/src/mesh-trust.js";
 import { PEER_OFF, peerTurnedOff } from "../../../../packages/shared/src/mesh-peers.js";
 import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
+import { SessionListings } from "./session-listings.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
 import { FORMER_LISTED, parseFormerChoice, type FormerBrought, type FormerSession, type FormerSessions } from "../../../../packages/shared/src/mesh-former.js";
 import { WORK_MARKER } from "../session.js";
@@ -147,6 +148,11 @@ interface KeptSession {
 }
 
 interface KeptPull extends MeshSessionPull { repository: string; checkedAt: string }
+
+function listedPart(kept: KeptSession | undefined): string {
+  if (!kept) return "";
+  return JSON.stringify([kept.title, kept.archivedAt, kept.packedAt, kept.brief, kept.pull?.url, kept.pull?.state, kept.parent, kept.archivedAt ? undefined : kept.activity]);
+}
 
 const PULL_CHECK_MS = 5 * 60_000;
 
@@ -276,6 +282,7 @@ export class MeshSessions {
   readonly #failures: FailureLog;
   readonly #ledger: AllowedLedger;
   readonly #views = new MeshViews();
+  readonly #listings: SessionListings;
   readonly #records = new Map<string, KeptSession>();
   readonly #raw = new Map<string, { at: number; view: Promise<SessionView> }>();
   readonly #followed = new Map<string, { at: number; version: number; log: string }>();
@@ -315,6 +322,7 @@ export class MeshSessions {
 
   constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, options: MeshSessionsOptions = {}) {
     this.#failures = new FailureLog(options.log);
+    this.#listings = new SessionListings(endpoint, (context, error) => this.#failures.report(context, error));
     this.#now = options.now ?? Date.now;
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
@@ -428,6 +436,7 @@ export class MeshSessions {
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
     await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), parent: origin.id, ...(brief ? { brief: true as const } : {}) },
       person, "session.created", { parent: origin.id })));
+    this.#listings.changed(workspace.id);
     return hosted;
   }
 
@@ -530,9 +539,18 @@ export class MeshSessions {
     await mkdir(folder, { recursive: true, mode: 0o700 });
     const path = join(folder, `${session}.json`);
     const { grants, events, ...marks } = kept;
+    const before = listedPart(this.#records.get(session));
     if (Object.keys(grants).length || events.length || Object.keys(marks).length) await writePrivate(path, JSON.stringify({ version: 1, grants, ...marks, events }), "replace");
     else await unlink(path).catch(() => {});
     this.#records.set(session, kept);
+    if (before !== listedPart(kept)) this.#sessionChanged(session);
+  }
+
+  #sessionChanged(session: string): void {
+    void (async () => {
+      const hosted = this.#starting.get(session) ?? await this.#runtime?.session(session);
+      if (hosted) this.#listings.changed(await this.#current(hosted.workspace));
+    })().catch(error => this.#failures.report(`Session ${session}: telling the devices that list it that it changed failed`, error));
   }
 
   #noted(kept: KeptSession, actor: string, action: string, detail: Record<string, unknown> = {}): KeptSession {
@@ -1298,7 +1316,7 @@ export class MeshSessions {
     if (standing === "unproven") throw new MeshError(403, proven ? MISPROVEN : UNPROVEN);
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
     const asker: Asker = { person: request.person, device: peer, proven: () => asked.proven() };
-    if (request.type === "sessions") return this.#list(asker, request.workspace);
+    if (request.type === "sessions") return this.#list(asker, request.workspace, asked);
     if (request.type === "session-create") return this.#start(asker, request);
     if (request.type === "session") return this.#act(asker, request, asked);
     return this.#watch(asker, request, asked);
@@ -1524,13 +1542,14 @@ export class MeshSessions {
     return refused ? stays(refused) : { ...whose, outcome: "given" };
   }
 
-  async #list(asker: Asker, named: string): Promise<MeshResponse> {
+  async #list(asker: Asker, named: string, asked: MeshAsked): Promise<MeshResponse> {
     const workspace = await this.#workspace(named);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
     if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     const sessions = await this.hosted(workspace.id);
     const creates = await this.#takes(asker.person, workspace);
     this.#allow(asker, workspace.id, LISTED);
+    if (asker.device) this.#listings.listed(asked.connection, asker.device, workspace.id);
     return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#serving().models() : [] };
   }
 
@@ -1597,6 +1616,7 @@ export class MeshSessions {
       await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(brief ? { brief: true as const } : {}),
         ...(request.name ? { naming: true as const } : {}) }, asker.person, received ? "session.received" : request.fork ? "session.forked" : "session.created",
       received ? { from: request.from!.host, session: received.binding.session.id } : request.fork ? { from: request.fork.session } : {})));
+      this.#listings.changed(workspace.id);
       return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id) } };
     } catch (error) {
       if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));
@@ -2081,6 +2101,7 @@ export class MeshSessions {
 
   async close(): Promise<void> {
     this.#stopping.abort();
+    this.#listings.close();
     if (this.#sweeping) clearInterval(this.#sweeping);
     await this.namings();
     await this.#between.close();

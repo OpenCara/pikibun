@@ -149,6 +149,7 @@ function unreferenced<T>(timer: T): T {
 
 export class MeshClient {
   readonly #listeners = new Set<() => void>();
+  readonly #sessionListeners = new Set<(host: string, workspace: string) => void>();
   readonly #timers: ReturnType<typeof setTimeout>[] = [];
   readonly #report: MeshReport;
   #attended = new Set<string>();
@@ -189,6 +190,10 @@ export class MeshClient {
         if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
         if (request.type === "bundle" || request.type === "parcel" || request.type === "lent") throw new MeshError(404, "This device keeps nothing to give or to lend: ask a host");
         if (request.type === "notifications") throw new MeshError(404, "This device sends no notifications: the host that runs a session does");
+        if (request.type === "sessions-changed") {
+          started.#sessionsChanged(peer, request.workspace);
+          return { type: "ok" };
+        }
         return logs.answer(request, peer, asked);
       },
     });
@@ -252,6 +257,17 @@ export class MeshClient {
   onChange(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => { this.#listeners.delete(listener); };
+  }
+
+  onSessionsChanged(listener: (host: string, workspace: string) => void): () => void {
+    this.#sessionListeners.add(listener);
+    return () => { this.#sessionListeners.delete(listener); };
+  }
+
+  #sessionsChanged(host: string, workspace: string): void {
+    for (const listener of [...this.#sessionListeners]) {
+      try { listener(host, workspace); } catch (error) { this.#report("Telling a screen that a host's sessions changed failed", error); }
+    }
   }
 
   #changed(): void {

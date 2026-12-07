@@ -46,6 +46,8 @@ const CODE_MINUTES = 15;
 const SHARED_PREFERENCES_MS = 60_000;
 const LISTED_MS = 2_000;
 const ASK_MS = 8_000;
+const QUICK_MS = 2_000;
+const TOLD_AFTER_MS = 100;
 const AWAY_MS = 30_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
@@ -62,11 +64,13 @@ const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+
 export interface MeshDoorOptions {
   client: MeshClient;
   askMs?: number;
+  quickMs?: number;
   now?: () => number;
 }
 
 export interface MeshDoor {
   api: Api;
+  onSessions(listener: () => void): () => void;
   follow(session: string, shown: (followed: FollowedView) => void, options?: { from?: FollowedView; brief?: boolean; signal?: AbortSignal }): Promise<MeshEnd>;
 }
 
@@ -135,7 +139,28 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const { client } = options;
   const now = options.now ?? Date.now;
   const askMs = options.askMs ?? ASK_MS;
-  const answers = new Map<string, { at: number; pending: boolean; away: boolean; found: Promise<HostSessions> }>();
+  const quickMs = Math.min(options.quickMs ?? QUICK_MS, askMs);
+  const answers = new Map<string, { at: number; pending: boolean; away: boolean; late: boolean; found: Promise<HostSessions> }>();
+  const settled = new Map<string, HostSessions>();
+  const sessionListeners = new Set<() => void>();
+  let telling: ReturnType<typeof setTimeout> | undefined;
+
+  function sessionsChanged(): void {
+    if (telling || !sessionListeners.size) return;
+    telling = setTimeout(() => {
+      telling = undefined;
+      for (const listener of [...sessionListeners]) {
+        try { listener(); } catch { }
+      }
+    }, TOLD_AFTER_MS);
+  }
+
+  client.onSessionsChanged((host, workspace) => {
+    const name = `${workspace} ${host}`;
+    if (!answers.has(name) && !settled.has(name)) return;
+    answers.delete(name);
+    sessionsChanged();
+  });
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
 
@@ -231,15 +256,42 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
       }
     })();
-    const entry = { at: now(), pending: true, away: false, found };
+    const entry = { at: now(), pending: true, away: false, late: false, found };
     answers.set(name, entry);
-    void found.then(answer => { entry.at = now(); entry.pending = false; entry.away = answer.state === "unreachable"; }, () => { if (answers.get(name) === entry) answers.delete(name); });
+    void found.then(answer => {
+      entry.at = now();
+      entry.pending = false;
+      entry.away = answer.state === "unreachable";
+      if (answers.get(name) === entry || !settled.has(name)) settled.set(name, answer);
+      if (entry.late) sessionsChanged();
+    }, () => { if (answers.get(name) === entry) answers.delete(name); });
     return found;
   }
 
   async function asked(workspace: string): Promise<HostSessions[]> {
     const { person } = await identity();
     return Promise.all((await client.hosts(workspace)).map(host => askedOf(person, host, workspace)));
+  }
+
+  async function askedQuickly(workspace: string): Promise<HostSessions[]> {
+    const { person } = await identity();
+    const hosts = await client.hosts(workspace);
+    const found = hosts.map(host => askedOf(person, host, workspace));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<"waited">(done => { timer = setTimeout(() => done("waited"), quickMs); });
+    try {
+      const answered = await Promise.all(found.map(promise => Promise.race([promise, waited])));
+      return answered.flatMap((answer, index) => {
+        if (answer !== "waited") return [answer];
+        const name = `${workspace} ${hosts[index]!.device}`;
+        const entry = answers.get(name);
+        if (entry?.pending) entry.late = true;
+        const last = settled.get(name);
+        return last ? [last] : [];
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   function forget(workspace?: string): void {
@@ -278,7 +330,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const held = await state(workspace);
     const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
     const made: SessionRecord[] = [];
-    for (const found of await asked(held.id)) {
+    for (const found of await askedQuickly(held.id)) {
       hostRow(found, held.id);
       if (found.state !== "listed") continue;
       for (const [name, known] of records) if (known.connectorId === found.host.device && known.workspaceId === held.id && !found.sessions.some(item => meshSessionName(item.id, found.host.device) === name)) records.delete(name);
@@ -1768,6 +1820,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   return {
     api,
+    onSessions(listener) {
+      sessionListeners.add(listener);
+      return () => { sessionListeners.delete(listener); };
+    },
     async follow(session, shown, followOptions = {}) {
       let at: Located;
       try { at = await locate(session); } catch (error) { throw refused(error); }
