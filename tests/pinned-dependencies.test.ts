@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (path: string) => readFileSync(`${root}${path}`, "utf8");
 const scope = "@earendil-works/";
+const releasedOnTheirOwn: ReadonlySet<string> = new Set(["@earendil-works/pi-images"]);
 
 type Manifest = Record<"dependencies" | "devDependencies" | "optionalDependencies", Record<string, string> | undefined>;
 
@@ -68,12 +69,17 @@ test("both lockfiles hold that version: pnpm-lock.yaml for the repository and np
       assert.ok(entry.version === version || entry.version.startsWith(`${version}(`), `${name} resolves to ${entry.version} in pnpm-lock.yaml's ${importer}`);
     }
   }
-  for (const [name, found] of packages) assert.deepEqual([...found], [version], `${name} in pnpm-lock.yaml's packages`);
+  for (const [name, found] of packages) {
+    if (releasedOnTheirOwn.has(name)) assert.equal(found.size, 1, `${name} in pnpm-lock.yaml's packages: one version, the one Pi's packages ask for`);
+    else assert.deepEqual([...found], [version], `${name} in pnpm-lock.yaml's packages`);
+  }
   const shrinkwrap = JSON.parse(read("packages/cli/npm-shrinkwrap.json")) as { packages: Record<string, { version?: string }> };
   const wrapped = Object.entries(shrinkwrap.packages).filter(([path]) => /(?:^|\/)node_modules\/@earendil-works\/[^/]+$/.test(path));
   assert.ok(wrapped.length >= Object.keys(scoped("packages/cli/package.json")).length, "the shrinkwrap holds the connector's Pi packages");
   for (const [path, entry] of wrapped) {
-    assert.equal(entry.version, version, `${path} in packages/cli/npm-shrinkwrap.json: regenerate it with pnpm --filter pikibun run shrinkwrap`);
+    const name = path.slice(path.lastIndexOf(scope));
+    const expected = releasedOnTheirOwn.has(name) ? [...packages.get(name) ?? []][0] : version;
+    assert.equal(entry.version, expected, `${path} in packages/cli/npm-shrinkwrap.json: regenerate it with pnpm --filter pikibun run shrinkwrap`);
   }
 });
 
