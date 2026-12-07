@@ -27,7 +27,7 @@ import { documentKind } from "../../shared/src/sources";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
-import { gitProviderHosts, gitProviders, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
+import { gitProviderHosts, gitProviders, repositoryFullName, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
 import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
@@ -700,11 +700,22 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return removed;
   }
 
-  async function accountRepositories(id: string): Promise<Record<string, unknown>> {
+  async function accountRepositories(id: string, path?: string | null): Promise<Record<string, unknown>> {
     const { accounts, hosts } = await keptAccounts();
     const kept = accounts.find(account => account.id === id);
     if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
-    return ownAsk(hosts.find(host => host.device === kept.hosts[0])!, "credential-repositories", { id });
+    const host = hosts.find(item => item.device === kept.hosts[0])!;
+    if (!path?.trim()) return ownAsk(host, "credential-repositories", { id });
+    const fullName = repositoryFullName("github", "github.com", path);
+    if (!fullName) throw invalid("That isn't a github.com repository's address or owner/name.");
+    const answer = await ownAsk(host, "credential-repositories", { id, fullName }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404 && /keeps no credential/.test(error.message)) return ownAsk(host, "credential-repositories", { id });
+      throw error;
+    });
+    const listed = Array.isArray(answer.repositories) ? answer.repositories as { fullName?: unknown }[] : [];
+    const repositories = listed.filter(item => typeof item?.fullName === "string" && item.fullName.toLowerCase() === fullName.toLowerCase());
+    if (!repositories.length) throw new ApiError(404, "not_found", `GitHub has no repository ${fullName}, or this account can't read it.`);
+    return { repositories, truncated: false };
   }
 
   interface NotifyConfig { host: OwnHost; said: Record<string, unknown> }
@@ -923,7 +934,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { status: "connected", account: { id: made.id, provider: "github", host: "github.com", organization: "", login: String(made.account), createdAt: typeof made.createdAt === "string" ? made.createdAt : null } };
     },
     "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
-    "GET /api/git/accounts/:account/repositories": async ({ params }) => accountRepositories(params.account!),
+    "GET /api/git/accounts/:account/repositories": async ({ params, query }) => accountRepositories(params.account!, query.get("path")),
     "GET /api/served-hosts": async () => ({ hosts: (await client.servedHosts()).map(device => ({ connectorId: device })) }),
     "PUT /api/served-hosts/:host": async ({ params }) => {
       await client.serveOn(key(params.host, "A host"), true);
@@ -1187,14 +1198,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       forget(held.id);
       return { withdrawn };
     },
-    "GET /api/workspaces/:workspace/connections/:connection/repositories": async ({ params }) => {
+    "GET /api/workspaces/:workspace/connections/:connection/repositories": async ({ params, query }) => {
       const held = await state(params.workspace!);
       const { person } = await identity();
       const offer = held.state.offers.find(item => item.id === params.connection);
       const lent = offer && offeredCredential(offer);
       if (!offer || !lent) throw new ApiError(404, "not_found", "That workspace was lent no such account.");
       if (offer.member !== person) throw new ApiError(403, "refused", "Only its lender's hosts read with a lent account, so only its lender lists what it reaches.");
-      return accountRepositories(lent.id);
+      return accountRepositories(lent.id, query.get("path"));
     },
     "GET /api/me": async () => ({ user: profile(await identity()) }),
     "PATCH /api/me": async ({ body }) => {
