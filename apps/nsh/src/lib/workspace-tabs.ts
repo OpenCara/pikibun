@@ -1,12 +1,13 @@
 import { signal } from "nsh";
 
-export type WorkspaceTab = "overview" | "sources" | "agents" | "sessions";
+export type WorkspaceTab = "overview" | "sources" | "agents" | "sessions" | "network";
 
 export const workspaceTabs: readonly { value: WorkspaceTab; label: string; hint: string }[] = [
   { value: "overview", label: "Overview", hint: "Its name, its people and its data" },
   { value: "sources", label: "Sources", hint: "What sessions work on, and how they push" },
   { value: "agents", label: "Agents", hint: "What agents can use and reach: extensions, tools, the network and GitHub" },
   { value: "sessions", label: "Sessions", hint: "How sessions run and are kept: schedules, transcripts, caches and storage" },
+  { value: "network", label: "Network", hint: "The workspace as a network: its members' devices, requests to join and the relays they use" },
 ];
 
 export function isWorkspaceTab(value: unknown): value is WorkspaceTab {

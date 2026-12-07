@@ -17,7 +17,7 @@ async function openSettings(section: string, overrides: Record<string, unknown> 
   return app;
 }
 
-async function openWorkspace(app: { waitFor(target: string): Promise<unknown>; press(target: string): Promise<unknown> }, tab?: "sources" | "agents" | "sessions") {
+async function openWorkspace(app: { waitFor(target: string): Promise<unknown>; press(target: string): Promise<unknown> }, tab?: "sources" | "agents" | "sessions" | "network") {
   await app.waitFor("id:workspace-w1");
   await app.press("id:workspace-w1");
   await app.waitFor("id:workspace-tab-overview");
@@ -175,6 +175,40 @@ describe("settings", () => {
     await app.waitFor("text:Saved. Everyone you share a workspace with reads this name.");
     expect(bodyOf(app, "PATCH", `${ORIGIN}/api/me`)).toEqual({ displayName: "Countess Ada" });
     expect(app.shows("id:profile-git-waits")).toBe(true);
+  });
+
+  test("Profile's Network tab shows the person as a network by their ID, with which of their hosts this device reaches, and the relays in use", async () => {
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [
+        { id: "d1", name: "Ada's iPhone", kind: "app", you: true, reached: true, removable: true },
+        { id: "c1", name: "ada-mac", kind: "host", you: false, reached: true, removable: true },
+        { id: "c9", name: "ada-pi", kind: "host", you: false, reached: false, removable: true },
+      ], enrolled: true, enrols: true, recovery: true, leaving: [] } },
+      [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: null, inUse: "default" } },
+    });
+    await app.waitFor("id:profile-tab-profile");
+    expect(app.shows("id:profile-network")).toBe(false);
+    await app.press("id:profile-tabs-network");
+    await app.waitFor("id:profile-tab-network");
+    await app.waitFor("id:profile-network-device-ada-mac");
+    expect(app.shows("id:profile-display-name")).toBe(false);
+    expect(app.texts().join(" ")).toContain("Network ID");
+    await app.waitUntil(() => app.texts().some(text => text.startsWith("Online · Host")));
+    expect(app.texts().some(text => text.startsWith("Hasn't said where it is reached · Host"))).toBe(true);
+    expect(app.texts().some(text => text.startsWith("This device · App"))).toBe(true);
+    await app.waitFor("text:1 of 2 reached from this device");
+    await app.waitFor("text:iroh's public relays");
+    await app.press("id:profile-network-relays-open");
+    await app.waitFor("id:settings-relays");
+  });
+
+  test("Search opens the Network tab of the profile", async () => {
+    const app = await openSettings("appearance");
+    await app.waitFor("id:appearance-scheme");
+    await app.type("id:settings-search", "your network");
+    await app.waitFor("id:settings-result-profile-setting-your-network");
+    await app.press("id:settings-result-profile-setting-your-network");
+    await app.waitFor("id:profile-tab-network");
   });
 
   test("Profile signs in to GitHub by a code its host asks GitHub for, and shows the account the host keeps", async () => {
@@ -556,7 +590,7 @@ describe("settings", () => {
     await app.waitFor("id:relays-workspaces-none");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer."));
-    expect(texts()).toContain("Settings → Workspaces → the workspace → Relays");
+    expect(texts()).toContain("Settings → Workspaces → the workspace → Network → Relays");
     for (const retired of ["id:relays-save", "id:relays-mode-named", "id:relays-default", "id:relays-url"]) expect(app.shows(retired)).toBe(false);
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
   });
@@ -599,7 +633,7 @@ describe("settings", () => {
         return { body: view() };
       },
     });
-    await openWorkspace(app);
+    await openWorkspace(app, "network");
     await app.waitFor("id:workspace-relays");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("Pikibun's public relay relay.pikibun.com, the default"));
@@ -645,7 +679,7 @@ describe("settings", () => {
         return { body: view() };
       },
     });
-    await openWorkspace(app);
+    await openWorkspace(app, "network");
     await app.waitFor("id:workspace-relays");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("relay.pikibun.com, the default"));
@@ -870,6 +904,7 @@ describe("settings", () => {
       sources: ["workspace-sources", "workspace-connections", "workspace-push-access"],
       agents: ["workspace-extensions", "workspace-tool-groups", "workspace-network", "workspace-github-reach", "workspace-memory"],
       sessions: ["workspace-schedules", "workspace-cache-warming", "workspace-database"],
+      network: ["workspace-mesh-network", "workspace-relays"],
     };
     const everyPart = Object.values(tabs).flat();
     for (const [tab, parts] of Object.entries(tabs)) {
@@ -968,7 +1003,7 @@ describe("settings", () => {
       [`PUT ${ORIGIN}/api/workspaces/w1/network/devices/d1`]: { body: { told: { peers: 1, reached: 1 } } },
       [`PUT ${ORIGIN}/api/workspaces/w1/network/requests`]: { body: { told: { peers: 1, reached: 1 } } },
     });
-    await openWorkspace(app);
+    await openWorkspace(app, "network");
     await app.waitFor("id:workspace-mesh-network");
     await app.waitFor("id:network-device-Laptop");
     expect(app.texts().join(" ")).toContain("Network ID");

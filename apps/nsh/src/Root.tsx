@@ -10,6 +10,7 @@ import { CommandsContext, createCommandRegistry, type AppCommand, type CommandRe
 import { auth, restore, session } from "./lib/auth";
 import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
 import { isWorkspaceTab, shownWorkspaceTab, showWorkspaceTab, type WorkspaceTab } from "./lib/workspace-tabs";
+import { isProfileTab, showProfileTab } from "./lib/profile-tabs";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
 import { NewSessionForm } from "./screens/NewSession";
 import { OpenSession } from "./screens/OpenSession";
@@ -121,6 +122,7 @@ function Shell() {
   }
   function openSettingsAt(target: SettingsTarget) {
     if (target.section === "workspaces" && target.id && target.tab) showWorkspaceTab(target.id, target.tab as WorkspaceTab);
+    if (target.section === "profile" && isProfileTab(target.tab)) showProfileTab(target.tab);
     openSettings(target.section, target.id);
   }
   function leaveSettings() {

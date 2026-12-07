@@ -139,8 +139,6 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <If when={admin()}><Presets workspace={workspace()} /></If>
       <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
       <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
-      <NetworkSection workspace={workspace()} owner={role() === "owner"} />
-      <WorkspaceRelaysSection workspace={workspace()} />
       <WorkspaceExport workspace={workspace()} />
       <Leaving workspace={workspace()} go={props.go} />
     </>
@@ -181,7 +179,13 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <WorkspaceDatabaseHomeSection workspace={workspace()} />
     </>
   );
-  const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, sessions };
+  const network = () => (
+    <>
+      <NetworkSection workspace={workspace()} owner={role() === "owner"} />
+      <WorkspaceRelaysSection workspace={workspace()} />
+    </>
+  );
+  const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, sessions, network };
   return (
     <View testID="settings-workspaces" style={{ flex: 1 }}>
       <View style={{ paddingTop: 16, borderBottomWidth: 1, borderColor: palette().border }}>

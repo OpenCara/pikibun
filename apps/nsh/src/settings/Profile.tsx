@@ -1,4 +1,4 @@
-import { effect, openUrl, platform, signal, untracked, View } from "nsh";
+import { effect, openUrl, platform, Scroll, signal, untracked, View } from "nsh";
 import type { UserProfile } from "../../../../packages/shared/src/types";
 import { encodeQr } from "../lib/qr";
 import { findMeshRow, meshRefusal, segment, toldText, type MeshDeviceRow, type MeshDevices, type MeshTold } from "../shared";
@@ -10,7 +10,10 @@ import { createAction, createResource } from "../lib/resource";
 import { saveTextFile, type SavedFile } from "../lib/files";
 import { inTerminal } from "../lib/terminal";
 import { Field, TextField } from "../form";
-import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, ResourceState, Row, Section, Small } from "../ui";
+import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, ResourceState, Row, Section, Segmented, Small } from "../ui";
+import { control, layout, palette } from "../theme";
+import { profileTabs, takeProfileTab, type ProfileTab } from "../lib/profile-tabs";
+import { ProfileNetwork } from "./profile-network";
 import { ConnectedAccountsSection } from "./accounts";
 import { SectionPage, SettingsActions, type SectionProps } from "./parts";
 import { AppUpdateRows } from "../components/AppUpdate";
@@ -278,7 +281,37 @@ function BackupSection() {
   );
 }
 
-export function Profile(_props: SectionProps) {
+export function Profile(props: SectionProps) {
+  const tab = signal<ProfileTab>("profile");
+  effect(() => {
+    const wanted = takeProfileTab();
+    if (wanted) untracked(() => tab.set(wanted));
+  });
+  return (
+    <View testID="settings-profile" style={{ flex: 1 }}>
+      <View style={{ paddingTop: 16, borderBottomWidth: 1, borderColor: palette().border }}>
+        <View style={{ width: "100%", maxWidth: layout.content, alignSelf: "center", gap: 10, paddingHorizontal: 24, paddingBottom: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", minHeight: control.small }}>
+            <Scroll horizontal scrollbar={false} style={{ flex: 1 }}>
+              <Segmented<ProfileTab> small testID="profile-tabs" value={tab()} onChange={value => tab.set(value)}
+                options={profileTabs.map(item => ({ value: item.value, label: item.label }))} />
+            </Scroll>
+          </View>
+          <Small testID="profile-tab-hint">{profileTabs.find(item => item.value === tab())!.hint}</Small>
+        </View>
+      </View>
+      <Each of={[tab()]} key={value => value}>
+        {current => (
+          <SectionPage testID={`profile-tab-${current()}`}>
+            <If when={current() === "network"} else={<ProfileDetails />}><ProfileNetwork go={props.go} /></If>
+          </SectionPage>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function ProfileDetails() {
   const user = () => session().user;
   const displayName = signal(user().displayName);
   const action = createAction();
@@ -290,7 +323,7 @@ export function Profile(_props: SectionProps) {
     }, "Saved. Everyone you share a workspace with reads this name.");
   }
   return (
-    <SectionPage testID="settings-profile">
+    <>
       <View style={{ gap: 32 }}>
         <Section title="You" info="Your name is a setting in your own log, which everyone you share a workspace with reads. Nothing private goes in it.">
           <CardBody>
@@ -312,6 +345,6 @@ export function Profile(_props: SectionProps) {
         <AppUpdateRows />
         <Row testID="app-platform" title="Platform" trailing={`${platform.os} ${platform.version} · ${inTerminal ? "terminal" : platform.desktop ? "desktop" : platform.idiom}`} />
       </Section>
-    </SectionPage>
+    </>
   );
 }

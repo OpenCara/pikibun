@@ -59,6 +59,12 @@ leaving them is one row in the same spot as the app's name: **Back to app**.
   apps title theirs, and the list keeps its scroll position when a row is chosen.
 - A workspace's **Delete workspace** moved from its first section to a **Danger zone** at the end of its Overview tab,
   as a host's page has, since destructive actions don't belong at the top.
+- A workspace's **Network** tab holds what makes it a network: its ID, its members' devices and which of them this
+  device reaches, requests to join, and the relays its owners and admins name. Network access, what agents reach,
+  stays under Agents.
+- **Profile** has two tabs, as a workspace's page has: **Profile** (name, devices, recovery, backup, accounts) and
+  **Network**, the person as a network by their ID: each of their devices, whether this device reaches each host and
+  how, and the relays in use. Search reaches the Network tab (`profileSettings` in `search.ts`).
 
 The two sets the settings come in, the server's and this device's, are unchanged: see
 [local hosts](local-hosts.md#the-two-sets).
