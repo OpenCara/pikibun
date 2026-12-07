@@ -416,6 +416,18 @@ export class GitHubApi {
     return { repositories: found.slice(0, most), truncated: truncated || found.length > most };
   }
 
+  async repository(fullName: string): Promise<{ repositories: { id: string; fullName: string; defaultBranch: string; private: boolean }[]; truncated: boolean }> {
+    let value: Record<string, unknown>;
+    try { value = record((await this.get(`/repos/${fullName}`, 1024 * 1024)).value); }
+    catch (error) {
+      if (error instanceof RunnerError && error.status === 404) throw new RunnerError(404, `GitHub has no repository ${fullName}, or this account can't read it`);
+      throw error;
+    }
+    const found = string(value.full_name);
+    if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(found)) throw new RunnerError(502, "GitHub returned an unexpected repository");
+    return { repositories: [{ id: String(integer(value.id) ?? found), fullName: found, defaultBranch: string(value.default_branch) || "main", private: value.private === true }], truncated: false };
+  }
+
   async defaultBranch(fullName: string): Promise<string> {
     const branch = record((await this.get(`/repos/${fullName}`, 1024 * 1024)).value).default_branch;
     if (typeof branch !== "string" || !branch) throw new RunnerError(502, "GitHub returned an unexpected repository");

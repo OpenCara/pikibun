@@ -124,11 +124,16 @@ export class OwnRequests {
       return this.forget(id);
     }
     if (action === "credential-repositories") {
-      const id = fields(body, ["id"])?.id;
-      const credential = (await this.credentials.list()).find(item => item.id === id);
+      const input = fields(body, ["id", "fullName"]);
+      const fullName = input?.fullName;
+      if (fullName !== undefined && (typeof fullName !== "string" || !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(fullName))) {
+        throw new RunnerError(400, "A repository is looked up by its owner/name");
+      }
+      const credential = (await this.credentials.list()).find(item => item.id === input?.id);
       if (!credential) throw new RunnerError(404, "This host keeps no credential with that ID");
       if (credential.provider !== "github") throw new RunnerError(501, "An account's repositories are listed for github.com alone: add a repository by its address");
-      return new GitHubApi(credential.token).repositories();
+      const api = new GitHubApi(credential.token);
+      return fullName ? api.repository(fullName) : api.repositories();
     }
     if (action === "preferences") {
       const theirs = parseKeptPreferences(fields(body, ["preferences"])?.preferences);

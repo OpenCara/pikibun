@@ -719,11 +719,17 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.host !== "api.github.com") return real(input, init);
     assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
+    if (url.pathname === "/repos/quabug/black-eight") return Response.json({ id: 9, full_name: "quabug/black-eight", default_branch: "main", private: false });
     return Response.json(url.pathname === "/user/repos" ? [{ id: 7, full_name: "ada/engine", default_branch: "trunk", private: true }, { id: 8, full_name: "not a name", default_branch: "main" }] : {}, { status: url.pathname === "/user/repos" ? 200 : 404 });
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = real; });
   assert.deepEqual(await ana.api(`/api/git/accounts/${made.id}/repositories`), { repositories: [{ id: "7", fullName: "ada/engine", defaultBranch: "trunk", private: true }], truncated: false },
     "what a token reaches is asked of GitHub by the host that keeps it");
+  const lookup = (address: string) => ana.api(`/api/git/accounts/${made.id}/repositories?path=${encodeURIComponent(address)}`);
+  assert.deepEqual(await lookup("https://github.com/quabug/black-eight"), { repositories: [{ id: "9", fullName: "quabug/black-eight", defaultBranch: "main", private: false }], truncated: false },
+    "a repository looked up by its address is that repository, not the first one the token reaches");
+  await assert.rejects(lookup("https://github.com/ada/missing"), (error: unknown) => error instanceof ApiError && error.status === 404 && /ada\/missing/.test(error.message));
+  await assert.rejects(lookup("not a repository"), refused(400, "invalid_input"));
 
   assert.deepEqual(await ana.api("/api/trusted-hosts"), { hosts: [] });
   await assert.rejects(ana.api(`/api/trusted-hosts/${other.device}`, { method: "PUT" }), refused(404, "refused", /isn't one of your hosts/));
