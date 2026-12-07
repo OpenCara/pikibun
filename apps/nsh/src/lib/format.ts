@@ -29,11 +29,6 @@ export function formatTokens(tokens: number): string {
 
 const tokenSuffixes: Readonly<Record<string, number>> = { "": 0, k: 3, m: 6 };
 
-/**
- * A token count as typed: digits, optionally with a decimal part and a K (thousand) or M (million) suffix, any case,
- * such as `20000`, `20,000`, `600K`, `0.1M` or `1.5m`. Exact: `undefined` for text that isn't a whole number of tokens
- * (`1.2345K`), or isn't a count at all.
- */
 export function parseTokens(value: string): number | undefined {
   const match = /^(\d*)(?:\.(\d*))?([km]?)$/i.exec(value.trim().replace(/[,_\s]/g, ""));
   if (!match) return undefined;

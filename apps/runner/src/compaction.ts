@@ -37,11 +37,6 @@ export function hostCompaction(host: CompactionSettings | undefined, models: Ite
   return { ...host, modelOverrides };
 }
 
-/**
- * Where pi-durable starts compacting, as its generation does: it blocks to compact above the window less the reserve,
- * and starts a background compaction `backgroundTokens` earlier (32K by default), which is the first one a growing
- * conversation meets.
- */
 export function compactionThreshold(settings: CompactionSettings | undefined, model: { provider: string; modelId: string }, contextWindow: number | undefined): number | undefined {
   if (!Number.isSafeInteger(contextWindow) || contextWindow! <= 0) return undefined;
   const override = settings?.modelOverrides?.[`${model.provider}/${model.modelId}`];
