@@ -15,6 +15,7 @@ import { permissions, workspaceRoles, type ModelDefinition, type Permission, typ
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import { offeredDatabase, type WorkspaceScheduleRow } from "../../shared/src/workspace-database";
 import { parseStartRepositories } from "../../shared/src/mesh";
+import { decodeShareToken, shareUrl } from "../../shared/src/share-link";
 import { AUTO_MODE_SOURCE, autoModeModels } from "../../shared/src/auto-mode";
 import { extensionSwitchOn } from "../../shared/src/piki-extensions";
 import { workspaceExtensions } from "../../shared/src/mesh-offers";
@@ -584,6 +585,20 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       change.model = { provider: model[2], modelId: model[3] };
     }
     return change;
+  }
+
+  async function shareAsk(text: string | null, action: "session" | "view"): Promise<Record<string, unknown>> {
+    const token = decodeShareToken(text);
+    if (!token) throw new ApiError(404, "not_found", "This link doesn't open a session.");
+    let answer;
+    try { answer = await client.askShare(token.address, token.session, token.secret, action); }
+    catch (error) {
+      if (error instanceof MeshError) throw new ApiError(error.status, error.status === 404 ? "not_found" : "host_unreachable", error.message);
+      throw error;
+    }
+    const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
+    if (answer.status >= 400) throw new ApiError(answer.status, answer.status === 404 ? "not_found" : "refused", typeof said.error === "string" ? said.error : "The session's host refused that.");
+    return said;
   }
 
   async function manages(held: WorkspaceLogState): Promise<boolean> {
@@ -1580,6 +1595,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { settings: { anyRepository: await client.githubReach(held.id) } };
     },
     "GET /api/sessions/:session/pull-request": async ({ params }) => act(params.session!, "pull-request"),
+    ...Object.fromEntries((["GET", "PUT", "DELETE"] as const).map(method => [`${method} /api/sessions/:session/link`, async ({ params }: { params: Record<string, string | undefined> }) => {
+      const at = await locate(params.session!);
+      const said = await act(params.session!, "link", { op: method === "GET" ? "get" : method === "PUT" ? "create" : "revoke" }) as { link?: { secret: string; createdAt: string } | null };
+      return { link: said.link ? { url: shareUrl({ address: at.address, session: at.session, secret: said.link.secret }), createdAt: said.link.createdAt } : null };
+    }])),
+    "GET /api/shared": async ({ query }) => shareAsk(query.get("token"), "session"),
+    "GET /api/shared/view": async ({ query }) => shareAsk(query.get("token"), "view"),
     "GET /api/workspaces/:workspace/memory": async ({ params }) => {
       const held = await state(params.workspace!);
       if (!await client.databaseHome(held.id)) {

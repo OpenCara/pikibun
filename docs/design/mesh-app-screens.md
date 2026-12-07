@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 82 are asked of a host, 2 are kept on the device, 48 are gone, and 38 wait (0 for step 7, 10 for an open question, and 28 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
+The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 87 are asked of a host, 2 are kept on the device, 48 are gone, and 33 wait (0 for step 7, 5 for an open question, and 28 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (91)
 
@@ -104,7 +104,7 @@ The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now
 | `GET, PUT /api/workspaces/:workspace/auto-mode/models` | The models a member lets Auto choose for their own messages in a workspace, a setting in their log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (86)
+### Asked of a host (91)
 
 | The app asks | What it is |
 |---|---|
@@ -168,6 +168,9 @@ The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now
 | `GET /api/sessions/:session/export` | A session's export, made by its host for whoever may read the session: its conversation, its record, its activity, and the messages and schedules it has |
 | `GET /api/sessions/:session/connections` | The sessions a session started and the messages between it and others, on its host |
 | `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |
+| `GET, PUT, DELETE /api/sessions/:session/link` | A session's read-only share link: a secret its host keeps beside the session's roles, which its owner makes and its owner or a manager turns off |
+| `GET /api/shared` | The session a share link opens, asked of its host with the link's secret: its title, its owner's name and whether it is archived |
+| `GET /api/shared/view` | What a share link's reader sees: the session's shared conversation, as a viewer would, without side asks or who sent each message |
 | `GET /api/notifications/config` | A person's notification preferences and the browsers told of them, kept by their own hosts, with the Web Push key of the one that pushes to their browsers |
 | `PUT /api/notifications/preferences` | Which events a person is told of, and whether sessions' titles show, kept by each of their own hosts |
 | `POST /api/notifications/devices` | A browser's push subscription, kept by one of its person's own hosts, which sends it Web Push itself. The iPhone and iPad app is refused: nothing pushes to it |
@@ -223,7 +226,7 @@ The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (38)
+### Waiting (33)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -238,7 +241,7 @@ The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now
 | `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Nothing planned |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Nothing planned |
 | `GET /api/sessions/:session/pull-request` | A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state | Nothing planned |
-| `PUT /api/sessions/:session/audience-sharing`<br>`GET, PUT, DELETE /api/sessions/:session/link`<br>`GET /api/shared`<br>`GET /api/shared/view`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
+| `PUT /api/sessions/:session/audience-sharing`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
 <!-- the map ends -->
 
 ## The screens

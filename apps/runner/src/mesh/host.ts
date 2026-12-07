@@ -180,6 +180,7 @@ export class HostMesh {
         if (request.type === "lent") return sessions.lent(request, peer, asked);
         if (request.type === "between") return sessions.between(request, peer, asked);
         if (request.type === "database") return sessions.database(request, peer, asked);
+        if (request.type === "share") return sessions.shareLink(request);
         if (request.type === "sessions-changed") throw new MeshError(404, "A host asks the hosts that run sessions for them: it isn't told when they change");
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);

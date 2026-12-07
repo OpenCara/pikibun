@@ -192,7 +192,7 @@ export class MeshClient {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
         if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
-        if (request.type === "between" || request.type === "database") throw new MeshError(404, "This device runs no sessions: ask the host that runs them");
+        if (request.type === "between" || request.type === "database" || request.type === "share") throw new MeshError(404, "This device runs no sessions: ask the host that runs them");
         if (request.type === "bundle" || request.type === "parcel" || request.type === "lent") throw new MeshError(404, "This device keeps nothing to give or to lend: ask a host");
         if (request.type === "notifications") throw new MeshError(404, "This device sends no notifications: the host that runs a session does");
         if (request.type === "sessions-changed") {
@@ -681,6 +681,11 @@ export class MeshClient {
 
   async setNetwork(workspace: string, policy: unknown): Promise<Announced & { policy: NetworkPolicy }> {
     return this.#done(this.logs.setNetwork(await this.logs.current(workspace), policy));
+  }
+
+  async askShare(host: MeshAddress, session: string, secret: string, action: "session" | "view"): Promise<{ status: number; body: unknown }> {
+    const answer = await this.endpoint.ask(host, { type: "share", session, secret, action }, "session", { timeoutMs: 20_000 });
+    return { status: answer.status, body: answer.body };
   }
 
   async databaseHome(workspace: string): Promise<{ device: string; member: string; name?: string; address?: MeshAddress } | undefined> {

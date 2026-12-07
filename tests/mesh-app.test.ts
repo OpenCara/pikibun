@@ -1002,6 +1002,32 @@ test("a new session may name the workspace's repositories it starts on, each at 
   assert.deepEqual(await put(ana.api, `/api/workspaces/${ws}/github-reach`, { anyRepository: true }), { settings: { anyRepository: true } });
 });
 
+test("a session's owner shares it by a read-only link, which anyone's device opens through its host with the link's secret, until it is turned off", sessions, async t => {
+  const shared = await host(t, "Ana's host", { serves: true });
+  const [ana, stranger] = await Promise.all([app(t, "Ana's phone"), app(t, "A stranger's browser")]);
+  await ana.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding the workspace");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "Shared work" })).session;
+  await post(ana.api, `/api/sessions/${made.id}/submit`, { content: "Make the widget blue", requestId: "share-1" });
+  await shown(ana, made.id, view => !view.busy && view.entries.some(entry => entry.role === "assistant"));
+  await post(ana.api, `/api/sessions/${made.id}/ask`, { content: "A side question nobody else sees", requestId: "share-2" }).catch(() => undefined);
+  assert.deepEqual(await ana.api(`/api/sessions/${made.id}/link`), { link: null });
+  const link = (await put<{ link: { url: string; createdAt: string } }>(ana.api, `/api/sessions/${made.id}/link`)).link;
+  assert.match(link.url, /^https:\/\/pikibun\.com\/#\/shared\/[A-Za-z0-9_-]+$/);
+  const token = link.url.split("/#/shared/")[1]!;
+  const opened = await stranger.api<{ session: { title: string; ownerName: string; status: string } }>(`/api/shared?token=${token}`);
+  assert.deepEqual([opened.session.title, opened.session.status], ["Shared work", "ready"], "a device that is nobody's opens it, through the session's host");
+  const view = (await stranger.api<{ view: { busy: boolean; entries: { text: string; actorId?: string }[] } }>(`/api/shared/view?token=${token}`)).view;
+  assert.ok(view.entries.some(entry => entry.text === "Make the widget blue"), "the shared conversation");
+  assert.ok(!view.entries.some(entry => entry.text.includes("side question")), "never a side ask");
+  assert.ok(view.entries.every(entry => entry.actorId === undefined), "nor who sent each message");
+  await assert.rejects(stranger.api(`/api/shared?token=${token.slice(0, -4)}AAAA`), refused(404, "not_found"));
+  await api(ana, "DELETE", `/api/sessions/${made.id}/link`);
+  await assert.rejects(stranger.api(`/api/shared/view?token=${token}`), refused(404, "not_found", /turned it off/), "a link turned off opens nothing at once");
+});
+
 async function servesOnFor(host: Host, person: string, device: string): Promise<boolean> {
   const user = await host.logs.store.user(person);
   return Object.entries(user?.settings ?? {}).some(([key, value]) => key.startsWith("served.") && value === true && key.endsWith(Array.from(Buffer.from(device, "base64url"), byte => byte.toString(16).padStart(2, "0")).join("")));

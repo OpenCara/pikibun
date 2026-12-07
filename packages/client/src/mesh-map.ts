@@ -243,9 +243,9 @@ host("POST", `${S}/schedules/:schedule/run`, "A session's schedules, kept and ru
 waits("later", "GET", `${S}/pull-request`, "A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state");
 const shared = "A page for someone who is no member";
 waits("open", "PUT", `${S}/audience-sharing`, shared);
-waits("open", "GET PUT DELETE", `${S}/link`, shared);
-waits("open", "GET", "/api/shared", shared);
-waits("open", "GET", "/api/shared/view", shared);
+host("GET PUT DELETE", `${S}/link`, "A session's read-only share link: a secret its host keeps beside the session's roles, which its owner makes and its owner or a manager turns off");
+host("GET", "/api/shared", "The session a share link opens, asked of its host with the link's secret: its title, its owner's name and whether it is archived");
+host("GET", "/api/shared/view", "What a share link's reader sees: the session's shared conversation, as a viewer would, without side asks or who sent each message");
 waits("open", "GET", "/api/shared/artifacts", shared);
 host("GET", "/api/notifications/config", "A person's notification preferences and the browsers told of them, kept by their own hosts, with the Web Push key of the one that pushes to their browsers");
 host("PUT", "/api/notifications/preferences", "Which events a person is told of, and whether sessions' titles show, kept by each of their own hosts");

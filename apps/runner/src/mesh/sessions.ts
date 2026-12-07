@@ -1,5 +1,5 @@
 import type { HostFacet } from "./host-settings.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,7 +19,7 @@ import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
 import { isPersonal, PERSONAL_BROWSER, PERSONAL_MOVE, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
-  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshDatabaseRequest, type MeshModel, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshDatabaseRequest, type MeshModel, type MeshShareRequest, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
   type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -42,6 +42,7 @@ import { cleanTitle, namesSession, sessionTitleRequest } from "../../../../packa
 import type { SessionsToolRequest, SessionsToolResult } from "../../../../packages/shared/src/cross-session.js";
 import { SessionsBetween, type AwayHost, type BetweenHost } from "./between.js";
 import { HostDatabase } from "./database.js";
+import { managesSession } from "../../../../packages/shared/src/policy.js";
 import { forgeApi } from "./forges.js";
 import { redactSecrets } from "../../../../packages/shared/src/redaction.js";
 import { githubReachOn } from "../../../../packages/shared/src/github-reach.js";
@@ -166,6 +167,7 @@ interface KeptSession {
   archivedAt?: string;
   packedAt?: string;
   activity?: SessionActivity;
+  share?: { secret: string; createdAt: string };
   events: SessionEvent[];
 }
 
@@ -204,6 +206,8 @@ function keptSession(value: unknown): KeptSession {
   if (pull) kept.pull = pull;
   if (typeof input.parent === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z0-9_-]{43})?$/.test(input.parent)) kept.parent = input.parent;
   if (input.brief === true) kept.brief = true;
+  const share = input.share && typeof input.share === "object" && !Array.isArray(input.share) ? input.share as Record<string, unknown> : undefined;
+  if (share && typeof share.secret === "string" && /^[A-Za-z0-9_-]{43}$/.test(share.secret) && typeof share.createdAt === "string" && share.createdAt.length <= 40) kept.share = { secret: share.secret, createdAt: share.createdAt };
   if ((sessionActivities as readonly unknown[]).includes(input.activity)) kept.activity = input.activity as SessionActivity;
   for (const key of ["archivedAt", "packedAt"] as const) {
     const at = input[key];
@@ -2112,6 +2116,30 @@ export class MeshSessions {
       throw new RunnerError(400, "Invalid schedule request");
     }
     if (action === "pull-request") return this.#pullReview(hosted, kept, judged.workspace!);
+    if (action === "link") {
+      const op = input?.op ?? "get";
+      const owner = asker.person === hosted.owner;
+      if (op === "get") return { link: owner && kept.share ? { secret: kept.share.secret, createdAt: kept.share.createdAt } : null, shared: Boolean(kept.share) };
+      if (op === "create") {
+        if (!owner) throw new RunnerError(403, "Only a session's owner shares it by link");
+        if (kept.archivedAt) throw new RunnerError(409, "An archived session gets no new share link");
+        return this.#oneAtATime(hosted.id, async () => {
+          const now = await this.#record(hosted.id);
+          const share = now.share ?? { secret: randomBytes(32).toString("base64url"), createdAt: new Date(this.#now()).toISOString() };
+          if (!now.share) await this.#saveRecord(hosted.id, this.#noted({ ...now, share }, asker.person, "session.link.shared"));
+          return { link: share };
+        });
+      }
+      if (op === "revoke") {
+        if (!owner && !managesSession(asker.person, hosted.owner, judged.decision.role)) throw new RunnerError(403, "Only a session's owner, or an owner or admin of its workspace, turns its link off");
+        return this.#oneAtATime(hosted.id, async () => {
+          const { share: _share, ...rest } = await this.#record(hosted.id);
+          if (_share) await this.#saveRecord(hosted.id, this.#noted({ ...rest }, asker.person, "session.link.unshared"));
+          return { link: null };
+        });
+      }
+      throw new RunnerError(400, "A share link is read, made or turned off");
+    }
     if (action === "activity") {
       return { events: [...kept.events].reverse().map(event => ({ id: event.id, actorId: event.actor, action: event.action, detail: event.detail ?? {}, createdAt: event.at })) };
     }
@@ -2167,6 +2195,24 @@ export class MeshSessions {
       additions: file.additions ?? 0, deletions: file.deletions ?? 0, ...(file.patch ? { patch: redactSecrets(file.patch) } : {}) }));
     return { review: { pull: view, additions: files.reduce((sum, file) => sum + file.additions, 0), deletions: files.reduce((sum, file) => sum + file.deletions, 0), changedFiles: files.length,
       commits: listed.commits.map(commit => ({ sha: commit.sha, message: commit.message, author: commit.author ?? null, date: commit.date ?? "" })), files } };
+  }
+
+  async shareLink(request: MeshShareRequest): Promise<MeshResponse> {
+    const hosted = await this.#serving().session(request.session);
+    const kept = hosted ? await this.#record(hosted.id) : undefined;
+    const given = Buffer.from(request.secret);
+    const held = kept?.share ? Buffer.from(kept.share.secret) : undefined;
+    if (!hosted || !kept || !held || held.length !== given.length || !timingSafeEqual(held, given)) throw new MeshError(404, "This link doesn't open a session on this host: its owner may have turned it off");
+    const followed = await this.#workspace(hosted.workspace);
+    if (!followed || !followed.state.roles[hosted.owner]) throw new MeshError(404, "This link doesn't open a session on this host: its owner may have turned it off");
+    if (request.action === "session") {
+      const owner = plain((await this.logs.store.user(hosted.owner))?.settings.name, 60, "A Pikibun member");
+      return { type: "session", status: 200, body: { session: { title: plain(kept.title ?? hosted.title, 200, "Untitled session"), ownerName: owner, status: kept.archivedAt ? "archived" : "ready", createdAt: hosted.createdAt } } };
+    }
+    const whole = this.#views.whole(await this.#rawView(hosted.id), { brief: kept.brief === true, writes: false });
+    const shared = new Set(whole.conversations.filter(conversation => conversation.mode === "write").map(conversation => conversation.id));
+    const entries = whole.entries.filter(entry => entry.conversationId === undefined || shared.has(entry.conversationId)).map(({ actorId: _actor, ...entry }) => entry);
+    return { type: "session", status: 200, body: { view: { busy: whole.busy, entries } } };
   }
 
   async exportSession(person: string, session: string): Promise<SessionExport> {
