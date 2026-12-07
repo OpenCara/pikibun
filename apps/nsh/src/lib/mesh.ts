@@ -25,6 +25,7 @@ export interface AppMesh {
   relays?(): MeshRelays;
   follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
   onChange(listener: () => void): () => void;
+  onSessions?(listener: () => void): () => void;
 }
 
 export type MeshOpener = (name: string) => Promise<AppMesh>;
@@ -44,8 +45,10 @@ async function pageMesh(name: string): Promise<AppMesh> {
   const opened = await call<{ device: string; kind: "app" | "browser"; relays?: MeshRelays }>("mesh.open", { name });
   const relays: MeshRelays = opened.relays ?? "default";
   const listeners = new Set<() => void>();
+  const sessionListeners = new Set<() => void>();
   const views = new Map<number, (followed: FollowedView) => void>();
   host.on("mesh.change", () => { for (const listener of [...listeners]) listener(); });
+  host.on("mesh.sessions", () => { for (const listener of [...sessionListeners]) listener(); });
   host.on<{ id: number; view: FollowedView["view"]; revision: string }>("mesh.view", frame => { views.get(frame.id)?.({ view: frame.view, revision: frame.revision }); });
   let follows = 0;
   return {
@@ -73,6 +76,10 @@ async function pageMesh(name: string): Promise<AppMesh> {
     onChange(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
+    },
+    onSessions(listener) {
+      sessionListeners.add(listener);
+      return () => { sessionListeners.delete(listener); };
     },
   };
 }

@@ -99,7 +99,7 @@ Team roles:
 - Committers and reviewers: [members of OpenCara](https://github.com/orgs/OpenCara/people). Every change from anyone else is reviewed in a pull request.
 - Approvers, who approve each signing request: [owners of OpenCara](https://github.com/orgs/OpenCara/people?query=role%3Aowner).
 
-Privacy: the apps connect to the hosts of your workspaces, to the relays that carry those connections where there is no direct path (iroh's public relays unless you name others, such as Pikibun's private one; a relay sees who talks to whom, never what), to the computers on their own networks when you ask them to look for hosts there, and to the sites you choose to open from them. They send no telemetry, and transfer no information to any other networked system unless you ask them to. Your sessions, their files and your tokens are on the hosts that run them.
+Privacy: the apps connect to the hosts of your workspaces, to the relays that carry those connections where there is no direct path (Pikibun's public relay, relay.pikibun.com, which a workspace names until its owners and admins choose others or none, and iroh's public relays where none is named or it doesn't answer; a relay sees who talks to whom, never what), to the computers on their own networks when you ask them to look for hosts there, and to the sites you choose to open from them. They send no telemetry, and transfer no information to any other networked system unless you ask them to. Your sessions, their files and your tokens are on the hosts that run them.
 
 ## License
 

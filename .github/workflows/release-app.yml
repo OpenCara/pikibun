@@ -620,10 +620,10 @@ jobs:
   # `nsh package` writes the keys from this runner's Xcode before it signs (longbridge/nsh#2137); the export compliance
   # answer comes from nsh.json's `ios.infoPlist`. The job only checks that each still holds before the upload.
   #
-  # The iPhone app alone links a second Rust module, nsh-extra's `push`, for notifications while it is closed (#537):
-  # scripts/nsh.mjs adds it for `--target ios` (NSH_TARGET_MODULES) beside the mesh's, with a lock file of its own
-  # (apps/nsh/locks/ios.Cargo.lock). The module adds the `remote-notification` background mode; the `aps-environment`
-  # entitlement comes from the provisioning profile.
+  # The iPhone app links a second Rust module, nsh-extra, with `push` for notifications while it is closed (#537) and
+  # `share` for the share sheet, as the Mac and Android apps do: scripts/nsh.mjs adds it for those targets
+  # (NSH_TARGET_MODULES) beside the mesh's, with a lock file of its own (apps/nsh/locks/extra.Cargo.lock). `push` adds
+  # the `remote-notification` background mode; the `aps-environment` entitlement comes from the provisioning profile.
   ios:
     needs: [check, ci]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}

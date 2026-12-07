@@ -136,8 +136,8 @@ proposed here and still to be confirmed.
    still relay, by a plain HTTP address or through a tunnel; in the one such case measured, the peers stayed on the
    relay. Each device signs "reach me through this relay" into its user's log and an invite link carries the first
    address, so iroh's hosted lookup service isn't used. **Later, proposed**: the owner asked for a relay of the
-   project's own at `relay.pikibun.com`, first listed among the public relays and since made private, for the
-   workspaces its administrator shares it with in the console ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)),
+   project's own at `relay.pikibun.com`, first listed among the public relays, then made private, and now the public
+   relay every workspace names by default ([`relay.pikibun.com`](mesh-relays.md#relaypikibuncom)),
    and for hosts that answer the devices on their own networks that look for them, with a token that connects one
    ([Hosts on a device's networks](mesh-nearby.md)).
 
@@ -420,7 +420,7 @@ as what, is the owner's to decide. The owner decided that most of it comes back:
 | Build caches | Nothing: a session builds from what its sandbox holds |
 | Choosing a host and a model automatically (auto mode), and placing a session on the least loaded host | A person chooses a host and a model; an agent starts sessions on its own host |
 | A workspace's presets, and deleting and restoring a workspace | A member leaves; the first owner hands the workspace over |
-| Sessions a person keeps on their own computer for themselves alone (private sessions, `pikibun serve`), and portable sessions | Every host is a peer: a workspace of one member, on one's own host |
+| Sessions a person keeps on their own computer for themselves alone (private sessions, `pikibun serve`), and portable sessions | [Personal sessions](mesh-personal-sessions.md): in no workspace, on the person's own hosts, run directly on the host and answered to their devices alone |
 | A person's environment variables for their sessions | Nothing |
 | Schedules that belong to a workspace and no session, and a workspace's list of schedules | [A session's schedules](mesh-between-sessions.md#schedules), on its host |
 | Sessions, messages and schedules across hosts, from an agent | Sessions and messages are back ([across hosts](mesh-between-sessions.md#across-hosts)); schedules across hosts wait for [phase 4](mesh-brought-back.md#phase-4-a-workspaces-schedules) |

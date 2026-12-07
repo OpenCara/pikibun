@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { nearbyAnswer, type NearbyAnswer } from "../../../../packages/shared/src/mesh-nearby.js";
 import { publicRelays, type RelayPolicy } from "../../../../packages/shared/src/mesh-relays.js";
-import { RelayFollower, type RelayFollowing } from "../../../../packages/shared/src/mesh-relay-policy.js";
+import { RelayFollower, relayAnswers, type RelayFollowing } from "../../../../packages/shared/src/mesh-relay-policy.js";
 import { isMeshSessionRequest, parseMeshAddress, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
 import { MeshEndpoint, MeshError, type MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { keySigner, signingKey } from "../../../../packages/shared/src/mesh-keys.js";
@@ -65,7 +65,7 @@ export interface MeshStatus {
   updatedAt: string;
 }
 
-export const RETIRED_RELAYS = "A host's relays are no longer chosen where it runs: it uses the relays its workspaces' owners and admins name (Settings → Workspaces → Relays, or \"pikibun mesh relays WORKSPACE RELAY\"), and iroh's public relays where none does. The relays given here are ignored.";
+export const RETIRED_RELAYS = "A host's relays are no longer chosen where it runs: it uses the relays its workspaces' owners and admins name (Settings → Workspaces → Relays, or \"pikibun mesh relays WORKSPACE RELAY\"), relay.pikibun.com unless they chose others. The relays given here are ignored.";
 
 export function meshRelays(given?: readonly string[], env: string | undefined = process.env[MESH_RELAYS_ENV], warn?: (line: string) => void): MeshRelays {
   const values = given?.length ? [...given] : (env ?? "").split(",").map(value => value.trim()).filter(Boolean);
@@ -179,6 +179,7 @@ export class HostMesh {
         if (request.type === "parcel") return sessions.parcel(request, peer, asked);
         if (request.type === "lent") return sessions.lent(request, peer, asked);
         if (request.type === "between") return sessions.between(request, peer, asked);
+        if (request.type === "sessions-changed") throw new MeshError(404, "A host asks the hosts that run sessions for them: it isn't told when they change");
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
       },
@@ -214,7 +215,7 @@ export class HostMesh {
       mesh.#relays = new RelayFollower(endpoint, logs, {
         own: () => own,
         arrange: chosen => (served && chosen.includes(served.url) ? ownRelayFirst(served.url, chosen) : chosen),
-        log: hooks.log ?? stderrLine,
+        log: hooks.log ?? stderrLine, probe: url => relayAnswers(url),
         report: (context, error) => mesh.#failures.report(context, error),
       });
       reviewing.relays = mesh.#relays;

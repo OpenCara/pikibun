@@ -10,6 +10,7 @@ function mesh() {
   if (!page) return Promise.reject(new Error("The mesh is reached from a page."));
   meshPage ??= import(new URL("mesh-page.js", document.baseURI).href).then(module => module.openMeshPage({
     changed: () => events?.hostEvent("mesh.change", null),
+    sessions: () => events?.hostEvent("mesh.sessions", null),
     shown: frame => events?.hostEvent("mesh.view", frame),
   }));
   meshPage.catch(() => { meshPage = null; });

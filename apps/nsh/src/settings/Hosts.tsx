@@ -18,7 +18,7 @@ import { HostFormerSessionsSection } from "./host-former";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
 
-const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. A connected host's row says which network this device reaches it on (this computer, a LAN, Tailscale, ZeroTier or the internet) and how: directly, or through a relay, which it names and marks as iroh's public relay or a private one. Status refreshes every 10 seconds.";
+const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. A connected host's row says which network this device reaches it on (this computer, a LAN, Tailscale, ZeroTier or the internet) and how: directly, or through a relay, which it names and marks as public (Pikibun's or iroh's) or private. Status refreshes every 10 seconds.";
 
 const count = (value: number, singular: string, plural: string) => `${value} ${value === 1 ? singular : plural}`;
 const modelCount = (connector: ConnectorInfo) => {
@@ -98,8 +98,8 @@ function SharedWithYou() {
   };
   return (
     <Section title="Shared with you" testID="hosts-shared" info={sharedInfo}>
-      <If when={data.workspaces().length > 0} else={<Row title="Nothing shared with you" hint="Hosts members share into your workspaces appear here" />}>
-        <Each of={data.workspaces()} key={workspace => workspace.id}>{workspace => <WorkspaceSharedHosts workspace={workspace()} trust={trust} />}</Each>
+      <If when={data.workspaces().some(workspace => !workspace.personal)} else={<Row title="Nothing shared with you" hint="Hosts members share into your workspaces appear here" />}>
+        <Each of={data.workspaces().filter(workspace => !workspace.personal)} key={workspace => workspace.id}>{workspace => <WorkspaceSharedHosts workspace={workspace()} trust={trust} />}</Each>
       </If>
       <If when={trusted.error() || action.error() || action.notice()}><CardBody><Feedback error={trusted.error() || action.error()} notice={action.notice()} /></CardBody></If>
     </Section>
@@ -334,7 +334,7 @@ function ShareToggleRow(props: { connector: ConnectorInfo; target: ShareTarget; 
     }
   }
   const hint = () => {
-    if (props.target.personal) return `Private workspace: only ${props.owner ? "you use" : "its owner uses"} this host here`;
+    if (props.target.personal) return `Personal sessions: only ${props.owner ? "you use" : "its owner uses"} this host here, directly on it`;
     if (shared()) return "On: members can run their own sessions on this host";
     if (offer() === "offered") return "Offered: waiting for one of its owners or admins to accept";
     if (offer() === "disabled") return "Offered, and disabled by its owners and admins";
@@ -344,7 +344,7 @@ function ShareToggleRow(props: { connector: ConnectorInfo; target: ShareTarget; 
   };
   return (
     <Row testID={`host-share-${props.target.id}`} title={props.target.name} hint={hint()}
-      trailing={props.target.personal ? <Badge>Private</Badge>
+      trailing={props.target.personal ? <Badge>Personal</Badge>
         : <CheckControl testID={`host-share-toggle-${props.target.id}`} label={`Share this host with ${props.target.name}`} checked={checked()}
           disabled={props.busy || (revoked() && !offered())} onChange={value => void change(value)} />} />
   );

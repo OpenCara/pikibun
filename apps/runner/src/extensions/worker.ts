@@ -11,8 +11,9 @@ import { dataText, entryRefusal } from "./entries.js";
 import { isJsonValue } from "./json.js";
 import { loadSource, piLoader, summarizeModules, supportedEvents } from "./load.js";
 import { collectSkills, discoveredPath } from "./skills.js";
+import { extensionUsage } from "./usage.js";
 import type { AppendedHandler, CompleteHandler, CompleteRequest, ExtensionAnswer, ExtensionChannel, ExtensionMethod, ExtensionParams, ExtensionRequests, ExtensionSkill, ExtensionToolDescription,
-  RequestContext, Scoped, StoredEntry, ToolOutput } from "./protocol.js";
+  RequestContext, Scoped, StoredEntry, ToolOutput, UsedHandler } from "./protocol.js";
 
 export interface WorkerOptions {
   directory: string;
@@ -21,6 +22,7 @@ export interface WorkerOptions {
   live?: { model(): Model<string> | undefined; thinkingLevel(): string | undefined; modelRegistry?: ModelRegistry };
   complete?: CompleteHandler;
   appended?: AppendedHandler;
+  used?: UsedHandler;
 }
 
 export const FOLLOW_UPS_LIMIT = 8;
@@ -324,6 +326,13 @@ export class ExtensionWorker {
         this.options.appended?.(source, { id, timestamp: session.current.getEntry(id)?.timestamp, customType, data: text });
         return undefined;
       },
+      appendUsage: record => {
+        const usage = extensionUsage(record);
+        if (typeof usage === "string") return usage;
+        if (!this.options.used) return "this session doesn't count an extension's usage";
+        this.options.used(source, usage);
+        return undefined;
+      },
       followUp: text => {
         const run = runCall.getStore();
         if (!run || run !== this.#run) return "ended";
@@ -412,6 +421,7 @@ const OUTSIDE_A_RUN = "sendUserMessage() does nothing outside a command or a mes
 
 interface SessionActions {
   appendEntry(customType: unknown, data: unknown): string | undefined;
+  appendUsage(record: unknown): string | undefined;
   followUp(text: string): "ended" | "full" | undefined;
 }
 
@@ -424,6 +434,10 @@ function noActions(runner: ExtensionRunner, warn: (message: string) => void, thi
     appendEntry: (customType: unknown, data?: unknown) => {
       const refusal = session.appendEntry(customType, data);
       if (refusal) once(`appendEntry() kept nothing: ${refusal}`);
+    },
+    appendUsage: (record: unknown) => {
+      const refusal = session.appendUsage(record);
+      if (refusal) once(`appendUsage() recorded nothing: ${refusal}`);
     },
     sendUserMessage: (content: unknown) => {
       const sent = commandCall.getStore()?.messages;

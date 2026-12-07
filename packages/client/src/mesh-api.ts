@@ -13,6 +13,7 @@ import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
+import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
 import { takesSessions } from "./mesh-client";
@@ -26,7 +27,7 @@ import { documentKind } from "../../shared/src/sources";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
-import { gitProviderHosts, gitProviders, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
+import { gitProviderHosts, gitProviders, repositoryFullName, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
 import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
@@ -46,6 +47,8 @@ const CODE_MINUTES = 15;
 const SHARED_PREFERENCES_MS = 60_000;
 const LISTED_MS = 2_000;
 const ASK_MS = 8_000;
+const QUICK_MS = 2_000;
+const TOLD_AFTER_MS = 100;
 const AWAY_MS = 30_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
@@ -62,11 +65,13 @@ const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+
 export interface MeshDoorOptions {
   client: MeshClient;
   askMs?: number;
+  quickMs?: number;
   now?: () => number;
 }
 
 export interface MeshDoor {
   api: Api;
+  onSessions(listener: () => void): () => void;
   follow(session: string, shown: (followed: FollowedView) => void, options?: { from?: FollowedView; brief?: boolean; signal?: AbortSignal }): Promise<MeshEnd>;
 }
 
@@ -120,6 +125,8 @@ function worktreePath(value: string | null): string {
   return path;
 }
 
+const WORKSPACE_ONLY = /^\/api\/workspaces\/:workspace\/(network|network\/requests|network\/link|relays|export)$/;
+
 function parameters(pattern: string, path: string): Record<string, string> {
   const wanted = pattern.split("/");
   const given = path.split("/");
@@ -135,7 +142,28 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const { client } = options;
   const now = options.now ?? Date.now;
   const askMs = options.askMs ?? ASK_MS;
-  const answers = new Map<string, { at: number; pending: boolean; away: boolean; found: Promise<HostSessions> }>();
+  const quickMs = Math.min(options.quickMs ?? QUICK_MS, askMs);
+  const answers = new Map<string, { at: number; pending: boolean; away: boolean; late: boolean; found: Promise<HostSessions> }>();
+  const settled = new Map<string, HostSessions>();
+  const sessionListeners = new Set<() => void>();
+  let telling: ReturnType<typeof setTimeout> | undefined;
+
+  function sessionsChanged(): void {
+    if (telling || !sessionListeners.size) return;
+    telling = setTimeout(() => {
+      telling = undefined;
+      for (const listener of [...sessionListeners]) {
+        try { listener(); } catch { }
+      }
+    }, TOLD_AFTER_MS);
+  }
+
+  client.onSessionsChanged((host, workspace) => {
+    const name = `${workspace} ${host}`;
+    if (!answers.has(name) && !settled.has(name)) return;
+    answers.delete(name);
+    sessionsChanged();
+  });
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
 
@@ -163,6 +191,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function state(workspace: string): Promise<{ id: string; state: WorkspaceLogState }> {
+    const me = await client.logs.known();
+    if (me && isPersonal(workspace, me)) return { id: me, state: personalState(me) };
     const id = await client.logs.current(workspace);
     const found = await client.logs.store.workspace(id);
     if (!found) throw new ApiError(404, "not_found", "This device doesn't keep that workspace.");
@@ -173,6 +203,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const { person } = await identity();
     const kept = await client.workspaces();
     const chosen = await preferences();
+    const personal: MeshWorkspace = { id: person, name: PERSONAL_NAME, ownerId: person, role: client.logs.kind === "browser" ? "viewer" : "owner", members: 1, first: true, personal: true };
     const shown: MeshWorkspace[] = [];
     for (const item of kept) {
       if (!item.role || item.continued) continue;
@@ -184,7 +215,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       });
     }
     const place = (id: string) => { const at = chosen.order.indexOf(id); return at < 0 ? chosen.order.length : at; };
-    return shown.sort((left, right) => place(left.id) - place(right.id) || left.name.localeCompare(right.name) || (left.id < right.id ? -1 : 1));
+    return [personal, ...shown.sort((left, right) => place(left.id) - place(right.id) || left.name.localeCompare(right.name) || (left.id < right.id ? -1 : 1))];
   }
 
   const claims = new Map<string, { at: number; login: string | null }>();
@@ -231,15 +262,42 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
       }
     })();
-    const entry = { at: now(), pending: true, away: false, found };
+    const entry = { at: now(), pending: true, away: false, late: false, found };
     answers.set(name, entry);
-    void found.then(answer => { entry.at = now(); entry.pending = false; entry.away = answer.state === "unreachable"; }, () => { if (answers.get(name) === entry) answers.delete(name); });
+    void found.then(answer => {
+      entry.at = now();
+      entry.pending = false;
+      entry.away = answer.state === "unreachable";
+      if (answers.get(name) === entry || !settled.has(name)) settled.set(name, answer);
+      if (entry.late) sessionsChanged();
+    }, () => { if (answers.get(name) === entry) answers.delete(name); });
     return found;
   }
 
   async function asked(workspace: string): Promise<HostSessions[]> {
     const { person } = await identity();
     return Promise.all((await client.hosts(workspace)).map(host => askedOf(person, host, workspace)));
+  }
+
+  async function askedQuickly(workspace: string): Promise<HostSessions[]> {
+    const { person } = await identity();
+    const hosts = await client.hosts(workspace);
+    const found = hosts.map(host => askedOf(person, host, workspace));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<"waited">(done => { timer = setTimeout(() => done("waited"), quickMs); });
+    try {
+      const answered = await Promise.all(found.map(promise => Promise.race([promise, waited])));
+      return answered.flatMap((answer, index) => {
+        if (answer !== "waited") return [answer];
+        const name = `${workspace} ${hosts[index]!.device}`;
+        const entry = answers.get(name);
+        if (entry?.pending) entry.late = true;
+        const last = settled.get(name);
+        return last ? [last] : [];
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   function forget(workspace?: string): void {
@@ -267,6 +325,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
       ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
       ...(summary.parent ? { parentSessionId: parseMeshSessionName(summary.parent) ? summary.parent : meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
+      ...(summary.activity ? { activity: summary.activity } : {}),
     };
     records.set(name, made);
     return made;
@@ -277,7 +336,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const held = await state(workspace);
     const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
     const made: SessionRecord[] = [];
-    for (const found of await asked(held.id)) {
+    for (const found of await askedQuickly(held.id)) {
       hostRow(found, held.id);
       if (found.state !== "listed") continue;
       for (const [name, known] of records) if (known.connectorId === found.host.device && known.workspaceId === held.id && !found.sessions.some(item => meshSessionName(item.id, found.host.device) === name)) records.delete(name);
@@ -641,11 +700,22 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return removed;
   }
 
-  async function accountRepositories(id: string): Promise<Record<string, unknown>> {
+  async function accountRepositories(id: string, path?: string | null): Promise<Record<string, unknown>> {
     const { accounts, hosts } = await keptAccounts();
     const kept = accounts.find(account => account.id === id);
     if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
-    return ownAsk(hosts.find(host => host.device === kept.hosts[0])!, "credential-repositories", { id });
+    const host = hosts.find(item => item.device === kept.hosts[0])!;
+    if (!path?.trim()) return ownAsk(host, "credential-repositories", { id });
+    const fullName = repositoryFullName("github", "github.com", path);
+    if (!fullName) throw invalid("That isn't a github.com repository's address or owner/name.");
+    const answer = await ownAsk(host, "credential-repositories", { id, fullName }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404 && /keeps no credential/.test(error.message)) return ownAsk(host, "credential-repositories", { id });
+      throw error;
+    });
+    const listed = Array.isArray(answer.repositories) ? answer.repositories as { fullName?: unknown }[] : [];
+    const repositories = listed.filter(item => typeof item?.fullName === "string" && item.fullName.toLowerCase() === fullName.toLowerCase());
+    if (!repositories.length) throw new ApiError(404, "not_found", `GitHub has no repository ${fullName}, or this account can't read it.`);
+    return { repositories, truncated: false };
   }
 
   interface NotifyConfig { host: OwnHost; said: Record<string, unknown> }
@@ -864,7 +934,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { status: "connected", account: { id: made.id, provider: "github", host: "github.com", organization: "", login: String(made.account), createdAt: typeof made.createdAt === "string" ? made.createdAt : null } };
     },
     "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
-    "GET /api/git/accounts/:account/repositories": async ({ params }) => accountRepositories(params.account!),
+    "GET /api/git/accounts/:account/repositories": async ({ params, query }) => accountRepositories(params.account!, query.get("path")),
     "GET /api/served-hosts": async () => ({ hosts: (await client.servedHosts()).map(device => ({ connectorId: device })) }),
     "PUT /api/served-hosts/:host": async ({ params }) => {
       await client.serveOn(key(params.host, "A host"), true);
@@ -1128,14 +1198,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       forget(held.id);
       return { withdrawn };
     },
-    "GET /api/workspaces/:workspace/connections/:connection/repositories": async ({ params }) => {
+    "GET /api/workspaces/:workspace/connections/:connection/repositories": async ({ params, query }) => {
       const held = await state(params.workspace!);
       const { person } = await identity();
       const offer = held.state.offers.find(item => item.id === params.connection);
       const lent = offer && offeredCredential(offer);
       if (!offer || !lent) throw new ApiError(404, "not_found", "That workspace was lent no such account.");
       if (offer.member !== person) throw new ApiError(403, "refused", "Only its lender's hosts read with a lent account, so only its lender lists what it reaches.");
-      return accountRepositories(lent.id);
+      return accountRepositories(lent.id, query.get("path"));
     },
     "GET /api/me": async () => ({ user: profile(await identity()) }),
     "PATCH /api/me": async ({ body }) => {
@@ -1296,7 +1366,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "PUT /api/workspaces/:workspace/relays": async ({ params, body }) => {
       const held = await state(params.workspace!);
       if (Object.keys(body).some(name => name !== "relays") || (body.relays !== null && (!Array.isArray(body.relays) || body.relays.some(item => typeof item !== "string")))) {
-        throw invalid("A workspace's relays are a list of relays' addresses, or null to let each member choose theirs.");
+        throw invalid("A workspace's relays are a list of relays' addresses (empty for none, so that its members' devices use iroh's public relays), or null for the default, relay.pikibun.com.");
       }
       const given = body.relays as string[] | null;
       if (given !== null) {
@@ -1307,7 +1377,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       void client.followRelays();
       return client.workspaceRelays(held.id);
     },
-    "GET /api/relays/workspaces": async () => ({ policy: await client.relayPolicy() ?? null }),
+    "GET /api/relays/workspaces": async () => ({ policy: await client.relayPolicy() ?? null, inUse: client.relays() }),
     "POST /api/workspaces/ask": async ({ body }) => {
       const asked = await client.askToJoin(text(body.link, "A network's link", 16384).trim());
       return { ...asked, workspaceId: asked.workspace };
@@ -1758,8 +1828,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     if (!handler) throw new ApiError(501, "unbuilt", `${row.what}: the app doesn't ask the mesh for this yet.`);
     if (request.signal?.aborted) throw new DOMException("The request was given up", "AbortError");
     const body = request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {};
+    const params = parameters(row.path, plain);
+    if (params.workspace !== undefined && row.path.startsWith("/api/workspaces/:workspace") && (method !== "GET" || WORKSPACE_ONLY.test(row.path))) {
+      const me = await client.logs.known();
+      if (me && isPersonal(params.workspace, me)) throw new ApiError(409, "personal", "Your personal sessions are in no workspace: there is nothing of a workspace to change. They run on your own hosts, as you, with each host's own settings.");
+    }
     try {
-      return await handler({ params: parameters(row.path, plain), query: new URLSearchParams(at < 0 ? "" : path.slice(at + 1)), body }) as T;
+      return await handler({ params, query: new URLSearchParams(at < 0 ? "" : path.slice(at + 1)), body }) as T;
     } catch (error) {
       throw refused(error);
     }
@@ -1767,6 +1842,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   return {
     api,
+    onSessions(listener) {
+      sessionListeners.add(listener);
+      return () => { sessionListeners.delete(listener); };
+    },
     async follow(session, shown, followOptions = {}) {
       let at: Located;
       try { at = await locate(session); } catch (error) { throw refused(error); }

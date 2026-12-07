@@ -394,6 +394,12 @@ A screen learns of any of it through `onChange`, as before.
   `listed`, `refused` (with what it said), `unreachable` or `unaddressed`. Which hosts take whose sessions is
   [an offer in the workspace's log](mesh-offers.md#a-shared-host), which the app reads too; what a host offers
   (its models, whether it is up) is only the host's to say.
+- **The session list waits two seconds for a host, not eight.** A host that hasn't answered by then is listed as it
+  last answered, or left out where it never has, and the list doesn't wait for it: one host that is off, which an
+  ask waits eight seconds for, held back the sessions of a host on the same LAN that answered in milliseconds,
+  each time the app opened and every other time it asked again. When the late answer comes, the screens are told
+  to ask again (`onSessions` of the door), and so they are when a host says its sessions changed
+  ([`sessions-changed`](mesh-sessions.md#what-a-request-names)).
 - **The app chooses a session's ID**, from 128 random bits, so that asking twice starts one session
   ([what a request names](mesh-sessions.md#what-a-request-names)).
 - **`view()` keeps a session's view current**: it applies what the host says changed, and where that doesn't fit

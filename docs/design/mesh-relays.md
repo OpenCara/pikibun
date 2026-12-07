@@ -4,7 +4,7 @@ Status: built on hosts, as part 7d of [step 7](mesh.md#step-7-in-parts): [decisi
 beside a host. `pikibun connect --serve-relay` (`apps/runner/src/connect-cli.ts`) starts iroh's relay server from
 `apps/runner/src/mesh/relay.ts`, which writes its configuration, answers who may use it from the host's logs and
 keeps it running; `HostMesh` (`apps/runner/src/mesh/host.ts`) starts it before its endpoint and uses it first.
-`relay.pikibun.com` is a private relay that asks the console which devices it carries
+`relay.pikibun.com` is the public relay every workspace names until its owners and admins choose otherwise
 ([below](#relaypikibuncom)); what it needs to be served is in `deploy/relay` with a runbook in
 [Relays](../relays.md): the server, its name and its certificate are the project owner's. A workspace's owners and admins choose the relays
 every device of its members uses, and the app names the relay each connection goes through
@@ -121,28 +121,90 @@ relay 1.5.0 from crates.io with its lock file, a `relay.toml` for `relay.pikibun
 on the computer's own network as a user of its own, with only the right to bind low ports. The runbook is
 [Relays](../relays.md#relaypikibuncom).
 
-- **Private, asking the console**: the owner decided that it carries the devices of the workspaces its
-  administrator shares it with and no others, and that it isn't among the public relays
-  (`packages/shared/src/mesh-relays.ts` names it `PIKIBUN_RELAY` and lists iroh's alone as public). Its `relay.toml`
-  has iroh's `[access.http]` ask the console (`POST /api/mesh/relay/access`, `apps/server/src/mesh/routes.ts`) for
-  each endpoint, with the console's `RELAY_ACCESS_TOKEN` as its bearer token. The console answers `true` for its own
-  device, for every device in the logs of every member of a shared workspace (its person keeps those logs, and has a
-  role in each workspace it shares), and for anyone while an administrator keeps it open (up to 15 minutes, for a
-  device the logs don't name yet); and `false` to anyone else, to a request without the token, and while it can't
-  read its logs. What is shared is `relay.json` in `MESH_DIR`; what was admitted is kept for 5 seconds; the last 50
-  devices refused are kept in memory for the console's page ([the console](mesh-console.md)).
-- **Why it isn't public any more**: iroh keeps as its home the relay that answers first, and a relay that answers
-  everyone's ping but carries few would leave a host outside its workspaces with a home it can't use. A private
-  relay is named by the workspaces that use it ([a workspace's relays](#a-workspaces-relays)).
-- **A browser isn't carried**, as by a host's relay limited to members ([above](#who-may-use-it)); the web app is no
-  longer served at `preview.pikibun.com`, which serves the console alone (`WEB_APP=off`).
+**Changed**: the owner first asked for a public relay at `relay.pikibun.com`, listed first among the public relays;
+then made it private, asking the console ([below](#a-private-relay-that-asks-the-console)); and now made it public
+again, and the relay **every workspace names by default**, which its owners and admins keep or remove explicitly.
+
+- **The default of a workspace's relays**: a workspace whose log has no `relays` setting (or one that can't be read)
+  names `DEFAULT_WORKSPACE_RELAYS`, `relay.pikibun.com` alone (`workspaceRelaysOf`,
+  `packages/shared/src/mesh-relays.ts`). It is shown on the workspace's Relays as the relays named, marked the
+  default, with **Remove** beside it as beside any other; `GET /api/workspaces/:workspace/relays` says `chosen:
+  false`. An owner or admin keeps it, names others in its place, or names none: `{ "relays": [] }`, which the
+  setting now takes (**Name no relay**, `pikibun mesh relays WORKSPACE --none`). Taking the setting away (`null`,
+  **Use the default**, `--clear`) names the default again.
+- **Not hidden in each device**: removing `relay.pikibun.com` from a workspace is a real choice, which its members'
+  devices follow: a device whose workspaces all named none uses iroh's public relays. What a device uses before it
+  holds any workspace is `relay.pikibun.com` too ([below](#where-a-device-falls-back-to-irohs-relays)).
+- **Which devices the default moves** (`RelayFollower.wanted`, `packages/shared/src/mesh-relay-policy.ts`): one
+  opened with the public relays (`plainRelays`: `PUBLIC_RELAYS` or iroh's `default`). A host that serves a relay of
+  its own keeps it, a host or a test started with `--relay none` keeps none, and the console keeps its
+  `MESH_RELAYS`, until a workspace's owners and admins choose relays themselves. A browser keeps its page's relays,
+  which its Content-Security-Policy allows, until its workspace chooses (`relayPolicy` leaves out a default for a
+  browser).
+- **Open to everyone**: its `relay.toml` sets iroh's `access = "everyone"`, the configuration a host writes for
+  `--serve-relay … --relay-access everyone`, and asks nobody whom to carry, since every workspace names it. It
+  carries browsers too, so a workspace's relays no longer leave it out for a browser (`relayProblem`).
+- **Described as Pikibun's public relay**: `relayKind` calls it public, as iroh's are; `relayKindLabel` and
+  `relayDescription` tell the two apart (`Relay through relay.pikibun.com (Pikibun's, public)`, "Pikibun's public
+  relay relay.pikibun.com"). The note under the Hosts list still names only the hosts reached through iroh's relays
+  (`irohRelayLink`), which iroh limits in rate.
+- **What it costs**: every device of a workspace that keeps the default depends on one server, which learns who talks
+  to whom of all of them. Where it is down, they are reached only by a direct path. A workspace that would rather
+  have it otherwise names relays of its own, or none.
 - **A certificate from Let's Encrypt**, for the name, on port 443, and QUIC address discovery on UDP 7842. It can't be
   behind a proxy that ends TLS or carries no UDP, such as Cloudflare's: its DNS record points at the server itself.
 - **No limits on rate are set** (**proposed**): iroh's relay can limit each client's bytes a second and new
   connections a second; what to give it, and who watches its load, is the owner's to choose.
-- `tests/mesh-relay.test.ts` checks that `deploy/relay/relay.toml` is what a host writes for the same name limited to
-  members, asking the console on the preview's loopback port, that its Compose file passes the token, and that the
-  Dockerfile and CI install the same version the code names.
+- `tests/mesh-relay.test.ts` checks that `deploy/relay/relay.toml` is what a host writes for the same name open to
+  everyone, that its Compose file passes no token, that it is the default, and that the Dockerfile and CI install
+  the same version the code names. `tests/mesh-workspace-relays.test.ts` checks the default, naming none, and which
+  devices it moves.
+
+### Where a device falls back to iroh's relays
+
+**Changed** ([#660](https://github.com/OpenCara/pikibun/issues/660)): after the workspace default, a device still
+used iroh's public relays while it held no workspace (enrolling, joining, connecting with a host's token, founding or
+recovering), where it held none with a role, in a browser whose page named no relays, in the console with
+`MESH_RELAYS` unset, and on a host given `--relay public` or `iroh`. The owner chose all five remedies:
+
+- **A. `relay.pikibun.com` is the device fallback too**: `PUBLIC_RELAYS` is `relay.pikibun.com` alone, what a host
+  (`meshRelays`) and a native app open with. iroh's are kept for a device whose workspaces all named none
+  (`RelayFollower.wanted`, `fallback: "none-named"`), so removing the default stays a real choice. A device opened
+  with iroh's (an older build's choice, `--relay iroh`) counts as opened with the public relays (`plainRelays`).
+- **B. iroh's after it, as a fallback only**: listing both to iroh would let it keep the fastest as home, often iroh's.
+  Instead, a device that uses `relay.pikibun.com` by default (opened with the public relays, and no workspace named
+  it explicitly) asks its `/ping` (`relayAnswers`, 3 seconds, at most every half minute) and, where it doesn't
+  answer, opens with iroh's (`fallback: "unanswered"`) and says so in its log, coming back once it answers. A
+  workspace that names `relay.pikibun.com` explicitly keeps it, answering or not. A browser doesn't ask: its page's
+  policy decides what it reaches.
+- **C. The code's relay**: a code that enrols, joins or connects with a host's token names the address of the device
+  that made it, relay included. Before using it, an app (`MeshClient.enrol`, `enrolByToken`, `join`, `recover`)
+  adopts that relay (`RelayFollower.adopt`) until it holds a workspace that names relays, so it is reached where the
+  inviting device is. Nothing is added to the codes, which older apps decode strictly. A host that uses a code
+  (`pikibun mesh join`, `--enrol`) doesn't adopt it yet: it takes its workspaces' relays at its next check.
+- **D. The web build**: a page with no `mesh.json` uses `relay.pikibun.com` (`packages/client/src/mesh-page.ts`), and
+  the page Pikibun's server serves allows it (`connect-src ... https://relay.pikibun.com wss://relay.pikibun.com`,
+  `apps/server/src/static.ts`). A page served elsewhere must allow it too, or name its own relays.
+- **E. The console**: `MESH_RELAYS` unset or `public` is `relay.pikibun.com`, and the console takes its workspaces'
+  default as any device does.
+
+What is left on iroh's: a device whose workspaces all named none, and devices while `relay.pikibun.com` doesn't
+answer. **Settings → Relays** says what the device uses now (`inUse` of `GET /api/relays/workspaces`, its endpoint's
+relays), and that it differs from what its workspaces name while it falls back. A device offline from the internet but on a LAN with its hosts also finds it unanswered and reopens on
+iroh's, which drops its connections once; it comes back when the internet does.
+
+### A private relay that asks the console
+
+What `relay.pikibun.com` was before it became public, and what any relay may still be: iroh's `[access.http]` asks
+the console (`POST /api/mesh/relay/access`, `apps/server/src/mesh/routes.ts`) for each endpoint, with the console's
+`RELAY_ACCESS_TOKEN` as its bearer token. The console answers `true` for its own device, for every device in the logs
+of every member of a shared workspace (its person keeps those logs, and has a role in each workspace it shares), and
+for anyone while an administrator keeps it open (up to 15 minutes, for a device the logs don't name yet); and `false`
+to anyone else, to a request without the token, and while it can't read its logs. What is shared is `relay.json` in
+`MESH_DIR`; what was admitted is kept for 5 seconds; the last 50 devices refused are kept in memory for the console's
+page ([the console](mesh-console.md)). Such a relay carries no browser, as a host's relay limited to members
+([above](#who-may-use-it)), and a workspace names it for its members to use it. The console's Relay card shows the
+sharing only where it has a `RELAY_ACCESS_TOKEN`; without one, it says the relay is public and pings it.
 
 ## A workspace's relays
 
@@ -155,13 +217,14 @@ whole workspace is what keeps its members reaching each other through the same r
 
 ### The setting
 
-- **It is `relays` in the workspace's log**, `{ "relays": [URL, ...] }`: one to eight relays, each an `https://`
+- **It is `relays` in the workspace's log**, `{ "relays": [URL, ...] }`: up to eight relays, or none, each an `https://`
   address, or `http://` for a relay without a certificate, as [decision 9](mesh.md#decisions) allows; no path,
   query or password; a bare name read as `https://`; none of iroh's public ones (`parseWorkspaceRelays`,
   `packages/shared/src/mesh-relays.ts`). It is an ordinary setting, so the [log's rules](mesh-log.md#settings) let
-  owners and admins set it and nobody else; it is taken away with `null`. The app sets it on the workspace's page
+  owners and admins set it and nobody else; it is taken away with `null`, which names the default,
+  `relay.pikibun.com`, again ([above](#relaypikibuncom)). The app sets it on the workspace's page
   (`PUT /api/workspaces/:workspace/relays`, `apps/nsh/src/settings/workspace-relays.tsx`), asking first, and a host
-  with `pikibun mesh relays WORKSPACE [RELAY...]`, or `--clear`.
+  with `pikibun mesh relays WORKSPACE [RELAY...]`, `--none` or `--clear`.
 - **Every device follows it** (`RelayFollower`, `packages/shared/src/mesh-relay-policy.ts`): a host (`HostMesh`),
   an app or a browser (`MeshClient`), and the console, read the relays named by every workspace in which their
   person has a role, at start, whenever a pull brings a change, and every 30 seconds, and open their endpoint again
@@ -176,8 +239,8 @@ whole workspace is what keeps its members reaching each other through the same r
   workspaces name only others: its members are to use the same relays as the rest.
 - **A browser** keeps the relays a browser can use: an `http://` relay only from a page served over plain HTTP, as a
   page served over HTTPS opens no plain connection ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use)),
-  and not `relay.pikibun.com`, which admits only the keys its workspaces' logs name, and a browser's connection key is
-  in none ([above](#who-may-use-it)). Where none is left, it uses its page's. What the app can't check is the page's
+  and not a private relay that admits only the keys its workspaces' logs name, as a browser's connection key is in
+  none ([above](#who-may-use-it)); `relay.pikibun.com` is open to everyone, browsers too. Where none is left, it uses its page's. What the app can't check is the page's
   Content-Security-Policy, which must name each relay as `https://` and `wss://`: a relay it doesn't name is never
   reached.
 - **What the workspace's page shows** (`MeshClient.workspaceRelays`): the relays named, and each member's host with
@@ -186,8 +249,8 @@ whole workspace is what keeps its members reaching each other through the same r
 
 ### Where no workspace names relays
 
-A device none of whose workspaces names relays uses what it was opened with: a host and a native app iroh's public
-relays; a browser the relays its page names (`mesh.json`), or iroh's; the console its `MESH_RELAYS`; a host that
+A device none of whose workspaces names relays (each named none, or it holds no log yet) uses what it was opened
+with: a host and a native app `relay.pikibun.com`, or iroh's where all its workspaces named none ([below](#where-a-device-falls-back-to-irohs-relays)); a browser the relays its page names (`mesh.json`), or `relay.pikibun.com`; the console its `MESH_RELAYS`; a host that
 serves a relay of its own, that one first. That is every device while it enrols or joins, before it holds a
 workspace's log, and a person with only their private workspace.
 
@@ -225,11 +288,12 @@ Each transport the app uses says which path a connection is on, and now, for a r
 | The native module (desktops, phones, the terminal) | `apps/nsh/ext/pikibun-mesh/src/connection.rs`, `apps/nsh/src/lib/mesh-engine.ts` | The selected path's `TransportAddr::Relay` |
 | WebAssembly (browsers) | `packages/mesh-wasm/src/lib.rs` | Added: the selected path's `TransportAddr::Relay` (or its IP address, for a direct one), which it didn't give before |
 
-`relayKind` calls a relay public where its name is iroh's (`*.n0.iroh.link`, `*.iroh.network`) and private otherwise;
-`relay.pikibun.com` is described as Pikibun's. The Hosts list, a host's page and a workspace's network say
-`Relay through euc1-1.relay.n0.iroh.link (iroh's, public)` or `Relay through relay.pikibun.com (private)`, and
-`pikibun mesh ping` "through iroh's public relay …" or "through Pikibun's private relay relay.pikibun.com"
-(`packages/shared/src/mesh-network.ts`). The console's own pages aren't changed. Where any of a person's hosts is reached through a public relay, a note under
+`relayKind` calls a relay public where its name is iroh's (`*.n0.iroh.link`, `*.iroh.network`) or is
+`relay.pikibun.com`, and private otherwise; `relayKindLabel` tells iroh's from Pikibun's. The Hosts list, a host's page
+and a workspace's network say `Relay through relay.pikibun.com (Pikibun's, public)`,
+`Relay through euc1-1.relay.n0.iroh.link (iroh's, public)` or `Relay through relay.example.com (private)`, and
+`pikibun mesh ping` "through Pikibun's public relay relay.pikibun.com" or "through iroh's public relay …"
+(`packages/shared/src/mesh-network.ts`). The console's own pages aren't changed. Where any of a person's hosts is reached through one of iroh's public relays (`irohRelayLink`), a note under
 the Hosts list names those hosts and points to **Relays**, whose page lists every host reached through a relay, and
 says where a workspace's relays are chosen.
 

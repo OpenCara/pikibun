@@ -113,7 +113,7 @@ test("mesh requests and answers are parsed strictly", () => {
   }
 });
 
-test("a host uses iroh's public relays where no workspace names relays: the relays it is given where it runs are ignored, and said to be, but for none, for tests and networks with no relay", () => {
+test("a host uses relay.pikibun.com where no workspace names relays: the relays it is given where it runs are ignored, and said to be, but for none, for tests and networks with no relay", () => {
   const said: string[] = [];
   const warn = (line: string) => { said.push(line); };
   assert.deepEqual(meshRelays(undefined, undefined, warn), [...PUBLIC_RELAYS]);
@@ -121,8 +121,8 @@ test("a host uses iroh's public relays where no workspace names relays: the rela
   assert.deepEqual(meshRelays(undefined, "public", warn), [...PUBLIC_RELAYS]);
   assert.deepEqual(meshRelays(undefined, "iroh", warn), [...PUBLIC_RELAYS]);
   assert.deepEqual(said, []);
-  assert.deepEqual(PUBLIC_RELAYS, [...IROH_RELAYS]);
-  assert.ok(!PUBLIC_RELAYS.includes(PIKIBUN_RELAY), "relay.pikibun.com is private: a host uses it only where a workspace names it");
+  assert.deepEqual(PUBLIC_RELAYS, [PIKIBUN_RELAY], "relay.pikibun.com is what a device opens with, before any workspace names relays");
+  assert.ok(!PUBLIC_RELAYS.some(url => IROH_RELAYS.includes(url)), "iroh's are its fallback where it doesn't answer, not listed beside it");
   assert.ok(PUBLIC_RELAYS.every(validRelayUrl));
   assert.deepEqual([...IROH_RELAYS].sort(), [...loadIroh().RelayMode.defaultMode().relayMap().urls()].sort(), "iroh's public relays are the ones its own default names");
   assert.equal(meshRelays(undefined, "none", warn), "none");
@@ -278,7 +278,7 @@ test("pikibun mesh shows a host's key, whose device it is and its address, and r
   assert.ok(reached.startsWith(`Reaching device ${mesh.device}\n`), reached);
   assert.match(reached, /\n {2}1: answered in \d+ ms, directly on this computer \(127\.0\.0\.1:\d+\)\nAnswered 1 of 1\.\n$/);
   assert.equal(reachedLine(2, 310, { kind: "relay", rttMs: 300 }), "  2: answered in 310 ms, through a relay");
-  assert.equal(reachedLine(3, 320, { kind: "relay", address: "https://relay.pikibun.com/" }), "  3: answered in 320 ms, through Pikibun's private relay relay.pikibun.com");
+  assert.equal(reachedLine(3, 320, { kind: "relay", address: "https://relay.pikibun.com/" }), "  3: answered in 320 ms, through Pikibun's public relay relay.pikibun.com");
   assert.equal(reachedLine(4, 9, { kind: "direct", address: "192.168.1.20:41234" }), "  4: answered in 9 ms, directly over the LAN (192.168.1.20:41234)");
   assert.equal(reachedLine(5, 9, { kind: "direct", address: "10.147.17.5:41234" }, [{ network: "zerotier", cidr: "10.147.17.9/24" }]), "  5: answered in 9 ms, directly over ZeroTier (10.147.17.5:41234)");
   assert.equal(reachedLine(6, 9, { kind: "unknown" }), "  6: answered in 9 ms, by a path iroh didn't name");

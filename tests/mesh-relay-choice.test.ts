@@ -3,18 +3,22 @@ import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { IROH_RELAYS, normalRelay, PIKIBUN_RELAY, relayDescription, relayHost, relayKind, relayProblem } from "../packages/shared/src/mesh-relays.js";
+import { IROH_RELAYS, irohRelay, normalRelay, PIKIBUN_RELAY, pikibunRelay, relayDescription, relayHost, relayKind, relayKindLabel, relayProblem } from "../packages/shared/src/mesh-relays.js";
 import type { MeshAddress, MeshRequest, MeshResponse } from "../packages/shared/src/mesh.js";
 import type { MeshTransport } from "../packages/shared/src/mesh-transport.js";
 
 const bounded = { timeout: 60_000 };
 const OWN = "https://relay.example.com/";
 
-test("a relay is iroh's public one or a private one, and is named by its host", () => {
+test("a relay is public, iroh's or Pikibun's, or a private one, and is named by its host", () => {
   for (const url of IROH_RELAYS) assert.equal(relayKind(url), "public", url);
   assert.equal(relayKind("https://use1-1.relay.n0.iroh.link/"), "public");
   assert.equal(relayKind("https://relay.iroh.network/"), "public");
-  assert.equal(relayKind(PIKIBUN_RELAY), "private");
+  assert.equal(relayKind(PIKIBUN_RELAY), "public");
+  assert.equal(relayKind("https://relay.pikibun.com./"), "public");
+  assert.equal(relayKind("https://other.relay.pikibun.com/"), "private", "only relay.pikibun.com itself is Pikibun's public relay");
+  assert.deepEqual([irohRelay(IROH_RELAYS[0]!), irohRelay(PIKIBUN_RELAY), pikibunRelay(PIKIBUN_RELAY), pikibunRelay(OWN)], [true, false, true, false]);
+  assert.deepEqual([relayKindLabel(IROH_RELAYS[0]!), relayKindLabel(PIKIBUN_RELAY), relayKindLabel(OWN)], ["iroh's, public", "Pikibun's, public", "private"]);
   assert.equal(relayKind("https://iroh.link.example.com/"), "private", "a name that only contains iroh's isn't iroh's");
   assert.equal(relayKind("http://192.168.1.2:3340/"), "private");
   assert.equal(relayKind("not a url"), undefined);
@@ -22,7 +26,7 @@ test("a relay is iroh's public one or a private one, and is named by its host", 
   assert.equal(relayHost("http://192.168.1.2:3340/"), "192.168.1.2:3340");
   assert.equal(relayHost("ftp://relay.example.com/"), undefined);
   assert.equal(relayDescription("https://euc1-1.relay.n0.iroh.link./"), "iroh's public relay euc1-1.relay.n0.iroh.link");
-  assert.equal(relayDescription(PIKIBUN_RELAY), "Pikibun's private relay relay.pikibun.com");
+  assert.equal(relayDescription(PIKIBUN_RELAY), "Pikibun's public relay relay.pikibun.com");
   assert.equal(relayDescription(OWN), "the private relay relay.example.com");
 });
 
@@ -35,11 +39,11 @@ test("a relay a workspace names is checked as a host's is, and as a browser can 
   }
   assert.equal(relayProblem(OWN), undefined);
   assert.equal(relayProblem("http://203.0.113.5:3340"), undefined, "a device names a relay without a certificate, as a host does");
-  assert.match(relayProblem(IROH_RELAYS[0]!)!, /devices use where no workspace names relays/);
+  assert.match(relayProblem(IROH_RELAYS[0]!)!, /iroh's public relays, which a workspace doesn't name/);
   assert.match(relayProblem("http://203.0.113.5:3340", { browser: true })!, /only a relay with a certificate/);
   assert.equal(relayProblem("http://127.0.0.1:3340", { browser: true, plainPage: true }), undefined, "a page served over plain HTTP reaches a plain relay");
-  assert.match(relayProblem(PIKIBUN_RELAY, { browser: true })!, /can't carry this browser/);
-  assert.equal(relayProblem(PIKIBUN_RELAY), undefined);
+  assert.equal(relayProblem(PIKIBUN_RELAY, { browser: true }), undefined, "relay.pikibun.com is open to everyone, browsers too");
+  assert.equal(relayProblem(PIKIBUN_RELAY), undefined, "a workspace may still name it");
 });
 
 const person = Buffer.alloc(32, "p").toString("base64url");

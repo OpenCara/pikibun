@@ -12,7 +12,8 @@ name: Deploy server
 #               on the same computer). Later deploys keep that .env. The preview is checked from outside only once
 #               DEPLOY_PREVIEW_URL is set, which is once the tunnel reaches it. The preview serves the mesh's console
 #               alone, not the web app: each deploy sets WEB_APP=off and MESH_CONSOLE=on there, and the first makes
-#               the RELAY_ACCESS_TOKEN relay.pikibun.com asks it with (docs/relays.md, "relay.pikibun.com").
+#               a RELAY_ACCESS_TOKEN, for a private relay that asks the console whom to carry. relay.pikibun.com is
+#               public and asks nothing (docs/relays.md, "relay.pikibun.com").
 #
 # On the server, scripts/deploy-server.sh pulls the image by digest, records it as PIKIBUN_IMAGE in the deploy
 # directory's .env, sets the web client the production origin serves (the Native Shell client, nsh, the only one images

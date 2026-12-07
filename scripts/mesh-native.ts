@@ -155,16 +155,17 @@ async function appItself(rust: string): Promise<number> {
     const given = { code, workspace: "Analytical Engine", host: "The app's host", ...(starts ? { said, answer: "This is not an LLM." } : {}) };
     const ended = await tested("tests/mesh-engine.test.tsx", given);
     if (ended !== 0) return ended;
-    const { state } = await started.host.logs.me();
+    const { person, state } = await started.host.logs.me();
     const apps = state.devices.filter(item => item.kind === "app");
     if (apps.length !== 1) throw new Error(`The host's log lists ${apps.length} app devices after the app's own proof, where the app enrolled itself once`);
     if (!starts) {
       console.log(`The app itself enrolled as ${apps[0]!.key} ("${apps[0]!.name}") and showed its person's workspace and host. A host on Windows starts no session without its sandbox, so none was started.`);
       return 0;
     }
-    const kept = await started.host.sessions.hosted(workspace);
-    if (kept.length !== 1) throw new Error(`The host keeps ${kept.length} sessions of the workspace, where the app started one`);
-    console.log(`The app itself enrolled as ${apps[0]!.key} ("${apps[0]!.name}") and started "${kept[0]!.title}" on the host.`);
+    const kept = await started.host.sessions.hosted(person);
+    if (kept.length !== 1) throw new Error(`The host keeps ${kept.length} of its person's personal sessions, where the app started one there, the first place it offers`);
+    if ((await started.host.sessions.hosted(workspace)).length) throw new Error("The host keeps a session of the workspace, where the app started it among its person's personal sessions");
+    console.log(`The app itself enrolled as ${apps[0]!.key} ("${apps[0]!.name}") and started "${kept[0]!.title}" among its person's personal sessions on the host.`);
     return 0;
   } finally {
     await started.host.close().catch(() => {});

@@ -2,6 +2,7 @@ import { describe, expect, open, test } from "nsh/test";
 import { defaultHostConfig } from "../../../packages/shared/src/host-config";
 import { httpApiPreset } from "../../../packages/shared/src/http-api-presets";
 import { host, ORIGIN, server, signedIn, toolGroups, workspace } from "./fixtures";
+import { sharesOf } from "./harness/share";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
@@ -29,12 +30,11 @@ describe("settings", () => {
   test("Workspaces exports a workspace for every member, which the app saves in its data folder and offers to share", async () => {
     const made = { format: "pikibun-mesh-workspace-export", version: 1, workspace: { id: "w1", name: "Analytical Engine" } };
     const written: [string, string][] = [];
-    const shared: unknown[] = [];
     const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/export`]: { body: { export: made, name: "pikibun-workspace-analytical-engine-w1.json" } } }, {
+      host: { params: { share: "shared" } },
       modules: {
         "fs/promises": { mkdir: () => undefined, writeFile: (path: string, text: string) => { written.push([path, text]); } },
         process: { "default.dataDir": "/data/pikibun" },
-        nsh: { "Share.available": () => true, "Share.show": (content: unknown) => { shared.push(content); return { action: "shared", target: null }; } },
       },
     });
     await openWorkspace(app);
@@ -42,17 +42,17 @@ describe("settings", () => {
     await app.press("id:workspace-export-button");
     await app.waitFor("text:Saved as /data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json, and shared.");
     expect(written.map(([path, text]) => [path, JSON.parse(text)])).toEqual([["/data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json", made]]);
-    expect(shared).toEqual([{ title: "pikibun-workspace-analytical-engine-w1.json", files: ["/data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json"] }]);
+    expect(sharesOf(app)).toEqual([{ title: "pikibun-workspace-analytical-engine-w1.json", files: ["/data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json"] }]);
   });
 
   test("Workspaces says why an export couldn't be written, and that a share sheet that failed leaves it saved", async () => {
     const made = { format: "pikibun-mesh-workspace-export", version: 1, workspace: { id: "w1", name: "Analytical Engine" } };
     let full = true;
     const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/export`]: { body: { export: made, name: "pikibun-workspace-analytical-engine-w1.json" } } }, {
+      host: { params: { share: "broken" } },
       modules: {
         "fs/promises": { mkdir: () => undefined, writeFile: () => { if (full) throw new Error("ENOSPC: no space left on device"); } },
         process: { "default.dataDir": "/data/pikibun" },
-        nsh: { "Share.available": () => true, "Share.show": () => { throw new Error("the share sheet broke"); } },
       },
     });
     await openWorkspace(app);
@@ -67,8 +67,7 @@ describe("settings", () => {
   const made = { backup: "{\"format\":\"pikibun-backup\"}\n", name: "pikibun-backup-2026-12-03.json", madeAt: "2026-12-03T10:00:00.000Z", bytes: 29, holds: { workspaces: 1, people: 2, preferences: true } };
 
   test("Profile's backup is sealed with a passphrase typed twice, handed to the share sheet, and says how to keep one in an account", async () => {
-    const app = await openSettings("profile", { [`POST ${ORIGIN}/api/me/backup`]: { body: made } });
-    await app.onShare({ action: "shared" });
+    const app = await openSettings("profile", { [`POST ${ORIGIN}/api/me/backup`]: { body: made } }, { host: { params: { share: "shared" } } });
     await app.waitFor("id:backup-passphrase");
     expect(app.shows("id:backup-recovery-code")).toBe(false);
     expect(app.shows("id:backup-account")).toBe(true);
@@ -88,10 +87,10 @@ describe("settings", () => {
     await app.waitUntil(() => app.texts().some(text => text.includes("was handed to where you chose")));
     expect(app.texts().some(text => text.includes("A backup of your recovery code and your log, 1 workspace with 2 other members, your private preferences was made."))).toBe(true);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup`)).toEqual({ passphrase: PASSPHRASE });
-    expect(app.shares().length).toBe(1);
-    const shared = app.shares()[0]!;
+    expect(sharesOf(app).length).toBe(1);
+    const shared = sharesOf(app)[0]!;
     expect(shared.title).toBe("pikibun-backup-2026-12-03.json");
-    expect(shared.files.length ? shared.files[0]!.endsWith("pikibun-backup-2026-12-03.json") : shared.text === made.backup).toBe(true);
+    expect(shared.files?.length ? shared.files[0]!.endsWith("pikibun-backup-2026-12-03.json") : shared.text === made.backup).toBe(true);
   });
 
   test("Profile's backup is kept in the account a host of the person is signed in to, and replaces the one there only once asked", async () => {
@@ -132,7 +131,7 @@ describe("settings", () => {
   test("Profile's backup that couldn't be saved is offered to copy, so that nothing has to be typed again", async () => {
     const app = await open("../TestApp.tsx", {
       network: server({ [`POST ${ORIGIN}/api/me/backup`]: { body: made } }), storage: signedIn, platform: "macos", width: 1280, height: 820,
-      modules: { nsh: { "Share.available": () => true, "Share.show": () => { throw new Error("the share sheet broke"); } } },
+      host: { params: { share: "broken" } },
     });
     await app.waitFor("id:session-row-s1");
     await app.press("id:open-settings");
@@ -160,7 +159,7 @@ describe("settings", () => {
     await app.press("id:backup-make");
     await app.waitUntil(() => app.texts().some(text => text.includes("was written to this app's data folder") || text.includes("copy it, and keep it as a file")));
     expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup`)).toEqual({ passphrase: PASSPHRASE, recoveryCode: code });
-    expect(app.shares()).toEqual([]);
+    expect(sharesOf(app)).toEqual([]);
     expect(app.shows("id:backup-copy")).toBe(app.texts().some(text => text.includes("copy it, and keep it as a file")));
   });
 
@@ -478,7 +477,7 @@ describe("settings", () => {
     await app.waitFor("id:host-row-c3");
     const texts = () => app.texts().join("\n");
     expect(texts()).toContain("LAN · Direct, 3 ms · 1 model");
-    expect(texts()).toContain("Internet · Relay through relay.pikibun.com (private), 84 ms · 1 model");
+    expect(texts()).toContain("Internet · Relay through relay.pikibun.com (Pikibun's, public), 84 ms · 1 model");
     expect(app.shows("id:public-relay-note")).toBe(false);
     expect(app.texts().some(text => text.startsWith("1 model"))).toBe(true);
     await app.press("id:host-row-c1");
@@ -490,8 +489,8 @@ describe("settings", () => {
     await app.press("id:host-row-c2");
     await app.waitFor("id:host-connection");
     expect(app.texts()).toContain("Internet");
-    expect(texts()).toContain("Through Pikibun's private relay relay.pikibun.com");
-    expect(texts()).toContain("Only whoever runs it learns which devices talk to which");
+    expect(texts()).toContain("Through Pikibun's public relay relay.pikibun.com");
+    expect(texts()).toContain("Pikibun runs it for everyone, the relay a workspace uses unless its owners and admins choose others");
     expect(texts()).toContain("Over the internet, to the relay and from it to the host");
     await app.press("id:hosts-back");
     await app.press("id:host-row-c4");
@@ -511,7 +510,7 @@ describe("settings", () => {
     await app.waitFor("id:public-relay-note");
     const texts = () => app.texts().join("\n");
     expect(texts()).toContain("Internet · Relay through euc1-1.relay.n0.iroh.link (iroh's, public), 40 ms · 1 model");
-    expect(texts()).toContain("Internet · Relay through relay.pikibun.com (private), 20 ms · 1 model");
+    expect(texts()).toContain("Internet · Relay through relay.pikibun.com (Pikibun's, public), 20 ms · 1 model");
     expect(texts()).toContain("far-box is reached through iroh's public relays");
     expect(texts()).not.toContain("office-box is reached");
     await app.press("id:host-row-c2");
@@ -524,17 +523,30 @@ describe("settings", () => {
     await app.waitFor("id:settings-relays");
     await app.waitFor("id:relays-host-c2");
     expect(texts()).toContain("iroh's public relay euc1-1.relay.n0.iroh.link");
-    expect(texts()).toContain("Pikibun's private relay relay.pikibun.com");
+    expect(texts()).toContain("Pikibun's public relay relay.pikibun.com");
   });
 
   test("Relays shows what this device uses and which workspaces name it, and offers no choice of its own: a workspace's owners and admins choose", async () => {
     const app = await openSettings("relays", {}, { storage: { ...signedIn, "pikibun.relays": JSON.stringify({ iroh: false, named: ["https://relay.example.com/"] }) } });
     await app.waitFor("id:relays-workspaces-none");
     const texts = () => app.texts().join("\n");
-    await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses iroh's public relays."));
+    await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer."));
     expect(texts()).toContain("Settings → Workspaces → the workspace → Relays");
     for (const retired of ["id:relays-save", "id:relays-mode-named", "id:relays-default", "id:relays-url"]) expect(app.shows(retired)).toBe(false);
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
+  });
+
+  test("Relays says what this device uses now, iroh's while relay.pikibun.com doesn't answer, and not only what its workspaces name", async () => {
+    const app = await openSettings("relays", {
+      [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: { relays: ["https://relay.pikibun.com/"], conflict: false,
+        from: [{ workspace: "w1", name: "Analytical Engine", relays: ["https://relay.pikibun.com/"], chosen: false }] },
+        inUse: ["https://aps1-1.relay.n0.iroh.link./", "https://euc1-1.relay.n0.iroh.link./", "https://use1-1.relay.n0.iroh.link./", "https://usw1-1.relay.n0.iroh.link./"] } },
+    });
+    await app.waitFor("id:relays-workspaces");
+    const texts = () => app.texts().join("\n");
+    await app.waitUntil(() => texts().includes("iroh's public relays, in place of the relays your workspaces name, which don't answer or this device hasn't taken yet"));
+    expect(texts()).toContain("Analytical Engine names relay.pikibun.com: this device uses them once they answer, and others meanwhile.");
+    expect(texts()).not.toContain("relay.pikibun.com: this device uses them.");
   });
 
   test("Relays says when the device's workspaces name the relays it uses", async () => {
@@ -548,47 +560,86 @@ describe("settings", () => {
     expect(texts()).toContain("Those workspaces name different relays");
   });
 
-  test("Workspaces lets an owner name the relays every member's device uses, once confirmed, and shows which hosts aren't on them yet", async () => {
-    let named: string[] = [];
-    const hosts = () => [{ device: "c1", name: "ada-mac", person: "u1", relay: "https://euc1-1.relay.n0.iroh.link./", follows: !named.length }];
+  test("Workspaces names relay.pikibun.com by default, and lets an owner replace it, or go back to it, once confirmed, and shows which hosts aren't on them yet", async () => {
+    let named: string[] | null = null;
+    const puts: (string[] | null)[] = [];
+    const view = () => ({ relays: named ?? ["https://relay.pikibun.com/"], chosen: named !== null, manages: true,
+      hosts: [{ device: "c1", name: "ada-mac", person: "u1", relay: "https://euc1-1.relay.n0.iroh.link./", follows: false }] });
     const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/relays`]: () => ({ body: { relays: named, manages: true, hosts: hosts() } }),
+      [`GET ${ORIGIN}/api/workspaces/w1/relays`]: () => ({ body: view() }),
       [`PUT ${ORIGIN}/api/workspaces/w1/relays`]: (request: { body?: string | null }) => {
         const asked = JSON.parse(request.body ?? "{}") as { relays: string[] | null };
-        named = asked.relays ?? [];
-        return { body: { relays: named, manages: true, hosts: hosts() } };
+        named = asked.relays;
+        puts.push(asked.relays);
+        return { body: view() };
       },
     });
     await openWorkspace(app);
     await app.waitFor("id:workspace-relays");
     const texts = () => app.texts().join("\n");
-    await app.waitUntil(() => texts().includes("None named: its members' devices use iroh's public relays"));
+    await app.waitUntil(() => texts().includes("Pikibun's public relay relay.pikibun.com, the default"));
     expect(app.enabled("id:workspace-relays-save")).toBe(false);
+    expect(app.shows("id:workspace-relays-clear")).toBe(false);
     await app.type("id:workspace-relays-add", "https://euc1-1.relay.n0.iroh.link");
-    await app.waitUntil(() => texts().includes("devices use where no workspace names relays"));
+    await app.waitUntil(() => texts().includes("iroh's public relays, which a workspace doesn't name"));
     expect(app.enabled("id:workspace-relays-add-button")).toBe(false);
     await app.clear("id:workspace-relays-add");
+    await app.press("id:workspace-relay-remove-relay.pikibun.com");
+    await app.waitUntil(() => app.enabled("id:workspace-relays-save"));
     await app.type("id:workspace-relays-add", "relay.example.com");
     await app.press("id:workspace-relays-add-button");
-    await app.waitUntil(() => app.enabled("id:workspace-relays-save"));
     const asked: string[] = [];
-    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return asked.length === 1 ? "Cancel" : dialog.title?.startsWith("Name these relays") ? "Name them" : "Take them away"; });
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return asked.length === 1 ? "Cancel" : dialog.title?.startsWith("Name these relays") ? "Name them" : "Use the default"; });
     await app.press("id:workspace-relays-save");
     await app.waitUntil(() => asked.length === 1);
-    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/relays`)).toBeUndefined();
+    expect(puts).toEqual([]);
     await app.press("id:workspace-relays-save");
-    await app.waitUntil(() => bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/relays`) !== undefined);
+    await app.waitUntil(() => puts.length === 1);
     expect(asked).toEqual(["Name these relays for Analytical Engine?", "Name these relays for Analytical Engine?"]);
-    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/relays`)).toEqual({ relays: ["https://relay.example.com/"] });
+    expect(puts).toEqual([["https://relay.example.com/"]]);
     await app.waitUntil(() => texts().includes("1 host isn't on this workspace's relays yet"));
     expect(texts()).toContain("Not on these relays");
     expect(texts()).toContain("the private relay relay.example.com");
+    await app.waitFor("id:workspace-relays-clear");
+    await app.press("id:workspace-relays-clear");
+    await app.waitUntil(() => puts.length === 2);
+    expect(asked.at(-1)).toBe("Use the default relay for Analytical Engine?");
+    expect(puts.at(-1)).toBeNull();
+    await app.waitUntil(() => texts().includes("Pikibun's public relay relay.pikibun.com, the default"));
+  });
+
+  test("Workspaces lets an owner remove relay.pikibun.com and name no relay, once confirmed", async () => {
+    let named: string[] | null = null;
+    const puts: (string[] | null)[] = [];
+    const view = () => ({ relays: named ?? ["https://relay.pikibun.com/"], chosen: named !== null, manages: true, hosts: [] });
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/relays`]: () => ({ body: view() }),
+      [`PUT ${ORIGIN}/api/workspaces/w1/relays`]: (request: { body?: string | null }) => {
+        named = (JSON.parse(request.body ?? "{}") as { relays: string[] | null }).relays;
+        puts.push(named);
+        return { body: view() };
+      },
+    });
+    await openWorkspace(app);
+    await app.waitFor("id:workspace-relays");
+    const texts = () => app.texts().join("\n");
+    await app.waitUntil(() => texts().includes("relay.pikibun.com, the default"));
+    await app.press("id:workspace-relay-remove-relay.pikibun.com");
+    await app.waitUntil(() => app.enabled("id:workspace-relays-save"));
+    expect(texts()).toContain("Name no relay");
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return "Name none"; });
+    await app.press("id:workspace-relays-save");
+    await app.waitUntil(() => puts.length === 1);
+    expect(asked).toEqual(["Name no relay for Analytical Engine?"]);
+    expect(puts).toEqual([[]]);
+    await app.waitUntil(() => texts().includes("None named: its members' devices use iroh's public relays"));
   });
 
   test("Relays in a browser says it uses its page's relays where no workspace names any", async () => {
     const app = await openSettings("relays", {}, { host: { params: { browser: true } } });
     await app.waitFor("id:relays-workspaces-none");
-    await app.waitUntil(() => app.texts().join("\n").includes("None of your workspaces names relays: this device uses the relays its page names, or iroh's public relays."));
+    await app.waitUntil(() => app.texts().join("\n").includes("None of your workspaces names relays: this device uses the relays its page names, or relay.pikibun.com."));
   });
 
   test("a host's owner renames it from its page", async () => {
@@ -1614,17 +1665,16 @@ describe("settings", () => {
     await app.waitFor("text:ccache deleted.");
   });
 
-  test("Workspaces offers no delete to admins, nor on a private workspace", async () => {
+  test("Workspaces offers no delete to admins, and leaves out personal sessions, which are in no workspace", async () => {
     const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, personal: true }, { id: "w3", name: "Shared", ownerId: "u9", role: "admin" }] } },
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, name: "Personal", personal: true }, { id: "w3", name: "Shared", ownerId: "u9", role: "admin" }] } },
     });
-    for (const id of ["w1", "w3"]) {
-      await app.waitFor(`id:workspace-${id}`);
-      await app.press(`id:workspace-${id}`);
-      await app.waitFor("id:workspace-rename");
-      expect(app.shows("id:workspace-delete")).toBe(false);
-      await app.press("id:workspaces-back");
-    }
+    await app.waitFor("id:workspace-w3");
+    expect(app.shows("id:workspace-w1")).toBe(false);
+    expect(app.shows("id:settings-workspace-w1")).toBe(false);
+    await app.press("id:workspace-w3");
+    await app.waitFor("id:workspace-rename");
+    expect(app.shows("id:workspace-delete")).toBe(false);
   });
 
   test("Workspaces shows members the build caches without letting them change any", async () => {

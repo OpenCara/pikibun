@@ -16,6 +16,7 @@ import { remoteMcpRoutePrefix, remoteMcpSessionTools, remoteMcpToolList, type Re
 import { backupDigest, HostBackups, HostParcels } from "./backups.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
+import { isPersonal, PERSONAL_BROWSER, PERSONAL_MOVE, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
   type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
@@ -31,7 +32,9 @@ import { gitIdentity, memberTools,
 } from "../../../../packages/shared/src/mesh-sessions.js";
 import { parseSudoAnswer } from "../../../../packages/shared/src/sudo.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
-import { permissions, type AuthorizationRequest, type AuthorizationResult, type Permission, type SessionRole, type SessionView } from "../../../../packages/shared/src/types.js";
+import {
+  permissions, sessionActivities, type AuthorizationRequest, type AuthorizationResult, type Permission, type SessionActivity, type SessionRole, type SessionView,
+} from "../../../../packages/shared/src/types.js";
 import { isRevision } from "../../../../packages/shared/src/view-patch.js";
 import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 import { FailureLog, type LogLine } from "../failure-log.js";
@@ -77,6 +80,7 @@ import { servesOn } from "../../../../packages/shared/src/mesh-trust.js";
 import { PEER_OFF, peerTurnedOff } from "../../../../packages/shared/src/mesh-peers.js";
 import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
+import { SessionListings } from "./session-listings.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
 import { FORMER_LISTED, parseFormerChoice, type FormerBrought, type FormerSession, type FormerSessions } from "../../../../packages/shared/src/mesh-former.js";
 import { WORK_MARKER } from "../session.js";
@@ -145,10 +149,16 @@ interface KeptSession {
   brief?: true;
   archivedAt?: string;
   packedAt?: string;
+  activity?: SessionActivity;
   events: SessionEvent[];
 }
 
 interface KeptPull extends MeshSessionPull { repository: string; checkedAt: string }
+
+function listedPart(kept: KeptSession | undefined): string {
+  if (!kept) return "";
+  return JSON.stringify([kept.title, kept.archivedAt, kept.packedAt, kept.brief, kept.pull?.url, kept.pull?.state, kept.parent, kept.archivedAt ? undefined : kept.activity]);
+}
 
 const PULL_CHECK_MS = 5 * 60_000;
 
@@ -178,6 +188,7 @@ function keptSession(value: unknown): KeptSession {
   if (pull) kept.pull = pull;
   if (typeof input.parent === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z0-9_-]{43})?$/.test(input.parent)) kept.parent = input.parent;
   if (input.brief === true) kept.brief = true;
+  if ((sessionActivities as readonly unknown[]).includes(input.activity)) kept.activity = input.activity as SessionActivity;
   for (const key of ["archivedAt", "packedAt"] as const) {
     const at = input[key];
     if (typeof at === "string" && at.length <= 40 && Number.isFinite(Date.parse(at))) kept[key] = at;
@@ -277,6 +288,7 @@ export class MeshSessions {
   readonly #failures: FailureLog;
   readonly #ledger: AllowedLedger;
   readonly #views = new MeshViews();
+  readonly #listings: SessionListings;
   readonly #records = new Map<string, KeptSession>();
   readonly #raw = new Map<string, { at: number; view: Promise<SessionView> }>();
   readonly #followed = new Map<string, { at: number; version: number; log: string }>();
@@ -316,6 +328,7 @@ export class MeshSessions {
 
   constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, options: MeshSessionsOptions = {}) {
     this.#failures = new FailureLog(options.log);
+    this.#listings = new SessionListings(endpoint, (context, error) => this.#failures.report(context, error));
     this.#now = options.now ?? Date.now;
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
@@ -374,7 +387,8 @@ export class MeshSessions {
       },
       kept: async session => {
         const kept = await this.#record(session.id);
-        return { title: plain(kept.title ?? session.title, 200, "Untitled session"), archived: Boolean(kept.archivedAt), ...(kept.parent ? { parent: kept.parent } : {}) };
+        return { title: plain(kept.title ?? session.title, 200, "Untitled session"), archived: Boolean(kept.archivedAt), ...(kept.parent ? { parent: kept.parent } : {}),
+          ...(kept.activity ? { activity: kept.activity } : {}) };
       },
       view: async (session, writes) => this.#views.whole(await this.#rawView(session.id), { brief: false, writes }),
       submit: async (session, person, mode, input) => {
@@ -431,14 +445,17 @@ export class MeshSessions {
     if (!workspace || !await this.#takes(person, workspace)) throw new RunnerError(403, "This host takes no session of yours in this workspace: its person hasn't shared it with the workspace, or you start none there");
     const user = await this.logs.store.user(person);
     const host = await this.logs.me();
+    const onHost = isPersonal(workspace.id, person) && this.host?.unsandboxed === false;
     const hosted = await runtime.start({
       id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
       owner: this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
+      ...(onHost ? { onHost: true as const } : {}),
     });
     this.#allow({ person }, workspace.id, STARTED, hosted);
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
     await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), parent: origin.id, ...(brief ? { brief: true as const } : {}) },
       person, "session.created", { parent: origin.id })));
+    this.#listings.changed(workspace.id);
     return hosted;
   }
 
@@ -543,7 +560,14 @@ export class MeshSessions {
       githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
       githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request),
       pushCredential: (session, request) => this.pushCredential(session, request), pushComplete: (session, request) => this.pushComplete(session, request),
-      activity: (session, activity) => this.notifications.activity(session, activity) };
+      activity: (session, activity) => { this.notifications.activity(session, activity); this.#keepActivity(session, activity); } };
+  }
+
+  #keepActivity(session: HostedSession, activity: SessionActivity): void {
+    void this.#oneAtATime(session.id, async () => {
+      const now = await this.#record(session.id);
+      if (now.activity !== activity) await this.#saveRecord(session.id, { ...now, activity });
+    }).catch(error => this.#failures.report(`Session ${session.id}: keeping its activity failed`, error));
   }
 
   #serving(): SessionRuntime {
@@ -563,6 +587,8 @@ export class MeshSessions {
   }
 
   async #workspace(log: string): Promise<Followed | undefined> {
+    const { person } = await this.logs.me();
+    if (isPersonal(log, person)) return { id: person, state: personalState(person) };
     const id = await this.#current(log);
     const state = await this.logs.store.workspace(id).catch(() => undefined);
     return state ? { id, state } : undefined;
@@ -586,9 +612,18 @@ export class MeshSessions {
     await mkdir(folder, { recursive: true, mode: 0o700 });
     const path = join(folder, `${session}.json`);
     const { grants, events, ...marks } = kept;
+    const before = listedPart(this.#records.get(session));
     if (Object.keys(grants).length || events.length || Object.keys(marks).length) await writePrivate(path, JSON.stringify({ version: 1, grants, ...marks, events }), "replace");
     else await unlink(path).catch(() => {});
     this.#records.set(session, kept);
+    if (before !== listedPart(kept)) this.#sessionChanged(session);
+  }
+
+  #sessionChanged(session: string): void {
+    void (async () => {
+      const hosted = this.#starting.get(session) ?? await this.#runtime?.session(session);
+      if (hosted) this.#listings.changed(await this.#current(hosted.workspace));
+    })().catch(error => this.#failures.report(`Session ${session}: telling the devices that list it that it changed failed`, error));
   }
 
   #noted(kept: KeptSession, actor: string, action: string, detail: Record<string, unknown> = {}): KeptSession {
@@ -651,7 +686,10 @@ export class MeshSessions {
     const servers = await this.#mcpServers(followed);
     const read = new Set(workspaceSources(followed.state).map(item => item.source.provider));
     const unread = documentKinds.filter(kind => !read.has(kind)).map(kind => ({ source: `piki:${kind}`, enabled: false, tools: "automatic" as const, settings: {} }));
+    const members = Object.keys(followed.state.roles);
+    const alone = members.length === 1 && members[0] === (await this.logs.me()).person;
     return {
+      ...(alone ? { ownerPrivate: true as const } : {}),
       extensions: [...workspaceExtensions(followed.state).filter(extension => !unread.some(item => item.source === extension.source)), ...unread], automaticTools: false,
       toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}),
       ...(servers.length ? { remoteTools: remoteMcpSessionTools(servers).definitions, remoteServers: servers.map(server => ({ prefix: server.prefix, name: server.name })) } : {}),
@@ -1354,7 +1392,7 @@ export class MeshSessions {
     if (standing === "unproven") throw new MeshError(403, proven ? MISPROVEN : UNPROVEN);
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
     const asker: Asker = { person: request.person, device: peer, proven: () => asked.proven() };
-    if (request.type === "sessions") return this.#list(asker, request.workspace);
+    if (request.type === "sessions") return this.#list(asker, request.workspace, asked);
     if (request.type === "session-create") return this.#start(asker, request);
     if (request.type === "session") return this.#act(asker, request, asked);
     return this.#watch(asker, request, asked);
@@ -1367,7 +1405,7 @@ export class MeshSessions {
       id: hosted.id, workspace, owner: hosted.owner, title: plain(kept.title ?? hosted.title, 200, "Untitled session"), createdAt: hosted.createdAt, model: hosted.model,
       ...(kept.archivedAt ? { archived: true as const } : {}), ...(kept.packedAt ? { packed: true as const } : {}), ...(kept.brief ? { brief: true as const } : {}),
       ...(kept.pull ? { pull: { url: kept.pull.url, number: kept.pull.number, state: kept.pull.state } } : {}), ...(kept.parent ? { parent: kept.parent } : {}),
-      ...(scheduled ? { scheduled } : {}),
+      ...(scheduled ? { scheduled } : {}), ...(kept.activity && !kept.archivedAt ? { activity: kept.activity } : {}),
     };
   }
 
@@ -1580,13 +1618,14 @@ export class MeshSessions {
     return refused ? stays(refused) : { ...whose, outcome: "given" };
   }
 
-  async #list(asker: Asker, named: string): Promise<MeshResponse> {
+  async #list(asker: Asker, named: string, asked: MeshAsked): Promise<MeshResponse> {
     const workspace = await this.#workspace(named);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
     if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     const sessions = await this.hosted(workspace.id);
     const creates = await this.#takes(asker.person, workspace);
     this.#allow(asker, workspace.id, LISTED);
+    if (asker.device) this.#listings.listed(asked.connection, asker.device, workspace.id);
     return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#serving().models() : [] };
   }
 
@@ -1596,6 +1635,8 @@ export class MeshSessions {
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
     if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     if (!startsSessions(workspace.state, asker.person)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it");
+    const personal = isPersonal(workspace.id, asker.person);
+    if (personal && !personalAllows("start", asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
     if (!await this.#takes(asker.person, workspace)) {
       throw new MeshError(403, "This host takes sessions in this workspace from its own person only: its person hasn't offered it to the workspace (\"pikibun mesh share\"), or no owner or admin accepted that");
     }
@@ -1614,6 +1655,7 @@ export class MeshSessions {
     if (request.onHost && this.host?.unsandboxed !== false) {
       throw new MeshError(409, this.host ? "This host has no sandbox, so every session on it already runs directly on its computer, each in a folder of its own" : "This host runs no session directly on its computer");
     }
+    const onHost = request.onHost === true || (personal && this.host?.unsandboxed === false);
     const source = request.fork ? await runtime.session(request.fork.session) : undefined;
     if (request.fork) {
       const judged = source && await this.#judge(asker, source, "read", false, false);
@@ -1624,6 +1666,7 @@ export class MeshSessions {
     const received = request.from ? await this.#fetched(request.from) : undefined;
     if (received && received.binding.owner.id !== asker.person) throw new MeshError(403, "Only a session's owner moves it to another host, or starts one from its backup");
     if (received && await this.#current(received.binding.session.workspaceId).catch(() => "") !== workspace.id) throw new MeshError(409, "That session is another workspace's");
+    if (received && personal && received.binding.session.connectorId !== this.logs.device) throw new MeshError(409, PERSONAL_MOVE);
     const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
     this.#starting.set(request.session, planned);
     try {
@@ -1638,7 +1681,7 @@ export class MeshSessions {
           id: request.session, workspace: workspace.id, title: request.title, model: request.model,
           owner: this.#owner(asker.person, user?.settings),
           host: { device: this.logs.device, person: host.person },
-          ...(request.onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
+          ...(onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
         });
       this.#allow(asker, workspace.id, STARTED, hosted);
       if (received) await received.done(hosted.id);
@@ -1653,6 +1696,7 @@ export class MeshSessions {
       await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(brief ? { brief: true as const } : {}),
         ...(request.name ? { naming: true as const } : {}) }, asker.person, received ? "session.received" : request.fork ? "session.forked" : "session.created",
       received ? { from: request.from!.host, session: received.binding.session.id } : request.fork ? { from: request.fork.session } : {})));
+      this.#listings.changed(workspace.id);
       return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id) } };
     } catch (error) {
       if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));
@@ -1667,6 +1711,7 @@ export class MeshSessions {
     const judged = hosted && await this.#judge(asker, hosted, sessionActionPermissions[request.action], ownerSessionActions.includes(request.action), managerSessionActions.includes(request.action));
     if (!hosted || !judged?.workspace || judged.decision.refusal === "member") throw new MeshError(404, NO_SESSION);
     if (!judged.decision.allowed) throw new MeshError(403, refusalText(judged.decision, request.action));
+    if (isPersonal(judged.workspace.id, asker.person) && !personalAllows(request.action, asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
     this.#allow(asker, judged.workspace.id, request.action, hosted, judged.standing);
     const body = request.body ? await asked.body() : {};
     try {
@@ -1818,6 +1863,7 @@ export class MeshSessions {
     const me = await this.logs.me();
     const here = to === undefined || to === this.logs.device;
     if (action === "handover") {
+      if (isPersonal(judged.workspace!.id, hosted.owner)) throw new RunnerError(409, PERSONAL_MOVE);
       if (here) throw new RunnerError(400, to ? "This session is on that host already" : "A session is handed to a host, named by its device key");
       if (!await this.#hostOf(judged.workspace!.state, to!)) throw new RunnerError(404, "That isn't a host of a member of this session's workspace");
     } else if (here) {
@@ -2137,6 +2183,7 @@ export class MeshSessions {
 
   async close(): Promise<void> {
     this.#stopping.abort();
+    this.#listings.close();
     if (this.#sweeping) clearInterval(this.#sweeping);
     await this.namings();
     await this.#between.close();

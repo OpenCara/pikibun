@@ -7,7 +7,7 @@ import {
 } from "../../../../packages/shared/src/cross-session.js";
 import type { MeshBetweenAction, MeshModel } from "../../../../packages/shared/src/mesh.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
-import { accessModes, thinkingLevels, type AccessMode, type Permission, type SessionView, type SubmitResult, type ThinkingLevel } from "../../../../packages/shared/src/types.js";
+import { accessModes, thinkingLevels, type AccessMode, type Permission, type SessionActivity, type SessionView, type SubmitResult, type ThinkingLevel } from "../../../../packages/shared/src/types.js";
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import type { HostedSession } from "./runtime.js";
@@ -70,6 +70,7 @@ export interface BetweenSession {
   title: string;
   archived: boolean;
   parent?: string;
+  activity?: SessionActivity;
 }
 
 export interface BetweenHost {
@@ -208,6 +209,7 @@ export class SessionsBetween {
     const record = await this.host.kept(session);
     return {
       id: session.id, title: record.title, ownerId: session.owner, status: record.archived ? "archived" : "ready", permissions,
+      ...(record.activity && !record.archived ? { activity: record.activity } : {}),
       ...(record.parent ? { parentSessionId: record.parent } : {}), ...(session.id === self ? { self: true as const } : {}), createdAt: session.createdAt,
     };
   }

@@ -1,8 +1,8 @@
 import { View } from "nsh";
 import type { ConnectorInfo } from "../../../packages/shared/src/connector";
 import { hardwareSummary } from "../../../packages/shared/src/hardware";
-import { meshLinkMethod, meshLinkSummary, meshNetworkNames, publicRelayLink, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
-import { relayDescription, relayKind } from "../../../packages/shared/src/mesh-relays";
+import { meshLinkMethod, meshLinkSummary, meshNetworkNames, irohRelayLink, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
+import { irohRelay, pikibunRelay, relayDescription } from "../../../packages/shared/src/mesh-relays";
 import type { PageRoute } from "./lib/page";
 import { FAKE_IP_RANGE, fakeIpReach } from "./lib/fake-ip";
 import { createResource, type Resource } from "./lib/resource";
@@ -60,16 +60,18 @@ function methodHint(link: MeshLink): string {
   if (link.method === "relay") {
     const named = link.address && relayName(link.address) ? link.address : undefined;
     const through = named ? relayDescription(named) : "a relay";
-    const kind = !named ? "" : relayKind(named) === "public"
+    const kind = !named ? "" : irohRelay(named)
       ? " iroh's makers run it for everyone, rate-limited: it learns which devices talk to which, from which addresses, when and how much."
-      : " Only whoever runs it learns which devices talk to which, from which addresses, when and how much.";
+      : pikibunRelay(named)
+        ? " Pikibun runs it for everyone, the relay a workspace uses unless its owners and admins choose others: it learns which devices talk to which, from which addresses, when and how much."
+        : " Only whoever runs it learns which devices talk to which, from which addresses, when and how much.";
     return `Through ${through}, as no direct path was found (yet): it carries the encrypted traffic, and sees who talks to whom, never what.${kind}`;
   }
   return "iroh didn't say which path the connection uses";
 }
 
 export function publicRelayHosts(connectors: readonly ConnectorInfo[]): ConnectorInfo[] {
-  return connectors.filter(connector => publicRelayLink(hostLink(connector)));
+  return connectors.filter(connector => irohRelayLink(hostLink(connector)));
 }
 
 export function PublicRelayNote(props: { connectors: readonly ConnectorInfo[]; go?: (route: PageRoute) => void; here?: boolean }) {

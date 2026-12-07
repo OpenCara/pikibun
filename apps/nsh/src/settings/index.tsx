@@ -34,7 +34,9 @@ export interface SettingsSection {
   Component: (props: SectionProps) => JSX.Element;
 }
 
-const sectionList: Omit<SettingsSection, "label">[] = [
+type SectionId = "profile" | "notifications" | "hosts" | "workspaces" | "mcp-sharing" | "desktop" | "appearance" | "relays";
+
+const sectionList: (Omit<SettingsSection, "label" | "id"> & { id: SectionId })[] = [
   { id: "profile", icon: "user", scope: "server", Component: Profile,
     keywords: ["Identity", "Display name", "Git author name", "Git author email", "Environment variables", "Connected accounts", "Git accounts", "Document accounts",
       "Remote MCP servers", "Devices", "Enrol a device", "Recovery code", "Person", "This app", "App updates"] },
@@ -50,7 +52,7 @@ const sectionList: Omit<SettingsSection, "label">[] = [
   { id: "appearance", icon: "palette", scope: "device", Component: Appearance,
     keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language"] },
   { id: "relays", icon: "globe", scope: "device", Component: Relays,
-    keywords: ["Relays", "iroh's public relays", "relay.pikibun.com", "Private relay", "Relays in use", "Who talks to whom"] },
+    keywords: ["Relays", "Pikibun's public relay", "relay.pikibun.com", "iroh's public relays", "Private relay", "Relays in use", "Who talks to whom"] },
 ];
 
 export const settingsSections: readonly SettingsSection[] = sectionList.map(section => ({ ...section, get label() { return t(`settings.section.${section.id}`); } }));
@@ -80,7 +82,7 @@ export function findSection(id: string | undefined): SettingsSection {
 function createSettingsSearch(shown: () => string | undefined) {
   const data = useAppData();
   const query = signal("");
-  const results = computed(() => searchSettings(query(), visibleSections(shown()), data.workspaces(),
+  const results = computed(() => searchSettings(query(), visibleSections(shown()), data.workspaces().filter(workspace => !workspace.personal),
     section => scopeTitle(settingsSections.find(item => item.id === section.id)?.scope ?? "server")));
   return { query, results, searching: () => query().trim() !== "" };
 }
@@ -192,7 +194,7 @@ export function SettingsSidebar(props: { section: string; id?: string; onOpen: (
                           <NavItem testID={`settings-section-${section().id}`} icon={section().icon} label={section().label}
                             active={props.section === section().id && !(section().id === "workspaces" && props.id)} onPress={() => props.onOpen({ section: section().id })} />
                           <If when={section().id === "workspaces"}>
-                            <Each of={data.workspaces()} key={workspace => workspace.id}>
+                            <Each of={data.workspaces().filter(workspace => !workspace.personal)} key={workspace => workspace.id}>
                               {workspace => (
                                 <NavItem testID={`settings-workspace-${workspace().id}`} label={workspace().name} style={{ paddingLeft: 32, minHeight: 30, paddingVertical: 4 }}
                                   leading={<IdentityBadge name={workspace().name} id={workspace().id} size={16} />}

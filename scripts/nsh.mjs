@@ -11,21 +11,21 @@ import { releasePublicKey } from "./sign-update.mjs";
 import { validVersion, WEB_WORKER } from "./web-build.mjs";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
-export const NSH_VERSION = "v0.7.2";
-export const NSH_COMMIT = "0c29b5e3351128f489fe53bfb167160801707191";
+export const NSH_VERSION = "v0.8.1";
+export const NSH_COMMIT = "98b97b1cca7ee1a316e22747458d11c112b44c47";
 export const NSH_ASSET_SHA256 = Object.freeze({
-  "nsh-linux-x86_64.tar.gz": "cb087e1e6afeb4ce4c2e70d8f803ccffe376b0a73d48605e492ec50fbbd45bec",
-  "nsh-macos-arm64.tar.gz": "cac434767b137f0ba98e4bf609bcffa3daaa87f858c0036235a4be4a36986a42",
-  "nsh-windows-x86_64.zip": "f22684757c75e744a3ede334ee0f3c395970f81e975349f33295d61734b7d640",
-  "nsh-web.tar.gz": "d5b4de432bffa961bd5df8eda3853b791b4c9f07993c22a6a026a206aa455d5d",
-  "nsh-android.tar.gz": "d42ba80050fd0d179bab9efc0d7b637411003a781ba29634ff95da4dd2c5cb89",
-  "nsh-ios-macos-arm64.tar.gz": "957f4110b39e97eee4c7e127038df811458242385bad074f8e9d9301c8f70577",
-  "nsh-tui-linux-x86_64.tar.gz": "5d8a1b58cfee076426cdd553a8a516169e6cbc55f2d62df1da0254a91ab55514",
-  "nsh-tui-linux-arm64.tar.gz": "934e2d285ff60e320475ada1c3439b477a50976783e41f2db80ae84507cec64d",
-  "nsh-tui-macos-arm64.tar.gz": "e036c9a204fba3dfc65faa5e4d88e2864491d16d3c41108704d9e9a2d896acae",
-  "nsh-tui-macos-x86_64.tar.gz": "58e9721b7f438aee87ae9bdeeb6c49dd5dde256ba360b486d8109687b46db293",
-  "nsh-tui-windows-x86_64.tar.gz": "200519efd530e7213ccda6544506574fd48e549a096c189a6b87d45327e78972",
-  "nsh-tui-windows-arm64.tar.gz": "5efb136fc0d73999bb46ecac1a99ea20f7d201f6860d62d1c205e8e82582a9b0",
+  "nsh-linux-x86_64.tar.gz": "3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076",
+  "nsh-macos-arm64.tar.gz": "9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55",
+  "nsh-windows-x86_64.zip": "8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274",
+  "nsh-web.tar.gz": "c55c660bd0125bbfd803cba9522c5d93f3299e77c93fd749fce2b672dcdc94d5",
+  "nsh-android.tar.gz": "4e748c4188e55037eba8c2e5c640af8b51366ce352e9e7b2979099df2ecf58b5",
+  "nsh-ios-macos-arm64.tar.gz": "74d38780934ca99255560fd99672aa0fcfeff2fe5de913a764a515038a2758f9",
+  "nsh-tui-linux-x86_64.tar.gz": "506bf59a956412b78a8ef899d8644bf0e78ec9c5038382c1aa1f1e3e8be18235",
+  "nsh-tui-linux-arm64.tar.gz": "ea991e2e6e8603ffd87eee8ac4215d6f29f1c6d77c6618ae05d5c57c5b53542e",
+  "nsh-tui-macos-arm64.tar.gz": "751320fe0b9e56759b97073b5cac9ca0c296a82a1aef24a37bdc7442e894b10a",
+  "nsh-tui-macos-x86_64.tar.gz": "dced4c9c7aa45a01bf615c277d98607b7c49deef30b450adf9b3f6b9ba96b68d",
+  "nsh-tui-windows-x86_64.tar.gz": "d3901aee5bcbd424ecb03980e943a87a46c31a3570ae2e017b8a26b711657464",
+  "nsh-tui-windows-arm64.tar.gz": "32c9d72869d64c3950b801d069b43d965ef756b5ea2c5f8b995530b841ae3491",
 });
 
 export const NSH_TUI_HOSTS = Object.freeze({
@@ -48,11 +48,11 @@ export const NSH_COMPONENTS = Object.freeze({
 });
 const TARGET_COMPONENTS = { web: "web", android: "android", ios: "ios", catalyst: "ios", tui: "tui" };
 
-export const NSH_TARGET_MODULES = Object.freeze({
-  ios: Object.freeze({
-    "nsh-extra": Object.freeze({ version: NSH_VERSION.slice(1), features: Object.freeze(["push"]), sha256: "9d795100afbb3b9515a2ba98fad9e33e99c5b58b5cb45ca841a83d7bd10983d5" }),
-  }),
+const NSH_EXTRA = Object.freeze({
+  "nsh-extra": Object.freeze({ version: NSH_VERSION.slice(1), features: Object.freeze(["push", "share"]), sha256: "2ac8746abd111c6656def26d6735191c0462515f8a3a8a13a678f3d6ff53e5f3" }),
 });
+
+export const NSH_TARGET_MODULES = Object.freeze({ ios: NSH_EXTRA, macos: NSH_EXTRA, android: NSH_EXTRA });
 
 export const NSH_MESH_MODULE = Object.freeze({ name: "pikibun-mesh", version: "0.0.0", path: "ext/pikibun-mesh" });
 export const NSH_TUI_HOST = Object.freeze({ workspace: "tui", crate: "tui/tui-host", package: "nsh-app-pikibun-mesh-tui-host", module: "../../ext/pikibun-mesh" });
@@ -65,7 +65,7 @@ export function linksMesh(args, env = process.env) {
 
 export function meshCargoLock(target) {
   if (target === "tui") return { kept: `${NSH_TUI_HOST.workspace}/Cargo.lock`, used: ".nsh/rust/tui/Cargo.lock" };
-  return { kept: `locks/${NSH_TARGET_MODULES[target ?? ""] ? `${target}.` : ""}Cargo.lock`, used: ".nsh/rust/Cargo.lock" };
+  return { kept: `locks/${NSH_TARGET_MODULES[target ?? ""] ? "extra." : ""}Cargo.lock`, used: ".nsh/rust/Cargo.lock" };
 }
 
 export function tuiHostAsKept(manifest) {
