@@ -546,7 +546,8 @@ describe("settings", () => {
     await app.waitFor("id:relays-workspaces");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("iroh's public relays, in place of the relays your workspaces name, which don't answer or this device hasn't taken yet"));
-    expect(texts()).toContain("Analytical Engine names relay.pikibun.com: this device uses them.");
+    expect(texts()).toContain("Analytical Engine names relay.pikibun.com: this device uses them once they answer, and others meanwhile.");
+    expect(texts()).not.toContain("relay.pikibun.com: this device uses them.");
   });
 
   test("Relays says when the device's workspaces name the relays it uses", async () => {

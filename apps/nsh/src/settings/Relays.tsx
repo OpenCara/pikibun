@@ -21,12 +21,16 @@ export function Relays(_props: SectionProps) {
   const connections = createConnections(() => "/api/connectors");
   const policy = createResource<{ policy: RelayPolicy | null; inUse?: MeshRelays }>(() => "/api/relays/workspaces", 30_000);
   const governing = () => (policy.data()?.policy?.relays.length ? policy.data()!.policy! : undefined);
+  const differs = () => {
+    const named = governing();
+    const used = policy.data()?.inUse;
+    return named !== undefined && used !== undefined && JSON.stringify(used) !== JSON.stringify(named.relays);
+  };
   const inUse = () => {
     const named = governing();
     const used = policy.data()?.inUse;
     if (used !== undefined) {
-      const differs = named !== undefined && JSON.stringify(used) !== JSON.stringify(named.relays);
-      return relaysSummary(used) + (differs ? ", in place of the relays your workspaces name, which don't answer or this device hasn't taken yet" : "");
+      return relaysSummary(used) + (differs() ? ", in place of the relays your workspaces name, which don't answer or this device hasn't taken yet" : "");
     }
     if (named) return relaysSummary(named.relays);
     const relays = mesh.relays?.();
@@ -45,7 +49,7 @@ export function Relays(_props: SectionProps) {
         }>
           {named => (
             <Row title="Named by your workspaces" testID="relays-workspaces" leading={<StatusDot tone={named().conflict ? "warning" : "success"} />}
-              hint={`${named().from.map(item => item.name).join(", ")} ${named().from.length === 1 ? "names" : "name"} ${named().relays.map(url => relayHost(url) ?? url).join(", ")}: this device uses them.`
+              hint={`${named().from.map(item => item.name).join(", ")} ${named().from.length === 1 ? "names" : "name"} ${named().relays.map(url => relayHost(url) ?? url).join(", ")}: ${differs() ? "this device uses them once they answer, and others meanwhile." : "this device uses them."}`
                 + (named().conflict ? " Those workspaces name different relays: this device is reached at whichever answers first, which another workspace's members may not be let through." : "")
                 + (named().unusable?.length ? ` A browser can't use ${named().unusable!.map(url => relayHost(url) ?? url).join(", ")}.` : "")} />
           )}
