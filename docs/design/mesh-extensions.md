@@ -99,6 +99,15 @@ install can take a while, so the ask is a slow one: the host answers within five
 seconds, and the app waits as long. With a Pikibun server, the request waited in the server until the connector
 collected it. Here nothing waits: the host has to be online, and the page says at once how it went.
 
+**A host's own page** (Settings › Hosts › the host › Extensions, `GET /api/connectors/:id/extensions`) is built
+from the same `host` ask, for the person's own hosts alone. It lists what the host has installed and, for each
+workspace the host is in, which of the workspace's extensions it lacks, has at another version, or fetches on first
+use, with **Install**, **Update** and **Remove** going through `host-extension` as above. Nothing waits, so the
+page keeps no list of requests. The two settings a Pikibun server kept for a host, whether every session may run
+extension tools and whether it fetches packages into its sandbox, are its connector's own on the mesh (every
+session's extension tools run only for the host's person and the members they granted host commands). So the
+page shows them read-only (`fixed`) instead of offering a choice that couldn't be kept.
+
 ## From the app and the command line
 
 - **The app** (Settings › Workspaces › the workspace › Extensions) asks by the names it had: the list, offering
@@ -147,9 +156,10 @@ schedules, memory, build caches and the models chosen for auto mode.
   a plugin's files do travel so ([skills and plugins](mesh-skills.md)): they are text, and a package is code.
 - **No session loaded a third-party package in a test**: the checks are of what a host tells the runner, and of
   Pikibun's own tools going on and off. The runner's own tests cover loading, with a Pikibun server's answers.
-- **A host's page that lists what is installed** (`GET /api/connectors/:id/extensions` still waits): the
-  workspace's page says what each of the person's own hosts has, and installs on them
-  ([above](#what-a-host-says-it-has)); another member's hosts say nothing there yet. A host's settings for extensions are kept and told
+- **A host's settings for extensions, set from the app** (`PATCH /api/connectors/:id/extensions` still waits).
+  Letting every session run extension tools, and whether the host fetches packages into its sandbox, are its
+  connector's flags on a host of the mesh. The host's page shows them read-only and says so. Another member's
+  hosts say nothing of their extensions yet, on either page. A host's settings for extensions are kept and told
   ([its settings](mesh-host-settings.md)); that a session ran a required extension, or a model from one, wasn't
   checked.
 - **Extensions that need what the mesh lacks**: none of Pikibun's own. `source_read` is answered by the host that

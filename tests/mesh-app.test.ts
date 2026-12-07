@@ -466,6 +466,15 @@ test("a host keeps its own settings, and changes them and its models for its per
   await put(ana.api, `/api/workspaces/${ws}/extensions`, { source: "npm:pi-team@1.0.0", enabled: true, tools: "automatic", settings: {} });
   const listedAfter = (await ana.api<Reported>(`/api/workspaces/${ws}/extensions`)).hosts.find(item => item.id === mine.device)!;
   assert.equal(listedAfter.availability?.["npm:pi-team@1.0.0"]?.status, "installed");
+  type HostPage = { role: string; fixed?: boolean; automaticTools: boolean; requests: unknown[]; report?: { installed: { source: string }[] };
+    workspaces: { id: string; extensions: { source: string; availability: { status: string } }[] }[] };
+  const page = await ana.api<HostPage>(`/api/connectors/${mine.device}/extensions`);
+  assert.deepEqual([page.role, page.fixed, page.automaticTools, page.requests], ["owner", true, false, []], "the host's own page: its settings for extensions are its connector's");
+  assert.ok(page.report?.installed.some(item => item.source === "npm:pi-team@1.0.0"));
+  const team = page.workspaces.find(item => item.id === ws);
+  assert.deepEqual(["npm:pi-team@1.0.0", "npm:pi-web-access@0.46.0"].map(source => team?.extensions.find(item => item.source === source)?.availability.status), ["installed", "missing"],
+    "and which of each workspace's extensions it has");
+  await assert.rejects(bo.api(`/api/connectors/${mine.device}/extensions`), refused(403, "refused"), "another person's app reads nothing of this host's extensions");
   await assert.rejects(ana.api(requests, { method: "POST", body: { action: "install", source: "npm:nothing-here@1.0.0" } }), refused(400, "refused", /no package nothing-here/),
     "an install that fails says why");
   await assert.rejects(ana.api(requests, { method: "POST", body: { action: "install", source: "piki:git" } }), refused(400, "refused", /built into the connector/));

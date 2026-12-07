@@ -219,7 +219,8 @@ host("PATCH", `${C}/config`, "A host's own settings, which the host keeps and ch
 host("PATCH", `${C}/models`, "Which of its models a host offers, which it keeps and changes for its own person's devices");
 waits("open", "PUT DELETE", `${C}/admins/:person`, hostSettings);
 host("PUT DELETE", `${C}/host-grants/:workspace`, "Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it");
-waits("later", "GET PATCH", `${C}/extensions`, "A host's extensions");
+host("GET", `${C}/extensions`, "Which extensions one of the person's own hosts has, and which of its workspaces' it lacks or fetches on first use");
+waits("later", "PATCH", `${C}/extensions`, "A host's settings for extensions, which a host of the mesh takes from its connector's flags");
 host("POST", `${C}/extensions/requests`, "Installing or removing an extension on one of the person's own hosts, which the host does while it is asked");
 host("GET", `${C}/directories`, "Browsing the directories of one of the person's own hosts");
 host("GET POST", `${C}/former-sessions`, "The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace", true);

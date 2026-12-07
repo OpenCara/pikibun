@@ -718,6 +718,27 @@ describe("settings", () => {
     await app.waitFor("text:Add a dark mode");
   });
 
+  test("a host of the mesh lists its extensions and what its workspaces lack, installs one at once, and shows the settings its connector fixes read-only", async () => {
+    const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
+      browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, modelExtensions: [] };
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0", config, capabilities: { ...host.capabilities, extensions: true } }] } },
+      [`GET ${ORIGIN}/api/connectors/c1/extensions`]: { body: { role: "owner", automaticTools: false, requests: [], fixed: true, autoCache: true, workspaces: [{ id: "w1", name: "Analytical Engine", shared: true, extensions: [
+        { source: "npm:pi-team@1.0.0", availability: { status: "missing" } }, { source: "npm:pi-web-access@0.46.0", availability: { status: "auto-cache" } }] }],
+        report: { installed: [], remoteInstalls: true, autoCache: true } } },
+      [`POST ${ORIGIN}/api/connectors/c1/extensions/requests`]: { body: { done: true } },
+    });
+    await app.press("id:host-row-c1");
+    await app.waitFor("text:npm:pi-team@1.0.0");
+    expect(app.shows("text:Fetched on first use")).toBe(true);
+    expect(app.shows("id:host-auto-cache")).toBe(false);
+    expect(app.texts().some(item => item.includes("Set by this host's connector"))).toBe(true);
+    await app.press("text:Install");
+    await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/connectors/c1/extensions/requests`) !== undefined);
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/connectors/c1/extensions/requests`)).toEqual({ action: "install", source: "npm:pi-team@1.0.0" });
+    await app.waitFor("text:Installed: sessions on this host run it from their next message.");
+  });
+
   test("a host's owner marks an installed extension as providing models once they confirm what it runs as, and unmarks one the host lacks", async () => {
     const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
       browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, modelExtensions: ["npm:pi-gone@1.0.0"] };

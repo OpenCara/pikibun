@@ -1462,6 +1462,24 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       }
       return { connectors: await withSettings([...hosts.values()], true) };
     },
+    "GET /api/connectors/:host/extensions": async ({ params }) => {
+      const host = await ownHost(params.host);
+      const report = hostReport(await describedHost(host));
+      const kept = (await workspaces()).filter(item => !item.personal);
+      const found = await Promise.all(kept.map(async workspace => {
+        const listed = (await client.hosts(workspace.id).catch(() => [])).find(item => item.device === host.device);
+        if (!listed) return undefined;
+        const extensions = (await client.extensions(workspace.id).catch(() => [])).filter(item => item.enabled).map(item => ({
+          source: item.source,
+          availability: extensionAvailability(item.source, report?.installed ?? [], { ...(item.integrity ? { integrity: item.integrity } : {}), autoCache: report?.autoCache === true }),
+        }));
+        return { id: workspace.id, name: workspace.name, shared: listed.offer === "accepted", extensions: report ? extensions : [] };
+      }));
+      return {
+        role: "owner", automaticTools: false, requests: [], fixed: true, workspaces: found.filter(item => item !== undefined),
+        ...(report ? { report, reportedAt: new Date(now()).toISOString(), autoCache: report.autoCache === true, ...(report.autoCacheRefused ? { hostAutoCacheRefused: true } : {}) } : {}),
+      };
+    },
     "POST /api/connectors/:host/extensions/requests": async ({ params, body }) => {
       const host = await ownHost(params.host);
       if ((body.action !== "install" && body.action !== "remove") || typeof body.source !== "string" || !body.source || body.source.length > 1000) {
