@@ -40,7 +40,7 @@ test("failed release responses exhaust bounded retries", async t => {
 });
 
 test("each platform's Native Shell download is checked against the SHA-256 pinned beside its version, never the release's own", () => {
-  assert.equal(NSH_VERSION, "v0.7.2", "a new version pins new digests: update NSH_ASSET_SHA256 with it");
+  assert.equal(NSH_VERSION, "v0.8.1", "a new version pins new digests: update NSH_ASSET_SHA256 with it");
   assert.deepEqual(Object.keys(NSH_ASSET_SHA256).sort(), [
     "nsh-android.tar.gz", "nsh-ios-macos-arm64.tar.gz", "nsh-linux-x86_64.tar.gz", "nsh-macos-arm64.tar.gz",
     "nsh-tui-linux-arm64.tar.gz", "nsh-tui-linux-x86_64.tar.gz", "nsh-tui-macos-arm64.tar.gz", "nsh-tui-macos-x86_64.tar.gz",
@@ -66,11 +66,14 @@ test("every pinned component's archive has a pinned SHA-256, and a command's --t
   assert.equal(targetComponent(["run", "--target", "macos", "--", "--target", "web"]), null, "what follows -- is the app's");
 });
 
-test("only the iPhone build links Rust modules: the app lists none, and its build adds the pinned ones", () => {
+test("only the builds with a share sheet link nsh-extra: the app lists no module, and those builds add the pinned one", () => {
   const manifest = readFileSync(new URL("../apps/nsh/nsh.json", import.meta.url), "utf8");
   assert.equal(JSON.parse(manifest).dependencies, undefined, "a Rust module listed in nsh.json makes every target, the web's too, build with the Rust toolchain");
   assert.equal(JSON.parse(manifest).capabilities.notifications, true, "nsh-extra's push needs the notifications capability");
-  assert.deepEqual(Object.keys(NSH_TARGET_MODULES), ["ios"]);
+  assert.equal(JSON.parse(manifest).capabilities.share, true, "nsh-extra's share checks the share capability");
+  assert.deepEqual(Object.keys(NSH_TARGET_MODULES), ["ios", "macos", "android"], "the platforms nsh-extra's share sheet shows on, but the web's, where the page downloads the file");
+  assert.deepEqual(NSH_TARGET_MODULES.macos, NSH_TARGET_MODULES.ios, "one module set, so one kept Cargo lock");
+  assert.deepEqual(NSH_TARGET_MODULES.android, NSH_TARGET_MODULES.ios);
   assert.equal(commandTarget(["package", "App.tsx", "--target", "ios", "--out", "x"]), "ios");
   assert.equal(commandTarget(["run", "--target=catalyst"]), "catalyst", "Mac Catalyst has no remote notifications");
   assert.equal(commandTarget(["test"]), null);
@@ -80,7 +83,7 @@ test("only the iPhone build links Rust modules: the app lists none, and its buil
     assert.match(module.sha256, /^[0-9a-f]{64}$/);
   }
   const built = JSON.parse(targetManifest(manifest, modules));
-  assert.deepEqual(built.dependencies, { "nsh-extra": { version: `=${NSH_VERSION.slice(1)}`, features: ["push"] } });
+  assert.deepEqual(built.dependencies, { "nsh-extra": { version: `=${NSH_VERSION.slice(1)}`, features: ["push", "share"] } });
   assert.deepEqual({ ...built, dependencies: undefined }, { ...JSON.parse(manifest), dependencies: undefined }, "nothing else of the app changes");
   assert.throws(() => targetManifest(JSON.stringify(built), modules), /already lists nsh-extra/);
   assert.deepEqual(JSON.parse(targetLock(modules)).packages, [{ name: "nsh-extra", version: NSH_VERSION.slice(1), source: "crates.io",
@@ -120,10 +123,16 @@ test("the mesh's module is linked into every package but the web's, and into a t
   assert.deepEqual(built.dependencies["pikibun-mesh"], { path: "ext/pikibun-mesh" });
   assert.ok(built.dependencies["nsh-extra"].version.startsWith("="));
   assert.deepEqual(JSON.parse(targetLock({ [NSH_MESH_MODULE.name]: NSH_MESH_MODULE })).packages, [{ name: "pikibun-mesh", version: "0.0.0", path: "ext/pikibun-mesh", module: "pikibun-mesh" }]);
-  assert.deepEqual(["macos", null, "ios-simulator", "tui", "ios"].map(target => meshCargoLock(target).kept), ["locks/Cargo.lock", "locks/Cargo.lock", "locks/Cargo.lock", "tui/Cargo.lock", "locks/ios.Cargo.lock"],
-    "the crates a build resolves are pinned by a lock file of its kind: a target with a module more has its own");
-  for (const target of ["macos", "tui", "ios"]) assert.match(readFileSync(new URL(`../apps/nsh/${meshCargoLock(target).kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.5\.0"/);
-  assert.match(readFileSync(new URL("../apps/nsh/locks/ios.Cargo.lock", import.meta.url), "utf8"), /name = "nsh-extra"\nversion = "0\.7\.2"/);
+  assert.deepEqual(["windows", "linux", null, "ios-simulator", "tui", "ios", "macos", "android"].map(target => meshCargoLock(target).kept),
+    ["locks/Cargo.lock", "locks/Cargo.lock", "locks/Cargo.lock", "locks/Cargo.lock", "tui/Cargo.lock", "locks/extra.Cargo.lock", "locks/extra.Cargo.lock", "locks/extra.Cargo.lock"],
+    "the crates a build resolves are pinned by a lock file of its kind: the targets with nsh-extra share one");
+  for (const target of ["windows", "tui", "ios"]) assert.match(readFileSync(new URL(`../apps/nsh/${meshCargoLock(target).kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.5\.0"/);
+  const extra = readFileSync(new URL("../apps/nsh/locks/extra.Cargo.lock", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(extra.includes(`name = "nsh-extra"\nversion = "${NSH_VERSION.slice(1)}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${NSH_TARGET_MODULES.ios!["nsh-extra"]!.sha256}"`),
+    "the lock takes the crate the pinned SHA-256 names");
+  for (const lock of ["locks/Cargo.lock", "locks/extra.Cargo.lock", "tui/Cargo.lock"]) {
+    assert.match(readFileSync(new URL(`../apps/nsh/${lock}`, import.meta.url), "utf8").replace(/\r\n/g, "\n"), new RegExp(`name = "nsh-core"\nversion = "${NSH_VERSION.slice(1).replaceAll(".", "\\.")}"`), `${lock} builds with the pinned Native Shell`);
+  }
   const unlinked = readFileSync(new URL("../apps/nsh/src/lib/mesh-module.ts", import.meta.url), "utf8");
   assert.ok(!unlinked.includes("import(") && MESH_SHIM.includes(`import("pikibun-mesh")`), "the app as it is checked in imports no module; a linked build's does, by name");
 });

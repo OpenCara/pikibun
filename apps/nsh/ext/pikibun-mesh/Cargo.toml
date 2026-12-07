@@ -9,7 +9,7 @@ publish = false
 keywords = ["nshm"]
 
 [dependencies]
-nsh-core = "=0.7.2"
+nsh-core = "=0.8.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }

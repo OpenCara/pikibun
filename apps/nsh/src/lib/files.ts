@@ -1,8 +1,9 @@
 import { mkdir, writeFile } from "fs/promises";
 import nshProcess from "process";
-import { host, Picker, platform, Share } from "nsh";
+import { host, Picker, platform } from "nsh";
 import { decodeBase64 } from "./attachments";
 import { pageAvailable, pickFilesInPage } from "./page";
+import { shareSheet } from "./share";
 
 export type SavedFile =
   | { how: "downloaded"; name: string }
@@ -38,12 +39,12 @@ export async function saveTextFile(name: string, text: string, type = "applicati
     return { how: "downloaded", name };
   }
   const path = await written(name, text, under);
-  const shares = await Share.available().catch(() => false);
+  const share = await shareSheet();
   if (path) {
-    if (shares && (await Share.show({ title: name, files: [path] })).action === "shared") return { how: "shared", name, path };
+    if (share && (await share.show({ title: name, files: [path] })).action === "shared") return { how: "shared", name, path };
     return { how: "kept", name, path };
   }
-  if (shares && new TextEncoder().encode(text).length <= SHARED_TEXT_BYTES && (await Share.show({ title: name, text })).action === "shared") return { how: "shared", name };
+  if (share && new TextEncoder().encode(text).length <= SHARED_TEXT_BYTES && (await share.show({ title: name, text })).action === "shared") return { how: "shared", name };
   return { how: "unsaved", name, text };
 }
 
