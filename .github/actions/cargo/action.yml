@@ -94,12 +94,20 @@ runs:
     # a day after that the first build of every job deleted most of what it had just restored, and the next ones
     # compiled all of it again: the headless runner in 10 minutes instead of 10 seconds, from December 7th's runs on.
     # A runner is thrown away after its job, so nothing is collected here; the key's month bounds what a cache keeps.
+    # The key is build.gc.enabled, as the fork's README documents it (https://huacnlee.github.io/cargo/, "[build.gc]").
+    # Cargo ignores a config key it doesn't know, so a renamed key would bring the slowdown back without a word: the
+    # step reads the value back and warns when cargo doesn't see false, and save's summary names any crate a job built
+    # after an exact restore, which is what a collection that still runs looks like.
     - name: Keep every build on this runner
       shell: bash
       run: |
         cargo_home="${CARGO_HOME:-$HOME/.cargo}"
         mkdir -p "$cargo_home"
         printf '\n[build.gc]\nenabled = false\n' >> "$cargo_home/config.toml"
+        seen="$(RUSTC_BOOTSTRAP=1 cargo -Zunstable-options config get --format json-value build.gc.enabled 2>/dev/null || true)"
+        if [ "$seen" != "false" ]; then
+          echo "::warning::cargo reads build.gc.enabled as '$seen', not false: huacnlee/cargo may collect the restored builds"
+        fi
 
     # The dependencies' builds are rustc's: another Rust starts another cache. The month starts another too: with no
     # collection, a cache restored from an older one keeps that one's builds of crates since updated, and so grows

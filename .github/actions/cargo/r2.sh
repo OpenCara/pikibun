@@ -33,10 +33,6 @@ r2() { aws --endpoint-url "$ENDPOINT" "$@"; }
 seconds() { date +%s; }
 rate() { awk -v bytes="$1" -v took="$2" 'BEGIN { if (took < 1) took = 1; printf "%.0f MB in %d s, %.0f MB/s", bytes / 1e6, took, bytes / 1e6 / took }'; }
 
-# The compiled crates under shared-deps (their .rlib and .rmeta), each with its inode, listed once the restore is done
-# (empty when nothing was restored) and again by save(): a line only the second list has is a crate the job's builds
-# compiled, whether new or rebuilt in place (rustc writes a new file and renames it over the old one). Inodes, not
-# mtimes, since a build may touch what it only used, and names alone would miss a crate built again under its name.
 restored_list="$temp/cargo-cache-restored.list"
 compiled() {
   local deps="$cargo_home/targets/shared-deps"
@@ -93,10 +89,6 @@ save() {
     echo "Nothing to save to: no R2 bucket or keys here."
     return 0
   fi
-  # What the job's builds wrote under shared-deps, which a restored cache should have spared them. An exact restore
-  # that the builds still added to is saved again: otherwise a cache that no longer fits the builds (a crate rebuilt
-  # for an environment the key doesn't name, or units huacnlee/cargo collected) stays so until the lockfiles change.
-  # Compiled crates alone count (their .rlib and .rmeta), not the bookkeeping a build that compiles nothing may write.
   local names="" count=0
   if [[ -f "$restored_list" ]]; then
     names=$(compiled | LC_ALL=C comm -13 "$restored_list" - | awk '{ print $2 }' \
@@ -127,8 +119,6 @@ save() {
   tar -c -C "$cargo_home" "${dirs[@]}" | zstd -T0 -3 -q -o "$archive" -f
   bytes=$(wc -c < "$archive" | tr -d ' ')
   echo "Packed ${dirs[*]} in $(( $(seconds) - began )) s."
-  # huacnlee/cargo's collection is off in CI (action.yml), so a cache keeps every build it was given until its month
-  # ends (the key's prefix names it). One that grew past this is a cache that something rebuilds every run.
   if (( bytes > ${CARGO_CACHE_MAX_BYTES:-4000000000} )); then
     echo "::warning::cargo/$CARGO_CACHE_KEY.tar.zst would be $(( bytes / 1000000 )) MB, more than ${CARGO_CACHE_MAX_BYTES:-4000000000} bytes: not saving it. The crates listed above are what grew it."
     rm -f "$archive"
