@@ -53,6 +53,22 @@ host. The host answers from its copy of the log (`workspaceExtensions`), and the
 own tools go on and off with their entries, a package the host has is loaded, one it lacks is fetched where the
 host fetches, or is listed as missing in the session's panel.
 
+**When a session is created**, its host starts fetching the workspace's pinned `npm:` packages it lacks into its
+sandbox's cache straight away (`RunnerSession.prefetchExtensions`), without holding up the answer, so they are
+there for the first message rather than fetched by it. A package that a session's creation and its first message
+both want is fetched once (`HostExtensions` shares the fetch).
+
+The session's view tells the two cases apart: an extension the host is fetching is `fetching` (**Fetching** in the
+session's panel), and one it lacks and can't fetch is `missing`. That covers a host without the sandbox, a package
+with no digest, a `git:` source, another version, and a fetch that failed (`fetchFailed`, until it is tried again
+ten minutes later). The app warns twice:
+
+- **Before a session starts**, the new-session form warns when the chosen host lacks some of the workspace's
+  extensions, from what the Extensions page knows ([below](#what-a-host-says-it-has)). So it does this for the
+  person's own hosts. The session still starts.
+- **In the session**, a banner names the extensions that are `missing` on its host, whoever's host it is, until it
+  is dismissed or the list changes. Extensions being fetched aren't in it.
+
 A host sets up, before it serves sessions, what one paired with a Pikibun server did: its own extensions (the
 ones installed there, and its cache), and its tunnels.
 

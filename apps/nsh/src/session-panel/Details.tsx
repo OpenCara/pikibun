@@ -272,6 +272,9 @@ function ExtensionsSection(props: { extensions: NonNullable<SessionView["extensi
       <Each of={props.extensions.missing}>
         {source => <Row title={source()} hint="Not on this host at this version: the session runs without it until the host's owner installs it" trailing={<Badge>Missing</Badge>} />}
       </Each>
+      <Each of={props.extensions.fetching ?? []}>
+        {source => <Row title={source()} hint="The host fetches it into its sandbox: the session runs it from its next message once it's there" trailing={<Badge tone="info">Fetching</Badge>} />}
+      </Each>
       <Each of={props.extensions.builtin ?? []}>
         {name => {
           const item = () => builtinExtensions.find(candidate => candidate.name === name());

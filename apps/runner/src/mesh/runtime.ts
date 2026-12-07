@@ -326,6 +326,7 @@ export class RunnerRuntime implements SessionRuntime {
       const made = hostedSession(session.binding, start.id);
       if (!made) throw new RunnerError(500, "The session's record couldn't be read back");
       this.#hosted.set(start.id, made);
+      void session.prefetchExtensions().catch(() => {});
       return made;
     } catch (error) {
       this.#hosted.delete(start.id);

@@ -980,6 +980,18 @@ test("view: extensions show what runs, what is missing, the built-ins, and tools
   assert.deepEqual(await extensionView({ ...base, config }), { extensions: { running: [], missing: ["npm:absent@1.0.0"], unavailable: [
     { source: "piki:browser", tools: ["browser"], reason: "missing" }, { source: "piki:node", tools: ["node"], reason: "programs", programs: ["yarn"] }] } });
   assert.deepEqual(await extensionView({ ...base, config: { workspace: async () => { throw new Error("offline"); }, installed: () => [] } }), {});
+
+  const integrity = `sha512-${"A".repeat(86)}==`;
+  const pinned = [{ source: "npm:pinned@1.0.0", enabled: true, tools: "automatic", settings: {}, integrity }, { source: "npm:unpinned@1.0.0", enabled: true, tools: "automatic", settings: {} }];
+  const fetcher = (failed?: string) => ({ workspace: async () => ({ extensions: pinned, automaticTools: false }), installed: () => [], peekCached: async () => [],
+    canAutoCache: () => true, fetchFailed: () => failed }) as never;
+  const quiet = { ...base, browserUnavailable: () => undefined, missingPrograms: () => [] };
+  assert.deepEqual(await extensionView({ ...quiet, sandboxed: true, config: fetcher() }), { extensions: { running: [], missing: ["npm:unpinned@1.0.0"], fetching: ["npm:pinned@1.0.0"] } },
+    "a pinned package the host fetches into its sandbox is being fetched, not missing; one without a digest is missing");
+  assert.deepEqual(await extensionView({ ...quiet, sandboxed: true, config: fetcher("npm couldn't be reached") }), { extensions: { running: [], missing: ["npm:pinned@1.0.0", "npm:unpinned@1.0.0"] } },
+    "one whose fetch failed is missing again");
+  assert.deepEqual(await extensionView({ ...quiet, sandboxed: false, config: fetcher() }), { extensions: { running: [], missing: ["npm:pinned@1.0.0", "npm:unpinned@1.0.0"] } },
+    "a session outside the sandbox runs nothing the host fetched");
 });
 
 async function queueFixture(t: TestContext, runs: Partial<Metadata["runs"][string]>[], options: Partial<RunQueueOptions> = {}) {

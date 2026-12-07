@@ -195,6 +195,8 @@ export class LocalConnector {
       installed: () => extensions.loaded,
       ensureCached: (items, autoCache, signal) => extensions.ensureCached(items, autoCache, signal),
       peekCached: (items, autoCache) => extensions.peekCached(items, autoCache),
+      canAutoCache: autoCache => extensions.canAutoCache(autoCache),
+      fetchFailed: item => extensions.fetchFailed(item),
       lastKnown: workspace => extensions.lastKnown(workspace),
       cached: (workspace, fetch) => extensions.workspace(workspace, fetch),
       ...(this.options.localModels.modelRegistry ? { modelRegistry: this.options.localModels.modelRegistry } : {}),

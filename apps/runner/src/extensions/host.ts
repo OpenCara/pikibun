@@ -36,6 +36,7 @@ export class HostExtensions {
   #managed: LoadedSource[] = [];
   #cached = new Map<string, LoadedSource>();
   #cacheFailed = new Map<string, { at: number; reason: string }>();
+  #fetching = new Map<string, Promise<LoadedSource>>();
   #failed = new Map<string, { at: number; reason: string }>();
   #logged = new Set<string>();
   #pruned = false;
@@ -290,7 +291,7 @@ export class HostExtensions {
       const failed = this.#cacheFailed.get(key);
       if (failed && now() - failed.at < MANAGED_RETRY_MS) continue;
       try {
-        const loaded = await cache.ensure(item.source, item.integrity, signal);
+        const loaded = await this.fetch(cache, key, item.source, item.integrity, signal);
         this.#cacheFailed.delete(key);
         this.#cached.set(key, loaded);
         ensured.push(loaded);
@@ -301,6 +302,22 @@ export class HostExtensions {
       }
     }
     return ensured;
+  }
+
+  fetchFailed(item: WorkspaceExtension): string | undefined {
+    if (!item.source.startsWith("npm:") || !isExtensionIntegrity(item.integrity)) return undefined;
+    const failed = this.#cacheFailed.get(extensionCacheKey(item.source, item.integrity));
+    return failed && (this.options.now ?? Date.now)() - failed.at < MANAGED_RETRY_MS ? failed.reason : undefined;
+  }
+
+  private fetch(cache: ExtensionCache, key: string, source: string, integrity: string, signal?: AbortSignal): Promise<LoadedSource> {
+    if (signal) return cache.ensure(source, integrity, signal);
+    let pending = this.#fetching.get(key);
+    if (!pending) {
+      pending = cache.ensure(source, integrity).finally(() => { this.#fetching.delete(key); });
+      this.#fetching.set(key, pending);
+    }
+    return pending;
   }
 
   private log(line: string): void {

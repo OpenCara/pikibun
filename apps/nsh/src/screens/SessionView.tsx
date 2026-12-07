@@ -115,6 +115,8 @@ export function SessionView(props: {
   const browserWarning = () => (readOnly() ? undefined
     : live.view()?.extensions?.unavailable?.find(item => item.source === "piki:browser" && ["missing", "failed", "downloading"].includes(item.reason)));
   const dismissedBrowser = signal(false);
+  const missingExtensions = () => (readOnly() ? [] : live.view()?.extensions?.missing ?? []);
+  const dismissedMissing = signal("");
 
   effect(() => {
     const activity = live.view()?.activity;
@@ -238,6 +240,14 @@ export function SessionView(props: {
           <Banner tone={warning().reason === "downloading" ? "info" : "warning"} title={warning().reason === "downloading" ? "The browser isn't ready yet" : "No browser on this host"}
             actions={<Button small variant="outline" label="Dismiss" onPress={() => dismissedBrowser.set(true)} />}>
             {`The workspace has the browser tool on, but this session can't use it. ${browserUnavailableText(warning().reason)}`}
+          </Banner>
+        )}
+      </If>
+      <If when={missingExtensions().length && permissions().includes("write") && dismissedMissing() !== missingExtensions().join("\n") ? missingExtensions() : null}>
+        {missing => (
+          <Banner testID="session-missing-extensions" tone="warning" title={missing().length === 1 ? "An extension is missing on this host" : `${missing().length} extensions are missing on this host`}
+            actions={<Button small variant="outline" label="Dismiss" onPress={() => dismissedMissing.set(missing().join("\n"))} />}>
+            {`This workspace runs ${missing().join(", ")}, which ${host()?.name ?? "this session's host"} doesn't have at that version, so this session runs without ${missing().length === 1 ? "it" : "them"}. The host's owner installs ${missing().length === 1 ? "it" : "them"} there with pikibun extensions.`}
           </Banner>
         )}
       </If>
