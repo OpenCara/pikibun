@@ -193,9 +193,13 @@ and the proof's little client waits for a relay of its own and names itself by t
 and to the host that is to dial it. `--package <target>` packages the app for a target instead, to see that it builds and how large
 it is. `--update-locks` takes the lock files a build wrote as the pinned ones.
 
-`.github/workflows/mesh-native.yml` runs these as eleven jobs, for the pull requests that change the module, the
-proof, or the mesh's code in `packages/shared` and `apps/runner` that the proof speaks to, once they are ready for
-review (on a draft, by hand), for the same changes on main, and by hand. It is a workflow of its own and not a job of
+`.github/workflows/mesh-native.yml` runs these as eleven jobs (five of them paused). Pull requests that change what
+it builds (the module, its locks, the terminal's host, the manifest, the proof app, the scripts that link it, the
+workflow and its Cargo action) or the logs' rules the proof checks the engine against run its macOS jobs, once they
+are ready for review (on a draft, by hand). The rest of the mesh's TypeScript in `packages/shared`,
+`packages/client` and `apps/runner`, which nearly every mesh pull request changes and which builds nothing there, runs
+the whole matrix on main once merged, as the changes above do, every night at 02:17 UTC, which also keeps the caches
+warm, and by hand. A break that only the linked module or only Windows shows then shows on main or the next morning. It is a workflow of its own and not a job of
 `ci.yml`, so a pull request's `verify` doesn't wait for it. A job with nothing built compiles Native Shell and iroh,
 some 700 crates, and the slowest took an hour; so each builds with huacnlee/cargo, the Cargo Native Shell recommends,
 which builds the crates from crates.io once for every build of the job (`.github/actions/cargo`), with no debug info
@@ -214,6 +218,19 @@ runners carry (`r2.sh`). The bucket's S3 keys, an API token scoped to that bucke
 `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, and reach those two steps alone, never a build's steps, whose build
 scripts could read them; `R2_ENDPOINT` and `R2_BUCKET` are variables. A fork's pull request gets no secrets and
 builds with nothing cached.
+
+huacnlee/cargo collects its own builds after a build, at most once an hour: a project's units unused for a day, and
+older builds of a rebuilt dependency after a day. On a runner "used" meant when the restored cache was saved, and the
+save skipped a key restored as it was, so a day after a cache's upload the first build of every job deleted most of
+what it had restored and compiled it again, run after run, until the lockfiles changed: on December 7th the headless
+runner took 5 to 10 minutes where it had taken 4 to 12 seconds, from the same cache, and the workflow 37 minutes
+where it had taken 8. So `.github/actions/cargo` turns that collection off (`[build.gc] enabled = false`: the runner
+is thrown away after its job), and the save stores the job's key again whenever its builds compiled crates into
+`shared-deps` all the same, telling them by the inodes of their `.rlib` and `.rmeta` files against the list taken
+after the restore, and lists them in the log and, after an exact restore, the job's summary. Without the collection,
+a cache restored from an older one keeps that one's builds of crates since updated, so the key names its month
+(`cargo-v2-…-YYYYMM-…`) and each job's first run of a month builds from nothing; and a cache that grew past 4 GB
+compressed (`CARGO_CACHE_MAX_BYTES`), which would be one that something rebuilds every run, isn't saved.
 Two things follow from that Cargo. Its version is its own, not the Rust's, so `scripts/nsh.mjs` and
 `scripts/mesh-native.ts` check the pinned Rust by `rustc --version`, the rustup proxy that `RUSTUP_TOOLCHAIN` still
 picks. And it keeps builds in its own directories whatever `CARGO_TARGET_DIR` says, so `packages/tui/scripts/host.mjs`
