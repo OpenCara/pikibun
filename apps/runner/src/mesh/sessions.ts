@@ -18,7 +18,7 @@ import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
-  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
   type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -37,7 +37,7 @@ import type { WorkspaceLogState } from "../../../../packages/shared/src/workspac
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { cleanTitle, namesSession, sessionTitleRequest } from "../../../../packages/shared/src/session-titles.js";
 import type { SessionsToolRequest, SessionsToolResult } from "../../../../packages/shared/src/cross-session.js";
-import { SessionsBetween, type BetweenHost } from "./between.js";
+import { SessionsBetween, type AwayHost, type BetweenHost } from "./between.js";
 import { HostSchedules, type ScheduleFields } from "./schedules.js";
 import { writePrivate } from "../private-file.js";
 import { importOrigin } from "../imported-members.js";
@@ -111,6 +111,10 @@ const PARCEL_TIMEOUT = 4 * 60_000;
 const LENT_LISTED_MS = 10 * 60_000;
 const LENT_RETRY_MS = 60_000;
 const LENT_CALL_TIMEOUT = 75_000;
+const ACROSS_MS = 60_000;
+const ACROSS_LIST_MS = 15_000;
+const ACROSS_CREATE_MS = 120_000;
+const ACTS_FOR_NOBODY = "This host acts for you on other hosts only once you let it: on one of your devices, trust it with your own account (Settings → Hosts, or pikibun mesh serve on one of your hosts). It reaches your sessions on itself only until then";
 const OWN_BACKUPS: readonly MeshOwnAction[] = ["backups", "backup-take", "backup-hand", "backup-remove", "host-storage"];
 const OWN_MCP: readonly MeshOwnAction[] = ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish"];
 const OWN_SOURCES: readonly MeshOwnAction[] = ["sources", "source-connect", "source-remove", "source-resolve"];
@@ -172,7 +176,7 @@ function keptSession(value: unknown): KeptSession {
   if (input.naming === true && !title) kept.naming = true;
   const pull = keptPull(input.pull);
   if (pull) kept.pull = pull;
-  if (typeof input.parent === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.parent)) kept.parent = input.parent;
+  if (typeof input.parent === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z0-9_-]{43})?$/.test(input.parent)) kept.parent = input.parent;
   if (input.brief === true) kept.brief = true;
   for (const key of ["archivedAt", "packedAt"] as const) {
     const at = input[key];
@@ -398,6 +402,14 @@ export class MeshSessions {
         const followed = await this.#workspace(session.workspace);
         return followed ? workspaceSessionSetting(followed.state.settings, "child-sessions").childModels : false;
       },
+      takes: async (workspace, person) => {
+        const followed = await this.#workspace(workspace);
+        return Boolean(followed && await this.#takes(person, followed));
+      },
+      across: {
+        reach: (workspace, person) => this.#reachAcross(workspace, person),
+        ask: (device, person, workspace, action, body) => this.#askAcross(device, person, workspace, action, body),
+      },
       name: async person => plain((await this.logs.store.user(person))?.settings.name, 60, "").replace(/[[\]]/g, "") || undefined,
       admission: (session, person, requestId) => admission(session, person, requestId),
       host: async () => {
@@ -413,7 +425,7 @@ export class MeshSessions {
     return { person, name: plain(settings?.name, 100, "Pikibun member"), email: git.email ?? `${person}@person.pikibun.invalid`, ...(git.name ? { gitName: git.name } : {}) };
   }
 
-  async #startChild(origin: HostedSession, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession> {
+  async #startChild(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession> {
     const runtime = this.#serving();
     const workspace = await this.#workspace(origin.workspace);
     if (!workspace || !await this.#takes(person, workspace)) throw new RunnerError(403, "This host takes no session of yours in this workspace: its person hasn't shared it with the workspace, or you start none there");
@@ -432,6 +444,58 @@ export class MeshSessions {
 
   crossSessions(session: HostedSession, request: SessionsToolRequest): Promise<SessionsToolResult> {
     return this.#between.ask(session, request);
+  }
+
+  async #reachAcross(workspace: string, person: string): Promise<{ hosts: AwayHost[]; refusal?: string }> {
+    const followed = await this.#workspace(workspace);
+    if (!followed || !this.endpoint) return { hosts: [] };
+    const me = await this.logs.me();
+    const hosts: AwayHost[] = [];
+    for (const member of Object.keys(followed.state.roles).sort()) {
+      const user = await this.logs.store.user(member);
+      const owner = plain(user?.settings.name, 60, member.slice(0, 8));
+      for (const device of user?.devices ?? []) {
+        if (device.kind !== "host" || !device.address || device.key === this.logs.device || peerTurnedOff(followed.state, member, device.key)) continue;
+        hosts.push({ device: device.key, name: `${plain(device.name, 60, "A host")}, ${owner}'s` });
+      }
+    }
+    const acts = person === me.person || servesOn(await this.logs.store.user(person), this.logs.device);
+    return { hosts, ...(acts ? {} : { refusal: ACTS_FOR_NOBODY }) };
+  }
+
+  async #askAcross(device: string, person: string, workspace: string, action: MeshBetweenAction, body: Record<string, unknown>): Promise<unknown> {
+    const address = await this.#addressOf(device);
+    if (!address || !this.endpoint) throw new RunnerError(404, "This host doesn't know where that host is reached");
+    const timeoutMs = action === "create" ? ACROSS_CREATE_MS : action === "list" || action === "search" ? ACROSS_LIST_MS : ACROSS_MS;
+    let answer;
+    try { answer = await this.endpoint.ask(address, { type: "between", person, workspace, action, body: true }, "session", { timeoutMs, body }); }
+    catch (error) {
+      if (error instanceof MeshError) throw new RunnerError(error.status === 404 || error.status === 403 ? error.status : 502, `That host: ${plain(error.message, 300, "it couldn't be reached")}`);
+      throw error;
+    }
+    if (answer.status !== 200) throw new RunnerError(answer.status, `That host: ${plain((answer.body as { error?: unknown } | null)?.error, 600, "it refused")}`);
+    return answer.body;
+  }
+
+  async between(request: MeshBetweenRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
+    await this.review();
+    this.#serving();
+    const workspace = await this.#workspace(request.workspace);
+    const host = workspace && await this.#hostOf(workspace.state, peer);
+    if (!workspace || !host || !workspace.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
+    if (peerTurnedOff(workspace.state, host, peer)) throw new MeshError(403, PEER_OFF);
+    if (request.action !== "notify") {
+      const user = await this.logs.store.user(request.person);
+      const own = user?.devices.some(device => device.key === peer && device.kind === "host") === true;
+      if (!own && !servesOn(user, peer)) throw new MeshError(403, "That person hasn't let the asking host act for them, so it reaches none of their sessions here");
+    }
+    this.#allow({ person: request.person }, workspace.id, `between:${request.action}`, undefined, undefined, request.action !== "list" && request.action !== "search" && request.action !== "read");
+    const body = await asked.body();
+    try { return { type: "session", status: 200, body: await this.#between.across(peer, request.person, workspace.id, request.action, body) }; }
+    catch (error) {
+      if (!(error instanceof RunnerError)) throw error;
+      return { type: "session", status: error.status, body: { error: plain(error.message, 1000, "That host refused it") } };
+    }
   }
 
   async serve(runtime: SessionRuntime): Promise<void> {

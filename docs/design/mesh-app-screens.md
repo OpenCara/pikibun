@@ -83,8 +83,8 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
 | `GET /api/trusted-hosts`<br>`PUT, DELETE /api/trusted-hosts/:host` | The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts |
-| `GET /api/served-hosts` | The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, a setting in their log (new) |
-| `PUT, DELETE /api/served-hosts/:host` | Letting a person's tokens serve their own sessions on another member's host, and stopping: that host asks one of the person's, which keeps them (new) |
+| `GET /api/served-hosts` | The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, and which act for them on the workspace's other hosts, a setting in their log (new) |
+| `PUT, DELETE /api/served-hosts/:host` | Letting a person's tokens serve their own sessions on another member's host, and that host act for them on the workspace's other hosts, and stopping: it asks one of the person's hosts, which keeps the tokens (new) |
 | `GET, PUT, DELETE /api/workspaces/:workspace/extensions` | A workspace's extensions: offers in its log, each a package pinned to a version and a digest or one of Pikibun's own, which its owners and admins accept, disable or disallow |
 | `GET, POST /api/workspaces/:workspace/skills` | The skills and plugins members offer a workspace: offers in its log, each naming its files by their digest, which one of the offering person's hosts keeps and gives to the other members' hosts (new) |
 | `DELETE /api/workspaces/:workspace/skills/:offer` | Taking a skill or a plugin back, by whoever offered it (new) |

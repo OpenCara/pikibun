@@ -266,7 +266,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       policyVersion: 1, status: summary.archived ? "archived" : "ready", createdAt: summary.createdAt, permissions: memberSessionPermissions(held, person, { owner: summary.owner, grants: {} }),
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
       ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
-      ...(summary.parent ? { parentSessionId: meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
+      ...(summary.parent ? { parentSessionId: parseMeshSessionName(summary.parent) ? summary.parent : meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
     };
     records.set(name, made);
     return made;
@@ -1653,7 +1653,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/sessions/:session/connections": async ({ params }) => {
       const at = await locate(params.session!);
       const said = await act(params.session!, "connections") as unknown as SessionConnections;
-      const named = (id: string) => meshSessionName(id, at.host.device);
+      const named = (id: string) => (parseMeshSessionName(id) ? id : meshSessionName(id, at.host.device));
       const summary = (item: CrossSessionSummary): CrossSessionSummary => ({ ...item, id: named(item.id), ...(item.parentSessionId ? { parentSessionId: named(item.parentSessionId) } : {}) });
       return {
         ...(said.parent ? { parent: summary(said.parent) } : {}), children: (Array.isArray(said.children) ? said.children : []).map(summary),

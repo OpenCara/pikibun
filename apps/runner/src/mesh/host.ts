@@ -178,6 +178,7 @@ export class HostMesh {
         if (request.type === "bundle") return sessions.bundle(request, peer, asked);
         if (request.type === "parcel") return sessions.parcel(request, peer, asked);
         if (request.type === "lent") return sessions.lent(request, peer, asked);
+        if (request.type === "between") return sessions.between(request, peer, asked);
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
       },

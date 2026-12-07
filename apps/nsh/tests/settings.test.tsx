@@ -889,9 +889,9 @@ describe("settings", () => {
     let trusted = false;
     const app = await openSettings("hosts", {
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [host, theirs] } },
-      [`GET ${ORIGIN}/api/trusted-hosts`]: () => ({ body: { hosts: trusted ? [{ connectorId: "c2", trustedAt: "2026-11-27T10:00:00.000Z" }] : [] } }),
-      [`PUT ${ORIGIN}/api/trusted-hosts/c2`]: () => { trusted = true; return { body: { hosts: [{ connectorId: "c2", trustedAt: "2026-11-27T10:00:00.000Z" }] } }; },
-      [`DELETE ${ORIGIN}/api/trusted-hosts/c2`]: () => { trusted = false; return { body: { hosts: [] } }; },
+      [`GET ${ORIGIN}/api/served-hosts`]: () => ({ body: { hosts: trusted ? [{ connectorId: "c2", trustedAt: "2026-11-27T10:00:00.000Z" }] : [] } }),
+      [`PUT ${ORIGIN}/api/served-hosts/c2`]: () => { trusted = true; return { body: { hosts: [{ connectorId: "c2", trustedAt: "2026-11-27T10:00:00.000Z" }] } }; },
+      [`DELETE ${ORIGIN}/api/served-hosts/c2`]: () => { trusted = false; return { body: { hosts: [] } }; },
     });
     await app.waitFor("id:hosts-shared");
     await app.press("label:grace-box");
@@ -906,14 +906,15 @@ describe("settings", () => {
     expect(asked[0]).toContain("Trust grace-box with your account?");
     expect(asked[0]).toContain("grace can read it while it is valid");
     expect(asked[0]).toContain("This host runs without a sandbox.");
+    expect(asked[0]).toContain("reach your sessions on the workspace's other hosts, as you");
     expect(app.requests().some(item => item.method === "PUT")).toBe(false);
     await app.press("id:host-trust-toggle-c2");
-    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/trusted-hosts/c2`));
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/served-hosts/c2`));
     await app.waitFor("text:Your sessions on grace-box now push and write with your account.");
     await app.waitFor("text:Your sessions here push and write with your account");
 
     await app.press("id:host-trust-toggle-c2");
-    await app.waitUntil(() => app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/trusted-hosts/c2`));
+    await app.waitUntil(() => app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/served-hosts/c2`));
     await app.waitFor("text:grace-box no longer receives your account's tokens.");
     expect(asked.length).toBe(2);
   });

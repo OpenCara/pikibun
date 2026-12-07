@@ -80,6 +80,9 @@ export interface MeshParcelSource { host: string; parcel: string; sha256: string
 export const meshLentActions = ["mcp-tools", "mcp-call", "source-read"] as const;
 export type MeshLentAction = (typeof meshLentActions)[number];
 
+export const meshBetweenActions = ["list", "read", "search", "ask", "send", "stop", "archive", "create", "notify"] as const;
+export type MeshBetweenAction = (typeof meshBetweenActions)[number];
+
 export interface MeshPiped {
   status: number;
   headers: Record<string, string>;
@@ -152,6 +155,7 @@ export type MeshRequest =
     from?: MeshParcelSource }
   | { type: "parcel"; person: string; id: string; done?: true; session?: string }
   | { type: "lent"; person: string; workspace: string; offer: string; action: MeshLentAction; session?: string; owner?: string; body?: true }
+  | { type: "between"; person: string; workspace: string; action: MeshBetweenAction; body: true }
   | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
   | { type: "session-watch"; person: string; session: string; since?: string; brief?: true }
   | { type: "own"; person: string; action: MeshOwnAction; body?: true }
@@ -173,23 +177,25 @@ export type MeshRelayRequest = Extract<MeshRequest, { type: "relay" }>;
 export type MeshBundleRequest = Extract<MeshRequest, { type: "bundle" }>;
 export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
 export type MeshLentRequest = Extract<MeshRequest, { type: "lent" }>;
-export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest>;
+export type MeshBetweenRequest = Extract<MeshRequest, { type: "between" }>;
+export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest | MeshBetweenRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "own", "notifications", "through", "relay", "bundle", "parcel", "lent"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "own", "notifications", "through", "relay", "bundle", "parcel", "lent", "between"];
 
-export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent"];
+export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent", "between"];
 
 export const meshPipeRequestTypes: readonly MeshRequest["type"][] = ["relay"];
 
 export function meshSlowRequest(request: MeshRequest): boolean {
   if (request.type === "parcel" || request.type === "adopt") return true;
   if (request.type === "lent") return request.action === "mcp-call" || request.action === "source-read";
+  if (request.type === "between") return request.action === "search" || request.action === "create" || request.action === "list";
   if (request.type === "session-create") return request.from !== undefined;
   if (request.type === "session") return request.action === "handover" || request.action === "backup";
   return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand" || request.action === "former-bring");
 }
 
-export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent") && request.body === true;
+export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent" || request.type === "between") && request.body === true;
 
 export const meshStreamRequestTypes: readonly MeshRequest["type"][] = ["session-watch"];
 
@@ -228,6 +234,7 @@ const DEVICE_NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 const ERROR_TEXT = /^[\x20-\x7e\u00a0-\uffff]{1,300}$/;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{21,127}$/;
 const HOSTED_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const QUALIFIED_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z0-9_-]{43})?$/;
 const REPOSITORY_ID = /^[0-9a-f]{16}$/;
 const PARCEL_ID = /^[A-Za-z0-9_-]{22}$/;
 const HEADER_VALUE = /^[\x20-\x7e]{1,2000}$/;
@@ -400,6 +407,10 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
       ...(typeof input.session === "string" ? { session: input.session } : {}), ...(typeof input.owner === "string" ? { owner: input.owner } : {}), ...(input.body === true ? { body: true as const } : {}),
     };
   }
+  if (input.type === "between" && only(input, ["type", "person", "workspace", "action", "body"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+    && (meshBetweenActions as readonly unknown[]).includes(input.action) && input.body === true) {
+    return { type: "between", person: input.person, workspace: input.workspace, action: input.action as MeshBetweenAction, body: true };
+  }
   if (input.type === "parcel" && only(input, ["type", "person", "id"], ["done", "session"]) && text(input.person, LOG_ID) && text(input.id, PARCEL_ID) && (input.done === undefined || input.done === true)
     && (input.session === undefined || (input.done === true && text(input.session, HOSTED_SESSION_ID)))) {
     return { type: "parcel", person: input.person, id: input.id, ...(input.done === true ? { done: true as const } : {}), ...(typeof input.session === "string" ? { session: input.session } : {}) };
@@ -487,7 +498,7 @@ function parseModelChoice(value: unknown): { provider: string; modelId: string }
 export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | null {
   const input = record(value);
   if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks, "pull", "parent", "scheduled"]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
-    || (input.parent !== undefined && (typeof input.parent !== "string" || !HOSTED_SESSION_ID.test(input.parent)))
+    || (input.parent !== undefined && (typeof input.parent !== "string" || !QUALIFIED_SESSION_ID.test(input.parent)))
     || (input.scheduled !== undefined && (typeof input.scheduled !== "string" || !TIMESTAMP.test(input.scheduled)))
     || typeof input.id !== "string" || !HOSTED_SESSION_ID.test(input.id)
     || typeof input.workspace !== "string" || !LOG_ID.test(input.workspace) || typeof input.owner !== "string" || !LOG_ID.test(input.owner)
