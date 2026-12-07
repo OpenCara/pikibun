@@ -14,6 +14,7 @@ import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } fr
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import { offeredDatabase, type WorkspaceScheduleRow } from "../../shared/src/workspace-database";
+import { parseStartRepositories } from "../../shared/src/mesh";
 import { AUTO_MODE_SOURCE, autoModeModels } from "../../shared/src/auto-mode";
 import { extensionSwitchOn } from "../../shared/src/piki-extensions";
 import { workspaceExtensions } from "../../shared/src/mesh-offers";
@@ -1731,7 +1732,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const held = await state(text(body.workspaceId, "The workspace", 64));
       const model = MODEL_NAME.exec(text(body.modelId, "The model", 400));
       if (!model) throw invalid("A model is named by its host, its provider and its ID.");
-      if (Array.isArray(body.repositories) ? body.repositories.length > 0 : body.repositories !== undefined) throw new ApiError(501, "waits", "A session of the mesh clones its workspace's repositories itself: none is chosen for it when it starts.");
+      const repositories = body.repositories === undefined ? [] : parseStartRepositories(body.repositories);
+      if (!repositories) throw invalid("A new session's repositories are the workspace's, each named by its ID, with a branch, tag or commit where one is wanted.");
       if (body.parentSessionId !== undefined) throw new ApiError(501, "waits", "A session of the mesh has no session it was started under: nothing starts one for another yet.");
       const onHost = body.hostEnvironment === true;
       if (body.hostDirectory !== undefined && (!onHost || typeof body.hostDirectory !== "string" || !validHostDirectory(body.hostDirectory))) throw invalid(`A session's folder is ${hostDirectoryRule}, of a session that runs directly on its host.`);
@@ -1740,7 +1742,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const title = (typeof body.title === "string" ? body.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "") || "New session";
       const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! },
         ...(onHost ? { onHost: true as const } : {}), ...(onHost && typeof body.hostDirectory === "string" ? { directory: body.hostDirectory } : {}),
-        ...(body.generateTitle === true ? { name: true as const } : {}) });
+        ...(body.generateTitle === true ? { name: true as const } : {}), ...(repositories.length ? { repositories } : {}) });
       forget(held.id);
       const { person } = await identity();
       const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));

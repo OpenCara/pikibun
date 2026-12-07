@@ -297,6 +297,16 @@ function refusalText(decision: SessionDecision, action: string): string {
   return `Your role in this session's workspace (${decision.role ?? "none"}) doesn't let you ${action} it`;
 }
 
+export function startingRepositories(chosen: readonly { repository: MeshRepository; ref?: string }[]): string {
+  const lines = chosen.map(({ repository, ref }) => {
+    const remote = meshRepositoryRemote(repository);
+    const folder = repository.fullName.split("/").pop()!.replace(/[^A-Za-z0-9._-]/g, "-");
+    return `- ${repository.host}/${repository.fullName}${ref ? ` at ${ref}` : ""}: git clone ${remote} ${folder}${ref ? ` && git -C ${folder} checkout ${ref}` : ""}`;
+  });
+  return "This session was started with repositories of its workspace that its person chose. Before you start on the first message, clone each into the worktree "
+    + `and check out what is named, then work from there:\n${lines.join("\n")}`;
+}
+
 export class MeshSessions {
   readonly #failures: FailureLog;
   readonly #ledger: AllowedLedger;
@@ -1936,6 +1946,11 @@ export class MeshSessions {
       if (!source || !judged?.workspace || judged.workspace.id !== workspace.id || !judged.decision.allowed) throw new MeshError(404, "This host has no such session of this workspace to fork, or you may not read it");
       if ((await this.#record(source.id)).packedAt) throw new MeshError(409, "That session's files are packed. Unarchive it to fork it");
     }
+    const chosen = (request.repositories ?? []).map(item => {
+      const repository = workspaceRepositories(workspace.state.settings).find(found => found.id === item.id);
+      if (!repository) throw new MeshError(404, "That repository is not one of this workspace's");
+      return { repository, ...(item.ref ? { ref: item.ref } : {}) };
+    });
     if (request.from && !(runtime.restore && runtime.restores)) throw new MeshError(409, "This host makes no session from another's files: that takes a Linux host with the sandbox");
     const received = request.from ? await this.#fetched(request.from) : undefined;
     if (received && received.binding.owner.id !== asker.person) throw new MeshError(403, "Only a session's owner moves it to another host, or starts one from its backup");
@@ -1956,6 +1971,7 @@ export class MeshSessions {
           owner: this.#owner(asker.person, user?.settings),
           host: { device: this.logs.device, person: host.person },
           ...(onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
+          ...(chosen.length ? { instructions: startingRepositories(chosen) } : {}),
         });
       this.#allow(asker, workspace.id, STARTED, hosted);
       if (received) await received.done(hosted.id);

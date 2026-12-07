@@ -978,6 +978,24 @@ test("auto mode: the session's host chooses each message's model among its own t
   assert.deepEqual([result.model.modelId, result.model.auto.complexity], ["faux-2", "complex"], "for a complex task Auto picks the larger model");
 });
 
+test("a new session may name the workspace's repositories it starts on, each at a branch, tag or commit, which its agent is told to clone before anything else", sessions, async t => {
+  const shared = await host(t, "Ana's host", { serves: true });
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding the workspace");
+  const added = await post<{ repository: { id: string } }>(ana.api, `/api/workspaces/${ws}/repositories`, { address: "https://github.com/acme/widget" });
+  await until(async () => (await shared.logs.store.workspace(ws))?.settings[`repository.${added.repository.id}`], value => value !== undefined, "the host hearing of the repository");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  const start = (repositories: unknown) => post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "Pinned", repositories });
+  await assert.rejects(start([{ id: "f".repeat(16) }]), refused(404, "refused", /not one of this workspace's/));
+  await assert.rejects(start([{ id: added.repository.id, ref: "a b; rm -rf" }]), refused(400, "invalid_input", /branch, tag or commit/));
+  const made = (await start([{ id: added.repository.id, ref: "v1.2.0" }])).session;
+  const binding = JSON.parse(await readFile(join(shared.directory, "mesh", "runner", "sessions", parseMeshSessionName(made.id)!.session, "binding.json"), "utf8")) as { agent: { instructions: string } };
+  assert.match(binding.agent.instructions, /Before you start on the first message, clone each into the worktree/);
+  assert.match(binding.agent.instructions, /- github\.com\/acme\/widget at v1\.2\.0: git clone https:\/\/github\.com\/acme\/widget\.git widget && git -C widget checkout v1\.2\.0/);
+});
+
 async function servesOnFor(host: Host, person: string, device: string): Promise<boolean> {
   const user = await host.logs.store.user(person);
   return Object.entries(user?.settings ?? {}).some(([key, value]) => key.startsWith("served.") && value === true && key.endsWith(Array.from(Buffer.from(device, "base64url"), byte => byte.toString(16).padStart(2, "0")).join("")));

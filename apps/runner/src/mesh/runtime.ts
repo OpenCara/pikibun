@@ -82,6 +82,7 @@ export interface SessionStart {
   host: { device: string; person: string };
   onHost?: true;
   directory?: string;
+  instructions?: string;
 }
 
 export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel" | "title" | "fork" | "backup">
@@ -145,7 +146,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
     },
     owner: { id: start.owner.person, githubId: null, githubLogin: null, displayName: start.owner.name, gitName: start.owner.gitName ?? start.owner.name, gitEmail: start.owner.email, env: {}, githubConnected: false },
     agent: {
-      id: AGENT, agentId: AGENT, authorId: start.owner.person, workspaceId: start.workspace, version: 1, name: start.title, description: "", instructions: "",
+      id: AGENT, agentId: AGENT, authorId: start.owner.person, workspaceId: start.workspace, version: 1, name: start.title, description: "", instructions: start.instructions ?? "",
       tools: toolNames.filter(tool => !(retiredToolNames as readonly string[]).includes(tool)), modelId: model, createdAt,
     },
     model: { id: model, workspaceId: start.workspace, name: model.slice(0, 200), provider: start.model.provider, modelId: start.model.modelId, connectorId: start.host.device, connectorOwnerId: start.host.person },

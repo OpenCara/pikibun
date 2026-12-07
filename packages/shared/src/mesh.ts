@@ -155,7 +155,7 @@ export type MeshRequest =
   | { type: "sessions"; person: string; workspace: string }
   | { type: "sessions-changed"; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
-    from?: MeshParcelSource }
+    from?: MeshParcelSource; repositories?: { id: string; ref?: string }[] }
   | { type: "parcel"; person: string; id: string; done?: true; session?: string }
   | { type: "lent"; person: string; workspace: string; offer: string; action: MeshLentAction; session?: string; owner?: string; body?: true }
   | { type: "between"; person: string; workspace: string; action: MeshBetweenAction; body: true }
@@ -365,6 +365,20 @@ function logIds(value: unknown, most: number, sorted = false): value is string[]
     && new Set(value).size === value.length;
 }
 
+export const START_REF = /^(?![-/])(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/;
+
+export function parseStartRepositories(value: unknown): { id: string; ref?: string }[] | null {
+  if (!Array.isArray(value) || value.length > 20) return null;
+  const found: { id: string; ref?: string }[] = [];
+  for (const item of value) {
+    const input = record(item);
+    if (!input || !only(input, ["id"], ["ref"]) || typeof input.id !== "string" || !REPOSITORY_ID.test(input.id) || found.some(other => other.id === input.id)) return null;
+    if (input.ref !== undefined && (typeof input.ref !== "string" || !START_REF.test(input.ref))) return null;
+    found.push({ id: input.id, ...(typeof input.ref === "string" ? { ref: input.ref } : {}) });
+  }
+  return found;
+}
+
 export function parseMeshRequest(value: unknown): MeshRequest | null {
   const input = record(value);
   if (!input) return null;
@@ -427,7 +441,7 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
     && (input.session === undefined || (input.done === true && text(input.session, HOSTED_SESSION_ID)))) {
     return { type: "parcel", person: input.person, id: input.id, ...(input.done === true ? { done: true as const } : {}), ...(typeof input.session === "string" ? { session: input.session } : {}) };
   }
-  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name", "fork", "from"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name", "fork", "from", "repositories"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
     && text(input.session, SESSION_ID) && text(input.title, SESSION_TITLE) && input.title.trim().length > 0 && (input.onHost === undefined || input.onHost === true) && (input.name === undefined || input.name === true)
     && (input.directory === undefined || (input.onHost === true && validHostDirectory(input.directory)))) {
     const model = parseModelChoice(input.model);
@@ -438,8 +452,10 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
     const source = sent && only(sent, ["host", "parcel", "sha256", "size"]) && text(sent.host, IDENTITY_KEY) && text(sent.parcel, PARCEL_ID) && text(sent.sha256, DIGEST)
       && Number.isSafeInteger(sent.size) && (sent.size as number) > 0 && (sent.size as number) <= meshLimits.sessionAnswerBytes
       ? { host: sent.host, parcel: sent.parcel, sha256: sent.sha256, size: sent.size as number } : undefined;
-    if (model && (input.fork === undefined || fork) && (input.from === undefined || (source && !fork && input.onHost === undefined))) {
+    const repositories = input.repositories === undefined ? undefined : parseStartRepositories(input.repositories);
+    if (model && (input.fork === undefined || fork) && (input.from === undefined || (source && !fork && input.onHost === undefined)) && (input.repositories === undefined || repositories)) {
       return { type: "session-create", person: input.person, workspace: input.workspace, session: input.session, title: input.title, model, ...(fork ? { fork } : {}), ...(source ? { from: source } : {}),
+        ...(repositories?.length ? { repositories } : {}),
         ...(input.onHost === true ? { onHost: true as const } : {}), ...(typeof input.directory === "string" ? { directory: input.directory } : {}),
         ...(input.name === true ? { name: true as const } : {}) };
     }

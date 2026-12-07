@@ -17,6 +17,7 @@ export interface SessionStart {
   name?: true;
   fork?: { session: string; entry: string };
   from?: MeshParcelSource;
+  repositories?: { id: string; ref?: string }[];
 }
 
 export interface SessionWatch {
