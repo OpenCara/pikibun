@@ -83,7 +83,7 @@ export function PublicRelayNote(props: { connectors: readonly ConnectorInfo[]; g
       <CardBody>
         <View testID="public-relay-note" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           <View style={{ flex: 1, minWidth: 200 }}>
-            <Note>{`${listed()} ${relayed().length === 1 ? "is" : "are"} reached through iroh's public relays, which learn which of your devices talk to which, and when. A workspace's owners and admins choose the relays every device of its members uses, under Settings → Workspaces → the workspace → Relays.`}</Note>
+            <Note>{`${listed()} ${relayed().length === 1 ? "is" : "are"} reached through iroh's public relays, which learn which of your devices talk to which, and when. A workspace's owners and admins choose the relays every device of its members uses, under Settings → Workspaces → the workspace → Network → Relays.`}</Note>
           </View>
           <If when={props.go && !props.here}>
             <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "settings", section: "relays" })} />

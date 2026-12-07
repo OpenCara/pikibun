@@ -54,7 +54,7 @@ export function Relays(_props: SectionProps) {
                 + (named().unusable?.length ? ` A browser can't use ${named().unusable!.map(url => relayHost(url) ?? url).join(", ")}.` : "")} />
           )}
         </If>
-        <Note testID="relays-where">A workspace's owners and admins choose the relays every device of its members uses: Settings → Workspaces → the workspace → Relays.</Note>
+        <Note testID="relays-where">A workspace's owners and admins choose the relays every device of its members uses: Settings → Workspaces → the workspace → Network → Relays.</Note>
       </Section>
       <Section title="Your hosts through a relay" testID="relays-hosts"
         info="Each connected host this device reaches through a relay, and which. Hosts reached directly aren't listed.">
