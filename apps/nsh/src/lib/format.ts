@@ -27,6 +27,21 @@ export function formatTokens(tokens: number): string {
   return String(tokens);
 }
 
+const tokenSuffixes: Readonly<Record<string, number>> = { "": 0, k: 3, m: 6 };
+
+export function parseTokens(value: string): number | undefined {
+  const match = /^(\d*)(?:\.(\d*))?([km]?)$/i.exec(value.trim().replace(/[,_\s]/g, ""));
+  if (!match) return undefined;
+  const [, whole = "", fraction = "", suffix = ""] = match;
+  if (!whole && !fraction) return undefined;
+  const places = tokenSuffixes[suffix.toLowerCase()]!;
+  const decimals = fraction.replace(/0+$/, "");
+  if (decimals.length > places) return undefined;
+  const digits = `${whole}${decimals.padEnd(places, "0")}`.replace(/^0+(?=\d)/, "");
+  if (digits.length > 15) return undefined;
+  return Number(digits || "0");
+}
+
 export function formatCost(dollars: number): string {
   if (!Number.isFinite(dollars) || dollars < 0) return "?";
   if (dollars > 0 && dollars < 0.01) return "<$0.01";

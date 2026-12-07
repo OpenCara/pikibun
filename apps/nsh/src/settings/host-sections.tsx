@@ -8,7 +8,7 @@ import type { HostCommandLevel } from "../../../../packages/shared/src/types";
 import { memberPerson, segment, usernameWithId, type WorkspaceMember } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
-import { timestamp } from "../lib/format";
+import { parseTokens, timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
 import { palette, text } from "../theme";
 import { Checkbox, Select, TextField } from "../form";
@@ -202,15 +202,15 @@ type Draft = { reserveTokens: string; keepRecentTokens: string };
 type Drafts = { overall: Draft; models: Record<string, Draft> };
 const tokenKeys = ["reserveTokens", "keepRecentTokens"] as const;
 const emptyDraft: Draft = { reserveTokens: "", keepRecentTokens: "" };
-const draft = (tokens: CompactionTokens | undefined): Draft => ({ reserveTokens: tokens?.reserveTokens?.toString() ?? "", keepRecentTokens: tokens?.keepRecentTokens?.toString() ?? "" });
+const shownCount = (count: number | undefined): string => count === undefined ? ""
+  : count && count % 1_000_000 === 0 ? `${count / 1_000_000}M` : count && count % 1000 === 0 ? `${count / 1000}K` : String(count);
+const draft = (tokens: CompactionTokens | undefined): Draft => ({ reserveTokens: shownCount(tokens?.reserveTokens), keepRecentTokens: shownCount(tokens?.keepRecentTokens) });
 const drafts = (compaction: HostCompaction): Drafts => ({ overall: draft(compaction), models: Object.fromEntries(Object.entries(compaction.modelOverrides ?? {}).map(([model, tokens]) => [model, draft(tokens)])) });
 
 function count(value: string): number | null | undefined {
-  const digits = value.trim().replace(/[,_\s]/g, "");
-  if (!digits) return null;
-  if (!/^\d{1,9}$/.test(digits)) return undefined;
-  const parsed = Number(digits);
-  return parsed <= hostConfigLimits.compactionTokens.max ? parsed : undefined;
+  if (!value.trim()) return null;
+  const parsed = parseTokens(value);
+  return parsed !== undefined && parsed <= hostConfigLimits.compactionTokens.max ? parsed : undefined;
 }
 
 function tokens(value: Draft): CompactionTokens | undefined {
@@ -244,7 +244,7 @@ function TokenInputs(props: { value: Draft; onChange: (value: Draft) => void; di
         {key => (
           <View style={{ gap: 2, width: 104 }}>
             <Text style={{ fontSize: text.caption, color: palette().muted }}>{key() === "reserveTokens" ? "Reserve" : "Keep recent"}</Text>
-            <TextField compact keyboardType="number-pad" placeholder="Host's Pi" value={props.value[key()]} disabled={props.disabled}
+            <TextField compact autoCapitalize="characters" autoCorrect={false} placeholder="Host's Pi" value={props.value[key()]} disabled={props.disabled}
               accessibilityLabel={`${key() === "reserveTokens" ? "Reserve" : "Keep recent"} tokens, ${props.label}`}
               onChange={value => props.onChange({ ...props.value, [key()]: value })} />
           </View>
@@ -292,7 +292,8 @@ export function HostCompactionSection(props: { connector: ConnectorInfo; refresh
   };
   return (
     <Section title="Compaction" testID="host-compaction" info={<View style={{ gap: 8 }}>
-      <Note>Pi summarizes a long conversation once it comes within reserve tokens of the model's context window, and keeps the most recent keep-recent tokens word for word. The summary may use up to 80% of the reserve, thinking included.</Note>
+      <Note>Pi starts summarizing a long conversation in the background, a margin before it comes within reserve tokens of the model's context window, and makes the next message wait for a summary once it is within the reserve. The margin is Pi's backgroundTokens default, 32K tokens as of pi-durable 1.8; a session's Context panel shows where its model starts. The summary keeps the most recent keep-recent tokens word for word, and may use up to 80% of the reserve, thinking included.</Note>
+      <Note>Type a count as a number, or with K for thousands and M for millions: 20000, 64K, 0.1M.</Note>
       <Note>Counts set here replace those of Pi's settings.json on the host (compaction.reserveTokens, compaction.keepRecentTokens and compaction.modelOverrides); an empty one keeps the host's setting, or the default. A model's own count wins over the one for all models, here or in the host's settings.</Note>
       <Note>By default a reasoning model reserves a tenth of its context window, from 16K to 64K tokens. If messages fail because Pi's summary hit its token limit, raise the reserve for that model.</Note>
       <Note>Sessions on the host pick up a change within a minute, from the next message they send after it.</Note>
