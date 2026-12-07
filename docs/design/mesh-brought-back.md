@@ -58,6 +58,10 @@ Two things were wrong, and are fixed:
    (`fakeIpTunnels`, **Settings → Hosts →** the host **→ Configuration → Fake-IP proxy**), and refused, saying where
    to turn it on, until then. A bare fake-IP address, and fake-IP answers mixed with a private one, stay refused.
    The proxy then decides where the connection goes, which Pikibun can't check: that is what trusting it means.
+   The setting itself had gone from the app on the mesh: the app's door never said a host offers it, so the page
+   said the host's connector predated it and kept the switch off, and it hid the row on a host without the sandbox.
+   Every mesh host has it, and a host without the sandbox needs it for its MCP servers, so both are shown again,
+   with a confirmation that says what it means there.
 2. **An authorization server that lets no client register couldn't be signed in to.** ElevenLabs is one. A Pikibun
    server signed in there with a client ID metadata document it served itself, whose redirects were its own pages.
    A host now does the same with a document the account service serves at `/oauth/mcp-host-client.json`

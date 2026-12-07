@@ -369,6 +369,10 @@ test("a host keeps its own settings, and changes them and its models for its per
   await assert.rejects(ana.api(`${at}/config`, { method: "PATCH", body: { commandTimeoutSeconds: 5 } }), refused(400, "refused", /between 30 and 3600 seconds/));
   await assert.rejects(ana.api(`${at}/config`, { method: "PATCH", body: { nonsense: true } }), refused(400, "refused", /Invalid host configuration/));
   assert.equal((await listed()).config!.commandTimeoutSeconds, 600);
+  const trusted = await ana.api<{ config: MeshHost["config"] }>(`${at}/config`, { method: "PATCH", body: { fakeIpTunnels: true } });
+  assert.equal(trusted.config!.fakeIpTunnels, true, "its owner trusts its fake-IP proxy from the app");
+  assert.equal((await listed()).config!.fakeIpTunnels, true);
+  assert.equal((await ana.api<{ config: MeshHost["config"] }>(`${at}/config`, { method: "PATCH", body: { fakeIpTunnels: false } })).config!.fakeIpTunnels, false);
 
   const off = await ana.api<{ models: MeshModel[]; disabledModels: MeshModel[] }>(`${at}/models`, { method: "PATCH", body: { provider: "faux", modelId: "faux-2", enabled: false } });
   assert.deepEqual([off.models.map(model => model.modelId), off.disabledModels.map(model => model.modelId)], [["faux-1"], ["faux-2"]]);

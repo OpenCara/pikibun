@@ -1507,6 +1507,28 @@ describe("settings", () => {
     await app.waitUntil(() => app.requests().some(item => item.method === "DELETE" && item.url.endsWith("source=piki%3Anode")));
   });
 
+  test("a mesh host's owner trusts its fake-IP proxy, sandboxed or not, once they confirm, and the host is told", async () => {
+    const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
+      browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
+    for (const unsandboxed of [false, true]) {
+      const app = await openSettings("hosts", {
+        [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0", config,
+          capabilities: { ...host.capabilities, hostConfig: true, fakeIpTunnels: true, ...(unsandboxed ? { unsandboxed: true } : {}) } }] } },
+        [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { config: { ...config, fakeIpTunnels: true } } },
+      });
+      const asked: string[] = [];
+      app.onDialog(dialog => { asked.push(dialog.message ?? ""); return "Trust it"; });
+      await app.press("id:host-row-c1");
+      await app.waitFor("id:host-fake-ip");
+      expect(app.texts().join(" ")).toContain("remote MCP servers this host keeps");
+      await app.press("id:host-fake-ip-trust");
+      await app.press("id:host-config-save");
+      await app.waitUntil(() => Boolean(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)));
+      expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)).toEqual({ fakeIpTunnels: true });
+      expect(asked[0]).toContain(unsandboxed ? "The remote MCP servers" : "Sessions on");
+    }
+  });
+
   test("Hosts says a connector predates build caches, and shows admins the owner's choice read-only", async () => {
     const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
       browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "owner", buildCacheGiB: 64, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
