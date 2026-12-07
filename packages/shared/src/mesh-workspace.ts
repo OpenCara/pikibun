@@ -86,6 +86,7 @@ export interface MeshRepository {
   fullName: string;
   ref?: string;
   lfs?: true;
+  forbidDefaultBranchPush?: true;
 }
 
 export const validRepositoryId = (value: unknown): value is string => typeof value === "string" && REPOSITORY_ID.test(value);
@@ -99,18 +100,21 @@ export function validRepositoryRef(value: unknown): value is string {
 export function parseMeshRepository(id: string, value: unknown): MeshRepository | undefined {
   if (!validRepositoryId(id) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !["provider", "host", "fullName", "ref", "lfs"].includes(key))) return undefined;
+  if (Object.keys(input).some(key => !["provider", "host", "fullName", "ref", "lfs", "forbidDefaultBranch"].includes(key))) return undefined;
   const provider = input.provider as GitProvider;
   if (!(gitProviders as readonly unknown[]).includes(provider) || !validGitHost(input.host) || !validRepositoryName(provider, input.fullName)) return undefined;
   const fixed = gitProviderHosts[provider].fixed;
   if (fixed !== null && input.host !== fixed) return undefined;
   if (input.ref !== undefined && !validRepositoryRef(input.ref)) return undefined;
   if (input.lfs !== undefined && input.lfs !== true) return undefined;
-  return { id, provider, host: input.host, fullName: input.fullName, ...(input.ref !== undefined ? { ref: input.ref } : {}), ...(input.lfs ? { lfs: true as const } : {}) };
+  if (input.forbidDefaultBranch !== undefined && input.forbidDefaultBranch !== true) return undefined;
+  return { id, provider, host: input.host, fullName: input.fullName, ...(input.ref !== undefined ? { ref: input.ref } : {}), ...(input.lfs ? { lfs: true as const } : {}),
+    ...(input.forbidDefaultBranch ? { forbidDefaultBranchPush: true as const } : {}) };
 }
 
 export function meshRepositoryValue(repository: Omit<MeshRepository, "id">): Json {
-  return { provider: repository.provider, host: repository.host, fullName: repository.fullName, ...(repository.ref !== undefined ? { ref: repository.ref } : {}), ...(repository.lfs ? { lfs: true } : {}) };
+  return { provider: repository.provider, host: repository.host, fullName: repository.fullName, ...(repository.ref !== undefined ? { ref: repository.ref } : {}), ...(repository.lfs ? { lfs: true } : {}),
+    ...(repository.forbidDefaultBranchPush ? { forbidDefaultBranch: true } : {}) };
 }
 
 export const sameRepository = (left: Pick<MeshRepository, "host" | "fullName">, right: Pick<MeshRepository, "host" | "fullName">): boolean =>

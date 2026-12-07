@@ -35,6 +35,7 @@ import type { DeviceKind } from "../../shared/src/user-log";
 import { applyViewPatch, isPatchableView, isViewPatch } from "../../shared/src/view-patch";
 import type { MemberRole } from "../../shared/src/workspace-log";
 import { AUTO_MODELS_SETTING, memberAutoModels, withMemberAutoModels } from "../../shared/src/auto-choice";
+import { GITHUB_REACH_SETTING, githubReachOn, withGithubReach } from "../../shared/src/github-reach";
 import { DATABASE_HOME_SETTING, databaseHome, databaseOfferName, databaseOffers, offeredDatabase, type MeshDatabaseAction } from "../../shared/src/workspace-database";
 
 const DEVICE_FILE = "device.json";
@@ -658,7 +659,7 @@ export class MeshClient {
     return this.#done(this.logs.addRepository(await this.logs.current(workspace), repository));
   }
 
-  async changeRepository(workspace: string, id: string, change: { lfs?: boolean; ref?: string | null }): Promise<Announced & { repository: MeshRepository }> {
+  async changeRepository(workspace: string, id: string, change: { lfs?: boolean; ref?: string | null; forbidDefaultBranch?: boolean }): Promise<Announced & { repository: MeshRepository }> {
     return this.#done(this.logs.changeRepository(await this.logs.current(workspace), id, change));
   }
 
@@ -724,6 +725,15 @@ export class MeshClient {
       if (offered.offer.answer !== "accepted") await this.#done(this.logs.answerOffer(id, offered.offer.id, "accepted"));
     }
     await this.#done(this.logs.setWorkspace(id, DATABASE_HOME_SETTING, device));
+  }
+
+  async githubReach(workspace: string): Promise<boolean> {
+    return githubReachOn((await this.logs.me()).state, await this.logs.current(workspace));
+  }
+
+  async setGithubReach(workspace: string, on: boolean): Promise<void> {
+    const { state } = await this.logs.me();
+    return this.#done(this.logs.set(GITHUB_REACH_SETTING, withGithubReach(state, await this.logs.current(workspace), on)));
   }
 
   async autoModels(workspace: string): Promise<string[] | null> {

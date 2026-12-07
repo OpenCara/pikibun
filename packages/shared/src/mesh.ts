@@ -59,7 +59,7 @@ export interface LogSummary { kind: LogKindName; count: number; digest: string }
 
 export const meshSessionActions = [
   "view", "entries", "artifacts", "resources", "ask", "withdraw", "submit", "stop", "files", "changes", "revert", "upload", "image", "restart", "grants", "grant",
-  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity", "connections", "schedules", "schedule", "handover", "backup", "export",
+  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity", "connections", "schedules", "schedule", "handover", "backup", "export", "pull-request",
 ] as const;
 export type MeshSessionAction = (typeof meshSessionActions)[number];
 

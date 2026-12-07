@@ -42,6 +42,9 @@ import { cleanTitle, namesSession, sessionTitleRequest } from "../../../../packa
 import type { SessionsToolRequest, SessionsToolResult } from "../../../../packages/shared/src/cross-session.js";
 import { SessionsBetween, type AwayHost, type BetweenHost } from "./between.js";
 import { HostDatabase } from "./database.js";
+import { forgeApi } from "./forges.js";
+import { redactSecrets } from "../../../../packages/shared/src/redaction.js";
+import { githubReachOn } from "../../../../packages/shared/src/github-reach.js";
 import { AUTO_MODE_SOURCE, autoModelAllowed, autoModeModels } from "../../../../packages/shared/src/auto-mode.js";
 import { memberAutoModels } from "../../../../packages/shared/src/auto-choice.js";
 import { extensionSwitchOn } from "../../../../packages/shared/src/piki-extensions.js";
@@ -1565,11 +1568,18 @@ export class MeshSessions {
     return { available: true, credentials, cacheSeconds: API_CREDENTIAL_CACHE_SECONDS };
   }
 
-  async #github<T>(session: HostedSession, name: string, action: Exclude<MeshThroughAction, "check">, body: Record<string, unknown>, here: (api: GitHubApi, fullName: string) => Promise<T>): Promise<T> {
+  async #github<T>(session: HostedSession, name: string, action: Exclude<MeshThroughAction, "check">, body: Record<string, unknown>, here: (api: GitHubApi, fullName: string) => Promise<T>, actor?: string): Promise<T> {
     const writes = action !== "github-read";
     const followed = await this.#workspace(session.workspace);
     const repository = followed ? workspaceRepositories(followed.state.settings).find(item => item.provider === "github" && item.fullName.toLowerCase() === name.toLowerCase()) : undefined;
-    if (!followed || !repository) throw new RunnerError(403, `${name.slice(0, 200)} is not a github.com repository of this workspace: an owner or admin adds it first`);
+    if (followed && !repository && actor === session.owner && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(name)) {
+      const me = await this.logs.me();
+      if (session.owner === me.person && githubReachOn(me.state, followed.id)) {
+        const own = await this.credentials.for({ provider: "github", host: "github.com", fullName: name });
+        if (own) return here(new GitHubApi(own.token), name);
+      }
+    }
+    if (!followed || !repository) throw new RunnerError(403, `${name.slice(0, 200)} is not a github.com repository of this workspace: an owner or admin adds it first, or its owner lets their own messages reach any repository (Your GitHub reach)`);
     const credential = await this.#credentialFor(session, followed.state, repository, writes);
     if (credential) return here(new GitHubApi(credential.token), repository.fullName);
     const elsewhere = await this.#githubThrough<T>(session, followed, repository, action, body);
@@ -1579,19 +1589,19 @@ export class MeshSessions {
   }
 
   async githubRead(session: HostedSession, request: GitHubReadRequest): Promise<GitHubIssueView> {
-    return this.#github(session, request.repository, "github-read", { issue: request.issue }, (api, fullName) => api.readIssue(fullName, request.issue));
+    return this.#github(session, request.repository, "github-read", { issue: request.issue }, (api, fullName) => api.readIssue(fullName, request.issue), request.actorId);
   }
 
   async githubComment(session: HostedSession, request: GitHubCommentRequest): Promise<{ id: number; url: string }> {
-    return this.#github(session, request.repository, "github-comment", { issue: request.issue, body: request.body }, (api, fullName) => api.comment(fullName, request.issue, request.body));
+    return this.#github(session, request.repository, "github-comment", { issue: request.issue, body: request.body }, (api, fullName) => api.comment(fullName, request.issue, request.body), request.actorId);
   }
 
   async githubMerge(session: HostedSession, request: GitHubMergeRequest): Promise<GitHubMergeResult> {
-    return this.#github(session, request.repository, "github-merge", { pull: request.pull, sha: request.sha, method: request.method }, (api, fullName) => api.merge(fullName, request.pull, request.sha, request.method));
+    return this.#github(session, request.repository, "github-merge", { pull: request.pull, sha: request.sha, method: request.method }, (api, fullName) => api.merge(fullName, request.pull, request.sha, request.method), request.actorId);
   }
 
   async githubIssue(session: HostedSession, request: GitHubIssueRequest): Promise<GitHubIssueResult> {
-    return this.#github(session, request.repository, "github-issue", { title: request.title, body: request.body }, (api, fullName) => api.openIssue(fullName, request.title, request.body, this.#now));
+    return this.#github(session, request.repository, "github-issue", { title: request.title, body: request.body }, (api, fullName) => api.openIssue(fullName, request.title, request.body, this.#now), request.actorId);
   }
 
   async pushCredential(session: HostedSession, request: PushCredentialRequest): Promise<PushCredential> {
@@ -1610,8 +1620,14 @@ export class MeshSessions {
     }
     const pull = operation.pullRequest;
     if (pull && operation.tag !== undefined) throw new RunnerError(400, "A tag push opens no pull request");
-    if (pull && repository.provider !== "github") throw new RunnerError(422, "A host of the mesh opens pull requests on github.com only so far; push the branch without one");
-    if (pull && (pull.base ?? await new GitHubApi(credential.token).defaultBranch(repository.fullName)) === operation.branch) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
+    const forge = repository.provider === "github" ? undefined
+      : forgeApi(repository, repository.provider === "github-enterprise" ? `Bearer ${credential.token}` : apiAuthorization(credential, repository.provider as never));
+    const defaultBranch = repository.provider === "github" ? () => new GitHubApi(credential.token).defaultBranch(repository.fullName) : forge ? () => forge.defaultBranch() : undefined;
+    if (pull && !defaultBranch) throw new RunnerError(422, `A host of the mesh opens pull requests on GitHub, GitLab, Gitea, Forgejo, Bitbucket and Azure DevOps; ${repository.host} is none of them, so push the branch without one`);
+    if (repository.forbidDefaultBranchPush && operation.tag === undefined && defaultBranch && operation.branch === await defaultBranch().catch(() => undefined)) {
+      throw new RunnerError(403, `This workspace forbids pushes to ${repository.fullName}'s default branch: push another branch, and open a pull request`);
+    }
+    if (pull && (pull.base ?? await defaultBranch!()) === operation.branch) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
     const now = this.#now();
     for (const [id, held] of this.#pushes) if (now - held.at > 2 * 60 * 60_000) this.#pushes.delete(id);
     if (this.#pushes.size >= 1000) throw new RunnerError(429, "This host has too many pushes it hasn't heard the end of");
@@ -1625,7 +1641,18 @@ export class MeshSessions {
     if (!held || held.session !== session.id || held.approval !== request.approvalId) throw new RunnerError(403, "This completion does not match a push this host gave a credential for");
     this.#pushes.delete(request.credentialId);
     const { repository, operation } = held;
-    if ((request.outcome !== "pushed" && request.outcome !== "up-to-date") || !request.tip || repository.provider !== "github" || operation.tag !== undefined) return {};
+    if ((request.outcome !== "pushed" && request.outcome !== "up-to-date") || !request.tip || operation.tag !== undefined) return {};
+    if (repository.provider !== "github") {
+      const pull = operation.pullRequest;
+      if (!pull) return {};
+      const followedHere = await this.#workspace(session.workspace);
+      const writer = followedHere && await this.#credentialFor(session, followedHere.state, repository, true);
+      const forge = writer && forgeApi(repository, repository.provider === "github-enterprise" ? `Bearer ${writer.token}` : apiAuthorization(writer, repository.provider as never));
+      if (!forge) throw new RunnerError(409, "This host no longer holds a credential that writes to that repository; the pull request was not opened");
+      const base = pull.base ?? await forge.defaultBranch();
+      const opened = await forge.openPullRequest({ head: operation.branch, base, title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
+      return { pullRequest: { url: opened.url, number: opened.number, created: opened.created, ...(opened.draft === undefined ? {} : { draft: opened.draft }) } };
+    }
     const followed = await this.#workspace(session.workspace);
     if (!followed || !workspaceRepositories(followed.state.settings).some(item => item.id === repository.id)) throw new RunnerError(403, "That repository is no longer one of this workspace's; the pull request was not opened");
     const credential = await this.#credentialFor(session, followed.state, repository, true);
@@ -2084,6 +2111,7 @@ export class MeshSessions {
       if (op === "run") return this.#schedules.runNow(hosted, asker.person, input.id as string);
       throw new RunnerError(400, "Invalid schedule request");
     }
+    if (action === "pull-request") return this.#pullReview(hosted, kept, judged.workspace!);
     if (action === "activity") {
       return { events: [...kept.events].reverse().map(event => ({ id: event.id, actorId: event.actor, action: event.action, detail: event.detail ?? {}, createdAt: event.at })) };
     }
@@ -2125,6 +2153,20 @@ export class MeshSessions {
     const { auto: _auto, ...rest } = options;
     return { ...input, options: { ...rest, auto: { candidates: candidates.map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name,
       ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), ...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel } : {}) })) } } };
+  }
+
+  async #pullReview(hosted: HostedSession, kept: KeptSession, followed: Followed): Promise<unknown> {
+    const pull = kept.pull;
+    if (!pull) throw new RunnerError(404, "This session has opened no pull request");
+    const repository = workspaceRepositories(followed.state.settings).find(item => item.provider === "github" && item.fullName.toLowerCase() === pull.repository.toLowerCase());
+    const credential = repository && await this.#credentialFor(hosted, followed.state, repository, false);
+    if (!repository || !credential) throw new RunnerError(409, "This host holds no credential that reads that pull request's repository");
+    const view = await new GitHubApi(credential.token).readIssue(repository.fullName, pull.number);
+    const listed = await forgeApi(repository, `Bearer ${credential.token}`)!.pullFiles(pull.number);
+    const files = listed.files.map(file => ({ path: file.path, status: (["added", "removed", "renamed", "copied"].includes(file.status) ? file.status : "modified") as "added" | "modified" | "removed" | "renamed" | "copied",
+      additions: file.additions ?? 0, deletions: file.deletions ?? 0, ...(file.patch ? { patch: redactSecrets(file.patch) } : {}) }));
+    return { review: { pull: view, additions: files.reduce((sum, file) => sum + file.additions, 0), deletions: files.reduce((sum, file) => sum + file.deletions, 0), changedFiles: files.length,
+      commits: listed.commits.map(commit => ({ sha: commit.sha, message: commit.message, author: commit.author ?? null, date: commit.date ?? "" })), files } };
   }
 
   async exportSession(person: string, session: string): Promise<SessionExport> {

@@ -994,6 +994,12 @@ test("a new session may name the workspace's repositories it starts on, each at 
   const binding = JSON.parse(await readFile(join(shared.directory, "mesh", "runner", "sessions", parseMeshSessionName(made.id)!.session, "binding.json"), "utf8")) as { agent: { instructions: string } };
   assert.match(binding.agent.instructions, /Before you start on the first message, clone each into the worktree/);
   assert.match(binding.agent.instructions, /- github\.com\/acme\/widget at v1\.2\.0: git clone https:\/\/github\.com\/acme\/widget\.git widget && git -C widget checkout v1\.2\.0/);
+
+  const policy = await put<{ repository: { forbidDefaultBranchPush: boolean } }>(ana.api, `/api/workspaces/${ws}/repositories/${added.repository.id}/push-policy`, { forbidDefaultBranch: true });
+  assert.equal(policy.repository.forbidDefaultBranchPush, true, "an owner forbids pushes to a repository's default branch, a field of its setting");
+  await until(async () => (await shared.logs.store.workspace(ws))?.settings[`repository.${added.repository.id}`], value => (value as { forbidDefaultBranch?: boolean }).forbidDefaultBranch === true, "the host hearing the push policy");
+  assert.deepEqual(await ana.api(`/api/workspaces/${ws}/github-reach`), { settings: { anyRepository: false } }, "a member's GitHub reach starts off on the mesh");
+  assert.deepEqual(await put(ana.api, `/api/workspaces/${ws}/github-reach`, { anyRepository: true }), { settings: { anyRepository: true } });
 });
 
 async function servesOnFor(host: Host, person: string, device: string): Promise<boolean> {

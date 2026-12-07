@@ -101,7 +101,7 @@ function refused(error: unknown): unknown {
 function repositoryRow(workspace: string, repository: MeshRepository): WorkspaceRepository {
   return {
     id: repository.id, workspaceId: workspace, provider: repository.provider, host: repository.host, repositoryId: "", fullName: repository.fullName, ref: repository.ref ?? "HEAD",
-    private: false, createdAt: "", forbidDefaultBranchPush: false, lfs: repository.lfs === true, readAs: "members",
+    private: false, createdAt: "", forbidDefaultBranchPush: repository.forbidDefaultBranchPush === true, lfs: repository.lfs === true, readAs: "members",
   };
 }
 
@@ -1563,6 +1563,23 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const changed = await client.changeRepository(held.id, params.repository!, { lfs: body.enabled });
       return { repository: repositoryRow(held.id, changed.repository) };
     },
+    "PUT /api/workspaces/:workspace/repositories/:repository/push-policy": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (typeof body.forbidDefaultBranch !== "boolean") throw invalid("Pushes to the default branch are allowed or forbidden.");
+      const changed = await client.changeRepository(held.id, params.repository!, { forbidDefaultBranch: body.forbidDefaultBranch });
+      return { repository: repositoryRow(held.id, changed.repository) };
+    },
+    "GET /api/workspaces/:workspace/github-reach": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { settings: { anyRepository: await client.githubReach(held.id) } };
+    },
+    "PUT /api/workspaces/:workspace/github-reach": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (typeof body.anyRepository !== "boolean") throw invalid("Your GitHub reach is on or off.");
+      await client.setGithubReach(held.id, body.anyRepository);
+      return { settings: { anyRepository: await client.githubReach(held.id) } };
+    },
+    "GET /api/sessions/:session/pull-request": async ({ params }) => act(params.session!, "pull-request"),
     "GET /api/workspaces/:workspace/memory": async ({ params }) => {
       const held = await state(params.workspace!);
       if (!await client.databaseHome(held.id)) {

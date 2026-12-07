@@ -127,7 +127,6 @@ const lent = "an account a member lends the workspace (/api/workspaces/:workspac
 gone("GET POST", `${W}/push-identities`, "A workspace's push identities", lent);
 gone("DELETE", `${W}/push-identities/:identity`, "A workspace's push identities", lent);
 gone("POST", `${W}/push-identities/:identity/authorize`, "A workspace's push identities", lent);
-gone("GET PUT", `${W}/github-reach`, "Which GitHub repositories a workspace's sessions reach", "the GitHub tools reach the workspace's github.com repositories and no other");
 const enrolled = "a device is enrolled by a code from one of its person's devices, or founds a person";
 gone("GET", "/api/health", "What a Pikibun server offers for signing in", "the app asks no Pikibun server what it is");
 gone("GET", "/api/auth/github", "Signing in with GitHub", enrolled);
@@ -184,6 +183,8 @@ waits("later", "DELETE", "/api/mcp-connections/:connection/*", mcp);
 logs("GET POST", `${W}/repositories`, "A workspace's repositories, each a setting in its log");
 logs("DELETE", `${W}/repositories/:repository`, "A workspace's repositories, each a setting in its log");
 logs("PUT", `${W}/repositories/:repository/lfs`, "Git LFS for one of a workspace's repositories, in its setting");
+logs("PUT", `${W}/repositories/:repository/push-policy`, "Whether sessions may push to one of a workspace's repositories' default branch, in its setting, which the pushing host checks", true);
+logs("GET PUT", `${W}/github-reach`, "Whether a member's own messages in their own sessions reach any GitHub repository their account can, beyond the workspace's: a setting in their log, off until they turn it on", true);
 waits("later", "PUT", `${W}/repositories/:repository/:setting`, "Who pushes to a repository's default branch, and whose account reads it");
 logs("GET POST", `${W}/sources`, "The documents members lend a workspace: offers in its log, each read through its lender's host with the account that host keeps");
 logs("DELETE", `${W}/sources/:source`, "Taking a lent document back, by whoever lent it");

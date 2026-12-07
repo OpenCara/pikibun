@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 266 names. 226 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 82 are asked of a host, 2 are kept on the device, 50 are gone, and 38 wait (0 for step 7, 10 for an open question, and 28 for nothing that is planned: they went with the Pikibun server). 40 are new: 34 the logs', 4 asked of a host, and 2 the device's.
+The table has 267 names. 224 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 82 are asked of a host, 2 are kept on the device, 48 are gone, and 38 wait (0 for step 7, 10 for an open question, and 28 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
 
-### Asked of the logs this device keeps (88)
+### Asked of the logs this device keeps (91)
 
 | The app asks | What it is |
 |---|---|
@@ -92,6 +92,8 @@ The table has 266 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `DELETE /api/workspaces/:workspace/connections/:connection` | Taking a lent account back, by whoever lent it |
 | `GET, POST /api/workspaces/:workspace/repositories`<br>`DELETE /api/workspaces/:workspace/repositories/:repository` | A workspace's repositories, each a setting in its log |
 | `PUT /api/workspaces/:workspace/repositories/:repository/lfs` | Git LFS for one of a workspace's repositories, in its setting |
+| `PUT /api/workspaces/:workspace/repositories/:repository/push-policy` | Whether sessions may push to one of a workspace's repositories' default branch, in its setting, which the pushing host checks (new) |
+| `GET, PUT /api/workspaces/:workspace/github-reach` | Whether a member's own messages in their own sessions reach any GitHub repository their account can, beyond the workspace's: a setting in their log, off until they turn it on (new) |
 | `GET, POST /api/workspaces/:workspace/sources` | The documents members lend a workspace: offers in its log, each read through its lender's host with the account that host keeps |
 | `DELETE /api/workspaces/:workspace/sources/:source` | Taking a lent document back, by whoever lent it |
 | `GET /api/workspaces/:workspace/mcp-servers` | The MCP servers members lend a workspace: offers in its log, each called through its lender's host |
@@ -182,12 +184,11 @@ The table has 266 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
 | `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden): kept on this device and passed to their own hosts, in no log (new) |
 
-### Gone with the Pikibun server (50)
+### Gone with the Pikibun server (48)
 
 | The app asks | What it is | In its place |
 |---|---|---|
 | `GET, POST /api/workspaces/:workspace/push-identities`<br>`DELETE /api/workspaces/:workspace/push-identities/:identity`<br>`POST /api/workspaces/:workspace/push-identities/:identity/authorize` | A workspace's push identities | an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with |
-| `GET, PUT /api/workspaces/:workspace/github-reach` | Which GitHub repositories a workspace's sessions reach | the GitHub tools reach the workspace's github.com repositories and no other |
 | `GET /api/health` | What a Pikibun server offers for signing in | the app asks no Pikibun server what it is |
 | `GET /api/auth/github` | Signing in with GitHub | a device is enrolled by a code from one of its person's devices, or founds a person |
 | `POST /api/auth/github/start` | Signing in with GitHub for an invitation | a device is enrolled by a code from one of its person's devices, or founds a person |
