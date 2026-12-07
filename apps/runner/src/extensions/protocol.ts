@@ -84,6 +84,8 @@ export type StoredEntry = { id: string; timestamp: string; customType: string; d
 
 export type AppendedHandler = (source: string, entry: unknown) => void;
 
+export type UsedHandler = (source: string, record: unknown) => void;
+
 export interface ExtensionRequests {
   open: [{ source: string; files: string[]; models: Model<string>[]; mount?: string; modelCalls?: true; skills?: string[] },
     { errors: string[]; tools: ExtensionToolDescription[]; commands?: ExtensionCommandDescription[] }];

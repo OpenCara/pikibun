@@ -85,7 +85,7 @@ const complete = (request: CompleteRequest, signal: AbortSignal) => new Promise<
   if (signal.aborted) aborted();
 });
 const worker = new ExtensionWorker({ directory, warn: (source, message) => send({ warn: { source, message } }), complete,
-  appended: (source, value) => send({ entry: { source, value } }) });
+  appended: (source, value) => send({ entry: { source, value } }), used: (source, value) => send({ usage: { source, value } }) });
 const running = new Map<number, AbortController>();
 
 serve(message => {
