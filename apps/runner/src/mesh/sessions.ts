@@ -43,7 +43,8 @@ import type { SessionsToolRequest, SessionsToolResult } from "../../../../packag
 import { SessionsBetween, type AwayHost, type BetweenHost } from "./between.js";
 import { HostDatabase } from "./database.js";
 import { managesSession } from "../../../../packages/shared/src/policy.js";
-import { forgeApi } from "./forges.js";
+import { forgeApi, type ForgePullSummary } from "./forges.js";
+import { refChecks, startingFolders } from "./remote-refs.js";
 import { redactSecrets } from "../../../../packages/shared/src/redaction.js";
 import { githubReachOn } from "../../../../packages/shared/src/github-reach.js";
 import { AUTO_MODE_SOURCE, autoModelAllowed, autoModeModels } from "../../../../packages/shared/src/auto-mode.js";
@@ -132,6 +133,8 @@ const MEMORY_MS = 30_000;
 const WORKSPACE_SCHEDULES_MS = 30_000;
 const DATABASE_MS = 20_000;
 const COPY_MS = 24 * 3_600_000;
+const SCHEDULE_RETRY_MS = 5 * 60_000;
+const SCHEDULE_RETRY_FOR_MS = 60 * 60_000;
 const NO_DATABASE = "This workspace keeps no database yet: a member offers one of their hosts to keep it (Settings → Workspaces → the workspace → Database), and an owner or admin chooses it";
 const ACROSS_LIST_MS = 15_000;
 const ACROSS_CREATE_MS = 120_000;
@@ -273,6 +276,27 @@ interface Followed {
   state: WorkspaceLogState;
 }
 
+function pullRepository(followed: Followed, pull: KeptPull): MeshRepository | undefined {
+  const named = workspaceRepositories(followed.state.settings).filter(item => item.fullName.toLowerCase() === pull.repository.toLowerCase());
+  let host = "";
+  try { host = new URL(pull.url).host.toLowerCase(); } catch { host = ""; }
+  const forgeHost = (item: MeshRepository) => (item.provider === "azure-devops" ? "dev.azure.com" : item.provider === "bitbucket" ? "bitbucket.org" : item.host.toLowerCase());
+  return named.find(item => forgeHost(item) === host) ?? named[0];
+}
+
+function forgeAuthorization(repository: MeshRepository, credential: HostCredential): string {
+  return repository.provider === "github" || repository.provider === "github-enterprise" ? `Bearer ${credential.token}` : apiAuthorization(credential, repository.provider as never);
+}
+
+function forgePullView(repository: string, pull: KeptPull, summary: ForgePullSummary): GitHubIssueView {
+  return {
+    repository, number: pull.number, url: pull.url, title: summary.title, state: summary.state === "merged" || summary.state === "closed" ? "closed" : "open",
+    author: summary.author, createdAt: summary.createdAt, body: summary.body.slice(0, 65_536), labels: [], comments: [],
+    pullRequest: { draft: summary.state === "draft", merged: summary.state === "merged", mergeable: null, mergeableState: "unknown",
+      head: { ref: summary.head, sha: "", repository: null }, base: { ref: summary.base, sha: "" }, reviews: [], reviewComments: [], checks: [] },
+  };
+}
+
 interface Judged {
   decision: SessionDecision;
   workspace: Followed | undefined;
@@ -305,9 +329,10 @@ function refusalText(decision: SessionDecision, action: string): string {
 }
 
 export function startingRepositories(chosen: readonly { repository: MeshRepository; ref?: string }[]): string {
-  const lines = chosen.map(({ repository, ref }) => {
+  const folders = startingFolders(chosen.map(item => item.repository));
+  const lines = chosen.map(({ repository, ref }, index) => {
     const remote = meshRepositoryRemote(repository);
-    const folder = repository.fullName.split("/").pop()!.replace(/[^A-Za-z0-9._-]/g, "-");
+    const folder = folders[index]!;
     return `- ${repository.host}/${repository.fullName}${ref ? ` at ${ref}` : ""}: git clone ${remote} ${folder}${ref ? ` && git -C ${folder} checkout ${ref}` : ""}`;
   });
   return "This session was started with repositories of its workspace that its person chose. Before you start on the first message, clone each into the worktree "
@@ -590,7 +615,7 @@ export class MeshSessions {
     throw new DatabaseRefusal(400, "That isn't something a workspace's database does");
   }
 
-  async #runWorkspaceSchedule(followed: Followed, schedule: WorkspaceScheduleRow): Promise<WorkspaceScheduleRow | undefined> {
+  async #runWorkspaceSchedule(followed: Followed, schedule: WorkspaceScheduleRow, due = false): Promise<WorkspaceScheduleRow | undefined> {
     let session: string | undefined;
     let error: RunnerError | undefined;
     const body = { schedule: { id: schedule.id, name: schedule.name, content: schedule.content, access: schedule.access, oneShot: schedule.oneShot, model: schedule.model,
@@ -610,12 +635,22 @@ export class MeshSessions {
       error = failed;
     }
     const pause = error !== undefined && (error.status === 403 || error.status === 404 || error.status === 410);
+    const now = this.#now();
     return this.databases.change(followed.id, doc => {
       let changed: WorkspaceScheduleRow | undefined;
       const schedules = doc.schedules.map(item => {
         if (item.id !== schedule.id) return item;
-        changed = { ...item, lastRunAt: new Date(this.#now()).toISOString(), lastError: error ? plain(error.message, 300, "The run failed") : null,
-          lastSessionId: session ? `${session}.${schedule.host}` : item.lastSessionId, ...(pause ? { enabled: false, nextRunAt: null } : {}) };
+        const { retryingSince, ...rest } = item;
+        let timing: Partial<WorkspaceScheduleRow> = {};
+        let said = error ? plain(error.message, 300, "The run failed") : null;
+        if (pause) timing = { enabled: false, nextRunAt: null };
+        else if (due && error && retryingSince && now - Date.parse(retryingSince) < SCHEDULE_RETRY_FOR_MS) timing = { nextRunAt: new Date(now + SCHEDULE_RETRY_MS).toISOString(), retryingSince };
+        else if (due) {
+          timing = { nextRunAt: item.enabled ? nextScheduleRun(item.cron, item.timeZone, now) : null };
+          if (error) said = plain(`Missed: its host didn't take the run for an hour (${error.message})`, 300, "Missed");
+        }
+        changed = { ...(due || pause ? rest : item), ...timing, lastRunAt: new Date(now).toISOString(), lastError: said,
+          lastSessionId: session ? `${session}.${schedule.host}` : item.lastSessionId };
         return changed;
       });
       return { doc: { ...doc, schedules, savedAt: new Date(this.#now()).toISOString() }, answer: changed };
@@ -633,7 +668,7 @@ export class MeshSessions {
         const taken = doc.schedules.filter(item => item.enabled && item.nextRunAt !== null && Date.parse(item.nextRunAt) <= now).slice(0, 10);
         if (!taken.length) return { answer: [] as WorkspaceScheduleRow[] };
         const schedules = doc.schedules.map(item => (taken.some(due => due.id === item.id)
-          ? { ...item, nextRunAt: nextScheduleRun(item.cron, item.timeZone, now), lastRunAt: new Date(now).toISOString() } : item));
+          ? { ...item, nextRunAt: new Date(now + SCHEDULE_RETRY_MS).toISOString(), retryingSince: item.retryingSince ?? item.nextRunAt!, lastRunAt: new Date(now).toISOString() } : item));
         return { doc: { ...doc, schedules, savedAt: new Date(now).toISOString() }, answer: taken };
       });
       for (const schedule of due) {
@@ -642,7 +677,8 @@ export class MeshSessions {
             ? { ...item, enabled: false, nextRunAt: null, lastError: "Paused: its owner may no longer start sessions in this workspace" } : item)) }, answer: undefined }));
           continue;
         }
-        await this.#runWorkspaceSchedule(followed, schedule).catch(error => this.#failures.report("Running a workspace's schedule failed", error));
+        const taken = { ...schedule, retryingSince: schedule.retryingSince ?? schedule.nextRunAt! };
+        await this.#runWorkspaceSchedule(followed, taken, true).catch(error => this.#failures.report("Running a workspace's schedule failed", error));
         ran++;
       }
     }
@@ -650,16 +686,20 @@ export class MeshSessions {
   }
 
   async #bootstrap(followed: Followed): Promise<void> {
-    if (await this.databases.has(followed.id) || !this.endpoint) return;
-    const me = await this.logs.me();
-    let best: WorkspaceDatabaseDocument | undefined;
-    for (const address of (await this.logs.peers([followed.id])).slice(0, 16)) {
-      try {
-        const answer = await this.endpoint.ask(address, { type: "database", person: me.person, workspace: followed.id, action: "copy" }, "session", { timeoutMs: 5_000 });
-        const copy = answer.status === 200 ? (answer.body as { copy?: unknown } | null)?.copy : undefined;
-        const parsed = copy ? parseDatabase(copy, followed.id) : undefined;
-        if (parsed && (!best || parsed.savedAt > best.savedAt)) best = parsed;
-      } catch { }
+    if (await this.databases.has(followed.id)) return;
+    const newer = (found: WorkspaceDatabaseDocument, than: WorkspaceDatabaseDocument | undefined) => !than || found.memory.revision > than.memory.revision
+      || (found.memory.revision === than.memory.revision && found.savedAt > than.savedAt);
+    let best = await this.databases.latestCopy(followed.id);
+    if (this.endpoint) {
+      const me = await this.logs.me();
+      for (const address of (await this.logs.peers([followed.id])).slice(0, 16)) {
+        try {
+          const answer = await this.endpoint.ask(address, { type: "database", person: me.person, workspace: followed.id, action: "copy" }, "session", { timeoutMs: 5_000 });
+          const copy = answer.status === 200 ? (answer.body as { copy?: unknown } | null)?.copy : undefined;
+          const parsed = copy ? parseDatabase(copy, followed.id) : undefined;
+          if (parsed && newer(parsed, best)) best = parsed;
+        } catch { }
+      }
     }
     if (best) await this.databases.adopt(followed.id, best);
   }
@@ -734,18 +774,20 @@ export class MeshSessions {
       const followed = await this.#workspace(workspace.id);
       if (!followed || databaseHome(followed.state)?.device !== this.logs.device || !await this.databases.has(followed.id)) continue;
       if (this.#now() - (this.#copied.get(followed.id) ?? 0) < COPY_MS) continue;
-      this.#copied.set(followed.id, this.#now());
       const copy = await this.databases.read(followed.id);
+      let stored = 0;
       for (const [member, role] of Object.entries(followed.state.roles)) {
         if (role !== "owner") continue;
         for (const device of (await this.logs.store.user(member))?.devices ?? []) {
           if (device.kind !== "host" || !device.address || device.key === this.logs.device) continue;
           try {
-            await this.endpoint.ask(device.address, { type: "database", person: me.person, workspace: followed.id, action: "keep", body: true }, "session", { timeoutMs: DATABASE_MS, body: { copy } });
+            const answer = await this.endpoint.ask(device.address, { type: "database", person: me.person, workspace: followed.id, action: "keep", body: true }, "session", { timeoutMs: DATABASE_MS, body: { copy } });
             sent++;
+            if (answer.status === 200 && (answer.body as { kept?: unknown } | null)?.kept === true) stored++;
           } catch (error) { this.#failures.report("Sending a copy of a workspace's database to an owner's host failed", error); }
         }
       }
+      if (stored > 0) this.#copied.set(followed.id, this.#now());
     }
     return sent;
   }
@@ -1626,12 +1668,15 @@ export class MeshSessions {
     }
     const pull = operation.pullRequest;
     if (pull && operation.tag !== undefined) throw new RunnerError(400, "A tag push opens no pull request");
-    const forge = repository.provider === "github" ? undefined
-      : forgeApi(repository, repository.provider === "github-enterprise" ? `Bearer ${credential.token}` : apiAuthorization(credential, repository.provider as never));
+    const forge = repository.provider === "github" ? undefined : forgeApi(repository, forgeAuthorization(repository, credential));
     const defaultBranch = repository.provider === "github" ? () => new GitHubApi(credential.token).defaultBranch(repository.fullName) : forge ? () => forge.defaultBranch() : undefined;
     if (pull && !defaultBranch) throw new RunnerError(422, `A host of the mesh opens pull requests on GitHub, GitLab, Gitea, Forgejo, Bitbucket and Azure DevOps; ${repository.host} is none of them, so push the branch without one`);
-    if (repository.forbidDefaultBranchPush && operation.tag === undefined && defaultBranch && operation.branch === await defaultBranch().catch(() => undefined)) {
-      throw new RunnerError(403, `This workspace forbids pushes to ${repository.fullName}'s default branch: push another branch, and open a pull request`);
+    if (repository.forbidDefaultBranchPush && operation.tag === undefined && operation.branch !== sessionBranch(session)) {
+      const forbidden = `This workspace forbids pushes to ${repository.fullName}'s default branch`;
+      if (!defaultBranch) throw new RunnerError(403, `${forbidden}, and ${repository.host} has no API that says which branch that is: push the session's own branch, ${sessionBranch(session)}`);
+      const known = await defaultBranch().catch(() => undefined);
+      if (known === undefined) throw new RunnerError(403, `${forbidden}, and ${repository.host} didn't say which branch that is: push the session's own branch, ${sessionBranch(session)}, or try again`);
+      if (operation.branch === known) throw new RunnerError(403, `${forbidden}: push another branch, and open a pull request`);
     }
     if (pull && (pull.base ?? await defaultBranch!()) === operation.branch) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
     const now = this.#now();
@@ -1653,10 +1698,11 @@ export class MeshSessions {
       if (!pull) return {};
       const followedHere = await this.#workspace(session.workspace);
       const writer = followedHere && await this.#credentialFor(session, followedHere.state, repository, true);
-      const forge = writer && forgeApi(repository, repository.provider === "github-enterprise" ? `Bearer ${writer.token}` : apiAuthorization(writer, repository.provider as never));
+      const forge = writer && forgeApi(repository, forgeAuthorization(repository, writer));
       if (!forge) throw new RunnerError(409, "This host no longer holds a credential that writes to that repository; the pull request was not opened");
       const base = pull.base ?? await forge.defaultBranch();
       const opened = await forge.openPullRequest({ head: operation.branch, base, title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
+      await this.#keepPull(session, repository.fullName, opened, opened.created);
       return { pullRequest: { url: opened.url, number: opened.number, created: opened.created, ...(opened.draft === undefined ? {} : { draft: opened.draft }) } };
     }
     const followed = await this.#workspace(session.workspace);
@@ -1747,9 +1793,11 @@ export class MeshSessions {
     if (!pull || pull.state === "merged" || pull.state === "closed" || this.#pullChecks.has(session.id) || this.#now() - Date.parse(pull.checkedAt) < PULL_CHECK_MS) return;
     this.#pullChecks.add(session.id);
     void (async () => {
-      const repository = workspaceRepositories(followed.state.settings).find(item => item.provider === "github" && item.fullName.toLowerCase() === pull.repository.toLowerCase());
+      const repository = pullRepository(followed, pull);
       const credential = repository && await this.#credentialFor(session, followed.state, repository, false);
-      const state = credential ? await new GitHubApi(credential.token).pullState(pull.repository, pull.number).catch(() => undefined) : undefined;
+      const forge = repository && credential && repository.provider !== "github" ? forgeApi(repository, forgeAuthorization(repository, credential)) : undefined;
+      const state = !credential ? undefined : forge ? await forge.pullSummary(pull.number).then(found => found.state, () => undefined)
+        : await new GitHubApi(credential.token).pullState(pull.repository, pull.number).catch(() => undefined);
       await this.#oneAtATime(session.id, async () => {
         const now = await this.#record(session.id);
         if (now.pull?.url !== pull.url) return;
@@ -1990,6 +2038,13 @@ export class MeshSessions {
     if (received && await this.#current(received.binding.session.workspaceId).catch(() => "") !== workspace.id) throw new MeshError(409, "That session is another workspace's");
     if (received && personal && received.binding.session.connectorId !== this.logs.device) throw new MeshError(409, PERSONAL_MOVE);
     const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
+    await Promise.all(chosen.filter(item => item.ref).map(async ({ repository, ref }) => {
+      const credential = await this.#credentialFor(planned, workspace.state, repository, false);
+      let answer;
+      try { answer = await refChecks.remoteRef(meshRepositoryRemote(repository), credential ? gitAuthorization(credential) : undefined, ref!); }
+      catch (error) { throw error instanceof RunnerError ? new MeshError(error.status, error.message) : error; }
+      if (answer === "missing") throw new MeshError(404, `${repository.host}/${repository.fullName} has no branch or tag ${ref}: name one it has, or a commit`);
+    }));
     this.#starting.set(request.session, planned);
     try {
       const same = received?.binding.session.connectorId === this.logs.device;
@@ -2188,11 +2243,12 @@ export class MeshSessions {
   async #pullReview(hosted: HostedSession, kept: KeptSession, followed: Followed): Promise<unknown> {
     const pull = kept.pull;
     if (!pull) throw new RunnerError(404, "This session has opened no pull request");
-    const repository = workspaceRepositories(followed.state.settings).find(item => item.provider === "github" && item.fullName.toLowerCase() === pull.repository.toLowerCase());
+    const repository = pullRepository(followed, pull);
     const credential = repository && await this.#credentialFor(hosted, followed.state, repository, false);
-    if (!repository || !credential) throw new RunnerError(409, "This host holds no credential that reads that pull request's repository");
-    const view = await new GitHubApi(credential.token).readIssue(repository.fullName, pull.number);
-    const listed = await forgeApi(repository, `Bearer ${credential.token}`)!.pullFiles(pull.number);
+    const forge = repository && credential && forgeApi(repository, forgeAuthorization(repository, credential));
+    if (!repository || !credential || !forge) throw new RunnerError(409, "This host holds no credential that reads that pull request's repository");
+    const view = repository.provider === "github" ? await new GitHubApi(credential.token).readIssue(repository.fullName, pull.number) : forgePullView(repository.fullName, pull, await forge.pullSummary(pull.number));
+    const listed = await forge.pullFiles(pull.number);
     const files = listed.files.map(file => ({ path: file.path, status: (["added", "removed", "renamed", "copied"].includes(file.status) ? file.status : "modified") as "added" | "modified" | "removed" | "renamed" | "copied",
       additions: file.additions ?? 0, deletions: file.deletions ?? 0, ...(file.patch ? { patch: redactSecrets(file.patch) } : {}) }));
     return { review: { pull: view, additions: files.reduce((sum, file) => sum + file.additions, 0), deletions: files.reduce((sum, file) => sum + file.deletions, 0), changedFiles: files.length,
@@ -2214,7 +2270,9 @@ export class MeshSessions {
     const whole = this.#views.whole(await this.#rawView(hosted.id), { brief: kept.brief === true, writes: false });
     const shared = new Set(whole.conversations.filter(conversation => conversation.mode === "write").map(conversation => conversation.id));
     const entries = whole.entries.filter(entry => entry.conversationId === undefined || shared.has(entry.conversationId)).map(({ actorId: _actor, ...entry }) => entry);
-    return { type: "session", status: 200, body: { view: { busy: whole.busy, entries } } };
+    const holding = (whole.queue ?? []).filter(item => ["queued", "running", "admitting", "command", "stopping"].includes(item.status));
+    const busy = holding.some(item => item.mode === "write") || (whole.busy && !holding.some(item => item.mode === "ask"));
+    return { type: "session", status: 200, body: { view: { busy, entries } } };
   }
 
   async exportSession(person: string, session: string): Promise<SessionExport> {

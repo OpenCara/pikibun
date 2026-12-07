@@ -242,7 +242,7 @@ host("GET", `${S}/connections`, "The sessions a session started and the messages
 host("GET POST", `${S}/schedules`, "A session's schedules, kept and run by its host");
 host("PATCH DELETE", `${S}/schedules/:schedule`, "A session's schedules, kept and run by its host");
 host("POST", `${S}/schedules/:schedule/run`, "A session's schedules, kept and run by its host");
-waits("later", "GET", `${S}/pull-request`, "A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state");
+host("GET", `${S}/pull-request`, "A pull request's files and commits, read in the app from the session's host, with the credential that pushed");
 const shared = "A page for someone who is no member";
 waits("open", "PUT", `${S}/audience-sharing`, shared);
 host("GET PUT DELETE", `${S}/link`, "A session's read-only share link: a secret its host keeps beside the session's roles, which its owner makes and its owner or a manager turns off");

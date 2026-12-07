@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { forgeApi } from "../apps/runner/src/mesh/forges.js";
+import { remoteRef, startingFolders } from "../apps/runner/src/mesh/remote-refs.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
 
 interface Asked { method: string; url: string; authorization: string; body: unknown }
@@ -50,6 +56,42 @@ test("a host opens pull requests on Gitea and Forgejo, Bitbucket and Azure DevOp
   const three = await forgeApi({ provider: "azure-devops", host: "dev.azure.com", fullName: "org/Proj/widget" }, "Basic x", azure.fetcher)!.openPullRequest({ head: "b", base: "main", title: "T", body: "" });
   assert.deepEqual(three, { url: "https://dev.azure.com/org/Proj/_git/widget/pullrequest/42", number: 42, created: false, draft: false }, "the open one of the branch is found again");
   assert.equal(forgeApi({ provider: "git", host: "git.example.com", fullName: "x" }, "Bearer y"), undefined, "a plain Git host has no pull requests");
+});
+
+test("a second push of a branch finds its open pull request on Bitbucket and GitHub Enterprise, and each forge says what a pull request is now", async () => {
+  const bitbucket = standIn({
+    "POST https://api.bitbucket.org/2.0/repositories/team/widget/pullrequests": { status: 400, body: { error: { message: "There is already an open pull request from b to main" } } },
+    "GET https://api.bitbucket.org/2.0/repositories/team/widget/pullrequests?*": { status: 200, body: { values: [{ id: 9, links: { html: { href: "https://bitbucket.org/team/widget/pull-requests/9" } } }] } },
+    "GET https://api.bitbucket.org/2.0/repositories/team/widget/pullrequests/9": { status: 200, body: { title: "T", state: "MERGED", description: "B", author: { display_name: "Ana" }, created_on: "2026-12-01T00:00:00Z", source: { branch: { name: "b" } }, destination: { branch: { name: "main" } } } },
+  });
+  const api = forgeApi({ provider: "bitbucket", host: "bitbucket.org", fullName: "team/widget" }, "Bearer b", bitbucket.fetcher)!;
+  assert.deepEqual(await api.openPullRequest({ head: "b", base: "main", title: "T", body: "B" }), { url: "https://bitbucket.org/team/widget/pull-requests/9", number: 9, created: false, draft: false });
+  assert.deepEqual(await api.pullSummary(9), { title: "T", state: "merged", body: "B", author: "Ana", createdAt: "2026-12-01T00:00:00Z", head: "b", base: "main" });
+
+  const enterprise = standIn({
+    "POST https://git.example.com/api/v3/repos/acme/widget/pulls": { status: 422, body: { message: "A pull request already exists for acme:b." } },
+    "GET https://git.example.com/api/v3/repos/acme/widget/pulls?*": { status: 200, body: [{ number: 4, html_url: "https://git.example.com/acme/widget/pull/4", draft: true, base: { ref: "main" } }] },
+  });
+  const found = await forgeApi({ provider: "github-enterprise", host: "git.example.com", fullName: "acme/widget" }, "Bearer e", enterprise.fetcher)!.openPullRequest({ head: "b", base: "main", title: "T", body: "" });
+  assert.deepEqual(found, { url: "https://git.example.com/acme/widget/pull/4", number: 4, created: false, draft: true });
+  assert.match(enterprise.asked.at(-1)!.url, /head=acme%3Ab/);
+});
+
+test("a host checks a branch or tag a new session names on the repository's remote, and gives repositories of one name folders of their own", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "remote-refs-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const work = join(directory, "work");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: work, stdio: "ignore", env: { ...process.env, GIT_AUTHOR_NAME: "A", GIT_AUTHOR_EMAIL: "a@example.com", GIT_COMMITTER_NAME: "A", GIT_COMMITTER_EMAIL: "a@example.com" } });
+  execFileSync("git", ["init", "-q", "-b", "main", work]);
+  git("commit", "-q", "--allow-empty", "-m", "first");
+  git("tag", "-a", "v1.2.0", "-m", "v1.2.0");
+  const remote = pathToFileURL(work).href;
+  assert.equal(await remoteRef(remote, undefined, "main"), "found");
+  assert.equal(await remoteRef(remote, undefined, "v1.2.0"), "found");
+  assert.equal(await remoteRef(remote, undefined, "nope"), "missing");
+  assert.equal(await remoteRef(remote, undefined, "0123abcd"), "unchecked", "a commit isn't listed, so it isn't refused");
+  await assert.rejects(remoteRef(pathToFileURL(join(directory, "none")).href, undefined, "main"), (error: unknown) => error instanceof RunnerError && error.status === 409);
+  assert.deepEqual(startingFolders([{ fullName: "acme/widget" }, { fullName: "other/widget" }, { fullName: "team/tools/cli" }]), ["acme-widget", "other-widget", "cli"]);
 });
 
 test("a forge's refusal reaches the session in words, as a refusal and not a crash", async () => {

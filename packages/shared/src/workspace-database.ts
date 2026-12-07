@@ -27,6 +27,7 @@ export interface WorkspaceScheduleRow {
   oneShot: boolean;
   enabled: boolean;
   nextRunAt: string | null;
+  retryingSince?: string;
   lastRunAt: string | null;
   lastError: string | null;
   lastSessionId: string | null;
@@ -80,7 +81,7 @@ export function parsedSchedule(value: unknown): WorkspaceScheduleRow | undefined
     id: input.id, name: input.name, owner: input.owner, host: input.host, model: { provider: model.provider.slice(0, 100), modelId: model.modelId.slice(0, 200) },
     ...(thinkingLevels.includes(input.thinkingLevel as ThinkingLevel) ? { thinkingLevel: input.thinkingLevel as ThinkingLevel } : {}),
     cron: input.cron, timeZone: input.timeZone, content: input.content, access: input.access === "read" ? "read" : "auto", oneShot: input.oneShot !== false, enabled: input.enabled === true,
-    nextRunAt: input.enabled === true ? stamp(input.nextRunAt) : null, lastRunAt: stamp(input.lastRunAt), lastError: text(input.lastError, 300) ? input.lastError : null,
+    nextRunAt: input.enabled === true ? stamp(input.nextRunAt) : null, ...(input.enabled === true && stamp(input.retryingSince) ? { retryingSince: input.retryingSince as string } : {}), lastRunAt: stamp(input.lastRunAt), lastError: text(input.lastError, 300) ? input.lastError : null,
     lastSessionId: text(input.lastSessionId, 300) ? input.lastSessionId : null, createdAt: input.createdAt as string, updatedAt: input.updatedAt as string,
   };
 }

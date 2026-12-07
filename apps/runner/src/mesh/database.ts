@@ -61,8 +61,12 @@ export class HostDatabase {
     return done;
   }
 
-  async adopt(workspace: string, doc: WorkspaceDatabaseDocument): Promise<void> {
-    await this.change(workspace, current => (current.savedAt < doc.savedAt || current.memory.revision < doc.memory.revision ? { doc: { ...doc, workspace }, answer: undefined } : { answer: undefined }));
+  async adopt(workspace: string, doc: WorkspaceDatabaseDocument): Promise<boolean> {
+    return this.change(workspace, async current => {
+      const live = await this.has(workspace);
+      const newer = !live || current.savedAt < doc.savedAt || current.memory.revision < doc.memory.revision;
+      return newer ? { doc: { ...doc, workspace }, answer: true } : { answer: false };
+    });
   }
 
   async keepCopy(workspace: string, value: unknown): Promise<boolean> {

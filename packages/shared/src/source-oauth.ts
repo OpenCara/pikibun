@@ -6,6 +6,7 @@ export interface HostOAuthProvider {
   authorize: string;
   token: string;
   params: Record<string, string>;
+  tokenParams?: Record<string, string>;
   pkce: boolean;
   tokenAuth: "form" | "basic";
   needsSecret: boolean;
@@ -39,7 +40,8 @@ export const hostOAuthProviders: Record<HostOAuthKind, HostOAuthProvider> = {
   onedrive: {
     authorize: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
     token: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-    params: { scope: "offline_access User.Read Files.Read.All Sites.Read.All", response_mode: "query" },
+    params: { scope: "offline_access User.Read Files.Read.All", response_mode: "query" },
+    tokenParams: { scope: "offline_access User.Read Files.Read.All" },
     pkce: true, tokenAuth: "form", needsSecret: false,
     register: "a Microsoft Entra public client (mobile and desktop), redirecting to http://127.0.0.1:38421/callback",
   },

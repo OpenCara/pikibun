@@ -141,7 +141,7 @@ export interface SessionSearchSkipped {
 export type SessionsToolResult =
   | { query: string; searched: number; results: SessionSearchResult[]; skipped?: SessionSearchSkipped[]; more?: number; unreached?: UnreachedHost[] }
   | { sessions: CrossSessionSummary[]; models: { id: string; name: string; provider: string; modelId: string; thinkingLevels?: ThinkingLevel[]; host?: string }[];
-    hosts?: PlacementHostSummary[]; childModels: boolean; unreached?: UnreachedHost[] }
+    hosts?: PlacementHostSummary[]; childModels: boolean; more?: number; unreached?: UnreachedHost[] }
   | { session: CrossSessionSummary; busy: boolean; entries: Pick<EntryView, "id" | "role" | "kind" | "actorId" | "text" | "error">[];
     message?: CrossSessionMessage; outcome?: CrossSessionOutcome }
   | { message: CrossSessionMessage }

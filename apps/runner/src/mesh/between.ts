@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   crossSessionHeader, crossSessionLimits, cut, matchesTerms, messageOutcome, searchSnippet, searchTerms, sessionsToolActions, sessionsWriteActions,
   type CrossSessionMessage, type CrossSessionSummary, type SessionConnections, type SessionSearchResult, type SessionSearchSkipped, type SessionsToolRequest, type SessionsToolResult,
@@ -14,6 +14,8 @@ import type { HostedSession } from "./runtime.js";
 import { autoPick } from "../../../../packages/shared/src/auto-choice.js";
 
 const FILE = "messages.json";
+const ARCHIVING_FILE = "scheduled-archiving.json";
+const ARCHIVING_KEPT = 500;
 const BYTES = 8 * 1024 * 1024;
 const KEPT = 2000;
 const LISTED = 200;
@@ -23,6 +25,17 @@ const BARE_SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const DEVICE = /^[A-Za-z0-9_-]{43}$/;
 const MESSAGE = /^[A-Za-z0-9_-]{1,120}$/;
 const AWAY_HOSTS = 16;
+
+function fairly<T>(groups: T[][][], limit: number): T[] {
+  const taken: T[] = [];
+  for (const lists of groups) {
+    const queues = lists.map(items => [...items]);
+    while (taken.length < limit && queues.some(queue => queue.length)) {
+      for (const queue of queues) if (queue.length && taken.length < limit) taken.push(queue.shift()!);
+    }
+  }
+  return taken;
+}
 
 interface Kept extends CrossSessionMessage {
   workspace: string;
@@ -191,7 +204,7 @@ export class SessionsBetween {
   }
 
   async start(): Promise<void> {
-    if ((await this.#read()).some(item => item.notify === "pending")) this.#watch();
+    if ((await this.#read()).some(item => item.notify === "pending") || (await this.#archivingNow()).size) this.#watch();
   }
 
   #watch(): void {
@@ -331,14 +344,21 @@ export class SessionsBetween {
     const body = await this.#carried(origin, request, chain);
     const answers = await Promise.all(reach.hosts.slice(0, AWAY_HOSTS).map(host => across.ask(host.device, request.actorId, workspace, action, body)
       .then(result => ({ host, result: qualified(result, host.device, this.host.device) }), (error: unknown) => ({ host, error: error instanceof Error ? error.message : String(error) }))));
-    const unreached = answers.flatMap(answer => ("error" in answer ? [{ host: answer.host.device, name: answer.host.name, reason: answer.error.slice(0, 300) }] : []));
+    const unreached = [
+      ...answers.flatMap(answer => ("error" in answer ? [{ host: answer.host.device, name: answer.host.name, reason: answer.error.slice(0, 300) }] : [])),
+      ...reach.hosts.slice(AWAY_HOSTS).map(host => ({ host: host.device, name: host.name, reason: `Not asked: an agent asks at most ${AWAY_HOSTS} other hosts at once` })),
+    ];
     const reached = answers.flatMap(answer => ("result" in answer ? [answer.result] : []));
     if (action === "list") {
       const list = here as Extract<SessionsToolResult, { models: unknown }>;
       const others = reached as Extract<SessionsToolResult, { models: unknown }>[];
+      const all = [list.sessions, ...others.map(item => item.sessions ?? [])];
+      const merged = fairly([all.map(sessions => sessions.filter(item => item.status !== "archived")), all.map(sessions => sessions.filter(item => item.status === "archived"))], LISTED);
+      const more = all.reduce((sum, sessions) => sum + sessions.length, 0) - merged.length + (list.more ?? 0) + others.reduce((sum, item) => sum + (item.more ?? 0), 0);
       return {
         ...list,
-        sessions: [...list.sessions, ...others.flatMap(item => item.sessions ?? [])].slice(0, LISTED),
+        sessions: merged,
+        ...(more > 0 ? { more } : {}),
         models: [...list.models, ...others.flatMap(item => item.models ?? [])],
         hosts: [...list.hosts ?? [], ...others.flatMap(item => (item.hosts ?? []).map(host => ({ ...host, agentMayStart: host.agentMayStart && !reach.refusal })))],
         ...(unreached.length ? { unreached } : {}),
@@ -414,7 +434,22 @@ export class SessionsBetween {
     return { delivered: true };
   }
 
-  readonly #archiving = new Set<string>();
+  #archiving?: Set<string>;
+
+  async #archivingNow(): Promise<Set<string>> {
+    if (this.#archiving) return this.#archiving;
+    let listed: unknown = [];
+    try { listed = (JSON.parse(await readFile(join(dirname(this.#path), ARCHIVING_FILE), "utf8")) as { sessions?: unknown }).sessions; }
+    catch { listed = []; }
+    this.#archiving = new Set(Array.isArray(listed) ? listed.filter((item): item is string => typeof item === "string" && item.length <= 300 && item.includes("\0")).slice(-ARCHIVING_KEPT) : []);
+    return this.#archiving;
+  }
+
+  async #keepArchiving(change: (held: Set<string>) => void): Promise<void> {
+    const held = await this.#archivingNow();
+    change(held);
+    await writePrivate(join(dirname(this.#path), ARCHIVING_FILE), JSON.stringify({ version: 1, sessions: [...held].slice(-ARCHIVING_KEPT) }), "replace");
+  }
 
   async runScheduled(person: string, workspace: string, body: unknown): Promise<{ session: string }> {
     const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
@@ -431,19 +466,27 @@ export class SessionsBetween {
     const started = await this.host.start({ id: "", workspace }, person, { title, model: { provider: model.provider as string, modelId: model.modelId as string } });
     const thinkingLevel = thinkingLevels.includes(schedule.thinkingLevel as ThinkingLevel) ? schedule.thinkingLevel as ThinkingLevel : undefined;
     const options = { ...(schedule.access === "read" ? { access: "read" as const } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) };
-    await this.host.submit(started, person, "submit", { content: schedule.content, requestId: `ws:${schedule.id}:${at.getTime()}`, ...(Object.keys(options).length ? { options } : {}) });
-    if (schedule.oneShot !== false) { this.#archiving.add(`${started.id}\0${person}`); this.#watch(); }
+    const key = `${started.id}\0${person}`;
+    if (schedule.oneShot !== false) await this.#keepArchiving(held => held.add(key));
+    try {
+      await this.host.submit(started, person, "submit", { content: schedule.content, requestId: `ws:${schedule.id}:${at.getTime()}`, ...(Object.keys(options).length ? { options } : {}) });
+    } catch (error) {
+      await this.#keepArchiving(held => held.delete(key));
+      await this.host.archive(started, person).catch(failed => this.host.report("Archiving a scheduled session whose message wasn't taken failed", failed));
+      throw error;
+    }
+    if (schedule.oneShot !== false) this.#watch();
     return { session: started.id };
   }
 
   async #archiveDone(): Promise<void> {
-    for (const key of [...this.#archiving]) {
+    for (const key of [...await this.#archivingNow()]) {
       const [id, person] = key.split("\0") as [string, string];
       const session = await this.host.session(id);
-      if (!session) { this.#archiving.delete(key); continue; }
+      if (!session) { await this.#keepArchiving(held => held.delete(key)); continue; }
       const view = await this.host.view(session, false).catch(() => undefined);
       if (!view || view.busy || !view.entries.some(entry => entry.role === "assistant")) continue;
-      this.#archiving.delete(key);
+      await this.#keepArchiving(held => held.delete(key));
       await this.host.archive(session, person).catch(error => this.host.report("Archiving a scheduled session once its run ended failed", error));
     }
   }
@@ -627,7 +670,7 @@ export class SessionsBetween {
           await settle("failed", { notifyError: (error instanceof Error ? error.message : String(error)).slice(0, 300) });
         }
       }
-      if (!(await this.#read()).some(item => item.notify === "pending") && !this.#archiving.size && this.#sweep) { clearInterval(this.#sweep); this.#sweep = undefined; }
+      if (!(await this.#read()).some(item => item.notify === "pending") && !(await this.#archivingNow()).size && this.#sweep) { clearInterval(this.#sweep); this.#sweep = undefined; }
     } finally { this.#sweeping = false; }
     return delivered;
   }
@@ -666,6 +709,9 @@ export class SessionsBetween {
     const record = await this.host.kept(session);
     const summaries = new Map<string, CrossSessionSummary | null>();
     const open = async (id: string): Promise<CrossSessionSummary | null> => {
+      const away = /^(.+)\.([A-Za-z0-9_-]{43})$/.exec(id);
+      if (away && away[2] !== this.host.device) return { id, title: "A session on another host", ownerId: "", status: "ready", permissions: [], createdAt: "" };
+      if (away) id = away[1]!;
       if (!summaries.has(id)) {
         const other = await this.host.session(id);
         const permissions = other && await this.host.workspace(other) === workspace ? await this.host.permissions(person, other) : [];

@@ -86,8 +86,9 @@ export class SourceOAuth {
     return client;
   }
 
-  async #token(kind: HostOAuthKind, client: HostOAuthClient, grant: Record<string, string>): Promise<Json> {
+  async #token(kind: HostOAuthKind, client: HostOAuthClient, asked: Record<string, string>): Promise<Json> {
     const provider = hostOAuthProviders[kind];
+    const grant = { ...asked, ...provider.tokenParams };
     const name = documentKindNames[kind];
     if (provider.tokenAuth === "basic") {
       return tokenAnswer(name, await upstream(name, provider.token, {

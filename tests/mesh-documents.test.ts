@@ -188,6 +188,12 @@ test("a host signs in to a document provider on its page, which comes back to th
   let issued = 0;
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.host === "login.microsoftonline.com") {
+      const body = new URLSearchParams(String(init?.body ?? ""));
+      asked.push({ path: url.pathname, body });
+      return body.get("scope") ? Response.json({ access_token: "graph-1", refresh_token: "graph-refresh", expires_in: 3600 }) : Response.json({ error: "invalid_request", error_description: "AADSTS900144" }, { status: 400 });
+    }
+    if (url.host === "graph.microsoft.com") return Response.json({ mail: "ana@contoso.com" });
     if (url.host !== "api.dropboxapi.com") return real(input, init);
     if (url.pathname === "/oauth2/token") {
       const body = new URLSearchParams(String(init?.body ?? ""));
@@ -241,6 +247,16 @@ test("a host signs in to a document provider on its page, which comes back to th
   const fresh = await sources.oauth.refreshed("dropbox", { mode: "oauth", accessToken: "access-2", refreshToken: "refresh-1", expiresAt: now + 30_000 });
   assert.deepEqual(fresh, { mode: "oauth", accessToken: `access-${issued}`, refreshToken: "refresh-1", expiresAt: now + 14_400_000 }, "a refresh keeps the refresh token the provider didn't replace");
   assert.deepEqual([asked.at(-1)!.body.get("grant_type"), asked.at(-1)!.body.get("refresh_token")], ["refresh_token", "refresh-1"]);
+
+  const microsoft = new HostSources(directory, () => now, { env: { PIKIBUN_ONEDRIVE_CLIENT_ID: "entra-app" }, callbackPort: 0 });
+  t.after(() => microsoft.oauth.close());
+  const signing = await microsoft.signIn("onedrive");
+  assert.equal(new URL(signing.url).searchParams.get("scope"), "offline_access User.Read Files.Read.All", "no scope that only an administrator grants");
+  const onedrive = await microsoft.finishSignIn(`${signing.redirect}?code=ms&state=${encodeURIComponent(new URL(signing.url).searchParams.get("state")!)}`);
+  assert.deepEqual([onedrive.provider, onedrive.name], ["onedrive", "ana@contoso.com"]);
+  assert.equal(asked.at(-1)!.body.get("scope"), "offline_access User.Read Files.Read.All", "Microsoft's token endpoint is told the scope");
+  await microsoft.oauth.refreshed("onedrive", { mode: "oauth", accessToken: "graph-1", refreshToken: "graph-refresh", expiresAt: now });
+  assert.deepEqual([asked.at(-1)!.body.get("grant_type"), asked.at(-1)!.body.get("scope")], ["refresh_token", "offline_access User.Read Files.Read.All"]);
 });
 
 test("a member lends a workspace a document, and a session on another member's host reads it through the lender's", bounded, async t => {

@@ -150,9 +150,11 @@ send the message, as its maker (phase 2's rule: the home host must be one the ma
 it is where the home is their own host; otherwise they say so once). The settings page lists and edits them as it
 did. A run while the chosen host is off is retried every five minutes for an hour, then marked missed.
 
-**Built**: the home checks every 30 seconds and runs what is due once, computing the next time from when it ran. A run
-it may not start pauses the schedule with the reason, rather than retrying. A run
-archives its session once it ended, unless the schedule keeps it open.
+**Built**: the home checks every 30 seconds. A due run stays due until the schedule's host takes it: one the host
+doesn't take is tried again every five minutes for an hour (`retryingSince` on the row), then recorded as missed, and
+the next time is computed from then. A run the home may not start pauses the schedule with the reason. A one-shot run
+archives its session once it ended, and at once where its message wasn't taken; the host keeps the sessions it still
+has to archive in a file, so a restart doesn't leave them open.
 
 ## Phase 5: auto mode
 
@@ -175,8 +177,11 @@ each, a branch, tag or commit: the host clones them before the first message, wi
 list; nothing changes in the log.
 
 **Built**: `session-create` carries the list. The host checks that each repository is the workspace's and each ref is
-plain. The agent's instructions tell it to clone each one and check out what was named before anything else, so the
-host doesn't clone them itself.
+plain, and asks the repository's remote (`git ls-remote`, with the credential that serves it) for each named branch or
+tag: one it lacks fails the start; a commit can't be listed, so it isn't checked. The agent's instructions tell it to
+clone each one, into a folder of its own (`owner-name` where two share a name), and check out what was named before
+anything else. The clone runs in the session's sandbox through its egress proxy, as every clone does, so the
+credential never enters the sandbox and the files belong to the sandbox's user; the host doesn't clone them itself.
 
 ## Phase 7: the forge features
 
@@ -189,7 +194,11 @@ host doesn't clone them itself.
 | The GitHub repositories a workspace's sessions reach beyond its own | A log setting `github.reach` listing them, which the hosts' GitHub tools read |
 
 **Built**: pull requests on every forge are opened by the pushing host, with the credential that pushed
-(`apps/runner/src/mesh/forges.ts`). The default-branch rule is a field of the repository's setting. GitHub reach is
+(`apps/runner/src/mesh/forges.ts`); a second push of a branch finds its open pull request. The session keeps the pull
+request on any forge, its host looks at its state, and the app reads its files and commits from the session's host.
+The default-branch rule is a boolean field of the repository's setting, `forbidDefaultBranch`, which forbids every
+session's push there, not a choice of who may. The pushing host refuses such a push unless it read the default branch
+and the branch isn't it; on a plain Git server, which has no API that says, only the session's own branch is pushed. GitHub reach is
 each member's own setting in their log, Your GitHub reach, rather than a list per workspace: it covers that member's
 own messages in their own sessions, on their own host. The app reads a session's pull request, with its files and
 commits, from the session's host.
@@ -209,7 +218,10 @@ The first option of [share links](mesh-notifications.md#share-links-proposed): n
   read, as for any browser of the mesh.
 
 **Built**: the link is `https://pikibun.com/#/shared/<token>`, where the token carries the host's address, the session
-and the secret. The host keeps the secret itself rather than its hash, so a link that is turned off ends at once. The
+and the secret. The host keeps the secret itself rather than its hash, so the session's owner can see and copy the link again; this
+means that whoever reads the host's state can read the link too, as they can read the session itself. A link that is
+turned off ends at once. The reader's page asks with its own device's key, not one made for the visit, and doesn't
+show artifacts yet. The
 session's owner or a workspace manager turns it off. Any device, enrolled or not, asks with a new request, `share`.
 The page shows the title and the conversation as a viewer reads it, without side asks or who sent each message, and
 follows the session while its host is on.
