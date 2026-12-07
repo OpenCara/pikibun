@@ -51,6 +51,7 @@ export interface HostDescription {
 export interface HostFacet {
   readonly unsandboxed: boolean;
   describe(): Promise<HostDescription>;
+  config?(): Promise<HostConfig>;
   configure(change: unknown): Promise<HostConfig>;
   model(provider: string, modelId: string, enabled: boolean): Promise<void>;
   directories(path: string): Promise<HostDirectoryListing>;

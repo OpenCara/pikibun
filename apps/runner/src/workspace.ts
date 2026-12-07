@@ -60,6 +60,7 @@ export interface IsolatedWorkspace extends SessionWorkspace, PushWorkspace {
   cloneBackup(authorize: SandboxAuthorize): Promise<{ clones: CloneBackup[]; found: string[] }>;
   clonePending(authorize: SandboxAuthorize): Promise<{ path: string; origin: string | null }[]>;
   cloneRestore(path: string, url: string, reference: string | null, authorize: SandboxAuthorize): Promise<void>;
+  cloneStart(path: string, url: string, ref: string | null, authorize: SandboxAuthorize): Promise<"cloned" | "present">;
 }
 
 export function isolatedWorkspace(workspace: SessionWorkspace): IsolatedWorkspace {

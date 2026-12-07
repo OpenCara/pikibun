@@ -125,8 +125,10 @@ test("a session's export holds its whole conversation, or as much of the latest 
     { type: "session", person: identity("p"), session: "s1aaaaaaaaaaaaaaaaaaaaaaa", action: "export" });
   assert.deepEqual(meshMap.filter(row => row.path.endsWith("/export")).map(row => [row.method, row.path, row.fate]),
     [["GET", "/api/workspaces/:workspace/export", "logs"], ["GET", "/api/sessions/:session/export", "host"]]);
-  assert.deepEqual(meshMap.filter(row => row.path.includes("/database")).map(row => row.step), ["later", "later", "later", "later", "later", "later", "later"],
-    "a workspace's database, its automatic backups included, went with the Pikibun server");
+  assert.deepEqual(meshMap.filter(row => /\/database(\/|$)/.test(row.path)).map(row => row.step), ["later", "later", "later", "later", "later", "later", "later"],
+    "a Pikibun server's Postgres database, its automatic backups included, waits");
+  assert.deepEqual(meshMap.filter(row => row.path.endsWith("/database-home")).map(row => [row.method, row.fate]), [["GET", "logs"], ["PUT", "logs"]],
+    "the host that keeps a workspace's database is chosen in its log");
 });
 
 test("a workspace's export is read again as a copy: its settings and the extensions its owners answered, without what said where it was imported from", bounded, () => {

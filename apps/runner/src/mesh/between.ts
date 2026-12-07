@@ -1,31 +1,84 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   crossSessionHeader, crossSessionLimits, cut, matchesTerms, messageOutcome, searchSnippet, searchTerms, sessionsToolActions, sessionsWriteActions,
   type CrossSessionMessage, type CrossSessionSummary, type SessionConnections, type SessionSearchResult, type SessionSearchSkipped, type SessionsToolRequest, type SessionsToolResult,
 } from "../../../../packages/shared/src/cross-session.js";
-import type { MeshModel } from "../../../../packages/shared/src/mesh.js";
+import type { MeshBetweenAction, MeshModel } from "../../../../packages/shared/src/mesh.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
 import { accessModes, thinkingLevels, type AccessMode, type Permission, type SessionActivity, type SessionView, type SubmitResult, type ThinkingLevel } from "../../../../packages/shared/src/types.js";
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import type { HostedSession } from "./runtime.js";
+import { autoPick } from "../../../../packages/shared/src/auto-choice.js";
 
 const FILE = "messages.json";
+const ARCHIVING_FILE = "scheduled-archiving.json";
+const ARCHIVING_KEPT = 500;
 const BYTES = 8 * 1024 * 1024;
 const KEPT = 2000;
 const LISTED = 200;
 const SWEEP_MS = 3000;
-const SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z0-9_-]{43})?$/;
+const BARE_SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const DEVICE = /^[A-Za-z0-9_-]{43}$/;
 const MESSAGE = /^[A-Za-z0-9_-]{1,120}$/;
+const AWAY_HOSTS = 16;
+
+function fairly<T>(groups: T[][][], limit: number): T[] {
+  const taken: T[] = [];
+  for (const lists of groups) {
+    const queues = lists.map(items => [...items]);
+    while (taken.length < limit && queues.some(queue => queue.length)) {
+      for (const queue of queues) if (queue.length && taken.length < limit) taken.push(queue.shift()!);
+    }
+  }
+  return taken;
+}
 
 interface Kept extends CrossSessionMessage {
   workspace: string;
   chain: string[];
   call?: string;
   readOnly?: true;
+  from?: string;
+  away?: string;
 }
+
+export function splitSession(id: string): { session: string; host?: string } {
+  const at = id.lastIndexOf(".");
+  return at > 0 && DEVICE.test(id.slice(at + 1)) ? { session: id.slice(0, at), host: id.slice(at + 1) } : { session: id };
+}
+
+const globalId = (id: string, host: string): string => (splitSession(id).host ? id : `${id}.${host}`);
+
+function localId(id: string, self: string): string {
+  const split = splitSession(id);
+  return split.host === self ? split.session : id;
+}
+
+type ChosenModel = { provider: string; modelId: string; thinkingLevel?: ThinkingLevel };
+
+interface Origin {
+  id: string;
+  title: string;
+  workspace: string;
+  local?: HostedSession;
+  host?: string;
+  model?: ChosenModel;
+}
+
+interface Chain { hops: number; sessions: string[]; person: boolean; readOnly: boolean }
+
+export interface AwayHost { device: string; name: string }
+
+export interface BetweenAcross {
+  reach(workspace: string, person: string): Promise<{ hosts: AwayHost[]; refusal?: string }>;
+  ask(device: string, person: string, workspace: string, action: MeshBetweenAction, body: Record<string, unknown>): Promise<unknown>;
+}
+
+const carried = ["targetSessionId", "message", "access", "notify", "title", "modelId", "thinkingLevel", "placement", "messageId", "limit", "query"] as const;
 
 export interface BetweenSession {
   title: string;
@@ -46,13 +99,16 @@ export interface BetweenHost {
   submit(session: HostedSession, person: string, mode: "ask" | "submit", input: { content: string; requestId: string; options?: { access?: AccessMode; thinkingLevel?: ThinkingLevel } }): Promise<SubmitResult>;
   stop(session: HostedSession, person: string): Promise<number>;
   archive(session: HostedSession, person: string): Promise<void>;
-  start(origin: HostedSession, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession>;
+  start(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession>;
   models(): Promise<MeshModel[]>;
-  childModels(session: HostedSession): Promise<boolean>;
+  childModels(session: { workspace: string }): Promise<boolean>;
+  takes(workspace: string, person: string): Promise<boolean>;
+  autoModels?(workspace: string, person: string): Promise<MeshModel[] | undefined>;
   name(person: string): Promise<string | undefined>;
   admission(session: string, person: string, requestId: string): string;
   host(): Promise<{ name: string; owner: string; sandboxed: boolean }>;
   report(context: string, error: unknown): void;
+  across?: BetweenAcross;
 }
 
 function kept(value: unknown): Kept | undefined {
@@ -71,12 +127,38 @@ function kept(value: unknown): Kept | undefined {
     ...(["pending", "delivered", "failed", "expired"].includes(input.notify as string) ? { notify: input.notify as NonNullable<Kept["notify"]> } : {}),
     ...(typeof input.notifyError === "string" ? { notifyError: input.notifyError.slice(0, 300) } : {}), ...(text(input.replyTo, MESSAGE) ? { replyTo: input.replyTo as string } : {}),
     ...(typeof input.call === "string" && input.call.length <= 200 ? { call: input.call } : {}), ...(input.readOnly === true ? { readOnly: true as const } : {}),
+    ...(text(input.from, DEVICE) ? { from: input.from as string } : {}), ...(text(input.away, DEVICE) ? { away: input.away as string } : {}),
   };
 }
 
 function shown(message: Kept): CrossSessionMessage {
-  const { workspace: _workspace, chain: _chain, call: _call, readOnly: _readOnly, ...rest } = message;
+  const { workspace: _workspace, chain: _chain, call: _call, readOnly: _readOnly, from: _from, away: _away, ...rest } = message;
   return rest;
+}
+
+function notificationText(message: Pick<Kept, "kind">, outcome: { status: string; failed?: boolean; reply?: string }): string {
+  return `Its ${message.kind === "ask" ? "side ask" : "message"} ended: ${outcome.status}${outcome.failed ? " (its model request failed)" : ""}.`
+    + (outcome.reply ? `\n\nIts reply:\n\n${outcome.reply}` : "\n\nIt left no reply.");
+}
+
+function qualified(result: unknown, away: string, self: string): SessionsToolResult {
+  const id = (value: unknown) => (typeof value === "string" ? localId(globalId(value, away), self) : value);
+  const summary = (value: unknown) => {
+    if (!value || typeof value !== "object") return value;
+    const { self: _self, ...rest } = value as CrossSessionSummary;
+    return { ...rest, id: id(rest.id), ...(rest.parentSessionId ? { parentSessionId: id(rest.parentSessionId) } : {}), host: away };
+  };
+  const message = (value: unknown) => (value && typeof value === "object"
+    ? { ...value as CrossSessionMessage, originSessionId: id((value as CrossSessionMessage).originSessionId), targetSessionId: id((value as CrossSessionMessage).targetSessionId) } : value);
+  const input = (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...input };
+  if (Array.isArray(input.sessions)) out.sessions = input.sessions.map(summary);
+  if (input.session) out.session = summary(input.session);
+  if (input.message) out.message = message(input.message);
+  if (Array.isArray(input.results)) out.results = input.results.map(item => ({ ...(item as object), session: summary((item as { session?: unknown }).session) }));
+  if (Array.isArray(input.skipped)) out.skipped = input.skipped.map(item => ({ ...(item as object), id: id((item as { id?: unknown }).id) }));
+  if (typeof input.archived === "string") out.archived = id(input.archived);
+  return out as SessionsToolResult;
 }
 
 export class SessionsBetween {
@@ -122,7 +204,16 @@ export class SessionsBetween {
   }
 
   async start(): Promise<void> {
-    if ((await this.#read()).some(item => item.notify === "pending")) this.#watch();
+    for (const key of [...await this.#archivingNow()]) {
+      const [id, person] = key.split("\0") as [string, string];
+      const session = await this.host.session(id).catch(() => null);
+      if (session === null) continue;
+      const view = session ? await this.host.view(session, false).catch(() => undefined) : undefined;
+      if (session && (!view || view.busy || view.entries.some(entry => entry.role === "assistant"))) continue;
+      await this.#keepArchiving(held => held.delete(key));
+      if (session) await this.host.archive(session, person).catch(error => this.host.report("Archiving a scheduled session whose message wasn't taken before a restart failed", error));
+    }
+    if ((await this.#read()).some(item => item.notify === "pending") || (await this.#archivingNow()).size) this.#watch();
   }
 
   #watch(): void {
@@ -156,11 +247,11 @@ export class SessionsBetween {
     return found;
   }
 
-  async #other(origin: HostedSession, workspace: string, person: string, id: string, permission: Permission): Promise<{ session: HostedSession; permissions: Permission[] }> {
+  async #other(origin: Origin, workspace: string, person: string, id: string, permission: Permission): Promise<{ session: HostedSession; permissions: Permission[] }> {
     if (id === origin.id) throw new RunnerError(409, "That is this session itself.");
-    const session = SESSION.test(id) ? await this.host.session(id) : undefined;
+    const session = BARE_SESSION.test(id) ? await this.host.session(id) : undefined;
     if (!session || await this.host.workspace(session) !== workspace) {
-      throw new RunnerError(404, "This session's host has no such session of this workspace. list shows the ones it has: a session on another host isn't reached from here.");
+      throw new RunnerError(404, "That host has no such session of this workspace. list shows the sessions of every host it reaches, a session on another host with its host after a dot: name it as list does.");
     }
     const permissions = await this.host.permissions(person, session);
     if (!hasPermission(permissions, "read")) throw new RunnerError(404, "This session's host has no such session of this workspace.");
@@ -168,7 +259,7 @@ export class SessionsBetween {
     return { session, permissions };
   }
 
-  async #chain(origin: HostedSession, request: SessionsToolRequest): Promise<{ hops: number; sessions: string[]; person: boolean; readOnly: boolean }> {
+  async #chain(origin: HostedSession, request: SessionsToolRequest): Promise<Chain> {
     for (const message of await this.#read()) {
       if (message.targetSessionId !== origin.id || message.actorId !== request.actorId) continue;
       if (this.host.admission(origin.id, request.actorId, `xs:${message.id}`) === request.admissionId) return { hops: message.hops, sessions: message.chain, person: false, readOnly: message.readOnly === true };
@@ -180,24 +271,242 @@ export class SessionsBetween {
     if (request.sessionId !== origin.id || !(sessionsToolActions as readonly string[]).includes(request.action) || (request.action as string) === "wait") throw new RunnerError(400, "Invalid sessions request");
     const workspace = await this.host.workspace(origin);
     const held = await this.host.permissions(request.actorId, origin);
-    if (!workspace || (await this.host.kept(origin)).archived || !hasPermission(held, "write")) throw new RunnerError(403, "The requester can no longer write to this session.");
+    const record = await this.host.kept(origin);
+    if (!workspace || record.archived || !hasPermission(held, "write")) throw new RunnerError(403, "The requester can no longer write to this session.");
+    this.#checked(request);
+    const chain = await this.#chain(origin, request);
+    if (sessionsWriteActions.includes(request.action) && chain.readOnly) throw new RunnerError(403, "A Read-only message changes no other session: ask in a message that may act.");
+    const from: Origin = { id: origin.id, title: record.title, workspace: origin.workspace, local: origin };
+    const self = this.host.device;
+    const away = request.targetSessionId === undefined ? undefined : splitSession(request.targetSessionId);
+    if (away?.host && away.host !== self) return this.#away(away.host, from, workspace, { ...request, targetSessionId: away.session }, chain);
+    const local = away ? { ...request, targetSessionId: away.session } : request;
+    const hosts = request.placement?.hosts;
+    if (request.action === "create" && hosts?.length && !hosts.includes(self)) {
+      if (hosts.length > 1) throw new RunnerError(400, "Name one host in placement hosts for a session on another host, as list returns it.");
+      const { hosts: _hosts, ...rest } = request.placement!;
+      return this.#away(hosts[0]!, from, workspace, { ...request, placement: rest }, chain);
+    }
+    if (request.action === "list") return this.#everywhere("list", from, workspace, local, chain, await this.#perform(from, workspace, local, chain));
+    if (request.action === "search") return this.#everywhere("search", from, workspace, local, chain, await this.#perform(from, workspace, local, chain));
+    return this.#perform(from, workspace, local, chain);
+  }
+
+  #checked(request: SessionsToolRequest): void {
     const { action } = request;
     const target = request.targetSessionId;
     if (["read", "ask", "send", "stop", "archive"].includes(action) && target === undefined) throw new RunnerError(400, `A ${action} names the other session.`);
+    if (target !== undefined && (typeof target !== "string" || !SESSION.test(target))) throw new RunnerError(404, "There is no such session: name it as list does.");
     const message = request.message;
     if ((action === "ask" || action === "send") && message === undefined) throw new RunnerError(400, `A ${action} carries a message.`);
     if (message !== undefined && (typeof message !== "string" || !message.trim() || message.length > 50_000)) throw new RunnerError(400, "The message is empty, or longer than 50,000 characters.");
     if (request.access !== undefined && !accessModes.includes(request.access)) throw new RunnerError(400, "Access is read or auto.");
     if (request.notify === true && message === undefined) throw new RunnerError(400, "Only a message is notified about.");
     if (request.thinkingLevel !== undefined && (!thinkingLevels.includes(request.thinkingLevel) || message === undefined)) throw new RunnerError(400, "A reasoning level goes with the opening message: send one, or leave thinking out.");
-    const chain = await this.#chain(origin, request);
+    if (action === "search" && (typeof request.query !== "string" || !searchTerms(request.query).length || request.query.length > crossSessionLimits.queryChars)) {
+      throw new RunnerError(400, "A search takes a query: the words to look for.");
+    }
+  }
+
+  async #originModel(origin: Origin): Promise<ChosenModel | undefined> {
+    if (!origin.local) return origin.model;
+    const current = (await this.host.view(origin.local, true).catch(() => undefined))?.agent;
+    return current ? { provider: current.provider, modelId: current.modelId, ...(current.thinkingLevel ? { thinkingLevel: current.thinkingLevel } : {}) } : origin.local.model;
+  }
+
+  async #away(device: string, origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+    const across = this.host.across;
+    if (!across) throw new RunnerError(404, "This host reaches no other host's sessions.");
+    const reach = await across.reach(workspace, request.actorId);
+    if (reach.refusal) throw new RunnerError(403, reach.refusal);
+    if (!reach.hosts.some(host => host.device === device)) throw new RunnerError(404, "That isn't a host of this workspace that this host reaches: list names the ones it does.");
+    const result = await across.ask(device, request.actorId, workspace, request.action, await this.#carried(origin, request, chain));
+    const shown = qualified(result, device, this.host.device);
+    const sent = (shown as { message?: CrossSessionMessage }).message;
+    if (sent && ["ask", "send", "create"].includes(request.action) && MESSAGE.test(sent.id) && SESSION.test(sent.targetSessionId)) {
+      const kept: Kept = {
+        ...sent, originSessionId: origin.id, actorId: request.actorId, hops: chain.hops + 1, workspace, chain: [...chain.sessions, origin.id], away: device,
+        ...(request.callId ? { call: request.callId } : {}), ...(request.action === "ask" || request.access === "read" ? { readOnly: true as const } : {}),
+      };
+      await this.#serial(async messages => this.#write([...messages.filter(item => item.id !== kept.id), kept]));
+      if (kept.notify === "pending") this.#watch();
+    }
+    return shown;
+  }
+
+  async #carried(origin: Origin, request: SessionsToolRequest, chain: Chain): Promise<Record<string, unknown>> {
+    const self = this.host.device;
+    const model = request.action === "create" ? await this.#originModel(origin) : undefined;
+    const fields = Object.fromEntries(carried.flatMap(name => (request[name] === undefined ? [] : [[name, request[name]]])));
+    return {
+      origin: { session: origin.id, title: origin.title, ...(model ? { model } : {}) }, hops: chain.hops, chain: chain.sessions.map(id => globalId(id, self)),
+      ...(chain.readOnly ? { readOnly: true } : {}), call: request.callId, request: fields,
+    };
+  }
+
+  async #everywhere(action: "list" | "search", origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain, here: SessionsToolResult): Promise<SessionsToolResult> {
+    const across = this.host.across;
+    if (!across) return here;
+    const reach = await across.reach(workspace, request.actorId);
+    if (!reach.hosts.length) return here;
+    if (reach.refusal) return { ...here, unreached: reach.hosts.map(host => ({ host: host.device, name: host.name, reason: reach.refusal! })) };
+    const body = await this.#carried(origin, request, chain);
+    const answers = await Promise.all(reach.hosts.slice(0, AWAY_HOSTS).map(host => across.ask(host.device, request.actorId, workspace, action, body)
+      .then(result => ({ host, result: qualified(result, host.device, this.host.device) }), (error: unknown) => ({ host, error: error instanceof Error ? error.message : String(error) }))));
+    const unreached = [
+      ...answers.flatMap(answer => ("error" in answer ? [{ host: answer.host.device, name: answer.host.name, reason: answer.error.slice(0, 300) }] : [])),
+      ...reach.hosts.slice(AWAY_HOSTS).map(host => ({ host: host.device, name: host.name, reason: `Not asked: an agent asks at most ${AWAY_HOSTS} other hosts at once` })),
+    ];
+    const reached = answers.flatMap(answer => ("result" in answer ? [answer.result] : []));
+    if (action === "list") {
+      const list = here as Extract<SessionsToolResult, { models: unknown }>;
+      const others = reached as Extract<SessionsToolResult, { models: unknown }>[];
+      const all = [list.sessions, ...others.map(item => item.sessions ?? [])];
+      const merged = fairly([all.map(sessions => sessions.filter(item => item.status !== "archived")), all.map(sessions => sessions.filter(item => item.status === "archived"))], LISTED);
+      const more = all.reduce((sum, sessions) => sum + sessions.length, 0) - merged.length + (list.more ?? 0) + others.reduce((sum, item) => sum + (item.more ?? 0), 0);
+      return {
+        ...list,
+        sessions: merged,
+        ...(more > 0 ? { more } : {}),
+        models: [...list.models, ...others.flatMap(item => item.models ?? [])],
+        hosts: [...list.hosts ?? [], ...others.flatMap(item => (item.hosts ?? []).map(host => ({ ...host, agentMayStart: host.agentMayStart && !reach.refusal })))],
+        ...(unreached.length ? { unreached } : {}),
+      };
+    }
+    const search = here as Extract<SessionsToolResult, { results: unknown }>;
+    const others = reached as Extract<SessionsToolResult, { results: unknown }>[];
+    const limit = request.limit ?? crossSessionLimits.defaultMatches;
+    const results = [...search.results, ...others.flatMap(item => item.results ?? [])];
+    const skipped = [...search.skipped ?? [], ...others.flatMap(item => item.skipped ?? [])];
+    const more = (search.more ?? 0) + others.reduce((sum, item) => sum + (item.more ?? 0), 0) + Math.max(0, results.length - limit);
+    return {
+      query: search.query, searched: search.searched + others.reduce((sum, item) => sum + (item.searched ?? 0), 0), results: results.slice(0, limit),
+      ...(skipped.length ? { skipped } : {}), ...(more > 0 ? { more } : {}), ...(unreached.length ? { unreached } : {}),
+    };
+  }
+
+  async across(peer: string, person: string, workspace: string, action: MeshBetweenAction, body: unknown): Promise<unknown> {
+    if (action === "notify") return this.#notified(peer, person, body);
+    if (action === "schedule-run") return this.runScheduled(person, workspace, body);
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    const said = input.origin && typeof input.origin === "object" && !Array.isArray(input.origin) ? input.origin as Record<string, unknown> : {};
+    const chainOf = Array.isArray(input.chain) ? input.chain : [];
+    if (typeof said.session !== "string" || !BARE_SESSION.test(said.session) || typeof said.title !== "string" || !said.title.trim() || said.title.length > 200
+      || !Number.isSafeInteger(input.hops) || (input.hops as number) < 0 || (input.hops as number) > 16 || chainOf.length > 16 || chainOf.some(item => typeof item !== "string" || !SESSION.test(item))
+      || (input.call !== undefined && (typeof input.call !== "string" || input.call.length > 200)) || !input.request || typeof input.request !== "object" || Array.isArray(input.request)) {
+      throw new RunnerError(400, "That request from another host isn't one this host takes");
+    }
+    const sentModel = said.model as Record<string, unknown> | undefined;
+    const model = sentModel && typeof sentModel === "object" && typeof sentModel.provider === "string" && typeof sentModel.modelId === "string" && sentModel.provider.length <= 100 && sentModel.modelId.length <= 200
+      ? { provider: sentModel.provider, modelId: sentModel.modelId, ...(thinkingLevels.includes(sentModel.thinkingLevel as ThinkingLevel) ? { thinkingLevel: sentModel.thinkingLevel as ThinkingLevel } : {}) } : undefined;
+    const origin: Origin = { id: `${said.session}.${peer}`, title: said.title.split("\n")[0]!.slice(0, 200), workspace, host: peer, ...(model ? { model } : {}) };
+    const self = this.host.device;
+    const chain: Chain = { hops: input.hops as number, sessions: (chainOf as string[]).map(id => localId(id, self)), person: false, readOnly: input.readOnly === true };
+    const fields = input.request as Record<string, unknown>;
+    const request = { sessionId: origin.id, actorId: person, admissionId: "", callId: typeof input.call === "string" ? input.call : "", action,
+      ...Object.fromEntries(carried.flatMap(name => (fields[name] === undefined ? [] : [[name, fields[name]]]))) } as SessionsToolRequest;
+    this.#checked(request);
+    if (request.targetSessionId !== undefined) {
+      const target = splitSession(request.targetSessionId);
+      if (target.host && target.host !== self) throw new RunnerError(404, "That session is on another host: ask that host.");
+      request.targetSessionId = target.session;
+    }
+    if (request.placement?.hosts?.some(host => host !== self)) throw new RunnerError(400, "A host starts a session for another host's agent on itself only.");
     if (sessionsWriteActions.includes(action) && chain.readOnly) throw new RunnerError(403, "A Read-only message changes no other session: ask in a message that may act.");
+    return this.#perform(origin, workspace, request, chain);
+  }
+
+  async #notified(peer: string, person: string, body: unknown): Promise<unknown> {
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    const target = input.target && typeof input.target === "object" && !Array.isArray(input.target) ? input.target as Record<string, unknown> : {};
+    if (typeof input.message !== "string" || !MESSAGE.test(input.message) || typeof target.session !== "string" || !BARE_SESSION.test(target.session) || typeof target.title !== "string"
+      || typeof input.status !== "string" || input.status.length > 64 || (input.reply !== undefined && (typeof input.reply !== "string" || input.reply.length > crossSessionLimits.replyChars + 100))) {
+      throw new RunnerError(400, "That notification isn't one this host takes");
+    }
+    const sent = (await this.#read()).find(item => item.id === input.message && item.away === peer && item.actorId === person);
+    if (!sent || sent.targetSessionId !== `${target.session}.${peer}`) throw new RunnerError(404, "This host sent that host no such message");
+    if (sent.notify !== "pending") return { delivered: false };
+    const origin = await this.host.session(sent.originSessionId);
+    if (!origin) throw new RunnerError(404, "The session that sent it is no longer on this host");
+    if (!hasPermission(await this.host.permissions(person, origin), "write") || (await this.host.kept(origin)).archived) throw new RunnerError(403, "The sender can no longer write to the session that asked");
+    if ((await this.host.view(origin, false)).busy) throw new RunnerError(409, "The session that asked is working: try again shortly");
+    const id = `${sent.id}-n`;
+    const header = crossSessionHeader({ id, kind: "notify", hops: sent.hops + 1 }, { id: sent.targetSessionId, title: target.title.split("\n")[0]!.slice(0, 200) },
+      { id: person, login: await this.host.name(person) }, { id: sent.id });
+    const outcome = { status: input.status, ...(input.failed === true ? { failed: true } : {}), ...(typeof input.reply === "string" ? { reply: input.reply } : {}) };
+    const submitted = await this.host.submit(origin, person, "submit", { content: `${header}\n\n${notificationText(sent, outcome)}`, requestId: `xs:${id}` });
+    const told: Kept = {
+      id, kind: "notify", originSessionId: sent.targetSessionId, targetSessionId: origin.id, actorId: person, submissionId: submitted.submissionId, conversationId: submitted.conversationId,
+      hops: sent.hops + 1, workspace: sent.workspace, chain: sent.chain, replyTo: sent.id, createdAt: new Date(this.host.now()).toISOString(),
+    };
+    await this.#serial(async messages => this.#write([...messages.map(item => (item.id === sent.id && item.notify === "pending" ? { ...item, notify: "delivered" as const } : item)), told]));
+    return { delivered: true };
+  }
+
+  #archiving?: Set<string>;
+
+  async #archivingNow(): Promise<Set<string>> {
+    if (this.#archiving) return this.#archiving;
+    let listed: unknown = [];
+    try { listed = (JSON.parse(await readFile(join(dirname(this.#path), ARCHIVING_FILE), "utf8")) as { sessions?: unknown }).sessions; }
+    catch { listed = []; }
+    this.#archiving = new Set(Array.isArray(listed) ? listed.filter((item): item is string => typeof item === "string" && item.length <= 300 && item.includes("\0")).slice(-ARCHIVING_KEPT) : []);
+    return this.#archiving;
+  }
+
+  async #keepArchiving(change: (held: Set<string>) => void): Promise<void> {
+    const held = await this.#archivingNow();
+    change(held);
+    await writePrivate(join(dirname(this.#path), ARCHIVING_FILE), JSON.stringify({ version: 1, sessions: [...held].slice(-ARCHIVING_KEPT) }), "replace");
+  }
+
+  async runScheduled(person: string, workspace: string, body: unknown): Promise<{ session: string }> {
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    const schedule = input.schedule && typeof input.schedule === "object" && !Array.isArray(input.schedule) ? input.schedule as Record<string, unknown> : {};
+    const model = schedule.model as { provider?: unknown; modelId?: unknown } | undefined;
+    if (typeof schedule.id !== "string" || !MESSAGE.test(schedule.id) || typeof schedule.name !== "string" || typeof schedule.content !== "string" || !schedule.content.trim()
+      || schedule.content.length > 20_000 || !model || typeof model.provider !== "string" || typeof model.modelId !== "string") {
+      throw new RunnerError(400, "That schedule's run isn't one this host takes");
+    }
+    if (!await this.host.takes(workspace, person)) throw new RunnerError(403, "This host takes no session of the schedule's owner in this workspace: its person hasn't shared it with the workspace");
+    if (!(await this.host.models()).some(item => item.provider === model.provider && item.modelId === model.modelId)) throw new RunnerError(404, "This host no longer offers the schedule's model");
+    const at = new Date(this.host.now());
+    const title = `${schedule.name.split("\n")[0]!.slice(0, 150)} · ${at.toISOString().slice(0, 16).replace("T", " ")}`;
+    const started = await this.host.start({ id: "", workspace }, person, { title, model: { provider: model.provider as string, modelId: model.modelId as string } });
+    const thinkingLevel = thinkingLevels.includes(schedule.thinkingLevel as ThinkingLevel) ? schedule.thinkingLevel as ThinkingLevel : undefined;
+    const options = { ...(schedule.access === "read" ? { access: "read" as const } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) };
+    const key = `${started.id}\0${person}`;
+    if (schedule.oneShot !== false) await this.#keepArchiving(held => held.add(key));
+    try {
+      await this.host.submit(started, person, "submit", { content: schedule.content, requestId: `ws:${schedule.id}:${at.getTime()}`, ...(Object.keys(options).length ? { options } : {}) });
+    } catch (error) {
+      await this.#keepArchiving(held => held.delete(key));
+      await this.host.archive(started, person).catch(failed => this.host.report("Archiving a scheduled session whose message wasn't taken failed", failed));
+      throw error;
+    }
+    if (schedule.oneShot !== false) this.#watch();
+    return { session: started.id };
+  }
+
+  async #archiveDone(): Promise<void> {
+    for (const key of [...await this.#archivingNow()]) {
+      const [id, person] = key.split("\0") as [string, string];
+      const session = await this.host.session(id);
+      if (!session) { await this.#keepArchiving(held => held.delete(key)); continue; }
+      const view = await this.host.view(session, false).catch(() => undefined);
+      if (!view || view.busy || !view.entries.some(entry => entry.role === "assistant")) continue;
+      await this.#keepArchiving(held => held.delete(key));
+      await this.host.archive(session, person).catch(error => this.host.report("Archiving a scheduled session once its run ended failed", error));
+    }
+  }
+
+  async #perform(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+    const { action } = request;
+    const target = request.targetSessionId;
+    const message = request.message;
     if (action === "list") return this.#list(origin, workspace, request.actorId);
     if (action === "read") return this.#readOther(origin, workspace, request.actorId, target!, request.messageId, request.limit ?? crossSessionLimits.defaultEntries);
-    if (action === "search") {
-      if (typeof request.query !== "string" || !searchTerms(request.query).length || request.query.length > crossSessionLimits.queryChars) throw new RunnerError(400, "A search takes a query: the words to look for.");
-      return this.#search(origin, workspace, request.actorId, request.query, request.limit ?? crossSessionLimits.defaultMatches);
-    }
+    if (action === "search") return this.#search(origin, workspace, request.actorId, request.query!, request.limit ?? crossSessionLimits.defaultMatches);
     if (action === "ask" || action === "send") {
       const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write");
       return { message: await this.#deliver(origin, workspace, request, chain, other.session, action, message!, request.access, request.notify === true) };
@@ -209,7 +518,7 @@ export class SessionsBetween {
     return { archived: other.session.id };
   }
 
-  async #list(origin: HostedSession, workspace: string, person: string): Promise<SessionsToolResult> {
+  async #list(origin: Origin, workspace: string, person: string): Promise<SessionsToolResult> {
     const readable = (await this.#readable(workspace, person)).slice(0, LISTED);
     const sessions = await Promise.all(readable.map(item => this.#summary(item.session, item.permissions, origin.id)));
     const host = await this.host.host();
@@ -217,7 +526,7 @@ export class SessionsBetween {
       ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), host: this.host.device }));
     return {
       sessions, models, childModels: await this.host.childModels(origin),
-      hosts: [{ id: this.host.device, name: host.name, owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true, agentMayStart: true,
+      hosts: [{ id: this.host.device, name: host.name, owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true, agentMayStart: !origin.host || await this.host.takes(workspace, person),
         sandbox: host.sandboxed ? "sandbox" : "unsandboxed", gpu: false, activeSessions: sessions.filter(item => item.status !== "archived").length, load: 0 }],
     };
   }
@@ -227,7 +536,7 @@ export class SessionsBetween {
     return view.entries.filter(entry => entry.conversationId === undefined || shared.has(entry.conversationId));
   }
 
-  async #readOther(origin: HostedSession, workspace: string, person: string, target: string, messageId: string | undefined, limit: number): Promise<SessionsToolResult> {
+  async #readOther(origin: Origin, workspace: string, person: string, target: string, messageId: string | undefined, limit: number): Promise<SessionsToolResult> {
     const other = await this.#other(origin, workspace, person, target, "read");
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > crossSessionLimits.readEntries) throw new RunnerError(400, `The limit is 1 to ${crossSessionLimits.readEntries}.`);
     const message = messageId === undefined ? undefined : (await this.#read()).find(item => item.id === messageId && item.originSessionId === origin.id && item.targetSessionId === other.session.id && item.submissionId);
@@ -239,7 +548,7 @@ export class SessionsBetween {
     return { session: await this.#summary(other.session, other.permissions), busy: view.busy, entries, ...(message ? { message: shown(message), outcome: messageOutcome(view, message) } : {}) };
   }
 
-  async #search(origin: HostedSession, workspace: string, person: string, query: string, limit: number): Promise<SessionsToolResult> {
+  async #search(origin: Origin, workspace: string, person: string, query: string, limit: number): Promise<SessionsToolResult> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > crossSessionLimits.readEntries) throw new RunnerError(400, `The limit is 1 to ${crossSessionLimits.readEntries}.`);
     const terms = searchTerms(query);
     const readable = (await this.#readable(workspace, person)).filter(item => item.session.id !== origin.id);
@@ -275,7 +584,7 @@ export class SessionsBetween {
     return { query, searched: candidates.length, results: listed, ...(skipped.length ? { skipped } : {}), ...(more > 0 ? { more } : {}) };
   }
 
-  #sendable(origin: HostedSession, chain: { hops: number; sessions: string[] }, target: string | null): void {
+  #sendable(origin: Origin, chain: { hops: number; sessions: string[] }, target: string | null): void {
     if (chain.hops >= crossSessionLimits.maxHops) {
       throw new RunnerError(403, `This message came through ${chain.hops} sessions already, so it sends nothing further. Reply in this session, or ask a person to continue.`);
     }
@@ -284,55 +593,65 @@ export class SessionsBetween {
     }
   }
 
-  async #deliver(origin: HostedSession, workspace: string, request: SessionsToolRequest, chain: { hops: number; sessions: string[] }, target: HostedSession, kind: "ask" | "send" | "create",
+  async #deliver(origin: Origin, workspace: string, request: SessionsToolRequest, chain: { hops: number; sessions: string[] }, target: HostedSession, kind: "ask" | "send" | "create",
     message: string, chosen: AccessMode | undefined, notify: boolean, thinkingLevel?: ThinkingLevel): Promise<CrossSessionMessage> {
     this.#sendable(origin, chain, target.id);
     if ((await this.host.kept(target)).archived) throw new RunnerError(409, "That session is archived: its owner or an admin unarchives it first.");
     const access = chosen === "read" ? "read" as const : undefined;
     const id = randomBytes(12).toString("base64url");
     const hops = chain.hops + 1;
-    const content = `${crossSessionHeader({ id, kind, hops }, { id: origin.id, title: (await this.host.kept(origin)).title }, { id: request.actorId, login: await this.host.name(request.actorId) })}\n\n${message}`;
+    const content = `${crossSessionHeader({ id, kind, hops }, { id: origin.id, title: origin.title }, { id: request.actorId, login: await this.host.name(request.actorId) })}\n\n${message}`;
     if (kind !== "ask" && (await this.host.view(target, false)).busy) throw new RunnerError(409, "That session is working or waiting on an approval. Read it, or try again once it is done.");
     const options = { ...(access ? { access } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) };
     const result = await this.host.submit(target, request.actorId, kind === "ask" ? "ask" : "submit", { content, requestId: `xs:${id}`, ...(Object.keys(options).length ? { options } : {}) });
     const made: Kept = {
       id, kind, originSessionId: origin.id, targetSessionId: target.id, actorId: request.actorId, submissionId: result.submissionId, conversationId: result.conversationId, hops,
       workspace, chain: [...chain.sessions, origin.id], ...(kind === "ask" ? {} : { access: access ?? "auto" as const }), ...(notify ? { notify: "pending" as const } : {}),
-      call: request.callId, ...(access === "read" || kind === "ask" ? { readOnly: true as const } : {}), createdAt: new Date(this.host.now()).toISOString(),
+      call: request.callId, ...(access === "read" || kind === "ask" ? { readOnly: true as const } : {}), ...(origin.host ? { from: origin.host } : {}), createdAt: new Date(this.host.now()).toISOString(),
     };
     await this.#serial(async messages => this.#write([...messages, made]));
     if (notify) this.#watch();
     return shown(made);
   }
 
-  async #create(origin: HostedSession, workspace: string, request: SessionsToolRequest, chain: { hops: number; sessions: string[]; person: boolean }): Promise<SessionsToolResult> {
+  async #create(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
     if (request.hostEnvironment) throw new RunnerError(403, "A session an agent starts runs in its host's sandbox. A person starts one that runs directly on a host themselves.");
     const placement = request.placement;
     if (placement?.hosts?.length && !placement.hosts.includes(this.host.device)) {
-      throw new RunnerError(403, "An agent starts a session on its own session's host only: a host of the mesh starts none on another. Leave placement hosts out, or name this host as list returns it.");
+      throw new RunnerError(403, "Name one host in placement hosts, as list returns it.");
     }
     if (placement?.models?.length && request.modelId !== undefined) throw new RunnerError(400, "Name a model, or models in placement, not both.");
     const children = (await Promise.all((await this.host.listed(workspace)).map(async session => (await this.host.kept(session)).parent === origin.id))).filter(Boolean).length;
     if (children >= crossSessionLimits.children) throw new RunnerError(429, `A session starts at most ${crossSessionLimits.children} sessions.`);
     if (request.message !== undefined) this.#sendable(origin, chain, null);
     const offered = await this.host.models();
-    const named = request.modelId ?? placement?.models?.find(pattern => offered.some(model => `${model.provider}/${model.modelId}` === pattern || model.modelId === pattern));
+    let auto: ReturnType<typeof autoPick<MeshModel>> | undefined;
+    if (request.modelId === "auto") {
+      const pool = this.host.autoModels ? await this.host.autoModels(origin.local?.workspace ?? workspace, request.actorId) : undefined;
+      if (!pool) throw new RunnerError(403, "Auto mode is turned off in this workspace (piki:auto-mode): name a model, as list shows them.");
+      auto = autoPick(request.message ?? request.title ?? origin.title, pool);
+      if (!auto) throw new RunnerError(409, "None of this host's models is one Auto may choose here: name a model.");
+    }
+    const named = auto ? `${auto.model.provider}/${auto.model.modelId}` : request.modelId ?? placement?.models?.find(pattern => offered.some(model => `${model.provider}/${model.modelId}` === pattern || model.modelId === pattern));
     if ((request.modelId !== undefined || request.thinkingLevel !== undefined || placement?.models?.length) && !await this.host.childModels(origin)) {
       throw new RunnerError(403, "This workspace runs the sessions agents start on their parent's model and reasoning level. Leave out model, thinking and placement models.");
     }
-    const current = (await this.host.view(origin, true).catch(() => undefined))?.agent;
-    const inherited = current && offered.find(model => model.provider === current.provider && model.modelId === current.modelId) ? { provider: current.provider, modelId: current.modelId } : origin.model;
+    const current = await this.#originModel(origin);
+    const inherited = current && offered.find(model => model.provider === current.provider && model.modelId === current.modelId) ? { provider: current.provider, modelId: current.modelId } : origin.local?.model;
     const model = named === undefined ? inherited : offered.find(item => `${item.provider}/${item.modelId}` === named || item.modelId === named);
-    if (!model || !offered.some(item => item.provider === model.provider && item.modelId === model.modelId)) throw new RunnerError(404, "This host offers no such model. list shows the ones create can use.");
-    const title = (request.title ?? cut(`${(await this.host.kept(origin)).title} · sub-task`, 190).split("\n")[0]!).trim();
+    if (!model || !offered.some(item => item.provider === model.provider && item.modelId === model.modelId)) {
+      throw new RunnerError(404, named === undefined && origin.host ? "That host doesn't offer this session's model: name one of its models, as list shows them with the host each runs on." : "This host offers no such model. list shows the ones create can use.");
+    }
+    const title = (request.title ?? cut(`${origin.title} · sub-task`, 190).split("\n")[0]!).trim();
     if (!title || title.length > 200 || /[\x00-\x1f\x7f]/.test(title)) throw new RunnerError(400, "The title is one non-empty line.");
     const thinkingLevel = request.thinkingLevel ?? (request.message !== undefined && named === undefined ? current?.thinkingLevel : undefined);
-    const started = await this.host.start(origin, request.actorId, { title, model: { provider: model.provider, modelId: model.modelId } });
+    const started = await this.host.start({ id: origin.id, workspace: origin.local?.workspace ?? workspace }, request.actorId, { title, model: { provider: model.provider, modelId: model.modelId } });
     const permissions = await this.host.permissions(request.actorId, started);
     const sent = request.message === undefined ? undefined
       : await this.#deliver(origin, workspace, request, chain, started, "create", request.message, request.access, request.notify === true, thinkingLevel);
     return {
-      session: await this.#summary(started, permissions), model: { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}) },
+      session: await this.#summary(started, permissions), model: { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}),
+        ...(auto ? { auto: { complexity: auto.complexity, reasons: auto.reasons } } : {}) },
       ...(sent ? { message: sent } : {}),
     };
   }
@@ -342,40 +661,51 @@ export class SessionsBetween {
     this.#sweeping = true;
     let delivered = 0;
     try {
+      await this.#archiveDone();
       const pending = (await this.#read()).filter(item => item.notify === "pending").slice(0, 20);
       for (const message of pending) {
         if (this.#closed) break;
         const settle = (notify: NonNullable<Kept["notify"]>, more: Partial<Kept> = {}, extra: Kept[] = []) => this.#serial(async messages =>
           this.#write([...messages.map(item => (item.id === message.id && item.notify === "pending" ? { ...item, notify, ...more } : item)), ...extra]));
         if (this.host.now() - Date.parse(message.createdAt) > crossSessionLimits.notifyHours * 3600_000) { await settle("expired"); continue; }
+        if (message.away) continue;
         try {
           const told = await this.#notify(message);
           if (!told) continue;
-          await settle("delivered", {}, [told]);
+          await settle("delivered", {}, told === true ? [] : [told]);
           delivered++;
         } catch (error) {
           if (error instanceof RunnerError && (error.status === 409 || error.status >= 500)) continue;
           await settle("failed", { notifyError: (error instanceof Error ? error.message : String(error)).slice(0, 300) });
         }
       }
-      if (!(await this.#read()).some(item => item.notify === "pending") && this.#sweep) { clearInterval(this.#sweep); this.#sweep = undefined; }
+      if (!(await this.#read()).some(item => item.notify === "pending") && !(await this.#archivingNow()).size && this.#sweep) { clearInterval(this.#sweep); this.#sweep = undefined; }
     } finally { this.#sweeping = false; }
     return delivered;
   }
 
-  async #notify(message: Kept): Promise<Kept | undefined> {
-    const [target, origin] = await Promise.all([this.host.session(message.targetSessionId), this.host.session(message.originSessionId)]);
-    if (!target || !origin) throw new RunnerError(404, "One of the two sessions is no longer on this host");
+  async #notify(message: Kept): Promise<Kept | true | undefined> {
+    const target = await this.host.session(message.targetSessionId);
+    const origin = message.from ? undefined : await this.host.session(message.originSessionId);
+    if (!target || (!origin && !message.from)) throw new RunnerError(404, "One of the two sessions is no longer on this host");
     if (!hasPermission(await this.host.permissions(message.actorId, target), "read")) throw new RunnerError(403, "The sender can no longer read that session");
     const outcome = messageOutcome(await this.host.view(target, false), message);
     if (!outcome.done) return undefined;
+    if (message.from) {
+      if (!this.host.across) throw new RunnerError(404, "This host reaches no other host");
+      await this.host.across.ask(message.from, message.actorId, message.workspace, "notify", {
+        message: message.id, target: { session: target.id, title: (await this.host.kept(target)).title }, status: outcome.status, ...(outcome.failed ? { failed: true } : {}),
+        ...(outcome.reply !== undefined ? { reply: outcome.reply } : {}),
+      });
+      return true;
+    }
+    if (!origin) return undefined;
     if (!hasPermission(await this.host.permissions(message.actorId, origin), "write") || (await this.host.kept(origin)).archived) throw new RunnerError(403, "The sender can no longer write to the session that asked");
     if ((await this.host.view(origin, false)).busy) return undefined;
     const id = `${message.id}-n`;
     const header = crossSessionHeader({ id, kind: "notify", hops: message.hops + 1 }, { id: target.id, title: (await this.host.kept(target)).title },
       { id: message.actorId, login: await this.host.name(message.actorId) }, { id: message.id });
-    const body = `Its ${message.kind === "ask" ? "side ask" : "message"} ended: ${outcome.status}${outcome.failed ? " (its model request failed)" : ""}.`
-      + (outcome.reply ? `\n\nIts reply:\n\n${outcome.reply}` : "\n\nIt left no reply.");
+    const body = notificationText(message, outcome);
     const submitted = await this.host.submit(origin, message.actorId, "submit", { content: `${header}\n\n${body}`, requestId: `xs:${id}` });
     return {
       id, kind: "notify", originSessionId: target.id, targetSessionId: origin.id, actorId: message.actorId, submissionId: submitted.submissionId, conversationId: submitted.conversationId,
@@ -388,6 +718,9 @@ export class SessionsBetween {
     const record = await this.host.kept(session);
     const summaries = new Map<string, CrossSessionSummary | null>();
     const open = async (id: string): Promise<CrossSessionSummary | null> => {
+      const away = /^(.+)\.([A-Za-z0-9_-]{43})$/.exec(id);
+      if (away && away[2] !== this.host.device) return { id, title: "A session on another host", ownerId: "", status: "ready", permissions: [], createdAt: "" };
+      if (away) id = away[1]!;
       if (!summaries.has(id)) {
         const other = await this.host.session(id);
         const permissions = other && await this.host.workspace(other) === workspace ? await this.host.permissions(person, other) : [];

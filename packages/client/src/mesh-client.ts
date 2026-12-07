@@ -34,6 +34,9 @@ import type { SessionView, WorkspaceRole } from "../../shared/src/types";
 import type { DeviceKind } from "../../shared/src/user-log";
 import { applyViewPatch, isPatchableView, isViewPatch } from "../../shared/src/view-patch";
 import type { MemberRole } from "../../shared/src/workspace-log";
+import { AUTO_MODELS_SETTING, memberAutoModels, withMemberAutoModels } from "../../shared/src/auto-choice";
+import { GITHUB_REACH_SETTING, githubReachOn, withGithubReach } from "../../shared/src/github-reach";
+import { DATABASE_HOME_SETTING, databaseHome, databaseOfferName, databaseOffers, offeredDatabase, type MeshDatabaseAction } from "../../shared/src/workspace-database";
 
 const DEVICE_FILE = "device.json";
 const FIRST_SYNC_MS = 3_000;
@@ -189,6 +192,7 @@ export class MeshClient {
         if (!logs || !started) throw new MeshError(503, "This device is still starting");
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
         if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
+        if (request.type === "between" || request.type === "database" || request.type === "share") throw new MeshError(404, "This device runs no sessions: ask the host that runs them");
         if (request.type === "bundle" || request.type === "parcel" || request.type === "lent") throw new MeshError(404, "This device keeps nothing to give or to lend: ask a host");
         if (request.type === "notifications") throw new MeshError(404, "This device sends no notifications: the host that runs a session does");
         if (request.type === "sessions-changed") {
@@ -655,7 +659,7 @@ export class MeshClient {
     return this.#done(this.logs.addRepository(await this.logs.current(workspace), repository));
   }
 
-  async changeRepository(workspace: string, id: string, change: { lfs?: boolean; ref?: string | null }): Promise<Announced & { repository: MeshRepository }> {
+  async changeRepository(workspace: string, id: string, change: { lfs?: boolean; ref?: string | null; forbidDefaultBranch?: boolean }): Promise<Announced & { repository: MeshRepository }> {
     return this.#done(this.logs.changeRepository(await this.logs.current(workspace), id, change));
   }
 
@@ -677,6 +681,73 @@ export class MeshClient {
 
   async setNetwork(workspace: string, policy: unknown): Promise<Announced & { policy: NetworkPolicy }> {
     return this.#done(this.logs.setNetwork(await this.logs.current(workspace), policy));
+  }
+
+  async askShare(host: MeshAddress, session: string, secret: string, action: "session" | "view"): Promise<{ status: number; body: unknown }> {
+    const answer = await this.endpoint.ask(host, { type: "share", session, secret, action }, "session", { timeoutMs: 20_000 });
+    return { status: answer.status, body: answer.body };
+  }
+
+  async databaseHome(workspace: string): Promise<{ device: string; member: string; name?: string; address?: MeshAddress } | undefined> {
+    const state = await this.#held(workspace);
+    const home = databaseHome(state);
+    if (!home) return undefined;
+    const device = (await this.logs.store.user(home.member))?.devices.find(item => item.key === home.device);
+    return { ...home, ...(device?.name ? { name: device.name } : {}), ...(device?.address ? { address: device.address } : {}) };
+  }
+
+  async askDatabase(workspace: string, action: MeshDatabaseAction, body?: unknown, options: { timeoutMs?: number } = {}): Promise<{ status: number; body: unknown }> {
+    const home = await this.databaseHome(workspace);
+    if (!home) throw new MeshError(404, "This workspace keeps no database yet: a member offers one of their hosts to keep it, and an owner or admin chooses it");
+    if (!home.address) throw new MeshError(502, `${home.name ?? "The host that keeps this workspace's database"} hasn't said where it is reached`);
+    const { person } = await this.logs.me();
+    const answer = await this.endpoint.ask(home.address, { type: "database", person, workspace: await this.logs.current(workspace), action, ...(body === undefined ? {} : { body: true as const }) }, "session",
+      { timeoutMs: options.timeoutMs ?? 20_000, ...(body === undefined ? {} : { body }) });
+    return { status: answer.status, body: answer.body };
+  }
+
+  async offerDatabase(workspace: string, device: string, offered: boolean): Promise<void> {
+    const { person, state: mine } = await this.logs.me();
+    if (!mine.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(403, "A host is offered to keep a workspace's database by its own person: it is one of their devices");
+    const id = await this.logs.current(workspace);
+    const state = await this.#held(id);
+    const name = databaseOfferName(device);
+    const standing = state.offers.find(offer => offer.member === person && offer.name === name);
+    if (!offered) {
+      if (standing) await this.#done(this.logs.offerTo(id, name, null));
+      return;
+    }
+    if (standing?.value && offeredDatabase(standing)) return;
+    await this.#done(this.logs.offerTo(id, name, { kind: "database", device }));
+  }
+
+  async chooseDatabaseHome(workspace: string, device: string | null): Promise<void> {
+    const id = await this.logs.current(workspace);
+    if (device !== null) {
+      const state = await this.#held(id);
+      const offered = databaseOffers(state).find(item => item.device === device);
+      if (!offered) throw new MeshError(404, "No member offered that host to keep this workspace's database");
+      if (offered.offer.answer !== "accepted") await this.#done(this.logs.answerOffer(id, offered.offer.id, "accepted"));
+    }
+    await this.#done(this.logs.setWorkspace(id, DATABASE_HOME_SETTING, device));
+  }
+
+  async githubReach(workspace: string): Promise<boolean> {
+    return githubReachOn((await this.logs.me()).state, await this.logs.current(workspace));
+  }
+
+  async setGithubReach(workspace: string, on: boolean): Promise<void> {
+    const { state } = await this.logs.me();
+    return this.#done(this.logs.set(GITHUB_REACH_SETTING, withGithubReach(state, await this.logs.current(workspace), on)));
+  }
+
+  async autoModels(workspace: string): Promise<string[] | null> {
+    return memberAutoModels((await this.logs.me()).state, await this.logs.current(workspace));
+  }
+
+  async setAutoModels(workspace: string, models: readonly string[] | null): Promise<void> {
+    const { state } = await this.logs.me();
+    return this.#done(this.logs.set(AUTO_MODELS_SETTING, withMemberAutoModels(state, await this.logs.current(workspace), models)));
   }
 
   async ownHosts(): Promise<OwnHost[]> {
@@ -766,13 +837,13 @@ export class MeshClient {
   }
 
   async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
-    from?: MeshParcelSource },
+    from?: MeshParcelSource; repositories?: { id: string; ref?: string }[] },
     options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
     const { person } = await this.logs.me();
     return startSession(this.endpoint, person, host, {
       workspace: await this.logs.current(start.workspace), session: start.session ?? newSessionId(), title: start.title, model: start.model,
       ...(start.onHost ? { onHost: true as const } : {}), ...(start.onHost && start.directory ? { directory: start.directory } : {}), ...(start.name ? { name: true as const } : {}), ...(start.fork ? { fork: start.fork } : {}),
-      ...(start.from ? { from: start.from } : {}),
+      ...(start.from ? { from: start.from } : {}), ...(start.repositories?.length ? { repositories: start.repositories } : {}),
     }, options);
   }
 

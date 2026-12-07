@@ -20,6 +20,7 @@ export interface McpAuthorizationServer {
   authorizationEndpoint: string;
   tokenEndpoint: string;
   registrationEndpoint?: string;
+  clientIdMetadata?: boolean;
   authMethods?: string[];
   resource: string;
   scope?: string;
@@ -143,10 +144,19 @@ export async function discoverOAuth(transport: RemoteMcpTransport, mcpUrl: strin
   if (Array.isArray(challenges) && !challenges.includes('S256')) throw new RemoteMcpOAuthError('Its authorization server doesn\'t offer PKCE with S256, which Pikibun needs');
   const registrationEndpoint = httpsUrl(metadata.registration_endpoint);
   const methods = Array.isArray(metadata.token_endpoint_auth_methods_supported) ? metadata.token_endpoint_auth_methods_supported.filter(item => typeof item === 'string') : undefined;
+  const clientIdMetadata = metadata.client_id_metadata_document_supported === true && (!methods || methods.includes('none'));
   return {
     issuer: metadata.issuer as string,
     authorizationEndpoint: httpsUrl(metadata.authorization_endpoint)!, tokenEndpoint: httpsUrl(metadata.token_endpoint)!,
-    ...(registrationEndpoint ? { registrationEndpoint } : {}), ...(methods ? { authMethods: methods } : {}), resource, ...(scope ? { scope } : {}),
+    ...(registrationEndpoint ? { registrationEndpoint } : {}), ...(clientIdMetadata ? { clientIdMetadata: true } : {}), ...(methods ? { authMethods: methods } : {}),
+    resource, ...(scope ? { scope } : {}),
+  };
+}
+
+export function metadataClient(server: McpAuthorizationServer, clientId: string, redirectUri: string): McpOAuthClient {
+  return {
+    ...(server.issuer ? { issuer: server.issuer } : {}), authorizationEndpoint: server.authorizationEndpoint, tokenEndpoint: server.tokenEndpoint,
+    clientId, authMethod: 'none', redirectUri, resource: server.resource, ...(server.scope ? { scope: server.scope } : {}),
   };
 }
 
@@ -191,7 +201,7 @@ export async function tokenRequest(transport: RemoteMcpTransport, client: McpOAu
 
 export async function registerClient(transport: RemoteMcpTransport, server: McpAuthorizationServer, redirectUri: string): Promise<McpOAuthClient> {
   if (!server.registrationEndpoint) {
-    throw new RemoteMcpOAuthError('Its authorization server doesn\'t let Pikibun register itself (no dynamic client registration), so a host can\'t sign in to it with OAuth: give it a token, a username and password or a header instead');
+    throw new RemoteMcpOAuthError('Its authorization server lets Pikibun neither register itself (no dynamic client registration) nor sign in by a client ID metadata document, so a host can\'t sign in to it with OAuth: give it a token, a username and password or a header instead');
   }
   const wanted: AuthMethod = !server.authMethods || server.authMethods.includes('none') ? 'none'
     : server.authMethods.includes('client_secret_post') ? 'client_secret_post' : 'client_secret_basic';

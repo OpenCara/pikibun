@@ -199,6 +199,31 @@ describe("settings", () => {
     expect(app.requests().some(request => request.url.endsWith("/api/auth/github"))).toBe(false);
   });
 
+  test("Profile signs in to a document provider on one of the person's hosts, and finishes with the pasted address where the page couldn't come back", async () => {
+    const page = "https://www.dropbox.com/oauth2/authorize?client_id=dropbox-app&state=s1";
+    const redirect = "http://127.0.0.1:38421/callback";
+    let accounts: unknown[] = [];
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/source-accounts`]: () => ({ body: { accounts, oauth: ["dropbox"] } }),
+      [`POST ${ORIGIN}/api/source-accounts/dropbox/sign-in`]: { body: { signIn: { url: page, redirect, expiresAt: "2099-01-01T00:10:00.000Z", connectorId: "d1", connectorName: "Studio Mac" } } },
+      [`POST ${ORIGIN}/api/source-accounts/sign-in/finish`]: () => {
+        accounts = [{ provider: "dropbox", method: "oauth", name: "ana@example.com", createdAt: "2026-12-01T00:00:00.000Z", connectorId: "d1", connectorName: "Studio Mac" }];
+        return { body: { account: accounts[0] } };
+      },
+    });
+    await app.waitFor("id:document-accounts");
+    await app.press("id:document-sign-in-dropbox");
+    await app.waitFor("id:document-sign-in");
+    expect(app.openedUrls()).toContain(page);
+    await app.waitFor("text:Signing in to Dropbox on Studio Mac");
+    await app.type("id:document-sign-in-address", `${redirect}?code=abc&state=s1`);
+    await app.press("id:document-sign-in-finish");
+    await app.waitUntil(() => !app.shows("id:document-sign-in"));
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/source-accounts/sign-in/finish`)).toEqual({ connectorId: "d1", address: `${redirect}?code=abc&state=s1` });
+    await app.waitFor("text:ana@example.com · signed in");
+    await app.waitFor("text:Signed in to Dropbox.");
+  });
+
   test("Profile connects a remote MCP server once and uses the connection in a workspace whose server signs in with members' own accounts", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     const mine = { id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: [], workspaces: [], offeredIn: [{ id: "w1", name: workspace.name }], createdAt: at, updatedAt: at };
@@ -963,9 +988,9 @@ describe("settings", () => {
     let trusted = false;
     const app = await openSettings("hosts", {
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [host, theirs] } },
-      [`GET ${ORIGIN}/api/trusted-hosts`]: () => ({ body: { hosts: trusted ? [{ connectorId: "c2", trustedAt: "2026-11-27T10:00:00.000Z" }] : [] } }),
-      [`PUT ${ORIGIN}/api/trusted-hosts/c2`]: () => { trusted = true; return { body: { hosts: [{ connectorId: "c2", trustedAt: "2026-11-27T10:00:00.000Z" }] } }; },
-      [`DELETE ${ORIGIN}/api/trusted-hosts/c2`]: () => { trusted = false; return { body: { hosts: [] } }; },
+      [`GET ${ORIGIN}/api/served-hosts`]: () => ({ body: { hosts: trusted ? [{ connectorId: "c2", trustedAt: "2026-11-27T10:00:00.000Z" }] : [] } }),
+      [`PUT ${ORIGIN}/api/served-hosts/c2`]: () => { trusted = true; return { body: { hosts: [{ connectorId: "c2", trustedAt: "2026-11-27T10:00:00.000Z" }] } }; },
+      [`DELETE ${ORIGIN}/api/served-hosts/c2`]: () => { trusted = false; return { body: { hosts: [] } }; },
     });
     await app.waitFor("id:hosts-shared");
     await app.press("label:grace-box");
@@ -980,14 +1005,15 @@ describe("settings", () => {
     expect(asked[0]).toContain("Trust grace-box with your account?");
     expect(asked[0]).toContain("grace can read it while it is valid");
     expect(asked[0]).toContain("This host runs without a sandbox.");
+    expect(asked[0]).toContain("reach your sessions on the workspace's other hosts, as you");
     expect(app.requests().some(item => item.method === "PUT")).toBe(false);
     await app.press("id:host-trust-toggle-c2");
-    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/trusted-hosts/c2`));
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/served-hosts/c2`));
     await app.waitFor("text:Your sessions on grace-box now push and write with your account.");
     await app.waitFor("text:Your sessions here push and write with your account");
 
     await app.press("id:host-trust-toggle-c2");
-    await app.waitUntil(() => app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/trusted-hosts/c2`));
+    await app.waitUntil(() => app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/served-hosts/c2`));
     await app.waitFor("text:grace-box no longer receives your account's tokens.");
     expect(asked.length).toBe(2);
   });
@@ -1579,6 +1605,57 @@ describe("settings", () => {
     await app.waitUntil(() => app.texts().join(" ").includes("each call checked as a command is"));
     await app.press("id:session-tools-remove-node");
     await app.waitUntil(() => app.requests().some(item => item.method === "DELETE" && item.url.endsWith("source=piki%3Anode")));
+  });
+
+  test("a mesh host's owner trusts its fake-IP proxy, sandboxed or not, once they confirm, and the host is told", async () => {
+    const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
+      browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
+    for (const unsandboxed of [false, true]) {
+      const app = await openSettings("hosts", {
+        [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0", config,
+          capabilities: { ...host.capabilities, hostConfig: true, fakeIpTunnels: true, ...(unsandboxed ? { unsandboxed: true } : {}) } }] } },
+        [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { config: { ...config, fakeIpTunnels: true } } },
+      });
+      const asked: string[] = [];
+      app.onDialog(dialog => { asked.push(dialog.message ?? ""); return "Trust it"; });
+      await app.press("id:host-row-c1");
+      await app.waitFor("id:host-fake-ip");
+      expect(app.texts().join(" ")).toContain("remote MCP servers this host keeps");
+      await app.press("id:host-fake-ip-trust");
+      await app.press("id:host-config-save");
+      await app.waitUntil(() => Boolean(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)));
+      expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)).toEqual({ fakeIpTunnels: true });
+      expect(asked[0]).toContain("Git LFS files it downloads for sessions");
+      expect(asked[0]).toContain(unsandboxed ? "A workspace's network policy applies to neither." : "are reached through them too: the network policy applies to neither.");
+      expect(asked[0]).toContain(unsandboxed ? "Without this, neither reaches such addresses." : "remote MCP servers and Git LFS downloads don't reach them at all");
+      expect(app.texts().join(" ")).toContain(unsandboxed ? "A workspace's network policy applies to neither." : "the network policy applies to neither.");
+    }
+  });
+
+  test("Workspaces shows which host keeps the database, offers one of yours, and lets an owner choose one a member offered, once confirmed", async () => {
+    const mineKey = "M".repeat(43);
+    const theirsKey = "T".repeat(43);
+    let home: { device: string; name: string; owner: string } | null = null;
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/database-home`]: () => ({ body: { home, offered: [{ device: theirsKey, name: "grace-box", owner: "grace", offered: true }],
+        mine: [{ device: mineKey, name: "ada-mac", owner: "ada", offered: false }], admin: true } }),
+      [`PUT ${ORIGIN}/api/workspaces/w1/database-home`]: (request: { body?: string }) => {
+        const body = JSON.parse(request.body ?? "{}") as { home?: string };
+        if (body.home) home = { device: body.home, name: "grace-box", owner: "grace" };
+        return { body: { ok: true } };
+      },
+    });
+    await openWorkspace(app, "sessions");
+    await app.waitFor("id:workspace-database-home");
+    await app.waitFor("text:No host keeps it yet");
+    await app.press(`id:workspace-database-offer-${mineKey}`);
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/workspaces/w1/database-home`));
+    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/database-home`)).toEqual({ offer: { device: mineKey, offered: true } });
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return "Keep it there"; });
+    await app.press(`id:workspace-database-choose-${theirsKey}`);
+    await app.waitFor("text:Kept by grace-box");
+    expect(asked).toEqual(["Keep this workspace's database on grace-box?"]);
   });
 
   test("Hosts says a connector predates build caches, and shows admins the owner's choice read-only", async () => {

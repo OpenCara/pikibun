@@ -127,6 +127,7 @@ export interface SessionRecord {
   connectorOwnerId?: string;
   repositories?: SessionRepository[];
   repositoryMode?: "clone";
+  startClones?: StartClone[];
   branch?: string;
   frozen?: true;
   cloneUnavailable?: string;
@@ -628,6 +629,7 @@ export interface ConversationView {
   olderEntries?: number;
   previousEntryId?: string;
 }
+export interface StartClone { path: string; url: string; ref: string | null }
 export interface SessionView {
   sessionId: string;
   owner: Pick<UserProfile, "id" | "displayName" | "gitName" | "gitEmail" | "githubLogin">;

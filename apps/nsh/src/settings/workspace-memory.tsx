@@ -73,6 +73,7 @@ export function WorkspaceMemorySettings(props: { workspace: Workspace }) {
         <If when={view()}>
           {current => (
             <>
+              <If when={current().database === false}><Row title="No host keeps it yet" testID="workspace-memory-no-database" hint="The memory is kept in the workspace's database: offer a host to keep it under Sessions → Database, and an owner or admin chooses it" /></If>
               <Row title="In sessions" hint={current().enabled ? "Every session's agent starts each message with these, and can propose notes"
                 : "Off: add Workspace memory (piki:memory) under Extensions for sessions to use these"}
                 trailing={<Badge tone={current().enabled ? "success" : "neutral"}>{current().enabled ? "On" : "Off"}</Badge>} />

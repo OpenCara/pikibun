@@ -7,7 +7,7 @@ import {
 import { hostDirectoryRule, validHostDirectory } from "../../../../packages/shared/src/host-directory";
 import { ChatOptionsBar } from "../components/ChatOptionsBar";
 import { HostDirectoryPicker } from "../components/HostDirectoryPicker";
-import { TextField } from "../form";
+import { Checkbox, TextField } from "../form";
 import { Composer } from "../components/Composer";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
 import { HostDetails, UnsandboxedHost } from "../hosts";
@@ -102,6 +102,15 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const connectors = () => connections.data()?.connectors;
   const repositories = () => repos.data()?.repositories ?? null;
   const repositoriesRequired = () => repos.data()?.required ?? true;
+  const pickedRepositories = signal<Record<string, string>>({});
+  const pickRepository = (id: string, on: boolean) => pickedRepositories.update(current => {
+    const next = { ...current };
+    if (on) next[id] = next[id] ?? ""; else delete next[id];
+    return next;
+  });
+  const startRepositories = () => Object.entries(pickedRepositories()).filter(([id]) => (repositories() ?? []).some(repository => repository.id === id))
+    .map(([id, ref]) => ({ id, ...(ref.trim() ? { ref: ref.trim() } : {}) }));
+  const refError = () => (startRepositories().some(item => item.ref && !/^(?![-/])(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(item.ref)) ? "A branch, tag or commit is letters, digits, dots, dashes, underscores and slashes." : "");
   const hosts = computed(() => {
     const offering = new Set((modelList() ?? []).map(model => model.connectorId));
     return (connectors() ?? []).filter(host => offering.has(host.id) && !host.revokedAt)
@@ -149,7 +158,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const browsesDirectories = () => choosesDirectory() && host()?.capabilities.hostDirectoryBrowser === true && host()?.online === true;
   const browsing = signal(false);
   const directoryError = () => (directory() && !validHostDirectory(directory()) ? `The working directory is ${hostDirectoryRule}.` : "");
-  const canStart = () => Boolean(model() && host() && available() && repositoriesReady() && trusted() && !directoryError() && !action.busy());
+  const canStart = () => Boolean(model() && host() && available() && repositoriesReady() && trusted() && !directoryError() && !refError() && !action.busy());
   const attachments = createAttachments({ imagesUnavailable: () => imagesUnavailable(host()), fileOptions: createFileOptions(() => props.workspace.id, host) });
   let trustKey: string | undefined;
   effect(() => {
@@ -182,7 +191,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
       const result = await api<{ session: SessionRecord }>("/api/sessions", { method: "POST", body: {
         workspaceId: props.workspace.id, modelId: picked.id, title: deriveTitle(typed, picked.name), generateTitle: true,
         ...(foreign() ? { trustedConnectorId: current.id } : {}), ...(hostEnvironment ? { hostEnvironment: true } : {}),
-        ...(chosenDirectory ? { hostDirectory: chosenDirectory } : {}),
+        ...(chosenDirectory ? { hostDirectory: chosenDirectory } : {}), ...(startRepositories().length ? { repositories: startRepositories() } : {}),
       } });
       const sessionId = result.session.id;
       data.setLastWorkspaceId(props.workspace.id);
@@ -310,6 +319,27 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             </If>
           </View>
         </View>
+        <If when={(repositories() ?? []).length > 0}>
+          <View testID="new-repositories" style={{ gap: 4, paddingHorizontal: 4 }}>
+            <Small>Clone before the first message (optional): the session starts on these, at the branch, tag or commit you name</Small>
+            <Each of={repositories() ?? []} key={repository => repository.id}>
+              {repository => (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Checkbox label={repository().fullName} testID={`new-repository-${repository().id}`} checked={pickedRepositories()[repository().id] !== undefined}
+                    disabled={action.busy()} onChange={on => pickRepository(repository().id, on)} />
+                  <If when={pickedRepositories()[repository().id] !== undefined}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <TextField compact monospace testID={`new-repository-ref-${repository().id}`} value={pickedRepositories()[repository().id] ?? ""} disabled={action.busy()} maxLength={200}
+                        accessibilityLabel={`Branch, tag or commit of ${repository().fullName}`} placeholder="Branch, tag or commit (optional)"
+                        onChange={value => pickedRepositories.update(current => ({ ...current, [repository().id]: value }))} />
+                    </View>
+                  </If>
+                </View>
+              )}
+            </Each>
+            <If when={refError()}>{error => <Text role="alert" style={{ fontSize: text.caption, color: palette().tones.danger.text }}>{error()}</Text>}</If>
+          </View>
+        </If>
         <If when={choosesDirectory()}>
           <View testID="new-host-directory" style={{ gap: 4, paddingHorizontal: 4 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

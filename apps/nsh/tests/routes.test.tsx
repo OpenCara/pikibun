@@ -31,15 +31,26 @@ describe("the web app's addresses", () => {
 });
 
 describe("in a browser", () => {
-  test("a share link says that a page for someone who is no member isn't on the mesh yet", async () => {
-    const app = await open("../TestApp.tsx", {
+  test("a share link opens the read-only page, which says so where the link opens no session", async () => {
+    const gone = await open("../TestApp.tsx", {
       platform: "web",
-      network: server(),
+      network: server({ [`GET ${ORIGIN}/api/shared?token=share-token`]: { status: 404, body: { error: "This link doesn't open a session.", code: "not_found" } } }),
       host: { handlers: { "page.route": "#/shared/share-token", "page.setRoute": null, "page.open": null } },
     });
-    await app.waitFor("text:This link shows nothing yet");
-    expect(app.shows("id:shared-session")).toBe(false);
-    expect(app.requests().some(item => item.url.includes("/api/shared"))).toBe(false);
+    await gone.waitFor("id:shared-session");
+    await gone.waitFor("text:This link doesn't work");
+
+    const app = await open("../TestApp.tsx", {
+      platform: "web",
+      network: server({
+        [`GET ${ORIGIN}/api/shared?token=live`]: { body: { session: { title: "Fix the widget", ownerName: "Ana", status: "ready", createdAt: "2026-12-01T10:00:00.000Z" } } },
+        [`GET ${ORIGIN}/api/shared/view?token=live`]: { body: { view: { busy: false, entries: [{ id: "e1", role: "user", kind: "pi.user", text: "Make the widget blue", createdAt: "2026-12-01T10:00:01.000Z" }] } } },
+      }),
+      host: { handlers: { "page.route": "#/shared/live", "page.setRoute": null, "page.open": null } },
+    });
+    await app.waitFor("text:Fix the widget");
+    await app.waitFor("text:Make the widget blue");
+    expect(app.shows("text:Read-only")).toBe(true);
   });
 });
 

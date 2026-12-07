@@ -8,11 +8,17 @@ import {
 } from "../../shared/src/notifications";
 import { meshLink } from "../../shared/src/mesh-network";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
-import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
+import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, startsSessions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
 import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
+import { offeredDatabase, type WorkspaceScheduleRow } from "../../shared/src/workspace-database";
+import { parseStartRepositories } from "../../shared/src/mesh";
+import { decodeShareToken, shareUrl } from "../../shared/src/share-link";
+import { AUTO_MODE_SOURCE, autoModeModels } from "../../shared/src/auto-mode";
+import { extensionSwitchOn } from "../../shared/src/piki-extensions";
+import { workspaceExtensions } from "../../shared/src/mesh-offers";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
@@ -20,7 +26,7 @@ import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
 import {
-  bundleOffers, extensionOfferName, managesOffers, mcpOffers, mcpPrefix, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, sourceOffers, workspaceExtensions, workspaceMcp, workspaceSources,
+  bundleOffers, extensionOfferName, managesOffers, mcpOffers, mcpPrefix, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, sourceOffers, workspaceMcp, workspaceSources,
   type LentSource, type OfferedBundle,
 } from "../../shared/src/mesh-offers";
 import { documentKind } from "../../shared/src/sources";
@@ -98,7 +104,7 @@ function refused(error: unknown): unknown {
 function repositoryRow(workspace: string, repository: MeshRepository): WorkspaceRepository {
   return {
     id: repository.id, workspaceId: workspace, provider: repository.provider, host: repository.host, repositoryId: "", fullName: repository.fullName, ref: repository.ref ?? "HEAD",
-    private: false, createdAt: "", forbidDefaultBranchPush: false, lfs: repository.lfs === true, readAs: "members",
+    private: false, createdAt: "", forbidDefaultBranchPush: repository.forbidDefaultBranchPush === true, lfs: repository.lfs === true, readAs: "members",
   };
 }
 
@@ -326,7 +332,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       policyVersion: 1, status: summary.archived ? "archived" : "ready", createdAt: summary.createdAt, permissions: memberSessionPermissions(held, person, { owner: summary.owner, grants: {} }),
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
       ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
-      ...(summary.parent ? { parentSessionId: meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
+      ...(summary.parent ? { parentSessionId: parseMeshSessionName(summary.parent) ? summary.parent : meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
       ...(summary.activity ? { activity: summary.activity } : {}),
     };
     records.set(name, made);
@@ -403,10 +409,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return record(summary, { host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names);
   }
 
-  interface KeptDocuments { provider: string; method: "secret"; name: string; createdAt: string }
+  interface KeptDocuments { provider: string; method: "secret" | "oauth"; name: string; createdAt: string }
 
-  async function keptDocuments(): Promise<{ found: { host: OwnHost; account: KeptDocuments }[] }> {
+  async function keptDocuments(): Promise<{ found: { host: OwnHost; account: KeptDocuments }[]; signIn: Map<string, OwnHost[]> }> {
     const found: { host: OwnHost; account: KeptDocuments }[] = [];
+    const signIn = new Map<string, OwnHost[]>();
     await Promise.all((await client.ownHosts()).filter(host => host.address).map(async host => {
       let said: Record<string, unknown>;
       try { said = await ownAsk(host, "sources"); }
@@ -415,10 +422,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return;
       }
       for (const item of Array.isArray(said.accounts) ? said.accounts as Partial<KeptDocuments>[] : []) {
-        if (item && documentKind(item.provider) && typeof item.name === "string" && typeof item.createdAt === "string") found.push({ host, account: { provider: item.provider, method: "secret", name: item.name, createdAt: item.createdAt } });
+        if (item && documentKind(item.provider) && typeof item.name === "string" && typeof item.createdAt === "string") found.push({ host, account: { provider: item.provider, method: item.method === "oauth" ? "oauth" : "secret", name: item.name, createdAt: item.createdAt } });
       }
+      for (const kind of Array.isArray(said.oauth) ? said.oauth : []) if (documentKind(kind)) signIn.set(kind, [...signIn.get(kind) ?? [], host]);
     }));
-    return { found: found.sort((left, right) => (left.account.provider < right.account.provider ? -1 : left.account.provider > right.account.provider ? 1 : 0)) };
+    return { signIn, found: found.sort((left, right) => (left.account.provider < right.account.provider ? -1 : left.account.provider > right.account.provider ? 1 : 0)) };
   }
 
   interface KeptServer { id: string; name: string; url: string }
@@ -571,6 +579,49 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return said;
   }
 
+  function scheduleChange(body: Record<string, unknown>): Record<string, unknown> {
+    const change: Record<string, unknown> = {};
+    for (const name of ["name", "cron", "timeZone", "content", "access", "oneShot", "enabled", "thinkingLevel"]) if (body[name] !== undefined) change[name] = body[name];
+    if (body.modelId !== undefined) {
+      const model = typeof body.modelId === "string" ? MODEL_NAME.exec(body.modelId) : null;
+      if (!model) throw invalid("A workspace's schedule runs on a model of one of its hosts, as the list of models names it.");
+      change.host = model[1];
+      change.model = { provider: model[2], modelId: model[3] };
+    }
+    return change;
+  }
+
+  async function shareAsk(text: string | null, action: "session" | "view"): Promise<Record<string, unknown>> {
+    const token = decodeShareToken(text);
+    if (!token) throw new ApiError(404, "not_found", "This link doesn't open a session.");
+    let answer;
+    try { answer = await client.askShare(token.address, token.session, token.secret, action); }
+    catch (error) {
+      if (error instanceof MeshError) throw new ApiError(error.status, error.status === 404 ? "not_found" : "host_unreachable", error.message);
+      throw error;
+    }
+    const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
+    if (answer.status >= 400) throw new ApiError(answer.status, answer.status === 404 ? "not_found" : "refused", typeof said.error === "string" ? said.error : "The session's host refused that.");
+    return said;
+  }
+
+  async function manages(held: WorkspaceLogState): Promise<boolean> {
+    const role = held.roles[(await identity()).person];
+    return role === "owner" || role === "admin";
+  }
+
+  async function databaseAsk(workspace: string, action: Parameters<MeshClient["askDatabase"]>[1], body?: unknown): Promise<Record<string, unknown>> {
+    let answer;
+    try { answer = await client.askDatabase(workspace, action, body, { timeoutMs: Math.max(askMs, 5_000) }); }
+    catch (error) {
+      if (error instanceof MeshError) throw new ApiError(error.status, error.status === 502 || error.status === 504 ? "host_unreachable" : "refused", error.message);
+      throw error;
+    }
+    const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
+    if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : "The host that keeps the workspace's database refused that.");
+    return said;
+  }
+
   const described = new Map<string, { at: number; found: Promise<Record<string, unknown> | undefined> }>();
 
   function describedHost(host: OwnHost): Promise<Record<string, unknown> | undefined> {
@@ -633,7 +684,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           }] : [])),
         capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
           ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true, hostDirectories: true, hostDirectoryBrowser: true,
-          hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, ...(sandboxed ? { ownerHostSessions: true } : {}),
+          hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, fakeIpTunnels: true, ...(sandboxed ? { ownerHostSessions: true } : {}),
           hostMigration: sandboxed && said.platform === "linux" },
       };
     }));
@@ -1027,7 +1078,19 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/source-accounts": async () => {
       const kept = await keptDocuments();
-      return { accounts: kept.found.map(item => ({ ...item.account, connectorId: item.host.device, connectorName: item.host.name })), oauth: [] };
+      return { accounts: kept.found.map(item => ({ ...item.account, connectorId: item.host.device, connectorName: item.host.name })), oauth: [...kept.signIn.keys()].sort() };
+    },
+    "POST /api/source-accounts/:provider/sign-in": async ({ params, body }) => {
+      const hosts = (await keptDocuments()).signIn.get(params.provider ?? "") ?? [];
+      const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "refused", "None of your hosts that are up signs in to that provider: a host signs in to Notion, Google Drive, Dropbox and OneDrive where its build carries the provider's client, or its person set one.");
+      const said = (await ownAsk(chosen, "source-sign-in", { provider: params.provider }, DESCRIBE_MS * 6)).signIn as Record<string, unknown>;
+      return { signIn: { ...said, connectorId: chosen.device, connectorName: chosen.name } };
+    },
+    "POST /api/source-accounts/sign-in/finish": async ({ body }) => {
+      const chosen = (await client.ownHosts()).find(item => item.address && item.device === body.connectorId);
+      if (!chosen) throw new ApiError(404, "not_found", "That host isn't one of yours that is up.");
+      return { account: (await ownAsk(chosen, "source-sign-in-finish", { address: body.address }, DESCRIBE_MS * 6)).account };
     },
     "PUT /api/source-accounts/:provider": async ({ params, body }) => {
       if (!documentKind(params.provider)) throw invalid("That isn't a kind of document account.");
@@ -1575,6 +1638,133 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const changed = await client.changeRepository(held.id, params.repository!, { lfs: body.enabled });
       return { repository: repositoryRow(held.id, changed.repository) };
     },
+    "PUT /api/workspaces/:workspace/repositories/:repository/push-policy": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (typeof body.forbidDefaultBranch !== "boolean") throw invalid("Pushes to the default branch are allowed or forbidden.");
+      const changed = await client.changeRepository(held.id, params.repository!, { forbidDefaultBranch: body.forbidDefaultBranch });
+      return { repository: repositoryRow(held.id, changed.repository) };
+    },
+    "GET /api/workspaces/:workspace/github-reach": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { settings: { anyRepository: await client.githubReach(held.id) } };
+    },
+    "PUT /api/workspaces/:workspace/github-reach": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (typeof body.anyRepository !== "boolean") throw invalid("Your GitHub reach is on or off.");
+      await client.setGithubReach(held.id, body.anyRepository);
+      return { settings: { anyRepository: await client.githubReach(held.id) } };
+    },
+    "GET /api/sessions/:session/pull-request": async ({ params }) => act(params.session!, "pull-request"),
+    ...Object.fromEntries((["GET", "PUT", "DELETE"] as const).map(method => [`${method} /api/sessions/:session/link`, async ({ params }: { params: Record<string, string | undefined> }) => {
+      const at = await locate(params.session!);
+      const said = await act(params.session!, "link", { op: method === "GET" ? "get" : method === "PUT" ? "create" : "revoke" }) as { link?: { secret: string; createdAt: string } | null };
+      return { link: said.link ? { url: shareUrl({ address: at.address, session: at.session, secret: said.link.secret }), createdAt: said.link.createdAt } : null };
+    }])),
+    "GET /api/shared": async ({ query }) => shareAsk(query.get("token"), "session"),
+    "GET /api/shared/view": async ({ query }) => shareAsk(query.get("token"), "view"),
+    "GET /api/workspaces/:workspace/memory": async ({ params }) => {
+      const held = await state(params.workspace!);
+      if (!await client.databaseHome(held.id)) {
+        return { memory: { instructions: "", memory: "", revision: 0, updatedBy: null, updatedAt: null }, notes: [], pendingNotes: 0, enabled: false,
+          admin: await manages(held.state), database: false };
+      }
+      return databaseAsk(held.id, "memory");
+    },
+    "PUT /api/workspaces/:workspace/memory": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      return (await databaseAsk(held.id, "memory-update", body)).view;
+    },
+    "POST /api/workspaces/:workspace/memory/notes": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      return (await databaseAsk(held.id, "memory-resolve", body)).view;
+    },
+    "GET /api/workspaces/:workspace/auto-mode": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { enabled: extensionSwitchOn(AUTO_MODE_SOURCE, workspaceExtensions(held.state)) };
+    },
+    "GET /api/workspaces/:workspace/auto-mode/models": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { settings: { selected: await client.autoModels(held.id), workspace: autoModeModels(workspaceExtensions(held.state)) ?? null } };
+    },
+    "PUT /api/workspaces/:workspace/auto-mode/models": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (body.models !== null && (!Array.isArray(body.models) || body.models.some(item => typeof item !== "string"))) throw invalid("Auto's models are a list of models, or null for every model.");
+      await client.setAutoModels(held.id, body.models as string[] | null);
+      return { settings: { selected: await client.autoModels(held.id), workspace: autoModeModels(workspaceExtensions(held.state)) ?? null } };
+    },
+    "GET /api/workspaces/:workspace/schedules": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const person = (await identity()).person;
+      const admin = await manages(held.state);
+      const models: ScheduleModelChoice[] = [];
+      for (const found of await asked(held.id).catch(() => [])) {
+        if (!found.creates) continue;
+        for (const model of found.models) {
+          models.push({ id: `${found.host.device}/${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId,
+            ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), host: found.host.device, ...(found.host.yours ? {} : { foreignHost: true }) });
+        }
+      }
+      const home = await client.databaseHome(held.id);
+      const rows = home ? ((await databaseAsk(held.id, "schedules")).schedules as WorkspaceScheduleRow[] | undefined) ?? [] : [];
+      const names = new Map((await client.members(held.id).catch(() => [])).map(member => [member.person, member.name]));
+      const schedules: Schedule[] = rows.map(row => ({
+        id: row.id, workspaceId: held.id, sessionId: null, ownerId: row.owner, ...(names.get(row.owner) ? { ownerName: names.get(row.owner)! } : {}), name: row.name, cron: row.cron,
+        timeZone: row.timeZone, content: row.content, access: row.access, runIn: "child", oneShot: row.oneShot, modelId: `${row.host}/${row.model.provider}/${row.model.modelId}`,
+        ...(row.thinkingLevel ? { thinkingLevel: row.thinkingLevel } : {}), enabled: row.enabled, nextRunAt: row.nextRunAt, lastRunAt: row.lastRunAt, lastSubmissionId: null,
+        lastSessionId: row.lastSessionId, lastError: row.lastError, createdBy: row.owner, createdAt: row.createdAt, updatedAt: row.updatedAt, canManage: admin || row.owner === person,
+      }));
+      return { schedules, canCreate: Boolean(home) && startsSessions(held.state, person), admin, models };
+    },
+    "POST /api/workspaces/:workspace/schedules": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      return { schedule: (await databaseAsk(held.id, "schedule-put", { change: scheduleChange(body) })).schedule };
+    },
+    "PATCH /api/workspaces/:workspace/schedules/:schedule": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      return { schedule: (await databaseAsk(held.id, "schedule-put", { id: params.schedule, change: scheduleChange(body) })).schedule };
+    },
+    "DELETE /api/workspaces/:workspace/schedules/:schedule": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return databaseAsk(held.id, "schedule-remove", { id: params.schedule });
+    },
+    "POST /api/workspaces/:workspace/schedules/:schedule/run": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const ran = (await databaseAsk(held.id, "schedule-run", { id: params.schedule })).schedule as WorkspaceScheduleRow | undefined;
+      if (ran?.lastError) throw new ApiError(502, "refused", ran.lastError);
+      return { submissionId: "", ...(ran?.lastSessionId ? { startedSessionId: ran.lastSessionId } : {}) };
+    },
+    "GET /api/workspaces/:workspace/database-home": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const home = await client.databaseHome(held.id);
+      const hosts = await client.hosts(held.id);
+      const offers = (await client.offers(held.id)).flatMap(offer => {
+        const device = offeredDatabase(offer);
+        return device ? [{ device, offer }] : [];
+      });
+      const row = (device: string) => {
+        const found = hosts.find(host => host.device === device);
+        const offer = offers.find(item => item.device === device);
+        return { device, name: found?.name ?? device.slice(0, 8), owner: found?.owner ?? "A member", offered: offer !== undefined, ...(offer?.offer.answer === "accepted" ? { accepted: true } : {}) };
+      };
+      return {
+        home: home ? { device: home.device, name: row(home.device).name, owner: row(home.device).owner } : null,
+        offered: offers.map(item => row(item.device)), mine: hosts.filter(host => host.yours).map(host => row(host.device)),
+        admin: await manages(held.state),
+      };
+    },
+    "PUT /api/workspaces/:workspace/database-home": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const offer = body.offer as { device?: unknown; offered?: unknown } | undefined;
+      if (offer) {
+        if (typeof offer.device !== "string" || typeof offer.offered !== "boolean") throw invalid("An offer names one of your hosts, and whether it is offered.");
+        await client.offerDatabase(held.id, key(offer.device, "A host"), offer.offered);
+      } else if (body.home === null || typeof body.home === "string") {
+        if (!await manages(held.state)) throw new ApiError(403, "refused", "Only the workspace's owners and admins choose which host keeps its database.");
+        await client.chooseDatabaseHome(held.id, body.home === null ? null : key(body.home as string, "A host"));
+      } else throw invalid("Offer a host, or choose the one that keeps the database.");
+      forget(held.id);
+      return { ok: true };
+    },
     "GET /api/workspaces/:workspace/network-policy": async ({ params }) => {
       const held = await state(params.workspace!);
       return { policy: await client.network(held.id), packageRegistryDomains };
@@ -1641,7 +1831,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const held = await state(text(body.workspaceId, "The workspace", 64));
       const model = MODEL_NAME.exec(text(body.modelId, "The model", 400));
       if (!model) throw invalid("A model is named by its host, its provider and its ID.");
-      if (Array.isArray(body.repositories) ? body.repositories.length > 0 : body.repositories !== undefined) throw new ApiError(501, "waits", "A session of the mesh clones its workspace's repositories itself: none is chosen for it when it starts.");
+      const repositories = body.repositories === undefined ? [] : parseStartRepositories(body.repositories);
+      if (!repositories) throw invalid("A new session's repositories are the workspace's, each named by its ID, with a branch, tag or commit where one is wanted.");
       if (body.parentSessionId !== undefined) throw new ApiError(501, "waits", "A session of the mesh has no session it was started under: nothing starts one for another yet.");
       const onHost = body.hostEnvironment === true;
       if (body.hostDirectory !== undefined && (!onHost || typeof body.hostDirectory !== "string" || !validHostDirectory(body.hostDirectory))) throw invalid(`A session's folder is ${hostDirectoryRule}, of a session that runs directly on its host.`);
@@ -1650,7 +1841,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const title = (typeof body.title === "string" ? body.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "") || "New session";
       const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! },
         ...(onHost ? { onHost: true as const } : {}), ...(onHost && typeof body.hostDirectory === "string" ? { directory: body.hostDirectory } : {}),
-        ...(body.generateTitle === true ? { name: true as const } : {}) });
+        ...(body.generateTitle === true ? { name: true as const } : {}), ...(repositories.length ? { repositories } : {}) });
       forget(held.id);
       const { person } = await identity();
       const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
@@ -1769,7 +1960,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/sessions/:session/connections": async ({ params }) => {
       const at = await locate(params.session!);
       const said = await act(params.session!, "connections") as unknown as SessionConnections;
-      const named = (id: string) => meshSessionName(id, at.host.device);
+      const named = (id: string) => (parseMeshSessionName(id) ? id : meshSessionName(id, at.host.device));
       const summary = (item: CrossSessionSummary): CrossSessionSummary => ({ ...item, id: named(item.id), ...(item.parentSessionId ? { parentSessionId: named(item.parentSessionId) } : {}) });
       return {
         ...(said.parent ? { parent: summary(said.parent) } : {}), children: (Array.isArray(said.children) ? said.children : []).map(summary),

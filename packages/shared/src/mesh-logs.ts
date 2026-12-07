@@ -1516,12 +1516,12 @@ export class MeshLogs {
     return { ...await this.setWorkspace(workspace, repositorySettingKey(id), meshRepositoryValue(added)), repository: added };
   }
 
-  async changeRepository(workspace: string, id: string, change: { lfs?: boolean; ref?: string | null }): Promise<Announced & { repository: MeshRepository }> {
+  async changeRepository(workspace: string, id: string, change: { lfs?: boolean; ref?: string | null; forbidDefaultBranch?: boolean }): Promise<Announced & { repository: MeshRepository }> {
     const found = workspaceRepositories((await this.#workspace(workspace)).settings).find(item => item.id === id);
     if (!found) throw new MeshError(404, "That workspace has no such repository");
-    const { id: _id, lfs, ref, ...kept } = found;
+    const { id: _id, lfs, ref, forbidDefaultBranchPush, ...kept } = found;
     const next = {
-      ...kept, ...((change.lfs ?? lfs === true) ? { lfs: true as const } : {}),
+      ...kept, ...((change.lfs ?? lfs === true) ? { lfs: true as const } : {}), ...((change.forbidDefaultBranch ?? forbidDefaultBranchPush === true) ? { forbidDefaultBranchPush: true as const } : {}),
       ...(change.ref === null ? {} : change.ref !== undefined ? { ref: change.ref } : ref !== undefined ? { ref } : {}),
     };
     const changed = parseMeshRepository(id, meshRepositoryValue(next));

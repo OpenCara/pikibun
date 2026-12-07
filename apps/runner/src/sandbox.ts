@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { validateUserEnv } from "../../../packages/shared/src/policy.js";
 import { validCloneDirectory } from "../../../packages/shared/src/repositories.js";
+import { startClone } from "../../../packages/shared/src/mesh.js";
 import { ATTACHMENT_CANDIDATES, attachmentCandidate, fileUploadLimits, uploadFileName } from "../../../packages/shared/src/file-uploads.js";
 import { EGRESS_PORT, EGRESS_SOCKET, egressEnvironment } from "./egress.js";
 import type { HostCommandOperation, Operation, RunnerBinding } from "../../../packages/shared/src/types.js";
@@ -173,7 +174,8 @@ type Request =
   | { kind: "clone-push-pack"; path: string; commit: string; exclude: string[] }
   | { kind: "clone-backup"; pack?: true }
   | { kind: "clone-pending" }
-  | { kind: "clone-restore"; path: string; url: string; reference: string | null };
+  | { kind: "clone-restore"; path: string; url: string; reference: string | null }
+  | { kind: "clone-start"; path: string; url: string; ref: string | null };
 
 interface Transfer { input?: AsyncIterable<Uint8Array>; output?: (stdout: Readable, kill: () => void) => void }
 
@@ -753,6 +755,13 @@ export class Sandbox implements IsolatedWorkspace {
     await this.#operation({ kind: "clone-restore", path, url, reference }, false, authorize, true);
   }
 
+  async cloneStart(path: string, url: string, ref: string | null, authorize: SandboxAuthorize): Promise<"cloned" | "present"> {
+    if (!startClone({ path, url, ref })) throw new Error("Invalid clone to start with");
+    const said = JSON.parse(await this.#operation({ kind: "clone-start", path, url, ref }, false, authorize, true)) as unknown;
+    if (said !== "cloned" && said !== "present") throw new Error("Invalid sandbox clone response");
+    return said;
+  }
+
   async executeHost(operation: HostCommandOperation, authorize: SandboxAuthorize, signal: AbortSignal): Promise<string> {
     if (typeof authorize !== "function") throw new Error("Host command authorization is required");
     await this.initialize();
@@ -834,7 +843,7 @@ export class Sandbox implements IsolatedWorkspace {
     if (readOnly && gitWritable) return Promise.reject(new Error("Invalid read-only mount request"));
     if (requireResources && !this.#resources) return Promise.reject(new Error("The resources for commands are unavailable"));
     const mount = readOnly ? "--ro-bind-fd" : "--bind-fd";
-    const egress = request.kind === "bash" || request.kind === "clone-restore" ? this.#egressSocket : undefined;
+    const egress = request.kind === "bash" || request.kind === "clone-restore" || request.kind === "clone-start" ? this.#egressSocket : undefined;
     const gpu = request.kind === "bash" && command.gpu ? gpuMounts(this.#gpuRoot) : undefined;
     const limits = request.kind === "bash" ? command.limits : undefined;
     const browser = request.kind === "bash" ? sandboxBrowserMount(this.#browserSource()) : undefined;
@@ -880,7 +889,7 @@ export class Sandbox implements IsolatedWorkspace {
     for (const { env, target } of caches) if (!named.has(env)) args.push("--setenv", env, target);
     args.push("--", "/usr/bin/python3", "-I", "-c", HELPER);
     const limit = request.kind === "snapshot" || request.kind === "clone-backup" ? MAX_SNAPSHOT_OUTPUT_BYTES : request.kind === "read-content" ? MAX_CONTENT_OUTPUT_BYTES : MAX_OUTPUT_BYTES;
-    const deadline = ["clone-push-prepare", "clone-push-pack", "clone-backup", "clone-restore"].includes(request.kind)
+    const deadline = ["clone-push-prepare", "clone-push-pack", "clone-backup", "clone-restore", "clone-start"].includes(request.kind)
       ? PUSH_TIMEOUT_MS : (limits ?? commandLimits(TIMEOUT_MS / 1000)).seconds * 1000;
     const domain = service ? this.#serviceDomain() : this.#sessionKey;
     const launch = requireResources

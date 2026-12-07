@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { validateUserEnv } from "../../../packages/shared/src/policy.js";
 import { validCloneDirectory } from "../../../packages/shared/src/repositories.js";
+import { startClone } from "../../../packages/shared/src/mesh.js";
 import type { HostCommandOperation, Operation, RunnerBinding } from "../../../packages/shared/src/types.js";
 import { checkedBrowse, checkedEntries, type BrowseResult } from "./file-browser.js";
 import { checkedFind, checkedSearch, type FindRequest, type FindResult, type SearchRequest, type SearchResult } from "./search.js";
@@ -301,6 +302,13 @@ export class HelperWorkspace implements IsolatedWorkspace {
     await this.#operation({ kind: "clone-restore", path, url, reference }, { readOnly: false, gitWritable: true, egress: true }, authorize);
   }
 
+  async cloneStart(path: string, url: string, ref: string | null, authorize: SandboxAuthorize): Promise<"cloned" | "present"> {
+    if (!startClone({ path, url, ref })) throw new Error("Invalid clone to start with");
+    const said = JSON.parse(await this.#operation({ kind: "clone-start", path, url, ref }, { readOnly: false, gitWritable: true, egress: true }, authorize)) as unknown;
+    if (said !== "cloned" && said !== "present") throw new Error("Invalid sandbox clone response");
+    return said;
+  }
+
   async cloneHead(path: string, authorize: SandboxAuthorize): Promise<{ commit: string; origin: string | null }> {
     if (!validCloneDirectory(path)) throw new Error("Invalid clone directory");
     const value = JSON.parse(await this.#operation({ kind: "clone-head", path }, { readOnly: true }, authorize)) as { commit: unknown; origin: unknown };
@@ -387,7 +395,7 @@ export class HelperWorkspace implements IsolatedWorkspace {
   async #run(request: SandboxRequest, { sender, ...context }: { readOnly: boolean; gitWritable: boolean; egress: boolean; limits?: CommandLimits; sender?: string }, signal?: AbortSignal,
     output?: (stdout: Readable, kill: () => void) => void): Promise<string> {
     if (context.readOnly && context.gitWritable) throw new Error("Invalid read-only mount request");
-    const long = ["clone-push-prepare", "clone-push-pack", "clone-backup", "clone-restore"].includes(request.kind);
+    const long = ["clone-push-prepare", "clone-push-pack", "clone-backup", "clone-restore", "clone-start"].includes(request.kind);
     const limits = request.kind === "bash" ? context.limits : undefined;
     const deadlineMs = long ? PUSH_TIMEOUT_MS : (limits ?? commandLimits(TIMEOUT_MS / 1000)).seconds * 1000;
     const egress = context.egress ? this.#options.egressEnvironment?.() : undefined;

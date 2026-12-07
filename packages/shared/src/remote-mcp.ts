@@ -10,6 +10,18 @@ export const remoteMcpLimits = Object.freeze({
   discoverSeconds: 15, callSeconds: 60, responseBytes: 1024 * 1024, listBytes: 8 * 1024 * 1024, resultCharacters: 64 * 1024,
 });
 
+export const MCP_HOST_CLIENT_PATH = "/oauth/mcp-host-client.json";
+export const MCP_HOST_CLIENT_ID = `https://pikibun.com${MCP_HOST_CLIENT_PATH}`;
+export const MCP_HOST_CALLBACK_PORT = 38421;
+export const MCP_HOST_CALLBACK = `http://127.0.0.1:${MCP_HOST_CALLBACK_PORT}/callback`;
+
+export function mcpHostClientDocument(origin: string): Record<string, unknown> {
+  return {
+    client_id: `${origin}${MCP_HOST_CLIENT_PATH}`, client_name: "Pikibun", client_uri: origin, redirect_uris: [MCP_HOST_CALLBACK],
+    grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none", application_type: "native",
+  };
+}
+
 export const REMOTE_MCP_SESSION_TOOLS = toolDefinitionLimits.definitions;
 
 export const REMOTE_MCP_ALL_TOOLS = remoteMcpLimits.servers * remoteMcpLimits.tools;

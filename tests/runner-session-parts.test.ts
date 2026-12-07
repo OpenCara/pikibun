@@ -340,6 +340,11 @@ function repositoriesFixture(options: Partial<SessionRepositoriesOptions> & { re
     await authorize();
     events.push(`restore ${path} ${url} ${reference}`);
     await options.restore?.(path, url, reference);
+  }, cloneStart: async (path: string, url: string, ref: string | null, authorize: () => Promise<void>) => {
+    await authorize();
+    events.push(`start ${path} ${url} ${ref}`);
+    await options.restore?.(path, url, ref);
+    return "cloned";
   } } as unknown as IsolatedWorkspace;
   const repositories = new SessionRepositories({
     grant: async () => grant, cached: true,
@@ -358,6 +363,28 @@ function repositoriesFixture(options: Partial<SessionRepositoriesOptions> & { re
   };
   return { repositories, events, state, settled };
 }
+
+test("repositories: a new session's named repositories are cloned before its work runs, and one that fails stops the session with why", async () => {
+  const { repositories, events, settled } = repositoriesFixture();
+  let marked = 0;
+  repositories.prepareStart([{ path: "acme-app", url: "https://github.com/acme/app.git", ref: "v1" }], async () => { marked++; });
+  assert.equal(repositories.status, "preparing", "messages wait in the queue until the clones are there");
+  await settled();
+  assert.equal(repositories.status, "ready");
+  assert.equal(marked, 1);
+  assert.deepEqual(events.filter(event => event.startsWith("start") || event === "resume"), ["start acme-app https://github.com/acme/app.git v1", "resume"]);
+
+  const failing = repositoriesFixture({ restore: async () => { throw new Error("sandbox: the repository has no branch, tag or commit v9"); } });
+  failing.repositories.prepareStart([{ path: "acme-app", url: "https://github.com/acme/app.git", ref: "v9" }], async () => { marked++; });
+  await failing.settled();
+  assert.equal(failing.repositories.status, "failed");
+  assert.match(failing.repositories.view()!.error!, /acme-app could not be cloned: the repository has no branch, tag or commit v9/);
+  assert.equal(marked, 1, "a failed start isn't marked done, so a restart tries again");
+  const elsewhere = repositoriesFixture();
+  elsewhere.repositories.prepareStart([{ path: "other", url: "https://github.com/acme/other.git", ref: null }], async () => {});
+  await elsewhere.settled();
+  assert.match(elsewhere.repositories.view()!.error!, /no longer one of this workspace's repositories/);
+});
 
 test("repositories: clones come back from the cache in order, failures are kept for the instructions, and work resumes once", async () => {
   const { repositories, events, settled } = repositoriesFixture({
