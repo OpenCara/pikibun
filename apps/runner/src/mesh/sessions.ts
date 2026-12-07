@@ -183,10 +183,19 @@ function listedPart(kept: KeptSession | undefined): string {
 
 const PULL_CHECK_MS = 5 * 60_000;
 
+export function pullOfRepository(url: string, repository: string): boolean {
+  const wanted = repository.toLowerCase().split("/").filter(Boolean);
+  let path: string[];
+  try { path = new URL(url).pathname.split("/").filter(Boolean).map(part => decodeURIComponent(part).toLowerCase()); } catch { return false; }
+  let at = 0;
+  for (const part of path) if (at < wanted.length && part === wanted[at]) at++;
+  return wanted.length > 0 && at === wanted.length && path[0] === wanted[0];
+}
+
 function keptPull(value: unknown): KeptPull | undefined {
   const input = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
   const pull = input ? parseMeshSessionPull({ url: input.url, number: input.number, state: input.state }) : null;
-  if (!input || !pull || typeof input.repository !== "string" || !pull.url.toLowerCase().startsWith(`https://github.com/${input.repository.toLowerCase()}/pull/`)
+  if (!input || !pull || typeof input.repository !== "string" || input.repository.length > 300 || !pullOfRepository(pull.url, input.repository)
     || typeof input.checkedAt !== "string" || input.checkedAt.length > 40 || !Number.isFinite(Date.parse(input.checkedAt))) return undefined;
   return { ...pull, repository: input.repository, checkedAt: input.checkedAt };
 }

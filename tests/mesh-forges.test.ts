@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { forgeApi } from "../apps/runner/src/mesh/forges.js";
 import { remoteRef, startingFolders } from "../apps/runner/src/mesh/remote-refs.js";
 import { parseMeshSessionPull } from "../packages/shared/src/mesh.js";
+import { pullOfRepository } from "../apps/runner/src/mesh/sessions.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
 
 interface Asked { method: string; url: string; authorization: string; body: unknown }
@@ -104,6 +105,11 @@ test("a session keeps the pull request it opened on any forge, by its page's add
     assert.equal(parseMeshSessionPull({ url, number: 3, state: "open" }), null, url);
   }
   assert.equal(parseMeshSessionPull({ url: "https://github.com/acme/widget/pull/3", number: 4, state: "open" }), null, "the number is the address's");
+  for (const [url, repository] of [["https://github.com/Acme/Widget/pull/3", "acme/widget"], ["https://gitlab.example.com/team/tools/widget/-/merge_requests/7", "team/tools/widget"],
+    ["https://dev.azure.com/org/My%20Project/_git/widget/pullrequest/42", "org/My Project/widget"], ["https://bitbucket.org/team/widget/pull-requests/9", "team/widget"]] as const) {
+    assert.equal(pullOfRepository(url, repository), true, url);
+  }
+  assert.equal(pullOfRepository("https://github.com/other/widget/pull/3", "acme/widget"), false, "a session's kept pull request is its repository's, read again after a restart");
 });
 
 test("a forge's refusal reaches the session in words, as a refusal and not a crash", async () => {
