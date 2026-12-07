@@ -85,7 +85,7 @@ lines (`apps/nsh-mesh/src/transport.tsx`) turns it into the `MeshTransport` the 
 
 | | iroh's Node.js binding 1.2.0, as `apps/runner/src/mesh/endpoint.ts` uses it | The module |
 |---|---|---|
-| iroh | 1.2 | 1.5.0, the Rust crate |
+| iroh | 1.2 | 1.6.0, the Rust crate |
 | Bytes | `Array<number>` | `Uint8Array` |
 | Stopping a stream | Waits behind the read in flight, so a host learns of it at its next frame | Ends the read in flight at once: 0 or 1 ms later in the runs here, and once 11 ms |
 | A peer's streams | `setMaxConcurrentBiStreams` once a connection is accepted | The same call, and `streams` when the endpoint is opened, which holds from a connection's first stream ([below](#a-peers-streams)) |
@@ -99,7 +99,7 @@ lines (`apps/nsh-mesh/src/transport.tsx`) turns it into the `MeshTransport` the 
 A host limits each connection to 16 open streams by calling `setMaxConcurrentBiStreams` once it has accepted the
 connection ([Requests](mesh.md#what-is-built)). That call can't take back what the handshake allowed: iroh's default
 transport parameters hand a peer 100 two-way and 100 one-way streams, and the later call only withholds new ones until
-the open count falls under the new limit (`set_max_concurrent` and `ensure_remote_streams` in noq-proto 1.5.0). The
+the open count falls under the new limit (`set_max_concurrent` and `ensure_remote_streams` in noq-proto 1.6.0). The
 proof tries it against a host, by opening 48 streams on one connection
 ([What was run, and where](#what-was-run-and-where)).
 
@@ -137,7 +137,7 @@ endpoint's own ([Requests](mesh.md#what-is-built)), kept by the code above the t
 - **A relay's certificate is checked against the roots compiled in** (Mozilla's, `webpki-roots`), not the system's
   store. So a relay with a certificate from a private authority is refused; one addressed by `http://` has none.
 - **No lookup service**, as on hosts: a peer is dialled by an address that carries its relay or its own addresses.
-- **The versions are pinned**: `iroh = "=1.5.0"`, `nsh-core = "=0.8.1"` and `tokio = "=1.54.1"` in `Cargo.toml`,
+- **The versions are pinned**: `iroh = "=1.6.0"`, `nsh-core = "=0.8.1"` and `tokio = "=1.54.1"` in `Cargo.toml`,
   Rust 1.100.0 in `rust-toolchain.toml`, which is the release part 5b's crate pins, and every crate below them in the
   lock files the proof keeps
   ([What it costs](#building-from-source)).

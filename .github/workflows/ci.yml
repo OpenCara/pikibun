@@ -283,7 +283,7 @@ jobs:
     env:
       # The same versions as packages/mesh-wasm/Cargo.toml pins: the build refuses another wasm-bindgen.
       WASM_BINDGEN_VERSION: 0.2.130
-      IROH_RELAY_VERSION: 1.5.0
+      IROH_RELAY_VERSION: 1.6.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6

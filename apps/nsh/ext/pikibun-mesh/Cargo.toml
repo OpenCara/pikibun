@@ -12,8 +12,8 @@ keywords = ["nshm"]
 nsh-core = "=0.8.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }
-netdev = { version = "=0.47.0", default-features = false }
+iroh = { version = "=1.6.0", default-features = false, features = ["tls-ring"] }
+netdev = { version = "=0.48.1", default-features = false }
 tokio = { version = "=1.54.1", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 [package.metadata.nsh.ios.infoPlist]

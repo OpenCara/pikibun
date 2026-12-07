@@ -43,7 +43,7 @@ Numbers 7 and 8 are the two that [other parts had to be mended to](#what-it-chan
 
 ## What works
 
-iroh's Rust crate, at 1.5.0, compiles for a browser as it is, and a page that runs it is a peer of a host that runs
+iroh's Rust crate, at 1.6.0, compiles for a browser as it is, and a page that runs it is a peer of a host that runs
 iroh's Node.js binding (@number0/iroh 1.2.0, which hosts use): the two builds of iroh agree. Part 5b found that with
 a client of the protocol written by hand for the page. Now the page runs the mesh's own client, `MeshClient` over
 `MeshEndpoint`, the code an app runs ([an app's side](mesh-apps.md#an-apps-side)), with nothing of the protocol
@@ -118,7 +118,7 @@ What it needs, and pins:
 - **clang**, for the C in `ring`, which iroh's TLS uses.
 - **wasm-bindgen 0.2.130** as a command (`cargo install wasm-bindgen-cli --version 0.2.130 --locked`), the version
   of the crate; the build refuses another. `CARGO` and `WASM_BINDGEN` name them where they aren't on the path.
-- **iroh 1.5.0**, with its default features off and `tls-ring` on, and every crate under it at the version
+- **iroh 1.6.0**, with its default features off and `tls-ring` on, and every crate under it at the version
   `Cargo.lock` records (`cargo build --locked`).
 
 The crate is built for size (`opt-level = "z"`, one codegen unit, link-time optimisation), which made it 12% smaller
@@ -515,7 +515,7 @@ peer.
 iroh's Node.js binding and sessions on the deterministic test model), founds a workspace, serves four pages with
 the policy above, drives a headless Chrome or Chromium through its debugging port, and fails unless every step
 below held. `--relay default` uses iroh's public relays, `--relay local` starts iroh's relay on the computer
-(`cargo install iroh-relay --version 1.5.0 --features server --locked`), `--skip-rules` leaves the logs' tests
+(`cargo install iroh-relay --version 1.6.0 --features server --locked`), `--skip-rules` leaves the logs' tests
 out, and `--keep` only serves, for a browser one opens oneself. The script starts the browser with no proxy,
 unless told `--system-proxy`: Chromium takes a proxy from the environment, and through one that lets no relay
 through, a page never reaches one.
@@ -662,7 +662,7 @@ hadn't started on that computer in part 5b, so nothing is known of it.
 - **Large answers and many streams** through a relay: the proof moves 8 MiB locally and 1 MiB through the public
   relays, on one stream.
 - **A worker.** iroh, the client and the rules run on the page's thread here.
-- **Later versions.** iroh 1.5.0 in the browser talks to the binding's 1.2.0. Nothing says the next of either will.
+- **Later versions.** iroh 1.6.0 in the browser talks to the binding's 1.2.0. Nothing says the next of either will.
 - **The app.** Bundling the WebAssembly and the client into the web client, its page policy, asking a person to
   enrol, asking `ed25519Supported()` first, and calling `forget()` when a browser was removed or its time is up are
   the other half of part 5d. Until something calls `forget()`, a page whose time is up keeps its old key and is

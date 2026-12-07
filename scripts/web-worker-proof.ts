@@ -467,7 +467,7 @@ try {
       stand = await startStand({ site: newer, policy: true });
     } catch (error) {
       if (!/couldn't be started/.test(error instanceof Error ? error.message : String(error))) throw error;
-      console.log("- skipped: a page that keeps a signed build enrols through a host (no iroh-relay: cargo install iroh-relay --version 1.5.0 --features server --locked, or IROH_RELAY)");
+      console.log("- skipped: a page that keeps a signed build enrols through a host (no iroh-relay: cargo install iroh-relay --version 1.6.0 --features server --locked, or IROH_RELAY)");
     }
     if (stand) {
       const running = stand;

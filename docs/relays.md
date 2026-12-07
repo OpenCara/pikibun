@@ -42,7 +42,7 @@ pikibun mesh relays Team --clear                        # the default again: rel
 On a computer with a public address, a host serves iroh's relay beside itself and uses it first, so its address, which its workspaces' members dial, names it. For the members' other devices to use it too, a workspace's owner or admin names it among the workspace's relays ([above](#a-workspaces-relays)):
 
 ```sh
-cargo install iroh-relay --version 1.5.0 --features server --locked     # iroh's relay, with Rust's cargo (https://rustup.rs)
+cargo install iroh-relay --version 1.6.0 --features server --locked     # iroh's relay, with Rust's cargo (https://rustup.rs)
 sudo setcap cap_net_bind_service=+ep "$(command -v iroh-relay)"          # Linux: let it listen on ports 80 and 443
 pikibun connect --serve-relay https://relay.example.com --relay-contact you@example.com
 ```
@@ -73,7 +73,7 @@ Nothing deploys the relay: the server, its DNS record and its certificate are th
 1. **A server with a public IPv4 address** (and IPv6 if it has one), Docker with Compose, and **TCP 80, 443 and UDP 7842 open** to the internet. Not behind a tunnel or a proxy: the relay ends its own TLS and serves QUIC.
 2. **DNS**: an `A` record (and `AAAA`) for `relay.pikibun.com` pointing at it, not proxied.
 3. **Configure**: copy `deploy/relay` to the server; in `relay.toml` set `contact` to the address Let's Encrypt is to write to.
-4. **Start**: `docker compose up -d --build` in that directory. It builds iroh's relay 1.5.0 (several minutes), runs it on the server's own network as a user of its own, and keeps the certificate in the `relay-certificates` volume. `docker compose logs -f relay` shows it asking Let's Encrypt for the certificate at the first HTTPS connection.
+4. **Start**: `docker compose up -d --build` in that directory. It builds iroh's relay 1.6.0 (several minutes), runs it on the server's own network as a user of its own, and keeps the certificate in the `relay-certificates` volume. `docker compose logs -f relay` shows it asking Let's Encrypt for the certificate at the first HTTPS connection.
 5. **Check**: `curl -I https://relay.pikibun.com/ping` answers `200` with a valid certificate; `curl http://relay.pikibun.com/generate_204` answers `204`; and a host of a workspace that keeps the default says `Mesh endpoint: … through the relay https://relay.pikibun.com/`. A console given `RELAY_URL=https://relay.pikibun.com` pings it each minute and shows whether it answers on its **Relay** card.
 6. **Update**: change `IROH_RELAY_VERSION` in `deploy/relay/Dockerfile` together with CI's (`.github/workflows/ci.yml`) and `apps/runner/src/mesh/relay.ts`, which a test keeps the same, then `docker compose up -d --build` again. A relay of iroh's same major version serves Pikibun's hosts.
 

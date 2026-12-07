@@ -19,7 +19,7 @@ pub use crate::{
     stream::MeshStream,
 };
 
-const IROH: &str = "1.5.0";
+const IROH: &str = "1.6.0";
 
 /// iroh for Pikibun's mesh: endpoints, their connections and streams.
 #[module]

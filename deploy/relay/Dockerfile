@@ -6,7 +6,7 @@
 ARG RUST_IMAGE=rust:1.100.0-slim-trixie
 ARG RUNTIME_IMAGE=debian:trixie-slim
 FROM ${RUST_IMAGE} AS build
-ARG IROH_RELAY_VERSION=1.5.0
+ARG IROH_RELAY_VERSION=1.6.0
 RUN cargo install iroh-relay --version "$IROH_RELAY_VERSION" --features server --locked --root /out
 
 # It listens on ports 80 and 443 as a user of its own: the binary is given the one capability that needs, and nothing

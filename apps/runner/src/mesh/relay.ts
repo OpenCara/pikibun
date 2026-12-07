@@ -14,7 +14,7 @@ import { stderrLine, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../private-file.js";
 import { ConnectorSetupError } from "../protocol.js";
 
-export const IROH_RELAY_VERSION = "1.5.0";
+export const IROH_RELAY_VERSION = "1.6.0";
 export const IROH_RELAY_INSTALL = `cargo install iroh-relay --version ${IROH_RELAY_VERSION} --features server --locked`;
 export const IROH_RELAY_ENV = "IROH_RELAY";
 export const RELAY_QUIC_PORT = 7842;
