@@ -1,7 +1,8 @@
+import { meshDatabaseActions, type MeshDatabaseAction } from "./workspace-database.js";
 import { base64url, canonicalJson, fromBase64url, IDENTITY_KEY } from "./identity.js";
 import { proofNonce, proofSignature } from "./mesh-proof.js";
 import { validHostDirectory } from "./host-directory.js";
-import { sessionActivities, thinkingLevels, type SessionActivity, type ThinkingLevel } from "./types.js";
+import { sessionActivities, thinkingLevels, type SessionActivity, type StartClone, type ThinkingLevel } from "./types.js";
 
 export const MESH_ALPN = "pikibun/mesh/1";
 
@@ -58,7 +59,7 @@ export interface LogSummary { kind: LogKindName; count: number; digest: string }
 
 export const meshSessionActions = [
   "view", "entries", "artifacts", "resources", "ask", "withdraw", "submit", "stop", "files", "changes", "revert", "upload", "image", "restart", "grants", "grant",
-  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity", "connections", "schedules", "schedule", "handover", "backup", "export",
+  "rename", "output", "archive", "unarchive", "pack", "sudo", "tunnel", "activity", "connections", "schedules", "schedule", "handover", "backup", "export", "pull-request", "link",
 ] as const;
 export type MeshSessionAction = (typeof meshSessionActions)[number];
 
@@ -80,6 +81,9 @@ export interface MeshParcelSource { host: string; parcel: string; sha256: string
 export const meshLentActions = ["mcp-tools", "mcp-call", "source-read"] as const;
 export type MeshLentAction = (typeof meshLentActions)[number];
 
+export const meshBetweenActions = ["list", "read", "search", "ask", "send", "stop", "archive", "create", "notify", "schedule-run"] as const;
+export type MeshBetweenAction = (typeof meshBetweenActions)[number];
+
 export interface MeshPiped {
   status: number;
   headers: Record<string, string>;
@@ -93,7 +97,7 @@ export interface MeshBody {
 export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "bundle-put",
   "backups", "backup-take", "backup-hand", "backup-remove", "host-storage", "claim-github", "claims-check", "github-device", "github-device-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
-  "sources", "source-connect", "source-remove", "source-resolve",
+  "sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish",
   "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup", "former-sessions", "former-bring"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
@@ -121,7 +125,7 @@ export interface MeshSessionSummary {
 export const meshPullStates = ["draft", "open", "merged", "closed"] as const;
 export interface MeshSessionPull { url: string; number: number; state: (typeof meshPullStates)[number] }
 
-const PULL_URL = /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}\/pull\/([1-9][0-9]{0,9})$/;
+const PULL_URL = /^https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[1-9][0-9]{0,4})?(?:\/[A-Za-z0-9._~%-]{1,200}){1,8}\/(?:-\/merge_requests|pull|pulls|pull-requests|pullrequest)\/([1-9][0-9]{0,9})$/;
 
 export function parseMeshSessionPull(value: unknown): MeshSessionPull | null {
   const input = record(value);
@@ -151,9 +155,12 @@ export type MeshRequest =
   | { type: "sessions"; person: string; workspace: string }
   | { type: "sessions-changed"; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
-    from?: MeshParcelSource }
+    from?: MeshParcelSource; repositories?: { id: string; ref?: string }[] }
   | { type: "parcel"; person: string; id: string; done?: true; session?: string }
   | { type: "lent"; person: string; workspace: string; offer: string; action: MeshLentAction; session?: string; owner?: string; body?: true }
+  | { type: "between"; person: string; workspace: string; action: MeshBetweenAction; body: true }
+  | { type: "database"; person: string; workspace: string; action: MeshDatabaseAction; body?: true }
+  | { type: "share"; session: string; secret: string; action: "session" | "view" }
   | { type: "session"; person: string; session: string; action: MeshSessionAction; body?: true }
   | { type: "session-watch"; person: string; session: string; since?: string; brief?: true }
   | { type: "own"; person: string; action: MeshOwnAction; body?: true }
@@ -175,25 +182,29 @@ export type MeshRelayRequest = Extract<MeshRequest, { type: "relay" }>;
 export type MeshBundleRequest = Extract<MeshRequest, { type: "bundle" }>;
 export type MeshParcelRequest = Extract<MeshRequest, { type: "parcel" }>;
 export type MeshLentRequest = Extract<MeshRequest, { type: "lent" }>;
+export type MeshBetweenRequest = Extract<MeshRequest, { type: "between" }>;
+export type MeshDatabaseRequest = Extract<MeshRequest, { type: "database" }>;
+export type MeshShareRequest = Extract<MeshRequest, { type: "share" }>;
 export type MeshSessionsChangedRequest = Extract<MeshRequest, { type: "sessions-changed" }>;
 export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest
-  | MeshSessionsChangedRequest>;
+  | MeshBetweenRequest | MeshDatabaseRequest | MeshShareRequest | MeshSessionsChangedRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "sessions-changed", "own", "notifications", "through", "relay", "bundle", "parcel", "lent"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "sessions-changed", "own", "notifications", "through", "relay", "bundle", "parcel", "lent", "between", "database", "share"];
 
-export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent"];
+export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent", "between", "database", "share"];
 
 export const meshPipeRequestTypes: readonly MeshRequest["type"][] = ["relay"];
 
 export function meshSlowRequest(request: MeshRequest): boolean {
   if (request.type === "parcel" || request.type === "adopt") return true;
   if (request.type === "lent") return request.action === "mcp-call" || request.action === "source-read";
+  if (request.type === "between") return request.action === "search" || request.action === "create" || request.action === "list";
   if (request.type === "session-create") return request.from !== undefined;
   if (request.type === "session") return request.action === "handover" || request.action === "backup";
   return request.type === "own" && (request.action === "backup-take" || request.action === "backup-hand" || request.action === "former-bring");
 }
 
-export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent") && request.body === true;
+export const carriesBody = (request: MeshRequest): boolean => (request.type === "session" || request.type === "own" || request.type === "notifications" || request.type === "through" || request.type === "lent" || request.type === "between" || request.type === "database") && request.body === true;
 
 export const meshStreamRequestTypes: readonly MeshRequest["type"][] = ["session-watch"];
 
@@ -232,6 +243,7 @@ const DEVICE_NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 const ERROR_TEXT = /^[\x20-\x7e\u00a0-\uffff]{1,300}$/;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{21,127}$/;
 const HOSTED_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const QUALIFIED_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z0-9_-]{43})?$/;
 const REPOSITORY_ID = /^[0-9a-f]{16}$/;
 const PARCEL_ID = /^[A-Za-z0-9_-]{22}$/;
 const HEADER_VALUE = /^[\x20-\x7e]{1,2000}$/;
@@ -355,6 +367,31 @@ function logIds(value: unknown, most: number, sorted = false): value is string[]
     && new Set(value).size === value.length;
 }
 
+export const START_REF = /^(?![-/])(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/;
+const START_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+export function startClone(value: unknown): value is StartClone {
+  const input = record(value);
+  return !!input && only(input, ["path", "url", "ref"]) && typeof input.path === "string" && START_FOLDER.test(input.path) && input.path.toLowerCase() !== ".git"
+    && typeof input.url === "string" && /^https:\/\/[\x21-\x7e]{1,2040}$/.test(input.url) && (input.ref === null || (typeof input.ref === "string" && START_REF.test(input.ref)));
+}
+
+export function startClones(value: unknown): value is StartClone[] {
+  return Array.isArray(value) && value.length <= 20 && value.every(startClone) && new Set(value.map(item => (item as StartClone).path.toLowerCase())).size === value.length;
+}
+
+export function parseStartRepositories(value: unknown): { id: string; ref?: string }[] | null {
+  if (!Array.isArray(value) || value.length > 20) return null;
+  const found: { id: string; ref?: string }[] = [];
+  for (const item of value) {
+    const input = record(item);
+    if (!input || !only(input, ["id"], ["ref"]) || typeof input.id !== "string" || !REPOSITORY_ID.test(input.id) || found.some(other => other.id === input.id)) return null;
+    if (input.ref !== undefined && (typeof input.ref !== "string" || !START_REF.test(input.ref))) return null;
+    found.push({ id: input.id, ...(typeof input.ref === "string" ? { ref: input.ref } : {}) });
+  }
+  return found;
+}
+
 export function parseMeshRequest(value: unknown): MeshRequest | null {
   const input = record(value);
   if (!input) return null;
@@ -405,11 +442,21 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
       ...(typeof input.session === "string" ? { session: input.session } : {}), ...(typeof input.owner === "string" ? { owner: input.owner } : {}), ...(input.body === true ? { body: true as const } : {}),
     };
   }
+  if (input.type === "between" && only(input, ["type", "person", "workspace", "action", "body"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+    && (meshBetweenActions as readonly unknown[]).includes(input.action) && input.body === true) {
+    return { type: "between", person: input.person, workspace: input.workspace, action: input.action as MeshBetweenAction, body: true };
+  }
+  if (input.type === "share" && only(input, ["type", "session", "secret", "action"]) && text(input.session, HOSTED_SESSION_ID) && typeof input.secret === "string" && /^[A-Za-z0-9_-]{43}$/.test(input.secret)
+    && (input.action === "session" || input.action === "view")) return { type: "share", session: input.session, secret: input.secret, action: input.action };
+  if (input.type === "database" && only(input, ["type", "person", "workspace", "action"], ["body"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+    && (meshDatabaseActions as readonly unknown[]).includes(input.action) && (input.body === undefined || input.body === true)) {
+    return { type: "database", person: input.person, workspace: input.workspace, action: input.action as MeshDatabaseAction, ...(input.body === true ? { body: true as const } : {}) };
+  }
   if (input.type === "parcel" && only(input, ["type", "person", "id"], ["done", "session"]) && text(input.person, LOG_ID) && text(input.id, PARCEL_ID) && (input.done === undefined || input.done === true)
     && (input.session === undefined || (input.done === true && text(input.session, HOSTED_SESSION_ID)))) {
     return { type: "parcel", person: input.person, id: input.id, ...(input.done === true ? { done: true as const } : {}), ...(typeof input.session === "string" ? { session: input.session } : {}) };
   }
-  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name", "fork", "from"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+  if (input.type === "session-create" && only(input, ["type", "person", "workspace", "session", "title", "model"], ["onHost", "directory", "name", "fork", "from", "repositories"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
     && text(input.session, SESSION_ID) && text(input.title, SESSION_TITLE) && input.title.trim().length > 0 && (input.onHost === undefined || input.onHost === true) && (input.name === undefined || input.name === true)
     && (input.directory === undefined || (input.onHost === true && validHostDirectory(input.directory)))) {
     const model = parseModelChoice(input.model);
@@ -420,8 +467,10 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
     const source = sent && only(sent, ["host", "parcel", "sha256", "size"]) && text(sent.host, IDENTITY_KEY) && text(sent.parcel, PARCEL_ID) && text(sent.sha256, DIGEST)
       && Number.isSafeInteger(sent.size) && (sent.size as number) > 0 && (sent.size as number) <= meshLimits.sessionAnswerBytes
       ? { host: sent.host, parcel: sent.parcel, sha256: sent.sha256, size: sent.size as number } : undefined;
-    if (model && (input.fork === undefined || fork) && (input.from === undefined || (source && !fork && input.onHost === undefined))) {
+    const repositories = input.repositories === undefined ? undefined : parseStartRepositories(input.repositories);
+    if (model && (input.fork === undefined || fork) && (input.from === undefined || (source && !fork && input.onHost === undefined)) && (input.repositories === undefined || repositories)) {
       return { type: "session-create", person: input.person, workspace: input.workspace, session: input.session, title: input.title, model, ...(fork ? { fork } : {}), ...(source ? { from: source } : {}),
+        ...(repositories?.length ? { repositories } : {}),
         ...(input.onHost === true ? { onHost: true as const } : {}), ...(typeof input.directory === "string" ? { directory: input.directory } : {}),
         ...(input.name === true ? { name: true as const } : {}) };
     }
@@ -493,7 +542,7 @@ export function parseMeshSessionSummary(value: unknown): MeshSessionSummary | nu
   const input = record(value);
   if (!input || !only(input, ["id", "workspace", "owner", "title", "createdAt", "model"], [...meshSessionMarks, "pull", "parent", "scheduled", "activity"]) || meshSessionMarks.some(mark => input[mark] !== undefined && input[mark] !== true)
     || (input.activity !== undefined && !(sessionActivities as readonly unknown[]).includes(input.activity))
-    || (input.parent !== undefined && (typeof input.parent !== "string" || !HOSTED_SESSION_ID.test(input.parent)))
+    || (input.parent !== undefined && (typeof input.parent !== "string" || !QUALIFIED_SESSION_ID.test(input.parent)))
     || (input.scheduled !== undefined && (typeof input.scheduled !== "string" || !TIMESTAMP.test(input.scheduled)))
     || typeof input.id !== "string" || !HOSTED_SESSION_ID.test(input.id)
     || typeof input.workspace !== "string" || !LOG_ID.test(input.workspace) || typeof input.owner !== "string" || !LOG_ID.test(input.owner)

@@ -73,6 +73,7 @@ function HostList(props: { connectors: ConnectorInfo[]; loading: boolean; error:
 const sharedInfo = <View style={{ gap: 8 }}>
   <Note>Hosts other members shared into your workspaces. You can run your own sessions on them; their operator sees your prompts and repository files. Agents, session permissions and its owner's credentials are not shared.</Note>
   <Note>Some things act with your own account: pushes, where a workspace's push access uses the session owner's account, and gh, glab and az writes (pull requests, comments, merges). They work in your sessions on your own hosts, and on a host here only once you trust it with your account. It starts off, and only you choose it, for each host.</Note>
+  <Note>A host you trust also acts for you on the workspace's other hosts: an agent working on your message there lists, reads, messages and starts your sessions on them, with exactly your permissions.</Note>
   <Note>A host you trust receives your token. Its owner can read it while it is valid and act as you anywhere your account reaches, not only in the workspace's repositories. Pikibun resets a GitHub sign-in's token after each push, but tokens for gh writes, and other providers' tokens, stay valid. Trust only hosts whose owners you trust.</Note>
 </View>;
 
@@ -80,7 +81,7 @@ type Trust = { trusted: (connectorId: string) => boolean; busy: () => boolean; c
 
 function SharedWithYou() {
   const data = useAppData();
-  const trusted = createResource<TrustedHostsResponse>(() => "/api/trusted-hosts");
+  const trusted = createResource<TrustedHostsResponse>(() => "/api/served-hosts");
   const action = createAction();
   const trust: Trust = {
     trusted: connectorId => (trusted.data()?.hosts ?? []).some(host => host.connectorId === connectorId),
@@ -88,9 +89,9 @@ function SharedWithYou() {
     async change(connector, on) {
       if (action.busy() || on === trust.trusted(connector.id)) return;
       if (on && !await confirm({ title: `Trust ${connector.name} with your account?`, confirmLabel: "Trust host", destructive: true,
-        message: `Your sessions on ${connector.ownerName}'s host will push and write with your own account, so the host receives your token. ${connector.ownerName} can read it while it is valid and act as you anywhere your account reaches.${connector.capabilities.unsandboxed ? " This host runs without a sandbox." : ""}` })) return;
+        message: `Your sessions on ${connector.ownerName}'s host will push and write with your own account, so the host receives your token. ${connector.ownerName} can read it while it is valid and act as you anywhere your account reaches. Agents working on your messages there will also reach your sessions on the workspace's other hosts, as you.${connector.capabilities.unsandboxed ? " This host runs without a sandbox." : ""}` })) return;
       await action.run(async () => {
-        await session().api(`/api/trusted-hosts/${segment(connector.id)}`, { method: on ? "PUT" : "DELETE" });
+        await session().api(`/api/served-hosts/${segment(connector.id)}`, { method: on ? "PUT" : "DELETE" });
         trusted.refresh();
       }, on ? `Your sessions on ${connector.name} now push and write with your account.` : `${connector.name} no longer receives your account's tokens.`);
     },

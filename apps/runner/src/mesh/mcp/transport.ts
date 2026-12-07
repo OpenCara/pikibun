@@ -3,6 +3,7 @@ import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { NON_PUBLIC_IPV4, NON_PUBLIC_IPV6 } from '../../../../../packages/shared/src/non-public-addresses.js';
+import { fakeIpAddress } from '../../egress.js';
 import type { RemoteMcpHttpRequest, RemoteMcpHttpResponse, RemoteMcpTransport } from '../../../../../packages/shared/src/remote-mcp.js';
 import { answersId, EventStreamReader } from './client.js';
 
@@ -27,14 +28,32 @@ export type AddressLookup = (host: string, callback: (error: Error | null, addre
 
 const systemLookup: AddressLookup = (host, callback) => dnsLookup(host, { all: true, verbatim: true }, (error, addresses) => callback(error, addresses ?? []));
 
-export function publicLookup(resolve: AddressLookup = systemLookup): LookupFunction {
+export type FakeIpTrust = () => Promise<boolean>;
+
+export const FAKE_IP_SETTING = 'Settings → Hosts → the host → Configuration → Fake-IP proxy';
+
+async function trusts(trust: FakeIpTrust | undefined): Promise<boolean> {
+  try { return await trust?.() === true; } catch { return false; }
+}
+
+export function publicLookup(resolve: AddressLookup = systemLookup, fakeIp?: FakeIpTrust): LookupFunction {
   return (hostname, options, callback) => {
     resolve(hostname, (error, addresses) => {
       if (error) return callback(error, '', 0);
-      const refused = !addresses.length || addresses.some(entry => !publicAddress(entry.address));
+      const answer = () => {
+        if ((options as { all?: boolean }).all) return (callback as unknown as (error: Error | null, addresses: { address: string; family: number }[]) => void)(null, addresses);
+        callback(null, addresses[0]!.address, addresses[0]!.family);
+      };
+      const named = !isIP(hostname.replace(/^\[|\]$/g, ''));
+      const refused = !addresses.length || addresses.some(entry => !publicAddress(entry.address) && !(named && fakeIpAddress(entry.address)));
       if (refused) return callback(new RemoteMcpRefused(`${hostname} resolves to an address that isn't public`), '', 0);
-      if ((options as { all?: boolean }).all) return (callback as unknown as (error: Error | null, addresses: { address: string; family: number }[]) => void)(null, addresses);
-      callback(null, addresses[0]!.address, addresses[0]!.family);
+      const fake = addresses.find(entry => fakeIpAddress(entry.address));
+      if (!fake) return answer();
+      void trusts(fakeIp).then(trusted => {
+        if (trusted) return answer();
+        callback(new RemoteMcpRefused(`${hostname} resolves to ${fake.address}, a fake-IP address of a proxy on this host. This host reaches MCP servers at such addresses `
+          + `only once its owner trusts that proxy (${FAKE_IP_SETTING}); otherwise, exclude ${hostname} from the proxy's fake-IP mode`), '', 0);
+      });
     });
   };
 }
@@ -96,10 +115,10 @@ export class RemoteMcpGate {
   }
 }
 
-export interface PublicHttpsOptions { request?: typeof httpsRequest; gate?: RemoteMcpGate }
+export interface PublicHttpsOptions { request?: typeof httpsRequest; gate?: RemoteMcpGate; fakeIp?: FakeIpTrust }
 
 export function publicHttpsTransport(resolve?: AddressLookup, options: PublicHttpsOptions = {}): RemoteMcpTransport {
-  const lookup = publicLookup(resolve);
+  const lookup = publicLookup(resolve, options.fakeIp);
   const send = options.request ?? httpsRequest;
   const gate = options.gate ?? new RemoteMcpGate();
   const exchange = (request: RemoteMcpHttpRequest, url: URL, timeoutMs: number) => new Promise<RemoteMcpHttpResponse>((done, reject) => {

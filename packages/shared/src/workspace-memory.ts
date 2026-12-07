@@ -39,6 +39,7 @@ export interface WorkspaceMemoryView {
   pendingNotes: number;
   enabled: boolean;
   admin: boolean;
+  database?: boolean;
 }
 
 export interface WorkspaceMemoryPrompt {

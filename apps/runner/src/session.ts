@@ -204,6 +204,7 @@ const REQUIRED_UNKNOWN = "This host can't learn from Pikibun which extensions it
 const REQUIRED_MISSING = "This host's owner requires an extension its connector can't run now, so no message is sent. Ask them to look at the host's extensions";
 
 export const WORK_MARKER = "working";
+const START_CLONES_MARKER = "start-clones.done";
 
 export class RunnerSession {
   readonly sandbox: SessionWorkspace;
@@ -761,6 +762,11 @@ export class RunnerSession {
       if (await lstat(join(this.directory, "sandbox", "git", "pikibun-clones", "manifest.json")).then(() => true, () => false)) {
         const pending = await isolatedWorkspace(this.sandbox).clonePending(async () => {});
         if (pending.length) this.#repositories.prepareClones(pending);
+      }
+      const starting = this.binding.session.startClones ?? [];
+      const marker = join(this.directory, START_CLONES_MARKER);
+      if (starting.length && this.#repositories.status === "ready" && !await lstat(marker).then(() => true, () => false)) {
+        this.#repositories.prepareStart(starting, () => writeFile(marker, `${new Date().toISOString()}\n`, { mode: 0o600 }));
       }
     }
     const registry = createRegistry();

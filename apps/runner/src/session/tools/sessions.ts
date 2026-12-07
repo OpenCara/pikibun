@@ -26,6 +26,8 @@ const SESSIONS_TOOL_DESCRIPTION = "Work with this workspace's other Pikibun sess
   + "stop {session}: stop that session's current work. archive {session}: archive a session they own or, as the workspace's owner or an admin, any of its sessions. "
   + "With notify, Pikibun sends this session the outcome as a new message once the other session finishes. Delivered messages start with a line naming this session and the sender; "
   + "chains of messages stop after 3 hops and never loop back to a session they came from. "
+  + "Where the workspace's sessions run on several hosts, list and search cover every host that answers and lets this one act for the person (the others are listed under unreached, with why); "
+  + "a session on another host has that host after a dot in its id: name it exactly so, and create starts a session on another host where placement hosts names that one host. "
   + "Involve other sessions only when the user asked for it or clearly expects it.";
 
 export function placementRequest(value: unknown): SessionsToolRequest["placement"] | undefined {

@@ -8,6 +8,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { HostMcp, mcpSummary } from "../apps/runner/src/mesh/mcp/store.js";
+import { publicLookup, type AddressLookup } from "../apps/runner/src/mesh/mcp/transport.js";
+import { createServer as listen, type Server } from "node:net";
 import { RunnerRuntime, type HostedSession } from "../apps/runner/src/mesh/runtime.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
@@ -20,7 +22,7 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import type { Json } from "../packages/shared/src/log-rules.js";
 import { mcpOfferName, mcpOfferValue, mcpPrefix, offeredMcp, workspaceMcp } from "../packages/shared/src/mesh-offers.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
-import { remoteMcpToolKey, type RemoteMcpHttpRequest, type RemoteMcpHttpResponse, type RemoteMcpTransport } from "../packages/shared/src/remote-mcp.js";
+import { MCP_HOST_CALLBACK, MCP_HOST_CLIENT_ID, mcpHostClientDocument, remoteMcpToolKey, type RemoteMcpHttpRequest, type RemoteMcpHttpResponse, type RemoteMcpTransport } from "../packages/shared/src/remote-mcp.js";
 import type { SessionView, WorkspaceRole } from "../packages/shared/src/types.js";
 import type { WorkspaceLogState, WorkspaceOffer } from "../packages/shared/src/workspace-log.js";
 import { bash, git } from "./helpers/workspaces.js";
@@ -45,10 +47,11 @@ interface StandIn {
   codes: Map<string, { challenge: string; redirect: string }>;
   refreshed: number;
   expiresIn: number;
+  clients: "register" | "document" | "neither";
 }
 
 function standIn(): StandIn {
-  const state: StandIn = { transport: async () => ({ status: 500, headers: {}, body: "" }), calls: [], asked: [], tokens: new Set(), codes: new Map(), refreshed: 0, expiresIn: 3600 };
+  const state: StandIn = { transport: async () => ({ status: 500, headers: {}, body: "" }), calls: [], asked: [], tokens: new Set(), codes: new Map(), refreshed: 0, expiresIn: 3600, clients: "register" };
   const json = (status: number, value: unknown, headers: Record<string, string> = {}): RemoteMcpHttpResponse => ({ status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(value) });
   state.transport = async (request: RemoteMcpHttpRequest) => {
     const url = new URL(request.url);
@@ -57,9 +60,11 @@ function standIn(): StandIn {
     const header = (name: string) => Object.entries(request.headers).find(([key]) => key.toLowerCase() === name)?.[1];
     if (url.origin === AUTH) {
       if (url.pathname === "/.well-known/oauth-authorization-server") {
-        return json(200, { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, registration_endpoint: `${AUTH}/register`, code_challenge_methods_supported: ["S256"] });
+        return json(200, { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, code_challenge_methods_supported: ["S256"],
+          ...(state.clients === "register" ? { registration_endpoint: `${AUTH}/register` } : {}),
+          ...(state.clients === "document" ? { client_id_metadata_document_supported: true, token_endpoint_auth_methods_supported: ["none"] } : {}) });
       }
-      if (url.pathname === "/register") {
+      if (url.pathname === "/register" && state.clients === "register") {
         const sent = JSON.parse(request.body) as { redirect_uris: string[] };
         return /^http:\/\/127\.0\.0\.1:\d+\/callback$/.test(sent.redirect_uris[0] ?? "") ? json(201, { client_id: "client-1" }) : json(400, { error: "invalid_redirect_uri" });
       }
@@ -67,7 +72,8 @@ function standIn(): StandIn {
         const form = new URLSearchParams(request.body);
         if (form.get("grant_type") === "authorization_code") {
           const issued = state.codes.get(form.get("code") ?? "");
-          const proved = issued && createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") === issued.challenge && form.get("redirect_uri") === issued.redirect && form.get("client_id") === "client-1";
+          const client = state.clients === "document" ? MCP_HOST_CLIENT_ID : "client-1";
+          const proved = issued && createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") === issued.challenge && form.get("redirect_uri") === issued.redirect && form.get("client_id") === client;
           if (!proved) return json(400, { error: "invalid_grant" });
           state.codes.delete(form.get("code")!);
           state.tokens.add("access-1");
@@ -277,6 +283,60 @@ test("a host signs in to an MCP server with OAuth on a page that comes back to i
   server.codes.set("c2", { challenge: second.searchParams.get("code_challenge")!, redirect: again.redirect });
   const pasted = await mcp.finishSignIn(other.id, `${again.redirect}?code=c2&state=${second.searchParams.get("state")}`);
   assert.equal(pasted.tools.length, 2, "where the browser is on another computer, the address its page went to is pasted in");
+});
+
+async function freePort(): Promise<number> {
+  const probe: Server = listen();
+  await new Promise<void>(resolve => probe.listen(0, "127.0.0.1", () => resolve()));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise<void>(resolve => probe.close(() => resolve()));
+  return port;
+}
+
+test("a host signs in with Pikibun's client ID document where an authorization server lets no client register, at a fixed address on its own computer", bounded, async t => {
+  const directory = await temporary(t);
+  const server = standIn();
+  server.clients = "document";
+  server.tokens.add("nobody-has-this");
+  const port = await freePort();
+  const mcp = new HostMcp(directory, Date.now, server.transport, { callbackPort: port });
+  t.after(() => mcp.close());
+  const kept = await mcp.add({ name: "Voices", url: MCP, signIn: { method: "oauth" } });
+  const started = await mcp.signIn(kept.id);
+  const page = new URL(started.url);
+  assert.equal(started.redirect, `http://127.0.0.1:${port}/callback`, "the address the document names, not one of the moment");
+  assert.equal(page.searchParams.get("client_id"), MCP_HOST_CLIENT_ID, "the client ID is the document's own address, and nothing registers");
+  assert.ok(!server.asked.some(asked => asked.endsWith("/register")));
+  const again = await mcp.signIn((await mcp.add({ name: "Voices two", url: MCP, signIn: { method: "oauth" } })).id);
+  const stale = await fetch(`${started.redirect}?code=x&state=${page.searchParams.get("state")}`);
+  assert.deepEqual([stale.status, await stale.text()], [400, "That address isn't the one this sign-in ends at.\n"], "a second sign-in at the fixed address ends the first's");
+  await assert.rejects(mcp.finishSignIn(kept.id, `${started.redirect}?code=x&state=${page.searchParams.get("state")}`), refusedRunner(409, /No sign-in to that MCP server is under way/));
+  const second = new URL(again.url);
+  server.codes.set("d1", { challenge: second.searchParams.get("code_challenge")!, redirect: again.redirect });
+  const back = await fetch(`${again.redirect}?code=d1&state=${second.searchParams.get("state")}`);
+  assert.equal(back.status, 200);
+  assert.deepEqual(mcpSummary((await mcp.list()).find(item => item.name === "Voices two")!).signIn, "oauth");
+
+  const document = mcpHostClientDocument("https://pikibun.com");
+  assert.deepEqual([document.client_id, document.redirect_uris, document.token_endpoint_auth_method], [MCP_HOST_CLIENT_ID, [MCP_HOST_CALLBACK], "none"],
+    "the document the account service serves names the address a host listens at");
+
+  server.clients = "neither";
+  const none = await mcp.add({ name: "Closed", url: MCP, signIn: { method: "oauth" } });
+  await assert.rejects(mcp.signIn(none.id), refusedRunner(502, /neither register itself .* nor sign in by a client ID metadata document/));
+});
+
+test("behind a fake-IP proxy, a host reaches an MCP server's name only once its owner trusts the proxy, and never a private address or a bare fake-IP one", async () => {
+  const answers: Record<string, string[]> = { "mcp.example.com": ["198.18.0.7"], "mixed.example.com": ["198.18.0.8", "10.0.0.5"], "open.example.com": ["93.184.216.34"], "198.18.0.9": ["198.18.0.9"] };
+  const resolve: AddressLookup = (host, callback) => callback(null, (answers[host] ?? []).map(address => ({ address, family: 4 })));
+  const ask = (trusted: boolean | Error, host: string) => new Promise<string>((done, fail) =>
+    publicLookup(resolve, async () => { if (trusted instanceof Error) throw trusted; return trusted; })(host, {}, (error, address) => (error ? fail(error) : done(address as string))));
+  assert.equal(await ask(false, "open.example.com"), "93.184.216.34");
+  await assert.rejects(ask(false, "mcp.example.com"), /mcp\.example\.com resolves to 198\.18\.0\.7, a fake-IP address of a proxy on this host\. .*Fake-IP proxy\); otherwise, exclude mcp\.example\.com/);
+  await assert.rejects(ask(new Error("unreadable"), "mcp.example.com"), /fake-IP address/, "a trust that can't be read is no trust");
+  assert.equal(await ask(true, "mcp.example.com"), "198.18.0.7");
+  await assert.rejects(ask(true, "mixed.example.com"), /isn't public/, "fake-IP answers mixed with a private one stay refused");
+  await assert.rejects(ask(true, "198.18.0.9"), /isn't public/, "a bare fake-IP address names no host");
 });
 
 test("a member lends a workspace an MCP server, and a session on another member's host calls it through the lender's", bounded, async t => {

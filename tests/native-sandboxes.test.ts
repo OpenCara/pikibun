@@ -302,6 +302,38 @@ for (const helper of ["python", "node"] as const) {
   });
 }
 
+for (const helper of ["python", "node"] as const) {
+  const label = helper === "python" ? "the Python helper (macOS)" : "the Node helper (Windows)";
+  test(`${label} clones the repositories a new session names, each at its branch, tag or commit`, { skip: !posix || (helper === "python" && !python) }, async t => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "native-start-")));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const work = join(directory, "work");
+    await mkdir(work);
+    const run = (args: string[], cwd: string) => assert.equal(spawnSync("git", args, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "U", GIT_AUTHOR_EMAIL: "u@e.test",
+      GIT_COMMITTER_NAME: "U", GIT_COMMITTER_EMAIL: "u@e.test" } }).status, 0);
+    run(["init", "-q", "-b", "main"], work);
+    await writeFile(join(work, "README.md"), "first\n");
+    run(["add", "README.md"], work);
+    run(["commit", "-q", "-m", "first"], work);
+    run(["tag", "v1"], work);
+    await writeFile(join(work, "README.md"), "second\n");
+    run(["commit", "-q", "-am", "second"], work);
+    await mkdir(join(directory, "projects", "acme"), { recursive: true });
+    run(["clone", "-q", "--bare", work, join(directory, "projects", "acme", "app.git")], directory);
+    const server = await startGitHttpServer(join(directory, "projects"));
+    t.after(() => server.close());
+    const target = await workspace(t, new Forge(`${helper}-start`, helper, server.url("")));
+    const url = "https://github.com/acme/app.git";
+    assert.equal(await target.cloneStart("acme-app", url, "v1", allow), "cloned");
+    assert.equal(await target.cloneStart("latest", url, null, allow), "cloned");
+    assert.equal(await target.readFile("acme-app/README.md", allow), "first\n");
+    assert.equal(await target.readFile("latest/README.md", allow), "second\n");
+    assert.equal(await target.cloneStart("latest", url, null, allow), "present");
+    await assert.rejects(target.cloneStart("missing", url, "nope", allow), /has no branch, tag or commit nope/);
+    await assert.rejects(target.readFile("missing/README.md", allow));
+  });
+}
+
 test("without hard limits (macOS), shell commands run only where the host's owner allowed them", { skip: !posix || !python }, async t => {
   const sandbox = await workspace(t, new Unconfined("unlimited", false, "python"));
   await assert.rejects(sandbox.execute({ kind: "bash", command: "true" }, false, allow), /no hard per-session resource limits/);

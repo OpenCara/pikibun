@@ -22,10 +22,11 @@ import { applyStoredLanguage } from "./lib/language";
 import { appearanceAppliers, applyStoredAppearance } from "./settings/Appearance";
 import { followPreferences } from "./lib/preferences";
 import { findSection, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
-import { canCreateSessions, findMeshRow, meshRefusal, shortId, type PaletteSession } from "./shared";
+import { canCreateSessions, shortId, type PaletteSession } from "./shared";
+import { SharedSession } from "./screens/SharedSession";
 import { layout, palette } from "./theme";
 import { Logo } from "./logo";
-import { Banner, IconButton, IdentityBadge, Loading, NavItem } from "./ui";
+import { IconButton, IdentityBadge, Loading, NavItem } from "./ui";
 
 const NEW_SESSION_KEY = "mod+shift+o";
 const COMMANDS_KEY = "mod+k";
@@ -51,14 +52,11 @@ export function Root() {
   startUpdateChecks();
   const signedIn = () => auth().status === "signedIn";
   const shared = () => pageRoute().name === "shared";
+  const sharedToken = () => { const route = pageRoute(); return route.name === "shared" ? route.token : ""; };
   return (
     <View style={{ flex: 1, backgroundColor: palette().background }}>
       <If when={!shared()}
-        else={
-          <View style={{ flex: 1, justifyContent: "center", padding: 24, width: "100%", maxWidth: 480, alignSelf: "center" }}>
-            <Banner testID="shared-waits" tone="info" title="This link shows nothing yet">{meshRefusal(findMeshRow("GET", "/api/shared")!)}</Banner>
-          </View>
-        }>
+        else={<Each of={[sharedToken()]} key={value => value}>{value => <SharedSession token={value()} />}</Each>}>
         <If when={auth().status !== "loading"} else={<Loading />}>
           <If when={signedIn()} else={<Enrol />}>
             <If when={madeRecoveryCode()} else={<Shell />}>

@@ -8,6 +8,7 @@ import { failedRequests } from './log.js';
 import { buildVersion, validVersion } from '../../../packages/shared/src/version.js';
 import { registerMeshConsole, registerRelayAccess } from './mesh/routes.js';
 import { registerConsolePage } from './mesh/page.js';
+import { MCP_HOST_CLIENT_PATH, mcpHostClientDocument } from '../../../packages/shared/src/remote-mcp.js';
 
 export const app = new Hono<AppEnv>();
 
@@ -43,6 +44,11 @@ app.get('/api/health', c => c.json({ ok: true,
   githubSignup: signupMode(c.env, 'github'),
   ...(passwordAuthEnabled(c.env) ? { passwordSignup: signupMode(c.env, 'password') } : {}),
 }));
+app.get(MCP_HOST_CLIENT_PATH, c => {
+  c.header('Cache-Control', 'public, max-age=3600');
+  c.header('Access-Control-Allow-Origin', '*');
+  return c.json(mcpHostClientDocument(c.env.APP_ORIGIN));
+});
 registerAuth(app);
 registerPasswordAuth(app);
 registerAppCodes(app);

@@ -241,6 +241,7 @@ export class LocalConnector {
           grants: await settings.grants(),
         };
       },
+      config: () => settings.config(),
       configure: async change => {
         const config = await settings.change(change);
         void this.applySettings(config);

@@ -4,6 +4,7 @@ import { hardwareSummary } from "../../../packages/shared/src/hardware";
 import { meshLinkMethod, meshLinkSummary, meshNetworkNames, irohRelayLink, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
 import { irohRelay, pikibunRelay, relayDescription } from "../../../packages/shared/src/mesh-relays";
 import type { PageRoute } from "./lib/page";
+import { FAKE_IP_RANGE, fakeIpReach } from "./lib/fake-ip";
 import { createResource, type Resource } from "./lib/resource";
 import type { MeshHost } from "./shared";
 import type { Tone } from "./theme";
@@ -145,7 +146,7 @@ export function HostDetails(props: { connector: ConnectorInfo }) {
           ? `Sessions on the host: its owner${config()?.hostSessions ? ", and members they grant it," : ""} may start sessions that run directly on it, without the sandbox.`
           : "Sessions on the host: its owner may start sessions that run directly on it, without the sandbox."}</Note>
       </If>
-      <If when={config()?.fakeIpTunnels && capabilities().fakeIpTunnels && !capabilities().unsandboxed}><Note>Fake-IP proxy: its owner trusts a local proxy's fake-IP addresses for every host a workspace's network policy allows, where Pikibun can't check where that proxy connects.</Note></If>
+      <If when={config()?.fakeIpTunnels && capabilities().fakeIpTunnels}><Note>{`Fake-IP proxy: its owner trusts it, so where this host's DNS answers with ${FAKE_IP_RANGE}: ${fakeIpReach(capabilities().unsandboxed)} Pikibun can't check where that proxy connects.`}</Note></If>
       <If when={config() && capabilities().hostConfig}>
         <Note>{`Commands: ${config()?.commandTimeoutUnlimited ? "no time limit" : `stopped after ${config()?.commandTimeoutSeconds} seconds`}${config()?.gpu && capabilities().gpu ? `, with the host's GPU (${capabilities().gpu === "dxg" ? "WSL /dev/dxg" : "render nodes"})` : ""}.`}</Note>
       </If>

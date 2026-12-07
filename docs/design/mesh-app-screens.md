@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now read from or signed into the logs, 74 are asked of a host, 2 are kept on the device, 50 are gone, and 49 wait (0 for step 7, 10 for an open question, and 39 for nothing that is planned: they went with the Pikibun server). 38 are new: 32 the logs', 4 asked of a host, and 2 the device's.
+The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 90 are asked of a host, 2 are kept on the device, 48 are gone, and 32 wait (0 for step 7, 5 for an open question, and 27 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
 
-### Asked of the logs this device keeps (83)
+### Asked of the logs this device keeps (91)
 
 | The app asks | What it is |
 |---|---|
@@ -83,8 +83,8 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
 | `GET /api/trusted-hosts`<br>`PUT, DELETE /api/trusted-hosts/:host` | The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts |
-| `GET /api/served-hosts` | The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, a setting in their log (new) |
-| `PUT, DELETE /api/served-hosts/:host` | Letting a person's tokens serve their own sessions on another member's host, and stopping: that host asks one of the person's, which keeps them (new) |
+| `GET /api/served-hosts` | The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, and which act for them on the workspace's other hosts, a setting in their log (new) |
+| `PUT, DELETE /api/served-hosts/:host` | Letting a person's tokens serve their own sessions on another member's host, and that host act for them on the workspace's other hosts, and stopping: it asks one of the person's hosts, which keeps the tokens (new) |
 | `GET, PUT, DELETE /api/workspaces/:workspace/extensions` | A workspace's extensions: offers in its log, each a package pinned to a version and a digest or one of Pikibun's own, which its owners and admins accept, disable or disallow |
 | `GET, POST /api/workspaces/:workspace/skills` | The skills and plugins members offer a workspace: offers in its log, each naming its files by their digest, which one of the offering person's hosts keeps and gives to the other members' hosts (new) |
 | `DELETE /api/workspaces/:workspace/skills/:offer` | Taking a skill or a plugin back, by whoever offered it (new) |
@@ -92,14 +92,19 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `DELETE /api/workspaces/:workspace/connections/:connection` | Taking a lent account back, by whoever lent it |
 | `GET, POST /api/workspaces/:workspace/repositories`<br>`DELETE /api/workspaces/:workspace/repositories/:repository` | A workspace's repositories, each a setting in its log |
 | `PUT /api/workspaces/:workspace/repositories/:repository/lfs` | Git LFS for one of a workspace's repositories, in its setting |
+| `PUT /api/workspaces/:workspace/repositories/:repository/push-policy` | Whether sessions may push to one of a workspace's repositories' default branch, in its setting, which the pushing host checks (new) |
+| `GET, PUT /api/workspaces/:workspace/github-reach` | Whether a member's own messages in their own sessions reach any GitHub repository their account can, beyond the workspace's: a setting in their log, off until they turn it on (new) |
 | `GET, POST /api/workspaces/:workspace/sources` | The documents members lend a workspace: offers in its log, each read through its lender's host with the account that host keeps |
 | `DELETE /api/workspaces/:workspace/sources/:source` | Taking a lent document back, by whoever lent it |
 | `GET /api/workspaces/:workspace/mcp-servers` | The MCP servers members lend a workspace: offers in its log, each called through its lender's host |
 | `PUT, DELETE /api/workspaces/:workspace/mcp-servers/:connection` | Lending an MCP server to a workspace, and taking it back: an offer in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/network-policy` | A workspace's network policy, a setting in its log |
+| `GET, PUT /api/workspaces/:workspace/database-home` | Which host keeps a workspace's database: the hosts its members offered, and the one an owner or admin chose, settings and offers in its log (new) |
+| `GET /api/workspaces/:workspace/auto-mode` | Whether Auto chooses each message's model in a workspace: an extension of its log, which the session's host answers by choosing among its own models |
+| `GET, PUT /api/workspaces/:workspace/auto-mode/models` | The models a member lets Auto choose for their own messages in a workspace, a setting in their log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 
-### Asked of a host (78)
+### Asked of a host (94)
 
 | The app asks | What it is |
 |---|---|
@@ -139,13 +144,18 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `POST /api/sessions/:session/sudo` | A session's sudo prompt, answered by its host's own person in their own session |
 | `GET /api/sessions/:session/audit` | A session's activity: what its host recorded of who changed it |
 | `GET /api/source-accounts` | A person's document accounts, each kept by one of their own hosts, which reads with it |
-| `PUT, DELETE /api/source-accounts/:provider` | Keeping a Notion, Google Drive or Feishu account by its secret on one of a person's hosts, and forgetting it |
+| `PUT, DELETE /api/source-accounts/:provider` | Keeping a Notion, Google Drive or Feishu account by its secret on one of a person's hosts, and forgetting any document account |
+| `POST /api/source-accounts/:provider/sign-in` | Signing one of a person's hosts in to Notion, Google Drive, Dropbox or OneDrive on the provider's page, which comes back to 127.0.0.1 on the host's computer |
+| `POST /api/source-accounts/sign-in/finish` | Ending a document provider's sign-in with the address its page went to, where the browser isn't on the host's computer |
 | `GET, POST /api/mcp-connections` | A person's remote MCP servers, each kept with its sign-in by one of their own hosts, which calls it |
 | `DELETE /api/mcp-connections/:connection` | Forgetting an MCP server and its sign-in, on the host that keeps it |
 | `POST /api/mcp-connections/:connection/discover` | Asking an MCP server for its tools again, by the host that keeps it |
 | `PUT /api/mcp-connections/:connection/read-only` | Which of an MCP server's tools only read, kept by the host that keeps it |
 | `POST /api/mcp-connections/:connection/sign-in` | Signing in to an MCP server with OAuth: the host that keeps it gives the address to open, and waits for that page to come back to it |
 | `POST /api/mcp-connections/:connection/sign-in/finish` | Ending an OAuth sign-in with the address its page went to, where the browser isn't on the host's computer |
+| `GET, PUT /api/workspaces/:workspace/memory` | A workspace's memory: its instructions and what its sessions learned, kept in the workspace's database by the host that keeps it |
+| `POST /api/workspaces/:workspace/memory/notes` | Accepting or dismissing the notes agents proposed for a workspace's memory, on the host that keeps its database |
+| `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run` | A workspace's schedules that belong to no session, kept in its database by the host that keeps it, which starts each run on the host the schedule names |
 | `PATCH /api/connectors/:host/config` | A host's own settings, which the host keeps and changes for its own person's devices |
 | `PATCH /api/connectors/:host/models` | Which of its models a host offers, which it keeps and changes for its own person's devices |
 | `PUT, DELETE /api/connectors/:host/host-grants/:workspace` | Host commands, and sessions on the host, for the members a host's person grants them to: kept by the host and asked of it |
@@ -160,6 +170,10 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET /api/sessions/:session/export` | A session's export, made by its host for whoever may read the session: its conversation, its record, its activity, and the messages and schedules it has |
 | `GET /api/sessions/:session/connections` | The sessions a session started and the messages between it and others, on its host |
 | `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |
+| `GET /api/sessions/:session/pull-request` | A pull request's files and commits, read in the app from the session's host, with the credential that pushed |
+| `GET, PUT, DELETE /api/sessions/:session/link` | A session's read-only share link: a secret its host keeps beside the session's roles, which its owner makes and its owner or a manager turns off |
+| `GET /api/shared` | The session a share link opens, asked of its host with the link's secret: its title, its owner's name and whether it is archived |
+| `GET /api/shared/view` | What a share link's reader sees: the session's shared conversation, as a viewer would, without side asks or who sent each message |
 | `GET /api/notifications/config` | A person's notification preferences and the browsers told of them, kept by their own hosts, with the Web Push key of the one that pushes to their browsers |
 | `PUT /api/notifications/preferences` | Which events a person is told of, and whether sessions' titles show, kept by each of their own hosts |
 | `POST /api/notifications/devices` | A browser's push subscription, kept by one of its person's own hosts, which sends it Web Push itself. The iPhone and iPad app is refused: nothing pushes to it |
@@ -176,12 +190,11 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
 | `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden): kept on this device and passed to their own hosts, in no log (new) |
 
-### Gone with the Pikibun server (50)
+### Gone with the Pikibun server (48)
 
 | The app asks | What it is | In its place |
 |---|---|---|
 | `GET, POST /api/workspaces/:workspace/push-identities`<br>`DELETE /api/workspaces/:workspace/push-identities/:identity`<br>`POST /api/workspaces/:workspace/push-identities/:identity/authorize` | A workspace's push identities | an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with |
-| `GET, PUT /api/workspaces/:workspace/github-reach` | Which GitHub repositories a workspace's sessions reach | the GitHub tools reach the workspace's github.com repositories and no other |
 | `GET /api/health` | What a Pikibun server offers for signing in | the app asks no Pikibun server what it is |
 | `GET /api/auth/github` | Signing in with GitHub | a device is enrolled by a code from one of its person's devices, or founds a person |
 | `POST /api/auth/github/start` | Signing in with GitHub for an invitation | a device is enrolled by a code from one of its person's devices, or founds a person |
@@ -211,12 +224,12 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `GET /api/deleted-workspaces` | Deleted workspaces | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `POST /api/deleted-workspaces/:workspace/restore` | Restoring a deleted workspace | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
 | `DELETE /api/deleted-workspaces/:workspace` | Deleting a workspace for good | nobody deletes a workspace's log: a member leaves it, and its first owner hands it over |
-| `GET /api/source-accounts/:provider/oauth/start` | Signing in to a document provider on its own page | a host keeps the accounts that sign in with a secret a person pastes (Notion, Google Drive, Feishu): the others' sign-in comes back to a Pikibun server, and the mesh has none |
+| `GET /api/source-accounts/:provider/oauth/start` | Signing in to a document provider on a page that came back to a Pikibun server | a host signs in itself: its sign-in page comes back to the host's own computer (POST /api/source-accounts/:provider/sign-in) |
 | `PUT /api/workspaces/:workspace/sources/:source/read-as` | Whose account reads a workspace's source | a document is read with the account of the member who lent it, on their host |
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (49)
+### Waiting (32)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -225,16 +238,12 @@ The table has 264 names. 226 are ones the app asked a Pikibun server: 51 are now
 | `POST /api/workspaces/:workspace/mcp-servers`<br>`GET, POST, PATCH /api/workspaces/:workspace/mcp-servers/*`<br>`DELETE /api/workspaces/:workspace/mcp-servers/:connection/*` | A workspace's MCP servers | Nothing planned |
 | `GET, PUT, DELETE /api/workspaces/:workspace/database`<br>`POST /api/workspaces/:workspace/database/import`<br>`PUT /api/workspaces/:workspace/database/automatic-backups`<br>`PUT, DELETE /api/workspaces/:workspace/database/consent` | A workspace's database | Nothing planned |
 | `GET /api/workspaces/:workspace/build-caches`<br>`PUT, DELETE /api/workspaces/:workspace/build-caches/:cache` | A workspace's build caches | Nothing planned |
-| `GET, PUT /api/workspaces/:workspace/memory`<br>`POST /api/workspaces/:workspace/memory/notes` | A workspace's memory | Nothing planned |
-| `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run` | A workspace's schedules across its hosts: each host keeps and runs its own sessions' schedules, which a session's panel lists | Nothing planned |
-| `GET /api/workspaces/:workspace/auto-mode`<br>`GET, PUT /api/workspaces/:workspace/auto-mode/models` | Choosing a host and a model automatically | Nothing planned |
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Nothing planned |
 | `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
 | `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | An open question |
 | `GET, PATCH /api/connectors/:host/extensions`<br>`POST /api/connectors/:host/extensions/requests` | A host's extensions | Nothing planned |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Nothing planned |
-| `GET /api/sessions/:session/pull-request` | A pull request's files and commits, read in the app: a session is listed with the pull request its host opened, and its state | Nothing planned |
-| `PUT /api/sessions/:session/audience-sharing`<br>`GET, PUT, DELETE /api/sessions/:session/link`<br>`GET /api/shared`<br>`GET /api/shared/view`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
+| `PUT /api/sessions/:session/audience-sharing`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
 <!-- the map ends -->
 
 ## The screens
