@@ -11,7 +11,7 @@ import type { NetworkPolicy } from "../../shared/src/network";
 import type { OfferAnswer, WorkspaceLogState, WorkspaceOffer } from "../../shared/src/workspace-log";
 import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
 import type { Json } from "../../shared/src/log-rules";
-import { findNearby, hostToken, nearbyPlan, networkPlan, reachedAt, type NearbyAsk, type NearbyHost, type NearbyNetwork } from "../../shared/src/mesh-nearby";
+import { findLocal, findNearby, hostToken, nearbyPlan, networkPlan, reachedAt, type NearbyAsk, type NearbyHost, type NearbyNetwork } from "../../shared/src/mesh-nearby";
 import {
   decodeMeshAddress, decodeMeshCode, decodeNetworkLink, invitedRoles, isMeshSessionRequest, parseMeshAddress,
   type MeshAddress, type MeshModel, type MeshOwnAction, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary,
@@ -60,6 +60,7 @@ export interface MeshClientOptions {
   relayPlace?: RelayPlace;
   followRelaysMs?: number;
   bind?: string;
+  here?: false | { port?: number; ports?: number; ask?: NearbyAsk; timeoutMs?: number };
   syncMs?: number;
   attendMs?: number;
   background?: boolean;
@@ -294,7 +295,15 @@ export class MeshClient {
     try { return await work; } finally { this.#changed(); }
   }
 
+  async here(): Promise<string[]> {
+    const search = this.options.here ?? {};
+    if (search === false || this.options.kind === "browser" || this.#closed) return [];
+    const found = await findLocal(search).catch(() => []);
+    return found.filter(host => this.endpoint.local(host.device, host.direct)).map(host => host.device);
+  }
+
   #start(every: number, attend: number): void {
+    void this.here();
     this.#background = true;
     const sync = () => { void this.sync().catch(() => {}); };
     const attended = () => {
@@ -516,6 +525,7 @@ export class MeshClient {
     this.#syncing ??= (async () => {
       try {
         if (!await this.logs.known()) return { peers: 0, reached: 0, added: 0 };
+        await this.here();
         const synced = await this.logs.sync();
         this.#attended = new Set(await this.attending().catch(() => []));
         if (!this.#closed) void this.sharePreferences().catch(error => this.#report("Passing private preferences to this person's hosts failed", error));

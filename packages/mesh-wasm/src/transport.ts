@@ -99,7 +99,7 @@ function insecure(relay: string): boolean {
 export function browserTransport(wasm: MeshWasm | Promise<MeshWasm>, page: { protocol?: string } | undefined = globalThis.location): MeshTransport {
   return {
     async open(options) {
-      if (options.bind !== undefined) throw new Error("A browser can't choose where its endpoint listens");
+      if (options.bind !== undefined || options.loopback) throw new Error("A browser can't choose where its endpoint listens");
       if (options.relays === "none") throw new Error("A browser reaches its peers only through a relay");
       if (options.secret.length !== 32) throw new Error("A secret key is 32 bytes");
       const relays = options.relays === "default" ? [] : [...options.relays];

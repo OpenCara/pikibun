@@ -78,7 +78,7 @@ interface App extends MeshDoor {
 }
 
 async function app(t: TestContext, name: string, storage: MeshStorage = memoryStorage(), extra: Partial<Pick<MeshClientOptions, "kind" | "device">> = {}): Promise<App> {
-  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false, ...extra });
+  const client = await MeshClient.open({ transport: irohTransport(), storage, name, ...loopback, background: false, here: false, ...extra });
   t.after(() => client.close());
   return { client, storage, ...createMeshDoor({ client, askMs: 1_500 }) };
 }

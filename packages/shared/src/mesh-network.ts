@@ -130,6 +130,20 @@ export function meshNetworkOf(address: string, interfaces: readonly MeshInterfac
   return undefined;
 }
 
+export const LOCAL_ROUTES = 4;
+
+const ROUTE = /^(?:\[([0-9a-fA-F:.]{2,45})\]|(\d{1,3}(?:\.\d{1,3}){3})):(\d{1,5})$/;
+
+export function loopbackAddress(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 64) return false;
+  const found = ROUTE.exec(value);
+  if (!found) return false;
+  const port = Number(found[3]);
+  if (port < 1 || port > 65535 || String(port) !== found[3]) return false;
+  const host = found[1] ?? found[2]!;
+  return (octets(host) !== null || hextets(host) !== null) && meshNetworkOf(host) === "local";
+}
+
 function linkLocal(address: string): boolean {
   const host = hostOf(address.trim());
   const four = octets(host);

@@ -3,7 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import {
-  findNearby, NEARBY_PATH, NEARBY_PORT, NEARBY_PORTS, nearbyHostAllowed, nearbySweep, privateAddress, tailscalePeers, type NearbyAnswer, type NearbyHost,
+  findNearby, loopbackIp, NEARBY_LOCAL_PATH, NEARBY_PATH, NEARBY_PORT, NEARBY_PORTS, nearbyHostAllowed, nearbySweep, privateAddress, tailscalePeers,
+  type NearbyAnswer, type NearbyHost, type NearbyLocal,
 } from "../../../../packages/shared/src/mesh-nearby.js";
 import type { LogLine } from "../failure-log.js";
 
@@ -53,13 +54,19 @@ function listen(server: Server, port: number, host: string): Promise<boolean> {
   });
 }
 
-export async function serveNearby(answer: () => Promise<NearbyAnswer>, options: NearbyServeOptions = {}): Promise<NearbyServing | undefined> {
+export async function serveNearby(answer: () => Promise<NearbyAnswer>, options: NearbyServeOptions = {}, local?: () => NearbyLocal | undefined): Promise<NearbyServing | undefined> {
   const base = options.port ?? NEARBY_PORT;
   const ports = base === 0 ? 1 : Math.max(1, options.ports ?? NEARBY_PORTS);
   const handle = (request: IncomingMessage, response: ServerResponse) => {
     const path = (request.url ?? "").split("?")[0];
     if (!privateAddress(request.socket.remoteAddress) || !nearbyHostAllowed(request.headers.host)) {
       request.socket.destroy();
+      return;
+    }
+    if (path === NEARBY_LOCAL_PATH && request.method === "GET" && loopbackIp(request.socket.remoteAddress)) {
+      let value: NearbyLocal | undefined;
+      try { value = local?.(); } catch { value = undefined; }
+      send(response, value ? 200 : 404, value ? JSON.stringify(value) : undefined);
       return;
     }
     if (request.method !== "GET" || path !== NEARBY_PATH) {

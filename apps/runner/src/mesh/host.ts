@@ -3,7 +3,7 @@ import type { RemoteMcpTransport } from "../../../../packages/shared/src/remote-
 import { readFile, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { nearbyAnswer, type NearbyAnswer } from "../../../../packages/shared/src/mesh-nearby.js";
+import { loopbackAddress, LOCAL_ROUTES, nearbyAnswer, nearbyLocal, type NearbyAnswer, type NearbyLocal } from "../../../../packages/shared/src/mesh-nearby.js";
 import { publicRelays, type RelayPolicy } from "../../../../packages/shared/src/mesh-relays.js";
 import { RelayFollower, relayAnswers, type RelayFollowing } from "../../../../packages/shared/src/mesh-relay-policy.js";
 import { isMeshSessionRequest, parseMeshAddress, type MeshAddress, decodeMeshCode } from "../../../../packages/shared/src/mesh.js";
@@ -62,6 +62,7 @@ export interface HostMeshHooks {
 export interface MeshStatus {
   pid: number;
   address: MeshAddress;
+  local?: string[];
   updatedAt: string;
 }
 
@@ -98,10 +99,11 @@ export async function readMeshStatus(directory: string): Promise<MeshStatus | un
   catch { return undefined; }
   if (text.length > STATUS_LIMIT) return undefined;
   try {
-    const value = JSON.parse(text) as { version?: unknown; pid?: unknown; address?: unknown; updatedAt?: unknown };
+    const value = JSON.parse(text) as { version?: unknown; pid?: unknown; address?: unknown; local?: unknown; updatedAt?: unknown };
     const address = parseMeshAddress(value?.address);
     if (value?.version !== 1 || !Number.isSafeInteger(value.pid) || (value.pid as number) < 1 || !address || typeof value.updatedAt !== "string") return undefined;
-    return { pid: value.pid as number, address, updatedAt: value.updatedAt };
+    const local = Array.isArray(value.local) ? value.local.filter(loopbackAddress).slice(0, LOCAL_ROUTES) : [];
+    return { pid: value.pid as number, address, ...(local.length ? { local } : {}), updatedAt: value.updatedAt };
   } catch {
     return undefined;
   }
@@ -166,6 +168,7 @@ export class HostMesh {
     const relays = served ? ownRelayFirst(served.url, options.relays) : options.relays;
     const endpoint = await MeshEndpoint.open({
       transport: irohTransport(options.iroh), secret: key.secret, ...(relays !== undefined ? { relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
+      ...(options.nearby ? { loopback: true } : {}),
       report: meshReporter(hooks.log), ...(options.now ? { now: options.now } : {}),
       onAddress: address => { if (started) started.#record(address); else pending.push(address); },
       handle: (request, peer, asked) => {
@@ -258,7 +261,7 @@ export class HostMesh {
   async #serveNearby(options: Omit<NearbyServeOptions, "log">, fallback: string | undefined): Promise<void> {
     try {
       await this.logs.hostToken(true);
-      this.#nearby = await serveNearby(() => this.nearbyAnswer(fallback), { ...options, ...(this.hooks.log ? { log: this.hooks.log } : {}) });
+      this.#nearby = await serveNearby(() => this.nearbyAnswer(fallback), { ...options, ...(this.hooks.log ? { log: this.hooks.log } : {}) }, () => this.localAnswer());
     } catch (error) {
       this.#failures.report("Answering the devices on this host's networks failed", error);
     }
@@ -268,6 +271,12 @@ export class HostMesh {
     const { state } = await this.logs.me();
     const name = state.devices.find(device => device.key === this.device)?.name ?? fallback ?? hostname();
     return nearbyAnswer({ device: this.device, name, address: this.endpoint.address(), token: await this.logs.hostToken() !== undefined });
+  }
+
+  loopback(): string[] { return this.endpoint.loopback(); }
+
+  localAnswer(): NearbyLocal | undefined {
+    return nearbyLocal(this.device, this.endpoint.loopback());
   }
 
   #background(directory: string, every: number): void {
@@ -289,7 +298,8 @@ export class HostMesh {
 
   #record(address: MeshAddress): void {
     if (this.#closed) return;
-    const status = JSON.stringify({ version: 1, pid: process.pid, address, updatedAt: new Date().toISOString() });
+    const local = this.endpoint.loopback();
+    const status = JSON.stringify({ version: 1, pid: process.pid, address, ...(local.length ? { local } : {}), updatedAt: new Date().toISOString() });
     this.#recording = this.#recording.then(async () => {
       if (this.#closed) return;
       await writePrivate(this.statusPath, status, "replace");

@@ -109,7 +109,8 @@ function endpoint(native: NativeEndpoint): MeshTransportEndpoint {
 
 export function nativeTransport(mesh: NativeMesh): MeshTransport {
   return {
-    async open({ secret, alpn, relays, tokens, bind, streams }) {
+    async open({ secret, alpn, relays, tokens, bind, loopback, streams }) {
+      if (loopback) throw new Error("An app's endpoint doesn't listen on its computer's loopback addresses alone: a host's does");
       const named = relays === "default" ? null : relays === "none" ? [] : [...relays];
       return endpoint(await mesh.open({ secret, alpn, relays: named, relayTokens: named && tokens ? named.map(url => tokens[url] ?? "") : null, bind: bind ?? null, streams: streams ?? null }));
     },

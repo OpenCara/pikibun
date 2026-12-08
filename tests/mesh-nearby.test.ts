@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
 import { request } from "node:http";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
@@ -11,12 +11,13 @@ import { discoveredText, meshMain, tokenText } from "../apps/runner/src/mesh-cli
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { decodeMeshCode, parseMeshRequest } from "../packages/shared/src/mesh.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { randomBytes } from "../packages/shared/src/mesh-keys.js";
+import { newDeviceKey, randomBytes } from "../packages/shared/src/mesh-keys.js";
 import {
-  findNearby, HOST_TOKEN, hostToken, NEARBY_PATH, nearbyAnswer, nearbyHostAllowed, nearbyPlan, nearbySweep, nearbyTarget, networkPlan, networkRank, newHostToken, parseNearbyAnswer, privateAddress,
-  reachedAt, tailscalePeers,
+  findLocal, findNearby, HOST_TOKEN, hostToken, loopbackAddress, loopbackIp, NEARBY_LOCAL_PATH, NEARBY_PATH, nearbyAnswer, nearbyHostAllowed, nearbyLocal, nearbyPlan, nearbySweep, nearbyTarget,
+  networkPlan, networkRank, newHostToken, parseNearbyAnswer, parseNearbyLocal, privateAddress, reachedAt, tailscalePeers,
   type NearbyHost,
 } from "../packages/shared/src/mesh-nearby.js";
+import { meshLink } from "../packages/shared/src/mesh-network.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0" } as const;
@@ -44,8 +45,8 @@ async function host(t: TestContext, name: string, options: { nearby?: boolean; n
   return Object.assign(mesh, { directory });
 }
 
-async function app(t: TestContext, name: string): Promise<MeshClient> {
-  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name, ...loopback, background: false });
+async function app(t: TestContext, name: string, here: { port?: number; ports?: number } | false = false): Promise<MeshClient> {
+  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name, ...loopback, background: false, here });
   t.after(() => client.close());
   return client;
 }
@@ -61,9 +62,9 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, wha
 
 const refused = (status: number, text?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!text || text.test(error.message));
 
-function get(port: number, options: { path?: string; method?: string; host?: string } = {}): Promise<{ status: number; body: string } | "closed"> {
+function get(port: number, options: { path?: string; method?: string; host?: string; at?: string } = {}): Promise<{ status: number; body: string } | "closed"> {
   return new Promise(resolve => {
-    const asked = request({ host: "127.0.0.1", port, path: options.path ?? NEARBY_PATH, method: options.method ?? "GET", ...(options.host ? { headers: { host: options.host } } : {}) }, response => {
+    const asked = request({ host: options.at ?? "127.0.0.1", port, path: options.path ?? NEARBY_PATH, method: options.method ?? "GET", ...(options.host ? { headers: { host: options.host } } : {}) }, response => {
       let body = "";
       response.setEncoding("utf8");
       response.on("data", chunk => { body += chunk; });
@@ -355,6 +356,113 @@ test("a host found nearby is dialled at the address it was found at, even where 
   phone.endpoint.hint(laptop.device, ["8.8.8.8"]);
   const answer = await phone.endpoint.ping({ device: laptop.device }, { timeoutMs: 10_000 });
   assert.ok(answer.milliseconds >= 0);
+});
+
+test("a route on this computer is a loopback address and port, and what a host says of it is read strictly", () => {
+  for (const route of ["127.0.0.1:4433", "127.8.9.10:1", "[::1]:4433", "[::ffff:127.0.0.1]:4433"]) assert.ok(loopbackAddress(route), route);
+  for (const route of [undefined, 4433, "", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:080", "::1:4433", "[::2]:4433", "10.0.0.1:4433", "192.168.1.5:4433",
+    "localhost:4433", "[fe80::1]:4433", "8.8.8.8:53"]) assert.ok(!loopbackAddress(route), String(route));
+  for (const ip of ["127.0.0.1", "127.1.2.3", "::1", "::ffff:127.0.0.1", "[::1]"]) assert.ok(loopbackIp(ip), ip);
+  for (const ip of [undefined, "", "localhost", "10.0.0.1", "::ffff:10.0.0.1", "fe80::1", "192.168.1.5"]) assert.ok(!loopbackIp(ip), String(ip));
+
+  assert.equal(nearbyLocal(device, []), undefined);
+  assert.equal(nearbyLocal(device, ["10.0.0.1:4433"]), undefined, "a host names no route here but a loopback one");
+  const local = nearbyLocal(device, ["127.0.0.1:4433", "10.0.0.1:4433", "[::1]:4434", "127.0.0.1:4433"]);
+  assert.deepEqual(local, { type: "pikibun-host-local", version: 1, device, direct: ["127.0.0.1:4433", "[::1]:4434"] });
+  assert.deepEqual(parseNearbyLocal(JSON.parse(JSON.stringify(local))), { device, direct: ["127.0.0.1:4433", "[::1]:4434"] });
+  for (const invalid of [null, [], { ...local, more: 1 }, { ...local, version: 2 }, { ...local, type: "pikibun-host" }, { ...local, device: "short" }, { ...local, direct: [] },
+    { ...local, direct: "127.0.0.1:4433" }, { ...local, direct: ["192.168.1.5:4433"] }, { ...local, direct: ["127.0.0.1:4433", "10.0.0.1:1"] },
+    { ...local, direct: ["127.0.0.1:1", "127.0.0.1:2", "127.0.0.1:3", "127.0.0.1:4", "127.0.0.1:5"] }]) {
+    assert.equal(parseNearbyLocal(invalid), null, JSON.stringify(invalid));
+  }
+});
+
+test("a host listens on this computer's loopback addresses alone with a second endpoint, and tells only a device on this computer where", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const routes = laptop.loopback();
+  assert.ok(routes.length >= 1 && routes.every(route => loopbackAddress(route)), JSON.stringify(routes));
+  assert.ok(routes.every(route => !(laptop.address().direct ?? []).includes(route)), "its loopback endpoint is a socket of its own");
+  assert.ok(!JSON.stringify(laptop.address()).includes(routes[0]!), "and is in no address it signs or tells devices nearby");
+  const answered = await get(laptop.nearbyPort!, { path: NEARBY_LOCAL_PATH });
+  assert.ok(answered !== "closed" && answered.status === 200);
+  assert.deepEqual(parseNearbyLocal(JSON.parse(answered.body)), { device: laptop.device, direct: routes });
+  assert.deepEqual(await get(laptop.nearbyPort!, { path: NEARBY_LOCAL_PATH, method: "POST" }), { status: 404, body: "" });
+  assert.equal(await get(laptop.nearbyPort!, { path: NEARBY_LOCAL_PATH, host: "rebind.attacker.example" }), "closed");
+  assert.deepEqual(await findLocal({ port: laptop.nearbyPort!, ports: 1, timeoutMs: 2_000 }), [{ device: laptop.device, direct: routes }]);
+
+  const lan = Object.values(networkInterfaces()).flat().find(entry => entry && !entry.internal && entry.family === "IPv4")?.address;
+  if (lan) {
+    const wide = await serveNearby(() => laptop.nearbyAnswer(), { port: 0, host: "0.0.0.0" }, () => laptop.localAnswer());
+    t.after(() => wide?.close());
+    const asked = await get(wide!.port, { path: NEARBY_LOCAL_PATH, at: lan, host: lan });
+    assert.ok(asked === "closed" || asked.status === 404, "a device on another computer isn't told");
+    const loop = await get(wide!.port, { path: NEARBY_LOCAL_PATH });
+    assert.ok(loop !== "closed" && loop.status === 200, "and the same server tells one on this computer");
+  }
+
+  let output = "";
+  await meshMain(["status", "--state-dir", laptop.directory], text => { output += text; });
+  assert.ok(output.includes(`for apps on this computer alone, at ${routes.join(", ")}`), output);
+
+  const quiet = await host(t, "Quiet", { nearby: false });
+  assert.deepEqual(quiet.loopback(), [], "a host that answers nobody nearby opens no endpoint on loopback");
+  assert.equal(quiet.localAnswer(), undefined);
+});
+
+test("an app on the host's computer reaches it on loopback, even where every address the host names is dead", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const phone = await app(t, "Phone", { port: laptop.nearbyPort!, ports: 1 });
+  const dead = { device: laptop.device, direct: ["127.0.0.1:9"] };
+  assert.deepEqual(await phone.here(), [laptop.device]);
+  const started = Date.now();
+  const answer = await phone.endpoint.ping(dead, { timeoutMs: 10_000 });
+  assert.ok(Date.now() - started < 5_000, "it doesn't wait on the dead address first");
+  assert.equal(answer.path.kind, "direct");
+  assert.ok(laptop.loopback().includes(answer.path.address!), `${answer.path.address} is the host's loopback endpoint`);
+  assert.equal(meshLink(answer.path).network, "local");
+  assert.equal((await phone.endpoint.path(laptop.device))?.address, answer.path.address);
+  for (let index = 0; index < 5; index++) {
+    const again = await phone.endpoint.ping(dead, { timeoutMs: 5_000 });
+    assert.equal(again.path.address, answer.path.address, "the connection stays on loopback");
+    await new Promise(resolve => { setTimeout(resolve, 300); });
+  }
+  assert.deepEqual(await phone.here(), [laptop.device], "looking again keeps the route");
+
+  const browser = await app(t, "Elsewhere", false);
+  assert.deepEqual(await browser.here(), [], "an app told not to look finds nothing");
+});
+
+test("an app that reached the host elsewhere first moves to loopback once the old connection goes, and keeps it", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const phone = await app(t, "Phone", { port: laptop.nearbyPort!, ports: 1 });
+  const first = await phone.endpoint.ping(laptop.address(), { timeoutMs: 10_000 });
+  assert.ok((laptop.address().direct ?? []).includes(first.path.address!), "first at the address the host signs");
+  await phone.here();
+  assert.equal((await phone.endpoint.ping(laptop.address(), { timeoutMs: 10_000 })).path.address, first.path.address, "a connection already made is kept");
+  assert.ok(await phone.endpoint.reopen("none"));
+  await phone.here();
+  for (let index = 0; index < 8; index++) {
+    const answer = await phone.endpoint.ping(laptop.address(), { timeoutMs: 10_000 });
+    assert.ok(laptop.loopback().includes(answer.path.address!), `ping ${index} went ${answer.path.address}`);
+    await new Promise(resolve => { setTimeout(resolve, 250); });
+  }
+});
+
+test("a route on this computer that doesn't answer is given up quickly, for the host's other addresses, and not tried again", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const phone = await app(t, "Phone");
+  assert.ok(phone.endpoint.local(laptop.device, ["127.0.0.1:9"]));
+  const started = Date.now();
+  const answer = await phone.endpoint.ping(laptop.address(), { timeoutMs: 10_000 });
+  assert.ok(Date.now() - started < 6_000, `${Date.now() - started} ms`);
+  assert.ok((laptop.address().direct ?? []).includes(answer.path.address!), "it went to the address the host signs");
+  assert.ok(!phone.endpoint.local(laptop.device, ["127.0.0.1:9"]), "the route that didn't answer isn't taken again");
+  assert.ok(!phone.endpoint.local(laptop.device, ["10.0.0.1:4433"]), "nor one that isn't on this computer");
+  assert.ok(!phone.endpoint.local(phone.device, laptop.loopback()), "nor one to itself");
+  const stranger = (await newDeviceKey()).publicKey;
+  await assert.rejects(phone.endpoint.ping({ device: stranger }, { timeoutMs: 5_000 }), refused(502, /nowhere to reach/));
+  assert.ok(phone.endpoint.local(stranger, ["127.0.0.1:9"]), "the same route to another device is another route");
+  await assert.rejects(phone.endpoint.ping({ device: stranger }, { timeoutMs: 5_000 }), refused(502, /didn't answer on this computer/));
 });
 
 test("pikibun mesh token shows the token, and while the host runs a code that does the same from anywhere", bounded, async t => {

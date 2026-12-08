@@ -1,11 +1,14 @@
 import { base64url, IDENTITY_KEY } from "./identity.js";
 import { parseMeshAddress, type MeshAddress } from "./mesh.js";
 import { randomBytes, sha256 } from "./mesh-keys.js";
-import { hextets, octets } from "./mesh-network.js";
+import { hextets, LOCAL_ROUTES, loopbackAddress, meshNetworkOf, octets } from "./mesh-network.js";
+
+export { LOCAL_ROUTES, loopbackAddress } from "./mesh-network.js";
 
 export const NEARBY_PORT = 47474;
 export const NEARBY_PORTS = 4;
 export const NEARBY_PATH = "/.well-known/pikibun-host";
+export const NEARBY_LOCAL_PATH = "/.well-known/pikibun-host/local";
 
 export const nearbyLimits = {
   answerBytes: 4096,
@@ -33,6 +36,18 @@ export interface NearbyHost {
   address: MeshAddress;
   token: boolean;
   at: string;
+}
+
+export interface NearbyLocal {
+  type: "pikibun-host-local";
+  version: 1;
+  device: string;
+  direct: string[];
+}
+
+export interface LocalHost {
+  device: string;
+  direct: string[];
 }
 
 export type NearbyAsk = (url: string, timeoutMs: number) => Promise<unknown>;
@@ -65,6 +80,39 @@ export function parseNearbyAnswer(value: unknown): Omit<NearbyHost, "at"> | null
 
 function privateV4([a, b]: number[]): boolean {
   return a === 10 || a === 127 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168) || (a === 100 && b! >= 64 && b! <= 127) || (a === 169 && b === 254);
+}
+
+export function loopbackIp(ip: string | undefined): boolean {
+  if (!ip) return false;
+  const bare = ip.replace(/^\[|\]$/g, "");
+  return (octets(bare) !== null || hextets(bare) !== null) && meshNetworkOf(bare) === "local";
+}
+
+export function nearbyLocal(device: string, direct: readonly string[]): NearbyLocal | undefined {
+  const found = [...new Set(direct)].filter(loopbackAddress).slice(0, LOCAL_ROUTES);
+  return found.length ? { type: "pikibun-host-local", version: 1, device, direct: found } : undefined;
+}
+
+export function parseNearbyLocal(value: unknown): LocalHost | null {
+  const input = record(value);
+  if (!input || Object.keys(input).some(key => !["type", "version", "device", "direct"].includes(key))) return null;
+  if (input.type !== "pikibun-host-local" || input.version !== 1 || typeof input.device !== "string" || !IDENTITY_KEY.test(input.device)) return null;
+  if (!Array.isArray(input.direct) || !input.direct.length || input.direct.length > LOCAL_ROUTES || !input.direct.every(loopbackAddress)) return null;
+  return { device: input.device, direct: [...new Set(input.direct as string[])] };
+}
+
+export async function findLocal(search: { ask?: NearbyAsk; port?: number; ports?: number; timeoutMs?: number } = {}): Promise<LocalHost[]> {
+  const ask = search.ask ?? fetchNearby;
+  const base = search.port ?? NEARBY_PORT;
+  const ports = Math.max(1, Math.min(NEARBY_PORTS, search.ports ?? NEARBY_PORTS));
+  const timeoutMs = search.timeoutMs ?? nearbyLimits.timeoutMs;
+  const answers = await Promise.all(Array.from({ length: ports }, (_, index) => ask(`http://127.0.0.1:${base + index}${NEARBY_LOCAL_PATH}`, timeoutMs).catch(() => undefined)));
+  const found = new Map<string, LocalHost>();
+  for (const answer of answers) {
+    const parsed = parseNearbyLocal(answer);
+    if (parsed && !found.has(parsed.device)) found.set(parsed.device, parsed);
+  }
+  return [...found.values()];
 }
 
 export function privateAddress(ip: string | undefined): boolean {
