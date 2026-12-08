@@ -1770,7 +1770,7 @@ export class MeshSessions {
     if (standing === "unproven") throw new MeshError(403, proven ? MISPROVEN : UNPROVEN);
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
     const asker: Asker = { person: request.person, device: peer, proven: () => asked.proven() };
-    if (request.type === "sessions") return this.#list(asker, request.workspace, asked);
+    if (request.type === "sessions") return this.#list(asker, request.workspace, asked, request.active === true);
     if (request.type === "session-create") return this.#start(asker, request);
     if (request.type === "session") return this.#act(asker, request, asked);
     return this.#watch(asker, request, asked);
@@ -1823,15 +1823,23 @@ export class MeshSessions {
   }
 
   async hosted(workspace: string): Promise<MeshSessionSummary[]> {
+    return (await this.#hosted(workspace, false)).sessions;
+  }
+
+  async #hosted(workspace: string, active: boolean): Promise<{ id: string; sessions: MeshSessionSummary[]; archived: number }> {
     const followed = await this.#workspace(workspace);
     if (!followed) throw new MeshError(404, NO_WORKSPACE);
     const sessions: MeshSessionSummary[] = [];
+    let archived = 0;
     for (const hosted of await this.#serving().sessions()) {
-      if (sessions.length >= meshLimits.sessions || await this.#current(hosted.workspace) !== followed.id) continue;
+      if (await this.#current(hosted.workspace) !== followed.id) continue;
+      const kept = await this.#record(hosted.id);
+      if (active && kept.archivedAt) { archived++; continue; }
+      if (sessions.length >= meshLimits.sessions) continue;
       sessions.push(await this.#summary(hosted, followed.id));
-      this.#lookAtPull(hosted, followed, await this.#record(hosted.id));
+      this.#lookAtPull(hosted, followed, kept);
     }
-    return sessions;
+    return { id: followed.id, sessions, archived };
   }
 
   async serverMade(): Promise<{ directory: string; workspaces: ServerMadeWorkspace[] }> {
@@ -1998,15 +2006,15 @@ export class MeshSessions {
     return refused ? stays(refused) : { ...whose, outcome: "given" };
   }
 
-  async #list(asker: Asker, named: string, asked: MeshAsked): Promise<MeshResponse> {
+  async #list(asker: Asker, named: string, asked: MeshAsked, active: boolean): Promise<MeshResponse> {
     const workspace = await this.#workspace(named);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
     if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
-    const sessions = await this.hosted(workspace.id);
+    const { sessions, archived } = await this.#hosted(workspace.id, active);
     const creates = await this.#takes(asker.person, workspace);
     this.#allow(asker, workspace.id, LISTED);
     if (asker.device) this.#listings.listed(asked.connection, asker.device, workspace.id);
-    return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#serving().models() : [] };
+    return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#serving().models() : [], ...(active ? { archived } : {}) };
   }
 
   async #start(asker: Asker, request: Extract<MeshSessionRequest, { type: "session-create" }>): Promise<MeshResponse> {

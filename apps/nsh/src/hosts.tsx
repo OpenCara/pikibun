@@ -11,13 +11,15 @@ import type { Tone } from "./theme";
 import { Badge, Banner, Button, CardBody, CollapsibleRow, Note, Row, Small } from "./ui";
 
 export function createConnections(path: () => string | null): Resource<{ connectors: ConnectorInfo[] }> {
-  return createResource<{ connectors: ConnectorInfo[] }>(path, 10_000);
+  return createResource<{ connectors: ConnectorInfo[] }>(path, 10_000, { kept: true });
 }
 
-type HostState = "Revoked" | "Offline" | "Unsandboxed" | "Sandbox unverified" | "Online";
+type HostState = "Revoked" | "Checking" | "Offline" | "Unsandboxed" | "Sandbox unverified" | "Online";
+
+export const hostAsking = (connector: ConnectorInfo) => (connector as Partial<MeshHost>).mesh?.state === "asking";
 
 export function hostState(connector: ConnectorInfo): HostState {
-  return connector.revokedAt ? "Revoked" : !connector.online ? "Offline" : connector.capabilities.unsandboxed ? "Unsandboxed" : !connector.capabilities.sandbox ? "Sandbox unverified" : "Online";
+  return connector.revokedAt ? "Revoked" : hostAsking(connector) ? "Checking" : !connector.online ? "Offline" : connector.capabilities.unsandboxed ? "Unsandboxed" : !connector.capabilities.sandbox ? "Sandbox unverified" : "Online";
 }
 
 export function hostTone(connector: ConnectorInfo): Tone {

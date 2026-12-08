@@ -1,6 +1,7 @@
 import { effect, lifecycle, signal, untracked, type Accessor } from "nsh";
 import { errorMessage, waits } from "../shared";
 import { session } from "./auth";
+import { keepList, keptList } from "./kept-lists";
 
 export const inBackground = () => untracked(lifecycle) === "background";
 
@@ -13,13 +14,20 @@ export interface Resource<T> {
   replace: (value: T) => void;
 }
 
-export function createResource<T>(path: Accessor<string | null>, pollMs?: Accessor<number | undefined> | number): Resource<T> {
+export interface ResourceOptions {
+  kept?: boolean | Accessor<string | null>;
+  held?: boolean;
+}
+
+export function createResource<T>(path: Accessor<string | null>, pollMs?: Accessor<number | undefined> | number, options: ResourceOptions = {}): Resource<T> {
   const data = signal<T | null>(null);
+  const keptAs = typeof options.kept === "function" ? options.kept : options.kept ? path : () => null;
   const loading = signal(false);
   const error = signal("");
   const refused = signal(false);
   const revision = signal(0);
   let previousPath: string | null | undefined;
+  let answeredPath: string | null | undefined;
   let replacements = 0;
   let waiting: { revision: number; done: () => void }[] = [];
   const settle = (upTo: number) => {
@@ -33,9 +41,18 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
     const interval = typeof pollMs === "function" ? pollMs() : pollMs;
     const { api } = untracked(session);
     const controller = new AbortController();
+    const keptPath = untracked(keptAs);
+    const person = untracked(session).user.id;
     if (previousPath !== current) {
+      const first = previousPath === undefined;
       previousPath = current;
-      data.set(null);
+      answeredPath = undefined;
+      if (!options.held || !current) data.set(null);
+      if (current && keptPath && (first || !options.held)) {
+        void keptList<T>(person, keptPath).then(value => {
+          if (value !== undefined && previousPath === current && answeredPath !== current && untracked(data) === null) data.set(value);
+        });
+      }
     }
     error.set("");
     if (!current) {
@@ -51,7 +68,13 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
       const replaced = replacements;
       try {
         const result = await api<T>(current, { signal: controller.signal });
-        if (!controller.signal.aborted && replaced === replacements) { data.set(result); error.set(""); refused.set(false); }
+        if (!controller.signal.aborted && replaced === replacements) {
+          answeredPath = current;
+          data.set(result);
+          error.set("");
+          refused.set(false);
+          if (keptPath) keepList(person, keptPath, result);
+        }
       } catch (reason) {
         if (!controller.signal.aborted) { error.set(errorMessage(reason)); refused.set(waits(reason)); }
       } finally {

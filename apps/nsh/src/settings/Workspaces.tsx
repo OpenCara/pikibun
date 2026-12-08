@@ -706,7 +706,7 @@ function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
     const found = hostOf(device.device);
     if (!found) return connections.loading() ? "Checking…" : "Not reached from here";
     if (found.online) return `Online${found.mesh?.link ? ` · ${meshLinkSummary(found.mesh.link)}` : ""}`;
-    return found.mesh?.state === "unaddressed" ? "Hasn't said where it is reached" : found.mesh?.state === "refused" ? "Answers, but refused this device" : "Offline";
+    return found.mesh?.state === "asking" ? "Checking…" : found.mesh?.state === "unaddressed" ? "Hasn't said where it is reached" : found.mesh?.state === "refused" ? "Answers, but refused this device" : "Offline";
   };
   const reachTone = (device: ConsoleNetworkDevice): Tone => {
     const found = device.kind === "host" ? hostOf(device.device) : undefined;

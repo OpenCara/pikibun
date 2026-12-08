@@ -54,6 +54,9 @@ export interface SideAskRequest {
 
 export interface AppData {
   sessions: Accessor<SessionRecord[]>;
+  archivedCount: (workspaceId?: string) => number;
+  archivedShown: (workspaceId: string) => boolean;
+  showArchived: (workspaceId: string, shown: boolean) => void;
   sessionsLoading: Accessor<boolean>;
   sessionsError: Accessor<string>;
   refreshSessions: () => Promise<void>;
@@ -83,7 +86,13 @@ export function createAppData(): AppData {
   const liveActivity = signal<LiveActivity | null>(null);
   const sideAskRequest = signal<SideAskRequest | null>(null);
   let working: Accessor<boolean> = () => false;
-  const sessions = createResource<{ sessions: SessionRecord[] }>(() => "/api/sessions", () => (working() ? 10_000 : 30_000));
+  const archivedShown = signal<readonly string[]>([]);
+  const sessionsPath = computed(() => {
+    const shown = archivedShown();
+    return shown.length ? `/api/sessions?archived=${shown.map(encodeURIComponent).join(",")}` : "/api/sessions";
+  });
+  const sessions = createResource<{ sessions: SessionRecord[]; archived?: Record<string, number> }>(sessionsPath, () => (working() ? 10_000 : 30_000),
+    { kept: () => "/api/sessions", held: true });
   let refreshing = false;
   let stale = false;
   const refreshTold = () => {
@@ -103,7 +112,7 @@ export function createAppData(): AppData {
   };
   const stopListening = untracked(session).mesh.onSessions?.(refreshTold);
   if (stopListening) cleanup(stopListening);
-  const workspaces = createResource<{ workspaces: Workspace[] }>(() => "/api/workspaces");
+  const workspaces = createResource<{ workspaces: Workspace[] }>(() => "/api/workspaces", undefined, { kept: true });
   const pendingOrder = signal<readonly string[] | null>(null);
   const pendingHidden = signal<Readonly<Record<string, boolean>>>({});
   const listedWorkspaces = computed(() => {
@@ -146,6 +155,20 @@ export function createAppData(): AppData {
   Storage.getItem(ON_HOST_HOSTS_KEY).then(raw => { if (!onHostHosts()) onHostHosts.set(parseSandboxedHosts(raw)); }, () => undefined);
   return {
     sessions: sorted,
+    archivedCount(workspaceId) {
+      const counts = sessions.data()?.archived;
+      const listed = (id: string) => counts?.[id] ?? sorted().filter(item => item.workspaceId === id && item.status === "archived").length;
+      if (workspaceId !== undefined) return listed(workspaceId);
+      const ids = new Set([...Object.keys(counts ?? {}), ...sorted().map(item => item.workspaceId)]);
+      return [...ids].reduce((total, id) => total + listed(id), 0);
+    },
+    archivedShown: workspaceId => archivedShown().includes("all") || archivedShown().includes(workspaceId),
+    showArchived(workspaceId, shown) {
+      archivedShown.update(current => {
+        const others = current.filter(item => item !== workspaceId);
+        return shown ? [...others, workspaceId] : others;
+      });
+    },
     sessionsLoading: () => sessions.loading() && !sessions.data(),
     sessionsError: sessions.error,
     refreshSessions: sessions.refresh,

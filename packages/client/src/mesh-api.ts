@@ -1,7 +1,7 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
 import { decodeMeshCode, invitedRoles, meshLimits, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { peerStates, type PeerState } from "../../shared/src/mesh-peers";
-import { askNotifications, listSessions } from "../../shared/src/mesh-asks";
+import { askNotifications, listSessions, type SessionListing } from "../../shared/src/mesh-asks";
 import {
   defaultNotificationPreferences, MAX_HANDLED_NOTIFICATIONS, notificationKinds, notificationText, notificationWanted, parseNotificationPreferences,
   type FeedNotification, type NotificationDevice, type NotificationKind, type NotificationPreferences,
@@ -68,6 +68,8 @@ const CLAIMS_MS = 10 * 60_000;
 const PREFERENCES_MS = 60_000;
 const NOTED_MOST = 500;
 const FEED_HOSTS = 64;
+
+const answerName = (workspace: string, device: string, active: boolean) => `${workspace} ${device}${active ? "" : " all"}`;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
 
 export interface MeshDoorOptions {
@@ -167,11 +169,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   client.onSessionsChanged((host, workspace) => {
-    const name = `${workspace} ${host}`;
-    if (!answers.has(name) && !settled.has(name)) return;
-    answers.delete(name);
+    const names = [answerName(workspace, host, true), answerName(workspace, host, false)];
+    if (!names.some(name => answers.has(name) || settled.has(name))) return;
+    for (const name of names) answers.delete(name);
     sessionsChanged();
   });
+  const listsAll = new Set<string>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
 
@@ -254,17 +257,32 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }));
   }
 
-  function askedOf(person: string, host: WorkspaceHost, workspace: string): Promise<HostSessions> {
-    const name = `${workspace} ${host.device}`;
+  async function listingOf(person: string, address: MeshAddress, device: string, workspace: string, active: boolean): Promise<SessionListing> {
+    if (active && !listsAll.has(device)) {
+      try { return await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs, active: true }); }
+      catch (error) {
+        if (!(error instanceof MeshError) || error.status !== 400) throw error;
+        listsAll.add(device);
+      }
+    }
+    const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs });
+    if (!active) return answer;
+    const sessions = answer.sessions.filter(item => !item.archived);
+    return { ...answer, sessions, archived: answer.sessions.length - sessions.length };
+  }
+
+  function askedOf(person: string, host: WorkspaceHost, workspace: string, active: boolean): Promise<HostSessions> {
+    const name = answerName(workspace, host.device, active);
     const held = answers.get(name);
     if (held && (held.pending || now() - held.at < (held.away ? AWAY_MS : LISTED_MS))) return held.found;
     const none = { host, sessions: [], creates: false, models: [] };
     const found = (async (): Promise<HostSessions> => {
       if (!host.address) return { ...none, state: "unaddressed" };
       try {
-        const answer = await listSessions(client.endpoint, person, host.address, workspace, { timeoutMs: askMs });
+        const answer = await listingOf(person, host.address, host.device, workspace, active);
         const creates = answer.creates && takesSessions(host);
-        return { host, state: "listed", workspace: answer.workspace, sessions: answer.sessions, creates, models: creates ? answer.models : [] };
+        return { host, state: "listed", workspace: answer.workspace, sessions: answer.sessions, creates, models: creates ? answer.models : [],
+          ...(answer.archived === undefined ? {} : { archived: answer.archived }) };
       } catch (error) {
         if (!(error instanceof MeshError)) throw error;
         return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
@@ -282,26 +300,28 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return found;
   }
 
-  async function asked(workspace: string): Promise<HostSessions[]> {
+  async function asked(workspace: string, active: boolean): Promise<HostSessions[]> {
     const { person } = await identity();
-    return Promise.all((await client.hosts(workspace)).map(host => askedOf(person, host, workspace)));
+    return Promise.all((await client.hosts(workspace)).map(host => askedOf(person, host, workspace, active)));
   }
 
-  async function askedQuickly(workspace: string): Promise<HostSessions[]> {
+  async function askedQuickly(workspace: string, options: { active: boolean; asking?: boolean }): Promise<HostSessions[]> {
     const { person } = await identity();
     const hosts = await client.hosts(workspace);
-    const found = hosts.map(host => askedOf(person, host, workspace));
+    const found = hosts.map(host => askedOf(person, host, workspace, options.active));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waited = new Promise<"waited">(done => { timer = setTimeout(() => done("waited"), quickMs); });
     try {
       const answered = await Promise.all(found.map(promise => Promise.race([promise, waited])));
-      return answered.flatMap((answer, index) => {
+      return answered.flatMap((answer, index): HostSessions[] => {
         if (answer !== "waited") return [answer];
-        const name = `${workspace} ${hosts[index]!.device}`;
+        const host = hosts[index]!;
+        const name = answerName(workspace, host.device, options.active);
         const entry = answers.get(name);
         if (entry?.pending) entry.late = true;
         const last = settled.get(name);
-        return last ? [last] : [];
+        if (last) return [last];
+        return options.asking ? [{ host, state: "asking", sessions: [], creates: false, models: [] }] : [];
       });
     } finally {
       clearTimeout(timer);
@@ -339,18 +359,23 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return made;
   }
 
-  async function sessionsOf(workspace: string): Promise<SessionRecord[]> {
+  async function sessionsOf(workspace: string, all: boolean): Promise<{ sessions: SessionRecord[]; archived: number }> {
     const { person } = await identity();
     const held = await state(workspace);
     const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
     const made: SessionRecord[] = [];
-    for (const found of await askedQuickly(held.id)) {
+    let archived = 0;
+    for (const found of await askedQuickly(held.id, { active: !all })) {
       hostRow(found, held.id);
       if (found.state !== "listed") continue;
-      for (const [name, known] of records) if (known.connectorId === found.host.device && known.workspaceId === held.id && !found.sessions.some(item => meshSessionName(item.id, found.host.device) === name)) records.delete(name);
+      archived += found.archived ?? found.sessions.filter(item => item.archived).length;
+      for (const [name, known] of records) {
+        if (known.connectorId === found.host.device && known.workspaceId === held.id && (all || known.status !== "archived")
+          && !found.sessions.some(item => meshSessionName(item.id, found.host.device) === name)) records.delete(name);
+      }
       for (const summary of found.sessions) made.push(record(summary, found, held.state, person, names));
     }
-    return made;
+    return { sessions: made, archived };
   }
 
   async function locate(name: string): Promise<Located> {
@@ -1506,8 +1531,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/connectors": async () => {
       const mine = await identity();
       const hosts = new Map<string, MeshHost>();
-      for (const workspace of await workspaces()) {
-        for (const found of await asked(workspace.id)) {
+      const listed = await workspaces();
+      const answered = await Promise.all(listed.map(workspace => askedQuickly(workspace.id, { active: true, asking: true }).catch(() => [] as HostSessions[])));
+      for (const [index, workspace] of listed.entries()) {
+        for (const found of answered[index]!) {
           const row = hostRow(found, workspace.id);
           const known = hosts.get(row.id);
           if (known) hosts.set(row.id, { ...known, online: known.online || row.online, models: known.models.length ? known.models : row.models,
@@ -1697,7 +1724,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const person = (await identity()).person;
       const admin = await manages(held.state);
       const models: ScheduleModelChoice[] = [];
-      for (const found of await asked(held.id).catch(() => [])) {
+      for (const found of await asked(held.id, true).catch(() => [])) {
         if (!found.creates) continue;
         for (const model of found.models) {
           models.push({ id: `${found.host.device}/${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId,
@@ -1809,12 +1836,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/workspaces/:workspace/connectors": async ({ params }) => {
       const held = await state(params.workspace!);
-      return { connectors: await withSettings((await asked(held.id)).map(found => hostRow(found, held.id)), false) };
+      return { connectors: await withSettings((await askedQuickly(held.id, { active: true, asking: true })).map(found => hostRow(found, held.id)), false) };
     },
     "GET /api/workspaces/:workspace/models": async ({ params }) => {
       const held = await state(params.workspace!);
       const models: ModelDefinition[] = [];
-      for (const found of await asked(held.id)) {
+      for (const found of await askedQuickly(held.id, { active: true })) {
         if (!found.creates) continue;
         for (const model of found.models) {
           models.push({ id: `${found.host.device}/${model.provider}/${model.modelId}`, workspaceId: held.id, name: model.name, provider: model.provider, modelId: model.modelId,
@@ -1823,9 +1850,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       }
       return { models };
     },
-    "GET /api/sessions": async () => {
-      const all = await Promise.all((await workspaces()).map(workspace => sessionsOf(workspace.id).catch(() => [] as SessionRecord[])));
-      return { sessions: all.flat() };
+    "GET /api/sessions": async ({ query }) => {
+      const asked = (query.get("archived") ?? "").split(",").filter(Boolean);
+      const listed = await workspaces();
+      const all = await Promise.all(listed.map(workspace => sessionsOf(workspace.id, asked.includes("all") || asked.includes(workspace.id))
+        .catch(() => ({ sessions: [] as SessionRecord[], archived: 0 }))));
+      return { sessions: all.flatMap(found => found.sessions), archived: Object.fromEntries(listed.map((workspace, index) => [workspace.id, all[index]!.archived])) };
     },
     "POST /api/sessions": async ({ body }) => {
       const held = await state(text(body.workspaceId, "The workspace", 64));
@@ -1928,8 +1958,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/workspaces/:workspace/export": async ({ params }) => {
       const held = await state(params.workspace!);
-      const hosts: ExportedHost[] = (await asked(held.id)).map(found => ({
-        device: found.host.device, name: found.host.name, person: found.host.person, state: found.state, ...(found.error ? { said: found.error.message } : {}), sessions: found.sessions,
+      const hosts: ExportedHost[] = (await asked(held.id, false)).map(found => ({
+        device: found.host.device, name: found.host.name, person: found.host.person, state: found.state === "asking" ? "unreachable" : found.state, ...(found.error ? { said: found.error.message } : {}), sessions: found.sessions,
       }));
       const made = await workspaceExport(client.logs, held.id, hosts, now());
       return { export: made, name: workspaceExportName(made.workspace.name, held.id) };

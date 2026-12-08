@@ -85,8 +85,8 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const { user } = untracked(session);
   const data = useAppData();
   const workspacePath = `/api/workspaces/${segment(props.workspace.id)}`;
-  const models = createResource<{ models: ModelDefinition[] }>(() => `${workspacePath}/models`);
-  const connections = createResource<{ connectors: ConnectorInfo[] }>(() => `${workspacePath}/connectors`, 10_000);
+  const models = createResource<{ models: ModelDefinition[] }>(() => `${workspacePath}/models`, 10_000, { kept: true });
+  const connections = createResource<{ connectors: ConnectorInfo[] }>(() => `${workspacePath}/connectors`, 10_000, { kept: true });
   const repos = createResource<WorkspaceRepositoryList>(() => `${workspacePath}/repositories`);
   const extensionHosts = createResource<{ extensions: { source: string; enabled: boolean }[]; hosts: { id: string; availability?: Record<string, { status: string }> }[] }>(
     () => (props.workspace.personal ? null : `${workspacePath}/extensions`), 30_000);

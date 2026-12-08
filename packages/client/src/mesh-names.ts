@@ -38,7 +38,7 @@ export interface MeshDevices {
 export type MeshOfferState = "offered" | "accepted" | "disabled" | "disallowed";
 
 export interface MeshHostState {
-  state: "listed" | "refused" | "unreachable" | "unaddressed" | "unasked";
+  state: "listed" | "refused" | "unreachable" | "unaddressed" | "unasked" | "asking";
   creates: boolean;
   said?: string;
   offers?: Record<string, MeshOfferState>;

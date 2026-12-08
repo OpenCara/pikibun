@@ -11,6 +11,7 @@ import { RenameSheet, sessionLink } from "../components/SessionMenu";
 import { CommandsContext, useCommands, type AppCommand } from "../lib/commands";
 import { ChatOptionsBar } from "../components/ChatOptionsBar";
 import { OfflineHostBanner } from "../components/OfflineHost";
+import { hostAsking } from "../hosts";
 import { SudoPrompt } from "../components/SudoPrompt";
 import { Composer } from "../components/Composer";
 import { PullRequestLink } from "../components/PullRequest";
@@ -69,7 +70,10 @@ export function SessionView(props: {
     const current = live.session();
     return current?.connectorId ? `/api/workspaces/${segment(current.workspaceId)}/connectors` : null;
   }, 10_000);
-  const host = () => hosts.data()?.connectors.find(item => item.id === live.session()?.connectorId);
+  const host = () => {
+    const found = hosts.data()?.connectors.find(item => item.id === live.session()?.connectorId);
+    return found && !hostAsking(found) ? found : undefined;
+  };
   let previousOnline: boolean | undefined;
   effect(() => {
     const online = host()?.online;
