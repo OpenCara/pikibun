@@ -29,6 +29,7 @@
   "tests/db-dialect.test.ts": 0.2,
   "tests/db-providers.test.ts": 27.6,
   "tests/defined-tools.test.ts": 30.7,
+  "tests/deploy-relay.test.ts": 1.9,
   "tests/deploy-server.test.ts": 1.5,
   "tests/deploy-smoke.test.ts": 0.3,
   "tests/desktop-driver.test.ts": 4.9,

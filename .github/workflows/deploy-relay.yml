@@ -1,0 +1,139 @@
+name: Deploy relay
+# Deploys iroh's relay, relay.pikibun.com, to its server over Tailscale SSH whenever what it runs changes on main
+# (deploy/relay: relay.toml, iroh-relay.service, the version in its Dockerfile), and by hand (Actions → Deploy relay →
+# Run workflow). The runbook is docs/relays.md, "relay.pikibun.com"; this is its steps 4, 5 and 9 done by CI.
+#
+# The job builds iroh-relay at deploy/relay/Dockerfile's IROH_RELAY_VERSION (cached by version), sends it with
+# relay.toml, iroh-relay.service and, for RELAY_ACCESS=token, the token, and runs scripts/deploy-relay.sh on the
+# server as root. That installs only what changed, restarts the relay only then, waits for it to answer /ping and puts
+# the previous files back if it doesn't. The job then checks https://<relay.toml's hostname>/ping and /generate_204 from
+# outside.
+#
+# Configuration, in the `production` environment (docs/development.md, "Deploying the relay"): the variables
+# RELAY_DEPLOY_HOST (the relay server's tailnet name), RELAY_CONTACT (the address Let's Encrypt writes to), optionally
+# RELAY_DEPLOY_USER (root; another user needs passwordless sudo), RELAY_DEPLOY_PORT (22), RELAY_ACCESS (everyone, the
+# default, or token: only connections carrying PIKIBUN_RELAY_TOKEN, the repository's secret Pikibun's releases are
+# built with) and TS_TAGS (tag:ci), and the secrets TS_OAUTH_CLIENT_ID and TS_OAUTH_SECRET (deploy-server.yml's) and
+# RELAY_SSH_KNOWN_HOSTS (the relay server's Tailscale SSH host keys). Without the relay's settings nothing is deployed;
+# with only some of them the job fails.
+on:
+  push:
+    branches: [main]
+    paths:
+      - deploy/relay/relay.toml
+      - deploy/relay/iroh-relay.service
+      - deploy/relay/Dockerfile
+      - scripts/deploy-relay.sh
+      - .github/workflows/deploy-relay.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://relay.pikibun.com/ping
+    # One deploy at a time; a newer one waits for the running one rather than stopping it mid-restart.
+    concurrency:
+      group: deploy-relay
+      cancel-in-progress: false
+    steps:
+      # Only whether each one is set, not its value.
+      - name: Deployment configured
+        id: config
+        env:
+          RELAY_DEPLOY_HOST: ${{ vars.RELAY_DEPLOY_HOST != '' }}
+          RELAY_CONTACT: ${{ vars.RELAY_CONTACT != '' }}
+          RELAY_SSH_KNOWN_HOSTS: ${{ secrets.RELAY_SSH_KNOWN_HOSTS != '' }}
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID != '' }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET != '' }}
+          ACCESS: ${{ vars.RELAY_ACCESS || 'everyone' }}
+          HAS_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN != '' }}
+        run: |
+          relay=(RELAY_DEPLOY_HOST RELAY_CONTACT RELAY_SSH_KNOWN_HOSTS)
+          missing=()
+          for name in "${relay[@]}"; do [ "${!name}" = true ] || missing+=("$name"); done
+          if [ ${#missing[@]} -eq ${#relay[@]} ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::The relay's deployment is not configured in the production environment: nothing was deployed."
+            exit 0
+          fi
+          for name in TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET; do [ "${!name}" = true ] || missing+=("$name"); done
+          if [ ${#missing[@]} -ne 0 ]; then
+            echo "::error::The relay's deployment is partly configured; missing: ${missing[*]}."
+            exit 1
+          fi
+          case "$ACCESS" in
+            everyone) ;;
+            token) [ "$HAS_TOKEN" = true ] || { echo "::error::RELAY_ACCESS=token, and the repository has no PIKIBUN_RELAY_TOKEN secret."; exit 1; } ;;
+            *) echo "::error::RELAY_ACCESS must be everyone or token, not $ACCESS."; exit 1 ;;
+          esac
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.config.outputs.configured == 'true'
+      - name: Version
+        if: steps.config.outputs.configured == 'true'
+        id: version
+        run: |
+          version=$(sed -n 's/^ARG IROH_RELAY_VERSION=\(.*\)$/\1/p' deploy/relay/Dockerfile)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::deploy/relay/Dockerfile names no IROH_RELAY_VERSION."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cached iroh-relay
+        if: steps.config.outputs.configured == 'true'
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/iroh-relay-bin
+          key: iroh-relay-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}
+      # As the Dockerfile and CI build it: crates.io, with the crate's own lock file.
+      - name: Build iroh-relay
+        if: steps.config.outputs.configured == 'true' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: cargo install iroh-relay --version "$VERSION" --features server --locked --root ~/iroh-relay-bin
+      - name: Join the tailnet
+        if: steps.config.outputs.configured == 'true'
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: ${{ vars.TS_TAGS || 'tag:ci' }}
+          hostname: github-deploy-relay-${{ github.run_id }}-${{ github.run_attempt }}
+          ping: ${{ vars.RELAY_DEPLOY_HOST }}
+      - name: Deploy
+        if: steps.config.outputs.configured == 'true'
+        env:
+          HOST: ${{ vars.RELAY_DEPLOY_HOST }}
+          USER_NAME: ${{ vars.RELAY_DEPLOY_USER || 'root' }}
+          PORT: ${{ vars.RELAY_DEPLOY_PORT || '22' }}
+          CONTACT: ${{ vars.RELAY_CONTACT }}
+          ACCESS: ${{ vars.RELAY_ACCESS || 'everyone' }}
+          VERSION: ${{ steps.version.outputs.version }}
+          KNOWN_HOSTS: ${{ secrets.RELAY_SSH_KNOWN_HOSTS }}
+          TOKEN: ${{ vars.RELAY_ACCESS == 'token' && secrets.PIKIBUN_RELAY_TOKEN || '' }}
+        run: |
+          stage="$RUNNER_TEMP/relay-stage"
+          known_hosts="$RUNNER_TEMP/relay_known_hosts"
+          trap 'rm -rf "$stage" "$known_hosts"' EXIT
+          mkdir -m 700 "$stage"
+          cp deploy/relay/relay.toml deploy/relay/iroh-relay.service scripts/deploy-relay.sh "$stage/"
+          cp ~/iroh-relay-bin/bin/iroh-relay "$stage/iroh-relay"
+          if [ "$ACCESS" = token ]; then (umask 077 && printf '%s' "$TOKEN" > "$stage/token"); fi
+          printf '%s\n' "$KNOWN_HOSTS" > "$known_hosts"
+          sudo=""; [ "$USER_NAME" = root ] || sudo="sudo -n"
+          args=("$VERSION" "$ACCESS" "$CONTACT")
+          # The directory goes over SSH's standard input, is unpacked into a directory only root reads, and is removed
+          # with its token once the script ends, whatever it ends with.
+          remote="$sudo bash -c 'd=\$(mktemp -d) && tar -xzf - -C \"\$d\" && bash \"\$d/deploy-relay.sh\" \"\$d\" \"\$@\"; s=\$?; rm -rf \"\$d\"; exit \$s' deploy-relay $(printf '%q ' "${args[@]}")"
+          tar -czf - -C "$stage" . | ssh -p "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts" \
+            -o ServerAliveInterval=15 -o ConnectTimeout=30 "$USER_NAME@$HOST" "$remote"
+      - name: Verify from outside
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          hostname=$(sed -n 's/^hostname = "\(.*\)"$/\1/p' deploy/relay/relay.toml)
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 3 -o /dev/null -w "https://$hostname/ping %{http_code}\n" "https://$hostname/ping"
+          code=$(curl -sS --retry 5 --retry-all-errors --retry-delay 3 -o /dev/null -w '%{http_code}' "http://$hostname/generate_204")
+          echo "http://$hostname/generate_204 $code"
+          [ "$code" = 204 ]
