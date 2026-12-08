@@ -418,10 +418,12 @@ test("a host keeps its own settings, and changes them and its models for its per
     manifest.dependencies[name] = "1.0.0";
     await writeFile(join(cwd, "package.json"), JSON.stringify(manifest));
   });
+  const provided: string[][] = [];
   const connector = createConnector({
     dataDir: directory, allowFaux: true, unsandboxed: true, browser: { supported: false }, tunnel: { supported: false }, hardware: null, version: "9.9.9",
     extensions: new HostExtensions(store, { remoteInstalls: true }),
-    localModels: { manifest: () => Promise.resolve([fauxModel, { ...fauxModel, modelId: "faux-2", name: "A second one" }]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+    localModels: { manifest: () => Promise.resolve([fauxModel, { ...fauxModel, modelId: "faux-2", name: "A second one" }]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }),
+      provide: wanted => { provided.push(wanted.map(item => item.source)); return Promise.resolve(wanted.map(item => ({ source: item.source, providers: ["team-proxy"] }))); } },
     acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: { ...loopback, syncMs: 3_600_000, name: "My host" },
   });
   t.after(async () => { await connector.stop(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
@@ -437,6 +439,8 @@ test("a host keeps its own settings, and changes them and its models for its per
   const first = await until(listed, row => row?.config !== undefined, "the host saying what its settings are");
   assert.deepEqual([first.online, first.version, first.capabilities.hostConfig, first.capabilities.unsandboxed, first.capabilities.platform], [true, "9.9.9", true, true, process.platform]);
   assert.equal(first.capabilities.fakeIpTunnels, true, "its owner can trust a fake-IP proxy, which its MCP servers are reached through");
+  assert.deepEqual([first.capabilities.extensions, first.capabilities.builtinExtensions, first.capabilities.requiredExtensions, first.capabilities.extensionModels, first.capabilities.modelCalls],
+    [true, true, true, true, undefined], "it runs extensions, and its owner can let one provide its models, which the app then offers to tick; with no model registry, none calls its models");
   assert.deepEqual([first.config!.commandTimeoutSeconds, first.config!.builtinExtensions, first.config!.repositoryCache, first.config!.cacheWarming], [3600, ["pi:tool-search"], "off", true],
     "a host that was told nothing has the settings a new host had");
   assert.deepEqual([first.models.map(model => model.modelId), first.disabledModels], [["faux-1", "faux-2"], []]);
@@ -472,6 +476,9 @@ test("a host keeps its own settings, and changes them and its models for its per
   const installed = await ana.api<{ done: boolean; report?: { installed: { source: string }[] } }>(requests, { method: "POST", body: { action: "install", source: "npm:pi-team@1.0.0" } });
   assert.equal(installed.done, true, "the app asks the person's own host to install an extension, and it is done when the host answers");
   assert.ok(installed.report?.installed.some(item => item.source === "npm:pi-team@1.0.0"));
+  const marked = await ana.api<{ config: MeshHost["config"] }>(`/api/connectors/${mine.device}/config`, { method: "PATCH", body: { modelExtensions: ["npm:pi-team@1.0.0"] } });
+  assert.deepEqual(marked.config!.modelExtensions, ["npm:pi-team@1.0.0"], "its owner marks an installed extension to provide models");
+  await until(() => Promise.resolve(provided.at(-1)), last => last?.[0] === "npm:pi-team@1.0.0", "the host applying the extension it was told provides models");
   await put(ana.api, `/api/workspaces/${ws}/extensions`, { source: "npm:pi-team@1.0.0", enabled: true, tools: "automatic", settings: {} });
   await put(ana.api, `/api/workspaces/${ws}/extensions`, { source: "piki:auto-mode", enabled: true, tools: "automatic", settings: {} });
   const listedAfter = (await ana.api<Reported>(`/api/workspaces/${ws}/extensions`)).hosts.find(item => item.id === mine.device)!;
@@ -541,6 +548,7 @@ test("a person's session runs directly on their own sandboxed host, in the folde
   const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
   const row = await until(async () => (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === mine.device), found => found?.hostSessions === true, "the host saying it has a sandbox");
   assert.deepEqual([row!.capabilities.sandbox, row!.capabilities.ownerHostSessions, row!.capabilities.hostDirectoryBrowser, row!.hostCommandAccess], [true, true, true, "owner"]);
+  assert.equal(row!.capabilities.extensionModels, undefined, "a host whose models take no extension's providers doesn't offer Provide models");
   await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, hostEnvironment: true, hostDirectory: "relative/path" }), refused(400, "invalid_input"));
 
   const onHost = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "On the computer itself", hostEnvironment: true, hostDirectory: chosen })).session;

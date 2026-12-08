@@ -136,6 +136,12 @@ What it doesn't protect against:
   other's providers. Since the runtime is shared, its manifest lists what the first connector had applied when it connected.
 - **Client**: the **Provide models** box and the rows for marked versions the host lacks
   (`apps/nsh/src/settings/host-extensions.tsx`).
+- **On the mesh**: there is no manifest to carry the `extensionModels` capability, so a host says it in its own
+  description (`HostDescription.extensionModels`, and `modelCalls` likewise), only where it applies marked extensions:
+  not under `--no-extension-models`, and only with a `ModelRuntime` that takes providers and an extension store. The
+  app's mesh door (`withDescriptions` in `packages/client/src/mesh-api.ts`) copies them into the host's capabilities,
+  with `extensions`, `builtinExtensions` and `requiredExtensions`, which every mesh host has. Before this, the box
+  read **Provide models (not with this host's connector)** on every mesh host and couldn't be ticked.
 - **Tests**: `tests/extension-models.test.ts` (a fixture extension whose provider is pi-ai's faux provider: off until
   marked, a request answered through it, no handler run, `enabledModels`, the 200-model limit, each failure contained,
   only owner-installed sources), `tests/local-connector.test.ts` (before the manifest, the local refusal, nothing
