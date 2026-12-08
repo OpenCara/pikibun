@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { computed, View } from "nsh";
 import type { ConnectorInfo } from "../../../packages/shared/src/connector";
 import { hardwareSummary } from "../../../packages/shared/src/hardware";
 import { meshLinkMethod, meshLinkSummary, meshNetworkNames, irohRelayLink, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
@@ -10,8 +10,15 @@ import type { MeshHost } from "./shared";
 import type { Tone } from "./theme";
 import { Badge, Banner, Button, CardBody, CollapsibleRow, Note, Row, Small } from "./ui";
 
+const CONNECTIONS_MS = 10_000;
+const ASKING_MS = 2_000;
+
 export function createConnections(path: () => string | null): Resource<{ connectors: ConnectorInfo[] }> {
-  return createResource<{ connectors: ConnectorInfo[] }>(path, 10_000, { kept: true, complete: value => !value.connectors.some(hostAsking) });
+  let asking: () => boolean = () => false;
+  const resource = createResource<{ connectors: ConnectorInfo[] }>(path, () => (asking() ? ASKING_MS : CONNECTIONS_MS),
+    { kept: true, complete: value => !value.connectors.some(hostAsking) });
+  asking = computed(() => Boolean(resource.data()?.connectors.some(hostAsking)));
+  return resource;
 }
 
 type HostState = "Revoked" | "Checking" | "Offline" | "Unsandboxed" | "Sandbox unverified" | "Online";

@@ -408,6 +408,16 @@ A screen learns of any of it through `onChange`, as before.
   (`asking`); New session keeps offering them with the models they last answered, asks again every two seconds
   while one is asked, and keeps no list on the device that some host was still being asked for. A host that answered
   a `sessions` without `active` with a 400 is asked with it again ten minutes later, in case it was updated.
+- **A host list asks again every two seconds while a host in it is Checking, and doesn't wait on a description.**
+  The models list did, but the host list it is shown with asked every ten seconds, so New session said "Checking"
+  and its host picker, like Settings → Hosts, waited up to ten seconds for a host that had long answered. Every
+  host list (New session's, Settings → Hosts, a workspace's hosts) now asks again every two seconds while one of
+  its hosts is `asking`. A list also waited for each of one's own hosts to describe itself (its config, models,
+  hardware) after the two seconds for its sessions, up to four more for a host that is off: the description is now
+  asked for at the same time as the sessions, and a host list waits for it no longer than the same two seconds,
+  showing a host that hasn't answered by then as it last described itself (or as its sessions answer said, where
+  its last description failed or there was none). A host that is still `asking` in one workspace but answered in
+  another is shown with that answer in `GET /api/connectors`.
 - **The session list asks for active sessions only.** Its request names `active`, and a host answers with the
   sessions that aren't archived, their titles and status, and only a count of the archived ones it left out
   (`archived`). The app asks for a workspace's archived sessions once Show archived is on for it, or for every
