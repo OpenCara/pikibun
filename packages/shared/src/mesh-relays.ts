@@ -1,5 +1,7 @@
 import { base64url } from "./identity.js";
 import { meshLimits, validRelayUrl } from "./mesh.js";
+import type { MeshRelays } from "./mesh-transport.js";
+import { PIKIBUN_RELAY_TOKEN } from "./relay-token.js";
 
 export const PIKIBUN_RELAY = "https://relay.pikibun.com/";
 
@@ -43,6 +45,14 @@ export function irohRelay(url: string): boolean {
 export function pikibunRelay(url: string): boolean {
   const name = hostname(url);
   return name !== undefined && name === hostname(PIKIBUN_RELAY);
+}
+
+export const RELAY_TOKEN = /^[A-Za-z0-9._~-]{16,200}$/;
+
+export function relayTokens(relays: MeshRelays, token: string = PIKIBUN_RELAY_TOKEN): Record<string, string> | undefined {
+  if (typeof relays === "string" || !RELAY_TOKEN.test(token)) return undefined;
+  const found = relays.filter(pikibunRelay);
+  return found.length ? Object.fromEntries(found.map(url => [url, token])) : undefined;
 }
 
 export function relayKind(url: string): RelayKind | undefined {

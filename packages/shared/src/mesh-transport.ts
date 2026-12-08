@@ -19,6 +19,9 @@ export interface MeshTransportOptions {
   secret: Uint8Array;
   alpn: string;
   relays: MeshRelays;
+  // A token to present to a relay, by the relay's address as relays names it: relay.pikibun.com admits only Pikibun's
+  // own builds (relayTokens, packages/shared/src/mesh-relays.ts).
+  tokens?: Readonly<Record<string, string>>;
   bind?: string;
   streams?: number;
 }
@@ -35,6 +38,9 @@ export interface MeshTransportEndpoint {
   readonly key: Uint8Array;
   address(): MeshReach;
   watchAddress(changed: () => void): MeshWatch;
+  // Resolves once the endpoint is connected to one of its relays: never while every relay refuses it, which its
+  // address doesn't show, since that names its relay all the same. Left out where a backing can't tell.
+  online?(): Promise<void>;
   connect(to: MeshPeer): Promise<MeshConnection>;
   accept(): Promise<MeshIncoming | undefined>;
   close(): Promise<void>;
