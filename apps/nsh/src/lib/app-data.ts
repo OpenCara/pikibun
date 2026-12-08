@@ -88,9 +88,10 @@ export function createAppData(): AppData {
   const sideAskRequest = signal<SideAskRequest | null>(null);
   let working: Accessor<boolean> = () => false;
   const archivedShown = signal<readonly string[]>([]);
+  const allShown = signal(false);
   const searchers = signal<readonly string[]>([]);
   const sessionsPath = computed(() => {
-    const shown = searchers().length ? ["all"] : archivedShown();
+    const shown = searchers().length || allShown() ? ["all"] : archivedShown();
     return shown.length ? `/api/sessions?archived=${shown.map(encodeURIComponent).join(",")}` : "/api/sessions";
   });
   const sessions = createResource<{ sessions: SessionRecord[]; archived?: Record<string, number> }>(sessionsPath, () => (working() ? 10_000 : 30_000),
@@ -164,8 +165,9 @@ export function createAppData(): AppData {
       const ids = new Set([...Object.keys(counts ?? {}), ...sorted().map(item => item.workspaceId)]);
       return [...ids].reduce((total, id) => total + listed(id), 0);
     },
-    archivedShown: workspaceId => archivedShown().includes("all") || archivedShown().includes(workspaceId),
+    archivedShown: workspaceId => (workspaceId === "all" ? allShown() : archivedShown().includes(workspaceId)),
     showArchived(workspaceId, shown) {
+      if (workspaceId === "all") { allShown.set(shown); return; }
       archivedShown.update(current => {
         const others = current.filter(item => item !== workspaceId);
         return shown ? [...others, workspaceId] : others;

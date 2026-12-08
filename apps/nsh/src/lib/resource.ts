@@ -14,12 +14,14 @@ export interface Resource<T> {
   replace: (value: T) => void;
 }
 
-export interface ResourceOptions {
+export interface ResourceOptions<T> {
   kept?: boolean | Accessor<string | null>;
   held?: boolean;
+  complete?: (value: T) => boolean;
+  merge?: (next: T, previous: T) => T;
 }
 
-export function createResource<T>(path: Accessor<string | null>, pollMs?: Accessor<number | undefined> | number, options: ResourceOptions = {}): Resource<T> {
+export function createResource<T>(path: Accessor<string | null>, pollMs?: Accessor<number | undefined> | number, options: ResourceOptions<T> = {}): Resource<T> {
   const data = signal<T | null>(null);
   const keptAs = typeof options.kept === "function" ? options.kept : options.kept ? path : () => null;
   const loading = signal(false);
@@ -70,10 +72,11 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
         const result = await api<T>(current, { signal: controller.signal });
         if (!controller.signal.aborted && replaced === replacements) {
           answeredPath = current;
-          data.set(result);
+          const previous = untracked(data);
+          data.set(previous !== null && options.merge ? options.merge(result, previous) : result);
           error.set("");
           refused.set(false);
-          if (keptPath) keepList(person, keptPath, result);
+          if (keptPath && (options.complete?.(result) ?? true)) keepList(person, keptPath, result);
         }
       } catch (reason) {
         if (!controller.signal.aborted) { error.set(errorMessage(reason)); refused.set(waits(reason)); }

@@ -328,7 +328,8 @@ function Shell() {
         }}
       </NavStack>
       <NewWorkspaceSheet open={creatingWorkspace()} onClose={() => creatingWorkspace.set(false)} created={created => startNew(created.id)} />
-      <CommandPalette registry={commands} sessions={paletteSessions} openSession={openFromPalette} openById={openById} />
+      <CommandPalette registry={commands} sessions={paletteSessions} openSession={openFromPalette} openById={openById}
+        onSearching={searching => data.searchArchived("palette", searching)} />
       </CommandsContext.Provider>
     </AppDataContext.Provider>
   );

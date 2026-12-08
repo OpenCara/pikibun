@@ -68,6 +68,7 @@ const CLAIMS_MS = 10 * 60_000;
 const PREFERENCES_MS = 60_000;
 const NOTED_MOST = 500;
 const FEED_HOSTS = 64;
+const LISTS_ALL_MS = 10 * 60_000;
 
 const answerName = (workspace: string, device: string, active: boolean) => `${workspace} ${device}${active ? "" : " all"}`;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
@@ -174,7 +175,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     for (const name of names) answers.delete(name);
     sessionsChanged();
   });
-  const listsAll = new Set<string>();
+  const listsAll = new Map<string, number>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
 
@@ -258,11 +259,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function listingOf(person: string, address: MeshAddress, device: string, workspace: string, active: boolean): Promise<SessionListing> {
-    if (active && !listsAll.has(device)) {
-      try { return await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs, active: true }); }
-      catch (error) {
+    const refusedAt = listsAll.get(device);
+    if (active && (refusedAt === undefined || now() - refusedAt > LISTS_ALL_MS)) {
+      try {
+        const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs, active: true });
+        listsAll.delete(device);
+        return answer;
+      } catch (error) {
         if (!(error instanceof MeshError) || error.status !== 400) throw error;
-        listsAll.add(device);
+        listsAll.set(device, now());
       }
     }
     const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs });
@@ -1841,14 +1846,16 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/workspaces/:workspace/models": async ({ params }) => {
       const held = await state(params.workspace!);
       const models: ModelDefinition[] = [];
-      for (const found of await askedQuickly(held.id, { active: true })) {
+      const asking: string[] = [];
+      for (const found of await askedQuickly(held.id, { active: true, asking: true })) {
+        if (found.state === "asking") asking.push(found.host.device);
         if (!found.creates) continue;
         for (const model of found.models) {
           models.push({ id: `${found.host.device}/${model.provider}/${model.modelId}`, workspaceId: held.id, name: model.name, provider: model.provider, modelId: model.modelId,
             connectorId: found.host.device, connectorOwnerId: found.host.person });
         }
       }
-      return { models };
+      return { models, ...(asking.length ? { asking } : {}) };
     },
     "GET /api/sessions": async ({ query }) => {
       const asked = (query.get("archived") ?? "").split(",").filter(Boolean);

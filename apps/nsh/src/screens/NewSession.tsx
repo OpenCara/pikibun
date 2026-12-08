@@ -10,7 +10,7 @@ import { HostDirectoryPicker } from "../components/HostDirectoryPicker";
 import { Checkbox, TextField } from "../form";
 import { Composer } from "../components/Composer";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
-import { HostDetails, UnsandboxedHost } from "../hosts";
+import { hostAsking, HostDetails, UnsandboxedHost } from "../hosts";
 import { useAppData, type AutoPreference } from "../lib/app-data";
 import { createAutoMode } from "../lib/auto-mode";
 import { createAttachments, createFileOptions, encodeImages, handOverAttachments, imagesUnavailable, withFilesNote } from "../lib/attachments";
@@ -85,8 +85,17 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const { user } = untracked(session);
   const data = useAppData();
   const workspacePath = `/api/workspaces/${segment(props.workspace.id)}`;
-  const models = createResource<{ models: ModelDefinition[] }>(() => `${workspacePath}/models`, 10_000, { kept: true });
-  const connections = createResource<{ connectors: ConnectorInfo[] }>(() => `${workspacePath}/connectors`, 10_000, { kept: true });
+  let modelsAsking: () => boolean = () => false;
+  const models = createResource<{ models: ModelDefinition[]; asking?: string[] }>(() => `${workspacePath}/models`, () => (modelsAsking() ? 2_000 : 10_000), {
+    kept: true,
+    complete: value => !value.asking?.length,
+    merge: (next, previous) => (next.asking?.length
+      ? { ...next, models: [...next.models, ...previous.models.filter(model => model.connectorId !== undefined && next.asking!.includes(model.connectorId) && !next.models.some(item => item.id === model.id))] }
+      : next),
+  });
+  modelsAsking = computed(() => Boolean(models.data()?.asking?.length));
+  const connections = createResource<{ connectors: ConnectorInfo[] }>(() => `${workspacePath}/connectors`, 10_000,
+    { kept: true, complete: value => !value.connectors.some(hostAsking) });
   const repos = createResource<WorkspaceRepositoryList>(() => `${workspacePath}/repositories`);
   const extensionHosts = createResource<{ extensions: { source: string; enabled: boolean }[]; hosts: { id: string; availability?: Record<string, { status: string }> }[] }>(
     () => (props.workspace.personal ? null : `${workspacePath}/extensions`), 30_000);
@@ -112,7 +121,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     .map(([id, ref]) => ({ id, ...(ref.trim() ? { ref: ref.trim() } : {}) }));
   const refError = () => (startRepositories().some(item => item.ref && !/^(?![-/])(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(item.ref)) ? "A branch, tag or commit is letters, digits, dots, dashes, underscores and slashes." : "");
   const hosts = computed(() => {
-    const offering = new Set((modelList() ?? []).map(model => model.connectorId));
+    const offering = new Set([...(modelList() ?? []).map(model => model.connectorId), ...(models.data()?.asking ?? [])]);
     return (connectors() ?? []).filter(host => offering.has(host.id) && !host.revokedAt)
       .sort((a, b) => Number(b.ownerId === user.id) - Number(a.ownerId === user.id));
   });

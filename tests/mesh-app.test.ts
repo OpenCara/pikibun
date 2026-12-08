@@ -704,6 +704,13 @@ test("an app that listed a host's sessions is told when they change, and a host 
     const off = rows.find(row => row.id === spare.device);
     assert.ok(off && !off.online && ["asking", "unreachable"].includes(off.mesh.state), `${path} shows the host that is off as not online yet: ${JSON.stringify(off?.mesh)}`);
   }
+  const modelsOf = createMeshDoor({ client: phone.client, askMs: 20_000, quickMs: 500 });
+  const started = Date.now();
+  const offering = await modelsOf.api<{ models: ModelDefinition[]; asking?: string[] }>(`/api/workspaces/${ws}/models`);
+  assert.ok(Date.now() - started < 10_000, `the models came after ${Date.now() - started} ms`);
+  assert.ok(offering.models.some(model => model.connectorId === shared.device), "with the models of the host that answered");
+  assert.ok(!offering.models.some(model => model.connectorId === spare.device), "and none of the host that is off");
+  assert.ok((offering.asking ?? []).every(device => device === spare.device), "naming as still asked only a host that hasn't answered");
 });
 
 test("a host stops telling a connection of a workspace's sessions only where it refused being told, never because it was slow", async t => {

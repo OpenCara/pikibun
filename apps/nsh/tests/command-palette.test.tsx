@@ -49,6 +49,19 @@ describe("the command palette", () => {
     expect(app.enabled("id:palette-command-chat-stop")).toBe(true);
   });
 
+  test("typing finds archived sessions too, which the list asks the hosts for only while something is typed", async () => {
+    const app = await desktop({
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, other], archived: { w1: 1 } } },
+      [`GET ${ORIGIN}/api/sessions?archived=*`]: { body: { sessions: [sessionRecord, other, archived], archived: { w1: 1 } } },
+    });
+    await app.keyboard.press("mod+k");
+    await app.waitFor("id:palette-input");
+    expect(app.requests().some(item => item.url.includes("archived="))).toBe(false);
+    await app.type("id:palette-input", "spike");
+    await app.waitFor("id:palette-session-s2");
+    expect(app.requests().some(item => item.url.endsWith("/api/sessions?archived=all"))).toBe(true);
+  });
+
   test("typing ranks the matching commands, then the sessions whose title matches, and choosing a session opens it", async () => {
     const app = await desktop();
     await app.keyboard.press("mod+k");
