@@ -132,18 +132,27 @@ function customRelays(iroh: Iroh, relays: readonly string[], tokens: Readonly<Re
   return iroh.RelayMode.custom(map);
 }
 
+export const LOOPBACK_BINDS = ["127.0.0.1:0", "[::1]:0"] as const;
+
 export function irohTransportOf(iroh: Iroh): MeshTransport {
   return {
     async open(options: MeshTransportOptions): Promise<MeshTransportEndpoint> {
       const { Endpoint, RelayMode, presetMinimal } = iroh;
       const alpn = Array.from(new TextEncoder().encode(options.alpn));
-      const builder = Endpoint.builder();
-      presetMinimal(builder);
-      builder.relayMode(options.relays === "default" ? RelayMode.defaultMode() : options.relays === "none" ? RelayMode.disabled() : customRelays(iroh, options.relays, options.tokens));
-      if (options.bind) builder.bindAddr(options.bind);
-      builder.alpns([alpn]);
-      builder.secretKey(Array.from(options.secret));
-      return new IrohEndpoint(iroh, await builder.bind(), alpn);
+      const bound = (binds: readonly string[]) => {
+        const builder = Endpoint.builder();
+        presetMinimal(builder);
+        builder.relayMode(options.loopback || options.relays === "none" ? RelayMode.disabled()
+          : options.relays === "default" ? RelayMode.defaultMode() : customRelays(iroh, options.relays, options.tokens));
+        for (const bind of binds) builder.bindAddr(bind);
+        builder.alpns([alpn]);
+        builder.secretKey(Array.from(options.secret));
+        return builder.bind();
+      };
+      if (!options.loopback) return new IrohEndpoint(iroh, await bound(options.bind ? [options.bind] : []), alpn);
+      if (options.bind !== undefined) throw new Error("An endpoint on this computer's loopback addresses chooses no other address to listen on");
+      const endpoint = await bound(LOOPBACK_BINDS).catch(() => bound(LOOPBACK_BINDS.slice(0, 1)));
+      return new IrohEndpoint(iroh, endpoint, alpn);
     },
   };
 }

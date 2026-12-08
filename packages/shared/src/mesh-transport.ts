@@ -21,6 +21,7 @@ export interface MeshTransportOptions {
   relays: MeshRelays;
   tokens?: Readonly<Record<string, string>>;
   bind?: string;
+  loopback?: boolean;
   streams?: number;
 }
 
