@@ -69,10 +69,10 @@ rm -rf "$backup"
 mkdir -p "$backup"
 chmod 700 "$backup"
 for file in "$bin" "$etc/relay.toml" "$etc/env" "$unit"; do
-  [ -e "$file" ] && cp -p "$file" "$backup/$(basename "$file")"
+  if [ -e "$file" ]; then cp -p "$file" "$backup/$(basename "$file")"; else printf '%s\n' "$file" >> "$backup/absent"; fi
 done
 
-install_file() { # source destination mode
+install_file() {
   local tmp
   mkdir -p "$(dirname "$2")"
   tmp=$(mktemp "$2.XXXXXX")
@@ -80,7 +80,7 @@ install_file() { # source destination mode
   chmod "$3" "$tmp"
   mv -f "$tmp" "$2"
 }
-install_all() { # directory holding iroh-relay, relay.toml, env, iroh-relay.service
+install_all() {
   [ -e "$1/iroh-relay" ] && install_file "$1/iroh-relay" "$bin" 755
   [ -e "$1/relay.toml" ] && install_file "$1/relay.toml" "$etc/relay.toml" 644
   [ -e "$1/env" ] && install_file "$1/env" "$etc/env" 600
@@ -109,21 +109,21 @@ cp "$stage/env.new" "$stage/next/env"
 cp "$stage/iroh-relay.service" "$stage/next/iroh-relay.service"
 mkdir -p "$state"
 install_all "$stage/next"
-systemctl daemon-reload
-systemctl enable --quiet "$service"
-systemctl restart "$service"
 
-if healthy; then
+if systemctl daemon-reload && systemctl enable --quiet "$service" && systemctl restart "$service" && healthy; then
   echo "iroh-relay $version answers https://$hostname/ping on this computer ($access)."
   exit 0
 fi
 
-echo "iroh-relay didn't answer https://$hostname/ping within ${timeout}s. Its latest logs:" >&2
+echo "iroh-relay didn't start or didn't answer https://$hostname/ping within ${timeout}s. Its latest logs:" >&2
 journalctl -u "$service" -n 50 --no-pager >&2 || true
 if [ -n "$(ls -A "$backup")" ]; then
   echo "Going back to the previous files" >&2
   install_all "$backup"
-  systemctl daemon-reload
+  if [ -f "$backup/absent" ]; then
+    while IFS= read -r file; do rm -f "$file"; done < "$backup/absent"
+  fi
+  systemctl daemon-reload || true
   systemctl restart "$service" || true
   if healthy; then echo "The previous relay answers again." >&2; else echo "The previous relay doesn't answer either." >&2; fi
 fi

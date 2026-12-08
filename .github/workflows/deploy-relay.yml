@@ -30,7 +30,8 @@ permissions:
   contents: read
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04's glibc (2.39) is older than the relay server's (Debian 13, 2.41), so what it builds runs there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment:
       name: production
@@ -79,20 +80,26 @@ jobs:
         run: |
           version=$(sed -n 's/^ARG IROH_RELAY_VERSION=\(.*\)$/\1/p' deploy/relay/Dockerfile)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::deploy/relay/Dockerfile names no IROH_RELAY_VERSION."; exit 1; }
+          rust=$(sed -n 's/^ARG RUST_IMAGE=rust:\([0-9][0-9.]*\)-.*$/\1/p' deploy/relay/Dockerfile)
+          [[ "$rust" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::deploy/relay/Dockerfile names no rust:X.Y.Z RUST_IMAGE."; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
       - name: Cached iroh-relay
         if: steps.config.outputs.configured == 'true'
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/iroh-relay-bin
-          key: iroh-relay-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}
-      # As the Dockerfile and CI build it: crates.io, with the crate's own lock file.
+          key: iroh-relay-bin-ubuntu-24.04-${{ runner.arch }}-${{ steps.version.outputs.version }}-rust-${{ steps.version.outputs.rust }}
+      # As the Dockerfile builds it: crates.io, with the crate's own lock file, and the Rust release its image names.
       - name: Build iroh-relay
         if: steps.config.outputs.configured == 'true' && steps.cache.outputs.cache-hit != 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: cargo install iroh-relay --version "$VERSION" --features server --locked --root ~/iroh-relay-bin
+          RUST: ${{ steps.version.outputs.rust }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --no-self-update
+          cargo "+$RUST" install iroh-relay --version "$VERSION" --features server --locked --root ~/iroh-relay-bin
       - name: Join the tailnet
         if: steps.config.outputs.configured == 'true'
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4

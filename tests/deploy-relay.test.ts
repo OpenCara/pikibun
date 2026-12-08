@@ -22,7 +22,7 @@ async function fixture(t: TestContext) {
   await mkdir(root);
   await mkdir(bin);
   const stub = (name: string, body: string) => writeFile(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\n${body}`, { mode: 0o755 });
-  await stub("systemctl", `if [ "$1" = is-active ]; then [ -f "${dir}/active" ]; exit $?; fi\nif [ "$1" = restart ]; then touch "${dir}/active"; fi\nexit 0\n`);
+  await stub("systemctl", `if [ "$1" = is-active ]; then [ -f "${dir}/active" ]; exit $?; fi\nif [ "$1" = restart ]; then if [ -f "${dir}/restart-fails" ] && grep -q shared_token "${root}/etc/iroh-relay/relay.toml"; then exit 1; fi; touch "${dir}/active"; fi\nexit 0\n`);
   await stub("curl", `if [ -f "${dir}/broken" ] && grep -q 'contact = "broken@example.com"' "${root}/etc/iroh-relay/relay.toml"; then exit 7; fi\nexit 0\n`);
   await stub("journalctl", "exit 0\n");
   await stub("useradd", "exit 0\n");
@@ -115,4 +115,18 @@ test("a relay that doesn't answer after the deploy is put back to the previous f
   assert.match(result.stderr, /The previous relay answers again/);
   assert.equal(await f.read("etc/iroh-relay/relay.toml"), before);
   assert.equal((await f.calls()).filter(call => call === "systemctl restart iroh-relay").length, 2);
+});
+
+test("a restart systemd refuses is put back too, and a file the deploy added where there was none is removed", { skip }, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.run("everyone")).status, 0);
+  const before = await f.read("etc/iroh-relay/relay.toml");
+  await rm(join(f.root, "etc/iroh-relay/env"));
+  await writeFile(join(f.dir, "restart-fails"), "");
+  const result = await f.run("token", { token: TOKEN });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, /didn't start or didn't answer/);
+  assert.match(result.stderr, /The previous relay answers again/);
+  assert.equal(await f.read("etc/iroh-relay/relay.toml"), before);
+  await assert.rejects(stat(join(f.root, "etc/iroh-relay/env")), "the env the deploy wrote is gone again");
 });
