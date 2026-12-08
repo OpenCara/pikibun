@@ -736,6 +736,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
           ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true, hostDirectories: true, hostDirectoryBrowser: true,
           hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, fakeIpTunnels: true, ...(sandboxed ? { ownerHostSessions: true } : {}),
+          builtinExtensions: true, ...(said.extensions && typeof said.extensions === "object" ? { extensions: true, requiredExtensions: true } : {}),
+          ...(said.extensionModels === true ? { extensionModels: true } : {}), ...(said.modelCalls === true ? { modelCalls: true } : {}),
           hostMigration: sandboxed && said.platform === "linux" },
       };
     }));

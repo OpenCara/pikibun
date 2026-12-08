@@ -210,10 +210,18 @@ export class LocalConnector {
     await this.provideModels(config).catch(() => {});
   }
 
+  private takesExtensionModels(): boolean {
+    return this.options.extensionModels !== false && typeof this.options.localModels.provide === "function" && this.hostExtensions !== undefined;
+  }
+
+  private takesModelCalls(): boolean {
+    return this.options.extensionModelCalls !== false && this.options.localModels.modelRegistry !== undefined && this.hostExtensions !== undefined;
+  }
+
   private async provideModels(config: HostConfig): Promise<void> {
     const extensions = this.hostExtensions;
     const { localModels } = this.options;
-    if (this.options.extensionModels === false || typeof localModels.provide !== "function" || !extensions) return;
+    if (!this.takesExtensionModels() || typeof localModels.provide !== "function" || !extensions) return;
     const { sources, missing } = providerSources({ modelExtensions: config.modelExtensions }, extensions.loaded);
     let results: ProvidedModels[];
     try { results = [...await localModels.provide(sources), ...missing]; }
@@ -243,6 +251,7 @@ export class LocalConnector {
           config: await settings.config(), models: all.filter(model => !disabled(model)), disabledModels: all.filter(disabled),
           platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
           grants: await settings.grants(), ...(extensions ? { extensions: extensions.describedReport() } : {}),
+          ...(this.takesExtensionModels() ? { extensionModels: true as const } : {}), ...(this.takesModelCalls() ? { modelCalls: true as const } : {}),
         };
       },
       config: () => settings.config(),

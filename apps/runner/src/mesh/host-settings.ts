@@ -46,6 +46,8 @@ export interface HostDescription {
   hardware?: HostHardware;
   grants: HostGrant[];
   extensions?: HostExtensionsReport;
+  extensionModels?: true;
+  modelCalls?: true;
 }
 
 export interface HostFacet {
