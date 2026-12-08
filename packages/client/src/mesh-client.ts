@@ -47,6 +47,7 @@ const RECOVERED_WAIT_MS = 3_000;
 const LIST_TIMEOUT = 8_000;
 const KEY_ATTEMPTS = 4;
 const FOLLOW_RESTARTS = 3;
+const HERE_WAIT_MS = 300;
 
 export interface MeshClientOptions {
   transport: MeshTransport;
@@ -525,7 +526,7 @@ export class MeshClient {
     this.#syncing ??= (async () => {
       try {
         if (!await this.logs.known()) return { peers: 0, reached: 0, added: 0 };
-        await this.here();
+        await Promise.race([this.here(), new Promise(resolve => { unreferenced(setTimeout(resolve, HERE_WAIT_MS)); })]);
         const synced = await this.logs.sync();
         this.#attended = new Set(await this.attending().catch(() => []));
         if (!this.#closed) void this.sharePreferences().catch(error => this.#report("Passing private preferences to this person's hosts failed", error));

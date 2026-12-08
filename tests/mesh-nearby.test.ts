@@ -448,6 +448,39 @@ test("an app that reached the host elsewhere first moves to loopback once the ol
   }
 });
 
+test("a route that didn't answer is tried again after five minutes", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  let clock = 1_000_000;
+  const phone = await MeshEndpoint.open({ transport: irohTransport(), secret: randomBytes(32), ...loopback, now: () => clock });
+  t.after(() => phone.close());
+  assert.ok(phone.local(laptop.device, ["127.0.0.1:9"]));
+  await phone.ping(laptop.address(), { timeoutMs: 10_000 });
+  assert.ok(!phone.local(laptop.device, ["127.0.0.1:9"]));
+  clock += 4 * 60_000;
+  assert.ok(!phone.local(laptop.device, ["127.0.0.1:9"]), "not within five minutes");
+  clock += 2 * 60_000;
+  assert.ok(phone.local(laptop.device, ["127.0.0.1:9"]), "and again after");
+});
+
+test("a host that opens its main endpoint again keeps what came in on loopback, and takes more there meanwhile", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const phone = await app(t, "Phone", { port: laptop.nearbyPort!, ports: 1 });
+  await phone.here();
+  const dead = { device: laptop.device, direct: ["127.0.0.1:9"] };
+  const first = await phone.endpoint.ping(dead, { timeoutMs: 10_000 });
+  assert.ok(laptop.loopback().includes(first.path.address!));
+  const reopening = laptop.endpoint.reopen("none");
+  const tablet = await app(t, "Tablet", { port: laptop.nearbyPort!, ports: 1 });
+  await tablet.here();
+  const during = await tablet.endpoint.ping(dead, { timeoutMs: 10_000 });
+  assert.ok(await reopening);
+  assert.ok(laptop.loopback().includes(during.path.address!), "a device on this computer was taken on loopback while the main endpoint was opened again");
+  const after = await phone.endpoint.ping(dead, { timeoutMs: 10_000 });
+  assert.equal(after.path.address, first.path.address, "and the connection made before is the one still used");
+  assert.ok(laptop.endpoint.connected().some(item => item.device === phone.device), "the host still holds it");
+  assert.deepEqual(await phone.here(), [laptop.device], "and its route is still taken");
+});
+
 test("a route on this computer that doesn't answer is given up quickly, for the host's other addresses, and not tried again", bounded, async t => {
   const laptop = await host(t, "Laptop");
   const phone = await app(t, "Phone");
@@ -459,6 +492,13 @@ test("a route on this computer that doesn't answer is given up quickly, for the 
   assert.ok(!phone.endpoint.local(laptop.device, ["127.0.0.1:9"]), "the route that didn't answer isn't taken again");
   assert.ok(!phone.endpoint.local(laptop.device, ["10.0.0.1:4433"]), "nor one that isn't on this computer");
   assert.ok(!phone.endpoint.local(phone.device, laptop.loopback()), "nor one to itself");
+  assert.ok(phone.endpoint.local(laptop.device, ["127.0.0.1:10"]));
+  const pinging = phone.endpoint.ping(laptop.address(), { timeoutMs: 10_000 });
+  assert.ok(phone.endpoint.local(laptop.device, ["127.0.0.1:10"]), "the route is looked up again while it is dialled");
+  await pinging;
+  const again = Date.now();
+  await phone.endpoint.ping(laptop.address(), { timeoutMs: 10_000 });
+  assert.ok(Date.now() - again < 1_000, "and the route looked up again is given up with the one that failed");
   const stranger = (await newDeviceKey()).publicKey;
   await assert.rejects(phone.endpoint.ping({ device: stranger }, { timeoutMs: 5_000 }), refused(502, /nowhere to reach/));
   assert.ok(phone.endpoint.local(stranger, ["127.0.0.1:9"]), "the same route to another device is another route");
