@@ -57,6 +57,7 @@ export interface AppData {
   archivedCount: (workspaceId?: string) => number;
   archivedShown: (workspaceId: string) => boolean;
   showArchived: (workspaceId: string, shown: boolean) => void;
+  searchArchived: (searcher: string, searching: boolean) => void;
   sessionsLoading: Accessor<boolean>;
   sessionsError: Accessor<string>;
   refreshSessions: () => Promise<void>;
@@ -87,8 +88,9 @@ export function createAppData(): AppData {
   const sideAskRequest = signal<SideAskRequest | null>(null);
   let working: Accessor<boolean> = () => false;
   const archivedShown = signal<readonly string[]>([]);
+  const searchers = signal<readonly string[]>([]);
   const sessionsPath = computed(() => {
-    const shown = archivedShown();
+    const shown = searchers().length ? ["all"] : archivedShown();
     return shown.length ? `/api/sessions?archived=${shown.map(encodeURIComponent).join(",")}` : "/api/sessions";
   });
   const sessions = createResource<{ sessions: SessionRecord[]; archived?: Record<string, number> }>(sessionsPath, () => (working() ? 10_000 : 30_000),
@@ -168,6 +170,10 @@ export function createAppData(): AppData {
         const others = current.filter(item => item !== workspaceId);
         return shown ? [...others, workspaceId] : others;
       });
+    },
+    searchArchived(searcher, searching) {
+      if (untracked(searchers).includes(searcher) === searching) return;
+      searchers.update(current => (searching ? [...current, searcher] : current.filter(item => item !== searcher)));
     },
     sessionsLoading: () => sessions.loading() && !sessions.data(),
     sessionsError: sessions.error,

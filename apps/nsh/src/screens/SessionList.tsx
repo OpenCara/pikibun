@@ -64,6 +64,8 @@ export function SessionList(props: {
   const data = useAppData();
   const menu = createSessionMenu();
   const query = signal("");
+  effect(() => data.searchArchived("session-list", Boolean(query().trim())));
+  cleanup(() => data.searchArchived("session-list", false));
   const collapsed = signal<readonly string[]>([]);
   const showHidden = signal(false);
   const hiddenIds = computed(() => new Set(data.workspaces().filter(item => item.hidden && !item.personal).map(item => item.id)));

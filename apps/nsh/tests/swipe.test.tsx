@@ -117,7 +117,10 @@ describe("swiping a session's row on a phone", () => {
 
   test("offers Unarchive on someone else's packed session to whoever manages it, as its host unpacks it as its owner", async () => {
     const packed = { ...sessionRecord, id: "s6", ownerId: "u2", title: "Packed spike", status: "archived", activity: "idle", packed: true };
-    const app = await phone({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, packed] } } });
+    const app = await phone({
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord], archived: { w1: 1 } } },
+      [`GET ${ORIGIN}/api/sessions?archived=*`]: { body: { sessions: [sessionRecord, packed], archived: { w1: 1 } } },
+    });
     await app.press("id:workspace-options-w1");
     await app.press("id:workspace-archived-w1");
     await app.waitFor("id:session-row-s6");

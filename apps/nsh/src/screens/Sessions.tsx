@@ -1,4 +1,4 @@
-import { computed, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord } from "../shared";
 import { pullRequestLabel } from "../components/PullRequest";
 import { createSessionMenu, RenameSheet } from "../components/SessionMenu";
@@ -18,6 +18,8 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
   const { user } = untracked(session);
   const menu = createSessionMenu();
   const query = signal("");
+  effect(() => data.searchArchived("sessions", Boolean(query().trim())));
+  cleanup(() => data.searchArchived("sessions", false));
   const showArchived = () => data.archivedShown("all");
   const limits = signal<Record<string, number>>({});
   const archivedCount = () => data.archivedCount();

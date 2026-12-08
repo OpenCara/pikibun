@@ -111,6 +111,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   const session = sessionId();
   const requests: MeshRequest[] = [
     { type: "sessions", person, workspace },
+    { type: "sessions", person, workspace, active: true },
     { type: "session-create", person, workspace, session, title: "Fix the parser", model: faux },
     { type: "session", person, session, action: "submit", body: true },
     { type: "session", person, session, action: "stop" },
@@ -119,7 +120,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   ];
   for (const request of requests) assert.deepEqual(parseMeshRequest(request), request);
   for (const invalid of [
-    { type: "sessions", person }, { type: "sessions", person: "short", workspace }, { type: "sessions", person, workspace, extra: 1 },
+    { type: "sessions", person }, { type: "sessions", person: "short", workspace }, { type: "sessions", person, workspace, extra: 1 }, { type: "sessions", person, workspace, active: false },
     { type: "session-create", person, workspace, session: "tooshort", title: "x", model: faux }, { type: "session-create", person, workspace, session, title: " ", model: faux },
     { type: "session-create", person, workspace, session, title: "x", model: { provider: "../x", modelId: "m" } }, { type: "session-create", person, workspace, session, title: "a\nb", model: faux },
     { type: "session", person, session, action: "create" }, { type: "session", person, session, action: "delete" }, { type: "session", person, session, action: "view", body: false },
@@ -131,6 +132,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   const answers: MeshResponse[] = [
     { type: "sessions", workspace, sessions: [summary], creates: true, models: [fauxModel] },
     { type: "sessions", workspace, sessions: [{ ...summary, activity: "waiting" }], creates: true, models: [] },
+    { type: "sessions", workspace, sessions: [summary], creates: true, models: [], archived: 3 },
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ ...fauxModel, thinkingLevels: ["off", "low", "high"], thinkingLevel: "high" }, { ...fauxModel, modelId: "faux-2", thinkingLevels: ["off"] }] },
     { type: "session", status: 200, body: { submissionId: "x" } },
     { type: "session", status: 403, body: null },
@@ -138,6 +140,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   for (const answer of answers) assert.deepEqual(parseMeshResponse(answer), answer);
   for (const invalid of [
     { type: "sessions", workspace, sessions: [{ ...summary, owner: "short" }], creates: true, models: [] }, { type: "sessions", workspace, sessions: [], creates: "yes", models: [] },
+    ...[-1, 1.5, "2"].map(archived => ({ type: "sessions", workspace, sessions: [], creates: true, models: [], archived })),
     ...["busy", "toString", 1, null].map(activity => ({ type: "sessions", workspace, sessions: [{ ...summary, activity }], creates: true, models: [] })),
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ provider: "faux", modelId: "m" }] }, { type: "session", status: 99, body: {} }, { type: "session", status: 200 },
     ...[{ thinkingLevels: [] }, { thinkingLevels: ["huge"] }, { thinkingLevels: ["low", "low"] }, { thinkingLevels: "high" }, { thinkingLevel: "huge" },

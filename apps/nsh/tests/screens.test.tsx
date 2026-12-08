@@ -82,6 +82,32 @@ describe("private sessions on a computer", () => {
   });
 });
 
+describe("the lists the device kept", () => {
+  const kept = (person: string) => ({
+    "pikibun.keptLists": JSON.stringify({ person, lists: { "/api/sessions": { at: 1, text: JSON.stringify({ sessions: [{ ...sessionRecord, id: "k1", title: "Kept from last time" }] }) } } }),
+  });
+
+  test("show at once while the hosts haven't answered, and give way to their answer", async () => {
+    let answered = false;
+    const app = await open("../TestApp.tsx", { storage: { ...signedIn, ...kept("u1") }, platform: "macos", width: 1280, height: 820, network: server({
+      [`GET ${ORIGIN}/api/sessions`]: () => (answered ? { body: { sessions: [sessionRecord] } } : { status: 503, body: { error: "Not yet" } }),
+    }) });
+    await app.waitFor("id:session-row-k1");
+    answered = true;
+    await app.press("label:Try again");
+    await app.waitFor("id:session-row-s1");
+    expect(app.shows("id:session-row-k1")).toBe(false);
+  });
+
+  test("are another person's to nobody else", async () => {
+    const app = await open("../TestApp.tsx", { storage: { ...signedIn, ...kept("someone-else") }, platform: "macos", width: 1280, height: 820, network: server({
+      [`GET ${ORIGIN}/api/sessions`]: { status: 503, body: { error: "Not yet" } },
+    }) });
+    await app.waitFor("label:Try again");
+    expect(app.shows("id:session-row-k1")).toBe(false);
+  });
+});
+
 describe("every session", () => {
   test("lists them by workspace, searchable, and opens one", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
@@ -89,8 +115,10 @@ describe("every session", () => {
     await app.press("id:all-sessions");
     await app.waitFor("id:sessions-row-s1");
     expect(app.shows("id:sessions-row-s2")).toBe(false);
+    expect(app.requests().some(item => item.url.includes("archived="))).toBe(false);
     await app.press("id:sessions-archived");
     await app.waitFor("id:sessions-row-s2");
+    expect(app.requests().some(item => item.url.endsWith("/api/sessions?archived=all"))).toBe(true);
     await app.type("id:sessions-search", "flaky");
     await app.waitUntil(() => !app.shows("id:sessions-row-s2"));
     await app.press("id:sessions-row-s1");
