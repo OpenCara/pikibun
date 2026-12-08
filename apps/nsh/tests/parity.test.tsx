@@ -431,6 +431,22 @@ describe("a new session", () => {
     expect(answered.texts().join(" ")).not.toContain("Checking ada-mac");
   });
 
+  test("a host still being checked is asked again every two seconds, and shows as soon as it answers", async () => {
+    const asking = { ...host, online: false, mesh: { state: "asking", creates: false } };
+    let answered = false;
+    const app = await open("../TestApp.tsx", { storage: signedIn, clock: {}, network: server({
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: () => ({ body: { connectors: [answered ? host : asking] } }),
+      [`GET ${ORIGIN}/api/workspaces/w1/models`]: () => (answered ? { body: { models: [
+        { id: "m1", workspaceId: "w1", name: "Claude Sonnet", connectorId: "c1", provider: "anthropic", modelId: "claude-sonnet" },
+      ] } } : { body: { models: [], asking: ["c1"] } }),
+    }) });
+    await app.press("id:new-session");
+    await app.waitFor("text:Checking ada-mac");
+    answered = true;
+    await app.clock!.runFor(3_000);
+    await app.waitUntil(() => !app.texts().join(" ").includes("Checking ada-mac"));
+  });
+
   test("with auto mode on, the member still picks the host and Auto leaves the first message's model to the host's evaluator", async () => {
     const opus = { provider: "anthropic", modelId: "claude-opus", name: "Claude Opus", thinkingLevels: ["off", "low", "medium", "high"] };
     const own = { ...host, models: [...host.models, opus] };

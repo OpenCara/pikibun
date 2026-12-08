@@ -653,14 +653,35 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   const described = new Map<string, { at: number; found: Promise<Record<string, unknown> | undefined> }>();
+  const lastDescribed = new Map<string, Record<string, unknown>>();
 
   function describedHost(host: OwnHost): Promise<Record<string, unknown> | undefined> {
     const known = described.get(host.device);
     if (known && now() - known.at < DESCRIBED_MS) return known.found;
     const found = !host.address ? Promise.resolve(undefined) : client.askOwn(host.device, "host", undefined, { timeoutMs: Math.min(askMs, DESCRIBE_MS) })
       .then(answer => (answer.status === 200 && answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : undefined), () => undefined);
-    described.set(host.device, { at: now(), found });
+    const entry = { at: now(), found };
+    described.set(host.device, entry);
+    void found.then(said => {
+      if (described.get(host.device) !== entry) return;
+      if (said) lastDescribed.set(host.device, said); else lastDescribed.delete(host.device);
+    });
     return found;
+  }
+
+  async function describedQuickly(host: OwnHost): Promise<Record<string, unknown> | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<"waited">(done => { timer = setTimeout(() => done("waited"), quickMs); });
+    try {
+      const said = await Promise.race([describedHost(host), waited]);
+      return said === "waited" ? lastDescribed.get(host.device) : said;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function describeOwnHosts(): void {
+    void client.ownHosts().then(hosts => { for (const host of hosts) void describedHost(host); }, () => undefined);
   }
 
   function hostReport(said: Record<string, unknown> | undefined): HostExtensionsReport | undefined {
@@ -697,7 +718,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const own = new Map((await client.ownHosts()).map(host => [host.device, host]));
     return Promise.all(rows.map(async row => {
       const host = own.get(row.id);
-      const said = host ? await describedHost(host) : undefined;
+      const said = host ? await describedQuickly(host) : undefined;
       if (!said) return row;
       const sandboxed = said.sandbox === true && said.unsandboxed !== true;
       return {
@@ -1534,6 +1555,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return toolGroups(held.id);
     },
     "GET /api/connectors": async () => {
+      describeOwnHosts();
       const mine = await identity();
       const hosts = new Map<string, MeshHost>();
       const listed = await workspaces();
@@ -1544,7 +1566,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           const known = hosts.get(row.id);
           if (known) hosts.set(row.id, { ...known, online: known.online || row.online, models: known.models.length ? known.models : row.models,
             workspaceIds: [...known.workspaceIds, ...row.workspaceIds], connectedWorkspaceIds: [...(known.connectedWorkspaceIds ?? []), workspace.id],
-            mesh: { ...(known.mesh.state === "listed" ? known.mesh : row.mesh), ...(known.mesh.offers || row.mesh.offers ? { offers: { ...known.mesh.offers, ...row.mesh.offers } } : {}) } });
+            mesh: { ...(known.mesh.state === "listed" || row.mesh.state === "asking" ? known.mesh : row.mesh), ...(known.mesh.offers || row.mesh.offers ? { offers: { ...known.mesh.offers, ...row.mesh.offers } } : {}) } });
           else hosts.set(row.id, row);
         }
       }
@@ -1840,6 +1862,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { told };
     },
     "GET /api/workspaces/:workspace/connectors": async ({ params }) => {
+      describeOwnHosts();
       const held = await state(params.workspace!);
       return { connectors: await withSettings((await askedQuickly(held.id, { active: true, asking: true })).map(found => hostRow(found, held.id)), false) };
     },

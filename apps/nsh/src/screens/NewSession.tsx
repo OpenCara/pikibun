@@ -10,7 +10,7 @@ import { HostDirectoryPicker } from "../components/HostDirectoryPicker";
 import { Checkbox, TextField } from "../form";
 import { Composer } from "../components/Composer";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
-import { hostAsking, HostDetails, UnsandboxedHost } from "../hosts";
+import { createConnections, hostAsking, HostDetails, UnsandboxedHost } from "../hosts";
 import { useAppData, type AutoPreference } from "../lib/app-data";
 import { createAutoMode } from "../lib/auto-mode";
 import { createAttachments, createFileOptions, encodeImages, handOverAttachments, imagesUnavailable, withFilesNote } from "../lib/attachments";
@@ -94,8 +94,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
       : next),
   });
   modelsAsking = computed(() => Boolean(models.data()?.asking?.length));
-  const connections = createResource<{ connectors: ConnectorInfo[] }>(() => `${workspacePath}/connectors`, 10_000,
-    { kept: true, complete: value => !value.connectors.some(hostAsking) });
+  const connections = createConnections(() => `${workspacePath}/connectors`);
   const repos = createResource<WorkspaceRepositoryList>(() => `${workspacePath}/repositories`);
   const extensionHosts = createResource<{ extensions: { source: string; enabled: boolean }[]; hosts: { id: string; availability?: Record<string, { status: string }> }[] }>(
     () => (props.workspace.personal ? null : `${workspacePath}/extensions`), 30_000);
