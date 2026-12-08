@@ -38,7 +38,7 @@ import type { WorkspaceConnection } from "../../shared/src/workspace-connections
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
 import type { HostConfig } from "../../shared/src/host-config";
-import { extensionAvailability, parseHostExtensionsReport, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
+import { extensionAvailability, hostRunsExtension, parseHostExtensionsReport, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
 import type { HostHardware } from "../../shared/src/hardware";
@@ -1066,7 +1066,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         const mine = own.get(host.device);
         const report = hostReport(mine ? await describedHost(mine) : undefined);
         if (!report) return row;
-        const availability: Record<string, ExtensionAvailability> = Object.fromEntries(extensions.map(extension => [extension.source,
+        const availability: Record<string, ExtensionAvailability> = Object.fromEntries(extensions.filter(extension => hostRunsExtension(extension.source)).map(extension => [extension.source,
           extensionAvailability(extension.source, report.installed, { ...(extension.integrity ? { integrity: extension.integrity } : {}), autoCache: report.autoCache === true })]));
         return { ...row, report, reportedAt: new Date(now()).toISOString(), availability };
       }));
@@ -1565,7 +1565,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         if (!workspace.personal && !listed) return undefined;
         const held = await state(workspace.id).catch(() => undefined);
         if (!held) return undefined;
-        const extensions = workspaceExtensions(held.state).filter(item => item.enabled).map(item => ({
+        const extensions = workspaceExtensions(held.state).filter(item => item.enabled && hostRunsExtension(item.source)).map(item => ({
           source: item.source,
           availability: extensionAvailability(item.source, report?.installed ?? [], { ...(item.integrity ? { integrity: item.integrity } : {}), autoCache: report?.autoCache === true }),
         }));

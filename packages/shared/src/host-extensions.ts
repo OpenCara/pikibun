@@ -85,6 +85,10 @@ export function isPikiExtensionSource(source: string): boolean {
   return source.startsWith("piki:");
 }
 
+export function hostRunsExtension(source: string): boolean {
+  return pikiExtension(source)?.controlPlane !== true;
+}
+
 export function normalizeExtensionSource(spec: string): string {
   return extensionSourceString(parseExtensionSourceSpec(spec));
 }
