@@ -5,7 +5,7 @@ import {
   validDirectAddress, validRelayUrl,
   type MeshAddress, type MeshEndpointRequest, type MeshFrame, type MeshHandledRequest, type MeshRequest, type MeshResponse,
 } from "./mesh.js";
-import { pathAddress } from "./mesh-network.js";
+import { LOCAL_ROUTES, loopbackAddress, pathAddress } from "./mesh-network.js";
 import { connectionProofLimits, newProofNonce, verifyConnectionProof, type ConnectionChallenge, type ConnectionProof } from "./mesh-proof.js";
 import { relayTokens } from "./mesh-relays.js";
 import type {
@@ -32,6 +32,8 @@ const CHALLENGE_MS = connectionProofLimits.challengeSeconds * 1000;
 const RENEW_MS = connectionProofLimits.renewSeconds * 1000;
 const HINT_MS = 60 * 60_000;
 const HINTS = 256;
+const LOCAL_DIAL_MS = 1_500;
+const UNREACHED_MS = 5 * 60_000;
 const CLOSED = 0;
 const REFUSED = 1;
 const NEWLINE = 10;
@@ -69,6 +71,7 @@ export interface MeshEndpointOptions {
   relays?: MeshRelays;
   relayToken?: string;
   bind?: string;
+  loopback?: boolean;
   prover?: MeshProver;
   onAddress?(address: MeshAddress): void;
   handle?(request: MeshHandledRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> | MeshResponse | void;
@@ -208,6 +211,7 @@ interface Link {
   readonly connection: MeshConnection;
   readonly key: string;
   readonly dialled: boolean;
+  readonly loopback?: boolean;
   readonly gone: AbortController;
   watches: number;
   pipes: number;
@@ -228,6 +232,8 @@ export class MeshEndpoint {
   readonly #links = new Map<MeshConnection, Link>();
   readonly #dialed = new Map<string, Promise<Link>>();
   readonly #hints = new Map<string, { direct: string[]; until: number }>();
+  readonly #locals = new Map<string, { direct: string[]; until: number }>();
+  readonly #unreachedLocally = new Map<string, number>();
   readonly #report: MeshReport;
   readonly #called: string;
   readonly #now: () => number;
@@ -238,6 +244,8 @@ export class MeshEndpoint {
   #published?: MeshAddress;
   #closing?: Promise<void>;
   #serving: Promise<void>;
+  #loopback?: MeshTransportEndpoint;
+  #loopbackServing?: Promise<void>;
   #relays: MeshRelays;
   #reopening?: Promise<boolean>;
   #swapping?: Promise<void>;
@@ -271,8 +279,34 @@ export class MeshEndpoint {
     if (options.secret.length !== 32) throw new Error("A device key's secret is 32 bytes");
     const relays = MeshEndpoint.#relaysOf(options.relays);
     const mesh = new MeshEndpoint(await MeshEndpoint.#opening(options, relays), options, relays);
+    if (options.loopback) await mesh.#openLoopback();
     if (options.onAddress) mesh.#watch = mesh.endpoint.watchAddress(() => mesh.#publish());
     return mesh;
+  }
+
+  async #openLoopback(): Promise<void> {
+    let opened: MeshTransportEndpoint;
+    try { opened = await this.options.transport.open({ secret: this.options.secret, alpn: MESH_ALPN, relays: "none", loopback: true, streams: meshLimits.streams }); }
+    catch (error) {
+      this.#report("Opening this endpoint on its computer's loopback addresses failed", error);
+      return;
+    }
+    if (this.#closing || base64url(opened.key) !== this.device) {
+      await opened.close().catch(() => {});
+      return;
+    }
+    this.#loopback = opened;
+    this.#loopbackServing = this.#acceptLoop(opened);
+  }
+
+  loopback(): string[] {
+    if (!this.#loopback || this.#closing) return [];
+    try { return [...new Set(this.#loopback.address().direct)].filter(loopbackAddress).slice(0, LOCAL_ROUTES); }
+    catch { return []; }
+  }
+
+  #serves(endpoint: MeshTransportEndpoint): boolean {
+    return endpoint === this.endpoint || (endpoint === this.#loopback && this.#loopback !== undefined);
   }
 
   relays(): MeshRelays {
@@ -300,7 +334,7 @@ export class MeshEndpoint {
 
   #busy(): boolean {
     if (this.#asking > 0) return true;
-    for (const link of this.#links.values()) if (link.pipes > 0 && !link.gone.signal.aborted) return true;
+    for (const link of this.#links.values()) if (link.pipes > 0 && !link.gone.signal.aborted && !link.loopback) return true;
     return false;
   }
 
@@ -318,7 +352,7 @@ export class MeshEndpoint {
       const previous = this.#relays;
       await this.#watch?.stop().catch(() => {});
       this.#watch = undefined;
-      for (const link of [...this.#links.values()]) this.#drop(link);
+      for (const link of [...this.#links.values()]) if (!link.loopback) this.#drop(link);
       for (const dialing of this.#dialed.values()) void dialing.then(link => this.#drop(link), () => {});
       this.#dialed.clear();
       await within(old.close(), CLOSE_TIMEOUT).catch((error: unknown) => this.#report("Closing the mesh endpoint to open it again failed", error));
@@ -375,6 +409,52 @@ export class MeshEndpoint {
     while (this.#hints.size > HINTS) this.#hints.delete(this.#hints.keys().next().value!);
   }
 
+  local(device: string, direct: readonly string[], forMs = HINT_MS): boolean {
+    const found = [...new Set(direct)].filter(loopbackAddress).slice(0, LOCAL_ROUTES);
+    if (!found.length || device === this.device || this.#unreachedNow(MeshEndpoint.#route(device, found))) return false;
+    this.#locals.delete(device);
+    this.#locals.set(device, { direct: found, until: this.#now() + forMs });
+    while (this.#locals.size > HINTS) this.#locals.delete(this.#locals.keys().next().value!);
+    return true;
+  }
+
+  static #route(device: string, direct: readonly string[]): string {
+    return `${device} ${[...direct].sort().join(" ")}`;
+  }
+
+  #local(device: string): string[] {
+    const route = this.#locals.get(device);
+    if (!route) return [];
+    if (route.until > this.#now()) return route.direct;
+    this.#locals.delete(device);
+    return [];
+  }
+
+  #unreachedNow(route: string): boolean {
+    const until = this.#unreachedLocally.get(route);
+    if (until === undefined) return false;
+    if (until > this.#now()) return true;
+    this.#unreachedLocally.delete(route);
+    return false;
+  }
+
+  #unreached(device: string, direct: readonly string[]): void {
+    const route = MeshEndpoint.#route(device, direct);
+    const kept = this.#locals.get(device);
+    if (kept && MeshEndpoint.#route(device, kept.direct) === route) this.#locals.delete(device);
+    this.#unreachedLocally.delete(route);
+    this.#unreachedLocally.set(route, this.#now() + UNREACHED_MS);
+    while (this.#unreachedLocally.size > HINTS) this.#unreachedLocally.delete(this.#unreachedLocally.keys().next().value!);
+  }
+
+  async #dialLocally(key: Uint8Array, device: string, direct: string[]): Promise<MeshConnection> {
+    try { return await within(this.endpoint.connect({ key, direct }), LOCAL_DIAL_MS, late => end(late)); }
+    catch (error) {
+      this.#unreached(device, direct);
+      throw error;
+    }
+  }
+
   #hinted(device: string): string[] {
     const hint = this.#hints.get(device);
     if (!hint) return [];
@@ -408,36 +488,37 @@ export class MeshEndpoint {
   }
 
   async #acceptLoop(endpoint: MeshTransportEndpoint): Promise<void> {
-    while (!this.#closing && this.endpoint === endpoint) {
+    while (!this.#closing && this.#serves(endpoint)) {
       let incoming: MeshIncoming | undefined;
       try { incoming = await endpoint.accept(); }
       catch (error) {
-        if (this.#closing || this.endpoint !== endpoint || this.#swapping) return;
+        if (this.#closing || !this.#serves(endpoint) || (this.#swapping && endpoint === this.endpoint)) return;
         this.#report("Accepting a mesh connection failed", error);
         await sleep(ACCEPT_RETRY_MS);
         continue;
       }
       if (!incoming) return;
-      if (this.#closing || this.#swapping || this.endpoint !== endpoint || this.options.prover || this.#accepted + this.#handshakes >= meshLimits.connections) {
+      const loopback = this.#loopback !== undefined && endpoint === this.#loopback;
+      if (this.#closing || (this.#swapping && !loopback) || !this.#serves(endpoint) || this.options.prover || this.#accepted + this.#handshakes >= meshLimits.connections) {
         try { incoming.refuse(); } catch { }
         continue;
       }
       this.#handshakes++;
-      void this.#accept(incoming);
+      void this.#accept(incoming, loopback);
     }
   }
 
-  async #accept(incoming: MeshIncoming): Promise<void> {
+  async #accept(incoming: MeshIncoming, loopback: boolean): Promise<void> {
     let connection: MeshConnection;
     try { connection = await incoming.accept(); }
     catch { return; }
     finally { this.#handshakes--; }
-    if (this.#closing || this.#swapping) return end(connection);
-    this.#link(connection, false);
+    if (this.#closing || (this.#swapping && !loopback)) return end(connection);
+    this.#link(connection, false, loopback);
   }
 
-  #link(connection: MeshConnection, dialled: boolean): Link {
-    const link: Link = { connection, key: base64url(connection.peer), dialled, gone: new AbortController(), watches: 0, pipes: 0 };
+  #link(connection: MeshConnection, dialled: boolean, loopback = false): Link {
+    const link: Link = { connection, key: base64url(connection.peer), dialled, gone: new AbortController(), watches: 0, pipes: 0, ...(loopback ? { loopback } : {}) };
     this.#links.set(connection, link);
     if (!dialled) this.#accepted++;
     void this.#serve(link);
@@ -639,8 +720,15 @@ export class MeshEndpoint {
     }
     for (const link of this.#links.values()) if (!link.dialled && link.key === to.device && !link.gone.signal.aborted) return { link, reused: true };
     const direct = [...new Set([...(to.direct ?? []), ...this.#hinted(to.device)])];
-    if (!to.relay && !direct.length) throw new MeshError(502, "That peer isn't connected, and its address names nowhere to reach it");
-    const dialing = this.endpoint.connect({ key: fromBase64url(to.device), ...(to.relay ? { relay: to.relay } : {}), direct }).then(async connection => {
+    const local = this.#local(to.device);
+    if (!to.relay && !direct.length && !local.length) throw new MeshError(502, "That peer isn't connected, and its address names nowhere to reach it");
+    const key = fromBase64url(to.device);
+    const elsewhere = (): Promise<MeshConnection> => {
+      if (!to.relay && !direct.length) throw new MeshError(502, "That peer didn't answer on this computer, and its address names nowhere else to reach it");
+      return this.endpoint.connect({ key, ...(to.relay ? { relay: to.relay } : {}), direct });
+    };
+    const opening = local.length ? this.#dialLocally(key, to.device, local).catch(elsewhere) : elsewhere();
+    const dialing = opening.then(async connection => {
       if (this.#closing) {
         end(connection);
         throw new MeshError(503, "The mesh endpoint is closed");
@@ -940,6 +1028,8 @@ export class MeshEndpoint {
       this.#dialed.clear();
       await settled("closing iroh's endpoint", this.endpoint.close());
       await settled("its accept loop", this.#serving);
+      await settled("closing its endpoint on its computer's loopback addresses", this.#loopback?.close());
+      await settled("that endpoint's accept loop", this.#loopbackServing);
     })();
     return this.#closing;
   }

@@ -217,6 +217,52 @@ Asked for after the above: each host's **network type** and **connection method*
 Nothing here is new to whoever can see it: the address is the device's own peer's, and the row is shown only to the
 person whose device holds the connection.
 
+## A host and an app on the same computer, over loopback
+
+Asked for after a Mac's host was reached by the app on that same Mac through `relay.pikibun.com`, at some 380 ms a
+request. The host had moved between networks (home Wi-Fi, another network, Tailscale, a fake-IP proxy's tunnel), and
+its endpoint went on naming `10.200.150.229:53613` and its Tailscale addresses at that port while no socket was
+bound there any more: every direct path failed, its own computer's included, and only the relay, over TCP, carried
+anything. Why iroh lost the socket wasn't found; this doesn't mend that. It gives a device on the host's own computer
+a path that no change of network touches.
+
+- **A host opens a second endpoint, with its own key, on `127.0.0.1` and `[::1]` alone, and no relay**
+  (`MeshEndpoint` with `loopback`, the transport's `loopback` option). It is opened where the host answers devices
+  nearby (`--no-discovery` opens none), and its connections are served as the main endpoint's are: one set of
+  connections, one handler, one limit. A failure to open it is reported and the host runs on without it. When the
+  main endpoint is opened again for other relays, the connections that came in on loopback are kept, and the
+  loopback endpoint goes on taking new ones meanwhile: only the main endpoint's own are dropped and refused. Its
+  addresses are in no address the host signs or tells devices nearby, and `pikibun mesh status` shows them, for
+  apps on this computer alone. Binding both loopback addresses keeps iroh from binding its default IPv6 socket on
+  every interface; where `::1` can't be bound, it binds `127.0.0.1` alone, and iroh its IPv6 default beside it.
+- **The host tells a device on its own computer where it is**: `GET /.well-known/pikibun-host/local` on its nearby
+  port, answered only to a connection from a loopback address (and, as the other path, a `Host` header no page could
+  have rebound), with `{"type":"pikibun-host-local","version":1,"device":…,"direct":[…]}`, at most four loopback
+  addresses. A connection from anywhere else is answered 404 there. A separate path keeps the nearby answer as it was,
+  so an app built before this, which reads that answer strictly, reads it still.
+- **An app looks on its own computer** (`MeshClient.here`, `findLocal`): it asks `127.0.0.1` on the four nearby ports
+  when it starts and before each sync, and keeps each answer as the device's **route on this computer** for an hour
+  (`MeshEndpoint.local`). A browser doesn't look. A connection from a page to `127.0.0.1` would be refused or need the
+  person's leave, and a browser is reached through a relay only.
+- **A route on this computer is dialled first, and alone**: with no relay and none of the host's other addresses,
+  for 1.5 seconds, then the host's address as before. Dialled together, the two endpoints that share the host's key
+  could both answer the one handshake, and iroh would take whichever answered first. Alone, the connection stays
+  on loopback: a check with the same app endpoint, connected first to the main endpoint through `relay.pikibun.com`
+  and then to the loopback one, kept every request of the next twelve seconds on `127.0.0.1` with no other path.
+  A route that doesn't answer is given up, with any copy of it looked up meanwhile, and isn't taken again for five
+  minutes (a host started again listens on other ports, which are taken at once). So a host in WSL, whose TCP
+  port Windows forwards to `localhost` but whose UDP it doesn't, costs a 1.5-second wait every five minutes at
+  most. A sync waits at most 0.3 seconds for the look, so ports where something drops loopback traffic slow it no
+  more than that.
+- **Nothing new is trusted.** The connection is iroh's, to the host's key, which the loopback endpoint proves as the
+  main one does: a process on the computer that answers the lookup in a host's name with its own port gets a dial it
+  can't finish. What it can do is make the app wait those 1.5 seconds once.
+- **A connection already made is kept.** A route learned while the app holds a connection to the host elsewhere
+  takes effect at the next dial, once that connection goes. An app looks as it starts, before its first dial in
+  most cases.
+- **What the app shows** is the path's address, so a host reached this way is **This computer · Direct** in
+  **Settings → Hosts**.
+
 ## What it doesn't protect against
 
 - **Whoever is on a host's network learns that a Pikibun host runs there**, its key, its device name and its
@@ -247,6 +293,14 @@ person whose device holds the connection.
 - An impostor that answers `host-token` in a host's name, given nothing after, never the token, and what it was
   given refused by the real host.
 - A host found nearby dialled at the address it answered with, where the address given named nowhere.
+- A host's loopback endpoint: its addresses loopback ones, apart from its main endpoint's and in no address it
+  signs; the route answered to a loopback connection and to no other, with a rebound name closed; the route read
+  strictly; `pikibun mesh status` showing it; none opened with discovery off. An app that looks on its computer
+  reaching the host there where every address the host names is dead, staying on loopback; one that reached it
+  elsewhere first moving to loopback once that connection went; a route that doesn't answer given up within the
+  time, for the host's other addresses, with a copy looked up while it was dialled, and not taken again until five
+  minutes on; none taken to the app itself or off loopback; a host opening its main endpoint again, keeping the
+  connection that came in on loopback and taking another there meanwhile.
 - The networks an app sweeps: its Wi-Fi with its own netmask, before a tunnel, and none of an iPhone's cellular ones,
   which iroh's sorted addresses put first; and the endpoint's addresses where the module lists no networks. The
   module's `networks()` is run on Linux by its own test; on an iPhone it was compiled by CI, not run.
@@ -269,6 +323,9 @@ person whose device holds the connection.
 - **A host's own discovery of hosts**, and joining a host to another person's by its token from the command line.
 - **ZeroTier's own peers' list**: a network wider than the /24 around the device is found only by an address named.
 - **IPv6 sweeps**: only IPv6 addresses named are asked.
+- **The loopback route in the native app**: `fetch` to `127.0.0.1` from Native Shell and the module's dial of a
+  loopback address were not run against a host; the Node.js binding stood in for the app's endpoint. Nor was a host
+  in WSL seen from a Windows app.
 - **The network and method against real networks**: the classification is checked on addresses
   (`tests/mesh-network.test.ts`), and a path's address only over loopback. The native module's address on its path
   was compiled by CI, not run against a host; and no relayed path was seen to give its relay's URL.

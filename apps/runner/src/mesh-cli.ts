@@ -478,6 +478,7 @@ async function status(directory: string, write: Write): Promise<void> {
   write(`Address ${encodeMeshAddress(address.address)}\n`);
   write(address.address.relay ? `  through the relay ${address.address.relay}\n` : "  through no relay: only peers that reach one of the addresses below find it\n");
   if (address.address.direct?.length) write(`  directly at ${address.address.direct.join(", ")}\n`);
+  if (address.local?.length) write(`  and, for apps on this computer alone, at ${address.local.join(", ")}\n`);
   write(`Running as process ${address.pid}; its address was last recorded on ${address.updatedAt}\n`);
 }
 
