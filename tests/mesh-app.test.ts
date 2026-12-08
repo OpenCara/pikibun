@@ -473,8 +473,10 @@ test("a host keeps its own settings, and changes them and its models for its per
   assert.equal(installed.done, true, "the app asks the person's own host to install an extension, and it is done when the host answers");
   assert.ok(installed.report?.installed.some(item => item.source === "npm:pi-team@1.0.0"));
   await put(ana.api, `/api/workspaces/${ws}/extensions`, { source: "npm:pi-team@1.0.0", enabled: true, tools: "automatic", settings: {} });
+  await put(ana.api, `/api/workspaces/${ws}/extensions`, { source: "piki:auto-mode", enabled: true, tools: "automatic", settings: {} });
   const listedAfter = (await ana.api<Reported>(`/api/workspaces/${ws}/extensions`)).hosts.find(item => item.id === mine.device)!;
   assert.equal(listedAfter.availability?.["npm:pi-team@1.0.0"]?.status, "installed");
+  assert.equal(listedAfter.availability?.["piki:auto-mode"], undefined, "auto mode runs in Pikibun itself: no host has it or lacks it");
   type HostPage = { role: string; fixed?: boolean; automaticTools: boolean; requests: unknown[]; report?: { installed: { source: string }[] };
     workspaces: { id: string; extensions: { source: string; availability: { status: string } }[] }[] };
   const page = await ana.api<HostPage>(`/api/connectors/${mine.device}/extensions`);
@@ -483,6 +485,7 @@ test("a host keeps its own settings, and changes them and its models for its per
   const team = page.workspaces.find(item => item.id === ws);
   assert.deepEqual(["npm:pi-team@1.0.0", "npm:pi-web-access@0.46.0"].map(source => team?.extensions.find(item => item.source === source)?.availability.status), ["installed", "missing"],
     "and which of each workspace's extensions it has");
+  assert.ok(!team?.extensions.some(item => item.source === "piki:auto-mode"), "leaving out those that run in Pikibun itself");
   const personal = page.workspaces.find(item => item.id !== ws);
   assert.equal(personal?.extensions.find(item => item.source === "npm:pi-web-access@0.46.0")?.availability.status, "missing",
     "its person's personal sessions are listed too: they run the starter set");

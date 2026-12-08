@@ -61,7 +61,9 @@ both want is fetched once (`HostExtensions` shares the fetch).
 The session's view tells the two cases apart: an extension the host is fetching is `fetching` (**Fetching** in the
 session's panel), and one it lacks and can't fetch is `missing`. That covers a host without the sandbox, a package
 with no digest, a `git:` source, another version, and a fetch that failed (`fetchFailed`, until it is tried again
-ten minutes later). The app warns twice:
+ten minutes later). An extension that runs in Pikibun itself (`controlPlane`, such as auto mode, `piki:auto-mode`)
+is neither: no host installs it, so none lacks it (`hostRunsExtension`), and it is left out of a host's availability
+and of the host's own Extensions page too. The app warns twice:
 
 - **Before a session starts**, the new-session form warns when the chosen host lacks some of the workspace's
   extensions, from what the Extensions page knows ([below](#what-a-host-says-it-has)). So it does this for the
