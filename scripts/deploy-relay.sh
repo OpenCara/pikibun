@@ -1,22 +1,4 @@
 #!/usr/bin/env bash
-# Installs iroh's relay as deploy/relay/iroh-relay.service runs it (docs/relays.md, "relay.pikibun.com"), on the relay's
-# server, as root: .github/workflows/deploy-relay.yml sends a directory holding this script, relay.toml,
-# iroh-relay.service, the iroh-relay binary it built and, for `token`, the token, and runs it there.
-#
-#   deploy-relay.sh STAGE VERSION ACCESS CONTACT
-#
-# STAGE     the directory sent: relay.toml, iroh-relay.service, iroh-relay and (ACCESS=token) token.
-# VERSION   the iroh-relay version the binary must report (deploy/relay/Dockerfile's IROH_RELAY_VERSION).
-# ACCESS    everyone: relay.toml's `access.shared_token = []` becomes `access = "everyone"` and /etc/iroh-relay/env
-#           holds no token; token: relay.toml is installed as it is and /etc/iroh-relay/env gives the relay
-#           IROH_RELAY_ACCESS_TOKEN, the token Pikibun's releases carry.
-# CONTACT   the address Let's Encrypt writes to, in place of relay.toml's change-me@example.com.
-#
-# It installs only what differs from what is installed (the binary when its version does), restarts the relay only
-# then, and waits for it to answer /ping over HTTPS on this computer. If it doesn't, it puts the previous files back,
-# restarts the relay with them and fails. The previous files are kept in /var/backups/iroh-relay.
-#
-# RELAY_ROOT (tests) puts every path under another directory; RELAY_HEALTH_TIMEOUT (60) is how long to wait, in seconds.
 set -euo pipefail
 
 stage=${1:?stage directory}
@@ -57,12 +39,10 @@ case "$access" in
   *) die "ACCESS must be everyone or token, not $access." ;;
 esac
 
-# The binary must run here, and be the version asked for, before anything is touched.
 chmod 755 "$stage/iroh-relay"
 built=$("$stage/iroh-relay" --version 2>&1) || die "The iroh-relay sent doesn't run on this computer: $built"
 [ "$built" = "iroh-relay $version" ] || die "The iroh-relay sent says '$built', not 'iroh-relay $version'."
 
-# What is to be installed, in the stage directory.
 open_access='s|^access\.shared_token = \[\]$|access = "everyone"|'
 [ "$access" = everyone ] || open_access=''
 sed -e "s|^contact = \"change-me@example.com\"$|contact = \"$contact\"|" -e "$open_access" "$stage/relay.toml" > "$stage/relay.toml.new"
@@ -85,7 +65,6 @@ if [ ${#changed[@]} -eq 0 ] && systemctl is-active --quiet "$service"; then
   exit 0
 fi
 
-# Keep what is installed now, to go back to.
 rm -rf "$backup"
 mkdir -p "$backup"
 chmod 700 "$backup"

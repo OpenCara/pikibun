@@ -21,7 +21,6 @@ async function fixture(t: TestContext) {
   const log = join(dir, "calls.log");
   await mkdir(root);
   await mkdir(bin);
-  // systemctl answers is-active from a file; curl fails while a file says the relay is broken.
   const stub = (name: string, body: string) => writeFile(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\n${body}`, { mode: 0o755 });
   await stub("systemctl", `if [ "$1" = is-active ]; then [ -f "${dir}/active" ]; exit $?; fi\nif [ "$1" = restart ]; then touch "${dir}/active"; fi\nexit 0\n`);
   await stub("curl", `if [ -f "${dir}/broken" ] && grep -q 'contact = "broken@example.com"' "${root}/etc/iroh-relay/relay.toml"; then exit 7; fi\nexit 0\n`);
