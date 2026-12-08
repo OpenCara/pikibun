@@ -126,8 +126,9 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
       .sort((a, b) => Number(b.ownerId === user.id) - Number(a.ownerId === user.id));
   });
   const thisComputerHost = () => { const ids = personal() ? thisComputerDevices() : []; return ids.length ? hosts().find(item => ids.includes(item.id) && item.online) : undefined; };
-  const manualHost = () => hosts().find(item => item.id === choice()) ?? thisComputerHost() ?? hosts().find(item => item.id === data.lastChat()?.connectorId)
-    ?? hosts().find(item => item.online) ?? hosts()[0];
+  const manualHost = () => hosts().find(item => item.id === choice()) ?? thisComputerHost()
+    ?? hosts().find(item => item.id === data.lastChat()?.connectorId && !hostAsking(item))
+    ?? hosts().find(item => item.online) ?? hosts().find(item => !hostAsking(item)) ?? hosts()[0];
   const autoMode = createAutoMode(() => props.workspace.id);
   const autoPick = signal<AutoPreference | null>(null);
   const autoModel = () => autoMode.enabled() && (autoPick() ?? data.lastAuto()).model;
@@ -228,7 +229,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const settings = (route: PageRoute, label: string, testID: string, tab?: WorkspaceTab) => (props.go ? <Button testID={testID} small variant="outline" label={label}
     onPress={() => props.go!(tab && route.name === "settings" ? { ...route, tab } : route)} /> : undefined);
   const workspaceSettings: PageRoute = { name: "settings", section: "workspaces", id: props.workspace.id };
-  const hostState = (item: ConnectorInfo) => item.revokedAt ? "Revoked" : !item.online ? "Offline" : item.capabilities.unsandboxed ? "Unsandboxed"
+  const hostState = (item: ConnectorInfo) => item.revokedAt ? "Revoked" : hostAsking(item) ? "Checking" : !item.online ? "Offline" : item.capabilities.unsandboxed ? "Unsandboxed"
     : !item.capabilities.sandbox ? "Sandbox unverified" : "Online";
   const blocking = (): { tone: "danger" | "warning" | "info"; title: string; text: string; retry?: () => void; refresh?: boolean; trust?: ConnectorInfo; action?: JSX.Element } | null => {
     if (repos.error() && !repos.waits()) return { tone: "warning", title: "Unable to load sources", text: repos.error(), retry: repos.refresh };
@@ -245,6 +246,9 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     }
     const current = host();
     if (!current) return null;
+    if (hostAsking(current)) {
+      return { tone: "info", title: `Checking ${current.name}`, text: `${current.name} hasn't answered yet. It is asked again every two seconds, and its models show once it answers.` };
+    }
     if (!model()) return { tone: "warning", title: `No model on ${current.name}`, text: `${current.name} offers no model you can use in this workspace.`, refresh: true };
     if (!availableModel()) return { tone: "warning", title: "Model no longer offered", text: `This model is no longer offered by ${current.name}. Ask the host owner to restore it; no substitute will be chosen.`, refresh: true };
     if (!available()) return { tone: "warning", title: `${current.name} is unavailable`, text: current.revokedAt ? "This host was revoked." : !current.online ? "It must reconnect before work can run." : "This host isn't shared with this workspace.", refresh: true };
