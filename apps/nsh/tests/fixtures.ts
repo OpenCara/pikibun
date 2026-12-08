@@ -55,11 +55,17 @@ export const view = {
 
 type Request = { method: string; url: string; body?: string | null };
 
+function archivedAlike(overrides: Record<string, unknown>): Record<string, unknown> {
+  const listed = `GET ${ORIGIN}/api/sessions`;
+  return listed in overrides ? { [`${listed}?archived=*`]: overrides[listed] } : {};
+}
+
 export function server(overrides: Record<string, unknown> = {}) {
   return {
     [`GET ${ORIGIN}/api/health`]: { body: { ok: true, githubConfigured: true, passwordAuth: false, testMode: true } },
     [`GET ${ORIGIN}/api/me`]: { body: { user } },
-    [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, archived] } },
+    [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord], archived: { w1: 1 } } },
+    [`GET ${ORIGIN}/api/sessions?archived=*`]: { body: { sessions: [sessionRecord, archived], archived: { w1: 1 } } },
     [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace] } },
     [`GET ${ORIGIN}/api/deleted-workspaces`]: { body: { workspaces: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/members`]: { body: { members: [{ userId: "u1", githubLogin: "ada", role: "owner" }] } },
@@ -137,6 +143,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/workspaces/w1/tool-groups`]: { body: toolGroups },
     [`POST ${ORIGIN}/api/workspaces/w1/tool-groups`]: (request: Request) => ({ status: 201, body: { ...toolGroups,
       groups: [{ id: "g1", createdAt: "2026-11-10T10:00:00.000Z", updatedAt: "2026-11-10T10:00:00.000Z", ...JSON.parse(request.body ?? "{}") }] } }),
+    ...archivedAlike(overrides),
     ...overrides,
   };
 }

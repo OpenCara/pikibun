@@ -110,11 +110,12 @@ export interface OwnHost {
 
 export interface HostSessions {
   host: WorkspaceHost;
-  state: "listed" | "refused" | "unreachable" | "unaddressed";
+  state: "listed" | "refused" | "unreachable" | "unaddressed" | "asking";
   workspace?: string;
   sessions: MeshSessionSummary[];
   creates: boolean;
   models: MeshModel[];
+  archived?: number;
   error?: { status: number; message: string };
 }
 

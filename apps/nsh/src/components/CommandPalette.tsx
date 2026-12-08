@@ -23,7 +23,9 @@ interface PaletteRowView {
 
 const choiceText = (choice: CommandChoice) => [choice.label, choice.hint ?? "", ...(choice.keywords ?? [])].join(" ");
 
-export function CommandPalette(props: { registry: CommandRegistry; sessions: () => PaletteSession[]; openSession: (id: string) => void; openById?: (id: string) => void }) {
+export function CommandPalette(props: {
+  registry: CommandRegistry; sessions: () => PaletteSession[]; openSession: (id: string) => void; openById?: (id: string) => void; onSearching?: (searching: boolean) => void;
+}) {
   const open = () => props.registry.request() !== null;
   const asking = signal<string | null>(null);
   const query = signal("");
@@ -69,6 +71,11 @@ export function CommandPalette(props: { registry: CommandRegistry; sessions: () 
       const command = request?.commandId ? commands().find(item => item.id === request.commandId) : undefined;
       if (command) start(command);
     });
+  });
+
+  effect(() => {
+    const searching = open() && !asked() && query().trim() !== "";
+    untracked(() => props.onSearching?.(searching));
   });
 
   function commandRow(command: AppCommand, typing: boolean, previous: AppCommand | undefined): PaletteRowView {

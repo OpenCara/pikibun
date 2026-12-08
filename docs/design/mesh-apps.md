@@ -400,6 +400,26 @@ A screen learns of any of it through `onChange`, as before.
   each time the app opened and every other time it asked again. When the late answer comes, the screens are told
   to ask again (`onSessions` of the door), and so they are when a host says its sessions changed
   ([`sessions-changed`](mesh-sessions.md#what-a-request-names)).
+- **Host lists wait two seconds for a host too, and ask every workspace at once.** `GET /api/connectors`, a
+  workspace's connectors and its models waited the whole eight seconds for each host, one workspace after another,
+  so one host that was off held Settings → Hosts back eight seconds for each workspace it served, and New session's
+  host picker eight. A host that hasn't answered by then is shown as it last answered, or, where it never has,
+  as `asking` ("Checking…", not online yet), and the next poll shows its answer. The models list names such hosts
+  (`asking`); New session keeps offering them with the models they last answered, asks again every two seconds
+  while one is asked, and keeps no list on the device that some host was still being asked for. A host that answered
+  a `sessions` without `active` with a 400 is asked with it again ten minutes later, in case it was updated.
+- **The session list asks for active sessions only.** Its request names `active`, and a host answers with the
+  sessions that aren't archived, their titles and status, and only a count of the archived ones it left out
+  (`archived`). The app asks for a workspace's archived sessions once Show archived is on for it, or for every
+  workspace's while a search is typed, in the session list or the command palette, so a search still finds them (`GET /api/sessions?archived=<workspace>,…`, or
+  `all`). A session's conversation is never in the list: it is fetched when the session is opened. A host from
+  before `active` refuses it as a request it doesn't know (400): the door asks it again without, leaves out the
+  archived ones itself, and asks that host so from then on.
+- **The app keeps its last lists on the device.** The sessions, the workspaces and the host and model lists are
+  kept, as their last answer, in the app's storage (`pikibun.keptLists`, `apps/nsh/src/lib/kept-lists.ts`: 24 lists
+  and 1.5 MB at most, rewritten only when one changed) with the person they are for. When the app opens, it shows
+  them at once while it asks the hosts again, and replaces them with what they answer. Another person's are never
+  shown, and they are removed when the device's person changes or signs out.
 - **The app chooses a session's ID**, from 128 random bits, so that asking twice starts one session
   ([what a request names](mesh-sessions.md#what-a-request-names)).
 - **`view()` keeps a session's view current**: it applies what the host says changed, and where that doesn't fit

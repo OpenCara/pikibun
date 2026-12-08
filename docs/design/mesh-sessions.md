@@ -16,7 +16,7 @@ role that person has in the session's workspace, and what that role and the work
 
 | Request | What it names | Answer |
 |---|---|---|
-| `sessions` | The asker's person, and a workspace by its log's ID | The sessions this host keeps for that workspace, whether the asker may start one here, and with which models |
+| `sessions` | The asker's person, a workspace by its log's ID, and `active` where only sessions that aren't archived are wanted | The sessions this host keeps for that workspace (with `active`, those that aren't archived and how many are), whether the asker may start one here, and with which models |
 | `session-create` | The person, the workspace, an ID for the new session, its title and model | The session's record |
 | `session` | The person, a session by its ID, an action, and a body where the action takes one | The action's status and answer |
 | `session-watch` | The person, a session, and the revision of its view the asker already has | A stream: the view, then what changed, for as long as the asker may read it |

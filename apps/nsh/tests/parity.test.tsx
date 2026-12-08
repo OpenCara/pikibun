@@ -407,6 +407,30 @@ describe("a new session", () => {
     expect(app.requests().some(request => request.method === "POST" && request.url.endsWith("/auto-mode"))).toBe(false);
   });
 
+  test("a host still being asked is said to be checked, not offline, and a host that answered is chosen before it", async () => {
+    const asking = { ...host, online: false, mesh: { state: "asking", creates: false } };
+    const shared = { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box", workspaceIds: ["w1"] };
+    const checking = await open("../TestApp.tsx", { storage: signedIn, network: server({
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [asking] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/models`]: { body: { models: [], asking: ["c1"] } },
+    }) });
+    await checking.press("id:new-session");
+    await checking.waitFor("text:Checking ada-mac");
+    expect(checking.texts().join(" ")).not.toContain("No host takes sessions");
+    expect(checking.texts().join(" ")).not.toContain("must reconnect");
+
+    const answered = await open("../TestApp.tsx", { storage: signedIn, network: server({
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [asking, shared] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/models`]: { body: { models: [
+        { id: "m3", workspaceId: "w1", name: "Claude Sonnet", connectorId: "c2", provider: "anthropic", modelId: "claude-sonnet" },
+      ], asking: ["c1"] } },
+    }) });
+    await answered.press("id:new-session");
+    await answered.waitFor("id:new-host");
+    await answered.waitUntil(() => answered.texts().some(line => line.includes("grace-box")));
+    expect(answered.texts().join(" ")).not.toContain("Checking ada-mac");
+  });
+
   test("with auto mode on, the member still picks the host and Auto leaves the first message's model to the host's evaluator", async () => {
     const opus = { provider: "anthropic", modelId: "claude-opus", name: "Claude Opus", thinkingLevels: ["off", "low", "medium", "high"] };
     const own = { ...host, models: [...host.models, opus] };

@@ -1,4 +1,4 @@
-import { computed, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord } from "../shared";
 import { pullRequestLabel } from "../components/PullRequest";
 import { createSessionMenu, RenameSheet } from "../components/SessionMenu";
@@ -18,9 +18,11 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
   const { user } = untracked(session);
   const menu = createSessionMenu();
   const query = signal("");
-  const showArchived = signal(false);
+  effect(() => data.searchArchived("sessions", Boolean(query().trim())));
+  cleanup(() => data.searchArchived("sessions", false));
+  const showArchived = () => data.archivedShown("all");
   const limits = signal<Record<string, number>>({});
-  const archivedCount = () => data.sessions().filter(item => item.status === "archived").length;
+  const archivedCount = () => data.archivedCount();
   const groups = computed(() => {
     const needle = query().trim().toLowerCase();
     const byWorkspace = new Map<string, SessionRecord[]>();
@@ -47,12 +49,12 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
         <View style={{ flex: 1 }} />
         <If when={archivedCount() > 0}>
           <Button small variant="ghost" icon="archive" testID="sessions-archived" label={showArchived() ? "Hide archived" : `Show archived (${archivedCount()})`}
-            onPress={() => showArchived.update(value => !value)} />
+            onPress={() => data.showArchived("all", !showArchived())} />
         </If>
         <Button small variant="outline" label="Open by ID" onPress={props.onOpenById} />
       </View>
       <If when={!data.sessionsLoading()} else={<Loading />}>
-        <If when={data.sessions().length} else={<EmptyState title="No sessions yet" action={<Button variant="ghost" label="Start a session" onPress={props.onNew} />} />}>
+        <If when={data.sessions().length || archivedCount()} else={<EmptyState title="No sessions yet" action={<Button variant="ghost" label="Start a session" onPress={props.onNew} />} />}>
           <Scroll style={{ flex: 1 }} contentStyle={{ gap: 32, width: "100%", maxWidth: layout.content, alignSelf: "center", paddingHorizontal: 24, paddingTop: 16, paddingBottom: 48 }}>
             <TextField testID="sessions-search" value={query()} onChange={value => query.set(value)} placeholder="Search sessions" accessibilityLabel="Search sessions by title or owner" />
             <If when={!menu.renaming() && (menu.action.error() || menu.action.notice())}>

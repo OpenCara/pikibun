@@ -64,7 +64,8 @@ export function SessionList(props: {
   const data = useAppData();
   const menu = createSessionMenu();
   const query = signal("");
-  const showArchived = signal<readonly string[]>([]);
+  effect(() => data.searchArchived("session-list", Boolean(query().trim())));
+  cleanup(() => data.searchArchived("session-list", false));
   const collapsed = signal<readonly string[]>([]);
   const showHidden = signal(false);
   const hiddenIds = computed(() => new Set(data.workspaces().filter(item => item.hidden && !item.personal).map(item => item.id)));
@@ -80,12 +81,13 @@ export function SessionList(props: {
       if (!matchesSession(item, needle)) continue;
       if (item.status === "archived") {
         archived.set(item.workspaceId, (archived.get(item.workspaceId) ?? 0) + 1);
-        if (!showArchived().includes(item.workspaceId)) continue;
+        if (!data.archivedShown(item.workspaceId)) continue;
       }
       const list = byWorkspace.get(item.workspaceId);
       if (list) list.push(item);
       else byWorkspace.set(item.workspaceId, [item]);
     }
+    if (!needle) for (const workspace of data.workspaces()) archived.set(workspace.id, data.archivedCount(workspace.id));
     for (const id of [...(needle ? [] : data.workspaces().map(workspace => workspace.id)), ...archived.keys()]) if (!byWorkspace.has(id)) byWorkspace.set(id, []);
     const order = data.workspaces().map(workspace => workspace.id);
     const rank = (id: string) => { const index = order.indexOf(id); return index < 0 ? order.length : index; };
@@ -96,7 +98,7 @@ export function SessionList(props: {
       const canCreate = Boolean(workspace && canCreateSessions(workspace.role));
       const folded = collapsed().includes(id) && !needle;
       return [
-        { kind: "workspace", key: `workspace:${id}`, id, count: sessions.length, archived: archived.get(id) ?? 0, showArchived: showArchived().includes(id), canCreate,
+        { kind: "workspace", key: `workspace:${id}`, id, count: sessions.length, archived: archived.get(id) ?? 0, showArchived: data.archivedShown(id), canCreate,
           hideable: Boolean(workspace && !workspace.personal), hidden: hidden.has(id), title: workspace?.name ?? "Other workspace" },
         ...(folded ? [] : sessionRows(sessions)),
         ...(!folded && !needle && !sessions.length && canCreate && props.onNewIn ? [{ kind: "start" as const, key: `start:${id}`, workspaceId: id }] : []),
@@ -164,8 +166,8 @@ export function SessionList(props: {
   const flip = (id: string) => (current: readonly string[]) => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   const toggle = (id: string) => collapsed.update(flip(id));
   const toggleArchived = (id: string) => {
-    const showing = !untracked(showArchived).includes(id);
-    showArchived.update(flip(id));
+    const showing = !data.archivedShown(id);
+    data.showArchived(id, showing);
     if (showing) collapsed.update(current => current.filter(item => item !== id));
   };
   const refreshing = signal(false);

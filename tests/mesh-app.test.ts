@@ -694,6 +694,23 @@ test("an app that listed a host's sessions is told when they change, and a host 
   assert.ok(Date.now() - asking < 10_000, `the list came after ${Date.now() - asking} ms, while the host that is off had twenty seconds to answer`);
   assert.deepEqual(listed.sessions.map(item => item.id), [made.id], "the host that answered is listed");
   assert.equal(late, 0);
+
+  const hostsOf = createMeshDoor({ client: phone.client, askMs: 20_000, quickMs: 500 });
+  for (const path of ["/api/connectors", `/api/workspaces/${ws}/connectors`]) {
+    const started = Date.now();
+    const rows = (await hostsOf.api<{ connectors: MeshHost[] }>(path)).connectors;
+    assert.ok(Date.now() - started < 10_000, `${path} came after ${Date.now() - started} ms, while the host that is off had twenty seconds to answer`);
+    assert.deepEqual(rows.filter(row => row.id === shared.device).map(row => row.online), [true], `${path} shows the host that answered as online`);
+    const off = rows.find(row => row.id === spare.device);
+    assert.ok(off && !off.online && ["asking", "unreachable"].includes(off.mesh.state), `${path} shows the host that is off as not online yet: ${JSON.stringify(off?.mesh)}`);
+  }
+  const modelsOf = createMeshDoor({ client: phone.client, askMs: 20_000, quickMs: 500 });
+  const started = Date.now();
+  const offering = await modelsOf.api<{ models: ModelDefinition[]; asking?: string[] }>(`/api/workspaces/${ws}/models`);
+  assert.ok(Date.now() - started < 10_000, `the models came after ${Date.now() - started} ms`);
+  assert.ok(offering.models.some(model => model.connectorId === shared.device), "with the models of the host that answered");
+  assert.ok(!offering.models.some(model => model.connectorId === spare.device), "and none of the host that is off");
+  assert.ok((offering.asking ?? []).every(device => device === spare.device), "naming as still asked only a host that hasn't answered");
 });
 
 test("a host stops telling a connection of a workspace's sessions only where it refused being told, never because it was slow", async t => {
@@ -795,7 +812,8 @@ test("a session's agent works with its host's other sessions: it lists them, sta
   assert.match(String((await call({ action: "create", model: "faux/faux-1" })).said), /on their parent's model and reasoning level/);
   const archived = await call({ action: "archive", session: child.id });
   assert.equal(archived.archived, child.id, String(archived.said ?? ""));
-  assert.equal((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === childName)?.status, "archived");
+  assert.equal((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === childName), undefined, "an archived session is left out of the list");
+  assert.equal((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions?archived=all")).sessions.find(item => item.id === childName)?.status, "archived");
   assert.match(String((await call({ action: "send", session: child.id, message: "after it was archived" })).said), /archived/);
 });
 
@@ -991,7 +1009,7 @@ test("a workspace's schedules are kept in its database, and its home starts each
   assert.equal(parseMeshSessionName(ran.startedSessionId ?? "")?.host, mine.device, "the run starts on the schedule's host, Ana's");
   const started = await shown(ana, ran.startedSessionId!, view => view.entries.some(entry => entry.role === "user" && entry.text === "Check the gizmo"));
   assert.ok(started.entries.length > 0);
-  await until(async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === ran.startedSessionId)?.status, status => status === "archived",
+  await until(async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions?archived=all")).sessions.find(item => item.id === ran.startedSessionId)?.status, status => status === "archived",
     "the session its run started archived once the run ended");
 
   await theirs.sessions.databases.change(ws, doc => ({ doc: { ...doc, schedules: doc.schedules.map(item => ({ ...item, nextRunAt: new Date(Date.now() - 1000).toISOString() })) }, answer: undefined }));
@@ -1173,7 +1191,7 @@ test("a session's schedules are kept and run by its host: a message to the sessi
   const report = await shown(ana, ranNow.startedSessionId, found => !found.busy && found.entries.some(entry => entry.role === "assistant"));
   assert.equal(report.entries.find(entry => entry.role === "user")!.text, "Write the morning report");
   assert.deepEqual(await mesh.sessions.runSchedules(), { ran: 0, archived: 1 }, "and it is archived once its run ended");
-  await until(async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === ranNow.startedSessionId)?.status, status => status === "archived", "the app being told that it was archived");
+  await until(async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions?archived=all")).sessions.find(item => item.id === ranNow.startedSessionId)?.status, status => status === "archived", "the app being told that it was archived");
   assert.deepEqual(await ana.api(`${base}/${said.schedule.id}`, { method: "DELETE" }), { deleted: said.schedule.id });
   assert.deepEqual((await ana.api<Listing>(base)).schedules.map(item => item.name), ["Check"]);
   const kept = JSON.parse(await readFile(join(directory, "mesh", "schedules.json"), "utf8")) as { schedules: { name: string; owner: string }[] };
@@ -1484,7 +1502,10 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   await assert.rejects(post(ana.api, `/api/sessions/${made.id}/pack`), refused(409, "refused", /Archive the session/));
   const archived = (await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/archive`)).session;
   assert.deepEqual(archived, { ...made, title: "The notes", status: "archived" });
-  assert.deepEqual((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [archived], "an archived session is still listed, as archived");
+  const activeOnly = await ana.api<{ sessions: SessionRecord[]; archived: Record<string, number> }>("/api/sessions");
+  assert.deepEqual([activeOnly.sessions, activeOnly.archived[archived.workspaceId]], [[], 1], "the list leaves an archived session out, and counts it");
+  const withArchived = await ana.api<{ sessions: SessionRecord[]; archived: Record<string, number> }>(`/api/sessions?archived=${archived.workspaceId}`);
+  assert.deepEqual([withArchived.sessions, withArchived.archived[archived.workspaceId]], [[archived], 1], "and lists it, as archived, once its workspace's archived sessions are asked for");
   await assert.rejects(post(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "archived" }), refused(409, "refused", /archived: unarchive it first/));
   assert.equal((await ana.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`)).view.entries.length > 0, true, "and still read");
   assert.deepEqual((await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/unarchive`)).session, { ...made, title: "The notes", activity: "done" });
@@ -1528,7 +1549,7 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual(copied.entries.filter(entry => entry.role === "user").map(entry => entry.text), view.entries.filter(entry => entry.role === "user").map(entry => entry.text), "with the conversation up to the entry");
   assert.equal((await ana.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`)).view.entries.length, whole, "and the session it was forked from is as it was");
   await assert.rejects(post(ana.api, `/api/sessions/${made.id}/fork`, { entryId: "no-such-entry" }), refused(400, "refused"));
-  const afterFork = (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
+  const afterFork = (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions?archived=all")).sessions;
   assert.deepEqual(afterFork.filter(item => item.status !== "archived").map(item => item.id).sort(), [made.id, forked.id].sort(), "a fork that failed is left archived, not as a session to work in");
 
   const lost = live(ana, `${name!.session}.${away.device}`);
