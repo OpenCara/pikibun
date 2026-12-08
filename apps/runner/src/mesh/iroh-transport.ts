@@ -89,6 +89,18 @@ class IrohEndpoint implements MeshTransportEndpoint {
     return { stop: () => watch.stop() };
   }
 
+  async online(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (this.endpoint.isClosed()) return false;
+      const stats = this.endpoint.stats();
+      if ((stats["socket:relay_conns_success"]?.value ?? 0) > (stats["socket:relay_conns_closed"]?.value ?? 0)) return true;
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      await new Promise(resolve => { setTimeout(resolve, Math.min(ONLINE_POLL_MS, left)); });
+    }
+  }
+
   async connect(to: MeshPeer): Promise<MeshConnection> {
     const { EndpointAddr, EndpointId } = this.iroh;
     return new IrohConnection(await this.endpoint.connect(new EndpointAddr(EndpointId.fromBytes(Array.from(to.key)), to.relay ?? null, [...to.direct]), this.alpn));
@@ -107,6 +119,19 @@ class IrohEndpoint implements MeshTransportEndpoint {
   close(): Promise<void> { return this.endpoint.close(); }
 }
 
+const ONLINE_POLL_MS = 200;
+
+function customRelays(iroh: Iroh, relays: readonly string[], tokens: Readonly<Record<string, string>> | undefined): Bindings.RelayMode {
+  if (!tokens) return iroh.RelayMode.customFromUrls([...relays]);
+  const map = iroh.RelayMap.fromUrls([...relays]);
+  for (const url of map.urls()) {
+    const config = map.get(url);
+    const token = tokens[url] ?? Object.entries(tokens).find(([named]) => new URL(named).href === url)?.[1];
+    if (config && token) map.insert({ ...config, authToken: token });
+  }
+  return iroh.RelayMode.custom(map);
+}
+
 export function irohTransportOf(iroh: Iroh): MeshTransport {
   return {
     async open(options: MeshTransportOptions): Promise<MeshTransportEndpoint> {
@@ -114,7 +139,7 @@ export function irohTransportOf(iroh: Iroh): MeshTransport {
       const alpn = Array.from(new TextEncoder().encode(options.alpn));
       const builder = Endpoint.builder();
       presetMinimal(builder);
-      builder.relayMode(options.relays === "default" ? RelayMode.defaultMode() : options.relays === "none" ? RelayMode.disabled() : RelayMode.customFromUrls([...options.relays]));
+      builder.relayMode(options.relays === "default" ? RelayMode.defaultMode() : options.relays === "none" ? RelayMode.disabled() : customRelays(iroh, options.relays, options.tokens));
       if (options.bind) builder.bindAddr(options.bind);
       builder.alpns([alpn]);
       builder.secretKey(Array.from(options.secret));

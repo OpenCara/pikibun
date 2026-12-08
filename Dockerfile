@@ -40,7 +40,7 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/cli/package.json packages/cli/
 RUN npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')" && pnpm install --frozen-lockfile --ignore-scripts
-COPY scripts/nsh.mjs scripts/nsh-web-fixes.mjs scripts/sign-web.mjs scripts/sign-update.mjs scripts/web-build.mjs scripts/
+COPY scripts/nsh.mjs scripts/nsh-web-fixes.mjs scripts/sign-web.mjs scripts/sign-update.mjs scripts/web-build.mjs scripts/relay-token.mjs scripts/
 # Cache the verified SDK independently of client sources; frontend edits should not redownload a large release.
 RUN node --input-type=module -e "import { nshBinary, nshComponent } from './scripts/nsh.mjs'; await nshBinary(); await nshComponent('web');"
 COPY apps/nsh apps/nsh
@@ -53,7 +53,13 @@ COPY --from=mesh-wasm /app/packages/mesh-wasm/pkg packages/mesh-wasm/pkg
 # The release's version goes into the build's manifest (web-build.json), which the service worker reads to refuse an
 # older build; a local build has none, and is a development build (docs/design/mesh-web-signed.md).
 ARG PIKIBUN_VERSION=
-RUN PIKIBUN_VERSION="$PIKIBUN_VERSION" pnpm build:client
+# The token relay.pikibun.com admits Pikibun's own builds by, from the secret pikibun_relay_token (release-server.yml),
+# which the page and the console bundle (scripts/relay-token.mjs). Without it the build carries none, and the relay
+# refuses it, unless RELAY_TOKEN=required, which the release sets so that a missing secret fails it.
+ARG RELAY_TOKEN=optional
+RUN --mount=type=secret,id=pikibun_relay_token,env=PIKIBUN_RELAY_TOKEN \
+  node scripts/relay-token.mjs $([ "$RELAY_TOKEN" = required ] && echo --required) \
+  && PIKIBUN_VERSION="$PIKIBUN_VERSION" pnpm build:client
 # The release signs the manifest with the key the desktop updates are signed with, passed as the secret
 # app_update_signing_key (release-server.yml); scripts/sign-web.mjs checks it against the public key the page carries
 # first. Without the secret the build stays unsigned, as any build of one's own is, unless WEB_SIGNING=required, which
@@ -77,8 +83,10 @@ COPY packages/client packages/client
 COPY apps/runner/src/failure-log.ts apps/runner/src/private-file.ts apps/runner/src/
 COPY apps/runner/src/mesh/iroh-transport.ts apps/runner/src/mesh/storage.ts apps/runner/src/mesh/sealed.ts apps/runner/src/mesh/
 COPY tsconfig.json ./
-COPY scripts/build-server.mjs scripts/
-RUN pnpm build:server
+COPY scripts/build-server.mjs scripts/relay-token.mjs scripts/
+ARG RELAY_TOKEN=optional
+RUN --mount=type=secret,id=pikibun_relay_token,env=PIKIBUN_RELAY_TOKEN \
+  node scripts/relay-token.mjs $([ "$RELAY_TOKEN" = required ] && echo --required) && pnpm build:server
 COPY --from=web /app/dist/client dist/client
 
 # The server is one bundle with its dependencies (scripts/build-server.mjs), so the runtime image installs no packages:

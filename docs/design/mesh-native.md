@@ -48,10 +48,10 @@ the Rust sources carry doc comments on what TSX sees and no other comment.
 
 | TSX | What it is |
 |---|---|
-| `Mesh.open({ secret, alpn, relays, bind, streams })` | Opens an endpoint: a promise of a `MeshEndpoint` |
+| `Mesh.open({ secret, alpn, relays, relayTokens, bind, streams })` | Opens an endpoint: a promise of a `MeshEndpoint`. `relayTokens` gives each relay, in order, the token it is presented ([Pikibun's releases by a token](mesh-relays.md#pikibuns-releases-by-a-token)) |
 | `Mesh.publicKey(secret)` | The public key of an Ed25519 secret key, both 32 bytes |
 | `Mesh.available()`, `Mesh.irohVersion()` | Whether this build carries iroh (the web's doesn't), and which |
-| `MeshEndpoint` | `key`, `address()`, `addressChanged(after)`, `connect(peer)`, `accept()`, `networkChanged()`, `close()` |
+| `MeshEndpoint` | `key`, `address()`, `addressChanged(after)`, `online(timeoutMs)`, `connect(peer)`, `accept()`, `networkChanged()`, `close()` |
 | `MeshIncoming` | `accept()`, `refuse()` |
 | `MeshConnection` | `peer`, `limitStreams(most)`, `open()`, `accept()`, `path()`, `closed()`, `closeReason()`, `close()` |
 | `MeshStream` | `write(bytes)`, `finish()`, `reset(code)`, `stopped()`, `read(most)`, `stop(code)` |

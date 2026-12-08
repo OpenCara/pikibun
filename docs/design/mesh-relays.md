@@ -153,10 +153,12 @@ again, and the relay **every workspace names by default**, which its owners and 
   have it otherwise names relays of its own, or none.
 - **A certificate from Let's Encrypt**, for the name, on port 443, and QUIC address discovery on UDP 7842. It can't be
   behind a proxy that ends TLS or carries no UDP, such as Cloudflare's: its DNS record points at the server itself.
-- **No limits on rate are set** (**proposed**): iroh's relay can limit each client's bytes a second and new
-  connections a second; what to give it, and who watches its load, is the owner's to choose.
-- `tests/mesh-relay.test.ts` checks that `deploy/relay/relay.toml` is what a host writes for the same name open to
-  everyone, that its Compose file passes no token, that it is the default, and that the Dockerfile and CI install
+- **It admits Pikibun's releases by a token, with limits on rate** ([below](#pikibuns-releases-by-a-token)): 20 new
+  connections a second for the whole relay (bursts of 100), and 2 MiB a second from each device (bursts of 8 MiB),
+  iroh's `[limits]`, which the owner sets to what the server allows.
+- `tests/mesh-relay.test.ts` checks that `deploy/relay/relay.toml` is what a host writes for the same name, with
+  `access.shared_token = []` for `access = "everyone"` and the limits after it, that its Compose file and its
+  systemd unit give it the token and no console's, that it is the default, and that the Dockerfile and CI install
   the same version the code names. `tests/mesh-workspace-relays.test.ts` checks the default, naming none, and which
   devices it moves.
 
@@ -192,6 +194,52 @@ What is left on iroh's: a device whose workspaces all named none, and devices wh
 answer. **Settings → Relays** says what the device uses now (`inUse` of `GET /api/relays/workspaces`, its endpoint's
 relays), and that it differs from what its workspaces name while it falls back. A device offline from the internet but on a LAN with its hosts also finds it unanswered and reopens on
 iroh's, which drops its connections once; it comes back when the internet does.
+
+### Pikibun's releases by a token
+
+**Changed**: open to everyone, `relay.pikibun.com` was a free relay for any iroh program, and was found refusing every
+device while it still ran its private configuration, which the code took for public. The owner chose a token that
+Pikibun's own releases carry, with limits on rate, over per-device tokens (an account, or Apple's and Google's app
+attestation), and to keep it out of the repository as a CI secret.
+
+- **iroh's relay checks it** (`access.shared_token`, iroh-relay 1.6): a connection whose WebSocket upgrade carries
+  `Authorization: Bearer TOKEN`, or `?token=TOKEN` from a browser, which can set no header there, is let on; any other
+  is refused once it has proven its key (`not authorized`). `deploy/relay/relay.toml` names an empty list, which the
+  relay's `IROH_RELAY_ACCESS_TOKEN` replaces, so that the token is in no file of the repository and the relay
+  doesn't start without it.
+- **The releases build it in.** `packages/shared/src/relay-token.ts` is `""` in the repository;
+  `scripts/relay-token.mjs` writes it from the `PIKIBUN_RELAY_TOKEN` secret before a release builds: `pikibun`'s
+  (`release.yml`), the app's for each platform (`release-app.yml`, required on a tag, optional on a pull request's
+  or main's build) and the server's image, whose web page and console bundle it (the image's `pikibun_relay_token`
+  secret, required by `RELAY_TOKEN=required`). It takes 16 to 200 of `A-Z a-z 0-9 . _ ~ -`, which a URL's query
+  carries as they are. A build of one's own carries none.
+- **Every device presents it to `relay.pikibun.com` alone** (`relayTokens`, `packages/shared/src/mesh-relays.ts`):
+  `MeshEndpoint` passes the transport a token for each relay that has one (`MeshTransportOptions.tokens`), and never
+  for a workspace's own relay or iroh's. Hosts set it on iroh's `RelayConfig` (`authToken`, iroh's Node.js binding
+  1.2), keeping the port of QUIC address discovery `RelayMap.fromUrls` gives; the native module and the WebAssembly
+  on iroh 1.6's `RelayConfig::with_auth_token`, given one token for each relay in order (`relayTokens`, empty for
+  none).
+- **A device refused falls back.** The relay answers `/ping` to anyone, and a refused device's address names it all
+  the same: iroh takes a home relay before it is connected to it. So a device that uses `relay.pikibun.com` by
+  default (the case where `relayAnswers` decides, [above](#where-a-device-falls-back-to-irohs-relays)) asks its
+  endpoint, once after it opened there, whether it is connected to a relay (`MeshEndpoint.online`), for 15 seconds;
+  where it isn't, it uses iroh's public relays (`fallback: "refused"`) for 30 minutes and says so, then tries again.
+  Each try reopens the endpoint twice, which drops its connections, so it isn't tried more often. A workspace that
+  names `relay.pikibun.com` explicitly keeps it, as while it doesn't answer.
+- **How each backing says it is connected** (`MeshTransportEndpoint.online(timeoutMs)`, which always settles):
+  iroh's Node.js binding has `online()`, but a call still waiting keeps Node.js running after the endpoint is closed,
+  so a host that was refused could never exit by itself; hosts read the binding's counters instead, every 200 ms,
+  connected while it has made more relay connections than it has lost (`socket:relay_conns_success` over
+  `socket:relay_conns_closed`). The native module waits on iroh's `online()` within a timeout in Rust; the
+  WebAssembly races its `online()` against a timer, which leaves nothing running in a page.
+- **Turned on after the releases.** A release from before the token, refused, has no such fallback, and would be
+  reached only directly, as a WSL2 host was while the relay ran its private configuration. So the relay keeps
+  `access = "everyone"`, with the limits, until most hosts and apps run a release that carries the token, and then
+  takes `access.shared_token` ([the runbook](../relays.md#serving-it)).
+- **What it doesn't keep out**: anyone who takes the token from a release, which is readable JavaScript in
+  `pikibun`'s package and in the app. The limits, a firewall's limits for each address, watching the relay's traffic
+  and a new token where one is abused are what stand against that; a new token leaves the releases that carry the
+  old one refused unless the relay lists both meanwhile.
 
 ### A private relay that asks the console
 
@@ -374,6 +422,20 @@ changes nothing that passes.
   closed, what it keeps across a restart, the relay's ping up and down; the access route's token, endpoint ID and
   failures; the administrators' routes, their CSRF check and audit.
 
+Pikibun's releases by a token:
+
+- `tests/mesh-relay-token.test.ts`: the token goes to `relay.pikibun.com` alone, and only one a URL's query
+  carries; the repository carries none; the release script writes it, leaves the file as it is without one, and
+  refuses a release without one or a malformed one. A device that `relay.pikibun.com` didn't let on falls back to
+  iroh's, says why, doesn't try again before half an hour, then does and stays once let on; one let on is asked once;
+  one whose workspace named it explicitly isn't asked. Against iroh's relay 1.6.0 with `access.shared_token`, over
+  the Node.js binding on loopback: an endpoint with the token is let on and two such reach each other through the
+  relay alone; one without it, or with another, isn't, while its address names the relay all the same; and
+  `MeshEndpoint.online` says so, and that an endpoint with no relay has nothing to be let onto.
+- By hand, against the same relay: iroh-relay 1.6.0 refuses to start with `access.shared_token = []` and no
+  `IROH_RELAY_ACCESS_TOKEN`, and starts with it and `deploy/relay/relay.toml`'s limits.
+- The native module and the WebAssembly were compiled (`cargo check`, the latter for `wasm32-unknown-unknown`), not run.
+
 A workspace's relays:
 
 - `tests/mesh-workspace-relays.test.ts`: the setting's form and the union of several; a member's attempt to set it
@@ -419,5 +481,8 @@ A workspace's relays:
 - **Two computers**, a NAT, a public address, a router's loopback.
 - **The Docker image for `relay.pikibun.com`**: neither built nor run here; its `relay.toml` was checked against the
   code. Nothing was deployed.
+- **The token from a native app or a browser**: the native module and the WebAssembly pass it to iroh 1.6, whose
+  own tests cover sending it, but neither ran against a relay that admits by token here; nor did a release build
+  with the secret.
 - **Windows and macOS hosts serving a relay**: iroh's relay builds there, and only Linux ran it.
 - **A relay left running by a host that was killed**: the refusal of a port already taken is checked, not the relay left behind.

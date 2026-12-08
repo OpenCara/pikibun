@@ -39,7 +39,7 @@ interface WasmEndpoint {
 }
 
 export interface MeshWasm {
-  WasmEndpoint: { open(secret: Uint8Array, alpn: Uint8Array, relays: string[], defaultRelays: boolean, streams?: number): Promise<WasmEndpoint> };
+  WasmEndpoint: { open(secret: Uint8Array, alpn: Uint8Array, relays: string[], defaultRelays: boolean, streams?: number, tokens?: string[]): Promise<WasmEndpoint> };
 }
 
 export interface MeshWasmSource {
@@ -106,7 +106,8 @@ export function browserTransport(wasm: MeshWasm | Promise<MeshWasm>, page: { pro
       if (options.relays !== "default" && !relays.length) throw new Error("A browser reaches its peers only through a relay");
       if (page?.protocol === "https:" && relays.some(insecure)) throw new Error("A page served over HTTPS reaches only a relay with a certificate: its address starts with https://");
       if (options.streams !== undefined && (!Number.isSafeInteger(options.streams) || options.streams < 0 || options.streams > 0xffff)) throw new Error("The most streams a peer may hold is a whole number");
-      const endpoint = await (await wasm).WasmEndpoint.open(options.secret, new TextEncoder().encode(options.alpn), relays, options.relays === "default", options.streams);
+      const tokens = options.tokens && relays.length ? relays.map(url => options.tokens![url] ?? "") : undefined;
+      const endpoint = await (await wasm).WasmEndpoint.open(options.secret, new TextEncoder().encode(options.alpn), relays, options.relays === "default", options.streams, tokens);
       const key = endpoint.key();
       const watches = new Set<{ stop(): void }>();
       return {
@@ -119,6 +120,14 @@ export function browserTransport(wasm: MeshWasm | Promise<MeshWasm>, page: { pro
           const watch = endpoint.watchAddress(() => { changed(); });
           watches.add(watch);
           return { stop: async () => { watches.delete(watch); watch.stop(); } };
+        },
+        online: async timeoutMs => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            return await Promise.race([endpoint.online().then(() => true, () => false), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), timeoutMs); })]);
+          } finally {
+            clearTimeout(timer);
+          }
         },
         connect: async to => connection(await endpoint.connect(to.key, to.relay, [...to.direct])),
         accept: async () => {

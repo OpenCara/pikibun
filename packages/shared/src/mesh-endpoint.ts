@@ -7,6 +7,7 @@ import {
 } from "./mesh.js";
 import { pathAddress } from "./mesh-network.js";
 import { connectionProofLimits, newProofNonce, verifyConnectionProof, type ConnectionChallenge, type ConnectionProof } from "./mesh-proof.js";
+import { relayTokens } from "./mesh-relays.js";
 import type {
   MeshConnection, MeshIncoming, MeshPath, MeshRecvStream, MeshRelays, MeshSendStream, MeshStream, MeshTransport, MeshTransportEndpoint, MeshWatch,
 } from "./mesh-transport.js";
@@ -66,6 +67,7 @@ export interface MeshEndpointOptions {
   transport: MeshTransport;
   secret: Uint8Array;
   relays?: MeshRelays;
+  relayToken?: string;
   bind?: string;
   prover?: MeshProver;
   onAddress?(address: MeshAddress): void;
@@ -258,8 +260,9 @@ export class MeshEndpoint {
   }
 
   static #opening(options: MeshEndpointOptions, relays: MeshRelays): Promise<MeshTransportEndpoint> {
+    const tokens = relayTokens(relays, ...(options.relayToken === undefined ? [] : [options.relayToken]));
     return options.transport.open({
-      secret: options.secret, alpn: MESH_ALPN, relays: typeof relays === "string" ? relays : [...relays], ...(options.bind ? { bind: options.bind } : {}),
+      secret: options.secret, alpn: MESH_ALPN, relays: typeof relays === "string" ? relays : [...relays], ...(tokens ? { tokens } : {}), ...(options.bind ? { bind: options.bind } : {}),
       streams: meshLimits.streams,
     });
   }
@@ -274,6 +277,14 @@ export class MeshEndpoint {
 
   relays(): MeshRelays {
     return typeof this.#relays === "string" ? this.#relays : [...this.#relays];
+  }
+
+  async online(timeoutMs: number): Promise<boolean> {
+    if (this.#relays === "none") return true;
+    if (this.#swapping) await this.#swapping;
+    const endpoint = this.endpoint;
+    if (!endpoint.online) return true;
+    return endpoint.online(timeoutMs).catch(() => false);
   }
 
   reopen(relays: MeshRelays, { waitMs = REOPEN_WAIT }: { waitMs?: number } = {}): Promise<boolean> {

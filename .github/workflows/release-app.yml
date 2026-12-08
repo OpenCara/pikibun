@@ -147,6 +147,10 @@ jobs:
           }
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs $env:VERSION
+      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
+        env:
+          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
       # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
       # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
       - name: The Rust toolchain the mesh's module pins
@@ -272,6 +276,10 @@ jobs:
           { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
+      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
+        env:
+          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
       # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
       # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
       - name: The Rust toolchain the mesh's module pins
@@ -449,6 +457,10 @@ jobs:
 #          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
 #      - name: Stamp the version into the app
 #        run: node scripts/app-version.mjs "$VERSION"
+#      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
+#        env:
+#          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+#        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
 #      # What Native Shell's Linux runner is built against. The runner is this job's own, so it needs the C library of
 #      # this runner's Ubuntu or a newer one.
 #      - name: GTK and WebKitGTK
@@ -541,6 +553,10 @@ jobs:
 #          fi
 #      - name: Stamp the version into the app
 #        run: node scripts/app-version.mjs "$VERSION"
+#      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
+#        env:
+#          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+#        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
 #      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
 #      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
 #      - name: The Rust toolchain the mesh's module pins
@@ -714,6 +730,10 @@ jobs:
           r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Stamp the version into the app
         run: node scripts/app-version.mjs "$VERSION"
+      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
+        env:
+          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
       - name: Package
         env:
           SIGNED: ${{ steps.signing.outputs.configured }}
@@ -945,6 +965,10 @@ jobs:
 #          echo "VERSION=$version" >> "$GITHUB_ENV"
 #      - name: Stamp the version into the app
 #        run: node scripts/app-version.mjs "$VERSION"
+#      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
+#        env:
+#          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+#        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
 #      - name: The Rust toolchain the mesh's module pins
 #        run: |
 #          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)

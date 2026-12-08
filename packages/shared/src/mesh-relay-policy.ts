@@ -8,6 +8,8 @@ const FOLLOW_MS = 30_000;
 const RETRY_MS = 5_000;
 const PROBED_MS = 30_000;
 const PROBE_TIMEOUT_MS = 3_000;
+const ONLINE_MS = 15_000;
+const REFUSED_MS = 30 * 60_000;
 
 export async function relayAnswers(url: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<boolean> {
   const fetching = (globalThis as { fetch?: typeof fetch }).fetch;
@@ -45,6 +47,15 @@ export interface RelayFollowing {
   reopened?: boolean;
 }
 
+type Fallback = "none-named" | "unanswered" | "refused";
+
+export interface WantedRelays {
+  policy?: RelayPolicy;
+  relays: MeshRelays;
+  fallback?: Fallback;
+  verify?: boolean;
+}
+
 export interface RelayFollowerOptions {
   own(): MeshRelays;
   arrange?(relays: string[]): MeshRelays;
@@ -53,6 +64,7 @@ export interface RelayFollowerOptions {
   log?(line: string): void;
   report?(context: string, error: unknown): void;
   probe?(url: string): Promise<boolean>;
+  onlineMs?: number;
   now?(): number;
 }
 
@@ -66,8 +78,11 @@ export class RelayFollower {
   #policy?: RelayPolicy;
   #provisional?: string[];
   #probed?: { at: number; up: boolean };
+  #refusedUntil?: number;
+  #verified = false;
 
-  constructor(private readonly endpoint: Pick<MeshEndpoint, "relays" | "reopen">, private readonly logs: Pick<MeshLogs, "workspaces" | "store">, private readonly options: RelayFollowerOptions) {}
+  constructor(private readonly endpoint: Pick<MeshEndpoint, "relays" | "reopen"> & Partial<Pick<MeshEndpoint, "online">>, private readonly logs: Pick<MeshLogs, "workspaces" | "store">,
+    private readonly options: RelayFollowerOptions) {}
 
   get policy(): RelayPolicy | undefined { return this.#policy; }
 
@@ -98,7 +113,7 @@ export class RelayFollower {
     await this.check();
   }
 
-  async wanted(): Promise<{ policy?: RelayPolicy; relays: MeshRelays; fallback?: "none-named" | "unanswered" }> {
+  async wanted(): Promise<WantedRelays> {
     const own = this.options.own();
     const plain = plainRelays(own) && !this.options.place?.browser;
     const set = await workspacesRelays(this.logs);
@@ -116,11 +131,18 @@ export class RelayFollower {
     return { ...kept, ...await this.#answered(own === "default" ? own : [...PUBLIC_RELAYS]) };
   }
 
-  async #answered(relays: MeshRelays): Promise<{ relays: MeshRelays; fallback?: "unanswered" }> {
+  async #answered(relays: MeshRelays): Promise<{ relays: MeshRelays; fallback?: Fallback; verify?: boolean }> {
     if (!this.options.probe || !onlyPikibun(relays)) return { relays };
-    const now = this.options.now?.() ?? Date.now();
+    const now = this.#now();
+    if (this.#refusedUntil !== undefined && now < this.#refusedUntil) return { relays: [...IROH_RELAYS], fallback: "refused" };
     if (!this.#probed || now - this.#probed.at >= PROBED_MS) this.#probed = { at: now, up: await this.options.probe(PIKIBUN_RELAY).catch(() => false) };
-    return this.#probed.up ? { relays } : { relays: [...IROH_RELAYS], fallback: "unanswered" };
+    return this.#probed.up ? { relays, verify: true } : { relays: [...IROH_RELAYS], fallback: "unanswered" };
+  }
+
+  #now(): number { return this.options.now?.() ?? Date.now(); }
+
+  async #online(): Promise<boolean> {
+    return this.endpoint.online ? this.endpoint.online(this.options.onlineMs ?? ONLINE_MS) : true;
   }
 
   check(): Promise<RelayFollowing> {
@@ -134,15 +156,31 @@ export class RelayFollower {
 
   async #check(): Promise<RelayFollowing> {
     try {
-      const { policy, relays, fallback } = await this.wanted();
-      if (this.#stopped || named(relays) === named(this.endpoint.relays())) {
-        this.#again = false;
-        return { ...(policy ? { policy } : {}), relays };
+      for (let pass = 0; ; pass++) {
+        const { policy, relays, fallback, verify } = await this.wanted();
+        const kept = policy ? { policy } : {};
+        let reopened: boolean | undefined;
+        if (this.#stopped) {
+          this.#again = false;
+          return { ...kept, relays };
+        }
+        if (named(relays) === named(this.endpoint.relays())) this.#again = false;
+        else {
+          this.#verified = false;
+          reopened = await this.endpoint.reopen(relays);
+          this.#again = !reopened;
+          if (!reopened) return { ...kept, relays, reopened };
+        }
+        if (verify && !this.#verified && pass === 0) {
+          if (await this.#online()) this.#verified = true;
+          else {
+            this.#refusedUntil = this.#now() + REFUSED_MS;
+            continue;
+          }
+        }
+        if (reopened) this.#tell(policy, relays, fallback);
+        return { ...kept, relays, ...(reopened === undefined ? {} : { reopened }) };
       }
-      const reopened = await this.endpoint.reopen(relays);
-      this.#again = !reopened;
-      if (reopened) this.#tell(policy, relays, fallback);
-      return { ...(policy ? { policy } : {}), relays, reopened };
     } catch (error) {
       this.#again = true;
       this.options.report?.("Following the relays this device's workspaces name failed", error);
@@ -150,9 +188,10 @@ export class RelayFollower {
     }
   }
 
-  #tell(policy: RelayPolicy | undefined, relays: MeshRelays, fallback?: "none-named" | "unanswered"): void {
+  #tell(policy: RelayPolicy | undefined, relays: MeshRelays, fallback?: Fallback): void {
     const shown = typeof relays === "string" ? (relays === "none" ? "no relay" : "iroh's public relays") : relays.join(", ");
     const line = fallback === "unanswered" ? `relay.pikibun.com doesn't answer: it uses iroh's public relays until it does.`
+      : fallback === "refused" ? `relay.pikibun.com didn't let it on (it admits Pikibun's own releases, by the token they carry): it uses iroh's public relays, and tries relay.pikibun.com again in ${REFUSED_MS / 60_000} minutes.`
       : fallback === "none-named" ? "Its workspaces name no relay: it uses iroh's public relays."
       : !policy?.relays.length ? `No workspace of this device names relays: it uses ${shown}.`
       : `It uses the relays ${policy.from.map(item => item.name).join(" and ")} name${policy.from.length === 1 ? "s" : ""}: ${policy.relays.join(", ")}.`
