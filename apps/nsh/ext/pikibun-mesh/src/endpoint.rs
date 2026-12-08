@@ -8,7 +8,7 @@ use std::{
 };
 
 use iroh::{
-    Endpoint, EndpointAddr, PublicKey, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
+    Endpoint, EndpointAddr, PublicKey, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
     endpoint::{Incoming, QuicTransportConfig, VarInt, presets},
 };
 use nsh_core::{element::Local, prelude::*};
@@ -30,6 +30,8 @@ pub struct MeshOpen {
     pub alpn: String,
     /// The relays' addresses: null for iroh's public relays, and none for no relay.
     pub relays: Option<Vec<String>>,
+    /// A token to present to each relay, in the order of relays, and an empty one for a relay given none. Left out, none.
+    pub relay_tokens: Option<Vec<String>>,
     /// Where it listens, as `address:port`, when given.
     pub bind: Option<String>,
     /// The most two-way streams a peer may have open towards this endpoint at once, and then no one-way stream, from a connection's handshake on. Left out, a peer may open 100 of each before a connection's own limit holds it.
@@ -121,10 +123,24 @@ pub(crate) fn open(options: MeshOpen, sys: System) -> Result<Later<MeshEndpoint>
         return Err(JsError::Type("Invalid protocol name".into()));
     }
     let alpn = options.alpn.into_bytes();
+    let tokens = options.relay_tokens.unwrap_or_default();
     let relays = match options.relays {
         None => RelayMode::Default,
         Some(list) if list.is_empty() => RelayMode::Disabled,
-        Some(list) => RelayMode::custom(list.iter().map(|text| relay(text)).collect::<Result<Vec<_>, _>>()?),
+        Some(list) => {
+            if !tokens.is_empty() && tokens.len() != list.len() {
+                return Err(JsError::Type("relayTokens names one token for each relay".into()));
+            }
+            let mut configs = Vec::with_capacity(list.len());
+            for (index, text) in list.iter().enumerate() {
+                let config = RelayConfig::from(relay(text)?);
+                configs.push(match tokens.get(index).filter(|token| !token.is_empty()) {
+                    Some(token) => config.with_auth_token(token.clone()),
+                    None => config,
+                });
+            }
+            RelayMode::Custom(RelayMap::from_iter(configs))
+        }
     };
     let bind = options.bind.as_deref().map(address).transpose()?;
     let streams = options.streams;
@@ -209,6 +225,14 @@ impl MeshEndpoint {
             let incoming = run(async move { Ok(shared.endpoint.accept().await) }).await?;
             Ok::<_, JsError>(incoming.map(|incoming| Instance::new(MeshIncoming { incoming: Mutex::new(Held::new(Some(incoming))) })))
         })
+    }
+
+    /// Resolves with true once the endpoint is connected to one of its relays, or with false after `timeout_ms` milliseconds while each refuses it or can't be reached.
+    pub fn online(&self, timeout_ms: u32) -> Later<bool> {
+        let shared = self.shared.clone();
+        Later::new(run(async move {
+            Ok(tokio::time::timeout(std::time::Duration::from_millis(u64::from(timeout_ms)), shared.endpoint.online()).await.is_ok())
+        }))
     }
 
     /// Tells iroh that the device's network changed (another Wi-Fi, mobile data, back from sleep), so that it looks for its paths again at once. Resolves when it has been told.

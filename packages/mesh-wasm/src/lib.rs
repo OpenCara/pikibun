@@ -9,7 +9,7 @@ use std::{
 };
 
 use iroh::{
-    EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
+    EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
     endpoint::{self, QuicTransportConfig, VarInt, presets},
 };
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
@@ -89,6 +89,7 @@ impl WasmEndpoint {
         relays: Vec<String>,
         default_relays: bool,
         streams: Option<u32>,
+        tokens: Option<Vec<String>>,
     ) -> Result<WasmEndpoint, JsValue> {
         let key: Result<[u8; 32], _> = secret.as_slice().try_into();
         secret.fill(0);
@@ -98,13 +99,19 @@ impl WasmEndpoint {
         } else if relays.is_empty() {
             return Err(refuse("A browser's endpoint needs a relay"));
         } else {
-            RelayMode::custom(
-                relays
-                    .iter()
-                    .map(|url| RelayUrl::from_str(url))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(fail)?,
-            )
+            let tokens = tokens.unwrap_or_default();
+            if !tokens.is_empty() && tokens.len() != relays.len() {
+                return Err(refuse("One token for each relay"));
+            }
+            let mut configs = Vec::with_capacity(relays.len());
+            for (index, url) in relays.iter().enumerate() {
+                let config = RelayConfig::from(RelayUrl::from_str(url).map_err(fail)?);
+                configs.push(match tokens.get(index).filter(|token| !token.is_empty()) {
+                    Some(token) => config.with_auth_token(token.clone()),
+                    None => config,
+                });
+            }
+            RelayMode::Custom(RelayMap::from_iter(configs))
         };
         let mut builder = endpoint::Builder::new(presets::Minimal)
             .secret_key(SecretKey::from_bytes(&key))

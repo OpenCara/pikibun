@@ -1,10 +1,13 @@
-# iroh's relay at relay.pikibun.com (or any name relay.toml gives it): Pikibun's public relay, open to everyone, which
-# every workspace names until its owners and admins choose others (DEFAULT_WORKSPACE_RELAYS, packages/shared/src/mesh-relays.ts).
-# The runbook is docs/relays.md, "relay.pikibun.com".
+# iroh's relay at relay.pikibun.com (or any name relay.toml gives it): Pikibun's public relay, which every workspace
+# names until its owners and admins choose others (DEFAULT_WORKSPACE_RELAYS, packages/shared/src/mesh-relays.ts). It
+# admits the connections that carry the token Pikibun's releases are built with (PIKIBUN_RELAY_TOKEN, the same value
+# as the repository's secret of that name), with the rate limits relay.toml sets. The runbook is docs/relays.md,
+# "relay.pikibun.com"; deploy/relay/iroh-relay.service runs the same without Docker.
 #
 # Before the first start: point relay.pikibun.com's A (and AAAA) record at this computer, with no proxy in front (the
 # relay needs its own TCP 80 and 443 and UDP 7842), open those three ports, and set `contact` in relay.toml to the
-# address Let's Encrypt is to write to. Then, in this directory:
+# address Let's Encrypt is to write to, and write PIKIBUN_RELAY_TOKEN=... to .env beside this file (mode 600): without
+# it the relay doesn't start. Then, in this directory:
 #   docker compose up -d --build
 #   docker compose logs -f relay
 # It takes its certificate from Let's Encrypt on its first connection over HTTPS and renews it itself, keeping it in the
@@ -21,6 +24,7 @@ services:
     read_only: true
     environment:
       RUST_LOG: info
+      IROH_RELAY_ACCESS_TOKEN: ${PIKIBUN_RELAY_TOKEN:?Set PIKIBUN_RELAY_TOKEN in .env to the token Pikibun's releases carry}
     volumes:
       - ./relay.toml:/etc/iroh-relay/relay.toml:ro
       - relay-certificates:/var/lib/iroh-relay

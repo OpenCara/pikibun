@@ -66,6 +66,7 @@ jobs:
         # A PEM key spans lines, which secret-envs passes as it is.
         env:
           APP_UPDATE_SIGNING_KEY: ${{ secrets.APP_UPDATE_SIGNING_KEY }}
+          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -78,8 +79,10 @@ jobs:
           build-args: |
             PIKIBUN_VERSION=${{ needs.check.outputs.version }}
             WEB_SIGNING=required
+            RELAY_TOKEN=required
           secret-envs: |
             app_update_signing_key=APP_UPDATE_SIGNING_KEY
+            pikibun_relay_token=PIKIBUN_RELAY_TOKEN
           # No cache: a tag's run reads only its own ref's caches and main's, and main builds no image, so each release
           # wrote about 1.4 GB of buildkit layers that no other run could read, evicting the caches main keeps.
       # The signed manifest and its signature, published with the release beside the image that serves them, so a

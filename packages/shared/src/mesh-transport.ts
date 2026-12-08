@@ -19,6 +19,7 @@ export interface MeshTransportOptions {
   secret: Uint8Array;
   alpn: string;
   relays: MeshRelays;
+  tokens?: Readonly<Record<string, string>>;
   bind?: string;
   streams?: number;
 }
@@ -35,6 +36,7 @@ export interface MeshTransportEndpoint {
   readonly key: Uint8Array;
   address(): MeshReach;
   watchAddress(changed: () => void): MeshWatch;
+  online?(timeoutMs: number): Promise<boolean>;
   connect(to: MeshPeer): Promise<MeshConnection>;
   accept(): Promise<MeshIncoming | undefined>;
   close(): Promise<void>;

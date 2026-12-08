@@ -182,16 +182,22 @@ test("a host's own relay comes first among the relays it uses; endpoint IDs are 
   assert.equal(IROH_RELAY_VERSION, "1.6.0", "the version CI installs (.github/workflows/ci.yml) and the one named to people");
 });
 
-test("relay.pikibun.com's deploy runs the version CI tests, with the configuration a host writes for a relay open to everyone, the one a workspace names by default", async () => {
+test("relay.pikibun.com's deploy runs the version CI tests, with the configuration a host writes for a public relay, admitting Pikibun's builds by their token, with limits", async () => {
   const root = new URL("../", import.meta.url);
   const deployed = await readFile(new URL("deploy/relay/relay.toml", root), "utf8");
   const contact = /^contact = "([^"]+)"$/m.exec(deployed)![1]!;
   const plan = relayPlan({ url: "https://relay.pikibun.com", contact, access: "everyone" });
-  assert.equal(deployed, relayConfig(plan, "/var/lib/iroh-relay"));
+  const [served, limits] = deployed.split("\n[limits]\n");
+  assert.equal(served, relayConfig(plan, "/var/lib/iroh-relay").replace('access = "everyone"\n', "access.shared_token = []\n"),
+    "the token itself isn't in the repository: IROH_RELAY_ACCESS_TOKEN gives it, and the relay doesn't start without it");
+  assert.match(limits!, /^accept_conn_limit = \d+\.\d+$/m);
+  assert.match(limits!, /^\[limits\.client\.rx\]\nbytes_per_second = \d+\nmax_burst_bytes = \d+$/m);
   assert.equal(plan.url, PIKIBUN_RELAY);
   assert.deepEqual([...DEFAULT_WORKSPACE_RELAYS], [PIKIBUN_RELAY], "it is the relay a workspace names until its owners and admins choose others");
-  assert.doesNotMatch(await readFile(new URL("deploy/relay/docker-compose.yml", root), "utf8"), /IROH_RELAY_HTTP_BEARER_TOKEN/,
-    "a public relay asks nobody whom to carry");
+  const compose = await readFile(new URL("deploy/relay/docker-compose.yml", root), "utf8");
+  assert.doesNotMatch(compose, /IROH_RELAY_HTTP_BEARER_TOKEN/, "a public relay asks nobody whom to carry");
+  assert.match(compose, /IROH_RELAY_ACCESS_TOKEN: \$\{PIKIBUN_RELAY_TOKEN:\?/, "and is given the token, without which Compose refuses to start it");
+  assert.match(await readFile(new URL("deploy/relay/iroh-relay.service", root), "utf8"), /^EnvironmentFile=\/etc\/iroh-relay\/env$/m, "so is the unit that runs it without Docker");
   assert.match(await readFile(new URL("deploy/relay/Dockerfile", root), "utf8"), new RegExp(`^ARG IROH_RELAY_VERSION=${IROH_RELAY_VERSION.replaceAll(".", "\\.")}$`, "m"));
   assert.match(await readFile(new URL(".github/workflows/ci.yml", root), "utf8"), new RegExp(`IROH_RELAY_VERSION: ${IROH_RELAY_VERSION.replaceAll(".", "\\.")}\n`));
 });

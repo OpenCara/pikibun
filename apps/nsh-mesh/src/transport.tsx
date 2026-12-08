@@ -54,6 +54,7 @@ function endpoint(native: NativeEndpoint): MeshTransportEndpoint {
       })();
       return { stop: async () => { watching = false; } };
     },
+    online: timeoutMs => native.online(timeoutMs),
     connect: async to => connection(await native.connect({ key: to.key, relay: to.relay ?? null, direct: [...to.direct] })),
     async accept() {
       const incoming = await native.accept();
@@ -65,8 +66,9 @@ function endpoint(native: NativeEndpoint): MeshTransportEndpoint {
 
 export function nativeTransport(): MeshTransport {
   return {
-    async open({ secret, alpn, relays, bind, streams }) {
-      return endpoint(await Mesh.open({ secret, alpn, relays: relays === "default" ? null : relays === "none" ? [] : [...relays], bind: bind ?? null, streams: streams ?? null }));
+    async open({ secret, alpn, relays, tokens, bind, streams }) {
+      const named = relays === "default" ? null : relays === "none" ? [] : [...relays];
+      return endpoint(await Mesh.open({ secret, alpn, relays: named, relayTokens: named && tokens ? named.map(url => tokens[url] ?? "") : null, bind: bind ?? null, streams: streams ?? null }));
     },
   };
 }
