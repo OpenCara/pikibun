@@ -110,7 +110,7 @@ jobs:
         # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -261,7 +261,7 @@ jobs:
         # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -442,7 +442,7 @@ jobs:
 #        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
 #        with:
 #          fetch-depth: 0
-#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 #        with:
 #          node-version-file: .node-version
 #      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -516,7 +516,7 @@ jobs:
 #        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
 #        with:
 #          fetch-depth: 0
-#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 #        with:
 #          node-version-file: .node-version
 #      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -674,7 +674,7 @@ jobs:
         # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -886,7 +886,7 @@ jobs:
 #        shell: bash
 #    steps:
 #      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 #        with:
 #          node-version-file: .node-version
 #      - name: The Rust toolchain the mesh's module pins
@@ -948,7 +948,7 @@ jobs:
 #        with:
 #          fetch-depth: 0
 #      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 #        with:
 #          node-version-file: .node-version
 #          cache: pnpm
@@ -1054,7 +1054,7 @@ jobs:
 #            .node-version
 #            packages/tui/scripts
 #          sparse-checkout-cone-mode: false
-#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 #        with:
 #          node-version-file: .node-version
 #      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -1087,7 +1087,7 @@ jobs:
 #        with:
 #          sparse-checkout: .node-version
 #          sparse-checkout-cone-mode: false
-#      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 #        with:
 #          node-version-file: .node-version
 #          registry-url: https://registry.npmjs.org
@@ -1126,7 +1126,7 @@ jobs:
     steps:
       # Before the artifacts: checkout empties the workspace.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
