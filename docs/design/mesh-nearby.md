@@ -229,7 +229,9 @@ a path that no change of network touches.
 - **A host opens a second endpoint, with its own key, on `127.0.0.1` and `[::1]` alone, and no relay**
   (`MeshEndpoint` with `loopback`, the transport's `loopback` option). It is opened where the host answers devices
   nearby (`--no-discovery` opens none), and its connections are served as the main endpoint's are: one set of
-  connections, one handler, one limit. A failure to open it is reported and the host runs on without it. Its
+  connections, one handler, one limit. A failure to open it is reported and the host runs on without it. When the
+  main endpoint is opened again for other relays, the connections that came in on loopback are kept, and the
+  loopback endpoint goes on taking new ones meanwhile: only the main endpoint's own are dropped and refused. Its
   addresses are in no address the host signs or tells devices nearby, and `pikibun mesh status` shows them, for
   apps on this computer alone. Binding both loopback addresses keeps iroh from binding its default IPv6 socket on
   every interface; where `::1` can't be bound, it binds `127.0.0.1` alone, and iroh its IPv6 default beside it.
@@ -244,11 +246,14 @@ a path that no change of network touches.
   person's leave, and a browser is reached through a relay only.
 - **A route on this computer is dialled first, and alone**: with no relay and none of the host's other addresses,
   for 1.5 seconds, then the host's address as before. Dialled together, the two endpoints that share the host's key
-  could both answer the one handshake, and iroh would take whichever answered first. Alone, the connection stays on loopback: a check with the same app endpoint,
-  connected first to the main endpoint through `relay.pikibun.com` and then to the loopback one, kept every
-  request of the next twelve seconds on `127.0.0.1` with no other path. A route that doesn't answer is given up, and
-  that route isn't taken again while the app runs (a host started again listens on other ports, which are), so a host in WSL, whose TCP port Windows forwards to `localhost`
-  but whose UDP it doesn't, costs one 1.5-second wait.
+  could both answer the one handshake, and iroh would take whichever answered first. Alone, the connection stays
+  on loopback: a check with the same app endpoint, connected first to the main endpoint through `relay.pikibun.com`
+  and then to the loopback one, kept every request of the next twelve seconds on `127.0.0.1` with no other path.
+  A route that doesn't answer is given up, with any copy of it looked up meanwhile, and isn't taken again for five
+  minutes (a host started again listens on other ports, which are taken at once). So a host in WSL, whose TCP
+  port Windows forwards to `localhost` but whose UDP it doesn't, costs a 1.5-second wait every five minutes at
+  most. A sync waits at most 0.3 seconds for the look, so ports where something drops loopback traffic slow it no
+  more than that.
 - **Nothing new is trusted.** The connection is iroh's, to the host's key, which the loopback endpoint proves as the
   main one does: a process on the computer that answers the lookup in a host's name with its own port gets a dial it
   can't finish. What it can do is make the app wait those 1.5 seconds once.
@@ -293,7 +298,9 @@ a path that no change of network touches.
   strictly; `pikibun mesh status` showing it; none opened with discovery off. An app that looks on its computer
   reaching the host there where every address the host names is dead, staying on loopback; one that reached it
   elsewhere first moving to loopback once that connection went; a route that doesn't answer given up within the
-  time, for the host's other addresses, and not taken again; none taken to the app itself or off loopback.
+  time, for the host's other addresses, with a copy looked up while it was dialled, and not taken again until five
+  minutes on; none taken to the app itself or off loopback; a host opening its main endpoint again, keeping the
+  connection that came in on loopback and taking another there meanwhile.
 - The networks an app sweeps: its Wi-Fi with its own netmask, before a tunnel, and none of an iPhone's cellular ones,
   which iroh's sorted addresses put first; and the endpoint's addresses where the module lists no networks. The
   module's `networks()` is run on Linux by its own test; on an iPhone it was compiled by CI, not run.
