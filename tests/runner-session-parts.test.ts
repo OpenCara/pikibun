@@ -1007,6 +1007,9 @@ test("view: extensions show what runs, what is missing, the built-ins, and tools
   assert.deepEqual(await extensionView({ ...base, config }), { extensions: { running: [], missing: ["npm:absent@1.0.0"], unavailable: [
     { source: "piki:browser", tools: ["browser"], reason: "missing" }, { source: "piki:node", tools: ["node"], reason: "programs", programs: ["yarn"] }] } });
   assert.deepEqual(await extensionView({ ...base, config: { workspace: async () => { throw new Error("offline"); }, installed: () => [] } }), {});
+  const withAuto = { workspace: async () => ({ extensions: [{ source: "piki:auto-mode", enabled: true, tools: "automatic", settings: {} }], automaticTools: false }), installed: () => [] } as never;
+  assert.deepEqual(await extensionView({ ...base, browserUnavailable: () => undefined, missingPrograms: () => [], config: withAuto }), {},
+    "auto mode runs in Pikibun itself, so no host misses it");
 
   const integrity = `sha512-${"A".repeat(86)}==`;
   const pinned = [{ source: "npm:pinned@1.0.0", enabled: true, tools: "automatic", settings: {}, integrity }, { source: "npm:unpinned@1.0.0", enabled: true, tools: "automatic", settings: {} }];
