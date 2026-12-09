@@ -832,8 +832,10 @@ isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps t
   `whoami`), SYSTEM and Administrators, as a user profile's own folders do: those two can take any file anyway, as
   root reads a `0600` one. CI's Windows job reads the ACL back. Other files (logs, sessions, settings) keep what
   their folder passes on: an `icacls` for each would cost a process per log entry. Folders keep what they inherit
-  too, so the names of the files in them can be listed. On a volume without ACLs (FAT, exFAT) a secret file is as
-  readable as its folder, as before.
+  too, so the names of the files in them can be listed. Where the ACL can't be set (`whoami` or `icacls` failing,
+  or a volume without ACLs such as FAT or exFAT), the secret is still written, as readable as its folder as
+  before, and the host says so once on its standard error; refusing would stop a host on such a drive from
+  starting. A failed `whoami` is asked again at the next secret.
 - **Not covered:** a program running as the host's user asks the keychain as the host does; sessions and logs are
   as plain as the disk is; the key in Windows' data protection is as strong as the Windows user's password; and a
   host whose state is lost loses its backup key with the list of its backups.

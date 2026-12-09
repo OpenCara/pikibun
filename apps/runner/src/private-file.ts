@@ -9,14 +9,17 @@ const SYSTEM = "S-1-5-18";
 const ADMINISTRATORS = "S-1-5-32-544";
 
 let user: Promise<string | undefined> | undefined;
+let warned = false;
 
-export function windowsUser(): Promise<string | undefined> {
-  user ??= new Promise(resolve => {
+export async function windowsUser(): Promise<string | undefined> {
+  const asked = user ??= new Promise(resolve => {
     execFile(windowsSystemProgram("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { windowsHide: true, timeout: ACL_MS }, (error, stdout) => {
       resolve(error ? undefined : /"(S-1-[0-9]+(?:-[0-9]+)+)"\s*$/m.exec(String(stdout))?.[1]);
     });
   });
-  return user;
+  const found = await asked;
+  if (!found && user === asked) user = undefined;
+  return found;
 }
 
 export async function ownerOnlyAcl(path: string): Promise<boolean> {
@@ -33,7 +36,10 @@ export async function writePrivate(path: string, content: string | Uint8Array, m
   const temporary = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try {
-    if (secret && process.platform === "win32") await ownerOnlyAcl(temporary);
+    if (secret && process.platform === "win32" && !await ownerOnlyAcl(temporary) && !warned) {
+      warned = true;
+      process.stderr.write(`This host couldn't give ${path} an ACL for its Windows user alone (whoami or icacls failed): it, and secrets written after it, may be as readable as their folder.\n`);
+    }
     await handle.writeFile(content);
     await handle.sync();
   } finally { await handle.close(); }
