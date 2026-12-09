@@ -6,6 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import test, { after, type TestContext } from "node:test";
 import { GitHubApi, GitHubMemory } from "../apps/runner/src/mesh/github.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import type { HostFacet } from "../apps/runner/src/mesh/host-settings.js";
+import { defaultHostConfig } from "../packages/shared/src/host-config.js";
 import type { HostedSession } from "../apps/runner/src/mesh/runtime.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
 import { decodeMeshCode } from "../packages/shared/src/mesh.js";
@@ -153,10 +155,10 @@ test("a host comments, opens an issue once and merges a pull request, and says w
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string): Promise<Host> {
+async function host(t: TestContext, name: string, facet?: HostFacet): Promise<Host> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-github-host-")));
   await chmod(directory, 0o700);
-  const mesh = await HostMesh.start(directory, { ...loopback, syncMs: 3_600_000, name });
+  const mesh = await HostMesh.start(directory, { ...loopback, syncMs: 3_600_000, name, ...(facet ? { host: facet } : {}) });
   t.after(async () => {
     await mesh.close();
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -203,6 +205,55 @@ test("a host's GitHub tools reach its workspace's github.com repositories only, 
   await lend(true);
   assert.equal((await authority.githubComment(theirs, { ...effect, repository: "owner/repo", issue: 9, body: "Yes" })).id, 5);
   assert.ok(!JSON.stringify((await a.logs.store.workspace(ws))!.offers).includes(token));
+});
+
+test("a host whose person turned on its Git credentials opens an issue for their session with Git's credential helper, and for nobody else's", bounded, async t => {
+  let gitCredentials = false;
+  const facet = { unsandboxed: false, config: async () => ({ ...defaultHostConfig, gitCredentials }) } as unknown as HostFacet;
+  const [a, b] = await Promise.all([host(t, "Host", facet), host(t, "Bo")]);
+  const ws = await a.logs.foundWorkspace("Team");
+  const code = decodeMeshCode(await a.logs.inviteCode(ws, "collaborator"));
+  assert.ok(code?.kind === "join");
+  await b.logs.join(code);
+  for (let attempt = 0; !(await a.logs.members(ws)).some(member => member.person === b.person && member.devices > 0); attempt++) {
+    assert.ok(attempt < 400, "the member joining");
+    await delay(50);
+  }
+  await a.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "owner/repo" }));
+  const helped = "gho_from_the_credential_helper";
+  const saved = Object.fromEntries(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1"].map(name => [name, process.env[name]]));
+  t.after(() => { for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } });
+  Object.assign(process.env, { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: "credential.helper", GIT_CONFIG_VALUE_1: `!f() { test "$1" = get && printf 'username=ada\\npassword=${helped}\\n'; }; f` });
+  let issues: { number: number; title: string; user: { id: number }; created_at: string }[] = [];
+  const { calls } = github(t, {
+    "https://api.github.com/user": () => Response.json({ id: 42, login: "ada" }),
+    [`POST ${api}/issues`]: init => {
+      const made = { number: 13, title: JSON.parse(String(init?.body)).title as string, user: { id: 42 }, created_at: new Date().toISOString() };
+      issues = [made];
+      return Response.json(made, { status: 201 });
+    },
+  }, helped);
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith(`${api}/issues?state=open`) ? Response.json(issues) : real(input, init)));
+  const authority = a.sessions.authority();
+  const session = (owner: string): HostedSession => ({ id: `s${"5".repeat(32)}`, workspace: ws, owner, title: "Work", createdAt: new Date().toISOString(), model: { provider: "faux", modelId: "faux-1" } });
+  const [mine, theirs] = [session(a.person), session(b.person)];
+  const issue = (title: string) => ({ sessionId: mine.id, actorId: a.person, approvalId: "approval", admissionId: "admission", repository: "owner/repo", title, body: "Found on WSL2" });
+
+  await assert.rejects(authority.githubIssue(mine, issue("Off")), refused(409, /holds no credential for github\.com: .*turns on its Git credentials/), "off, the host's Git credentials serve nothing");
+  assert.equal(calls.length, 0);
+  gitCredentials = true;
+  assert.deepEqual(await authority.githubIssue(mine, issue("On")), { number: 13, url: "https://github.com/owner/repo/issues/13" }, "on, the person's own session opens it with the helper's token");
+  assert.ok(calls.includes(`POST ${api}/issues`));
+  await assert.rejects(authority.githubIssue(theirs, { ...issue("Theirs"), sessionId: theirs.id, actorId: b.person }), refused(409, /Neither this host nor a host that is up keeps a credential for github\.com that writes/),
+    "another member's session never gets the host's Git credentials");
+  const grant = await authority.pushCredential(mine, { sessionId: mine.id, approvalId: "tool-1", actorId: a.person, admissionId: "admission",
+    operation: { kind: "git.push", repository: "owner/repo", directory: "repo", branch: "feature", commit: headSha } });
+  assert.equal(grant.authorization, `Basic ${Buffer.from(`ada:${helped}`).toString("base64")}`, "a push signs in to Git as the helper said");
+  gitCredentials = false;
+  await assert.rejects(authority.githubIssue(mine, issue("Off again")), refused(409, /holds no credential/), "turned off, it stops at once");
+  assert.equal((await a.sessions.credentials.list()).length, 0, "the host keeps none of it in its credentials");
 });
 
 test("git_push gets the credential that serves the session, and its pull request is opened by the session's host", bounded, async t => {

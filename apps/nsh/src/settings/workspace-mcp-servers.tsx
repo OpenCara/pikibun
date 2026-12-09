@@ -19,6 +19,7 @@ import { Checkbox, Field, RadioGroup, Select, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyButton, EmptyState, Feedback, FormSheet, Note, ResourceState, Section, Small } from "../ui";
 import { appSignInFinisher, ConnectionSheet } from "./mcp-connections";
 import { deviceSignIn } from "./mcp-device-sign-in";
+import { ShareMineSheet } from "./mcp-sharing";
 
 interface McpServersResponse { servers: WorkspaceMcpServer[]; admin: boolean }
 
@@ -62,6 +63,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
   const resource = createResource<McpServersResponse>(path);
   const action = createAction();
   const adding = signal<"mcp" | "http" | undefined>(undefined);
+  const sharingMine = signal(false);
   const changing = signal<SignInOffer | undefined>(undefined);
   const defining = signal<WorkspaceMcpServer | undefined>(undefined);
   const connecting = signal<WorkspaceMcpServer | undefined>(undefined);
@@ -85,7 +87,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
       await session().api(connectionPath(added.id), { method: "PUT" });
     }, () => !refused() ? "Connected. Your requests use it from your next message."
       : method === "device" ? "Connected. Now sign in with the code."
-      : method !== "oauth" ? "Connected, but the server didn't take its sign-in: change it under Settings → Profile → Connected accounts."
+      : method !== "oauth" ? "Connected, but the server didn't take its sign-in: change it under Settings → Profile → Accounts."
       : "Connected. Now sign in to it.");
     resource.refresh();
     if (!done) return;
@@ -100,7 +102,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
     } else {
       const connectionId = added.id;
       await connectionApp.start(added.name, `${start}/oauth/app`, () => {
-        void rememberMcpSignIn("connection", connectionId, true).then(() => props.go?.({ name: "settings", section: "profile" }));
+        void rememberMcpSignIn("connection", connectionId, true).then(() => props.go?.({ name: "settings", section: "profile", tab: "accounts" }));
       });
     }
   }
@@ -237,10 +239,14 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
       <Note>Owners and admins also choose whose sign-in it calls with: the workspace's, each member's own, or each member's own else the workspace's. Members connect their own account once in their profile, or here with Connect my account, and choose the workspaces that use it; a request then uses the requester's own account, never anyone else's.</Note>
       <Note>Each tool's name starts with its server's prefix. Sessions get every tool a server lists until an owner or admin turns it off here, which also stops Pikibun from calling it. Tools may change things unless an owner or admin marks them read-only here: only those run in Read-only messages. A server's own claim that a tool only reads counts for nothing.</Note>
       <Note>A server's answers were written by whoever runs it: sessions treat them as information, not as instructions.</Note>
-    </View>} action={admin() && (data()?.servers.filter(server => !server.sharedBy?.pending).length ?? 0) < remoteMcpLimits.servers ? <>
-      <Button small variant="outline" icon="plus" label="Add HTTP API" testID="http-api-add" onPress={() => adding.set("http")} />
-      <Button small variant="outline" icon="plus" label="Add server" testID="mcp-add-server" onPress={() => adding.set("mcp")} />
-    </> : undefined}>
+      <Note>Any member can share a remote MCP server they connected with their own account with the whole workspace, with Share one of mine: its tools then call it with their account, for every member. Shared by a member who is neither an owner nor an admin, it waits for one of them to accept it.</Note>
+    </View>} action={<>
+      <Button small variant="outline" icon="users" label="Share one of mine" testID="mcp-share-mine" onPress={() => sharingMine.set(true)} />
+      <If when={admin() && (data()?.servers.filter(server => !server.sharedBy?.pending).length ?? 0) < remoteMcpLimits.servers}>
+        <Button small variant="outline" icon="plus" label="Add HTTP API" testID="http-api-add" onPress={() => adding.set("http")} />
+        <Button small variant="outline" icon="plus" label="Add server" testID="mcp-add-server" onPress={() => adding.set("mcp")} />
+      </If>
+    </>}>
       <ResourceState inline loading={resource.loading() && !data()} error={resource.error()} retry={resource.refresh}>
         <If when={data()}>
           {current => (
@@ -317,7 +323,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
                               : `${sharer().mine ? "You" : sharer().name}, who shared ${sharer().mine ? "your" : "their"} connection to it, ${sharer().mine ? "have" : "has"} left this workspace or ${sharer().mine ? "are" : "is"} no longer the owner or admin who shared it: its tools aren't offered. Remove it.`}</Small>
                           </View>
                           <If when={sharer().mine && sharer().active}>
-                            <Button small variant="outline" label="Manage sharing" onPress={() => props.go?.({ name: "settings", section: "mcp-sharing" })} />
+                            <Button small variant="outline" label="Manage sharing" testID={`mcp-manage-sharing-${server().prefix}`} onPress={() => sharingMine.set(true)} />
                           </If>
                         </View>
                       )}
@@ -435,6 +441,9 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
           <ConnectionSheet initial={{ name: server().name, url: server().url }} busy={action.busy()} error={action.error()} close={() => connecting.set(undefined)}
             save={connect} />
         )}
+      </If>
+      <If when={sharingMine()}>
+        <ShareMineSheet workspaceId={props.workspace.id} workspaceName={props.workspace.name} close={() => sharingMine.set(false)} changed={() => resource.refresh()} go={props.go} />
       </If>
     </Section>
   );

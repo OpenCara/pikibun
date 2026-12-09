@@ -63,8 +63,10 @@ connection it used, so owners and admins still see what ran with whose account e
 
 Bringing a connection serves only its member's own requests. A member can also **share** a connection with a whole
 workspace, so that every member's requests there call the server with that one account, as a workspace's own sign-in
-would, without anyone typing its secret into the workspace. It is managed in **Settings → MCP sharing**, which lists
-each of the member's connections with the workspaces they could share it with and a switch for each.
+would, without anyone typing its secret into the workspace. It is managed beside the connection, in **Settings →
+Profile → Accounts**, which lists each of the member's connections with the workspaces they could share it with and
+a switch for each, and from the workspace, on its **Tools** tab, where **Share one of mine** offers the member's
+own connections to that workspace (the old **MCP sharing** section's address opens Accounts).
 
 - **Who**: any member of the workspace shares with it (`PUT /api/mcp-connections/:id/shares/:workspace`). An owner's
   or admin's share takes effect at once (audited `workspace.mcp.connection_shared`). Anyone else's adds the server as

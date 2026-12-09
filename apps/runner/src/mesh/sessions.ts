@@ -76,7 +76,8 @@ import {
   type ApiAccessKind, type ApiCredentialGrant, type ApiReach, type EgressApi, type EgressGrant, type GitDirectGrant, type GitDirectRequest,
 } from "../../../../packages/shared/src/network.js";
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
-import { apiAuthorization, apiHostOf, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
+import { apiAuthorization, apiHostOf, credentialLimits, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
+import { HostCredentialError, hostGitCredential } from "../git-credentials.js";
 import { GitHubApi } from "./github.js";
 import type {
   GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, GitPushOperation,
@@ -120,6 +121,8 @@ const ARCHIVED = "This session is archived: unarchive it first";
 const PACK_SWEEP_MS = 3_600_000;
 const THROUGH_MS = 5 * 60_000;
 const THROUGH_TIMEOUT = 20_000;
+const HOST_GIT_MS = 60_000;
+const noCredential = (host: string): string => `This host holds no credential for ${host}: its person adds one with "pikibun mesh credential" (or Settings → Profile → Git accounts), or turns on its Git credentials (Settings → Hosts → this host → Configuration) to use the ones Git on it has, such as after gh auth setup-git`;
 const NOT_THROUGH_HERE = "This host uses no credential of its person's for that";
 const PACKED_AT_ONCE = 10;
 const DAY_MS = 86_400_000;
@@ -378,6 +381,7 @@ export class MeshSessions {
 
   readonly #unpackable = new Set<string>();
   readonly #through = new Map<string, { at: number; address: MeshAddress | null }>();
+  readonly #hostGit = new Map<string, { at: number; credential?: HostCredential }>();
   #sweeping?: ReturnType<typeof setInterval>;
   #scheduling?: ReturnType<typeof setInterval>;
 
@@ -1358,9 +1362,32 @@ export class MeshSessions {
 
   async #credentialFor(session: HostedSession, state: WorkspaceLogState, repository: MeshRepository, writes: boolean): Promise<HostCredential | undefined> {
     const { person } = await this.logs.me();
-    if (session.owner === person) return this.credentials.for(repository);
+    if (session.owner === person) return await this.credentials.for(repository) ?? await this.#hostGitCredential(repository);
     const lent = lentBy(state, person, writes);
     return lent.length ? this.credentials.for(repository, new Set(lent.map(credential => credential.id))) : undefined;
+  }
+
+  async #hostGitCredential(repository: MeshRepository): Promise<HostCredential | undefined> {
+    const host = this.host;
+    if (!host) return undefined;
+    const config = host.config ? await host.config() : (await host.describe()).config;
+    if (!config.gitCredentials) return undefined;
+    const remote = meshRepositoryRemote(repository);
+    const now = this.#now();
+    const known = this.#hostGit.get(remote);
+    if (known && now - known.at < HOST_GIT_MS) return known.credential;
+    let credential: HostCredential | undefined;
+    try {
+      const { username, password } = await hostGitCredential(remote);
+      if (password.length <= credentialLimits.token && /^[\x21-\x7e]+$/.test(password)) {
+        credential = { id: `host-git-${repository.host}`, provider: repository.provider, host: repository.host, account: plain(username, 100, repository.host), token: password, username, createdAt: new Date(now).toISOString() };
+      }
+    } catch (error) {
+      if (!(error instanceof HostCredentialError)) throw error;
+    }
+    if (this.#hostGit.size > 200) this.#hostGit.clear();
+    this.#hostGit.set(remote, { at: now, ...(credential ? { credential } : {}) });
+    return credential;
   }
 
   async #hostOf(state: WorkspaceLogState, device: string): Promise<string | undefined> {
@@ -1621,7 +1648,7 @@ export class MeshSessions {
       if (held) held.repositories.push(repository); else found.set(credential.id, { credential, repositories: [repository] });
     }
     if (!found.size) {
-      return unavailable(session.owner === (await this.logs.me()).person ? `This host holds no credential for ${host === "api.github.com" ? "github.com" : host}: its person adds one with "pikibun mesh credential"`
+      return unavailable(session.owner === (await this.logs.me()).person ? noCredential(host === "api.github.com" ? "github.com" : host)
         : `This host's person lent this workspace no credential for ${host === "api.github.com" ? "github.com" : host}${access === "write" ? " that writes" : ""}, and this session is another member's`);
     }
     const credentials = [...found.values()].map(({ credential, repositories }) => ({
@@ -1647,7 +1674,7 @@ export class MeshSessions {
     if (credential) return here(new GitHubApi(credential.token), repository.fullName);
     const elsewhere = await this.#githubThrough<T>(session, followed, repository, action, body);
     if (elsewhere !== undefined) return elsewhere;
-    throw new RunnerError(409, session.owner === (await this.logs.me()).person ? "This host holds no credential for github.com: its person adds one with \"pikibun mesh credential\""
+    throw new RunnerError(409, session.owner === (await this.logs.me()).person ? noCredential("github.com")
       : `Neither this host nor a host that is up keeps a credential for github.com${writes ? " that writes" : ""} that this session may use`);
   }
 
@@ -1675,7 +1702,7 @@ export class MeshSessions {
     const credential = await this.#credentialFor(session, followed.state, repository, true);
     const own = session.owner === (await this.logs.me()).person;
     if (!credential) {
-      throw new RunnerError(409, own ? `This host holds no credential for ${repository.host}: its person adds one with "pikibun mesh credential"`
+      throw new RunnerError(409, own ? noCredential(repository.host)
         : `This host's person lent this workspace no credential for ${repository.host} that writes, and this session is another member's`);
     }
     if (!own && (operation.tag !== undefined || operation.branch !== sessionBranch(session))) {

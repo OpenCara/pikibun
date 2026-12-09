@@ -1,4 +1,5 @@
 import { host, platform, signal, untracked, type Accessor } from "nsh";
+import { tabbedWithoutId } from "./settings-tabs";
 
 export type PageRoute =
   | { name: "home" }
@@ -25,8 +26,9 @@ export function parseRoute(hash: string): PageRoute {
   if (head === "w" && decode(first) && second === "new") return { name: "new", workspaceId: decode(first)! };
   if (head === "settings") {
     const section = decode(first);
-    const id = decode(second);
-    const tab = id ? decode(third) : undefined;
+    const alone = tabbedWithoutId(section);
+    const id = alone ? undefined : decode(second);
+    const tab = alone ? decode(second) : id ? decode(third) : undefined;
     return { name: "settings", ...(section ? { section } : {}), ...(id ? { id } : {}), ...(tab ? { tab } : {}) };
   }
   return { name: "home" };
@@ -51,11 +53,17 @@ export function routeHash(route: PageRoute): string {
     case "sessions": return "#/sessions";
     case "session": return `#/s/${encodeURIComponent(route.sessionId)}`;
     case "new": return `#/w/${encodeURIComponent(route.workspaceId)}/new`;
-    case "settings": return `#/settings${route.section ? `/${encodeURIComponent(route.section)}` : ""}${route.section && route.id ? `/${encodeURIComponent(route.id)}${route.tab ? `/${encodeURIComponent(route.tab)}` : ""}` : ""}`;
+    case "settings": return `#/settings${route.section ? `/${encodeURIComponent(route.section)}` : ""}${settingsTail(route)}`;
     case "shared": return `#/shared/${encodeURIComponent(route.token)}`;
     case "enrol": return "#/";
     case "join": return `#/join/${encodeURIComponent(route.token)}`;
   }
+}
+
+function settingsTail(route: { section?: string; id?: string; tab?: string }): string {
+  if (!route.section) return "";
+  if (tabbedWithoutId(route.section)) return route.tab ? `/${encodeURIComponent(route.tab)}` : "";
+  return route.id ? `/${encodeURIComponent(route.id)}${route.tab ? `/${encodeURIComponent(route.tab)}` : ""}` : "";
 }
 
 const hasPage = () => platform.os === "web" && host.available();

@@ -97,7 +97,7 @@ export function PublicRelayNote(props: { connectors: readonly ConnectorInfo[]; g
             <Note>{`${listed()} ${relayed().length === 1 ? "is" : "are"} reached through iroh's public relays, which learn which of your devices talk to which, and when. A workspace's owners and admins choose the relays every device of its members uses, under Settings → Workspaces → the workspace → Network → Relays.`}</Note>
           </View>
           <If when={props.go && !props.here}>
-            <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "settings", section: "relays" })} />
+            <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "settings", section: "profile", tab: "network" })} />
           </If>
         </View>
       </CardBody>
@@ -145,7 +145,7 @@ export function HostDetails(props: { connector: ConnectorInfo }) {
       <Note>{`Platform: ${capabilities().platform || "Unknown"}.${!props.connector.online ? " Offline: it must reconnect before work can run." : ""}`}</Note>
       <Note>{props.connector.hardware ? `Hardware: ${hardwareSummary(props.connector.hardware)}.` : "Hardware: not reported; connectors report it from this release on."}</Note>
       <Note>{`Sandbox: ${capabilities().unsandboxed ? "disabled by the host owner." : !capabilities().sandbox ? "unverified (not necessarily unavailable): the host's isolation self-test didn't pass when it connected, or it runs an experimental sandbox or an older connector; the runner still checks isolation when preparing each session." : "the host's isolation self-test passed when it connected; reported by the host, not a security attestation."} Resource limits for commands: ${capabilities().productionShell ? "reported; still verified per session." : "not confirmed."}`}</Note>
-      <If when={config()?.gitCredentials || capabilities().gitCredentials}><Note>Git credentials: offered by the host owner for pushes in their own sessions, where a workspace's push access uses the host's Git credentials.</Note></If>
+      <If when={config()?.gitCredentials || capabilities().gitCredentials}><Note>Git credentials: the host owner's own sessions push and reach GitHub with this machine's Git credential helpers, where the host keeps no token of theirs for that Git host.</Note></If>
       <If when={capabilities().repositoryCache}><Note>Repository cache: this host fetches repositories into its own cache with the host owner's Git credentials, after Pikibun confirms that the session's owner can read them with their own account.</Note></If>
       <If when={config() && config()!.buildCaches !== "off" && capabilities().buildCaches}>
         <Note>{config()?.buildCaches === "workspace"

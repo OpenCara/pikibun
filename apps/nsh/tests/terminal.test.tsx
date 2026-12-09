@@ -17,34 +17,35 @@ async function cells(app: App, name?: string): Promise<Cells | null> {
 
 const screen = (drawn: Cells) => drawn.rows.map(row => row.map(cell => cell.symbol).join("")).join("\n");
 
-async function openProfile() {
+async function openAppearance() {
   const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "linux", width: 1280, height: 2400 });
   await app.waitFor("id:session-row-s1");
-  await app.press("id:open-profile");
+  await app.press("id:open-settings");
+  await app.press("id:settings-section-appearance");
   await app.waitFor("id:app-platform");
   const terminal = app.texts().some(text => text.endsWith("· terminal"));
   return { app, terminal };
 }
 
 describe("Pikibun in a terminal (nsh test tests/terminal.test.tsx --target tui), and the same steps everywhere else", () => {
-  test("the app signs in, lists the sessions and opens Profile, which names the device form the target draws in", async () => {
-    const { app, terminal } = await openProfile();
+  test("the app signs in, lists the sessions and opens Appearance, which names the device form the target draws in", async () => {
+    const { app, terminal } = await openAppearance();
     expect(app.texts().some(text => text.endsWith(terminal ? "· terminal" : "· desktop"))).toBe(true);
     const drawn = await cells(app);
     expect(drawn?.format === "nsh-tui-cells").toBe(terminal);
   });
 
   test("in a terminal npm updates the app, never the app itself; elsewhere npm isn't mentioned", async () => {
-    const { app, terminal } = await openProfile();
+    const { app, terminal } = await openAppearance();
     expect(app.shows("id:app-update-npm")).toBe(terminal);
     expect(app.texts().some(text => text.includes("npm install -g @pikibun/tui@latest"))).toBe(terminal);
     expect(app.shows("id:app-update-check")).toBe(false);
     expect(app.shows("id:home-update")).toBe(false);
   });
 
-  test("the terminal draws the app in Cells: the profile page's own words are on the grid", async () => {
-    const { app, terminal } = await openProfile();
-    const drawn = await cells(app, "profile");
+  test("the terminal draws the app in Cells: the appearance page's own words are on the grid", async () => {
+    const { app, terminal } = await openAppearance();
+    const drawn = await cells(app, "appearance");
     expect(drawn !== null).toBe(terminal);
     if (!drawn) return;
     expect(screen(drawn).includes("Platform")).toBe(true);
@@ -67,7 +68,8 @@ describe("Pikibun in a terminal (nsh test tests/terminal.test.tsx --target tui),
     await app.press("id:new-session");
     await app.waitFor("id:new-start");
     await cells(app, "new-session");
-    await app.press("id:open-profile");
+    await app.press("id:open-settings");
+    await app.press("id:settings-section-appearance");
     await app.waitFor("id:app-platform");
     await cells(app, "settings");
     const dark = await app.setColorScheme("dark").then(() => true, (error: { code?: string }) => {

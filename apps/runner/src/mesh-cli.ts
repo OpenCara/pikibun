@@ -1,6 +1,6 @@
 import { importedSettings } from "../../../packages/shared/src/mesh-import.js";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, stat, unlink } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -431,6 +431,26 @@ export function allowedLine(item: Refused): string {
 
 export function reachedLine(index: number, milliseconds: number, path: MeshPath, interfaces: readonly MeshInterface[] = []): string {
   return `  ${index}: answered in ${milliseconds} ms, ${meshLinkSentence(meshLink(path, interfaces))}`;
+}
+
+export async function appHostFolders(home: string = homedir()): Promise<string[]> {
+  const parent = join(home, ".local", "share", "pikibun", "hosts");
+  let names: string[];
+  try { names = await readdir(parent); } catch { return []; }
+  const found: string[] = [];
+  for (const name of names.sort()) {
+    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) continue;
+    try { if ((await stat(join(parent, name, "mesh", "person.json"))).isFile()) found.push(join(parent, name)); } catch { }
+  }
+  return found;
+}
+
+export function appHostsNote(directory: string, folders: readonly string[], home: string = homedir()): string {
+  const others = folders.filter(folder => resolve(folder) !== resolve(directory));
+  if (!others.length) return "";
+  const shown = (folder: string) => (folder.startsWith(`${home}/`) ? `~/${folder.slice(home.length + 1)}` : folder);
+  return `This is the host in ${shown(directory)}. The Pikibun app runs ${others.length === 1 ? "a host" : "hosts"} of this computer from ${others.length === 1 ? "a folder" : "folders"} of ${others.length === 1 ? "its" : "their"} own, which ${others.length === 1 ? "doesn't" : "don't"} read this one. `
+    + `To give ${others.length === 1 ? "it" : "one of them"} the credential, run the command again with ${others.map(folder => `--state-dir ${shown(folder)}`).join(" or ")}.\n`;
 }
 
 export function stateDirectory(given: string | undefined): string {
@@ -1414,7 +1434,8 @@ export async function meshMain(given: string[], write: Write = text => { process
       throw error;
     }
     write(`Kept a credential for ${kept.host} as ${kept.account}${kept.repositories ? `, for ${kept.repositories.join(", ")}` : ""}.\n  ${kept.id}\n`
-      + "This host uses it in the sessions it runs for you. It is a file only this computer's user reads, and it is in no log.\n");
+      + "This host uses it in the sessions it runs for you. It is a file only this computer's user reads, and it is in no log.\n"
+      + (values["state-dir"] === undefined ? appHostsNote(context.directory, await appHostFolders()) : ""));
     return;
   }
   if (command === "host" && (takes(0) || takes(2))) {

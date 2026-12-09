@@ -205,6 +205,7 @@ export class HostMesh {
       const failures = new FailureLog(hooks.log);
       if (options.enrol !== undefined) await enrolled(logs, options.enrol, (context, error) => failures.report(context, error));
       const person = await logs.person();
+      await logs.nameSelf().catch(error => failures.report("Recording this host's name in its person's log failed", error));
       imported = new ImportedMembers(logs, (context, error) => failures.report(context, error));
       sessions = new MeshSessions(meshDirectory(directory), logs, endpoint,
         { ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), ...(options.served ? { served: options.served } : {}), ...(options.host ? { host: options.host } : {}), ...(options.mcp ? { mcp: options.mcp } : {}),

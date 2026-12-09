@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { publicKeyOf } from "../packages/shared/src/identity.js";
+import { base64url, publicKeyOf } from "../packages/shared/src/identity.js";
 import { UnknownRules } from "../packages/shared/src/log-rules.js";
 import { parseOperation, signOperation, verifyOperation, type LogEntry, type LogOperation } from "../packages/shared/src/mesh-log.js";
 import {
-  judgeUser, resolveUser, userLog, USER_RULES, vouchFor, vouching,
+  deviceNameKey, judgeUser, resolveUser, userLog, USER_RULES, vouchFor, vouching,
   type DeviceKind, type UserAction, type UserFounding, type UserLogState,
 } from "../packages/shared/src/user-log.js";
 import { resolveWorkspace, WORKSPACE_RULES, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
@@ -185,6 +185,26 @@ test("any device keeps its person's settings, a reserved key needs a full device
   assert.equal(fay.reason(await fay.act(stranger, { type: "setting", key: "name", value: "Eve" })), "unauthorised");
   await fay.act(laptop, { type: "setting", key: "name", value: null });
   assert.deepEqual(fay.state().settings, { "reserved.trusted": [laptop] });
+});
+
+test("a device is renamed by a setting of its person's log, which any of their devices signs, and is listed by the name it was enrolled with without one", async () => {
+  const [first, second, third] = [1, 2, 3].map(fill => base64url(new Uint8Array(32).fill(fill))) as [string, string, string];
+  const fay = await Person.found({}, first);
+  await fay.enrol(first, second);
+  await fay.enrol(first, third, "app");
+  await fay.enrol(first, laptop);
+  assert.match(deviceNameKey(second), /^device-name\.[0-9a-f]{64}$/);
+  await fay.act(second, { type: "setting", key: deviceNameKey(second), value: "Studio" });
+  assert.equal(fay.state().devices.find(device => device.key === second)?.name, "Studio");
+  await fay.act(third, { type: "setting", key: deviceNameKey(first), value: "Old laptop" });
+  assert.equal(fay.state().devices[0]!.name, "Old laptop", "from another of the person's devices too");
+  await fay.act(first, { type: "setting", key: deviceNameKey(third), value: "\u0000" });
+  await fay.act(first, { type: "setting", key: deviceNameKey(second), value: 7 });
+  assert.deepEqual(fay.state().devices.map(device => device.name), ["Old laptop", "A host", "A app", "A host"], "a value that is no name leaves the enrolled one, as does a key that names no device");
+  assert.equal(fay.reason(await fay.act(stranger, { type: "setting", key: deviceNameKey(second), value: "Eve's" })), "unauthorised");
+  await fay.act(first, { type: "setting", key: deviceNameKey(first), value: null });
+  assert.equal(fay.state().devices[0]!.name, "Laptop");
+  assert.deepEqual(resolveUser(fay.log, [...fay.entries].reverse()), fay.state());
 });
 
 test("a host says where it is reached, and only for itself: an app and a browser are listed with no address, whatever they sign", async () => {

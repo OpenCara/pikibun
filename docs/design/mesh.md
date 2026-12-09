@@ -426,7 +426,7 @@ says which phase brought a row back.
 | Schedules that belong to a workspace and no session, and sessions and messages across hosts from an agent | Back: [a workspace's schedules](mesh-brought-back.md#phase-4-a-workspaces-schedules), kept in its database and run by its home, and sessions and messages [across hosts](mesh-between-sessions.md#across-hosts) |
 | Pull requests opened with a GitHub App or a bot's OAuth push identity | A push identity is a token a member lends; pull requests on every forge, the default-branch rule and reading a pull request's files are back ([phase 7](mesh-brought-back.md#phase-7-the-forge-features)) |
 | Playing a video or a sound from a session's files | Back: the app reads the file from the session's host over the mesh, in parts, and plays it from a `blob:` URL kept on the device ([sessions](../sessions.md#images-videos-audio-and-3d-models-in-the-chat)) |
-| A host's admins; a host's extensions page; renaming a host | `pikibun extensions` on the host; a device keeps the name it was enrolled with |
+| A host's admins; a host's extensions page | `pikibun extensions` on the host. Renaming a host is back: [a setting of its person's log](mesh-host-settings.md#its-name) |
 | The administration pages, and suspending an account | Removing a member is the log's; the account service lists and suspends accounts |
 | Automatic backups, and downloading one | [A session's backups](mesh-moves.md#backups), made when its owner asks; [exports](mesh-exports.md) of a session and of a workspace, which a person keeps |
 | Notifications pushed to the iPhone app through Expo | [Notifications](mesh-notifications.md#the-phone-apps) while the app is open, and Web Push to a browser |

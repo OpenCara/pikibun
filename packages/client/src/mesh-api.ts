@@ -404,12 +404,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     try {
       const answered = await Promise.all(entries.map(entry => Promise.race([entry.found.catch(() => "failed" as const), waited])));
       return answered.flatMap((answer, index): HostSessions[] => {
-        if (answer !== "waited" && answer !== "failed") return [answer];
         const host = hosts[index]!;
+        if (answer !== "waited" && answer !== "failed") return [{ ...answer, host }];
         const entry = entries[index]!;
         if (answer === "waited" && entry.pending) entry.late = true;
         const last = settled.get(answerName(workspace, host.device, options.active));
-        if (last) return [last.answer];
+        if (last) return [{ ...last.answer, host }];
         return options.asking && answer === "waited" ? [{ host, state: "asking", sessions: [], creates: false, models: [] }] : [];
       });
     } finally {
@@ -1734,6 +1734,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (!choice) throw invalid("Choose a workspace, and 1 to 50 sessions to bring into it.");
       const said = await ownAsk(host, "former-bring", choice, MOVE_MS);
       return { workspaceId: typeof said.workspace === "string" ? said.workspace : choice.workspace, name: typeof said.name === "string" ? said.name : "", sessions: formerSessions(said.sessions) };
+    },
+    "PATCH /api/connectors/:host": async ({ params, body }) => {
+      const mine = await identity();
+      if (!mine.devices.some(device => device.key === params.host && device.kind === "host")) throw new ApiError(403, "refused", "A host is renamed by its own person: it is one of their devices.");
+      if (Object.keys(body).some(item => item !== "name")) throw invalid("Only a host's name is changed here.");
+      const name = text(body.name, "A name", 120).replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+      if (name.length > 100) throw invalid("A host's name is at most 100 characters.");
+      await client.nameDevice(key(params.host, "A host"), name);
+      return { ok: true };
     },
     "DELETE /api/connectors/:host": async ({ params }) => {
       const mine = await identity();

@@ -1,4 +1,4 @@
-import { effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
+import { effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { assignableWorkspaceRoles, type AssignableWorkspaceRole, type UserProfile, type WorkspaceRole } from "../../../../packages/shared/src/types";
 import { adminManagedRoles } from "../../../../packages/shared/src/policy";
 import {
@@ -13,11 +13,11 @@ import {
 } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
-import { forgetWorkspaceTab, shownWorkspaceTab, takeWorkspaceTab, workspaceTabs, type WorkspaceTab } from "../lib/workspace-tabs";
+import { forgetTab, workspaceTabs, type WorkspaceTab } from "../lib/settings-tabs";
 import { createAction, createResource } from "../lib/resource";
 import { createConnections } from "../hosts";
 import { Icon } from "../icons";
-import { control, layout, palette, text, weight, type Tone } from "../theme";
+import { palette, text, weight, type Tone } from "../theme";
 import { Checkbox, Field, Select, TextField } from "../form";
 import {
   Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, DropdownMenu, EmptyState, Feedback, FormSheet, IdentityBadge, Note, ResourceState, Row, Section, Segmented, Small, StatusDot,
@@ -28,6 +28,7 @@ import { meshLinkSummary } from "../../../../packages/shared/src/mesh-network";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
 import { Card, gitAccountLabel, GroupTitle } from "./accounts";
 import { SectionPage, type SectionProps } from "./parts";
+import { createTab, TabbedPage } from "./tabs";
 import { CodeCard } from "./Profile";
 import { parseMeshLink } from "../lib/mesh";
 import { exportText, saveExport, savedText } from "../lib/exports";
@@ -61,7 +62,7 @@ export function Workspaces(props: SectionProps) {
   const joining = signal(false);
   const listed = () => data.workspaces().filter(item => !item.personal);
   const workspace = () => listed().find(item => item.id === props.id);
-  effect(() => { if (!props.id) forgetWorkspaceTab(); });
+  effect(() => { if (!props.id) forgetTab("workspaces"); });
   const sheet = <NewWorkspaceSheet open={creating()} onClose={() => creating.set(false)} created={created => props.go({ name: "new", workspaceId: created.id })} />;
   const error = <Banner tone="danger" title="Unable to load workspaces" actions={<Button small variant="outline" label="Try again" onPress={data.refreshWorkspaces} />}>{data.workspacesError()}</Banner>;
   const back = () => (
@@ -79,7 +80,7 @@ export function Workspaces(props: SectionProps) {
               <If when={!data.workspacesLoading()} else={<Small>Loading…</Small>}><If when={data.workspacesError()} else={<EmptyState title="Workspace not found" />}>{error}</If></If>
             </SectionPage>
           }>
-          <Each of={[props.id!]} key={id => id}>{() => <WorkspaceDetail workspace={workspace()!} workspaceOf={workspace} go={props.go} back={back()} />}</Each>
+          <Each of={[props.id!]} key={id => id}>{() => <WorkspaceDetail workspace={workspace()!} workspaceOf={workspace} others={() => listed().filter(item => item.id !== props.id)} go={props.go} back={back()} />}</Each>
         </If>
       }>
       <SectionPage testID="settings-workspaces">
@@ -114,20 +115,12 @@ export function Workspaces(props: SectionProps) {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Workspace | undefined; go: SectionProps["go"]; back: JSX.Element }) {
+function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Workspace | undefined; others: () => Workspace[]; go: SectionProps["go"]; back: JSX.Element }) {
   const workspace = () => props.workspaceOf() ?? props.workspace;
   const user = () => session().user;
   const role = () => workspaceRole(workspace(), user());
   const admin = () => role() === "owner" || role() === "admin";
-  const tab = signal<WorkspaceTab>("overview");
-  effect(() => {
-    const wanted = takeWorkspaceTab(untracked(workspace).id);
-    if (wanted) tab.set(wanted);
-  });
-  effect(() => {
-    const shown = tab();
-    untracked(() => shownWorkspaceTab.set({ workspaceId: workspace().id, tab: shown }));
-  });
+  const tab = createTab<WorkspaceTab>("workspaces", () => workspace().id, workspaceTabs);
   const repositories = createResource<WorkspaceRepositoryList>(() => `/api/workspaces/${segment(workspace().id)}/repositories`);
   const sources = createResource<WorkspaceSourceList>(() => `/api/workspaces/${segment(workspace().id)}/sources`);
   const connections = createWorkspaceConnections(() => workspace().id);
@@ -162,8 +155,12 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <GitHubReachSettings workspace={workspace()} />
       <ChildSessionSettings workspace={workspace()} admin={admin()} />
       <WorkspaceMemorySettings workspace={workspace()} />
-      <WorkspaceExtensions workspace={workspace()} />
       <WorkspaceAutoModels workspace={workspace()} />
+    </>
+  );
+  const tools = () => (
+    <>
+      <WorkspaceExtensions workspace={workspace()} />
       <WorkspaceMcpServers workspace={workspace()} go={props.go} />
       <ToolGroups workspace={workspace()} owner={role() === "owner"} />
     </>
@@ -185,33 +182,27 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <WorkspaceRelaysSection workspace={workspace()} />
     </>
   );
-  const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, sessions, network };
-  return (
-    <View testID="settings-workspaces" style={{ flex: 1 }}>
-      <View style={{ paddingTop: 16, borderBottomWidth: 1, borderColor: palette().border }}>
-        <View style={{ width: "100%", maxWidth: layout.content, alignSelf: "center", gap: 10, paddingHorizontal: 24, paddingBottom: 12 }}>
-          {props.back}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <IdentityBadge name={workspace().name} id={workspace().id} />
-            <Text role="header" testID="workspace-title" style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.medium, color: palette().text }}>{workspace().name}</Text>
-            <If when={canCreateSessions(role())}>
-              <Button small variant="outline" icon="plus" label="New session" testID="workspace-new-session" onPress={() => props.go({ name: "new", workspaceId: workspace().id })} />
-            </If>
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", minHeight: control.small }}>
-            <Scroll horizontal scrollbar={false} style={{ flex: 1 }}>
-              <Segmented<WorkspaceTab> small testID="workspace-tabs" value={tab()} onChange={value => tab.set(value)}
-                options={workspaceTabs.map(item => ({ value: item.value, label: item.label }))} />
-            </Scroll>
-          </View>
-          <Small testID="workspace-tab-hint">{workspaceTabs.find(item => item.value === tab())!.hint}</Small>
+  const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, tools, sessions, network };
+  const switchTo = (id: string) => props.go({ name: "settings", section: "workspaces", id, ...(tab() !== "overview" ? { tab: tab() } : {}) });
+  const header = (
+    <>
+      {props.back}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <IdentityBadge name={workspace().name} id={workspace().id} />
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Text role="header" testID="workspace-title" style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.medium, color: palette().text }}>{workspace().name}</Text>
+          <If when={props.others().length}>
+            <DropdownMenu label="Switch workspace" icon="chevron-down" testID="workspace-switch"
+              items={props.others().map(other => ({ label: other.name, testID: `workspace-switch-${other.id}`, onSelect: () => switchTo(other.id) }))} />
+          </If>
         </View>
+        <If when={canCreateSessions(role())}>
+          <Button small variant="outline" icon="plus" label="New session" testID="workspace-new-session" onPress={() => props.go({ name: "new", workspaceId: workspace().id })} />
+        </If>
       </View>
-      <Each of={[tab()]} key={value => value}>
-        {current => <SectionPage testID={`workspace-tab-${current()}`}>{pages[current()]()}</SectionPage>}
-      </Each>
-    </View>
+    </>
   );
+  return <TabbedPage tab={tab} tabs={workspaceTabs} pages={pages} prefix="workspace" testID="settings-workspaces" header={header} />;
 }
 
 function WorkspaceExport(props: { workspace: Workspace }) {
@@ -398,7 +389,7 @@ function Repositories(props: {
           <Banner tone="danger" title="Unable to load Git accounts" actions={<Button small variant="outline" label="Try again" onPress={accounts.refresh} />}>{accounts.error()}</Banner>
         </If>
         <If when={props.admin && accounts.data() && !accounts.data()!.accounts.length && !gitConnections().length}>
-          <Banner tone="warning" title="No Git accounts connected" actions={<Button small variant="outline" label="Open profile" onPress={() => props.go({ name: "settings", section: "profile" })} />}>
+          <Banner tone="warning" title="No Git accounts connected" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "settings", section: "profile", tab: "accounts" })} />}>
             Connect GitHub or add a Git account in Settings → Profile before choosing repositories.
           </Banner>
         </If>
@@ -551,7 +542,7 @@ function RepositoryPicker(props: { open: boolean; workspace: Workspace; accounts
       </If>
       <If when={listed() && resource.error()}>
         <Note>Review your Git accounts and repository access, then retry. An owner or admin with access can also configure this workspace</Note>
-        <View style={{ flexDirection: "row" }}><Button small variant="ghost" label="Open profile" onPress={() => { props.close(); props.go({ name: "settings", section: "profile" }); }} /></View>
+        <View style={{ flexDirection: "row" }}><Button small variant="ghost" label="Open Accounts" onPress={() => { props.close(); props.go({ name: "settings", section: "profile", tab: "accounts" }); }} /></View>
       </If>
       <Feedback error={action.error()} />
     </FormSheet>

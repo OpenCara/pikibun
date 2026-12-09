@@ -2,6 +2,7 @@ import { effect, signal, untracked, View } from "nsh";
 import { listedPrerequisites } from "../../../../packages/shared/src/host-prerequisites";
 import type { HostInspection, HostState, LoginMethodType, PrerequisiteFix } from "../../../../packages/shared/src/app-host-protocol";
 import { session } from "../lib/auth";
+import { segment } from "../shared";
 import { openExternal } from "../lib/links";
 import { createAction } from "../lib/resource";
 import {
@@ -49,7 +50,7 @@ export function LocalHostsPanel(props: { id?: string; go?: SectionProps["go"] })
   };
   return (
     <If when={opened()} else={<HostList open={open} />}>
-      {id => <HostPage id={id()} back={() => open()} />}
+      {id => <HostPage id={id()} back={() => open()} go={props.go} />}
     </If>
   );
 }
@@ -384,7 +385,7 @@ function sandboxHint(sandbox: LocalSandbox): string {
   }
 }
 
-function HostPage(props: { id: string; back: () => void }) {
+function HostPage(props: { id: string; back: () => void; go?: SectionProps["go"] }) {
   const hosts = localHosts();
   const loaded = signal(false);
   void hosts.load().finally(() => loaded.set(true));
@@ -398,8 +399,13 @@ function HostPage(props: { id: string; back: () => void }) {
   });
   return (
     <SectionPage testID="local-host">
-      <View style={{ flexDirection: "row", marginLeft: -8, marginBottom: -16 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -8, marginBottom: -16 }}>
         <Button small variant="ghost" icon="chevron-left" label="Local hosts" testID="local-hosts-back" onPress={props.back} />
+        <View style={{ flex: 1 }} />
+        <If when={props.go && host()?.device()}>
+          {device => <Button small variant="outline" icon="server" label="In Hosts" testID="local-host-open-in-hosts"
+            onPress={() => props.go!({ name: "settings", section: "hosts", id: device() })} />}
+        </If>
       </View>
       <If when={host()} else={<Section title="Host"><Row title={loaded() ? `${computerTitle} has no such host` : "Loading…"} hint={loaded() ? "It may have been removed." : undefined} /></Section>}>
         {current => (
@@ -432,8 +438,18 @@ function HostSection(props: { host: LocalHost }) {
     const next = untracked(newName).trim();
     if (renameAction.busy() || !next) return;
     if (next === untracked(() => host.name())) { renaming.set(false); return; }
-    const saved = await renameAction.run(async () => { host.change({ name: next }); },
-      () => `Renamed to ${next} here. Your other devices keep the name it was given when it became one of them.`);
+    let told = false;
+    const saved = await renameAction.run(async () => {
+      host.change({ name: next });
+      const device = untracked(() => (host.person() ? host.device() : undefined));
+      if (device) {
+        try {
+          await untracked(session).api(`/api/connectors/${segment(device)}`, { method: "PATCH", body: { name: next } });
+          told = true;
+        } catch { told = false; }
+      }
+    }, () => (told ? `Renamed to ${next}, here and on your other devices.`
+      : untracked(() => host.person()) ? `Renamed to ${next} here. Your other devices show the new name once the host next starts.` : `Renamed to ${next}.`));
     if (saved) renaming.set(false);
   }
   const whose = () => {
@@ -466,7 +482,7 @@ function HostSection(props: { host: LocalHost }) {
             <Button testID="this-computer-rename-save" variant="primary" label={renameAction.busy() ? "Saving…" : "Rename"} disabled={renameAction.busy() || !newName().trim()}
               onPress={() => void rename()} />
           </>}>
-          <Field label="Host name" hint={`How this app lists the host. A host that isn't one of your devices yet takes it as its device's name when it starts`}>
+          <Field label="Host name" hint="How your devices list the host">
             <TextField testID="this-computer-rename-name" value={newName()} onChange={value => newName.set(value)} maxLength={100} autoFocus onSubmit={() => void rename()} />
           </Field>
           <Feedback error={renameAction.error()} />

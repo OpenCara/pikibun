@@ -1,14 +1,12 @@
 import { View } from "nsh";
-import type { RelayPolicy } from "../../../../packages/shared/src/mesh-relays";
-import type { MeshRelays } from "../../../../packages/shared/src/mesh-transport";
 import { meshLinkSummary } from "../../../../packages/shared/src/mesh-network";
 import { shortId, type MeshDeviceRow, type MeshDevices, type MeshHost } from "../shared";
 import { session } from "../lib/auth";
 import { createResource } from "../lib/resource";
-import { createConnections, PublicRelayNote } from "../hosts";
+import { createConnections } from "../hosts";
 import type { Tone } from "../theme";
 import { Badge, Button, CopyButton, Note, ResourceState, Row, Section, StatusDot } from "../ui";
-import { relaysSummary } from "./Relays";
+import { RelaySections } from "./Relays";
 import type { SectionProps } from "./parts";
 
 const kinds: Record<MeshDeviceRow["kind"], string> = { host: "Host", app: "App", browser: "Browser" };
@@ -17,7 +15,6 @@ export function ProfileNetwork(props: { go: SectionProps["go"] }) {
   const user = () => session().user;
   const devices = createResource<MeshDevices>(() => "/api/me/devices", 15_000);
   const connections = createConnections(() => "/api/connectors");
-  const relays = createResource<{ policy: RelayPolicy | null; inUse?: MeshRelays }>(() => "/api/relays/workspaces", 30_000);
   const hostOf = (device: string) => connections.data()?.connectors.find(item => item.id === device) as MeshHost | undefined;
   const reach = (device: MeshDeviceRow): string => {
     if (device.you) return "This device";
@@ -35,13 +32,6 @@ export function ProfileNetwork(props: { go: SectionProps["go"] }) {
   };
   const hosts = () => (devices.data()?.devices ?? []).filter(device => device.kind === "host");
   const online = () => hosts().filter(device => hostOf(device.id)?.online).length;
-  const inUse = () => {
-    const used = relays.data()?.inUse;
-    if (used !== undefined) return relaysSummary(used);
-    const named = relays.data()?.policy?.relays;
-    if (named?.length) return relaysSummary(named);
-    return relays.data() ? "This build doesn't say" : "Checking…";
-  };
   return (
     <>
       <Section title="Your network" testID="profile-network" info={<View style={{ gap: 8 }}>
@@ -63,12 +53,7 @@ export function ProfileNetwork(props: { go: SectionProps["go"] }) {
           </Each>
         </ResourceState>
       </Section>
-      <Section title="Relays" testID="profile-network-relays"
-        info="Where two of your devices find no direct path, a relay carries what passes between them, encrypted: it reads none of it, but learns which devices talk to which, from which addresses, when and how much. Your workspaces' owners and admins choose the relays their members' devices use.">
-        <Row title="In use on this device" testID="profile-network-relays-in-use" hint={inUse()}
-          trailing={<Button small variant="ghost" icon="globe" label="Relays" testID="profile-network-relays-open" onPress={() => props.go({ name: "settings", section: "relays" })} />} />
-        <PublicRelayNote connectors={connections.data()?.connectors ?? []} here />
-      </Section>
+      <RelaySections />
     </>
   );
 }

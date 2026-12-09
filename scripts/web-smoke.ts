@@ -277,6 +277,23 @@ try {
   if (hosted.hosted.length !== 1) throw new Error(`The host keeps ${hosted.hosted.length} sessions after the page started one`);
   console.log("✓ a session started from the page runs on the host, and its model's answer arrives by the host's watch");
 
+  const keptInBrowser = () => page.evaluate<string[]>(`new Promise((resolve, reject) => {
+    const opening = indexedDB.open("pikibun-kept-sessions", 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore("views");
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const database = opening.result;
+      const reading = database.transaction("views").objectStore("views").getAll();
+      reading.onsuccess = () => { database.close(); resolve(reading.result.filter(text => typeof text === "string")); };
+      reading.onerror = () => { database.close(); reject(reading.error); };
+    };
+  })`);
+  for (const until = Date.now() + TIMEOUT_MS; !(await keptInBrowser()).some(text => text.includes(said));) {
+    if (Date.now() > until) throw new Error("The page kept no copy of the session it showed in the browser's IndexedDB.");
+    await new Promise(done => setTimeout(done, 1000));
+  }
+  console.log("✓ the page keeps the session it showed in the browser's IndexedDB, past the app's 5 MB of storage");
+
   await page.evaluate("location.hash = '#/'");
   await page.waitForText("What should we work on?");
   const file = join(work, "notes.txt");

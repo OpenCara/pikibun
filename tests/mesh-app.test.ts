@@ -145,6 +145,47 @@ test("a device is nobody's until it founds a person or is enrolled, and then its
   assert.deepEqual(await tablet.api("/api/me/recovery?show=1"), { made: true, kept: false });
 });
 
+test("a host is renamed for its person's devices, from one of them or by starting it under a new name, and a rename from elsewhere outlives a start under its old one", bounded, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-host-")));
+  await chmod(directory, 0o700);
+  let current: HostMesh | undefined;
+  t.after(async () => {
+    await current?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const start = async (name: string) => {
+    await current?.close();
+    current = undefined;
+    current = await HostMesh.start(directory, { ...loopback, syncMs: 3_600_000, name });
+    return current;
+  };
+  const ownName = async (mesh: HostMesh) => (await mesh.logs.me()).state.devices.find(device => device.key === mesh.device)?.name;
+  let laptop = await start("Laptop");
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await laptop.logs.enrolCode());
+  const named = async () => {
+    await ana.client.sync();
+    return (await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === laptop.device)?.name;
+  };
+  assert.equal(await named(), "Laptop");
+
+  assert.deepEqual(await ana.api(`/api/connectors/${laptop.device}`, { method: "PATCH", body: { name: " Studio Mac " } }), { ok: true });
+  assert.equal(await named(), "Studio Mac");
+  await until(() => ownName(laptop), name => name === "Studio Mac", "the host hearing of its new name");
+  await assert.rejects(ana.api(`/api/connectors/${laptop.device}`, { method: "PATCH", body: { name: "  " } }), refused(400, "invalid_input"));
+  await assert.rejects(ana.api(`/api/connectors/${laptop.device}`, { method: "PATCH", body: { name: "x".repeat(101) } }), refused(400, "invalid_input"));
+  await assert.rejects(ana.api(`/api/connectors/${ana.client.device}`, { method: "PATCH", body: { name: "Mine" } }), refused(403, "refused"), "an app is no host");
+
+  laptop = await start("Laptop");
+  assert.equal(await ownName(laptop), "Studio Mac", "started under the name it was last started with, it keeps the one it was given since");
+  laptop = await start("Desk");
+  assert.equal(await ownName(laptop), "Desk", "started under a new name, it takes it");
+  await ana.client.logs.pull(laptop.endpoint.address(), [laptop.person]);
+  assert.equal((await ana.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === laptop.device)?.name, "Desk", "and its person's other devices take it from its log");
+  laptop = await start("Desk");
+  assert.equal(await ownName(laptop), "Desk");
+});
+
 test("workspaces, members, roles, invitations, tool groups and a hand-over are read from the logs and signed into them", bounded, async t => {
   const [ana, bo, cy] = await Promise.all([app(t, "Ana's tablet"), app(t, "Bo's phone"), host(t, "Cy's host")]);
   const [first, second] = [await ana.client.found(), await bo.client.found()];

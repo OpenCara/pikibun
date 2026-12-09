@@ -492,6 +492,17 @@ describe("Local hosts", () => {
     await unreadable.app.waitUntil(() => unreadable.app.texts().filter(text => text.includes("This host's key and logs could not be read.")).length >= 2);
     expect(unreadable.sent().some(line => line.startsWith("{\"type\":\"start\""))).toBe(false);
   });
+  test("a host's page here opens its page under Hosts, by the device it is, once it is someone's", async () => {
+    const saved = { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) };
+    const { app, sent } = await openPanel({ enrolled: MINE, id: "default", routes: true }, saved);
+    await app.waitFor("id:local-host-open-in-hosts");
+    await app.press("id:local-host-open-in-hosts");
+    await app.waitUntil(() => sent().includes(`go ${JSON.stringify({ name: "settings", section: "hosts", id: "d9" })}`));
+
+    const nobodys = await openPanel({ id: "default", routes: true }, saved);
+    await nobodys.app.waitFor("id:this-computer-start");
+    expect(nobodys.app.shows("id:local-host-open-in-hosts")).toBe(false);
+  });
   test("runs two hosts side by side, each with a sandbox and a folder of its own", async () => {
     const { app, sent, showsText } = await openPanel();
     await app.waitFor("id:this-computer-pair-button");
@@ -804,7 +815,7 @@ describe("Local hosts", () => {
     await app.clear("id:this-computer-rename-name");
     await app.type("id:this-computer-rename-name", "  Studio Mac ");
     await app.press("id:this-computer-rename-save");
-    await app.waitUntil(() => showsText("Renamed to Studio Mac here."));
+    await app.waitUntil(() => showsText("Renamed to Studio Mac."));
     expect(showsText("Studio Mac is a host on this Mac")).toBe(true);
     expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].name).toBe("Studio Mac");
     app.onDialog(() => "Run unsandboxed");
@@ -812,6 +823,17 @@ describe("Local hosts", () => {
     await app.waitFor("id:this-computer-stop");
     expect(sent()).toContain(JSON.stringify({ type: "start", name: "Studio Mac", enrol: "<code>", unsandboxedConsent: true }));
     await app.waitUntil(() => showsText("(person-a…)"));
+  });
+  test("a host that is one of your devices already, renamed where your other devices can't be told, takes the name at its next start", async () => {
+    const { app, showsText } = await openPanel({ enrolled: MINE, id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });
+    await app.waitFor("id:this-computer-rename");
+    await app.press("id:this-computer-rename");
+    await app.waitFor("id:this-computer-rename-name");
+    await app.clear("id:this-computer-rename-name");
+    await app.type("id:this-computer-rename-name", "Studio Mac");
+    await app.press("id:this-computer-rename-save");
+    await app.waitUntil(() => showsText("Renamed to Studio Mac here. Your other devices show the new name once the host next starts."));
+    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].name).toBe("Studio Mac");
   });
   test("unchecking every model isn't saved as a choice: the host would offer them all", async () => {
     const { app, showsText } = await openPanel({ enrolled: MINE, id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });

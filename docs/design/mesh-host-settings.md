@@ -34,9 +34,9 @@ by the same code. What takes effect on a host of the mesh:
 | `browser`, `tunnel`, `fakeIpTunnels` | Where the browser and cloudflared come from, and how tunnels are reached |
 | `repositoryCache` | The host's cache of repositories, from its next start |
 | `cacheWarming` | Whether the host warms prompt caches at all: a workspace's own setting is followed only where it does |
+| `gitCredentials` | Whether the host's own person's sessions fall back to the credentials Git on the computer has (its credential helpers), where the host keeps no token of theirs for that Git host ([how](mesh-credentials.md#the-hosts-git-credentials)) |
 
-`gitCredentials` and `buildCaches` are kept and do nothing yet: a host's tokens are
-[its credentials](mesh-credentials.md), and build caches are not built for the mesh.
+`buildCaches` is kept and does nothing yet: build caches are not built for the mesh.
 
 A new host has the defaults, with Pi's tool search on, as a host new to a Pikibun server had.
 
@@ -44,6 +44,25 @@ A new host has the defaults, with Pi's tool search on, as a host new to a Pikibu
 
 A host offers the models Pi has on its computer, less the ones its person turned off. A model that is off is
 listed to nobody, and no session starts on it. Which are off is in the same file.
+
+## Its name
+
+A device is enrolled in its person's log with a name, which no operation changes. A setting of that log,
+`device-name.<the device's key in hex>`, renames it: every device of the person lists it by that name instead
+(`judgeUser`, `deviceNameKey` in `packages/shared/src/user-log.ts`), and by the name it was enrolled with where the
+setting is missing or isn't a name (1 to 100 characters, no control characters). A setting rather than an operation
+of its own, so a device of an older release keeps the log valid and only shows the old name.
+
+- **From any of the person's devices**: Settings › Hosts' **Rename** (`PATCH /api/connectors/:host`, for one of
+  the person's own hosts), and the app's **Local hosts** page, which renames the host there and, once the host is
+  one of the person's devices, in the log at once.
+- **By starting the host under a new name**: a host keeps the name it was last started with in `mesh/name.json`;
+  started with another, as the app starts a local host it renamed, or as `pikibun connect` starts one on a computer
+  whose name changed, it signs that name into the log (`nameSelf` in `mesh-logs.ts`). Started with the same one, it changes
+  nothing, so a rename from another device outlives the host's next start. The first start after the release that
+  keeps the file compares with the name in the log.
+
+Any full device or browser of the person sets it, as it sets the person's other settings; nobody else does.
 
 ## A session on the computer itself
 
@@ -110,17 +129,20 @@ it adds and forgets credentials.
   grant it may, and starts no session on the host; with one that includes sessions it does once the host's
   setting takes them, and that session answered; a grant stops counting when the host stops being shared, and
   when it is removed; only the host's person grants.
+- `tests/user-log.test.ts`: a device is listed by the name a setting of its person's log gives it, signed by any of
+  their devices and by nobody else, and by the name it was enrolled with where the setting is no name.
+- `tests/mesh-app.test.ts`: an app renames its person's host, which hears of it; the host started again under the
+  name it was last started with keeps the new one, and started under another takes that, which the app reads.
 - `tests/mesh-host-alone.test.ts`: `pikibun mesh host` and `pikibun mesh model` on a host that is stopped and on
   one that is running, which answers with what was kept while it was stopped.
 - `apps/nsh/tests`: the app's host pages, on a stand-in for the mesh.
 
 ## Not built, not checked
 
-- **Build caches**, and a host's own Git credentials for pushes (`gitCredentials`).
+- **Build caches**.
 - **Admins of a host** (above).
 - **A host command a granted member's session ran**: the checks are of what the host answers a session that asks,
   and of a granted member's session starting on the host. No extension's tool was run by one.
 - **A host's extensions page**: what is installed on a host, and asking it to install or remove one.
-- **Renaming a host**: a device's name is the one it was enrolled with.
 - **No setting's effect on a running session was measured**: the checks are of what the host keeps and tells. The
   code that reads a setting in a session is the code that read a Pikibun server's answer, with its own tests.

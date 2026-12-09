@@ -1,4 +1,4 @@
-import { signal, untracked, View } from "nsh";
+import { signal, Text, untracked, View, type JSX } from "nsh";
 import type { ConnectorInfo } from "../../../../packages/shared/src/connector";
 import type { TrustedHostsResponse } from "../../../../packages/shared/src/trusted-hosts";
 import { modelKey, segment, type MeshHost, type MeshOfferState, type Workspace } from "../shared";
@@ -6,6 +6,9 @@ import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
+import { hostTabs, type HostTab } from "../lib/settings-tabs";
+import { computerTitle, hostsHere, localHosts } from "../lib/this-computer";
+import { palette, text, weight } from "../theme";
 import { ConnectionStatus, createConnections, HostCapabilities, HostLinkRows, hostTone, linkHint, PublicRelayNote } from "../hosts";
 import { CheckControl, Field, TextField } from "../form";
 import {
@@ -17,6 +20,7 @@ import { HostExtensionsSection } from "./host-extensions";
 import { HostFormerSessionsSection } from "./host-former";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
+import { createTab, TabbedPage } from "./tabs";
 
 const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. A connected host's row says which network this device reaches it on (this computer, a LAN, Tailscale, ZeroTier or the internet) and how: directly, or through a relay, which it names and marks as public (Pikibun's or iroh's) or private. Status refreshes every 10 seconds.";
 
@@ -138,7 +142,7 @@ function PairHostSheet(props: { open: boolean; onClose: () => void; refresh: () 
     <FormSheet open={props.open} wide title="Add a host" onClose={props.onClose} testID="pair-host-sheet" footer={<Button variant="primary" label="Done" onPress={done} />}>
       <Note>A host is one of a person's devices: a computer that runs the pikibun connector and the agents. It isn't paired with anything. It becomes yours by a code one of your devices shows, or, on this device's network, by its token under On this network.</Note>
       <Field label="1. Here, show a code">
-        <Button small variant="outline" icon="key" label="Open Devices" onPress={() => { props.onClose(); props.go({ name: "settings", section: "profile" }); }} />
+        <Button small variant="outline" icon="key" label="Open Devices" onPress={() => { props.onClose(); props.go({ name: "settings", section: "profile", tab: "devices" }); }} />
       </Field>
       <Field label="2. On the host, run this and paste the code"><CopyField testID="pair-command" value="pikibun mesh join" label="Copy command" /></Field>
       <Note>A host that was started by itself made a person of its own. Joining yours drops that one. To let a workspace's other members start sessions on it, share it with the workspace on its page here, or on the host with pikibun mesh share.</Note>
@@ -148,23 +152,31 @@ function PairHostSheet(props: { open: boolean; onClose: () => void; refresh: () 
 
 function HostDetail(props: { id: string; connectors: ConnectorInfo[] | null; loading: boolean; error: string; refresh: () => void; go: SectionProps["go"] }) {
   const connector = () => props.connectors?.find(item => item.id === props.id);
+  const back = () => (
+    <View style={{ flexDirection: "row", marginLeft: -8 }}>
+      <Button small variant="ghost" icon="chevron-left" label="Hosts" testID="hosts-back" onPress={() => props.go({ name: "settings", section: "hosts" })} />
+    </View>
+  );
   return (
-    <SectionPage testID="host-detail">
-      <View style={{ flexDirection: "row", marginLeft: -8, marginBottom: -16 }}>
-        <Button small variant="ghost" icon="chevron-left" label="Hosts" testID="hosts-back" onPress={() => props.go({ name: "settings", section: "hosts" })} />
-      </View>
-      <ResourceState inline loading={props.loading && !props.connectors} error={props.error} retry={props.refresh}>
-        <If when={connector()} else={<EmptyState title="Host not found" />}>
-          <Each of={[props.id]} key={id => id}>{() => <HostSections connector={connector()!} connectorOf={connector} refresh={props.refresh} go={props.go} />}</Each>
-        </If>
-      </ResourceState>
-    </SectionPage>
+    <If when={connector()}
+      else={
+        <SectionPage testID="host-detail">
+          {back()}
+          <ResourceState inline loading={props.loading && !props.connectors} error={props.error} retry={props.refresh}>
+            <EmptyState title="Host not found" />
+          </ResourceState>
+        </SectionPage>
+      }>
+      <Each of={[props.id]} key={id => id}>{() => <HostSections connector={connector()!} connectorOf={connector} refresh={props.refresh} go={props.go} back={back()} />}</Each>
+    </If>
   );
 }
 
-function HostSections(props: { connector: ConnectorInfo; connectorOf: () => ConnectorInfo | undefined; refresh: () => void; go: SectionProps["go"] }) {
+function HostSections(props: { connector: ConnectorInfo; connectorOf: () => ConnectorInfo | undefined; refresh: () => void; go: SectionProps["go"]; back: JSX.Element }) {
   const data = useAppData();
   const connector = () => props.connectorOf() ?? props.connector;
+  const tab = createTab<HostTab>("hosts", () => connector().id, hostTabs);
+  const local = () => (hostsHere ? localHosts().withDevice(connector().id) : undefined);
   const share = createAction();
   const revokeAction = createAction();
   const reconnecting = signal(false);
@@ -213,7 +225,20 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
       props.refresh();
     }, "Host revoked.");
   }
-  return (
+  const header = (
+    <>
+      {props.back}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <StatusDot tone={hostTone(connector())} />
+        <Text role="header" testID="host-title" style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.medium, color: palette().text }}>{connector().name}</Text>
+        <If when={local()}>
+          {here => <Button small variant="outline" icon="monitor" label={`On ${computerTitle}`} testID="host-open-local"
+            onPress={() => props.go({ name: "settings", section: "desktop", id: here().id })} />}
+        </If>
+      </View>
+    </>
+  );
+  const overview = () => (
     <>
       <Section title="Status" bare>
         <View style={{ gap: 8 }}>
@@ -243,24 +268,6 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
         </View>
       </Section>
       <If when={connector().role === "owner"}><HostFormerSessionsSection connector={connector()} /></If>
-      <ModelsSection connector={connector()} refresh={props.refresh} modelKey={modelKey} />
-      <Section title="Sharing" testID="host-sharing" info="Turn sharing on for a workspace to let its members run their own sessions on this host; you will see their prompts and repository snapshots. Turn it off to stop them: the host stays connected for your own use and existing session records are unchanged. Agents, session permissions and GitHub credentials are not shared, and personal Pi history is never imported."
-        action={shareable() ? <Badge testID="host-sharing-summary" tone={sharedCount() ? "success" : "neutral"}>{sharedCount() ? `Shared with ${sharedCount()} of ${shareable()}` : "Private"}</Badge> : undefined}>
-        <If when={sharingRows().length > 0}
-          else={data.workspacesLoading() ? <Row title="Loading workspaces…" />
-            : <Row title="No workspaces yet" hint="Create or join a workspace and add a source to it to share this host with its members" chevron
-              onPress={() => props.go({ name: "settings", section: "workspaces" })} />}>
-          <Each of={sharingRows()} key={row => row.id}>
-            {row => <ShareToggleRow connector={connector()} target={row()} owner={owner()} busy={share.busy()} run={share.run} refresh={props.refresh} />}
-          </Each>
-        </If>
-        <If when={share.error() || share.notice()}><CardBody><Feedback error={share.error()} notice={share.notice()} /></CardBody></If>
-      </Section>
-      <HostConfigSection connector={connector()} refresh={props.refresh} />
-      <If when={connector().config}><HostCompactionSection connector={connector()} refresh={props.refresh} /></If>
-      <If when={connector().role}><HostExtensionsSection connector={connector()} refresh={props.refresh} go={props.go} /></If>
-      <If when={connector().capabilities.hostCommands}><HostCommandGrantsSection connector={connector()} refresh={props.refresh} /></If>
-      <HostAdminsSection connector={connector()} refresh={props.refresh} />
       <Section title="Details">
         <CardBody><Field label="Connection ID"><CopyField value={connector().id} label="Copy connection ID" /></Field></CardBody>
       </Section>
@@ -273,6 +280,38 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
           <If when={revokeAction.error() || revokeAction.notice()}><CardBody><Feedback error={revokeAction.error()} notice={revokeAction.notice()} /></CardBody></If>
         </Section>
       </If>
+    </>
+  );
+  const models = () => <ModelsSection connector={connector()} refresh={props.refresh} modelKey={modelKey} />;
+  const access = () => (
+    <>
+      <Section title="Sharing" testID="host-sharing" info="Turn sharing on for a workspace to let its members run their own sessions on this host; you will see their prompts and repository snapshots. Turn it off to stop them: the host stays connected for your own use and existing session records are unchanged. Agents, session permissions and GitHub credentials are not shared, and personal Pi history is never imported."
+        action={shareable() ? <Badge testID="host-sharing-summary" tone={sharedCount() ? "success" : "neutral"}>{sharedCount() ? `Shared with ${sharedCount()} of ${shareable()}` : "Private"}</Badge> : undefined}>
+        <If when={sharingRows().length > 0}
+          else={data.workspacesLoading() ? <Row title="Loading workspaces…" />
+            : <Row title="No workspaces yet" hint="Create or join a workspace and add a source to it to share this host with its members" chevron
+              onPress={() => props.go({ name: "settings", section: "workspaces" })} />}>
+          <Each of={sharingRows()} key={row => row.id}>
+            {row => <ShareToggleRow connector={connector()} target={row()} owner={owner()} busy={share.busy()} run={share.run} refresh={props.refresh} />}
+          </Each>
+        </If>
+        <If when={share.error() || share.notice()}><CardBody><Feedback error={share.error()} notice={share.notice()} /></CardBody></If>
+      </Section>
+      <If when={connector().capabilities.hostCommands}><HostCommandGrantsSection connector={connector()} refresh={props.refresh} /></If>
+      <HostAdminsSection connector={connector()} refresh={props.refresh} />
+    </>
+  );
+  const setup = () => (
+    <>
+      <HostConfigSection connector={connector()} refresh={props.refresh} />
+      <If when={connector().config}><HostCompactionSection connector={connector()} refresh={props.refresh} /></If>
+      <If when={connector().role}><HostExtensionsSection connector={connector()} refresh={props.refresh} go={props.go} /></If>
+    </>
+  );
+  const pages: Record<HostTab, () => JSX.Element> = { overview, models, access, setup };
+  return (
+    <>
+      <TabbedPage tab={tab} tabs={hostTabs} pages={pages} prefix="host" testID="host-detail" header={header} />
       <PairHostSheet open={pairing()} onClose={() => pairing.set(false)} refresh={props.refresh} go={props.go} />
       <FormSheet open={renaming()} title="Rename host" onClose={() => { if (!renameAction.busy()) renaming.set(false); }} testID="rename-host-sheet"
         footer={<>
