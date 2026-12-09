@@ -168,6 +168,12 @@ export const commandAutoUpdate = signal(false);
 export const commandAutoCheck = signal<{ at: number; latest?: string; error?: string } | null>(null);
 export const commandAutoChecking = signal(false);
 const provenanceChecks = new Map<string, Promise<string | null>>();
+const refusedProvenance = new Set<string>();
+
+function forgetRefusedProvenance(): void {
+  for (const version of refusedProvenance) provenanceChecks.delete(version);
+  refusedProvenance.clear();
+}
 
 function provenanceProblem(version: string): Promise<string | null> {
   let check = provenanceChecks.get(version);
@@ -177,7 +183,7 @@ function provenanceProblem(version: string): Promise<string | null> {
       (error: unknown) => `Pikibun couldn't ask npm where pikibun ${version} was built (${error instanceof Error ? error.message : String(error)})`,
     );
     provenanceChecks.set(version, check);
-    void check.then(problem => { if (problem) provenanceChecks.delete(version); });
+    void check.then(problem => { if (problem) refusedProvenance.add(version); });
   }
   return check;
 }
@@ -1046,6 +1052,7 @@ export async function checkCommandUpdates(options: { retry?: boolean } = {}): Pr
   await loadAutoUpdate();
   if (!untracked(commandAutoUpdate) || untracked(commandAutoChecking)) return;
   commandAutoChecking.set(true);
+  forgetRefusedProvenance();
   try {
     let latest: string | null;
     try { latest = await (commandUpdate.latest ?? npmLatest)(); }

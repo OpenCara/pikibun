@@ -426,6 +426,22 @@ describe("automatic updates of the command", () => {
     expect(sent().some(line => line.startsWith("install"))).toBe(false);
   });
 
+  test("one check asks npm for a version's provenance once, however many copies it would update, and the next check asks again", async () => {
+    const wslHost = { id: "a1b2c3d4", name: "My computer (WSL)", sandbox: "wsl", distro: "Ubuntu", stateDir: "~/.local/share/pikibun/hosts/a1b2c3d4" };
+    const { app, sent } = await openPanel({ ...current, latest: "0.42.0", probes: "0.40.0", provenance: "it has no provenance" }, {
+      [COMMAND_UPDATED_KEY]: "0.36.0", [`${COMMAND_UPDATED_KEY}:wsl:Ubuntu`]: "0.36.0", [COMMAND_AUTO_UPDATE_KEY]: "on", [HOSTS_KEY]: JSON.stringify([wslHost]),
+    }, "windows");
+    const asked = () => sent().filter(line => line === "npm provenance 0.42.0").length;
+    await app.waitFor("id:fake-auto-check");
+    await app.press("id:fake-auto-check");
+    await app.waitUntil(() => sent().includes("pikibun --version") && asked() === 1);
+    await app.waitUntil(() => !app.shows("text:Asking npm for pikibun's latest version…"));
+    expect(asked()).toBe(1);
+    await app.press("id:fake-auto-check");
+    await app.waitUntil(() => asked() === 2);
+    expect(sent().some(line => line.startsWith("install"))).toBe(false);
+  });
+
   test("a newer pikibun whose provenance npm couldn't be asked for isn't installed either", async () => {
     const { app, sent, showsText } = await openPanel({ ...current, latest: "0.42.0", provenance: "offline" }, { ...updated, [COMMAND_AUTO_UPDATE_KEY]: "on" });
     await app.waitFor("id:this-computer-auto-update-check");
