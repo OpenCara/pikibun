@@ -102,9 +102,12 @@ route that was gone, and the only way in was a token made on GitHub and pasted, 
   `slow_down`, however often the app asks.
 - **The token is kept as a pasted one is**, named by the login GitHub's `/user` gives, and passed to the hosts the
   person trusts. Signing in again as the same login forgets the older tokens of that login first, except one lent
-  to a workspace, which stays until the person forgets it, so a host at its limit of credentials still has room.
-  The sign-in keeps the granted token until the host has kept it: where keeping it failed, the next check keeps it
-  again rather than lose a token GitHub won't grant twice.
+  to a workspace, which stays until the person forgets it, and one the person limited to repositories, which stays
+  and still wins for those repositories, being the more specific (finding 141 of #654); so a host at its limit of
+  credentials still has room. The sign-in keeps the granted token until the host has kept it: where keeping it
+  failed, the next check keeps it again rather than lose a token GitHub won't grant twice. Keeping it is one at a
+  time per sign-in (`GitHubDeviceSignIns.finish`): a check that comes while another keeps the token waits for it and
+  answers the same, so two checks don't each forget and add.
 - **Nobody can revoke it but the person**: without the OAuth app's secret, neither a host nor Pikibun resets or
   revokes the token, so it is valid until it is revoked under github.com/settings/applications, as the sheet says.
 

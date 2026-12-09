@@ -9,7 +9,7 @@ import { trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import type { MeshOwnRequest, MeshResponse } from "../../../../packages/shared/src/mesh.js";
 import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
-import { CredentialRefused, credentialSummary, parseCredentials, parseRemoved, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
+import { CredentialRefused, credentialSummary, parseCredentials, parseRemoved, replacedBySignIn, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
 import { GitHubApi } from "./github.js";
 import { validRepositoryName } from "../../../../packages/shared/src/repositories.js";
 import { GitHubDeviceSignIns } from "./github-device.js";
@@ -110,14 +110,12 @@ export class OwnRequests {
     if (action === "github-device-check") {
       const id = fields(body, ["id"])?.id;
       if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) throw new RunnerError(400, "A GitHub sign-in is checked by its ID");
-      const answer = await this.devices.check(id);
-      if (answer.status === "pending") return answer;
-      const before = (await this.credentials.list()).filter(item => item.provider === "github" && item.account.toLowerCase() === answer.login.toLowerCase());
-      for (const old of before) if (!await this.#lent(old.id)) await this.credentials.remove(old.id, this.now);
-      const kept = await this.credentials.add({ host: "github.com", provider: "github", token: answer.token, account: answer.login }, this.now, this.logs.device);
-      this.devices.kept(id);
-      void this.sync();
-      return { status: "connected", credential: credentialSummary(kept) };
+      return this.devices.finish(id, async answer => {
+        for (const old of replacedBySignIn(await this.credentials.list(), answer.login)) if (!await this.#lent(old.id)) await this.credentials.remove(old.id, this.now);
+        const kept = await this.credentials.add({ host: "github.com", provider: "github", token: answer.token, account: answer.login }, this.now, this.logs.device);
+        void this.sync();
+        return { status: "connected", credential: credentialSummary(kept) };
+      });
     }
     if (action === "credential-remove") {
       const id = fields(body, ["id"])?.id;

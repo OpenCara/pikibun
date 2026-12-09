@@ -10,7 +10,7 @@ import type { DeviceProver } from "../packages/shared/src/mesh-keys.ts";
 import { withBase } from "../scripts/nsh.mjs";
 import { signWebBuild, writeWebBuild } from "../scripts/sign-web.mjs";
 import { sha256Hex, WEB_BUILD, WEB_BUILD_SIGNATURE } from "../scripts/web-build.mjs";
-import { SigningRefused, WebGuard, type GuardContainer, type GuardRegistration, type GuardState, type GuardWorker } from "../scripts/web-guard.ts";
+import { SigningRefused, uncheckedText, WebGuard, type GuardContainer, type GuardRegistration, type GuardState, type GuardWorker } from "../scripts/web-guard.ts";
 import { answer, BUILD_CACHE_PREFIX, fromBuild, install, KEPT_CACHE, KEPT_KEY, noteWorker, readKept, refresh, sandboxed, SANDBOX, type KeeperEnvironment, type Kept, type KeptCache, type KeptCaches } from "../scripts/web-keeper.ts";
 
 const ORIGIN = "https://pikibun.example";
@@ -344,9 +344,9 @@ class Container implements GuardContainer {
   }
 }
 
-async function guarded(served: Site, env: KeeperEnvironment & { caches: Stores }, container: Container) {
+async function guarded(served: Site, env: KeeperEnvironment & { caches: Stores }, container: Container, retryMs: readonly number[] = [1, 1]) {
   const shown: GuardState[] = [];
-  const guard = new WebGuard({ origin: ORIGIN, publicKey: served.key.spki, fetch: (url, init) => served.fetch(url, init), caches: env.caches, serviceWorker: container, show: state => shown.push(state) });
+  const guard = new WebGuard({ origin: ORIGIN, publicKey: served.key.spki, fetch: (url, init) => served.fetch(url, init), caches: env.caches, serviceWorker: container, show: state => shown.push(state), retryMs });
   await guard.started;
   return { guard, shown };
 }
@@ -434,13 +434,51 @@ test("a site that gives the browser a new worker and this page the one it had is
   await assert.rejects(guard.allowSigning(), /it serves the browser other code than it shows/);
 });
 
-test("a new worker the page can't check, or of another script, blocks it too", async t => {
+test("a new worker the page can't check stops its signing, said as a check it couldn't make, not as a compromise", async t => {
   const { served, env, container, registration } = await keeping(t);
-  const { guard } = await guarded(served, env, container);
+  const { guard, shown } = await guarded(served, env, container);
   served.down = true;
   registration.found({ scriptURL: `${ORIGIN}/sw.js` });
   await assert.rejects(guard.allowSigning(), /this page couldn't check it: fetch failed/);
+  assert.equal(guard.state.kind, "unchecked");
+  assert.deepEqual(shown.map(state => state.kind), ["kept", "checking", "unchecked"], "signing waits through the retries, then stops");
+  assert.match(uncheckedText((guard.state as { reason: string }).reason), /load the page again/);
+  assert.doesNotMatch(uncheckedText((guard.state as { reason: string }).reason), /remove this browser/);
+  served.down = false;
+  for (const listener of container.listeners.controllerchange!) listener({});
+  await settle();
+  await assert.rejects(guard.allowSigning(), SigningRefused, "and it stays stopped on this page");
 
+  const manifestDown = await keeping(t);
+  const third = await guarded(manifestDown.served, manifestDown.env, manifestDown.container);
+  manifestDown.served.overrides.set("/sw.js", async () => new Response("self.version = 4;\n"));
+  manifestDown.served.overrides.set(`/${WEB_BUILD}`, async () => new Response("busy", { status: 503 }));
+  manifestDown.registration.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await assert.rejects(third.guard.allowSigning(), /signed build to check it against wasn't there: the site answered 503/);
+  assert.equal(third.guard.state.kind, "unchecked", "a manifest it couldn't fetch is no proof the worker is unsigned");
+
+  const missing = await keeping(t);
+  const fourth = await guarded(missing.served, missing.env, missing.container);
+  missing.served.overrides.set("/sw.js", async () => new Response("gone", { status: 404 }));
+  missing.registration.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await assert.rejects(fourth.guard.allowSigning(), /the site answered 404/);
+  assert.equal(fourth.guard.state.kind, "blocked", "a site that answers, and not with the worker, is no dropped connection");
+});
+
+test("a check that fails once and then succeeds lets the page sign on", async t => {
+  const { served, env, container, registration } = await keeping(t);
+  const { guard, shown } = await guarded(served, env, container, [5]);
+  const next = "self.version = 5;\n";
+  await served.build("1.2.4", changed("sw.js", next));
+  let asked = 0;
+  served.overrides.set("/sw.js", async () => { asked++; if (asked === 1) throw new TypeError("fetch failed"); return new Response(next); });
+  registration.found({ scriptURL: `${ORIGIN}/sw.js` });
+  await guard.allowSigning();
+  assert.equal(asked, 2);
+  assert.deepEqual(shown.map(state => state.kind), ["kept", "checking", "kept"]);
+});
+
+test("a new worker of another script blocks the page", async t => {
   const other = await keeping(t);
   const second = await guarded(other.served, other.env, other.container);
   other.registration.found({ scriptURL: `${ORIGIN}/elsewhere.js` });

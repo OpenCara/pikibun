@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { homedir } from "node:os";
 import { killTree, windows } from "./platform.js";
+import { hostProgram } from "./program-path.js";
 import { spawn } from "node:child_process";
 
 export class HostCredentialError extends Error {
@@ -41,7 +42,7 @@ export async function hostGitCredential(remote: string, options: { env?: NodeJS.
 function fill(input: string, env: NodeJS.ProcessEnv, host: string, signal?: AbortSignal): Promise<string> {
   if (signal?.aborted) return Promise.reject(new HostCredentialError("Reading the host's Git credentials was interrupted"));
   const { promise, resolve, reject } = Promise.withResolvers<string>();
-  const child = spawn("git", ["credential", "fill"], { cwd: windows ? homedir() : "/", env, detached: !windows, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  const child = spawn(hostProgram("git"), ["credential", "fill"], { cwd: windows ? homedir() : "/", env, detached: !windows, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   const chunks: Buffer[] = [];
   let size = 0;
   let failure: HostCredentialError | undefined;

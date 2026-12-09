@@ -266,10 +266,11 @@ function networkCard(network, status, yours, shared, names) {
       parts.push(el("div", { class: "small muted", style: "margin-top:8px" }, "Waiting to join · " + waiting.requests.length),
         el("ul", {}, ...waiting.requests.map(request => {
           let admitAs = "member";
-          return el("li", {}, el("span", {}, request.name || short(request.person), el("div", { class: "small muted" }, "asked " + ago(request.at) + " · ", el("span", { class: "mono", title: request.person }, short(request.person)))),
+          const asker = request.name ? request.name + " (" + short(request.person) + ")" : short(request.person);
+          return el("li", {}, el("span", {}, asker, el("div", { class: "small muted" }, (request.name ? "a name they chose, not verified · " : "") + "asked " + ago(request.at) + " · ", el("span", { class: "mono", title: request.person }, short(request.person)))),
             el("span", { class: "row" }, roleSelect("member", network.role === "owner" ? ["admin", "collaborator", "member", "viewer"] : ["collaborator", "member", "viewer"], value => { admitAs = value; }),
               el("button", { class: "small primary", disabled: state.busy, onclick: () => consoleAct({ action: "admit", workspace: id, member: request.person, role: admitAs },
-                answer => (request.name || "They") + " joined as " + roleNames[admitAs] + "." + reachedText(answer)).then(() => { delete state.requests[id]; render(); }) }, "Admit"),
+                answer => asker + " joined as " + roleNames[admitAs] + "." + reachedText(answer)).then(() => { delete state.requests[id]; render(); }) }, "Admit"),
               el("button", { class: "small danger", disabled: state.busy, onclick: () => consoleAct({ action: "refuse", workspace: id, member: request.person }, "Refused.") }, "Refuse")));
         })));
     }

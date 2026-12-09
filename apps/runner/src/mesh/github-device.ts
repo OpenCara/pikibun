@@ -35,6 +35,7 @@ const form = (body: Record<string, string>): RequestInit => ({
 
 export class GitHubDeviceSignIns {
   readonly #waiting = new Map<string, Waiting>();
+  readonly #finishing = new Map<string, Promise<unknown>>();
 
   constructor(private readonly now: () => number = Date.now, private readonly fetcher: DeviceFetch = (url, init) => fetch(url, init),
     private readonly clientId: string = GITHUB_DEVICE_CLIENT_ID) {}
@@ -102,5 +103,18 @@ export class GitHubDeviceSignIns {
 
   kept(id: string): void {
     this.#waiting.delete(id);
+  }
+
+  async finish<T>(id: string, keep: (granted: { token: string; login: string }) => Promise<T>): Promise<{ status: "pending"; interval: number } | T> {
+    const running = this.#finishing.get(id);
+    if (running) return running as Promise<T>;
+    const answer = await this.check(id);
+    if (answer.status === "pending") return answer;
+    const meanwhile = this.#finishing.get(id);
+    if (meanwhile) return meanwhile as Promise<T>;
+    const finishing = keep({ token: answer.token, login: answer.login }).then(value => { this.kept(id); return value; })
+      .finally(() => this.#finishing.delete(id));
+    this.#finishing.set(id, finishing);
+    return finishing;
   }
 }

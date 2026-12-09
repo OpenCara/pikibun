@@ -49,6 +49,10 @@ export class CredentialRefused extends Error {}
 
 export const credentialSummary = ({ token: _token, ...summary }: HostCredential): CredentialSummary => summary;
 
+export function replacedBySignIn(credentials: readonly HostCredential[], login: string): HostCredential[] {
+  return credentials.filter(item => item.provider === "github" && item.account.toLowerCase() === login.toLowerCase() && !item.repositories);
+}
+
 function parsed(id: string, value: unknown): HostCredential | undefined {
   if (!ID.test(id) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const input = value as Record<string, unknown>;

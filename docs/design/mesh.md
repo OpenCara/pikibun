@@ -550,7 +550,7 @@ under what it didn't check, and [the pull request](https://github.com/OpenCara/p
 - **Requests.** One protocol, `pikibun/mesh/1`. A request is one JSON message on a stream of its own and its answer
   is one JSON message back, each at most 64 KiB. Step 4 added a body to a session's request, answers of up to
   24 MiB moved in pieces, and an answer that is a stream
-  ([how, and their bounds](mesh-sessions.md#requests-with-a-body-large-answers-and-streams)). An endpoint takes 64 connections, answers 16 of each one's streams at a time ([it counts them itself](mesh-apps.md#how-many-streams-a-peer-holds)), and waits
+  ([how, and their bounds](mesh-sessions.md#requests-with-a-body-large-answers-and-streams)). An endpoint takes 64 connections, 4 from one peer, makes room for a new one by dropping the one idle the longest ([why](security-rationale.md)), answers 16 of each one's streams at a time ([it counts them itself](mesh-apps.md#how-many-streams-a-peer-holds)), and waits
   30 seconds for a request to arrive whole. Step 1 had `ping` alone, and step 3 added the logs' requests, whose
   answers may be 1 MiB; one an endpoint doesn't know is answered with an error, not dropped. The bindings take and return bytes as arrays of numbers, which is the cost
   [What iroh costs](#what-iroh-costs) gives for bulk transfer.

@@ -725,17 +725,18 @@ function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
     waiting.set(found);
     notice.set(found.requests.length ? "" : `Nobody is waiting to join. Asked ${found.answered} of ${found.asked} hosts of its owners and admins.`);
   });
+  const asker = (request: ConsoleJoinRequest) => request.name ? `${request.name} (${shortId(request.person)})` : shortId(request.person);
   const admit = (request: ConsoleJoinRequest) => void action.run(async () => {
     const answer = await session().api<MeshTold>(`${base()}/requests/${segment(request.person)}`, { method: "POST", body: { role: admitAs() } });
     waiting.set(null);
     members.refresh();
-    done(`${request.name ?? shortId(request.person)} joined as ${roleLabel[admitAs()].toLowerCase()}. ${toldText(answer.told)}`);
+    done(`${asker(request)} joined as ${roleLabel[admitAs()].toLowerCase()}. ${toldText(answer.told)}`);
   });
   const refuse = (request: ConsoleJoinRequest) => void action.run(async () => {
     await session().api(`${base()}/requests/${segment(request.person)}`, { method: "DELETE" });
     const current = waiting();
     waiting.set(current && { ...current, requests: current.requests.filter(item => item.person !== request.person) });
-    notice.set(`Refused ${request.name ?? shortId(request.person)}: they learn it the next time they ask.`);
+    notice.set(`Refused ${asker(request)}: they learn it the next time they ask.`);
   });
   return (
     <Section title="Network" testID="workspace-mesh-network" info={<View style={{ gap: 8 }}>
@@ -762,8 +763,8 @@ function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
             </CardBody>
             <Each of={waiting()?.requests ?? []} key={request => request.person}>
               {request => (
-                <Row testID={`network-request-${request().person}`} leading={<IdentityBadge name={request().name ?? request().person} id={request().person} />} title={request().name ?? shortId(request().person)}
-                  hint={`Asked ${new Date(request().at).toLocaleString()} · ${shortId(request().person)}`} trailing={<>
+                <Row testID={`network-request-${request().person}`} leading={<IdentityBadge name={request().name ?? request().person} id={request().person} />} title={asker(request())}
+                  hint={`${request().name ? "A name they chose, not verified · " : ""}Asked ${new Date(request().at).toLocaleString()} from device ${shortId(request().device)}`} trailing={<>
                     <Button small variant="primary" label="Admit" disabled={action.busy()} onPress={() => admit(request())} />
                     <Button small variant="outline" label="Refuse" disabled={action.busy()} onPress={() => refuse(request())} />
                   </>} />

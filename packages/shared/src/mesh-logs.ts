@@ -55,13 +55,17 @@ const ANSWER_BUDGET = Math.floor(meshLimits.answerBytes * 0.8);
 const NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 const REQUEST_DAYS = 7;
 const ASK_TIMEOUT = 15_000;
+const ASKER_OPERATIONS = 1024;
+const ASKER_PULLS = 16;
+const ASKER_PULL_MS = 10 * 60_000;
 const CLOSED = "This workspace takes no requests to join here: an owner or admin turns them on, and its link names their hosts";
 
 export const JOIN_REQUESTS_SETTING = "join.requests";
+export const SHARED_DEVICE = "More than one member's log lists that device, so it is taken as nobody's: anyone can list a key in their own log, and which of them holds it can't be told. The member who listed a key that isn't theirs removes it from their devices, or an owner or admin removes that member from the workspace";
 
 const requestsFile = (workspace: string): string => `join-requests/${workspace}.json`;
 
-type KeptRequest = JoinRequest & { refused?: true };
+type KeptRequest = JoinRequest & { refused?: true; pulled?: true };
 
 export interface WaitingRequest extends JoinRequest {
   hosts: string[];
@@ -104,6 +108,7 @@ interface Pulled {
   changed: Set<string>;
   differing: Set<string>;
   missing: Set<string>;
+  most?: number;
 }
 
 const listing = (device: string, browser: boolean): string => `${browser ? "browser" : "device"} ${device}`;
@@ -153,6 +158,7 @@ export class MeshLogs {
   }>();
   readonly #attending = new Map<string, { device: string; logs: Set<string> }>();
   readonly #requesting = new Map<string, Promise<void>>();
+  readonly #askerPulls = new Map<string, number[]>();
   #person?: string;
   #pulling: Promise<unknown> = Promise.resolve();
   #closed = false;
@@ -543,17 +549,48 @@ export class MeshLogs {
     return { type: "joined", workspace, role };
   }
 
-  async #keptRequests(workspace: string): Promise<KeptRequest[]> {
+  async #savedRequests(workspace: string): Promise<{ kept: KeptRequest[]; expired: KeptRequest[] }> {
     let saved: { version?: unknown; requests?: unknown } | null;
     try { saved = JSON.parse(await this.keep.read(requestsFile(workspace)) ?? "null") as { version?: unknown; requests?: unknown } | null; } catch { saved = null; }
-    if (saved?.version !== 1 || !Array.isArray(saved.requests)) return [];
+    if (saved?.version !== 1 || !Array.isArray(saved.requests)) return { kept: [], expired: [] };
     const oldest = this.#now() - REQUEST_DAYS * 24 * 3600 * 1000;
-    return saved.requests.flatMap((item: unknown) => {
+    const all = saved.requests.flatMap((item: unknown) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) return [];
-      const { refused, ...rest } = item as Record<string, unknown>;
+      const { refused, pulled, ...rest } = item as Record<string, unknown>;
       const request = parseJoinRequest(rest);
-      return request && Date.parse(request.at) > oldest ? [{ ...request, ...(refused === true ? { refused: true as const } : {}) }] : [];
-    }).slice(0, JOIN_REQUESTS);
+      return request ? [{ ...request, ...(refused === true ? { refused: true as const } : {}), ...(pulled === true ? { pulled: true as const } : {}) }] : [];
+    });
+    return { kept: all.filter(item => Date.parse(item.at) > oldest).slice(0, JOIN_REQUESTS), expired: all.filter(item => Date.parse(item.at) <= oldest) };
+  }
+
+  async #keptRequests(workspace: string): Promise<KeptRequest[]> {
+    const { kept, expired } = await this.#savedRequests(workspace);
+    if (!expired.length) return kept;
+    await this.#keepRequests(workspace, kept);
+    for (const item of expired) if (item.pulled) await this.#forgetAsker(item.person);
+    return kept;
+  }
+
+  async #forgetAsker(person: string): Promise<void> {
+    if (person === this.#person || person === await this.#savedPerson().catch(() => undefined)) return;
+    for (const log of await this.store.logs()) {
+      if (log.kind !== "workspace") continue;
+      if ((await this.people(log.id)).includes(person)) return;
+      if ((await this.#savedRequests(log.id)).kept.some(item => item.person === person && !item.refused)) return;
+    }
+    await this.store.forget(person);
+  }
+
+  #askerPull(workspace: string): boolean {
+    const now = this.#now();
+    const recent = (this.#askerPulls.get(workspace) ?? []).filter(at => now - at < ASKER_PULL_MS);
+    if (recent.length >= ASKER_PULLS) {
+      this.#askerPulls.set(workspace, recent);
+      return false;
+    }
+    this.#askerPulls.set(workspace, [...recent, now]);
+    while (this.#askerPulls.size > ATTENDED_LOGS) this.#askerPulls.delete(this.#askerPulls.keys().next().value!);
+    return true;
   }
 
   async #keepRequests(workspace: string, requests: readonly KeptRequest[]): Promise<void> {
@@ -576,10 +613,37 @@ export class MeshLogs {
     const mine = state.roles[person];
     const open = (mine === "owner" || mine === "admin") && state.settings[JOIN_REQUESTS_SETTING] === "on";
     const listed = async () => (await this.store.user(request.person))?.devices.some(device => device.key === peer && (device.kind === "browser") === proven) ?? false;
+    let pulled = false;
     if (!await listed()) {
-      if (open) await this.pull(from, [request.person]);
-      if (!open || !await listed()) throw new MeshError(403, open ? "The asking device isn't one of that person's" : CLOSED);
+      if (!open) throw new MeshError(403, CLOSED);
+      const had = await this.store.kind(request.person) !== undefined;
+      await this.#serialised(workspace, async () => {
+        const kept = (await this.#keptRequests(workspace)).filter(item => !state.roles[item.person]);
+        if (!kept.some(item => item.person === request.person) && kept.length >= JOIN_REQUESTS) {
+          throw new MeshError(429, "This workspace has as many requests to join waiting as a host keeps: ask again later");
+        }
+        if (!had && !this.#askerPull(workspace)) throw new MeshError(429, "This host has fetched as many logs of people asking to join this workspace as it does in ten minutes: ask again later");
+      });
+      try { await this.pull(from, [request.person], { changed: new Set(), differing: new Set(), missing: new Set(), most: ASKER_OPERATIONS }); }
+      catch (error) {
+        if (!had) await this.#forgetAsker(request.person);
+        throw error;
+      }
+      pulled = !had && await this.store.kind(request.person) !== undefined;
+      if (!await listed()) {
+        if (pulled) await this.#forgetAsker(request.person);
+        throw new MeshError(403, "The asking device isn't one of that person's, or that person's log is longer than a host fetches for a request to join");
+      }
     }
+    try { return await this.#waitFor(request, state, peer, open, pulled); }
+    catch (error) {
+      if (pulled) await this.#forgetAsker(request.person);
+      throw error;
+    }
+  }
+
+  async #waitFor(request: Extract<MeshRequest, { type: "join-ask" }>, state: WorkspaceLogState, peer: string, open: boolean, pulled: boolean): Promise<MeshResponse> {
+    const workspace = request.workspace;
     const answered = await this.#serialised(workspace, async () => {
       const kept = (await this.#keptRequests(workspace)).filter(item => !state.roles[item.person]);
       const role = state.roles[request.person];
@@ -591,7 +655,10 @@ export class MeshLogs {
       if (existing) return { state: "waiting" as const };
       return undefined;
     });
-    if (answered) return { type: "join-asked", workspace, ...answered };
+    if (answered) {
+      if (answered.state === "refused" && pulled) await this.#forgetAsker(request.person);
+      return { type: "join-asked", workspace, ...answered };
+    }
     if (!open) throw new MeshError(403, CLOSED);
     const asking = (await this.store.user(request.person))!;
     const name = typeof asking.settings.name === "string" ? asking.settings.name.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 100) : "";
@@ -599,7 +666,7 @@ export class MeshLogs {
       const kept = (await this.#keptRequests(workspace)).filter(item => !state.roles[item.person]);
       if (kept.some(item => item.person === request.person)) return;
       if (kept.length >= JOIN_REQUESTS) throw new MeshError(429, "This workspace has as many requests to join waiting as a host keeps: ask again later");
-      await this.#keepRequests(workspace, [...kept, { person: request.person, device: peer, at: new Date(this.#now()).toISOString(), ...(name ? { name } : {}) }]);
+      await this.#keepRequests(workspace, [...kept, { person: request.person, device: peer, at: new Date(this.#now()).toISOString(), ...(name ? { name } : {}), ...(pulled ? { pulled: true as const } : {}) }]);
     });
     return { type: "join-asked", workspace, state: "waiting" };
   }
@@ -618,6 +685,7 @@ export class MeshLogs {
       if (request.type === "join-refuse") {
         const at = new Date(this.#now()).toISOString();
         await this.#keepRequests(workspace, kept.map(item => item.person === request.person ? { ...item, at, refused: true as const } : item));
+        if (kept.some(item => item.person === request.person && item.pulled)) await this.#forgetAsker(request.person);
       } else await this.#keepRequests(workspace, kept);
       const requests: JoinRequest[] = kept.filter(item => !item.refused && (request.type !== "join-refuse" || item.person !== request.person))
         .map(item => ({ person: item.person, device: item.device, at: item.at, ...(item.name ? { name: item.name } : {}) }));
@@ -691,7 +759,7 @@ export class MeshLogs {
       const { summaries } = await this.#reach().ask(from, { type: "logs", logs: batch }, "logs", { timeoutMs: PULL_TIMEOUT });
       for (const log of batch) {
         const theirs = summaries[log];
-        if (!theirs) {
+        if (!theirs || (pulled.most !== undefined && (theirs.kind !== "user" || theirs.count > pulled.most))) {
           if (depth === 0) pulled.missing.add(log);
           continue;
         }
@@ -709,14 +777,15 @@ export class MeshLogs {
     if (mine && (mine.kind !== theirs.kind || mine.digest === theirs.digest)) return 0;
     const have = new Set(await this.store.ids(log));
     const wanted: string[] = [];
-    for (let after: string | undefined, pages = 0; pages <= logLimits.operations / meshLimits.logIds + 1; pages++) {
+    const most = Math.min(logLimits.operations, pulled.most ?? logLimits.operations);
+    for (let after: string | undefined, pages = 0; pages <= most / meshLimits.logIds + 1; pages++) {
       const page = await this.#reach().ask(from, { type: "log-ids", log, ...(after === undefined ? {} : { after }) }, "log-ids", { timeoutMs: PULL_TIMEOUT });
       for (const id of page.ids) if (!have.has(id)) wanted.push(id);
       after = page.ids.at(-1);
       if (!page.more || after === undefined) break;
     }
     const fetched: unknown[] = [];
-    let queue = wanted.slice(0, logLimits.operations);
+    let queue = wanted.slice(0, most);
     while (queue.length) {
       const asked = queue.slice(0, meshLimits.logOperations);
       const { entries } = await this.#reach().ask(from, { type: "log-ops", log, ids: asked }, "log-ops", { timeoutMs: PULL_TIMEOUT });
@@ -1261,12 +1330,18 @@ export class MeshLogs {
     return this.announce([workspace]);
   }
 
-  async deviceOwner(workspace: string, device: string): Promise<string | undefined> {
+  async devicePeople(workspace: string, device: string): Promise<string[]> {
     const state = await this.#workspace(workspace);
+    const found: string[] = [];
     for (const member of [...new Set([...Object.keys(state.roles), ...Object.keys(state.grants)])].sort()) {
-      if ((await this.store.user(member))?.devices.some(item => item.key === device)) return member;
+      if ((await this.store.user(member))?.devices.some(item => item.key === device)) found.push(member);
     }
-    return undefined;
+    return found;
+  }
+
+  async deviceOwner(workspace: string, device: string): Promise<string | undefined> {
+    const found = await this.devicePeople(workspace, device);
+    return found.length === 1 ? found[0] : undefined;
   }
 
   async setPeer(workspace: string, device: string, state: PeerState | null): Promise<Announced> {
@@ -1274,7 +1349,9 @@ export class MeshLogs {
     const current = await this.#workspace(workspace);
     const mine = current.roles[person];
     if (mine !== "owner" && mine !== "admin") throw new MeshError(403, "Only a workspace's owners and admins turn its devices off and on");
-    const owner = await this.deviceOwner(workspace, device);
+    const people = await this.devicePeople(workspace, device);
+    if (people.length > 1) throw new MeshError(409, SHARED_DEVICE);
+    const owner = people[0];
     if (!owner) throw new MeshError(404, "No member of that workspace has that device");
     if (!mayChangePeer(current, person, this.options.kind === "browser", owner, device)) {
       throw new MeshError(403, "Only someone above a device's person turns it off or on: an admin for a collaborator's, a member's or a viewer's, an owner for an admin's or a later owner's, and nobody for the first owner's. A device's own person doesn't turn it on over someone above them");

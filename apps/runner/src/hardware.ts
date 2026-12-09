@@ -4,6 +4,7 @@ import { statfs } from "node:fs/promises";
 import { arch, availableParallelism, cpus, freemem, loadavg, release, totalmem } from "node:os";
 import { join } from "node:path";
 import { gpuVendors, hardwareLimits, parseHardware, type GpuVendor, type HostGpu, type HostHardware } from "../../../packages/shared/src/hardware.js";
+import { hostProgram } from "./program-path.js";
 
 const PROBE_TIMEOUT_MS = 5000;
 const PROBE_OUTPUT_BYTES = 256 * 1024;
@@ -22,7 +23,7 @@ export interface HardwareProbeOptions {
 
 function runProgram(file: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { timeout: PROBE_TIMEOUT_MS, maxBuffer: PROBE_OUTPUT_BYTES, windowsHide: true, encoding: "utf8" }, (error, stdout) => {
+    execFile(hostProgram(file), args, { timeout: PROBE_TIMEOUT_MS, maxBuffer: PROBE_OUTPUT_BYTES, windowsHide: true, encoding: "utf8" }, (error, stdout) => {
       if (error) reject(error); else resolve(stdout);
     });
   });

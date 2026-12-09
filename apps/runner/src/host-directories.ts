@@ -2,7 +2,7 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { HOST_DIRECTORIES_LIMIT, HOST_DIRECTORY_MAX_LENGTH, type HostDirectoryEntry, type HostDirectoryListing, type HostDirectoryProblem } from "../../../packages/shared/src/host-directory.js";
-import { chosenWorktree } from "./host-workspace.js";
+import { chosenWorktree, hostCredentialDirectories } from "./host-workspace.js";
 
 const MAX_SCANNED = 100_000;
 
@@ -39,7 +39,7 @@ export async function listHostDirectories(path: string, options: HostDirectories
   const target = chosenWorktree(path, home);
   const up = dirname(target);
   const base = { path: target, parent: up === target ? null : up, home };
-  const named = options.refused.map(item => resolve(item));
+  const named = [...options.refused, ...hostCredentialDirectories(home)].map(item => resolve(item));
   const refused = await Promise.all(named.map(resolved => realpath(resolved).catch(() => resolved)));
   if ([...named, ...refused].some(storage => within(storage, target))) return { ...base, problem: "refused" };
   let real: string;
@@ -69,6 +69,7 @@ export async function listHostDirectories(path: string, options: HostDirectories
     entries.push({ name: entry.name, path: shown });
   }
   entries.sort(order);
-  const usable = real !== resolve(real, "..") && !refused.some(storage => within(real, storage));
+  const realHome = await realpath(home).catch(() => home);
+  const usable = real !== resolve(real, "..") && !within(real, realHome) && !refused.some(storage => within(real, storage));
   return { ...base, entries: entries.slice(0, HOST_DIRECTORIES_LIMIT), truncated: entries.length > HOST_DIRECTORIES_LIMIT || names.length > MAX_SCANNED, usable };
 }

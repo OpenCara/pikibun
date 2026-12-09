@@ -117,6 +117,13 @@ changes: a log's version can't, and a new kind of operation would need every wor
   and ignored. An author later lowered below the device's person stops counting.
 - **What is stored is a key, not a person.** A member with a phone turned off still acts from their laptop. To take
   a person out, an admin removes the member, as before.
+- **A key two members list is nobody's.** Enrolling a device is an operation of its person's log alone, which the
+  device doesn't sign, so anyone can list someone else's key among their devices. Where more than one member's log
+  lists a key, a device's person is taken as nobody: turning it off or on is refused with the reason (`409`), and a
+  host takes it for no member's host where it asks whose host is asking (lent accounts and servers, messages
+  between sessions, the workspace's database). Taking the first, as before, let a member who listed an owner's key
+  be taken for its person, and turn it off as their own. What remains: a member who lists another's key makes that
+  device nobody's in the workspace until the listing is gone, so the owner or admin removes such a member.
 - **It takes effect as the log reaches each host**, like a removal, and the console says how many hosts it reached.
 
 ## Joining by a network's link
@@ -134,7 +141,19 @@ at once.
 - **Asking** (`join-ask`, with the network's ID, the asking person and the asking device's address): the asked host
   fetches the person's log from the asking device, checks that the device is one of theirs, and keeps the request
   beside its logs (`join-requests/<workspace>.json`): the person, the device, the name their log gives, and when.
-  At most one a person and 64 a network, for seven days. It answers `waiting`, or `admitted` with the role once the
+  At most one a person and 64 a network, for seven days.
+- **Counted before anything is fetched.** A stranger's log costs the asked host a fetch and a place in its store, so
+  where it doesn't already list the device, the host first checks that the network has room for another request
+  and, for a person whose log it doesn't keep yet, that it fetched fewer than 16 such logs for that network in the
+  last ten minutes, and answers `429` otherwise. It fetches only a person's log (not a workspace's), of at most 1,024 operations. It forgets a log it
+  fetched for a request (one it didn't keep before) as soon as the request fails, and once the request is refused
+  or expires, unless the person is in one of its workspaces or waits to join another. A refusal is still said
+  once: the next ask fetches the log again to check the device, says `refused` and forgets it. The count of fetches
+  is per network and in memory, so a flood of strangers can hold a network's requests off for ten minutes at a
+  time, not fill the host.
+- **The name is the asker's own.** It is the `name` setting of their log, which they chose, so the app, the console
+  and `pikibun mesh requests` show it as a name they chose, not verified, beside the start of their ID (and, on the
+  command line and in the app, the key of the device they asked from). An owner or admin goes by the ID. It answers `waiting`, or `admitted` with the role once the
   log gives them one, or `refused` once, after which they may ask again. Asking again is how the answer is learned:
   `pikibun mesh join LINK` asks every five seconds until it is answered or the command's wait runs out.
 - **The asker asks every host the link names**, so that each of its owners' and admins' hosts keeps the request,
@@ -170,8 +189,11 @@ someone's device that their own devices didn't approve would hand over the ident
 - **A network's link tells whoever has it where its owners' and admins' hosts are reached**, as a member's view of
   the log does. Requests are limited, not prevented: a flood fills the 64 places, which expire after seven days or
   are refused.
-- **A host that takes requests fetches the asking person's log**, and keeps it, as it keeps any person's log it was
-  given.
+- **A host that takes requests fetches the asking person's log**, and keeps it while the request waits; only after
+  counting the request and its fetches, and it forgets the log once the request fails, is refused or expires. A
+  flood of strangers can use up a network's 16 fetches in ten minutes, and so hold off real requests for that long.
+- **A member who lists another's device key makes it nobody's** in the workspace until one of the listings is gone:
+  a device can't be turned off or on, nor act as a member's host there, while two logs claim it.
 
 ## Not built
 
@@ -189,13 +211,16 @@ member's host off, which the owner's host then gives nothing more of the workspa
 rename, a setting that names a device above its author kept and ignored, an admin's later value that doesn't undo
 what the first owner did to their own device, and the host given the log again once on; asking by the link while
 requests are off and on, waiting on every host it names, a refusal said once, an admin on another host listing and
-admitting, the asker then keeping the log, a stranger told nothing, a host that says it let the asker into
+admitting, the asker then keeping the log, a stranger told nothing, a full network refusing a request without
+fetching the asker's log, a log fetched for a device it doesn't list forgotten, as is one fetched for a request
+that is refused or expires, sixteen fetches a network in ten minutes, a device two members' logs list taken as
+nobody's, a host that says it let the asker into
 another workspace passed over, with that workspace forgotten, and an old link to a workspace handed over refused
 with what it continues as; a host's networks as the core reads them, and the changes its command channel signs, a
 member's read-only; the server's console turning a device off, which its relay then refuses; the app's routes, on
 an app enrolled into the owner's person, answering a host's and an app's requests; and the command line's `peers`,
 `peer`, `requests`, `link`, `admit` and a `join` by link that waits for the answer.
 `apps/nsh/tests/settings.test.tsx` shows the **Network** section, with a host that answers and one not reached,
-and sends its requests. By hand, in Chromium, before `pikibun console` was removed: its page, with the same core and
+and sends its requests, and lists who asks to join by the start of their ID, with their name marked as not verified. By hand, in Chromium, before `pikibun console` was removed: its page, with the same core and
 the server's page, with two workspaces, a member's host turned off, the link shown and a request admitted. Not
 checked: two computers and a relay.

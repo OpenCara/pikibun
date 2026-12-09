@@ -40,7 +40,6 @@ function sanitize(value: unknown, depth: number, counted: { properties: number }
   if (value.pattern !== undefined) {
     if (typeof value.pattern !== "string" || value.pattern.length > inputSchemaLimits.pattern) return undefined;
     try { new RegExp(value.pattern, "u"); } catch { return undefined; }
-    result.pattern = value.pattern;
   }
   if (value.enum !== undefined) {
     if (!Array.isArray(value.enum) || !value.enum.length || value.enum.length > inputSchemaLimits.enum || !value.enum.every(scalar)) return undefined;
@@ -97,13 +96,6 @@ function sanitize(value: unknown, depth: number, counted: { properties: number }
 export const fitInputSchemaLimits = Object.freeze({ bytes: 1024 * 1024, nodes: 20_000, refs: 32, texts: [inputSchemaLimits.text, 512, 128], shallowest: 2 });
 
 const annotationKeys = new Set(["title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly", "$comment", "$schema", "$id", "$defs", "definitions"]);
-
-const CLASS_ESCAPE = /(?:^|[^\\])(?:\\\\)*\\[dDwWsSbB]/;
-
-function portablePattern(pattern: string): boolean {
-  if (CLASS_ESCAPE.test(pattern)) return false;
-  try { new RegExp(pattern, "u"); return true; } catch { return false; }
-}
 
 interface Fitting { root: Record<string, unknown>; collapseAt: number; text: number; nodes: number; properties: number; refs: Set<string> }
 
@@ -167,7 +159,6 @@ function fitNode(value: unknown, depth: number, fitting: Fitting): Record<string
   for (const key of numberKeys) if (typeof value[key] === "number" && Number.isFinite(value[key])) result[key] = value[key];
   for (const key of countKeys) if (Number.isSafeInteger(value[key]) && (value[key] as number) >= 0) result[key] = value[key];
   if (typeof value.uniqueItems === "boolean") result.uniqueItems = value.uniqueItems;
-  if (typeof value.pattern === "string" && value.pattern.length <= inputSchemaLimits.pattern && portablePattern(value.pattern)) result.pattern = value.pattern;
   if (Array.isArray(value.enum) && value.enum.length && value.enum.length <= inputSchemaLimits.enum && value.enum.every(scalar)) result.enum = [...value.enum];
   if (value.const !== undefined && scalar(value.const)) result.const = value.const;
   if (value.default !== undefined && plainJson(value.default, depth)) result.default = value.default;

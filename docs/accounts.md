@@ -7,7 +7,7 @@ Pikibun has no accounts to sign in to. You are a set of devices: hosts, apps and
 - **A host** that is nobody's device makes you an identity the first time it starts, with itself as your first device (`pikibun connect`, see [Hosts](hosts.md#starting-one-and-whose-it-is)).
 - **An app** on a phone, tablet or computer asks, on its first screen, for a code from one of your devices, or founds a new identity where you ask it to. A browser only enrols.
 
-Whichever made the identity saved its **recovery code**. Write it down, then delete it there: `pikibun mesh recovery` and `pikibun mesh recovery --forget` on a host, or **Settings → Profile → Recovery code** in the app, which reminds you until you have. The code is made once and can't be changed. It outranks every device: with it you remove any of them, and make a new host yours when the others are lost (`pikibun mesh recover PERSON ADDRESS --recovery-code CODE`). Without it, nobody removes your oldest device.
+Whichever made the identity saved its **recovery code**. Write it down, then delete it there: `pikibun mesh recovery` and `pikibun mesh recovery --forget` on a host, or **Settings → Profile → Recovery code** in the app, which reminds you until you have. The code is made once and can't be changed. It outranks every device: with it you remove any of them, and make a new host yours when the others are lost (`pikibun mesh recover PERSON ADDRESS`, which asks for the code; `--recovery-code -` reads it from standard input and `--recovery-code-file FILE` from a file. A code typed after `--recovery-code` itself still works, with a warning, since it shows in the list of processes and your shell's history). Without it, nobody removes your oldest device.
 
 ## A backup of your identity
 
