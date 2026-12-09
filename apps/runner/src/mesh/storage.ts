@@ -66,7 +66,7 @@ export class FileLogStorage implements LogStorage {
   }
 
   async forget(log: string): Promise<void> {
-    await rm(this.#path(log), { recursive: true, force: true });
+    await rm(this.#path(log), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
