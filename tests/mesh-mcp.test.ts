@@ -22,6 +22,7 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import type { Json } from "../packages/shared/src/log-rules.js";
 import { mcpOfferName, mcpOfferValue, mcpPrefix, offeredMcp, workspaceMcp } from "../packages/shared/src/mesh-offers.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
+import { peerState } from "../packages/shared/src/mesh-peers.js";
 import { MCP_HOST_CALLBACK, MCP_HOST_CLIENT_ID, mcpHostClientDocument, remoteMcpToolKey, type RemoteMcpHttpRequest, type RemoteMcpHttpResponse, type RemoteMcpTransport } from "../packages/shared/src/remote-mcp.js";
 import type { SessionView, WorkspaceRole } from "../packages/shared/src/types.js";
 import type { WorkspaceLogState, WorkspaceOffer } from "../packages/shared/src/workspace-log.js";
@@ -374,6 +375,16 @@ test("a member lends a workspace an MCP server, and a session on another member'
   await assert.rejects(ask(bo, { action: "mcp-call", session: "s1", owner: ana.person, body: true }, { tool: remoteMcpToolKey("echo"), arguments: {} }), refused(403, /from its own person only/), "nor one a host makes for a member whose sessions it doesn't take");
   await assert.rejects(ask(bo, { action: "mcp-call", session: "s1", owner: bo.person, body: true }, { tool: "not-a-key", arguments: {} }), refused(400));
   await assert.rejects(bo.endpoint.ask(ana.address(), { type: "lent", person: bo.person, workspace: ws, offer: "f".repeat(16), action: "mcp-tools" }, "session"), refused(404, /lends that workspace no such/));
+
+  await ana.logs.setPeer(ws, ana.device, "inactive");
+  await until(async () => { await bo.sync(); return bo.logs.store.workspace(ws); }, kept => peerState(kept, ana.person, ana.device) === "inactive", "Bo's host hearing that the lender's host is off in the workspace");
+  const sent = server.calls.length;
+  await assert.rejects(bo.sessions.brokered(session(bo.person), route, { arguments: { text: "to a host turned off" } }), refusedRunner(502, /No host of the member who lends Notes could be reached/),
+    "a host turned off in the workspace is sent none of its lent calls");
+  assert.equal(server.calls.length, sent);
+  await ana.logs.setPeer(ws, ana.device, null);
+  await until(async () => { await bo.logs.pull(ana.address(), [ws]); return bo.logs.store.workspace(ws); }, kept => peerState(kept, ana.person, ana.device) === undefined, "Bo's host hearing it is on again");
+  assert.deepEqual(await bo.sessions.brokered(session(bo.person), route, { arguments: { text: "once it is on" } }), { result: "echo: once it is on" });
 
   const calls = server.calls.length;
   assert.deepEqual(await ana.sessions.ownMcp("mcp-remove", { id: kept.id }), { removed: true, withdrawn: 1 }, "a server that is forgotten is withdrawn from where it was lent");

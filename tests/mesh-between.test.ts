@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { recordingUnattended, SessionsBetween, UnattendedRuns, type BetweenHost } from "../apps/runner/src/mesh/between.js";
+import { admission, type HostedSession } from "../apps/runner/src/mesh/runtime.js";
+import { crossSessionLimits, type SessionsToolRequest } from "../packages/shared/src/cross-session.js";
+import { permissions, type SessionView } from "../packages/shared/src/types.js";
+
+const PERSON = "p".repeat(43);
+const DEVICE = "h".repeat(43);
+const PEER = "q".repeat(43);
+const WORKSPACE = "w".repeat(43);
+const faux = { provider: "faux", modelId: "faux-1" };
+
+interface Stand {
+  between: SessionsBetween;
+  host: BetweenHost;
+  directory: string;
+  submitted: { session: string; requestId: string }[];
+  started: { sandboxed?: true }[];
+  sessions: Map<string, HostedSession>;
+  again(): Promise<Stand>;
+}
+
+const hosted = (id: string): HostedSession => ({ id, workspace: WORKSPACE, owner: PERSON, title: id, createdAt: new Date(0).toISOString(), model: faux });
+
+async function stand(t: TestContext, options: { sandboxed: Record<string, boolean | undefined>; sandboxes?: boolean; submit?: () => never; directory?: string }): Promise<Stand> {
+  const directory = options.directory ?? await mkdtemp(join(tmpdir(), "mesh-between-"));
+  if (!options.directory) t.after(() => rm(directory, { recursive: true, force: true }));
+  const sessions = new Map(["sorigin", "starget"].map(id => [id, hosted(id)]));
+  const submitted: Stand["submitted"] = [];
+  const started: Stand["started"] = [];
+  let made = 0;
+  const view = { busy: false, entries: [], conversations: [] } as unknown as SessionView;
+  const host = recordingUnattended({
+    device: DEVICE,
+    now: () => Date.now(),
+    listed: async () => [...sessions.values()],
+    session: async id => sessions.get(id),
+    workspace: async () => WORKSPACE,
+    permissions: async () => [...permissions],
+    kept: async session => ({ title: session.title, archived: false }),
+    view: async () => view,
+    submit: async (session, _person, _mode, input) => {
+      options.submit?.();
+      submitted.push({ session: session.id, requestId: input.requestId });
+      return { submissionId: `sub-${submitted.length}`, conversationId: "c", status: "accepted" };
+    },
+    stop: async () => 0,
+    archive: async () => {},
+    start: async (_origin, _person, input) => {
+      started.push(input.sandboxed ? { sandboxed: input.sandboxed } : {});
+      const child = hosted(`schild${++made}`);
+      sessions.set(child.id, child);
+      return child;
+    },
+    sandboxed: async session => (session ? options.sandboxed[session.id] : options.sandboxes ?? true),
+    models: async () => [{ ...faux, name: "Faux" }],
+    childModels: async () => true,
+    takes: async () => true,
+    name: async () => "Ana",
+    admission: (session, person, requestId) => admission(session, person, requestId),
+    host: async () => ({ name: "Host", owner: PERSON, sandboxed: options.sandboxes ?? true }),
+    report: () => {},
+  }, new UnattendedRuns(directory));
+  const between = new SessionsBetween(directory, host);
+  t.after(() => between.close());
+  return { between, host, directory, submitted, started, sessions, again: () => stand(t, { ...options, directory }) };
+}
+
+const request = (requestId: string, change: Partial<SessionsToolRequest>): SessionsToolRequest => ({
+  sessionId: "sorigin", actorId: PERSON, admissionId: admission("sorigin", PERSON, requestId), callId: `call-${Math.random()}`, action: "send", ...change,
+} as SessionsToolRequest);
+
+const refusal = (status: number, said: RegExp) => (error: unknown) => (error as { status?: number }).status === status && said.test((error as Error).message);
+
+async function scheduled(at: Stand, requestId: string): Promise<void> {
+  await at.host.submit(at.sessions.get("sorigin")!, PERSON, "submit", { content: "A scheduled run", requestId });
+}
+
+test("a sandboxed session's agent messages or asks a session outside a sandbox only in a message a person sent there", async t => {
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: false } });
+  const origin = at.sessions.get("sorigin")!;
+  const sent = await at.between.ask(origin, request("app-1", { targetSessionId: "starget", message: "From a person's message" }));
+  assert.equal((sent as { message: { kind: string } }).message.kind, "send", "a message a person sent reaches it");
+  await at.between.ask(origin, request("app-1", { action: "ask", targetSessionId: "starget", message: "A side question" }));
+
+  await scheduled(at, "schedule:x:1");
+  await assert.rejects(at.between.ask(origin, request("schedule:x:1", { targetSessionId: "starget", message: "From a scheduled run" })), refusal(403, /runs in a sandbox, and that session runs without one/));
+  await assert.rejects(at.between.ask(origin, request("schedule:x:1", { action: "ask", targetSessionId: "starget", message: "A side question" })), refusal(403, /doesn't ask that session/));
+
+
+  const sandboxedTarget = await stand(t, { sandboxed: { sorigin: true, starget: true } });
+  await scheduled(sandboxedTarget, "schedule:x:2");
+  await sandboxedTarget.between.ask(sandboxedTarget.sessions.get("sorigin")!, request("schedule:x:2", { targetSessionId: "starget", message: "To a sandboxed session" }));
+
+  const outside = await stand(t, { sandboxed: { sorigin: false, starget: false } });
+  await scheduled(outside, "schedule:x:3");
+  await outside.between.ask(outside.sessions.get("sorigin")!, request("schedule:x:3", { targetSessionId: "starget", message: "From a session outside a sandbox" }));
+
+  const unknown = await stand(t, { sandboxed: { sorigin: true } });
+  await scheduled(unknown, "schedule:x:4");
+  await assert.rejects(unknown.between.ask(unknown.sessions.get("sorigin")!, request("schedule:x:4", { targetSessionId: "starget", message: "To a session of no known sandbox" })), refusal(403, /runs without one/));
+});
+
+test("a run its host submitted counts as no person's even when the host stopped before it kept anything else of it", async t => {
+  const crashing = await stand(t, { sandboxed: { sorigin: true, starget: false }, submit: () => { throw new Error("the host stopped here"); } });
+  await assert.rejects(scheduled(crashing, "schedule:x:5"), /the host stopped here/);
+  assert.equal(await new UnattendedRuns(crashing.directory).has(admission("sorigin", PERSON, "schedule:x:5")), true, "the run is recorded before it is submitted");
+  const restarted = await stand(t, { sandboxed: { sorigin: true, starget: false }, directory: crashing.directory });
+  await assert.rejects(restarted.between.ask(restarted.sessions.get("sorigin")!, request("schedule:x:5", { targetSessionId: "starget", message: "After a restart" })), refusal(403, /runs without one/));
+  await restarted.between.ask(restarted.sessions.get("sorigin")!, request("app-2", { targetSessionId: "starget", message: "A person's own" }));
+});
+
+test("one message sends at most so many messages to other sessions, across a restart", async t => {
+  const at = await stand(t, { sandboxed: { sorigin: false, starget: false } });
+  const origin = at.sessions.get("sorigin")!;
+  for (let sent = 0; sent < crossSessionLimits.messagesPerMessage; sent++) await at.between.ask(origin, request("app-3", { targetSessionId: "starget", message: `Message ${sent}` }));
+  await assert.rejects(at.between.ask(origin, request("app-3", { targetSessionId: "starget", message: "One more" })), refusal(429, /One message sends at most 10 messages/));
+  await assert.rejects(at.between.ask(origin, request("app-3", { action: "create", message: "And a session" })), refusal(429, /One message sends at most/));
+  const restarted = await at.again();
+  await assert.rejects(restarted.between.ask(origin, request("app-3", { targetSessionId: "starget", message: "After a restart" })), refusal(429, /One message sends at most/));
+  await restarted.between.ask(origin, request("app-4", { targetSessionId: "starget", message: "The next message" }));
+});
+
+test("messages one message sends at once count against its limit before any of them is kept", async t => {
+  const at = await stand(t, { sandboxed: { sorigin: false, starget: false } });
+  const origin = at.sessions.get("sorigin")!;
+  const tries = crossSessionLimits.messagesPerMessage + 5;
+  const settled = await Promise.allSettled(Array.from({ length: tries }, (_, sent) => at.between.ask(origin, request("app-6", { targetSessionId: "starget", message: `At once ${sent}` }))));
+  assert.equal(settled.filter(item => item.status === "fulfilled").length, crossSessionLimits.messagesPerMessage);
+  assert.ok(settled.every(item => item.status === "fulfilled" || refusal(429, /One message sends at most/)(item.reason)));
+  assert.equal(at.submitted.length, crossSessionLimits.messagesPerMessage);
+});
+
+test("while the record of a host's own runs is unreadable or had to drop recent runs, a run it doesn't know counts as no person's", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "mesh-unattended-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const week = 7 * 24 * 3600_000;
+  let now = Date.parse("2026-01-01T00:00:00Z");
+  const reported: string[] = [];
+  const runs = () => new UnattendedRuns(directory, () => now, context => reported.push(context));
+  const log = join(directory, "unattended-runs.log");
+  const person = admission("sorigin", PERSON, "app-7");
+  const scheduled = admission("sother", PERSON, "schedule:y:1");
+  await writeFile(log, `${now} ${scheduled}\n${now} ${scheduled.slice(0, 20)}`);
+  const torn = runs();
+  assert.deepEqual([await torn.has(scheduled), await torn.has(person), reported.length], [true, false, 0], "a line a stopped host left unfinished is dropped, not taken for an unreadable record");
+  await torn.add(admission("sother", PERSON, "schedule:y:2"));
+  assert.equal(await readFile(log, "utf8"), `${now} ${scheduled}\n${now} ${admission("sother", PERSON, "schedule:y:2")}\n`);
+
+  const retried = admission("sother", PERSON, "schedule:y:3");
+  await rm(log);
+  await mkdir(log);
+  await assert.rejects(torn.add(retried), "a run whose record couldn't be written isn't submitted");
+  await rm(log, { recursive: true });
+  await torn.add(retried);
+  assert.equal(await runs().has(retried), true, "and is written when it is tried again");
+
+  await writeFile(log, "not a record\n");
+  assert.equal(await runs().has(person), true, "an unreadable record answers that no person sent it");
+  assert.equal(reported.length, 1);
+  assert.ok((await readdir(directory)).some(name => name.startsWith("unattended-runs.log.unreadable-")), "the unreadable record is kept aside");
+  assert.equal(await runs().has(person), true, "and still after a restart");
+  now += week;
+  assert.equal(await runs().has(person), false, "until a week has passed");
+
+  const day = week / 7;
+  const full = Array.from({ length: 100_000 }, (_, index) => `${now - 2 * day} ${String(index).padStart(43, "a")}\n`).join("");
+  await writeFile(log, full);
+  const record = runs();
+  assert.equal(await record.has(person), false);
+  await record.add(admission("sother", PERSON, "schedule:y:last"));
+  assert.equal(await record.has(person), true, "a run pushed out within the week it is kept could be any run");
+  assert.equal(await runs().has(person), true, "and still after a restart");
+  now += 5 * day - 1;
+  assert.equal(await record.has(person), true);
+  now += 1;
+  assert.equal(await record.has(person), false, "until the run pushed out would have been dropped anyway");
+  await record.add(admission("sother", PERSON, "schedule:y:later"));
+  assert.equal(await record.has(admission("sother", PERSON, "schedule:y:later")), true);
+  assert.equal(await record.has(String(5).padStart(43, "a")), false, "runs older than a week are dropped");
+  assert.equal(await runs().has(admission("sother", PERSON, "schedule:y:last")), true);
+});
+
+test("a host asked by another host's session keeps it off a session outside a sandbox unless that host says a person sent the message", async t => {
+  const at = await stand(t, { sandboxed: { starget: false } });
+  const body = (more: Record<string, unknown>) => ({ origin: { session: "sremote", title: "Remote", model: faux }, hops: 0, chain: [], request: { targetSessionId: "starget", message: "Hello" }, ...more });
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "send", body({})), refusal(403, /runs without one/), "an older host that says neither is taken as a sandboxed session's relay");
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "send", body({ sandboxed: true })), refusal(403, /runs without one/));
+  await at.between.across(PEER, PERSON, WORKSPACE, "send", body({ sandboxed: true, person: true }));
+  await at.between.across(PEER, PERSON, WORKSPACE, "ask", body({ sandboxed: false }));
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "send", body({ person: false })), refusal(400, /isn't one this host takes/));
+});
+
+test("a sandboxed session's agent starts no session outside a sandbox with a message, and the sessions it starts stay in the sandbox", async t => {
+  const unsandboxed = await stand(t, { sandboxed: {}, sandboxes: false });
+  const body = (more: Record<string, unknown>) => ({ origin: { session: "sremote", title: "Remote", model: faux }, hops: 0, chain: [], request: { title: "Sub-task", message: "Start" }, ...more });
+  await assert.rejects(unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", body({ sandboxed: true })), refusal(403, /would run without one/));
+  assert.equal(unsandboxed.started.length, 0, "nothing was started");
+  await unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", body({ sandboxed: true, person: true }));
+  await unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", { ...body({ sandboxed: true }), request: { title: "Without a message" } });
+
+  const sandboxed = await stand(t, { sandboxed: { sorigin: true } });
+  await scheduled(sandboxed, "schedule:x:6");
+  await sandboxed.between.ask(sandboxed.sessions.get("sorigin")!, request("schedule:x:6", { action: "create", title: "Child", message: "Go" }));
+  const onHost = await stand(t, { sandboxed: { sorigin: false } });
+  await onHost.between.ask(onHost.sessions.get("sorigin")!, request("app-5", { action: "create", title: "Child", message: "Go" }));
+  assert.deepEqual([sandboxed.started, onHost.started], [[{ sandboxed: true }], [{}]], "a sandboxed session's child is asked for in the sandbox, whatever the workspace's default");
+});

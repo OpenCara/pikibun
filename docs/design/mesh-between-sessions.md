@@ -21,10 +21,20 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
 - **ask** and **send** put a message in the other session, as that person. It starts with a line that names the
   session it came from and who sent it. A message is refused once it came through three sessions, and to a
   session it came from, so chains end and never loop. A session reached by a Read-only message, or by a side
-  ask, changes no other session.
+  ask, changes no other session. One message sends at most ten messages to other sessions (ask, send, and create
+  with a message, on any host), counted by the host of the session that sends them from what it keeps, so a restart
+  doesn't reset the count, and from those still being sent, so sending several at once doesn't pass it (finding 102
+  of #654). A sandboxed session's agent sends or asks a session outside a
+  sandbox only in a message a person sent ([on the mesh](host-placement.md#on-the-mesh)).
+- **Who sent a message**: the host records every message it submits itself (from another session, a notification,
+  a schedule's run) before submitting it, in `mesh/unattended-runs.log`, and a message is a person's only where it
+  isn't recorded there. A run is kept there for a week. If the record can't be read (it is moved aside and reported),
+  every message the host doesn't find there counts as no person's for a week; if more than 100,000 runs within a
+  week push one out (about ten a minute, all week), until that run would have been dropped anyway.
 - **create** starts a session on the same host, owned by the same person, under the one that asked: at most
   twenty for a session. It runs in the host's sandbox, on the asking session's model unless the workspace lets it
-  choose one.
+  choose one. A sandboxed session's agent starts none with a message on a host that runs sessions without a
+  sandbox, unless a person sent the message, and one it starts in a personal workspace runs in the sandbox.
 - **stop** and **archive** need what a person would need in that session.
 - **notify**: where a message asks for it, the host tells the session that sent it once the other session's work
   on it ended, with the reply, as a new message. It looks every three seconds while any is waiting, and gives up
@@ -58,7 +68,8 @@ Pikibun server (`between` in `packages/shared/src/mesh.ts`; `apps/runner/src/mes
   the model named otherwise.
 - **Whose request it is.** The asking host sends `between`: the person, the workspace, the action, and a body with
   the asking session (its ID, title and, for create, its model), the hop count, the sessions the message came
-  through (each with its host) and whether it is Read-only. The host asked answers only where the person's log
+  through (each with its host), whether it is Read-only, whether the asking session runs in a sandbox and whether a
+  person sent the message. The host asked answers only where the person's log
   lists the asking host as one of their devices, or says `served.<asking host>`: what **Trust with your account**
   on another member's host (Settings → Hosts), and `pikibun mesh serve`, write. Where it doesn't, the asking host
   says so before asking anyone. Then it decides each action as for that person's own device.
@@ -113,6 +124,14 @@ that session on Bo's host, her agent reaches her own host's sessions only once s
 - A schedule made from the app ran when its time came and not before, once; was skipped while its session
   worked; was paused. One made by the agent's tool, to run in a new session, was run from the app: the session
   started under the first, got the message, and was archived when the run ended. A viewer made and paused none.
+
+`tests/mesh-between.test.ts`, with the host's side stood in for: a sandboxed session's `send` and `ask` to a session
+outside a sandbox, refused in a scheduled run and taken in a person's message, and taken to a sandboxed session or from
+one outside a sandbox; a run recorded as unattended though its submission failed, and still so after a restart; the
+ten messages of one message, across a restart; another host's request refused unless it says a person sent it or its
+session runs outside a sandbox; a `create` with a message refused on a host without a sandbox, and a sandboxed
+session's child asked for in the sandbox. Not run: a real sandbox, and two real hosts (the cross-host rule is checked
+through `across`, as the host asked takes it).
 
 ## Not built, not checked
 

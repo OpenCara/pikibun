@@ -11,6 +11,8 @@ import {
   type NotificationKind, type NotificationPayload, type NotificationPreferences,
 } from "../../../../packages/shared/src/notifications.js";
 import type { SessionActivity } from "../../../../packages/shared/src/types.js";
+import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
+import { PEER_OFF } from "../../../../packages/shared/src/mesh-peers.js";
 import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import type { HostedSession } from "./runtime.js";
@@ -45,6 +47,7 @@ export interface FeedItem {
   workspace: string;
   createdAt: string;
   taken?: true;
+  log?: string;
 }
 
 interface Subscription {
@@ -70,6 +73,7 @@ export interface NotifiedHost {
   reads(person: string, session: HostedSession): Promise<boolean>;
   described(session: HostedSession): Promise<{ title: string; workspace: string; log: string } | undefined>;
   shares(person: string, workspace: string): Promise<string | undefined>;
+  off(person: string, device: string, log: string): Promise<boolean>;
 }
 
 const fetchSend: PushSend = async (endpoint, request) => {
@@ -174,15 +178,15 @@ export class HostNotifications {
     const people = [...new Set([session.owner, ...(sender && this.now() - sender.at < SENDER_WINDOW_MS ? [sender.person] : [])])];
     for (const person of people) {
       if (!await this.host.reads(person, session)) continue;
-      const item = this.#record(person, kind, { session: session.id, title: described.title, workspace: described.workspace });
+      const item = this.#record(person, kind, { session: session.id, title: described.title, workspace: described.workspace, log: described.log });
       void this.#push(person, item, described.log).catch(error => this.failures.report(`Session ${session.id}: pushing a notification failed`, error));
     }
   }
 
-  #record(person: string, kind: NotificationKind, about: { session?: string; title: string; workspace: string }): FeedItem {
+  #record(person: string, kind: NotificationKind, about: { session?: string; title: string; workspace: string; log?: string }): FeedItem {
     const at = this.now();
     const item: FeedItem = { id: `${feedTime(at)}-${randomBytes(9).toString("base64url")}`, kind, ...(about.session ? { session: about.session } : {}), title: about.title, workspace: about.workspace,
-      createdAt: new Date(at).toISOString() };
+      createdAt: new Date(at).toISOString(), ...(about.log ? { log: about.log } : {}) };
     const feed = (this.#feeds.get(person) ?? []).filter(kept => at - Date.parse(kept.createdAt) < NOTIFICATION_FEED_RETENTION_MS);
     feed.push(item);
     this.#feeds.delete(person);
@@ -193,9 +197,13 @@ export class HostNotifications {
 
   async #push(person: string, item: FeedItem, workspace: string): Promise<void> {
     const me = await this.logs.me();
-    if (person === me.person) await this.#pushOwn(item.kind, item.session ? `${item.session}.${this.logs.device}` : undefined, item.title, item.workspace);
+    if (person === me.person) await this.#pushOwn(item.kind, item.session ? `${item.session}.${this.logs.device}` : undefined, item.title, item.workspace, workspace);
     if (!this.endpoint || !item.session) return;
-    const hosts = ((await this.logs.store.user(person))?.devices ?? []).filter(device => device.kind === "host" && device.key !== this.logs.device && device.address).slice(0, TOLD_HOSTS);
+    const hosts: UserDevice[] = [];
+    for (const device of (await this.logs.store.user(person))?.devices ?? []) {
+      if (device.kind === "host" && device.key !== this.logs.device && device.address && !await this.host.off(person, device.key, workspace)) hosts.push(device);
+    }
+    hosts.splice(TOLD_HOSTS);
     await Promise.all(hosts.map(async device => {
       try {
         await askNotifications(this.endpoint!, me.person, device.address!, "push", { workspace, session: item.session, kind: item.kind, title: item.title }, { timeoutMs: TOLD_TIMEOUT_MS });
@@ -205,7 +213,7 @@ export class HostNotifications {
     }));
   }
 
-  async #pushOwn(kind: NotificationKind, session: string | undefined, title: string, workspace: string): Promise<number> {
+  async #pushOwn(kind: NotificationKind, session: string | undefined, title: string, workspace: string, log?: string): Promise<number> {
     const kept = await this.#load();
     if (!kept.subscriptions.length || !notificationWanted(kind, kept.preferences)) return 0;
     const at = this.now();
@@ -214,10 +222,10 @@ export class HostNotifications {
       id: `${feedTime(at)}-${randomBytes(9).toString("base64url")}`, kind, ...text, ...(session ? { sessionId: session } : {}), createdAt: new Date(at).toISOString(),
       path: notificationPath(session ? { sessionId: session } : {}),
     };
-    return this.#deliver(payload);
+    return this.#deliver(payload, log);
   }
 
-  async #deliver(payload: NotificationPayload): Promise<number> {
+  async #deliver(payload: NotificationPayload, log?: string): Promise<number> {
     const kept = await this.#load();
     const me = await this.logs.me();
     const keys = await this.#vapid();
@@ -228,6 +236,7 @@ export class HostNotifications {
         gone.add(subscription.id);
         return false;
       }
+      if (log && await this.host.off(me.person, subscription.device, log)) return false;
       try {
         const status = await this.#send(subscription.endpoint, {
           headers: {
@@ -267,8 +276,10 @@ export class HostNotifications {
       const feed = (this.#feeds.get(request.person) ?? []).filter(item => this.now() - Date.parse(item.createdAt) < NOTIFICATION_FEED_RETENTION_MS);
       if (input.after === undefined) return { notifications: [], cursor: feed.at(-1)?.id ?? `${feedTime(this.now())}-` };
       const after = input.after;
-      const notifications = feed.filter(item => item.id > after).slice(0, FEED_LIMIT).map(({ taken: _taken, ...item }) => item);
-      return { notifications, cursor: notifications.at(-1)?.id ?? after };
+      const window = feed.filter(item => item.id > after).slice(0, FEED_LIMIT);
+      const notifications: Omit<FeedItem, "taken" | "log">[] = [];
+      for (const { taken: _taken, log, ...item } of window) if (!log || !await this.host.off(request.person, peer, log)) notifications.push(item);
+      return { notifications, cursor: window.at(-1)?.id ?? after };
     }
     if (request.action === "handled") {
       const ids = fields(body, ["ids"])?.ids;
@@ -287,11 +298,12 @@ export class HostNotifications {
       || (input.kind !== "approval" && input.kind !== "finished" && input.kind !== "failed") || typeof input.title !== "string") throw new RunnerError(400, "A notification names its workspace, its session, what happened and the session's title");
     const workspace = await this.host.shares(request.person, input.workspace);
     if (workspace === undefined) throw new RunnerError(403, "This host's person shares no such workspace with that host's");
+    if (await this.host.off(request.person, peer, input.workspace)) throw new RunnerError(403, PEER_OFF);
     const recent = (this.#told.get(peer) ?? []).filter(at => this.now() - at < TOLD_WINDOW_MS);
     if (recent.length >= TOLD_MOST) throw new RunnerError(429, "That host told this one of too many notifications lately");
     this.#told.set(peer, [...recent, this.now()]);
     if (this.#told.size > PEOPLE_KEPT) this.#told.delete(this.#told.keys().next().value!);
-    return { web: await this.#pushOwn(input.kind, `${input.session}.${peer}`, plain(input.title, 200) || "Untitled session", workspace) };
+    return { web: await this.#pushOwn(input.kind, `${input.session}.${peer}`, plain(input.title, 200) || "Untitled session", workspace, input.workspace) };
   }
 
   handles(action: MeshOwnAction): boolean {

@@ -78,7 +78,15 @@ network.
   requests there (`off`, beside `device` and `expired` among a decision's refusals), its lent calls, its credentials'
   uses through them and the files of its offers; they give it nothing more of the workspace's log and fetch nothing
   from it when it says that log changed; and a relay a host runs, or the console's, stops admitting it for that
-  workspace. The device keeps its person's other networks, and what it was given before. **Turn on** undoes it.
+  workspace. It isn't answered when it asks to join the workspace, nor told who asked (as an owner's or admin's
+  device), nor given what a host set aside for it from one of the workspace's sessions (a parcel), nor shown the
+  workspace's sessions in its person's notification feed or pushed them. And the workspace's hosts send it nothing
+  of the workspace either: no lent calls, no Git traffic through it, no skill bundles asked of it, no copy of the
+  workspace's database, and no notification of the workspace's sessions (findings 133 and 137 of #654). The device
+  keeps its person's other networks, and what it was given before. **Turn on** undoes it.
+- **What turning off doesn't do yet**: the apps still list a turned-off host's sessions in the workspace, and a
+  person may still start one there or message one, from their own device; only the hosts leave it out. Whether the
+  apps should too, for its own person as well, is the owner's to decide.
 - **Delete** (`deleted`): the same today, kept as its own state so that the console can list the device as removed
   and the app can offer **Allow again** rather than **Turn on**. A device that comes back after being lost makes a
   new key, as [any removed device should](mesh-log.md#what-it-doesnt-protect-against).

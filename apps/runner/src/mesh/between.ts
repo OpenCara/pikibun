@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   crossSessionHeader, crossSessionLimits, cut, matchesTerms, messageOutcome, searchSnippet, searchTerms, sessionsToolActions, sessionsWriteActions,
@@ -9,12 +9,16 @@ import type { MeshBetweenAction, MeshModel } from "../../../../packages/shared/s
 import type { MeshDatabaseAction } from "../../../../packages/shared/src/workspace-database.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
 import { accessModes, thinkingLevels, type AccessMode, type Permission, type SessionActivity, type SessionView, type SubmitResult, type ThinkingLevel } from "../../../../packages/shared/src/types.js";
-import { writePrivate } from "../private-file.js";
+import { appendPrivate, writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import type { HostedSession } from "./runtime.js";
 import { autoPick } from "../../../../packages/shared/src/auto-choice.js";
 
 const FILE = "messages.json";
+const UNATTENDED_FILE = "unattended-runs.log";
+const UNATTENDED_KEPT = 100_000;
+const UNATTENDED_DAYS_MS = 7 * 24 * 3600_000;
+const ADMISSION = /^[A-Za-z0-9_-]{43}$/;
 const ARCHIVING_FILE = "scheduled-archiving.json";
 const ARCHIVING_KEPT = 500;
 const BYTES = 8 * 1024 * 1024;
@@ -45,6 +49,7 @@ interface Kept extends CrossSessionMessage {
   readOnly?: true;
   from?: string;
   away?: string;
+  sentIn?: string;
 }
 
 export function splitSession(id: string): { session: string; host?: string } {
@@ -68,6 +73,8 @@ interface Origin {
   local?: HostedSession;
   host?: string;
   model?: ChosenModel;
+  sandboxed: boolean;
+  admission?: string;
 }
 
 interface Chain { hops: number; sessions: string[]; person: boolean; readOnly: boolean }
@@ -100,7 +107,9 @@ export interface BetweenHost {
   submit(session: HostedSession, person: string, mode: "ask" | "submit", input: { content: string; requestId: string; options?: { access?: AccessMode; thinkingLevel?: ThinkingLevel } }): Promise<SubmitResult>;
   stop(session: HostedSession, person: string): Promise<number>;
   archive(session: HostedSession, person: string): Promise<void>;
-  start(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession>;
+  start(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true }): Promise<HostedSession>;
+  sandboxed(session: HostedSession | null): Promise<boolean | undefined>;
+  unattended(admission: string): Promise<boolean>;
   models(): Promise<MeshModel[]>;
   childModels(session: { workspace: string }): Promise<boolean>;
   takes(workspace: string, person: string): Promise<boolean>;
@@ -130,11 +139,12 @@ function kept(value: unknown): Kept | undefined {
     ...(typeof input.notifyError === "string" ? { notifyError: input.notifyError.slice(0, 300) } : {}), ...(text(input.replyTo, MESSAGE) ? { replyTo: input.replyTo as string } : {}),
     ...(typeof input.call === "string" && input.call.length <= 200 ? { call: input.call } : {}), ...(input.readOnly === true ? { readOnly: true as const } : {}),
     ...(text(input.from, DEVICE) ? { from: input.from as string } : {}), ...(text(input.away, DEVICE) ? { away: input.away as string } : {}),
+    ...(text(input.sentIn, ADMISSION) ? { sentIn: input.sentIn as string } : {}),
   };
 }
 
 function shown(message: Kept): CrossSessionMessage {
-  const { workspace: _workspace, chain: _chain, call: _call, readOnly: _readOnly, from: _from, away: _away, ...rest } = message;
+  const { workspace: _workspace, chain: _chain, call: _call, readOnly: _readOnly, from: _from, away: _away, sentIn: _sentIn, ...rest } = message;
   return rest;
 }
 
@@ -163,8 +173,120 @@ function qualified(result: unknown, away: string, self: string): SessionsToolRes
   return out as SessionsToolResult;
 }
 
+type UnattendedState = { runs: Map<string, number>; lines: number; lostUntil?: number };
+
+export class UnattendedRuns {
+  readonly #path: string;
+  readonly #now: () => number;
+  readonly #report: (context: string, error: unknown) => void;
+  #state?: Promise<UnattendedState>;
+  #turn: Promise<unknown> = Promise.resolve();
+
+  constructor(directory: string, now: () => number = Date.now, report: (context: string, error: unknown) => void = () => {}) {
+    this.#path = join(directory, UNATTENDED_FILE);
+    this.#now = now;
+    this.#report = report;
+  }
+
+  #read(): Promise<UnattendedState> {
+    const reading = this.#state ??= this.#load();
+    reading.catch(() => { if (this.#state === reading) this.#state = undefined; });
+    return reading;
+  }
+
+  async #load(): Promise<UnattendedState> {
+    let text: string;
+    try { text = await readFile(this.#path, "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return { runs: new Map(), lines: 0 };
+    }
+    const parsed = unattendedLog(text);
+    if (parsed && text.length && !text.endsWith("\n")) await this.#compact(parsed);
+    if (parsed) return parsed;
+    const now = this.#now();
+    const aside = `${this.#path}.unreadable-${now}`;
+    await rename(this.#path, aside).catch(() => {});
+    const lost: UnattendedState = { runs: new Map(), lines: 1, lostUntil: now + UNATTENDED_DAYS_MS };
+    await writePrivate(this.#path, `lost ${lost.lostUntil}\n`, "replace");
+    this.#report("The record of the runs this host submitted itself couldn't be read, so for a week every run counts as one no person sent", new Error(`Moved aside to ${aside}`));
+    return lost;
+  }
+
+  add(admission: string): Promise<void> {
+    const done = this.#turn.then(() => this.#add(admission), () => this.#add(admission));
+    this.#turn = done.catch(() => {});
+    return done;
+  }
+
+  async #add(admission: string): Promise<void> {
+    const state = await this.#read();
+    if (state.runs.has(admission)) return;
+    const now = this.#now();
+    let lines = `${now} ${admission}\n`;
+    state.runs.set(admission, now);
+    for (const [old, at] of state.runs) {
+      if (now - at < UNATTENDED_DAYS_MS && state.runs.size <= UNATTENDED_KEPT) break;
+      state.runs.delete(old);
+      if (now - at < UNATTENDED_DAYS_MS) {
+        state.lostUntil = Math.max(state.lostUntil ?? 0, at + UNATTENDED_DAYS_MS);
+        lines += `lost ${state.lostUntil}\n`;
+      }
+    }
+    try {
+      if (state.lines + 2 > 2 * state.runs.size + 1000) return await this.#compact(state);
+      await appendPrivate(this.#path, lines);
+      state.lines += lines.split("\n").length - 1;
+    } catch (error) {
+      state.runs.delete(admission);
+      throw error;
+    }
+  }
+
+  async #compact(state: UnattendedState): Promise<void> {
+    const lost = state.lostUntil !== undefined && state.lostUntil > this.#now() ? `lost ${state.lostUntil}\n` : "";
+    await writePrivate(this.#path, `${lost}${[...state.runs].map(([run, at]) => `${at} ${run}\n`).join("")}`, "replace");
+    state.lines = state.runs.size + (lost ? 1 : 0);
+  }
+
+  async has(admission: string): Promise<boolean> {
+    const state = await this.#read();
+    return state.runs.has(admission) || (state.lostUntil !== undefined && this.#now() < state.lostUntil);
+  }
+}
+
+function unattendedLog(text: string): UnattendedState | undefined {
+  const lines = text.split("\n");
+  lines.pop();
+  const state: UnattendedState = { runs: new Map(), lines: lines.length };
+  for (const line of lines) {
+    const run = /^(\d{1,15}) ([A-Za-z0-9_-]{43})$/.exec(line);
+    if (run) { state.runs.delete(run[2]!); state.runs.set(run[2]!, Number(run[1])); continue; }
+    const lost = /^lost (\d{1,15})$/.exec(line);
+    if (!lost) return undefined;
+    state.lostUntil = Math.max(state.lostUntil ?? 0, Number(lost[1]));
+  }
+  return state;
+}
+
+export function recordingUnattended(host: Omit<BetweenHost, "unattended">, runs: UnattendedRuns): BetweenHost {
+  return {
+    ...host,
+    unattended: admission => runs.has(admission),
+    submit: async (session, person, mode, input) => {
+      if (mode === "submit") await runs.add(host.admission(session.id, person, input.requestId));
+      return host.submit(session, person, mode, input);
+    },
+  };
+}
+
+const SANDBOX_REQUIRED = (action: "ask" | "send" | "create") => `This session runs in a sandbox, and that session ${action === "create" ? "would run" : "runs"} without one (directly on its host, or on a host that runs sessions without one), `
+  + `so its agent doesn't ${action === "ask" ? "ask" : action === "send" ? "message" : "start and message"} that session from a message that came from another session or a scheduled run. `
+  + "Only a message a person sent in this session reaches it: tell the person what you would send, so they ask for it in a message of their own or send it themselves, or work with a session that runs in a sandbox.";
+
 export class SessionsBetween {
   readonly #path: string;
+  readonly #sending = new Map<string, number>();
   #messages?: Kept[];
   #turn: Promise<unknown> = Promise.resolve();
   #sweep?: NodeJS.Timeout;
@@ -266,7 +388,30 @@ export class SessionsBetween {
       if (message.targetSessionId !== origin.id || message.actorId !== request.actorId) continue;
       if (this.host.admission(origin.id, request.actorId, `xs:${message.id}`) === request.admissionId) return { hops: message.hops, sessions: message.chain, person: false, readOnly: message.readOnly === true };
     }
-    return { hops: 0, sessions: [], person: true, readOnly: false };
+    return { hops: 0, sessions: [], person: !await this.host.unattended(request.admissionId), readOnly: false };
+  }
+
+  async #keptInSandbox(origin: Origin, chain: Chain, action: "ask" | "send" | "create", target: HostedSession | null): Promise<void> {
+    if (chain.person || !origin.sandboxed) return;
+    if (await this.host.sandboxed(target) === true) return;
+    throw new RunnerError(403, SANDBOX_REQUIRED(action));
+  }
+
+  async #counted<T>(origin: Origin, send: () => Promise<T>): Promise<T> {
+    if (!origin.admission) return send();
+    const key = `${origin.id}\n${origin.admission}`;
+    const read = await this.#read();
+    const sent = (this.#messages ?? read).filter(item => item.originSessionId === origin.id && item.sentIn === origin.admission).length;
+    const sending = this.#sending.get(key) ?? 0;
+    if (sent + sending >= crossSessionLimits.messagesPerMessage) {
+      throw new RunnerError(429, `One message sends at most ${crossSessionLimits.messagesPerMessage} messages to other sessions, and this one has sent them. Reply in this session, or ask a person to continue.`);
+    }
+    this.#sending.set(key, sending + 1);
+    try { return await send(); }
+    finally {
+      const left = (this.#sending.get(key) ?? 1) - 1;
+      if (left > 0) this.#sending.set(key, left); else this.#sending.delete(key);
+    }
   }
 
   async ask(origin: HostedSession, request: SessionsToolRequest): Promise<SessionsToolResult> {
@@ -278,7 +423,8 @@ export class SessionsBetween {
     this.#checked(request);
     const chain = await this.#chain(origin, request);
     if (sessionsWriteActions.includes(request.action) && chain.readOnly) throw new RunnerError(403, "A Read-only message changes no other session: ask in a message that may act.");
-    const from: Origin = { id: origin.id, title: record.title, workspace: origin.workspace, local: origin };
+    const from: Origin = { id: origin.id, title: record.title, workspace: origin.workspace, local: origin, sandboxed: await this.host.sandboxed(origin) !== false,
+      ...(ADMISSION.test(request.admissionId) ? { admission: request.admissionId } : {}) };
     const self = this.host.device;
     const away = request.targetSessionId === undefined ? undefined : splitSession(request.targetSessionId);
     if (away?.host && away.host !== self) return this.#away(away.host, from, workspace, { ...request, targetSessionId: away.session }, chain);
@@ -322,6 +468,12 @@ export class SessionsBetween {
     const reach = await across.reach(workspace, request.actorId);
     if (reach.refusal) throw new RunnerError(403, reach.refusal);
     if (!reach.hosts.some(host => host.device === device)) throw new RunnerError(404, "That isn't a host of this workspace that this host reaches: list names the ones it does.");
+    const counted = request.action === "ask" || request.action === "send" || (request.action === "create" && request.message !== undefined);
+    return counted ? this.#counted(origin, () => this.#sentAway(device, origin, workspace, request, chain)) : this.#sentAway(device, origin, workspace, request, chain);
+  }
+
+  async #sentAway(device: string, origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+    const across = this.host.across!;
     const result = await across.ask(device, request.actorId, workspace, request.action, await this.#carried(origin, request, chain));
     const shown = qualified(result, device, this.host.device);
     const sent = (shown as { message?: CrossSessionMessage }).message;
@@ -329,6 +481,7 @@ export class SessionsBetween {
       const kept: Kept = {
         ...sent, originSessionId: origin.id, actorId: request.actorId, hops: chain.hops + 1, workspace, chain: [...chain.sessions, origin.id], away: device,
         ...(request.callId ? { call: request.callId } : {}), ...(request.action === "ask" || request.access === "read" ? { readOnly: true as const } : {}),
+        ...(origin.admission ? { sentIn: origin.admission } : {}),
       };
       await this.#serial(async messages => this.#write([...messages.filter(item => item.id !== kept.id), kept]));
       if (kept.notify === "pending") this.#watch();
@@ -342,7 +495,7 @@ export class SessionsBetween {
     const fields = Object.fromEntries(carried.flatMap(name => (request[name] === undefined ? [] : [[name, request[name]]])));
     return {
       origin: { session: origin.id, title: origin.title, ...(model ? { model } : {}) }, hops: chain.hops, chain: chain.sessions.map(id => globalId(id, self)),
-      ...(chain.readOnly ? { readOnly: true } : {}), call: request.callId, request: fields,
+      ...(chain.readOnly ? { readOnly: true } : {}), sandboxed: origin.sandboxed, ...(chain.person ? { person: true } : {}), call: request.callId, request: fields,
     };
   }
 
@@ -395,15 +548,16 @@ export class SessionsBetween {
     const chainOf = Array.isArray(input.chain) ? input.chain : [];
     if (typeof said.session !== "string" || !BARE_SESSION.test(said.session) || typeof said.title !== "string" || !said.title.trim() || said.title.length > 200
       || !Number.isSafeInteger(input.hops) || (input.hops as number) < 0 || (input.hops as number) > 16 || chainOf.length > 16 || chainOf.some(item => typeof item !== "string" || !SESSION.test(item))
-      || (input.call !== undefined && (typeof input.call !== "string" || input.call.length > 200)) || !input.request || typeof input.request !== "object" || Array.isArray(input.request)) {
+      || (input.call !== undefined && (typeof input.call !== "string" || input.call.length > 200)) || !input.request || typeof input.request !== "object" || Array.isArray(input.request)
+      || (input.sandboxed !== undefined && typeof input.sandboxed !== "boolean") || (input.person !== undefined && input.person !== true)) {
       throw new RunnerError(400, "That request from another host isn't one this host takes");
     }
     const sentModel = said.model as Record<string, unknown> | undefined;
     const model = sentModel && typeof sentModel === "object" && typeof sentModel.provider === "string" && typeof sentModel.modelId === "string" && sentModel.provider.length <= 100 && sentModel.modelId.length <= 200
       ? { provider: sentModel.provider, modelId: sentModel.modelId, ...(thinkingLevels.includes(sentModel.thinkingLevel as ThinkingLevel) ? { thinkingLevel: sentModel.thinkingLevel as ThinkingLevel } : {}) } : undefined;
-    const origin: Origin = { id: `${said.session}.${peer}`, title: said.title.split("\n")[0]!.slice(0, 200), workspace, host: peer, ...(model ? { model } : {}) };
+    const origin: Origin = { id: `${said.session}.${peer}`, title: said.title.split("\n")[0]!.slice(0, 200), workspace, host: peer, sandboxed: input.sandboxed !== false, ...(model ? { model } : {}) };
     const self = this.host.device;
-    const chain: Chain = { hops: input.hops as number, sessions: (chainOf as string[]).map(id => localId(id, self)), person: false, readOnly: input.readOnly === true };
+    const chain: Chain = { hops: input.hops as number, sessions: (chainOf as string[]).map(id => localId(id, self)), person: input.person === true, readOnly: input.readOnly === true };
     const fields = input.request as Record<string, unknown>;
     const request = { sessionId: origin.id, actorId: person, admissionId: "", callId: typeof input.call === "string" ? input.call : "", action,
       ...Object.fromEntries(carried.flatMap(name => (fields[name] === undefined ? [] : [[name, fields[name]]]))) } as SessionsToolRequest;
@@ -511,7 +665,8 @@ export class SessionsBetween {
     if (action === "search") return this.#search(origin, workspace, request.actorId, request.query!, request.limit ?? crossSessionLimits.defaultMatches);
     if (action === "ask" || action === "send") {
       const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write");
-      return { message: await this.#deliver(origin, workspace, request, chain, other.session, action, message!, request.access, request.notify === true) };
+      await this.#keptInSandbox(origin, chain, action, other.session);
+      return { message: await this.#counted(origin, () => this.#deliver(origin, workspace, request, chain, other.session, action, message!, request.access, request.notify === true)) };
     }
     if (action === "create") return this.#create(origin, workspace, request, chain);
     const other = await this.#other(origin, workspace, request.actorId, target!, action === "stop" ? "write" : "manage");
@@ -609,7 +764,8 @@ export class SessionsBetween {
     const made: Kept = {
       id, kind, originSessionId: origin.id, targetSessionId: target.id, actorId: request.actorId, submissionId: result.submissionId, conversationId: result.conversationId, hops,
       workspace, chain: [...chain.sessions, origin.id], ...(kind === "ask" ? {} : { access: access ?? "auto" as const }), ...(notify ? { notify: "pending" as const } : {}),
-      call: request.callId, ...(access === "read" || kind === "ask" ? { readOnly: true as const } : {}), ...(origin.host ? { from: origin.host } : {}), createdAt: new Date(this.host.now()).toISOString(),
+      call: request.callId, ...(access === "read" || kind === "ask" ? { readOnly: true as const } : {}), ...(origin.host ? { from: origin.host } : {}),
+      ...(origin.admission ? { sentIn: origin.admission } : {}), createdAt: new Date(this.host.now()).toISOString(),
     };
     await this.#serial(async messages => this.#write([...messages, made]));
     if (notify) this.#watch();
@@ -625,7 +781,14 @@ export class SessionsBetween {
     if (placement?.models?.length && request.modelId !== undefined) throw new RunnerError(400, "Name a model, or models in placement, not both.");
     const children = (await Promise.all((await this.host.listed(workspace)).map(async session => (await this.host.kept(session)).parent === origin.id))).filter(Boolean).length;
     if (children >= crossSessionLimits.children) throw new RunnerError(429, `A session starts at most ${crossSessionLimits.children} sessions.`);
-    if (request.message !== undefined) this.#sendable(origin, chain, null);
+    if (request.message === undefined) return this.#started(origin, workspace, request, chain);
+    this.#sendable(origin, chain, null);
+    await this.#keptInSandbox(origin, chain, "create", null);
+    return this.#counted(origin, () => this.#started(origin, workspace, request, chain));
+  }
+
+  async #started(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+    const placement = request.placement;
     const offered = await this.host.models();
     let auto: ReturnType<typeof autoPick<MeshModel>> | undefined;
     if (request.modelId === "auto") {
@@ -647,7 +810,8 @@ export class SessionsBetween {
     const title = (request.title ?? cut(`${origin.title} · sub-task`, 190).split("\n")[0]!).trim();
     if (!title || title.length > 200 || /[\x00-\x1f\x7f]/.test(title)) throw new RunnerError(400, "The title is one non-empty line.");
     const thinkingLevel = request.thinkingLevel ?? (request.message !== undefined && named === undefined ? current?.thinkingLevel : undefined);
-    const started = await this.host.start({ id: origin.id, workspace: origin.local?.workspace ?? workspace }, request.actorId, { title, model: { provider: model.provider, modelId: model.modelId } });
+    const started = await this.host.start({ id: origin.id, workspace: origin.local?.workspace ?? workspace }, request.actorId,
+      { title, model: { provider: model.provider, modelId: model.modelId }, ...(origin.sandboxed ? { sandboxed: true as const } : {}) });
     const permissions = await this.host.permissions(request.actorId, started);
     const sent = request.message === undefined ? undefined
       : await this.#deliver(origin, workspace, request, chain, started, "create", request.message, request.access, request.notify === true, thinkingLevel);

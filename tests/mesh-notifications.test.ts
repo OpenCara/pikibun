@@ -7,7 +7,9 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HostMesh, type HostMeshOptions } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
-import type { PushSend } from "../apps/runner/src/mesh/notifications.js";
+import { HostNotifications, type PushSend } from "../apps/runner/src/mesh/notifications.js";
+import { FailureLog } from "../apps/runner/src/failure-log.js";
+import type { MeshLogs } from "../packages/shared/src/mesh-logs.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { allowedPushEndpoint, encryptPushPayload, generateVapidKeys, vapidAuthorization, validVapidKeys } from "../apps/runner/src/mesh/web-push.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
@@ -154,6 +156,36 @@ test("what a session's activity tells of, in which words, and what a preference 
   }
   for (const invalid of [{ type: "notifications", person, action: "send" }, { type: "notifications", person: "short", action: "feed" }, { type: "notifications", person, action: "feed", body: false },
     { type: "notifications", person, action: "feed", more: 1 }]) assert.equal(parseMeshRequest(invalid), null, JSON.stringify(invalid));
+});
+
+test("a device turned off in a workspace is told nothing of its sessions: not in its feed, and not by a host that is off there", async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-notifications-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const [person, phone, laptop, other, offLog, onLog] = ["p", "a", "l", "o", "x", "y"].map(seed => seed.repeat(43));
+  const devices = [{ key: phone!, kind: "app" }, { key: laptop!, kind: "host" }, { key: other!, kind: "host" }];
+  const logs = { device: laptop, me: async () => ({ person, state: { devices } }), store: { user: async () => ({ devices, settings: {} }) } } as unknown as MeshLogs;
+  const off = (device: string, log: string) => log === offLog && (device === phone || device === other);
+  const notifications = new HostNotifications(join(directory, "mesh"), logs, undefined, Date.now, new FailureLog(() => {}), {
+    reads: async () => true,
+    described: async session => ({ title: session.title, workspace: session.workspace === offLog ? "Off" : "On", log: session.workspace }),
+    shares: async (_person, workspace) => (workspace === offLog ? "Off" : "On"),
+    off: async (_person, device, log) => off(device, log),
+  });
+  const asked = (body: unknown) => ({ proven: () => false, body: async () => body }) as never;
+  const answered = async (request: unknown, device: string, body: unknown) => await notifications.answer(request as never, device, asked(body)) as { status: number; body: unknown };
+  type Fed = { notifications: { workspace: string; log?: unknown }[]; cursor: string };
+  const feed = async (device: string, after?: string) => (await answered({ type: "notifications", person, action: "feed", body: true }, device, after ? { after } : {})).body as Fed;
+  const cursors = { phone: (await feed(phone!)).cursor, laptop: (await feed(laptop!)).cursor };
+  for (const log of [offLog, onLog]) {
+    const session = { id: `s${log.slice(0, 8)}`, workspace: log!, owner: person!, title: `In ${log!.slice(0, 1)}`, createdAt: new Date().toISOString(), model: { provider: "faux", modelId: "faux-1" } };
+    notifications.activity(session, "working");
+    notifications.activity(session, "done");
+  }
+  await until(async () => (await feed(laptop!, cursors.laptop)).notifications.length, count => count === 2, "both sessions in the feed");
+  assert.deepEqual((await feed(phone!, cursors.phone)).notifications.map(item => item.workspace), ["On"], "a device turned off in a workspace reads none of its notifications in the feed");
+  assert.equal((await feed(phone!, cursors.phone)).notifications[0]!.log, undefined, "and the feed says nothing of which log it was");
+  const push = (log: string) => answered({ type: "notifications", person, action: "push", body: true }, other!, { workspace: log, session: "s1", kind: "finished", title: "Done" });
+  assert.deepEqual([(await push(offLog!)).status, (await push(onLog!)).status], [403, 200], "a host turned off in a workspace tells this one of none of its sessions");
 });
 
 test("a host's Web Push is signed with its own key and readable only by the browser it is for", () => {

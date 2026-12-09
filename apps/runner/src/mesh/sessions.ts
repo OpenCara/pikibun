@@ -40,7 +40,7 @@ import type { WorkspaceLogState } from "../../../../packages/shared/src/workspac
 import { FailureLog, type LogLine } from "../failure-log.js";
 import { cleanTitle, namesSession, sessionTitleRequest } from "../../../../packages/shared/src/session-titles.js";
 import type { SessionsToolRequest, SessionsToolResult } from "../../../../packages/shared/src/cross-session.js";
-import { SessionsBetween, type AwayHost, type BetweenHost } from "./between.js";
+import { recordingUnattended, SessionsBetween, UnattendedRuns, type AwayHost, type BetweenHost } from "./between.js";
 import { HostDatabase } from "./database.js";
 import { managesSession } from "../../../../packages/shared/src/policy.js";
 import { forgeApi, type ForgePullSummary } from "./forges.js";
@@ -438,18 +438,20 @@ export class MeshSessions {
         const { person: mine } = await this.logs.me();
         return followed && followed.state.roles[person] && followed.state.roles[mine] ? plain(followed.state.name, 100, "A workspace") : undefined;
       },
+      off: async (person, device, log) => peerTurnedOff((await this.#workspace(log).catch(() => undefined))?.state, person, device),
     }, options.push);
     this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, {
       handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || OWN_FORMER.includes(action) || this.notifications.handles(action),
       perform: (action, body, peer) => (this.notifications.handles(action) ? this.notifications.perform(action, body, peer) : OWN_MCP.includes(action) ? this.ownMcp(action, body)
         : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : OWN_FORMER.includes(action) ? this.#ownFormer(action, body, peer) : this.#ownBackups(action as "backups", body)),
     }, this.claims);
-    const between = this.#betweenHost();
+    const hosting = this.#betweenHost();
+    const between = recordingUnattended(hosting, new UnattendedRuns(directory, () => hosting.now(), (context, error) => hosting.report(context, error)));
     this.#between = new SessionsBetween(directory, between);
     this.#schedules = new HostSchedules(directory, between);
   }
 
-  #betweenHost(): BetweenHost {
+  #betweenHost(): Omit<BetweenHost, "unattended"> {
     return {
       device: this.logs.device,
       now: () => this.#now(),
@@ -490,6 +492,10 @@ export class MeshSessions {
         await this.#saveRecord(session.id, this.#noted({ ...kept, archivedAt: new Date(this.#now()).toISOString() }, person, "session.archived", { by: "a session" }));
       }),
       start: (origin, person, input) => this.#startChild(origin, person, input),
+      sandboxed: async session => {
+        const runtime = this.#serving();
+        return session ? runtime.sandboxed?.(session.id) : runtime.sandboxes;
+      },
       models: () => this.#serving().models(),
       childModels: async session => {
         const followed = await this.#workspace(session.workspace);
@@ -527,13 +533,13 @@ export class MeshSessions {
     return { person, name: plain(settings?.name, 100, "Pikibun member"), email: git.email ?? `${person}@person.pikibun.invalid`, ...(git.name ? { gitName: git.name } : {}) };
   }
 
-  async #startChild(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession> {
+  async #startChild(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true }): Promise<HostedSession> {
     const runtime = this.#serving();
     const workspace = await this.#workspace(origin.workspace);
     if (!workspace || !await this.#takes(person, workspace)) throw new RunnerError(403, "This host takes no session of yours in this workspace: its person hasn't shared it with the workspace, or you start none there");
     const user = await this.logs.store.user(person);
     const host = await this.logs.me();
-    const onHost = isPersonal(workspace.id, person) && this.host?.unsandboxed === false;
+    const onHost = isPersonal(workspace.id, person) && this.host?.unsandboxed === false && input.sandboxed !== true;
     const hosted = await runtime.start({
       id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
       owner: this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
@@ -803,7 +809,7 @@ export class MeshSessions {
       for (const [member, role] of Object.entries(followed.state.roles)) {
         if (role !== "owner") continue;
         for (const device of (await this.logs.store.user(member))?.devices ?? []) {
-          if (device.kind !== "host" || !device.address || device.key === this.logs.device) continue;
+          if (device.kind !== "host" || !device.address || device.key === this.logs.device || peerTurnedOff(followed.state, member, device.key)) continue;
           try {
             const answer = await this.endpoint.ask(device.address, { type: "database", person: me.person, workspace: followed.id, action: "keep", body: true }, "session", { timeoutMs: DATABASE_MS, body: { copy } });
             sent++;
@@ -1074,7 +1080,7 @@ export class MeshSessions {
     if (!fetching) {
       fetching = (async () => {
         const me = await this.logs.me();
-        for (const device of (await this.#hostsOf(item.offer.member)).slice(0, BUNDLE_PEERS)) {
+        for (const device of (await this.#hostsOf(item.offer.member, followed)).slice(0, BUNDLE_PEERS)) {
           try {
             const answer = await this.endpoint!.ask(device.address!, { type: "lent", person: me.person, workspace: followed.id, offer: item.mcp.id, action: "mcp-tools" }, "session", { timeoutMs: BUNDLE_TIMEOUT });
             const said = answer.status === 200 ? answer.body as { tools?: unknown; readOnlyTools?: unknown } | null : null;
@@ -1101,7 +1107,7 @@ export class MeshSessions {
   async #throughLender(lent: { member: string; id: string; name: string }, followed: Followed, session: HostedSession, action: "mcp-call" | "source-read", body: unknown): Promise<unknown> {
     if (!this.endpoint) throw new RunnerError(502, `This host can't reach the host that keeps ${lent.name}. Nothing ran`);
     const me = await this.logs.me();
-    for (const device of (await this.#hostsOf(lent.member)).slice(0, BUNDLE_PEERS)) {
+    for (const device of (await this.#hostsOf(lent.member, followed)).slice(0, BUNDLE_PEERS)) {
       let answer;
       try {
         answer = await this.endpoint.ask(device.address!, { type: "lent", person: me.person, workspace: followed.id, offer: lent.id, action, session: session.id, owner: session.owner, body: true },
@@ -1303,7 +1309,7 @@ export class MeshSessions {
     const asked = new Set<string>([this.logs.device]);
     const candidates: MeshAddress[] = [];
     const add = (address: MeshAddress | undefined) => { if (address && !asked.has(address.device)) { asked.add(address.device); candidates.push(address); } };
-    for (const device of await this.#hostsOf(item.offer.member)) add(device.address);
+    for (const device of await this.#hostsOf(item.offer.member, followed)) add(device.address);
     for (const address of await this.logs.peers([followed.id]).catch(() => [])) add(address);
     for (const address of candidates.slice(0, BUNDLE_PEERS)) {
       if (this.#stopping.signal.aborted) return undefined;
@@ -1491,8 +1497,9 @@ export class MeshSessions {
     await asked.pipe({ status: response.status, headers: pipedHeaders(response.headers) }, meshBody(response.body));
   }
 
-  async #hostsOf(person: string): Promise<UserDevice[]> {
-    return ((await this.logs.store.user(person))?.devices ?? []).filter(device => device.kind === "host" && device.address && device.key !== this.logs.device);
+  async #hostsOf(person: string, followed: Followed): Promise<UserDevice[]> {
+    return ((await this.logs.store.user(person))?.devices ?? []).filter(device => device.kind === "host" && device.address && device.key !== this.logs.device
+      && !peerTurnedOff(followed.state, person, device.key));
   }
 
   async #via(session: HostedSession, followed: Followed, repository: MeshRepository, writes: boolean): Promise<MeshAddress | undefined> {
@@ -1504,9 +1511,9 @@ export class MeshSessions {
     const asked = new Set<string>();
     const candidates: UserDevice[] = [];
     const add = (devices: readonly UserDevice[]) => { for (const device of devices) if (!asked.has(device.key)) { asked.add(device.key); candidates.push(device); } };
-    if (session.owner !== me.person && servesOn(await this.logs.store.user(session.owner), this.logs.device)) add(await this.#hostsOf(session.owner));
+    if (session.owner !== me.person && servesOn(await this.logs.store.user(session.owner), this.logs.device)) add(await this.#hostsOf(session.owner, followed));
     for (const member of Object.keys(followed.state.roles)) {
-      if (member !== me.person && lentBy(followed.state, member, writes).some(item => item.host === repository.host)) add(await this.#hostsOf(member));
+      if (member !== me.person && lentBy(followed.state, member, writes).some(item => item.host === repository.host)) add(await this.#hostsOf(member, followed));
     }
     let found: MeshAddress | null = null;
     for (const device of candidates.slice(0, 16)) {
@@ -2404,6 +2411,7 @@ export class MeshSessions {
     if (standing !== "enrolled") throw new MeshError(403, "This host's copy of that person's log doesn't list this device as one it answers");
     const parcel = this.#parcels.get(request.id, peer);
     if (!parcel) throw new MeshError(404, NO_PARCEL);
+    if (peerTurnedOff((await this.#workspace(parcel.workspace).catch(() => undefined))?.state, request.person, peer)) throw new MeshError(403, PEER_OFF);
     if (!request.done) {
       const bytes = await this.#parcels.bytes(parcel);
       this.#allow({ person: request.person, device: peer }, parcel.workspace, `parcel:${parcel.kind}`, undefined, undefined, false);
