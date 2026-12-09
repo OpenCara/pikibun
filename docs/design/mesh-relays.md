@@ -104,7 +104,7 @@ The host answers that, on `127.0.0.1` at a port of its own, from its own logs:
 - **And anyone, while a code this host made is unused and not yet too old** (an enrolment or an invitation, for 15
   minutes). Whoever a code is for has a key the logs don't name yet, and a device on another network reaches the host
   through its relay: without this, enrolling a phone or a member's new host would work only where a direct path
-  happened to. A host's token isn't counted: it lasts a day, or for good, and the relay would be open as long.
+  happened to. A host's token isn't counted: it may be kept for good, and the relay would be open as long.
 - **Refused**: everyone else, including a member removed, once the host has the removal, and a member's device the
   host hasn't heard of yet, until it syncs. What was admitted is kept for 5 seconds.
 - **A browser isn't admitted**, by design and not by choice: a browser's endpoint has a key made at each page load,
@@ -185,8 +185,8 @@ again, and the relay **every workspace names by default**, which its owners and 
   holds any workspace is `relay.pikibun.com` too ([below](#where-a-device-falls-back-to-irohs-relays)).
 - **Which devices the default moves** (`RelayFollower.wanted`, `packages/shared/src/mesh-relay-policy.ts`): one
   opened with the public relays (`plainRelays`: `PUBLIC_RELAYS` or iroh's `default`). A host that serves a relay of
-  its own keeps it, a host or a test started with `--relay none` keeps none, and the console keeps its
-  `MESH_RELAYS`, until a workspace's owners and admins choose relays themselves. A browser keeps its page's relays,
+  its own keeps it, a host or a test started with `--relay none` keeps none, until a workspace's owners and admins
+  choose relays themselves, and the console keeps its `MESH_RELAYS` always ([E](#where-a-device-falls-back-to-irohs-relays)). A browser keeps its page's relays,
   which its Content-Security-Policy allows, until its workspace chooses (`relayPolicy` leaves out a default for a
   browser).
 - **Open to everyone**: its `relay.toml` sets iroh's `access = "everyone"`, the configuration a host writes for
@@ -235,8 +235,11 @@ recovering), where it held none with a role, in a browser whose page named no re
 - **D. The web build**: a page with no `mesh.json` uses `relay.pikibun.com` (`packages/client/src/mesh-page.ts`), and
   the page Pikibun's server serves allows it (`connect-src ... https://relay.pikibun.com wss://relay.pikibun.com`,
   `apps/server/src/static.ts`). A page served elsewhere must allow it too, or name its own relays.
-- **E. The console**: `MESH_RELAYS` unset or `public` is `relay.pikibun.com`, and the console takes its workspaces'
-  default as any device does.
+- **E. The console**: `MESH_RELAYS` unset or `public` is `relay.pikibun.com`. **Changed** (finding 142 of
+  [#654](https://github.com/OpenCara/pikibun/issues/654)): the console keeps its `MESH_RELAYS` and follows no
+  workspace's relays (`MeshClient`'s `fixedRelays`), so that no workspace's owner or admin makes the server, which
+  also serves production, dial an address of their choosing. It used to take its workspaces'
+  relays, and their default, as any device does.
 
 What is left on iroh's: a device whose workspaces all named none, and devices while `relay.pikibun.com` doesn't
 answer. **Settings → Relays** says what the device uses now (`inUse` of `GET /api/relays/workspaces`, its endpoint's
@@ -316,15 +319,19 @@ whole workspace is what keeps its members reaching each other through the same r
 - **It is `relays` in the workspace's log**, `{ "relays": [URL, ...] }`: up to eight relays, or none, each an `https://`
   address, or `http://` for a relay without a certificate, as [decision 9](mesh.md#decisions) allows; no path,
   query or password; a bare name read as `https://`; none of iroh's public ones (`parseWorkspaceRelays`,
-  `packages/shared/src/mesh-relays.ts`). It is an ordinary setting, so the [log's rules](mesh-log.md#settings) let
+  `packages/shared/src/mesh-relays.ts`). None on a local network either, unless named on purpose
+  ([below](#relays-on-a-local-network)). It is an ordinary setting, so the [log's rules](mesh-log.md#settings) let
   owners and admins set it and nobody else; it is taken away with `null`, which names the default,
   `relay.pikibun.com`, again ([above](#relaypikibuncom)). The app sets it on the workspace's page
   (`PUT /api/workspaces/:workspace/relays`, `apps/nsh/src/settings/workspace-relays.tsx`), asking first, and a host
   with `pikibun mesh relays WORKSPACE [RELAY...]`, `--none` or `--clear`.
 - **Every device follows it** (`RelayFollower`, `packages/shared/src/mesh-relay-policy.ts`): a host (`HostMesh`),
-  an app or a browser (`MeshClient`), and the console, read the relays named by every workspace in which their
+  an app or a browser (`MeshClient`), but not the console, read the relays named by every workspace in which their
   person has a role, at start, whenever a pull brings a change, and every 30 seconds, and open their endpoint again
-  with them where they differ from what it has. Where the endpoint is busy it tries again five seconds later. A check
+  with them where they differ from what it has. Where the endpoint is busy it tries again five seconds later. Where
+  iroh can't open with them, it keeps the relays it has and tries that list again a minute later, then two, four, up
+  to half an hour, not at every pass: each try drops every connection (finding 144 of
+  [#654](https://github.com/OpenCara/pikibun/issues/654)); another list is tried at once. A check
   asked for while another runs runs once more after it, so a change that pass read too early for isn't left for the
   next tick.
 - **Several workspaces, several lists. Proposed**: a device uses every relay
@@ -335,6 +342,11 @@ whole workspace is what keeps its members reaching each other through the same r
   relay is a member's host's, limited to members, the host [vouches there](#vouching-for-a-hosts-other-workspaces)
   for its other workspaces' members, so whichever such relay becomes its home carries all of them; a relay that
   isn't a Pikibun host's, such as the console's, may still not let them through.
+- **A workspace that names no relay beside one that names some.** A workspace that keeps the default names
+  `relay.pikibun.com`, which joins the others' relays. One whose owners removed every relay (`--none`) adds none, so
+  its members reach the device only through the others' relays, where those let them through, or directly. The
+  device says so (`RelayPolicy.unnamed`, in its log and on **Settings → Relays**, marked as a conflict is), rather than
+  add iroh's relays, which iroh might then keep as its home in place of the relays the other workspace chose.
 - **A host that serves its own relay** keeps it first where a workspace names it, and doesn't use it where its
   workspaces name only others: its members are to use the same relays as the rest.
 - **A browser** keeps the relays a browser can use: an `http://` relay only from a page served over plain HTTP, as a
@@ -373,10 +385,43 @@ as after any lost connection. Where iroh can't open with the new relays, it open
 where it can open with neither, it refuses every request (503) until a later change opens it. A relay that is named and
 never answers isn't refused: the device is then reached through none.
 
-- **Only where that is safe**: an endpoint counts the requests and transfers under way (watches aren't counted:
+- **Only where that is safe**: an endpoint counts the requests it asks, the requests it serves (counted since
+  finding 144 of [#654](https://github.com/OpenCara/pikibun/issues/654): a host mostly serves) and the transfers under way (watches aren't counted:
   they are started again by themselves). It waits up to five seconds for them to end, and new requests wait for the
   swap; where they don't end, it leaves the endpoint as it is, and the follower tries again. A request cut halfway
   might have been carried out by the host without the app learning so, which is what this avoids.
+
+### Relays on a local network
+
+**Changed** (finding 142 of [#654](https://github.com/OpenCara/pikibun/issues/654)): a workspace's relays are dialled
+by every member's host and app, and before by the console, from inside its own network, so an address of a local
+network in the setting would have them all dial, say, `http://169.254.169.254/` or a router's page.
+
+- **What counts as local** (`localRelay`, `packages/shared/src/mesh-relays.ts`): an IPv4 address in `0/8`, `10/8`,
+  `100.64/10` (carrier-grade NAT and Tailscale), `127/8`, `169.254/16`, `172.16/12`, `192.168/16` or from `224/4` on;
+  an IPv6 address that is unspecified, loopback, unique-local (`fc00::/7`), link-local, site-local or multicast, or
+  carries such an IPv4 address (mapped, compatible or NAT64's `64:ff9b::/96`); a name without a dot, `localhost`, or
+  one under `.localhost`, `.local`, `.internal` or `.home.arpa`. The address is read as a URL reads it, so `127.1`,
+  `2130706433` and `0x7f000001` are `127.0.0.1`.
+- **Refused when named** (`relayProblem`, `workspaceRelaysProblem`): in the app and with `pikibun mesh relays`,
+  unless given `--local`, which names one on purpose.
+- **Left out by a device that doesn't take them** (`relayPolicy`, which lists it in `unusable`): the device uses the
+  workspaces' other relays, or what it would use where none were named (`relay.pikibun.com`), and says it can't use
+  it. The setting is still read as written (`parseWorkspaceRelays`), so the devices that take local relays use it.
+- **Which devices take them**: a host started with `PIKIBUN_MESH_LOCAL_RELAYS=on`; a page served from such an
+  address itself (`localhost`, a LAN address), whose own network it is; and a host for the relay it serves itself
+  (`--serve-relay http://192.168.1.5:3340`), which it chose. A device's own relays (`--relay none`, a page's
+  `mesh.json`) aren't a workspace's, and aren't checked. The tests run on loopback that way.
+
+### What is left of finding 142
+
+- **A public name that resolves to a private address** passes: the check reads the address as written, not what
+  DNS answers, which iroh resolves later and on each device.
+- **How often a change is followed** (the review's fourth recommendation) is not limited: each change an owner or
+  admin makes reopens every member's endpoint, dropping its connections, within half a minute. Limiting it to one in
+  a few minutes would also delay a legitimate change, such as moving off a relay that went down, and the devices
+  enrolling or joining, which take their workspace's relays at once; and it is a workspace's owners and admins who
+  can do it, who can already remove its members. That trade-off is the owner's to decide.
 
 ### Which relay carries a connection
 
@@ -503,7 +548,10 @@ A workspace's relays:
   the workspace keeping those it was opened with; the door listing the members' hosts; a host in two workspaces that
   name different relays using both, saying so, and leaving each as it is taken away, back to those it was started
   with; `pikibun mesh relays` showing, naming, refusing one of iroh's and clearing; a check asked for during another
-  running once more after it, and the follower's timer waiting for it before choosing when to try again. The relays
+  running once more after it, and the follower's timer waiting for it before choosing when to try again; relays the
+  endpoint can't open with tried again after a minute, then two, and another list at once; a relay on a local
+  network named only with `--local`, left out by a device that doesn't take local relays, and taken by one that does;
+  a workspace that names none beside one that names some said so. The relays
   in that test answer nobody, so it checks what each device opens with, not a relayed connection.
 - `tests/mesh.test.ts`: a host uses iroh's public relays where no workspace names any; the relays given where it
   runs are ignored and said to be, but for `none`. `tests/host-cli.test.ts`: an app's start request with relays
@@ -513,7 +561,9 @@ A workspace's relays:
   opened again keeps its key, listens afresh, publishes its new address, and reaches and is reached by its peer; one
   with a request under way waits, opens nothing, and the request is answered; one that can't open with new relays
   opens with its old ones and says why; one that can open with neither refuses requests until a later change opens
-  it; a closed one refuses.
+  it; a closed one refuses; one serving a request waits for it, and its asker gets the answer. Which addresses are
+  local, written every way a URL reads them, and which aren't; a host's own relay and the opt-in let one through.
+- `tests/mesh-console.test.ts`: the console sees a workspace's relays and keeps its `MESH_RELAYS`.
 - `tests/mesh-relay.test.ts`, against the relay binary: a connection made through a relay alone names that relay in
   its path, as the app shows it. iroh moves to a direct path on loopback within about 100 ms, so the path is read as
   the connection is made, in up to five tries; in every run here the first was on the relay.

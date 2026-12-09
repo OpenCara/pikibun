@@ -58,7 +58,7 @@ this one.
 ```sh
 MESH_CONSOLE=on            # off unless set
 MESH_DIR=/data/mesh        # its device key, logs and relay.json; the default
-MESH_RELAYS=               # where no workspace of its person names relays: unset for the public relays, "none", "iroh", or https:// addresses
+MESH_RELAYS=               # its relays, whatever its workspaces name: unset for the public relays, "none", "iroh", or https:// addresses
 MESH_CONSOLE_NAME=         # the name its person's log gives it; "Pikibun console (<APP_ORIGIN's host>)" by default
 RELAY_ACCESS_TOKEN=        # the token a relay asks POST /api/mesh/relay/access with; unset: no relay is answered
 RELAY_URL=                 # the relay's address, for the console to ping (https://relay.pikibun.com)

@@ -131,9 +131,9 @@ A device is enrolled, and a workspace joined, by a code that an enrolled device 
 - **A network's link is no code**: it carries a workspace's ID and where its owners' and admins' hosts are reached,
   and no secret. Whoever has it asks to join (`join-ask`), and an owner or admin answers; the hosts asked keep the
   requests ([joining by a network's link](mesh-networks.md#joining-by-a-networks-link)).
-- **A host's token is a code that lasts a day** (proposed), or until it is replaced or turned off, unless kept: it
-  enrols a host or an app as often as it is given, and lets an app that is somebody's add a new host to its person's
-  devices, after which the host makes itself a new one. It
+- **A host's token is a code made when asked that lasts 15 minutes and enrols once**, unless its owner keeps a
+  standing one: it enrols a host or an app, and lets an app that is somebody's add a new host to its person's
+  devices, after which the host drops it. It
   is proven rather than sent (`host-token`), and an adoption is its own request (`adopt`)
   ([how, and why](mesh-nearby.md#a-hosts-token)).
 
