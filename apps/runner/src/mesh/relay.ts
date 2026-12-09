@@ -10,6 +10,7 @@ import { validRelayUrl } from "../../../../packages/shared/src/mesh.js";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { stderrLine, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../private-file.js";
+import { hostProgram } from "../program-path.js";
 import { ConnectorSetupError } from "../protocol.js";
 import { peerDevices, relayVouchers, type RelayLogs, type RelayVouches } from "./relay-vouch.js";
 
@@ -252,7 +253,7 @@ export async function serveRelay(directory: string, options: RelayServeOptions, 
   const start = (): Promise<void> => new Promise<void>((resolve, reject) => {
     output = "";
     const started = Date.now();
-    const running = spawn(binary, ["--config-path", config], { cwd: home, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, [BEARER_ENV]: token } });
+    const running = spawn(hostProgram(binary), ["--config-path", config], { cwd: home, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, [BEARER_ENV]: token } });
     child = running;
     running.stderr!.setEncoding("utf8");
     running.stderr!.on("data", (chunk: string) => { output = `${output}${chunk}`.slice(-OUTPUT_KEPT); });

@@ -45,6 +45,8 @@ FONT_RULES = ('30-metric-aliases.conf', '40-nonlatin.conf', '45-generic.conf', '
 XVNC_PACKAGES = ('TigerVNC\'s Xvnc: tigervnc-standalone-server on Debian and Ubuntu, tigervnc-server-minimal on Fedora, '
                  'tigervnc on Arch')
 VIEWER_PACKAGES = 'noVNC\'s files: the novnc package (Debian, Ubuntu, Fedora, Arch)'
+TUNNEL_SUFFIX = '.trycloudflare.com'
+DEFAULT_PORTS = {'http': '80', 'https': '443', 'ws': '80', 'wss': '443'}
 
 
 class DesktopError(Exception):
@@ -159,6 +161,53 @@ def program_environment(display: int) -> Dict[str, str]:
     if fonts:
         env['FONTCONFIG_FILE'] = fonts
     return env
+
+
+def split_host(value: str) -> Optional[Tuple[str, str]]:
+    value = value.strip().lower()
+    if not value or any(character in value for character in ' /\\@?#,'):
+        return None
+    if value.startswith('['):
+        end = value.find(']')
+        if end < 0:
+            return None
+        name, rest = value[:end + 1], value[end + 1:]
+    else:
+        name, colon, port = value.partition(':')
+        rest = colon + port
+    if rest and not (rest.startswith(':') and rest[1:].isdigit()):
+        return None
+    return (name, rest[1:]) if name else None
+
+
+def loopback_name(name: str) -> bool:
+    if name in ('localhost', '[::1]') or name.endswith('.localhost'):
+        return True
+    parts = name.split('.')
+    return len(parts) == 4 and parts[0] == '127' and all(part.isdigit() and int(part) < 256 for part in parts)
+
+
+def tunnel_name(name: str) -> bool:
+    label = name[:-len(TUNNEL_SUFFIX)] if name.endswith(TUNNEL_SUFFIX) else ''
+    return bool(label) and all(character.isalnum() or character == '-' for character in label)
+
+
+def allowed_host(header: Optional[str]) -> Optional[Tuple[str, str]]:
+    found = split_host(header or '')
+    if found is None or not (loopback_name(found[0]) or tunnel_name(found[0])):
+        return None
+    return found
+
+
+def same_origin(origin: Optional[str], host: Tuple[str, str]) -> bool:
+    if origin is None:
+        return True
+    parts = urllib.parse.urlsplit(origin.strip())
+    found = split_host(parts.netloc) if parts.scheme in DEFAULT_PORTS else None
+    if found is None:
+        return False
+    default = DEFAULT_PORTS[parts.scheme]
+    return found[0] == host[0] and (found[1] or default) == (host[1] or default)
 
 
 def accept_key(key: str) -> str:
@@ -326,11 +375,21 @@ def handler_for(root: str, rfb_port: int, viewers: threading.Semaphore, idle: fl
                 self.close_connection = True
 
         def serve(self, head: bool) -> None:
+            host = allowed_host(self.headers.get('Host'))
+            if host is None:
+                self.answer(403, b'This desktop answers at its own address only: localhost, or its tunnel\'s\n',
+                            {'Content-Type': 'text/plain; charset=utf-8'}, head)
+                self.close_connection = True
+                return
             path = urllib.parse.urlsplit(self.path).path
             if path == '/' or path == '':
                 self.answer(302, b'', {'Location': VIEWER_PAGE}, head)
                 return
             if path.rstrip('/') == '/websockify' and 'websocket' in self.headers.get('Upgrade', '').lower() and not head:
+                if not same_origin(self.headers.get('Origin'), host):
+                    self.answer(403, b'This desktop is driven from its own page only\n', {'Content-Type': 'text/plain; charset=utf-8'})
+                    self.close_connection = True
+                    return
                 self.upgrade()
                 return
             relative = posixpath.normpath('/' + urllib.parse.unquote(path)).lstrip('/')

@@ -7,6 +7,7 @@ import type { GitProvider } from "../../../packages/shared/src/repositories.js";
 import { GitRemote, GitRemoteError, ProgressLines, parseGitProgress, type GitProgressPhase } from "./git-remote.js";
 import { LfsObjectCache, type LfsCacheUsage } from "./lfs-cache.js";
 import { killTree } from "./platform.js";
+import { hostProgram } from "./program-path.js";
 
 const windows = process.platform === "win32";
 
@@ -495,7 +496,7 @@ function runGit(directory: string, args: string[], options: {
   signal?: AbortSignal; allowFailure?: boolean; cwd?: string;
 }): Promise<{ code: number | null; stdout: Buffer }> {
   if (options.signal?.aborted) return Promise.reject(new RepositoryCacheError("Repository cache operation was cancelled"));
-  const child = spawn("git", ["--no-pager",
+  const child = spawn(hostProgram("git"), ["--no-pager",
     "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
     "-c", "core.attributesFile=/dev/null", "-c", "core.sshCommand=/usr/bin/false",
     "-c", "credential.helper=", "-c", "protocol.allow=never",

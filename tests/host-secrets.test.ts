@@ -1,19 +1,33 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { diskEncryption, diskWarning } from "../apps/runner/src/disk-encryption.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import {
-  isSealed, KEYCHAIN_FILE, powershell, sealedFiles, sealState, sealWith, StateSeal, unsealState, useKeychains, windowsDpapi, type Keychain, type KeychainKind, type KeychainRecord, type Run,
+  isSealed, KEYCHAIN_FILE, macosKeychain, powershell, sealedFiles, sealState, sealWith, secretService, StateSeal, unsealState, useKeychains, windowsDpapi,
+  type Keychain, type KeychainKind, type KeychainRecord, type Run,
 } from "../apps/runner/src/mesh/sealed.js";
+import { emptyDatabase } from "../packages/shared/src/workspace-database.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { recoveryFile } from "../packages/shared/src/mesh-logs.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
 const TOKEN = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+const WORKSPACE = "w".repeat(43);
+const MEMORY = "the workspace memory kept sealed 0123456789";
+
+async function everyFile(directory: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...await everyFile(path));
+    else if (entry.isFile()) found.push(path);
+  }
+  return found;
+}
 
 async function temporary(t: TestContext): Promise<string> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "host-secrets-")));
@@ -61,11 +75,15 @@ test("a host's secrets sealed with a key its keychain keeps are read with that k
   const credential = await first.sessions.credentials.add({ host: "github.com", token: TOKEN });
   const storage = { kind: "s3", bucket: "team-backups", region: "us-east-1", accessKeyId: "AKIAEXAMPLE", secretAccessKey: "secret-key-value-0123456789" };
   await first.sessions.backups.setStorage(storage);
+  const database = { ...emptyDatabase(WORKSPACE, new Date().toISOString()), memory: { instructions: "", memory: MEMORY, revision: 1, updatedBy: null, updatedAt: null } };
+  assert.equal(await first.sessions.databases.adopt(WORKSPACE, database), true);
+  assert.equal(await first.sessions.databases.keepCopy(WORKSPACE, database), true);
   await first.close();
 
   const files = await sealedFiles(directory);
   assert.ok(files.includes(join(directory, "device.json")) && files.includes(join(directory, "mesh", "credentials", `${credential.id}.json`))
-    && files.includes(join(directory, "mesh", recoveryFile(person))) && files.includes(join(directory, "mesh", "backups", "storage.json")), files.join("\n"));
+    && files.includes(join(directory, "mesh", recoveryFile(person))) && files.includes(join(directory, "mesh", "backups", "storage.json"))
+    && files.includes(join(directory, "mesh", "database", `${WORKSPACE}.json`)) && files.some(path => path.includes(`database-copies`)), files.join("\n"));
   const sealed = await sealState(directory, keychain);
   assert.deepEqual(sealed, { sealed: files.length, kept: "secret-service", resumed: false });
   assert.deepEqual(await sealState(directory, keychain), { sealed: 0, kept: "secret-service", resumed: true }, "sealing again seals nothing twice");
@@ -82,11 +100,18 @@ test("a host's secrets sealed with a key its keychain keeps are read with that k
     if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600, path);
   }
   assert.deepEqual(Object.keys(JSON.parse(await readFile(join(directory, KEYCHAIN_FILE), "utf8"))).sort(), ["account", "at", "kind", "version"], "the record names the key, and isn't it");
+  for (const path of await everyFile(directory)) {
+    const text = await readFile(path, "utf8");
+    for (const secret of [TOKEN, code!, "privateKey", "secret-key-value", MEMORY]) assert.ok(!text.includes(secret), `${path} holds a secret in plain, though the host is sealed`);
+  }
+  await assert.rejects(StateSeal.for(directory).write(join(directory, "mesh", "unlisted.json"), "{}", "replace"), /isn't in the list of files this host seals/,
+    "a file sealed outside the list would stay sealed when the key is gone");
 
   const again = await HostMesh.start(directory, { ...loopback, name: "Sealed" });
   assert.deepEqual([again.person, again.logs.device], [person, device], "sealed, it is the same device of the same person");
   assert.equal((await again.sessions.credentials.list())[0]?.token, TOKEN);
   assert.equal(await again.logs.savedRecovery(person), code);
+  assert.equal((await again.sessions.databases.read(WORKSPACE)).memory.memory, MEMORY);
   assert.deepEqual(await again.sessions.backups.storage(), { kind: "s3", bucket: "team-backups", region: "us-east-1" });
   const added = await again.sessions.credentials.add({ host: "gitlab.com", token: `${TOKEN}x` });
   assert.ok(isSealed(await readFile(join(directory, "mesh", "credentials", `${added.id}.json`), "utf8")), "what it keeps afterwards is sealed too");
@@ -120,6 +145,9 @@ test("a host's secrets sealed with a key its keychain keeps are read with that k
   const plain = await HostMesh.start(directory, { ...loopback, name: "Sealed" });
   t.after(() => plain.close());
   assert.equal(plain.logs.device, device);
+  assert.equal((await plain.sessions.databases.read(WORKSPACE)).memory.memory, MEMORY, "a workspace's database is opened again with the rest");
+  assert.ok((await plain.sessions.databases.latestCopy(WORKSPACE)) !== undefined, "and its copies");
+  for (const path of await sealedFiles(directory)) assert.ok(!isSealed(await readFile(path, "utf8")), path);
 });
 
 test("Windows' data protection keeps a key that it alone gives back, and pikibun mesh keychain seals a host with it", { timeout: 180_000, skip: powershell() ? false : "Windows' data protection is reached from Windows or WSL" }, async t => {
@@ -147,6 +175,23 @@ test("Windows' data protection keeps a key that it alone gives back, and pikibun
   await assert.rejects(dpapi.load({ kind: "windows-dpapi", blob: Buffer.alloc(64, 1).toString("base64") }), /didn't give this host's key back/);
 });
 
+async function roundTrip(chain: Keychain): Promise<void> {
+  assert.equal(await chain.available(), true);
+  const key = new Uint8Array(randomBytes(32));
+  const record = await chain.save(key);
+  try {
+    assert.deepEqual(Buffer.from(await chain.load(record)), Buffer.from(key));
+  } finally {
+    await chain.forget(record);
+  }
+  await assert.rejects(chain.load(record), /didn't give this host's key/, "forgotten, it is gone");
+}
+
+test("the macOS keychain keeps a key, gives it back and forgets it", { timeout: 120_000, skip: process.platform === "darwin" ? false : "the macOS keychain is on macOS" }, () => roundTrip(macosKeychain()));
+
+const secretServiceUp = process.platform === "linux" && await secretService().available().catch(() => false);
+test("the Secret Service keeps a key, gives it back and forgets it", { timeout: 120_000, skip: secretServiceUp ? false : "no Secret Service answers here" }, () => roundTrip(secretService()));
+
 function answering(answers: Record<string, { code?: number; stdout: string }>): Run & { asked: string[] } {
   const asked: string[] = [];
   const exec = (program: string, args: readonly string[]) => {
@@ -160,8 +205,8 @@ function answering(answers: Record<string, { code?: number; stdout: string }>): 
 
 test("whether a host's disk is encrypted is read from FileVault, BitLocker, LUKS or ZFS, and said only where it isn't", async () => {
   const at = "/home/ada/.local/share/pikibun/connector";
-  assert.deepEqual(await diskEncryption(at, answering({ "fdesetup status": { stdout: "FileVault is On.\n" } }), "darwin", false), { state: "encrypted", by: "FileVault" });
-  assert.deepEqual(await diskEncryption(at, answering({ "fdesetup status": { stdout: "FileVault is Off.\n" } }), "darwin", false), { state: "unencrypted", by: "FileVault" });
+  assert.deepEqual(await diskEncryption(at, answering({ "/usr/bin/fdesetup status": { stdout: "FileVault is On.\n" } }), "darwin", false), { state: "encrypted", by: "FileVault" });
+  assert.deepEqual(await diskEncryption(at, answering({ "/usr/bin/fdesetup status": { stdout: "FileVault is Off.\n" } }), "darwin", false), { state: "unencrypted", by: "FileVault" });
   assert.deepEqual(await diskEncryption(at, answering({ findmnt: { stdout: "/dev/mapper/root ext4\n" }, lsblk: { stdout: "crypt\npart\ndisk\n" } }), "linux", false),
     { state: "encrypted", by: "LUKS (dm-crypt)", where: "/dev/mapper/root" });
   assert.deepEqual(await diskEncryption(at, answering({ findmnt: { stdout: "/dev/sda2[/@home] btrfs\n" }, lsblk: { stdout: "part\ndisk\n" } }), "linux", false),

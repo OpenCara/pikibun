@@ -62,7 +62,7 @@ export function HostDirectoryPicker(props: { host: ConnectorInfo; start: string;
                 <If when={shown().truncated}><Row title={`Showing the first ${shown().entries.length} directories`} hint="Type a longer path in the field to reach one further down" /></If>
               </Card>
               <If when={!shown().usable}>
-                <Small tone="warning">A session can't work in this directory: it's the filesystem's root or holds Pikibun's own storage. Choose one inside it.</Small>
+                <Small tone="warning">A session can't work in this directory: it's the filesystem's root, your home directory, or holds Pikibun's own storage or your sign-in keys. Choose one inside it.</Small>
               </If>
             </>
           )}

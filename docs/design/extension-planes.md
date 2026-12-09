@@ -289,8 +289,10 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
 - **`inputSchema` replaces `parameters` for a brokered tool that has one** (`packages/shared/src/tool-definitions.ts`,
   bounded by `sanitizeInputSchema` in `packages/shared/src/input-schema.ts`): the root is `type: "object"`, at most 64
   properties in all, 6 levels deep and 32 KB serialized; `$ref`, `$defs`, `definitions` and `patternProperties` refuse
-  the schema, a `pattern` must compile and be at most 256 characters, and keywords outside the bounded set (`$schema`,
-  `examples`, vendor keys) are dropped. Such a definition has empty `parameters` and `target`. Older connectors skip a
+  the schema, a `pattern` must compile and be at most 256 characters and is then left out, and keywords outside the bounded set (`$schema`,
+  `examples`, vendor keys) are dropped. No `pattern` is kept: Pi checks a tool call's arguments against its schema on the
+  host's event loop, so a backtracking pattern a server chose (`^(a+)+$`) against a long argument a model wrote would
+  stop the connector for minutes (finding 90 of #654). The server checks its own arguments; the model loses that hint. Such a definition has empty `parameters` and `target`. Older connectors skip a
   definition with a key they don't know (`parseToolDefinitions` passes over what fails to parse), so they never see one.
 - **A remote MCP server's schemas are fitted to those bounds, not refused** (`fitInputSchema`, used by
   `remoteMcpToolList`). Servers built on Pydantic (ElevenLabs, for one) write their arguments with `$defs` and `$ref`,
@@ -300,10 +302,9 @@ owner installed it in `ExtensionStore`) on an unsandboxed host, an on-host sessi
   everything the bounds can't say is loosened, never tightened: a reference that cycles, points nowhere, leaves the
   document or follows 32 others in a chain allows any value there (a `$ref` resolves at the same depth, so without that
   cap a long chain of distinct references overflowed the stack; review of #555); `oneOf` becomes `anyOf` (loosened
-  branches could all match, which `oneOf` would refuse); an enum too long, an unknown type, `items` as a list and a
-  pattern that isn't a JavaScript `u` regular expression are dropped, and so is a pattern with a class escape (`\d`,
-  `\w`, `\s`, `\b` or their negations), which in JavaScript matches ASCII only where Python matches any Unicode digit,
-  letter or space, so keeping it could refuse what the server takes; `patternProperties` and `prefixItems` drop the `additionalProperties: false` and `items: false` that
+  branches could all match, which `oneOf` would refuse); an enum too long, an unknown type, `items` as a list and every
+  `pattern` are dropped (a pattern with a class escape, `\d` or `\w`, also matched ASCII only in JavaScript where Python
+  matches any Unicode digit or letter, and any pattern could run unbounded on the host, as above); `patternProperties` and `prefixItems` drop the `additionalProperties: false` and `items: false` that
   would otherwise refuse what they allowed; `nullable: true` adds `null` to the type. A schema too deep, with more than
   64 properties in all or over 32 KB is fitted again with its descriptions cut (512, then 128 characters) and its
   objects left open from a shallower level each time (6 down to 2): a part left open keeps its type and description but

@@ -7,11 +7,12 @@ import {
   type NearbyAnswer, type NearbyHost, type NearbyLocal,
 } from "../../../../packages/shared/src/mesh-nearby.js";
 import type { LogLine } from "../failure-log.js";
+import { programOnPath } from "../program-path.js";
 
 export const MESH_DISCOVERY_ENV = "PIKIBUN_MESH_DISCOVERY";
 const TAILSCALE_TIMEOUT_MS = 3_000;
 const TAILSCALE_BYTES = 4 * 1024 * 1024;
-const TAILSCALE_COMMANDS = ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
+const TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 export interface NearbyServing {
   readonly port: number;
@@ -109,7 +110,7 @@ function run(command: string, args: readonly string[]): Promise<string | undefin
 }
 
 export async function tailscaleAddresses(): Promise<string[]> {
-  for (const command of TAILSCALE_COMMANDS) {
+  for (const command of [programOnPath("tailscale"), TAILSCALE_APP].filter((path): path is string => path !== undefined)) {
     const output = await run(command, ["status", "--json"]);
     if (output === undefined) continue;
     try { return tailscalePeers(JSON.parse(output)); } catch { return []; }

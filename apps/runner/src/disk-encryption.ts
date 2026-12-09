@@ -59,7 +59,7 @@ export async function diskEncryption(path: string, exec: Run = runCommand, platf
   if (!(platform === "win32" ? win32 : posix).isAbsolute(path)) return UNKNOWN;
   try {
     if (platform === "darwin") {
-      const done = await exec("fdesetup", ["status"]);
+      const done = await exec("/usr/bin/fdesetup", ["status"]);
       if (/FileVault is On/.test(done.stdout)) return { state: "encrypted", by: "FileVault" };
       if (/FileVault is Off/.test(done.stdout)) return { state: "unencrypted", by: "FileVault" };
       return UNKNOWN;
