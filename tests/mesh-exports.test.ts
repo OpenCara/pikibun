@@ -243,12 +243,13 @@ test("a session's host exports it to whoever may read it, the command line write
   assert.ok(made && made !== ws, copied);
   assert.match(copied, /^Founded workspace Team, with you as its first owner, as a copy of workspace .* as it was exported on/);
   assert.match(copied, /Its 3 other members join by a code each/);
+  assert.match(copied, new RegExp(`\\nIts settings, as the file had them \\("pikibun mesh setting ${made.slice(0, 8)} KEY" shows one\\): [^\\n]*${toolGroupKey("readers").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   assert.equal((await d.logs.workspaces()).length, before + 1);
   const state = (await d.logs.store.workspace(made))!;
   assert.deepEqual([state.founder, state.name, state.settings[toolGroupKey("readers")], state.settings[sessionSettingKey("attachments")]],
     [d.person, "Team", workspace.settings[toolGroupKey("readers")], workspace.settings[sessionSettingKey("attachments")]]);
   assert.deepEqual(state.offers.filter(offer => offeredExtension(offer)).map(offer => [offeredExtension(offer)!.source, offer.answer]).sort(),
-    workspace.offers.filter(offer => offeredExtension(offer) && offer.answer).map(offer => [offeredExtension(offer)!.source, offer.answer]).sort(), "the extensions it had, as they were answered");
+    workspace.offers.filter(offer => offeredExtension(offer) && offer.answer).map(offer => [offeredExtension(offer)!.source, offer.answer]).sort(), "Pikibun's own extensions, as they were answered");
   assert.ok(state.offers.every(offer => offer.member === d.person));
   await assert.rejects(run(d.directory, "import", team, "--as", "someone"), /--as says who you were on a Pikibun server/);
 });

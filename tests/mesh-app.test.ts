@@ -1450,12 +1450,14 @@ test("a person signs in to GitHub from an app by a code, and one of their hosts 
   await assert.rejects(check(), refused(404, "refused"), "a sign-in that finished is gone");
   await assert.rejects(post(ana.api, "/api/git/accounts/github/device/nothing", {}), refused(404, "not_found"));
 
+  const limited = await mine.sessions.credentials.add({ host: "github.com", provider: "github", account: "ada", token: `github_pat_${"e".repeat(40)}`, repositories: ["ada/notes"] });
   authorized = false;
   const again = (await post<{ signIn: { id: string } }>(ana.api, "/api/git/accounts/github/device", {})).signIn;
   authorized = true;
   await until(async () => { await new Promise(resolve => setTimeout(resolve, 300)); return post<{ status: string }>(ana.api, `/api/git/accounts/github/device/${encodeURIComponent(again.id)}`, {}); },
     answer => answer.status === "connected", "signing in again");
-  assert.equal((await mine.sessions.credentials.list()).length, 1, "signing in again as the same account replaces its token");
+  assert.deepEqual((await mine.sessions.credentials.list()).map(item => [item.id === limited.id, item.token, item.repositories]).sort(),
+    [[false, granted, undefined], [true, limited.token, ["ada/notes"]]], "signing in again as the same account replaces its wide token, and keeps the one its person limited to repositories");
   assert.ok(asked.includes("/user"));
 });
 

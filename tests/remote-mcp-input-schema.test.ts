@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fitInputSchema, inputSchemaLimits, sanitizeInputSchema } from '../packages/shared/src/input-schema.js';
 import { remoteMcpToolList } from '../packages/shared/src/remote-mcp.js';
+import { validateToolArguments } from '@earendil-works/pi-ai';
 
 const fits = (schema: unknown) => {
   const fitted = fitInputSchema(schema);
@@ -119,13 +120,20 @@ test('a long chain of distinct references is cut like a cycle, and never takes t
   assert.deepEqual(leftOut, { overLimit: 0, unusable: 0 });
 });
 
-test('a pattern whose classes match other characters in the server\'s language than in JavaScript is dropped (review of #555)', () => {
+test('a pattern is never kept, so a remote server\'s regular expression never runs on the host\'s event loop against what a model wrote (finding 90 of #654)', () => {
   const fitted = fits({ type: 'object', properties: {
-    word: { type: 'string', pattern: '^\\w+$' }, digits: { type: 'string', pattern: '\\d{3}' }, edge: { type: 'string', pattern: 'a\\b' }, spaces: { type: 'string', pattern: '\\S' },
-    slash: { type: 'string', pattern: '^\\\\d$' }, letters: { type: 'string', pattern: '^[a-z]+\\.[0-9]$' },
+    word: { type: 'string', pattern: '^\\w+$' }, digits: { type: 'string', pattern: '\\d{3}' }, slash: { type: 'string', pattern: '^\\\\d$' },
+    letters: { type: 'string', pattern: '^[a-z]+\\.[0-9]$' }, nested: { type: 'string', pattern: '^(a+)+$', minLength: 1 },
   } });
   assert.deepEqual(Object.fromEntries(Object.entries(fitted.properties as Record<string, { pattern?: string }>).map(([name, schema]) => [name, schema.pattern])),
-    { word: undefined, digits: undefined, edge: undefined, spaces: undefined, slash: '^\\\\d$', letters: '^[a-z]+\\.[0-9]$' });
+    { word: undefined, digits: undefined, slash: undefined, letters: undefined, nested: undefined });
+  assert.deepEqual((fitted.properties as Record<string, unknown>).nested, { type: 'string', minLength: 1 }, 'what else bounds the argument stays');
+  const strict = sanitizeInputSchema({ type: 'object', properties: { nested: { type: 'string', pattern: '^(a+)+$' } } });
+  assert.deepEqual(strict, { type: 'object', properties: { nested: { type: 'string' } } }, 'the strict check leaves it out too');
+  const started = performance.now();
+  const value = validateToolArguments({ name: 'catastrophic', description: '', parameters: strict as never }, { type: 'toolCall', id: 'c', name: 'catastrophic', arguments: { nested: `${'a'.repeat(64)}!` } });
+  assert.deepEqual(value, { nested: `${'a'.repeat(64)}!` });
+  assert.ok(performance.now() - started < 1000, 'checking the arguments takes no time a backtracking pattern would');
 });
 
 test('a listed tool whose schema uses $ref is offered, not counted among those left out', () => {
