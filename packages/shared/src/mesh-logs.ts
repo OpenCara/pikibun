@@ -29,7 +29,7 @@ import {
   sessionSettingChange, sessionSettingKey, type SessionSettingName, type SessionSettings,
 } from "./mesh-workspace.js";
 import { parseNetworkPolicy, type NetworkPolicy } from "./network.js";
-import { mayChangePeer, peerSettingKey, peerTurnedOff, peerValue, type PeerState } from "./mesh-peers.js";
+import { mayChangePeer, PEER_OFF, peerSettingKey, peerTurnedOff, peerValue, type PeerState } from "./mesh-peers.js";
 import { successorFounding, WORKSPACE_RULES, type MemberRole, type OfferAnswer, type WorkspaceLogState, type WorkspaceOffer } from "./workspace-log.js";
 import type { WorkspaceRole } from "./types.js";
 
@@ -571,6 +571,7 @@ export class MeshLogs {
       const next = current !== workspace ? current : state.successors.join(" or ");
       throw new MeshError(409, `That workspace continues as ${next}, which its first owner handed it to: ask one of its owners or admins for its new link`);
     }
+    if (peerTurnedOff(state, request.person, peer)) throw new MeshError(403, PEER_OFF);
     const { person } = await this.me();
     const mine = state.roles[person];
     const open = (mine === "owner" || mine === "admin") && state.settings[JOIN_REQUESTS_SETTING] === "on";
@@ -608,7 +609,8 @@ export class MeshLogs {
     const state = await this.store.workspace(workspace);
     let manager: string | undefined;
     for (const [member, role] of Object.entries(state?.roles ?? {})) {
-      if ((role === "owner" || role === "admin") && (await this.store.user(member))?.devices.some(device => device.key === peer && (device.kind === "browser") === proven)) manager = member;
+      if ((role === "owner" || role === "admin") && !peerTurnedOff(state!, member, peer)
+        && (await this.store.user(member))?.devices.some(device => device.key === peer && (device.kind === "browser") === proven)) manager = member;
     }
     if (!state || !manager) throw new MeshError(403, "Only the devices of a workspace's owners and admins are told who asked to join it");
     return this.#serialised(workspace, async () => {

@@ -21,6 +21,7 @@ import {
 } from "../../../../packages/shared/src/types.js";
 import type { LogLine } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
+import { runsSandboxed } from "../sandbox-record.js";
 import { actOnSession, RunnerService, type SessionAction } from "../server.js";
 import type { RunnerConfig } from "../session.js";
 
@@ -97,6 +98,8 @@ export interface SessionRuntime {
   act(session: string, action: RuntimeAction, person: string, body: unknown): Promise<unknown>;
   view(session: string): Promise<SessionView>;
   adopt?(made: ServerMade, binding: RunnerBinding): Promise<HostedSession>;
+  readonly sandboxes?: boolean;
+  sandboxed?(session: string): Promise<boolean | undefined>;
   readonly restores?: boolean;
   restore?(binding: RunnerBinding, source: { session: string; sha256: string; size: number; migration: boolean }, bytes: Uint8Array): Promise<HostedSession>;
   resume?(): Promise<void>;
@@ -361,6 +364,21 @@ export class RunnerRuntime implements SessionRuntime {
     await this.#service.adopt(made.directory, made.home, binding);
     this.#hosted.set(made.id, planned);
     return planned;
+  }
+
+  get sandboxes(): boolean {
+    return this.options.runner?.unsandboxed !== true;
+  }
+
+  async sandboxed(id: string): Promise<boolean | undefined> {
+    if (!SESSION_NAME.test(id)) return undefined;
+    try {
+      const binding = JSON.parse(await readFile(join(this.options.directory, "sessions", id, "binding.json"), "utf8")) as Partial<RunnerBinding> | null;
+      if (!binding?.session || typeof binding.session !== "object") return undefined;
+      return runsSandboxed({ session: binding.session }, { unsandboxed: this.options.runner?.unsandboxed === true });
+    } catch {
+      return undefined;
+    }
   }
 
   get restores(): boolean {
