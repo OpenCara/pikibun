@@ -444,10 +444,27 @@ A screen learns of any of it through `onChange`, as before.
   and approvals) and its record are kept with when its host last confirmed them: each view the host sends, and the
   moment the watch ends, the app goes to the background or the session is closed while the watch was live, so the
   hour counts from when the host was last seen, not from the last change. They are kept in memory for the 8
-  sessions opened last, and in the app's storage (`pikibun.keptSessions`, `apps/nsh/src/lib/kept-sessions.ts`) for
-  the 6 confirmed last, a million characters at most in all, as the 5 MB `Storage` that every platform has is shared with the kept
-  lists and, where an app has no data folder, its logs; a view larger than that is kept in memory only. Storage is
-  written at most every 5 seconds while a session streams, and at once when the app goes to the background. A
+  sessions opened last, and on the device (`apps/nsh/src/lib/kept-sessions.ts`) on the roomiest shelf the app has
+  (`kept-shelves.ts`):
+  - **Files** under the app's data folder, `kept-sessions/<session>.json`, one per session, each written whole to a
+    temporary file and renamed over the last (`nsh.json` grants the folder). Where the folder can be made and
+    written, as the mesh's own files are chosen ([Native Shell's backing](mesh-native.md)): the desktops, and the
+    phones if Native Shell lets them, which wasn't tried.
+  - **IndexedDB** on the web, a database of its own (`pikibun-kept-sessions`), through the page's host
+    (`page.kept.ids`, `read`, `write` and `remove` in `apps/nsh/web/host.js`), as the app's code runs where it can't
+    reach the browser's storage.
+  - **`Storage`** elsewhere, a key per session (`pikibun.keptSession.<session>`).
+
+  The first two keep the 20 sessions confirmed last, 50 MB in all and 8 MiB each (Native Shell writes at most 8 MiB
+  at once). `Storage` keeps 6, a million bytes in all: Native Shell gives every app 5 MB of it, a constant of its
+  own (`QUOTA` in `crates/nsh-core/src/storage.rs`) that nothing in the app can raise, shared with the kept lists and,
+  where an app has no data folder, its logs, and its native backing holds it all in memory and rewrites one file
+  for each change. A view larger than its shelf takes is kept in memory only. Whichever shelf, a small index stays
+  in `Storage` (`pikibun.keptSessions`): the person, the shelf, and each session's time, size and a hash, so a
+  view that didn't change isn't written again when only its time does. When the index is first read, whatever the
+  shelf holds that it doesn't name (left by an earlier person, a copy past its hour, a write cut short) is removed,
+  and so are copies in `Storage` once another shelf is used. Copies are written at most every 5 seconds while a
+  session streams, and at once when the app goes to the background. A
   session opened while its host or the network can't be reached shows that copy instead of "Unable to open
   session": as it was, with a **Kept copy** badge and a banner that says how long ago the host confirmed it; the
   next view the host sends replaces it. A copy older than an hour, or stamped more than a minute ahead of the
@@ -479,8 +496,8 @@ A screen learns of any of it through `onChange`, as before.
   connection lasts, [even once it may no longer read that log](#where-it-is-reached).
 - **An app that was removed keeps the logs it had.** It is given nothing signed after, as a removed host isn't
   ([who is given a log](mesh-hosts.md#who-is-given-a-log)).
-- **An app keeps the transcripts it showed in its storage for up to an hour**, readable by whoever reads that
-  storage, as its key is. A copy past its hour stays on the device until the app next opens; a person removed from a workspace keeps
+- **An app keeps the transcripts it showed on the device for up to an hour**, in its data folder, the browser's
+  IndexedDB or its storage, readable by whoever reads those, as its key is. A copy past its hour stays on the device until the app next opens; a person removed from a workspace keeps
   reading a copy taken before, on a device that can't reach the host, until the hour is up.
 - **A peer may open streams that nobody reads**, up to what iroh's handshake allows: the two-way ones beyond the
   16 being answered, and one-way ones, which the endpoint never takes. What they hold is what iroh's flow control

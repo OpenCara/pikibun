@@ -109,9 +109,35 @@ describe("the lists the device kept", () => {
 });
 
 describe("a session the device kept", () => {
-  const kept = (person: string, minutesAgo: number) => ({
-    "pikibun.keptSessions": JSON.stringify({ person, sessions: { s1: { at: Date.now() - minutesAgo * 60_000, text: JSON.stringify({ view, revision: "r1", session: sessionRecord }) } } }),
+  const copy = JSON.stringify({ view, revision: "r1", session: sessionRecord });
+  const index = (person: string, minutesAgo: number, shelf = "storage") => ({
+    "pikibun.keptSessions": JSON.stringify({ person, shelf, sessions: { s1: { at: Date.now() - minutesAgo * 60_000, bytes: copy.length, hash: "00000000" } } }),
   });
+  const kept = (person: string, minutesAgo: number) => ({ ...index(person, minutesAgo), "pikibun.keptSession.s1": copy });
+  const FOLDER = "/data/pikibun/kept-sessions";
+  const files = (seed: Record<string, string> = {}) => {
+    const held = new Map(Object.entries(seed));
+    const missing = (path: string) => Object.assign(new Error(`ENOENT: no such file or directory, ${path}`), { code: "ENOENT" });
+    const module = {
+      mkdir: () => undefined,
+      writeFile: (path: string, text: string) => { held.set(path, text); },
+      readFile: (path: string) => { const text = held.get(path); if (text === undefined) throw missing(path); return text; },
+      rename: (from: string, to: string) => { const text = held.get(from); if (text === undefined) throw missing(from); held.delete(from); held.set(to, text); },
+      unlink: (path: string) => { if (!held.delete(path)) throw missing(path); },
+      readdir: (path: string) => [...held.keys()].filter(name => name.startsWith(`${path}/`)).map(name => name.slice(path.length + 1)),
+    };
+    return { held, modules: { "fs/promises": module, process: { "default.dataDir": "/data/pikibun" } } };
+  };
+  const page = (seed: Record<string, string> = {}) => {
+    const held = new Map(Object.entries(seed));
+    return { held, host: { handlers: {
+      "page.route": "#/", "page.setRoute": null, "page.base": "https://app.example",
+      "page.kept.ids": () => [...held.keys()],
+      "page.kept.read": (args: { id: string }) => held.get(args.id) ?? null,
+      "page.kept.write": (args: { id: string; text: string }) => { held.set(args.id, args.text); return null; },
+      "page.kept.remove": (args: { id: string }) => { held.delete(args.id); return null; },
+    } } };
+  };
   const away = (status = 502) => server({
     [`GET ${ORIGIN}/api/sessions/s1`]: { status, body: { error: { code: status === 404 ? "not_found" : "host_unreachable", message: status === 404 ? "This host has no such session for you." : "ada-mac can't be reached." } } },
     [`GET ${ORIGIN}/api/sessions/s1/view`]: { status, body: { error: { code: status === 404 ? "not_found" : "host_unreachable", message: status === 404 ? "This host has no such session for you." : "ada-mac can't be reached." } } },
@@ -143,20 +169,64 @@ describe("a session the device kept", () => {
     const app = await open("../TestApp.tsx", { storage: { ...signedIn, ...kept("u1", 10) }, platform: "macos", width: 1280, height: 820, network: away(404) });
     await app.press("id:session-row-s1");
     await app.waitFor("text:Unable to open session");
-    await app.waitUntil(() => app.storage()["pikibun.keptSessions"] === undefined, { timeout: 10_000 });
+    await app.waitUntil(() => app.storage()["pikibun.keptSessions"] === undefined && app.storage()["pikibun.keptSession.s1"] === undefined, { timeout: 10_000 });
     expect(app.shows("text:Why does the login test fail on CI?")).toBe(false);
   });
 
-  test("is kept as the host shows it, for its person", async () => {
+  test("is kept in the app's storage as the host shows it, for its person, where the app has nowhere roomier", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1280, height: 820, network: server() });
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
-    await app.waitUntil(() => Boolean(app.storage()["pikibun.keptSessions"]), { timeout: 15_000 });
-    const stored = JSON.parse(app.storage()["pikibun.keptSessions"]!) as { person: string; sessions: Record<string, { at: number; text: string }> };
-    expect(stored.person).toBe("u1");
-    const copy = JSON.parse(stored.sessions.s1!.text) as { view: typeof view; session: typeof sessionRecord };
-    expect(copy.view.entries.map(entry => entry.text)).toEqual(view.entries.map(entry => entry.text));
-    expect(copy.session.title).toBe(sessionRecord.title);
+    await app.waitUntil(() => Boolean(app.storage()["pikibun.keptSession.s1"]), { timeout: 15_000 });
+    const stored = JSON.parse(app.storage()["pikibun.keptSessions"]!) as { person: string; shelf: string; sessions: Record<string, { at: number; bytes: number }> };
+    expect([stored.person, stored.shelf]).toEqual(["u1", "storage"]);
+    expect(stored.sessions.s1!.bytes).toBeGreaterThan(0);
+    const kept = JSON.parse(app.storage()["pikibun.keptSession.s1"]!) as { view: typeof view; session: typeof sessionRecord };
+    expect(kept.view.entries.map(entry => entry.text)).toEqual(view.entries.map(entry => entry.text));
+    expect(kept.session.title).toBe(sessionRecord.title);
+  });
+
+  test("is kept in a file under the app's data folder where it has one, shown from there, and nothing else is kept there", async () => {
+    const disk = files({ [`${FOLDER}/left-over.json`]: copy, [`${FOLDER}/s9.json.abc.tmp`]: "partial" });
+    const online = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1280, height: 820, network: server(), modules: disk.modules });
+    await online.press("id:session-row-s1");
+    await online.waitFor("text:Why does the login test fail on CI?");
+    await online.waitUntil(() => disk.held.has(`${FOLDER}/s1.json`), { timeout: 15_000 });
+    await online.waitUntil(() => Boolean(online.storage()["pikibun.keptSessions"]), { timeout: 5_000 });
+    expect([...disk.held.keys()].sort()).toEqual([`${FOLDER}/s1.json`]);
+    expect(online.storage()["pikibun.keptSession.s1"]).toBeUndefined();
+    expect((JSON.parse(online.storage()["pikibun.keptSessions"]!) as { shelf: string }).shelf).toBe("files");
+
+    const again = files(Object.fromEntries(disk.held));
+    const offline = await open("../TestApp.tsx", { storage: online.storage(), platform: "macos", width: 1280, height: 820, network: away(), modules: again.modules });
+    await offline.press("id:session-row-s1");
+    await offline.waitFor("text:Why does the login test fail on CI?");
+    await offline.waitFor("id:session-kept-copy");
+  });
+
+  test("is kept in the browser's IndexedDB on the web, through the page, and shown from there", async () => {
+    const browser = page();
+    const online = await open("../TestApp.tsx", { storage: signedIn, platform: "web", width: 1280, height: 820, network: server(), host: browser.host });
+    await online.press("id:session-row-s1");
+    await online.waitFor("text:Why does the login test fail on CI?");
+    await online.waitUntil(() => browser.held.has("s1"), { timeout: 15_000 });
+    expect(online.storage()["pikibun.keptSession.s1"]).toBeUndefined();
+
+    const again = page(Object.fromEntries(browser.held));
+    await online.waitUntil(() => Boolean(online.storage()["pikibun.keptSessions"]), { timeout: 5_000 });
+    const offline = await open("../TestApp.tsx", { storage: online.storage(), platform: "web", width: 1280, height: 820, network: away(), host: again.host });
+    await offline.press("id:session-row-s1");
+    await offline.waitFor("text:Why does the login test fail on CI?");
+    await offline.waitFor("id:session-kept-copy");
+  });
+
+  test("from an hour ago is dropped from the data folder when the app next reads it", async () => {
+    const disk = files({ [`${FOLDER}/s1.json`]: copy });
+    const app = await open("../TestApp.tsx", { storage: { ...signedIn, ...index("u1", 61, "files") }, platform: "macos", width: 1280, height: 820, network: away(), modules: disk.modules });
+    await app.press("id:session-row-s1");
+    await app.waitFor("text:Unable to open session");
+    await app.waitUntil(() => !disk.held.has(`${FOLDER}/s1.json`), { timeout: 10_000 });
+    await app.waitUntil(() => app.storage()["pikibun.keptSessions"] === undefined, { timeout: 10_000 });
   });
 });
 

@@ -29,14 +29,6 @@ const pending = new Map<string, { person: string; value: CachedView | null }>();
 
 const shelf = (): Promise<KeptShelf> => (chosen ??= chooseShelf().catch(error => { chosen = undefined; throw error; }));
 
-export function useShelf(made: KeptShelf | undefined): void {
-  chosen = made ? Promise.resolve(made) : undefined;
-  held = null;
-  reading = undefined;
-  saved = undefined;
-  pending.clear();
-}
-
 function hashed(text: string): string {
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index++) {
