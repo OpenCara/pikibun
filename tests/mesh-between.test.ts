@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordingUnattended, SessionsBetween, UnattendedRuns, type BetweenHost } from "../apps/runner/src/mesh/between.js";
@@ -150,6 +150,14 @@ test("while the record of a host's own runs is unreadable or had to drop recent 
   assert.deepEqual([await torn.has(scheduled), await torn.has(person), reported.length], [true, false, 0], "a line a stopped host left unfinished is dropped, not taken for an unreadable record");
   await torn.add(admission("sother", PERSON, "schedule:y:2"));
   assert.equal(await readFile(log, "utf8"), `${now} ${scheduled}\n${now} ${admission("sother", PERSON, "schedule:y:2")}\n`);
+
+  const retried = admission("sother", PERSON, "schedule:y:3");
+  await rm(log);
+  await mkdir(log);
+  await assert.rejects(torn.add(retried), "a run whose record couldn't be written isn't submitted");
+  await rm(log, { recursive: true });
+  await torn.add(retried);
+  assert.equal(await runs().has(retried), true, "and is written when it is tried again");
 
   await writeFile(log, "not a record\n");
   assert.equal(await runs().has(person), true, "an unreadable record answers that no person sent it");

@@ -233,9 +233,14 @@ export class UnattendedRuns {
         lines += `lost ${state.lostUntil}\n`;
       }
     }
-    if (state.lines + 2 > 2 * state.runs.size + 1000) return this.#compact(state);
-    await appendPrivate(this.#path, lines);
-    state.lines += lines.split("\n").length - 1;
+    try {
+      if (state.lines + 2 > 2 * state.runs.size + 1000) return await this.#compact(state);
+      await appendPrivate(this.#path, lines);
+      state.lines += lines.split("\n").length - 1;
+    } catch (error) {
+      state.runs.delete(admission);
+      throw error;
+    }
   }
 
   async #compact(state: UnattendedState): Promise<void> {
