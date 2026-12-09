@@ -15,6 +15,9 @@ import type { HostedSession } from "./runtime.js";
 import { autoPick } from "../../../../packages/shared/src/auto-choice.js";
 
 const FILE = "messages.json";
+const UNATTENDED_FILE = "unattended-runs.json";
+const UNATTENDED_KEPT = 5000;
+const ADMISSION = /^[A-Za-z0-9_-]{43}$/;
 const ARCHIVING_FILE = "scheduled-archiving.json";
 const ARCHIVING_KEPT = 500;
 const BYTES = 8 * 1024 * 1024;
@@ -45,6 +48,7 @@ interface Kept extends CrossSessionMessage {
   readOnly?: true;
   from?: string;
   away?: string;
+  sentIn?: string;
 }
 
 export function splitSession(id: string): { session: string; host?: string } {
@@ -68,6 +72,8 @@ interface Origin {
   local?: HostedSession;
   host?: string;
   model?: ChosenModel;
+  sandboxed: boolean;
+  admission?: string;
 }
 
 interface Chain { hops: number; sessions: string[]; person: boolean; readOnly: boolean }
@@ -100,7 +106,9 @@ export interface BetweenHost {
   submit(session: HostedSession, person: string, mode: "ask" | "submit", input: { content: string; requestId: string; options?: { access?: AccessMode; thinkingLevel?: ThinkingLevel } }): Promise<SubmitResult>;
   stop(session: HostedSession, person: string): Promise<number>;
   archive(session: HostedSession, person: string): Promise<void>;
-  start(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string } }): Promise<HostedSession>;
+  start(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true }): Promise<HostedSession>;
+  sandboxed(session: HostedSession | null): Promise<boolean | undefined>;
+  unattended(admission: string): Promise<boolean>;
   models(): Promise<MeshModel[]>;
   childModels(session: { workspace: string }): Promise<boolean>;
   takes(workspace: string, person: string): Promise<boolean>;
@@ -130,11 +138,12 @@ function kept(value: unknown): Kept | undefined {
     ...(typeof input.notifyError === "string" ? { notifyError: input.notifyError.slice(0, 300) } : {}), ...(text(input.replyTo, MESSAGE) ? { replyTo: input.replyTo as string } : {}),
     ...(typeof input.call === "string" && input.call.length <= 200 ? { call: input.call } : {}), ...(input.readOnly === true ? { readOnly: true as const } : {}),
     ...(text(input.from, DEVICE) ? { from: input.from as string } : {}), ...(text(input.away, DEVICE) ? { away: input.away as string } : {}),
+    ...(text(input.sentIn, ADMISSION) ? { sentIn: input.sentIn as string } : {}),
   };
 }
 
 function shown(message: Kept): CrossSessionMessage {
-  const { workspace: _workspace, chain: _chain, call: _call, readOnly: _readOnly, from: _from, away: _away, ...rest } = message;
+  const { workspace: _workspace, chain: _chain, call: _call, readOnly: _readOnly, from: _from, away: _away, sentIn: _sentIn, ...rest } = message;
   return rest;
 }
 
