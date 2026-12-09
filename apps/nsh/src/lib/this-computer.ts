@@ -9,6 +9,7 @@ import {
   appCliFolder, CommandChannel, commandDirectory, commandProblem, commandVersion, installCommand, NVM_INSTALL, parseWslList, pikibunCommand, plainOutput, spawnPikibun, WSL, WSL_DISTRO,
   wslInstallCommand, type CommandLink, type CommandTarget, type LaunchProblem, type LogLine,
 } from "./pikibun-command";
+import { npmProvenance } from "./npm-provenance";
 import { compareVersions, isVersion } from "./version";
 import { lastLines } from "./windows-cmd";
 
@@ -140,6 +141,7 @@ export interface CommandUpdate {
   cliVersion?: string;
   commandVersion?(target: HostTarget): Promise<string | null>;
   latest?(): Promise<string | null>;
+  provenance?(version: string): Promise<string | null>;
 }
 
 export const NPM_LATEST = "https://registry.npmjs.org/pikibun/latest";
@@ -151,7 +153,7 @@ export async function npmLatest(): Promise<string | null> {
   return typeof body.version === "string" && isVersion(body.version) ? body.version : null;
 }
 
-const defaultUpdate: CommandUpdate = { appVersion: APP_VERSION, ownCopy: ownCopyVersion, cliVersion: CLI_VERSION, commandVersion, latest: npmLatest };
+const defaultUpdate: CommandUpdate = { appVersion: APP_VERSION, ownCopy: ownCopyVersion, cliVersion: CLI_VERSION, commandVersion, latest: npmLatest, provenance: version => npmProvenance(version) };
 let commandUpdate: CommandUpdate = defaultUpdate;
 export function setCommandUpdate(next: CommandUpdate): void { commandUpdate = next; }
 
@@ -165,6 +167,26 @@ const AUTO_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 export const commandAutoUpdate = signal(false);
 export const commandAutoCheck = signal<{ at: number; latest?: string; error?: string } | null>(null);
 export const commandAutoChecking = signal(false);
+const provenanceChecks = new Map<string, Promise<string | null>>();
+const refusedProvenance = new Set<string>();
+
+function forgetRefusedProvenance(): void {
+  for (const version of refusedProvenance) provenanceChecks.delete(version);
+  refusedProvenance.clear();
+}
+
+function provenanceProblem(version: string): Promise<string | null> {
+  let check = provenanceChecks.get(version);
+  if (!check) {
+    check = (commandUpdate.provenance ?? npmProvenance)(version).then(
+      reason => (reason ? `npm can't show that pikibun ${version} was built by Pikibun's release workflow (${reason})` : null),
+      (error: unknown) => `Pikibun couldn't ask npm where pikibun ${version} was built (${error instanceof Error ? error.message : String(error)})`,
+    );
+    provenanceChecks.set(version, check);
+    void check.then(problem => { if (problem) refusedProvenance.add(version); });
+  }
+  return check;
+}
 const autoVersion = signal<string | null>(null);
 let autoLoading: Promise<void> | undefined;
 
@@ -366,6 +388,13 @@ export class LocalEnvironment {
     if (this.autoFailed === latest && !options.retry) return;
     const has = await this.installedVersion();
     if (!has || !isVersion(has) || compareVersions(latest, has) !== 1 || this.autoRun || untracked(this.installing) || untracked(this.updating)) return;
+    const problem = await provenanceProblem(latest);
+    if (problem) {
+      commandAutoCheck.set({ at: Date.now(), latest, error: `${problem}, so it wasn't installed.` });
+      this.log("warning", `${problem}, so the pikibun ${this.wsl ? "in" : "on"} ${this.where()} stays at ${has}. Pikibun checks again at its next check.`);
+      return;
+    }
+    if (this.autoRun || untracked(this.installing) || untracked(this.updating)) return;
     const running = localHosts().all().filter(host => host.environment === this && untracked(host.state) !== "stopped");
     const install = this.runAutoInstall(latest, has, running);
     const run = install.then(() => undefined, () => undefined);
@@ -1023,6 +1052,7 @@ export async function checkCommandUpdates(options: { retry?: boolean } = {}): Pr
   await loadAutoUpdate();
   if (!untracked(commandAutoUpdate) || untracked(commandAutoChecking)) return;
   commandAutoChecking.set(true);
+  forgetRefusedProvenance();
   try {
     let latest: string | null;
     try { latest = await (commandUpdate.latest ?? npmLatest)(); }

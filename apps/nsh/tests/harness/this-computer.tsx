@@ -12,7 +12,7 @@ import { HomeCommandUpdate } from "../../src/components/CommandUpdate";
 const params = embedder.params as {
   command?: unknown; wslCommand?: unknown; enrolled?: unknown; piSignedIn?: unknown; npm?: unknown; npmMs?: unknown; appVersion?: unknown; person?: unknown;
   ownCopy?: unknown; enrolledDirs?: unknown; distros?: unknown; id?: unknown; wslSandbox?: unknown; cliVersion?: unknown; reports?: unknown; probes?: unknown; latest?: unknown; unreadable?: unknown;
-  routes?: unknown;
+  routes?: unknown; provenance?: unknown;
 };
 const MINE = "person-ada";
 const mine = params.person === null ? undefined : typeof params.person === "string" ? params.person : MINE;
@@ -38,6 +38,10 @@ if (typeof params.appVersion === "string" || cliVersion || latest) {
     sent.update(list => [...list, "npm latest"]);
     if (latest === "offline") throw new Error("fetch failed");
     return latest;
+  }, provenance: async (version: string) => {
+    sent.update(list => [...list, `npm provenance ${version}`]);
+    if (params.provenance === "offline") throw new Error("fetch failed");
+    return typeof params.provenance === "string" ? params.provenance : null;
   } } : {}) });
 }
 const DEFAULT_DIR = "/Users/ada/.local/share/pikibun/connector";

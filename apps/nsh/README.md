@@ -178,7 +178,10 @@ The `pikibun` command the app installs stays at `CLI_VERSION` unless its owner t
 automatically** under Local hosts (`pikibun.commandAutoUpdate` in the app's storage; off by default). With it on, the
 app asks npm (`https://registry.npmjs.org/pikibun/latest`) a minute after launch, every six hours after, when it is
 turned on and on **Check now**, and where
-npm has a newer `pikibun` than the app's own copy (or a copy it installed in WSL) it stops the hosts that run that copy,
+npm has a newer `pikibun` than the app's own copy (or a copy it installed in WSL) it first checks where npm says that
+version came from (`src/lib/npm-provenance.ts`): npm's provenance for it must name this repository, its
+`release.yml` and the tag `cli-v<version>`, for the package digest npm serves. A version without it isn't installed,
+nothing is stopped, and **Check now** and **Recent activity** say why. Otherwise it stops the hosts that run that copy,
 installs the new version with npm, and starts them again with the consent they ran with. It leaves the command alone
 while Pikibun runs on it under Self host, and never touches a global install it didn't make. The version it installed
 is kept (`pikibun.commandAutoUpdatedTo`), so the app's own update after it, and installs from the page, keep the newer
