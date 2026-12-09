@@ -358,10 +358,13 @@ describe("updating the app", () => {
     expect(sent()).toEqual([]);
   });
 
-  test("the app shows its version under Profile", async () => {
+  test("the app shows its version under Appearance, not Profile", async () => {
     const mac = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 1600 });
     await mac.waitFor("id:session-row-s1");
     await mac.press("id:open-profile");
+    await mac.waitFor("id:profile-tab-profile");
+    expect(mac.shows("id:app-version")).toBe(false);
+    await mac.press("id:settings-section-appearance");
     await mac.waitFor("id:app-version");
     expect(mac.shows("id:home-update")).toBe(false);
   });

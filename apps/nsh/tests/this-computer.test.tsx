@@ -492,6 +492,17 @@ describe("Local hosts", () => {
     await unreadable.app.waitUntil(() => unreadable.app.texts().filter(text => text.includes("This host's key and logs could not be read.")).length >= 2);
     expect(unreadable.sent().some(line => line.startsWith("{\"type\":\"start\""))).toBe(false);
   });
+  test("a host's page here opens its page under Hosts, by the device it is, once it is someone's", async () => {
+    const saved = { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) };
+    const { app, sent } = await openPanel({ enrolled: MINE, id: "default", routes: true }, saved);
+    await app.waitFor("id:local-host-open-in-hosts");
+    await app.press("id:local-host-open-in-hosts");
+    await app.waitUntil(() => sent().includes(`go ${JSON.stringify({ name: "settings", section: "hosts", id: "d9" })}`));
+
+    const nobodys = await openPanel({ id: "default", routes: true }, saved);
+    await nobodys.app.waitFor("id:this-computer-start");
+    expect(nobodys.app.shows("id:local-host-open-in-hosts")).toBe(false);
+  });
   test("runs two hosts side by side, each with a sandbox and a folder of its own", async () => {
     const { app, sent, showsText } = await openPanel();
     await app.waitFor("id:this-computer-pair-button");

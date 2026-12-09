@@ -6,11 +6,13 @@ import {
 } from "../../src/lib/this-computer";
 import { Button } from "../../src/ui";
 import { LocalHostsPanel } from "../../src/settings/ThisComputer";
+import type { PageRoute } from "../../src/lib/page";
 import { HomeCommandUpdate } from "../../src/components/CommandUpdate";
 
 const params = embedder.params as {
   command?: unknown; wslCommand?: unknown; enrolled?: unknown; piSignedIn?: unknown; npm?: unknown; npmMs?: unknown; appVersion?: unknown; person?: unknown;
   ownCopy?: unknown; enrolledDirs?: unknown; distros?: unknown; id?: unknown; wslSandbox?: unknown; cliVersion?: unknown; reports?: unknown; probes?: unknown; latest?: unknown; unreadable?: unknown;
+  routes?: unknown;
 };
 const MINE = "person-ada";
 const mine = params.person === null ? undefined : typeof params.person === "string" ? params.person : MINE;
@@ -177,7 +179,8 @@ setAppIdentity({
 });
 mount(() => (
   <View style={{ flex: 1 }}>
-    <LocalHostsPanel {...(typeof params.id === "string" ? { id: params.id } : {})} />
+    <LocalHostsPanel {...(typeof params.id === "string" ? { id: params.id } : {})}
+      {...(params.routes === true ? { go: (route: PageRoute) => sent.update(list => [...list, `go ${JSON.stringify(route)}`]) } : {})} />
     <HomeCommandUpdate openLocalHosts={() => sent.update(list => [...list, "open local hosts"])} />
     <Button testID="fake-terminal-install" label="Install in a terminal" onPress={() => { command = "ok"; }} />
     <Button testID="fake-old-command" label="Make the command old" onPress={() => { command = "outdated"; }} />
