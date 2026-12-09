@@ -209,6 +209,24 @@ describe("saved hosts", () => {
   });
 });
 
+describe("when the app opens", () => {
+  const saved = (extra: Record<string, unknown> = {}) => ({ [HOSTS_KEY]: JSON.stringify([{ id: "a1b2c3d4", name: "My Mac", sandbox: "seatbelt", stateDir: "~/.local/share/pikibun/hosts/a1b2c3d4", ...extra }]) });
+  const requests = (app: { texts(): string[] }) => app.texts().find(text => text.startsWith("host requests: "))?.slice("host requests: ".length).split(",").filter(Boolean) ?? [];
+
+  test("a host that was running when Pikibun quit, as it does to install an update, starts again", async () => {
+    const app = await open("./harness/launch-hosts.tsx", { platform: "macos", width: 1280, height: 900, network: server(), storage: saved({ resume: { unsandboxedConsent: false } }) });
+    await app.waitUntil(() => requests(app).includes("start"));
+    expect(requests(app).filter(type => type === "start").length).toBe(1);
+  });
+
+  test("a host that was stopped stays stopped", async () => {
+    const app = await open("./harness/launch-hosts.tsx", { platform: "macos", width: 1280, height: 900, network: server(), storage: saved() });
+    await app.waitFor("id:session-row-s1");
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(requests(app)).not.toContain("start");
+  });
+});
+
 describe("after the app is updated", () => {
   const before = { [COMMAND_UPDATED_KEY]: "0.35.0" };
   const installs = (sent: string[]) => sent.filter(line => line === "install").length;

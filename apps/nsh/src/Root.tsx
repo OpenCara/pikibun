@@ -21,6 +21,7 @@ import { Enrol, madeRecoveryCode, RecoveryCode, RecoveryReminder } from "./scree
 import { applyStoredLanguage } from "./lib/language";
 import { appearanceAppliers, applyStoredAppearance } from "./settings/Appearance";
 import { followPreferences } from "./lib/preferences";
+import { resumeThisComputer } from "./lib/this-computer";
 import { findSection, resolveTarget, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
 import { canCreateSessions, shortId, type PaletteSession } from "./shared";
 import { SharedSession } from "./screens/SharedSession";
@@ -72,6 +73,7 @@ export function Root() {
 function Shell() {
   const data = createAppData();
   followPreferences(appearanceAppliers);
+  resumeThisComputer();
   const nav = createNavStack<Route>([{ name: "sessions" }]);
   const wide = () => windowSize().width >= WIDE;
   const selected = signal<string | null>(null);
