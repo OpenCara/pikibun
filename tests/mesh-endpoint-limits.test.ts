@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import { base64url } from "../packages/shared/src/identity.js";
 import { MeshEndpoint } from "../packages/shared/src/mesh-endpoint.js";
 import { meshLimits } from "../packages/shared/src/mesh.js";
 import type { MeshConnection, MeshIncoming, MeshStream, MeshTransport, MeshTransportEndpoint } from "../packages/shared/src/mesh-transport.js";
@@ -17,7 +18,15 @@ class Connection implements MeshConnection {
   constructor(readonly peer: Uint8Array) {}
 
   limitStreams(): void {}
-  open(): Promise<MeshStream> { return Promise.reject(new Error("not in this test")); }
+  open(): Promise<MeshStream> {
+    let release = () => {};
+    const held = new Promise<undefined>(resolve => { release = () => resolve(undefined); });
+    this.#holds.push(release);
+    return Promise.resolve({
+      send: { write: async () => {}, finish: async () => {}, reset: async () => {}, stopped: () => new Promise(() => {}) },
+      recv: { read: () => held, stop: async () => {} },
+    });
+  }
   path() { return Promise.resolve({ kind: "direct" as const }); }
   closed(): Promise<void> { return this.#ended.promise; }
 
@@ -118,18 +127,22 @@ test("a full endpoint makes room for a new peer by dropping the idlest connectio
   for (let index = 0; index < meshLimits.connections; index++) strangers.push(await endpoint.arrive(key()));
   assert.equal(mesh.connected().length, meshLimits.connections);
   strangers[0]!.busy();
+  const asking = mesh.request({ device: base64url(strangers[1]!.peer) }, { type: "ping", nonce: "n".repeat(22) }, { timeoutMs: 10_000 }).catch(() => undefined);
   await settle();
   const member = await endpoint.arrive(key());
   assert.equal(endpoint.refused, 0, "a full endpoint still lets a new peer in");
   assert.equal(member.closed$, false);
   assert.equal(strangers[0]!.closed$, false, "a connection carrying a request is kept");
-  assert.equal(strangers[1]!.closed$, true, "the connection idle the longest is dropped");
+  assert.equal(strangers[1]!.closed$, false, "and so is one the endpoint is asking its peer on");
+  assert.equal(strangers[2]!.closed$, true, "the connection idle the longest is dropped");
   assert.equal(mesh.connected().length, meshLimits.connections);
   member.busy();
-  for (const stranger of strangers.slice(2)) stranger.busy();
+  for (const stranger of strangers.slice(3)) stranger.busy();
   await settle();
   const late = await endpoint.arrive(key());
   assert.equal(late.closed$, true, "with every connection busy, a new one is refused");
   assert.equal(member.closed$, false);
   assert.equal(mesh.connected().length, meshLimits.connections);
+  strangers[1]!.close();
+  await asking;
 });
