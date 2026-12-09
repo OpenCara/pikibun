@@ -60,6 +60,7 @@ export interface MeshClientOptions {
   relays?: MeshRelays;
   relayPlace?: RelayPlace;
   followRelaysMs?: number;
+  fixedRelays?: boolean;
   bind?: string;
   here?: false | { port?: number; ports?: number; ask?: NearbyAsk; timeoutMs?: number };
   syncMs?: number;
@@ -177,6 +178,7 @@ export class MeshClient {
       ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(options.kind === "browser" ? {} : { probe: url => relayAnswers(url) }),
       report: (context, error) => this.#report(context, error),
     });
+    if (options.fixedRelays) this.#relays.stop();
   }
 
   static async open(options: MeshClientOptions): Promise<MeshClient> {
@@ -248,7 +250,7 @@ export class MeshClient {
     const state = await this.logs.store.workspace(id);
     if (!state) throw new MeshError(404, "This device keeps no such workspace");
     const own = workspaceRelaysOf(state.settings[WORKSPACE_RELAYS_SETTING]);
-    const policy = relayPolicy([{ workspace: id, name: id, ...own }]);
+    const policy = relayPolicy([{ workspace: id, name: id, ...own }], { local: true });
     const { person } = await this.logs.me();
     const role = state.roles[person];
     const hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] = [];

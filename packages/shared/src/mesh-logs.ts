@@ -39,7 +39,7 @@ const ENROLLER_FILE = "enroller.json";
 const HOST_TOKEN_FILE = "host-token.json";
 const NAME_FILE = "name.json";
 const ADOPT_TIMEOUT = 90_000;
-const TOKEN_HOURS = 24;
+const TOKEN_MINUTES = 15;
 const OFFER_MINUTES = 15;
 const BROWSER_DAYS = 7;
 const ANNOUNCE_TIMEOUT = 8_000;
@@ -446,7 +446,7 @@ export class MeshLogs {
 
   #tokenFile(keep: boolean): string {
     const now = this.#now();
-    return JSON.stringify({ version: 1, token: newHostToken(), createdAt: new Date(now).toISOString(), ...(keep ? {} : { expiresAt: new Date(now + TOKEN_HOURS * 3600_000).toISOString() }) });
+    return JSON.stringify({ version: 1, token: newHostToken(), createdAt: new Date(now).toISOString(), ...(keep ? {} : { expiresAt: new Date(now + TOKEN_MINUTES * 60_000).toISOString() }) });
   }
 
   async hostTokenInfo(make = false): Promise<{ token: string; expiresAt?: string } | undefined> {
@@ -461,6 +461,10 @@ export class MeshLogs {
 
   async hostToken(make = false): Promise<string | undefined> {
     return (await this.hostTokenInfo(make))?.token;
+  }
+
+  async takesToken(): Promise<boolean> {
+    return this.options.kind === "host" && (await this.#savedToken())?.off !== true;
   }
 
   async setHostToken(change: "new" | "off", options: { keep?: boolean } = {}): Promise<string | undefined> {
@@ -500,7 +504,13 @@ export class MeshLogs {
   }
 
   async #take(secret: string, kind: Offer["kind"], peer: string): Promise<Offer> {
-    if (kind === "enrol" && await this.#tokenIs(secret, peer)) return { kind, expiresAt: new Date(this.#now() + 60_000).toISOString(), token: true };
+    if (kind === "enrol" && await this.#tokenIs(secret, peer)) {
+      const saved = await this.#savedToken();
+      if (saved?.expiresAt !== undefined && !await this.keep.remove(HOST_TOKEN_FILE).catch(() => false)) {
+        throw new MeshError(403, "That token was used already: a host's token enrols one device. Run pikibun mesh token on the host for another");
+      }
+      return { kind, expiresAt: new Date(this.#now() + 60_000).toISOString(), token: true };
+    }
     const name = await offerFile(secret);
     const refused = new MeshError(403, "That code isn't valid here, was used already, or is too old. Ask for a new one");
     let offer: (Offer & { version?: unknown }) | null;
@@ -654,7 +664,7 @@ export class MeshLogs {
     }
     const joined = await this.enrolWith(code);
     await this.enrolledBy(code.address);
-    await this.setHostToken("new").catch(error => this.#report("Replacing this host's token after it joined another identity failed", error));
+    await this.keep.remove(HOST_TOKEN_FILE).catch(error => this.#report("Removing this host's token after it joined another identity failed", error));
     this.#settleAdoption(code.address);
     return { type: "enrolled", person: joined };
   }

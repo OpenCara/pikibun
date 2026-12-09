@@ -15,7 +15,7 @@ import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { decodeMeshCode } from "../packages/shared/src/mesh.js";
-import { publicRelays } from "../packages/shared/src/mesh-relays.js";
+import { publicRelays, WORKSPACE_RELAYS_SETTING } from "../packages/shared/src/mesh-relays.js";
 import type { ConsoleMachine, ConsoleOverview } from "../packages/shared/src/mesh-console.js";
 import { testDatabase } from "./helpers/accounts.js";
 import { createServer } from "node:http";
@@ -148,6 +148,19 @@ test("the console is nobody's until a host's code enrols it, then lists its pers
   const removed = enabled(await until(() => again.refresh(), found => found.enabled && !found.console.enrolled, "the console hearing that it was removed", 40));
   assert.equal(removed.console.enrolled, false, "a device of its person removes it, since it was enrolled after them");
   assert.deepEqual(removed.machines, []);
+});
+
+test("the console keeps the relays MESH_RELAYS gives it, whatever relays its person's workspaces name", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const ws = await laptop.logs.foundWorkspace("Team");
+  const opened = await meshConsole(t);
+  await opened.enrol(await laptop.logs.enrolCode());
+  await laptop.logs.setWorkspace(ws, WORKSPACE_RELAYS_SETTING, { relays: ["https://relay.example.com/"] });
+  await until(async () => { await opened.client.logs.syncWith(laptop.address()); return opened.client.logs.store.workspace(ws); },
+    state => state?.settings[WORKSPACE_RELAYS_SETTING] !== undefined, "the console hearing of the workspace's relays");
+  assert.deepEqual((await opened.client.relayPolicy())?.relays, ["https://relay.example.com/"], "it sees what the workspace names");
+  await opened.client.followRelays();
+  assert.equal(opened.client.relays(), "none", "and doesn't dial it from the server");
 });
 
 const fixedOverview: ConsoleOverview = {

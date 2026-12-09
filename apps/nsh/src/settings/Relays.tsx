@@ -44,13 +44,14 @@ export function RelaySections() {
         <Row title="In use now" testID="relays-in-use" hint={inUse()} />
         <If when={governing()} else={
           <Row title="Named by your workspaces" testID="relays-workspaces-none" leading={<StatusDot tone="neutral" />}
-            hint={policy.data() ? `None of your workspaces names relays: this device uses ${browser ? "the relays its page names, or relay.pikibun.com" : "relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer"}.` : "Checking…"} />
+            hint={policy.data() ? `${policy.data()!.policy?.unusable?.length ? `Your workspaces name only relays this device can't use (${policy.data()!.policy!.unusable!.map(url => relayHost(url) ?? url).join(", ")}), such as one on a local network` : "None of your workspaces names relays"}: this device uses ${browser ? "the relays its page names, or relay.pikibun.com" : "relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer"}.` : "Checking…"} />
         }>
           {named => (
-            <Row title="Named by your workspaces" testID="relays-workspaces" leading={<StatusDot tone={named().conflict ? "warning" : "success"} />}
+            <Row title="Named by your workspaces" testID="relays-workspaces" leading={<StatusDot tone={named().conflict || named().unnamed?.length ? "warning" : "success"} />}
               hint={`${named().from.map(item => item.name).join(", ")} ${named().from.length === 1 ? "names" : "name"} ${named().relays.map(url => relayHost(url) ?? url).join(", ")}: ${differs() ? "this device uses them once they answer, and others meanwhile." : "this device uses them."}`
                 + (named().conflict ? " Those workspaces name different relays: this device is reached at whichever answers first, which another workspace's members may not be let through." : "")
-                + (named().unusable?.length ? ` A browser can't use ${named().unusable!.map(url => relayHost(url) ?? url).join(", ")}.` : "")} />
+                + (named().unusable?.length ? ` ${browser ? "A browser" : "This device"} can't use ${named().unusable!.map(url => relayHost(url) ?? url).join(", ")}.` : "")
+                + (named().unnamed?.length ? ` ${named().unnamed!.join(", ")} ${named().unnamed!.length === 1 ? "names" : "name"} no relay: ${named().unnamed!.length === 1 ? "its" : "their"} members reach this device through these relays, where those let them through, or directly.` : "")} />
           )}
         </If>
         <Note testID="relays-where">A workspace's owners and admins choose the relays every device of its members uses: Settings → Workspaces → the workspace → Network → Relays.</Note>

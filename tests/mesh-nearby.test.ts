@@ -217,9 +217,10 @@ test("a host answers devices on its networks with its key, name and address, and
   assert.deepEqual(await get(port, { path: "/" }), { status: 404, body: "" });
   assert.deepEqual(await get(port, { method: "POST" }), { status: 404, body: "" });
   assert.equal(await get(port, { host: "rebind.attacker.example" }), "closed", "a name that isn't a private network's is a page that rebound it");
-  const token = await laptop.logs.hostToken();
+  assert.equal(await laptop.logs.hostToken(), undefined, "a host makes no token until asked");
+  const token = await laptop.logs.hostToken(true);
   assert.match(token!, HOST_TOKEN);
-  assert.equal(await laptop.logs.hostToken(true), token, "the token is made once, and kept");
+  assert.equal(await laptop.logs.hostToken(true), token, "asked again, it shows the one it made");
 
   const second = await serveNearby(() => laptop.nearbyAnswer(), { port, ports: 2, host: "127.0.0.1" });
   t.after(() => second?.close());
@@ -232,11 +233,11 @@ test("a host answers devices on its networks with its key, name and address, and
   assert.equal(await quiet.logs.hostToken(), undefined, "a host that doesn't answer makes no token until asked");
 });
 
-test("an app that is nobody's finds a host nearby and becomes one of its person's devices with the host's token, as often as it is given", bounded, async t => {
+test("an app that is nobody's finds a host nearby and becomes one of its person's devices with the host's token, once", bounded, async t => {
   const laptop = await host(t, "Laptop");
   await laptop.logs.set("name", "Fay");
   const ws = await laptop.logs.foundWorkspace("Team");
-  const token = (await laptop.logs.hostToken())!;
+  const token = (await laptop.logs.hostToken(true))!;
   const phone = await app(t, "Fay's phone");
   const listed = await phone.nearby({ named: ["127.0.0.1"], port: laptop.nearbyPort!, ports: 1, timeoutMs: 2_000 });
   assert.deepEqual(listed.map(item => [item.device, item.name, item.whose, item.token]), [[laptop.device, "Laptop", "other", true]]);
@@ -251,12 +252,21 @@ test("an app that is nobody's finds a host nearby and becomes one of its person'
   await assert.rejects(phone.enrolByToken(listed[0]!.address, token), refused(409, /already/), "a device of somebody's adds a host instead");
 
   const tablet = await app(t, "Fay's tablet");
-  assert.equal(await tablet.enrolByToken(laptop.address(), token), laptop.person, "the token works again");
+  await assert.rejects(tablet.enrolByToken(laptop.address(), token), refused(403), "a token enrols one device");
+  assert.equal(await laptop.logs.hostToken(), undefined, "and is gone once used");
+  const next = (await laptop.logs.hostToken(true))!;
+  assert.equal(await tablet.enrolByToken(laptop.address(), next), laptop.person, "asked, the host makes another");
+
+  const kept = (await laptop.logs.setHostToken("new", { keep: true }))!;
+  const desk = await app(t, "Fay's desk");
+  assert.equal(await desk.enrolByToken(laptop.address(), kept), laptop.person);
+  assert.equal(await laptop.logs.hostToken(), kept, "one its owner made to keep stays standing");
 
   const fresh = (await laptop.logs.setHostToken("new"))!;
+  assert.notEqual(fresh, kept);
   assert.notEqual(fresh, token);
   const late = await app(t, "Late");
-  await assert.rejects(late.enrolByToken(laptop.address(), token), refused(403), "a new token ends the old one");
+  await assert.rejects(late.enrolByToken(laptop.address(), kept), refused(403), "a new token ends the old one");
   await laptop.logs.setHostToken("off");
   assert.equal(await laptop.logs.hostToken(true), undefined, "a token turned off isn't made again by itself");
   await assert.rejects(late.enrolByToken(laptop.address(), fresh), refused(403), "and none works");
@@ -272,7 +282,7 @@ test("an app that is somebody's adds a host it finds to its person's devices wit
   const spare = await host(t, "Spare");
   const before = spare.person;
   assert.notEqual(before, laptop.person);
-  const token = (await spare.logs.hostToken())!;
+  const token = (await spare.logs.hostToken(true))!;
 
   const nobody = await app(t, "Nobody's");
   await assert.rejects(nobody.addHost(spare.address(), token), refused(409, /nobody's yet/));
@@ -287,15 +297,15 @@ test("an app that is somebody's adds a host it finds to its person's devices wit
   assert.deepEqual(devices, [[laptop.device, "host"], [phone.device, "app"], [spare.device, "host"]]);
   await until(async () => (await spare.logs.workspaces()).map(item => item.id), ids => ids.includes(team), "the host fetching the workspaces of the identity it joined");
   await until(async () => (await phone.identity())?.devices.find(item => item.key === spare.device)?.address, Boolean, "the host telling the app where it is reached");
-  const renewed = (await spare.logs.hostToken())!;
-  assert.ok(renewed !== undefined && renewed !== token, "the host made itself a new token as it joined");
+  assert.equal(await spare.logs.hostToken(), undefined, "the host dropped its token as it joined");
   const latecomer = await app(t, "Latecomer");
   await assert.rejects(latecomer.enrolByToken(spare.address(), token), refused(403), "so the token shown before enrols nobody into the identity it joined");
+  const renewed = (await spare.logs.hostToken(true))!;
   assert.equal(await phone.addHost(spare.address(), renewed), laptop.person, "adding it again changes nothing");
 
   const shared = await host(t, "Shared");
-  await app(t, "Shared's app").then(async other => other.enrolByToken(shared.address(), (await shared.logs.hostToken())!));
-  await assert.rejects(phone.addHost(shared.address(), (await shared.logs.hostToken())!), refused(409, /other devices/), "a host whose identity has other devices stays theirs");
+  await app(t, "Shared's app").then(async other => other.enrolByToken(shared.address(), (await shared.logs.hostToken(true))!));
+  await assert.rejects(phone.addHost(shared.address(), (await shared.logs.hostToken(true))!), refused(409, /other devices/), "a host whose identity has other devices stays theirs");
 
   const member = await host(t, "Member");
   const ws = await member.logs.foundWorkspace("Club");
@@ -303,17 +313,18 @@ test("an app that is somebody's adds a host it finds to its person's devices wit
   const invitation = decodeMeshCode(await member.logs.inviteCode(ws, "member"));
   assert.ok(invitation?.kind === "join");
   await friend.logs.join(invitation);
-  await assert.rejects(phone.addHost(member.address(), (await member.logs.hostToken())!), refused(409, /workspace Club with other people/), "nor does one in a workspace with others");
+  await assert.rejects(phone.addHost(member.address(), (await member.logs.hostToken(true))!), refused(409, /workspace Club with other people/), "nor does one in a workspace with others");
 });
 
-test("a host's token works for a day unless kept, and the host makes another when asked or when it starts", bounded, async t => {
+test("a host's token is made when asked and works for fifteen minutes unless kept", bounded, async t => {
   let clock = Date.now();
   const laptop = await host(t, "Laptop", { now: () => clock });
-  const first = (await laptop.logs.hostTokenInfo())!;
-  assert.equal(Date.parse(first.expiresAt!) - clock, 24 * 3600_000);
-  clock += 25 * 3600_000;
-  assert.equal(await laptop.logs.hostToken(), undefined, "a day on, it works no more");
-  assert.equal((await laptop.nearbyAnswer()).token, false, "and the host says it takes none");
+  assert.equal(await laptop.logs.hostTokenInfo(), undefined, "a host that answers nearby makes no token as it starts");
+  assert.equal((await laptop.nearbyAnswer()).token, true, "and says it takes one, which pikibun mesh token makes");
+  const first = (await laptop.logs.hostTokenInfo(true))!;
+  assert.equal(Date.parse(first.expiresAt!) - clock, 15 * 60_000);
+  clock += 16 * 60_000;
+  assert.equal(await laptop.logs.hostToken(), undefined, "fifteen minutes on, it works no more");
   const second = (await laptop.logs.hostToken(true))!;
   assert.ok(second && second !== first.token, "asked, it makes another");
   const kept = (await laptop.logs.setHostToken("new", { keep: true }))!;
@@ -323,7 +334,7 @@ test("a host's token works for a day unless kept, and the host makes another whe
 
 test("an impostor that answers in a host's name is given neither its token nor anything that would let it enrol", bounded, async t => {
   const laptop = await host(t, "Laptop");
-  const token = (await laptop.logs.hostToken())!;
+  const token = (await laptop.logs.hostToken(true))!;
   const seen: unknown[] = [];
   const impostor = await MeshEndpoint.open({
     transport: irohTransport(), secret: randomBytes(32), ...loopback,
@@ -511,14 +522,14 @@ test("pikibun mesh token shows the token, and while the host runs a code that do
   await meshMain(["token", "--state-dir", laptop.directory], text => { output += text; });
   const token = (await laptop.logs.hostToken())!;
   assert.ok(output.startsWith(`${token}\n`), output);
-  assert.match(output, /It works until \d{4}-/);
+  assert.match(output, /It enrols one device, until \d{4}-/);
   const code = /mesh-enrol1\.\S+/.exec(output)?.[0];
   const decoded = decodeMeshCode(code);
   assert.ok(decoded?.kind === "enrol" && decoded.secret === token && decoded.person === laptop.person && decoded.address.device === laptop.device);
   const phone = await app(t, "Phone");
   assert.equal(await phone.enrol(code!), laptop.person, "the code enrols an app like any other");
   const other = await app(t, "Other");
-  assert.equal(await other.enrol(code!), laptop.person, "and again, as the token does");
+  await assert.rejects(other.enrol(code!), refused(403), "and once, as the token does");
 
   output = "";
   await meshMain(["token", "--state-dir", laptop.directory, "--new"], text => { output += text; });
