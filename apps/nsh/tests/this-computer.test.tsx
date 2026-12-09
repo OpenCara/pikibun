@@ -804,7 +804,7 @@ describe("Local hosts", () => {
     await app.clear("id:this-computer-rename-name");
     await app.type("id:this-computer-rename-name", "  Studio Mac ");
     await app.press("id:this-computer-rename-save");
-    await app.waitUntil(() => showsText("Renamed to Studio Mac here."));
+    await app.waitUntil(() => showsText("Renamed to Studio Mac."));
     expect(showsText("Studio Mac is a host on this Mac")).toBe(true);
     expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].name).toBe("Studio Mac");
     app.onDialog(() => "Run unsandboxed");
@@ -812,6 +812,17 @@ describe("Local hosts", () => {
     await app.waitFor("id:this-computer-stop");
     expect(sent()).toContain(JSON.stringify({ type: "start", name: "Studio Mac", enrol: "<code>", unsandboxedConsent: true }));
     await app.waitUntil(() => showsText("(person-a…)"));
+  });
+  test("a host that is one of your devices already, renamed where your other devices can't be told, takes the name at its next start", async () => {
+    const { app, showsText } = await openPanel({ enrolled: MINE, id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });
+    await app.waitFor("id:this-computer-rename");
+    await app.press("id:this-computer-rename");
+    await app.waitFor("id:this-computer-rename-name");
+    await app.clear("id:this-computer-rename-name");
+    await app.type("id:this-computer-rename-name", "Studio Mac");
+    await app.press("id:this-computer-rename-save");
+    await app.waitUntil(() => showsText("Renamed to Studio Mac here. Your other devices show the new name once the host next starts."));
+    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].name).toBe("Studio Mac");
   });
   test("unchecking every model isn't saved as a choice: the host would offer them all", async () => {
     const { app, showsText } = await openPanel({ enrolled: MINE, id: "default" }, { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) });

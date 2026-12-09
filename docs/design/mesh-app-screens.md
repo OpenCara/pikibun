@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now read from or signed into the logs, 92 are asked of a host, 2 are kept on the device, 48 are gone, and 30 wait (0 for step 7, 5 for an open question, and 25 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
+The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 92 are asked of a host, 2 are kept on the device, 48 are gone, and 29 wait (0 for step 7, 4 for an open question, and 25 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
 
-### Asked of the logs this device keeps (91)
+### Asked of the logs this device keeps (92)
 
 | The app asks | What it is |
 |---|---|
@@ -103,6 +103,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `GET /api/workspaces/:workspace/auto-mode` | Whether Auto chooses each message's model in a workspace: an extension of its log, which the session's host answers by choosing among its own models |
 | `GET, PUT /api/workspaces/:workspace/auto-mode/models` | The models a member lets Auto choose for their own messages in a workspace, a setting in their log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
+| `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
 ### Asked of a host (96)
 
@@ -231,7 +232,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (30)
+### Waiting (29)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -241,7 +242,6 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 54 are now
 | `GET, PUT, DELETE /api/workspaces/:workspace/database`<br>`POST /api/workspaces/:workspace/database/import`<br>`PUT /api/workspaces/:workspace/database/automatic-backups`<br>`PUT, DELETE /api/workspaces/:workspace/database/consent` | A workspace's database | Nothing planned |
 | `GET /api/workspaces/:workspace/build-caches`<br>`PUT, DELETE /api/workspaces/:workspace/build-caches/:cache` | A workspace's build caches | Nothing planned |
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Nothing planned |
-| `PATCH /api/connectors/:host` | Renaming a host: no operation of a person's log renames a device | An open question |
 | `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | An open question |
 | `PATCH /api/connectors/:host/extensions` | A host's settings for extensions, which a host of the mesh takes from its connector's flags | Nothing planned |
 | `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Nothing planned |
