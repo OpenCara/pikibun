@@ -1,4 +1,4 @@
-import { importedSettings } from "../../../packages/shared/src/mesh-import.js";
+import { importedSettings, importKeepsOn } from "../../../packages/shared/src/mesh-import.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces } from "node:os";
@@ -17,7 +17,7 @@ import { ACCOUNT_FILE, accountCodeLink, AccountBackups, accountOrigin, accountSe
 import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
 import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
-import { offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
+import { extensionOfferName, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
 import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
@@ -794,6 +794,13 @@ async function recovery(context: Context, forget: boolean): Promise<void> {
     + "It outranks every device: with it you remove a lost or stolen one and enrol a new one. It can't be changed.\n");
 }
 
+function importedExtensionsNote(write: Write, short: string, extensions: readonly (OfferedExtension & { enabled: boolean })[]): void {
+  const off = extensions.filter(extension => extension.enabled && !importKeepsOn(extension)).map(extension => extension.source);
+  if (!off.length) return;
+  write(`${counted(off.length, "extension")} it had on came turned off, as the file that names ${off.length === 1 ? "it" : "them"} is anyone's to change: turn on each one you trust ("pikibun mesh accept ${short} NAME").\n`);
+  for (const source of off) write(`  ${source}\n               ${extensionOfferName(source)}\n`);
+}
+
 const DASHED = "\u0000";
 const named = (value: string): string => (value.startsWith(DASHED) ? value.slice(DASHED.length) : value);
 
@@ -1337,10 +1344,13 @@ export async function meshMain(given: string[], write: Write = text => { process
       const copy = await refusing(async () => copiedWorkspace(read));
       const made = await act<{ workspace: string; settings: number; extensions: number }>(context, { type: "copy", name: copy.name, settings: copy.settings, extensions: copy.extensions }, "none");
       const short = made.workspace.slice(0, 8);
+      const keys = Object.keys(copy.settings).sort();
       write(`Founded workspace ${copy.name}, with you as its first owner, as a copy of workspace ${copy.from} as it was exported on ${copy.exportedAt}.\n  ${made.workspace}\n`
         + `Carried into its log: ${counted(made.settings, "setting")} and ${counted(made.extensions, "extension")}.\n`
+        + (keys.length ? `Its settings, as the file had them ("pikibun mesh setting ${short} KEY" shows one): ${keys.join(", ")}.\n` : "")
         + (copy.left.length ? `Not carried, as no log takes them: ${copy.left.join(", ")}.\n` : "")
         + "What its members offered of their own (hosts, credentials, MCP servers, documents, skills and plugins) isn't carried: each offers it again. Its sessions stay with the workspace they were made in.\n");
+      importedExtensionsNote(write, short, copy.extensions);
       const { person } = await mine(context);
       const others = copy.members.filter(member => member.person !== person);
       write(others.length ? `Its ${others.length} other member${others.length === 1 ? " joins" : "s join"} by a code each ("pikibun mesh invite ${short} --role ROLE"):\n` : "It had no other member.\n");
@@ -1376,6 +1386,7 @@ export async function meshMain(given: string[], write: Write = text => { process
       : `Nobody is recorded as who you were there. "pikibun mesh imported ${short} WHO MEMBER" records who became whom.\n`);
     write(taken.carried.length ? `Carried into its log: ${taken.carried.join(", ")}.\n` : "Nothing of its settings was carried into its log.\n");
     if (taken.left.length) write(`Not carried, and kept beside this host's logs as the file had them: ${taken.left.join(", ")}.\n`);
+    importedExtensionsNote(write, short, taken.extensions);
     return;
   }
   if (command === "setting" && (takes(2) || takes(3))) {

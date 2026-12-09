@@ -1,4 +1,4 @@
-import { parseWorkspaceExtension } from "./host-extensions.js";
+import { defaultExtensionIntegrity, isPikiExtensionSource, parseWorkspaceExtension, starterWorkspaceExtensions } from "./host-extensions.js";
 import { settingKey, settingLimits, settingValue, type Json } from "./log-rules.js";
 import { extensionOfferName, extensionOfferValue, type OfferedExtension } from "./mesh-offers.js";
 import { parseToolGroupSetting, toolGroupKey } from "./mesh-sessions.js";
@@ -81,6 +81,12 @@ export function importedSettings(sections: Readonly<Record<string, unknown>>): I
   return { settings, extensions, carried: [...carried].sort(), left };
 }
 
+export function importKeepsOn(extension: OfferedExtension): boolean {
+  return isPikiExtensionSource(extension.source)
+    || (starterWorkspaceExtensions.includes(extension.source) && extension.integrity === defaultExtensionIntegrity[extension.source]);
+}
+
 export function importedExtensionOffers(extensions: ImportedSettings["extensions"], founder: string, id: () => string): WorkspaceOffer[] {
-  return extensions.map(({ enabled, ...extension }) => ({ id: id(), member: founder, name: extensionOfferName(extension.source), value: extensionOfferValue(extension), answer: enabled ? "accepted" as const : "disabled" as const, by: founder }));
+  return extensions.map(({ enabled, ...extension }) => ({ id: id(), member: founder, name: extensionOfferName(extension.source), value: extensionOfferValue(extension),
+    answer: enabled && importKeepsOn(extension) ? "accepted" as const : "disabled" as const, by: founder }));
 }

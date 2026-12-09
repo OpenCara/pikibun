@@ -789,6 +789,12 @@ keeps that safe:
 - **A copy is a new workspace.** `pikibun mesh import` founds one with its importer as first owner, who could set
   everything it carries anyway; it drops the records that would make the copy claim a Pikibun server's sessions,
   and carries no member, no member's offer and no session.
+- **An imported file doesn't choose code to run.** The file is unsigned, so whoever handed it over chose what it
+  names. Extensions other than Pikibun's own and the starter set (at the digest Pikibun gives it) come turned off, for
+  a copy and for a Pikibun server's export alike, and the command lists each with the name that turns it on
+  (`importKeepsOn` in `packages/shared/src/mesh-import.ts`; finding 130 of #654). The settings it carries are named
+  one by one, so the importer sees a network policy or repositories the file set; they are carried, as the importer,
+  an owner, could set them anyway.
 - **The command line writes `0600`**, through the running host where there is one, which writes the path its own
   user named in its control directory.
 - **Not covered:** the file is plain text, unsigned, and outlives what made it: whoever has it reads it, anyone can

@@ -120,8 +120,9 @@ What a copy carries, **Proposed**:
   takes (a key that isn't one, a value over 16 KiB) is named and left. Tool groups that name members count again
   once those members join, since a person's ID is the same in every workspace.
 - **The extensions** whose offer an owner or admin accepted or disabled, by someone still a member, offered again by
-  whoever imports, answered as they were. Where two members offered one extension, the copy has it as the log does,
-  by the same function (`workspaceExtensions`): an accepted offer counts over a disabled one.
+  whoever imports. Where two members offered one extension, the copy has it as the log does, by the same function
+  (`workspaceExtensions`): an accepted offer counts over a disabled one. Pikibun's own (`piki:`) and those a new workspace turns on itself (the starter set, at the digest Pikibun gives it) keep the answer they had; any other the file had on comes turned off (`importKeepsOn` in `packages/shared/src/mesh-import.ts`), and the command lists each with the name `pikibun mesh accept` turns it on by. The file is unsigned and anyone's to change, so it shouldn't choose code that runs in the new workspace's sessions (finding 130 of #654). The command also names every
+  setting it carried, so the importer sees what the file set (a network policy, repositories) before anyone uses it.
 - **Nothing else.** Members join by a code each: the command lists them with the roles they had, and
   `pikibun mesh invite` makes the codes. What members offered of their own (a host, a credential, an MCP server, a
   document, a skill or a plugin) goes through their own hosts, and each offers it again. Sessions stay with the
