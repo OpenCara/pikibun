@@ -54,6 +54,13 @@ else.
    unsandboxed hosts) extensions run as the owner and read the owner's files themselves, so nothing is bound.
 6. **Missing files are left out.** A path that isn't a file when the process starts (absent, a directory, unreadable)
    is left out, and the session's notices say so once.
+8. **Every sandboxed session on the host, whoever's and whichever workspace's, and the page says so.** An entry names
+   a package, not a workspace: every sandboxed session on the host that runs that package gets the file, members'
+   sessions in every workspace the host serves included, so their messages spend the API keys in it (finding 85 of
+   #654). The page's note and the list's hint now say this in so many words. Scoping an entry to workspaces is
+   **not built**: an entry is parsed with exactly three keys (`parseExtensionFiles`), so a fourth makes an older
+   connector or app refuse the host's whole configuration; it needs a decision on that compatibility and a picker on
+   the page.
 
 ## Where it lives
 

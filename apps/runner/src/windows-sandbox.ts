@@ -6,6 +6,7 @@ import { egressPort, helperMirror, type HelperBackend, type HelperContext, type 
 import { gitShimProgram, sandboxGitLauncher } from "./host-git-shim.js";
 import { NODE_HELPER, NODE_HELPER_KINDS } from "./node-helper.js";
 import { gitForWindowsRoot, SANDBOX_SHELL_HINT, sandboxNodePath, sandboxShellPath, windowsDotnetRoot } from "./platform.js";
+import { windowsSystemProgram } from "./program-path.js";
 import { mxcEntry, mxcInstallHint, validWindowsLimits, type WindowsJobLimits } from "./sandbox-backend.js";
 import type { SandboxRequest } from "./sandbox.js";
 import { WindowsJob } from "./windows-job.js";
@@ -99,8 +100,8 @@ try {
 
 export function windowsBuild(): string | undefined {
   if (process.platform !== "win32") return undefined;
-  const result = spawnSync("reg", ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "/v", "CurrentBuild"], { encoding: "utf8", windowsHide: true });
-  const ubr = spawnSync("reg", ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "/v", "UBR"], { encoding: "utf8", windowsHide: true });
+  const result = spawnSync(windowsSystemProgram("reg.exe"), ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "/v", "CurrentBuild"], { encoding: "utf8", windowsHide: true });
+  const ubr = spawnSync(windowsSystemProgram("reg.exe"), ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "/v", "UBR"], { encoding: "utf8", windowsHide: true });
   const build = /CurrentBuild\s+REG_SZ\s+(\d+)/.exec(result.stdout ?? "")?.[1];
   const update = /UBR\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(ubr.stdout ?? "")?.[1];
   return build ? `${build}${update ? `.${Number.parseInt(update, 16)}` : ""}` : undefined;

@@ -361,7 +361,7 @@ export async function askHost(directory: string, command: MeshCommand, timeoutMs
   const id = randomBytes(16).toString("base64url");
   const asked = join(folder, `${id}.ask.json`);
   const answered = join(folder, `${id}.answer.json`);
-  await createFilled(asked, JSON.stringify(command));
+  await createFilled(asked, JSON.stringify(command), true);
   const deadline = Date.now() + timeoutMs;
   try {
     while (Date.now() < deadline) {
@@ -424,7 +424,7 @@ export class MeshControl {
           if (!(error instanceof MeshError)) this.#failures.report("A mesh command failed", error);
           answer = error instanceof MeshError ? { ok: false, status: error.status, error: error.message } : { ok: false, status: 500, error: "The host couldn't do that" };
         }
-        await createFilled(join(folder, `${id}.answer.json`), JSON.stringify(answer)).catch(() => {});
+        await createFilled(join(folder, `${id}.answer.json`), JSON.stringify(answer), true).catch(() => {});
         await unlink(join(folder, name)).catch(() => {});
       }
       if (this.#handled.size > 1024) this.#handled.clear();

@@ -112,10 +112,18 @@ device key. The page reads what the browser keeps itself (Cache Storage), not by
   passed the check takes it.
 - **Signing waits, then stops.** While a worker is checked, everything the page would sign waits: `openBrowserPeer`
   takes a `guard`, and the prover it gives the client asks it before each signature and each proof
-  (`guardedProver`). A worker that fails the check, or that the page can't check (the site doesn't answer), blocks
-  the page for good: nothing more is signed with the key in it, and a warning covers it, which says that the site
-  served code that isn't Pikibun's signed build, that the code may already have used the key, and to close the page
-  and remove this browser from another of the person's devices (Settings, Profile, Devices).
+  (`guardedProver`). A worker that fails the check blocks the page for good: nothing more is signed with the key in
+  it, and a warning covers it, which says that the site served code that isn't Pikibun's signed build, that the code
+  may already have used the key, and to close the page and remove this browser from another of the person's devices
+  (Settings, Profile, Devices).
+- **A check it couldn't make isn't a compromise.** Where the page can't fetch the new `sw.js`, or the manifest to
+  check it against (no answer, or a 5xx), it tries again three times (after 1, 3 and 9 seconds), with signing still
+  waiting. Still unanswered, it stops signing on this page as a block does (`unchecked`), and says so as a check it
+  couldn't make: load the page again, and tell whoever runs the site if it happens again. It doesn't tell the person
+  to remove the browser, which a dropped connection during a release would otherwise have done for nothing. An
+  answer that isn't the worker (a 4xx), and a worker no signed build lists, still block as before. A site that
+  controls its answers can make a block look like an outage this way; it gains nothing by it, as signing stops
+  either way, and a person who keeps getting it is told to say so.
 - **A refusal is said.** A build the worker refused is said in a note at the foot of the page, which the person can
   dismiss, with the version the browser runs and why it kept it.
 - **A first visit checks nothing.** The page then came from the site, and is trusted as served, and so is the first
@@ -151,7 +159,14 @@ picks, drops and attaches files, passes with it.
 | **The site serving the browser's update one `sw.js` and the page's check another** | Caught, where the page is given the script the browser had: the page blocks. Not caught where the site gives the page the `sw.js` of a newer signed release that changed it, which a site can do only once such a release exists. |
 | **A reload that ignores the cache** (Shift-reload, Ctrl-F5) | Everything: it bypasses the worker (measured), and the page is whatever the site serves. |
 | **The worker replaced with no page of the origin open** (an update after a push, after 24 hours) | Not detected by a page. The kept worker hears `updatefound` while it runs, and tells only pages; nothing else is built. |
-| **`mesh.json`** | It names the page's relays and isn't signed. A relay reads nothing ([relays](../relays.md)); it learns who talks to whom. |
+| **`mesh.json`** | It names the page's relays and isn't signed. A relay reads nothing ([relays](../relays.md)); it learns who talks to whom. The account service's page names those relays in its `connect-src`, read as each page is served; a browser that keeps a build has the policy of the page it kept, so a relay added to `mesh.json` later reaches it with the next build (see below). |
+
+The kept policy is the price of the kept page: the site can't weaken it once a build is kept, nor widen it. So a
+relay the site's `mesh.json` names after a browser kept its build isn't in that browser's `connect-src` until it
+takes the next signed build. Such a browser leaves out the relays its page's policy doesn't name, rather than open
+its endpoint on one it can't reach, and the Relays page says which (`allowed` in `RelayPlace`, from the page's
+`mesh.json` and `relay.pikibun.com`). Reading the policy again at each check, or signing it in the manifest, would
+change that; neither is built, and choosing between them is the owner's (architecture review #654, finding 147).
 
 So the kept build makes a site that turns hostile, or is broken into, unable to change the page's code quietly: what
 it can do is replace the worker, which the person is told of on the load it happens, and which still gives the

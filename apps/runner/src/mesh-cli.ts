@@ -1,4 +1,4 @@
-import { importedSettings } from "../../../packages/shared/src/mesh-import.js";
+import { importedSettings, importKeepsOn } from "../../../packages/shared/src/mesh-import.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces } from "node:os";
@@ -17,7 +17,7 @@ import { ACCOUNT_FILE, accountCodeLink, AccountBackups, accountOrigin, accountSe
 import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
 import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
-import { offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
+import { extensionOfferName, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
 import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
@@ -97,9 +97,9 @@ You and your devices:
                           and their hosts check the gist. --gist ID names a gist you
                           made yourself, holding the line this command prints. With
                           --remove, take the claim back
-  recover PERSON ADDRESS  Make this host a device of PERSON with --recovery-code, from
+  recover PERSON ADDRESS  Make this host a device of PERSON with your recovery code, from
                           the log a host at ADDRESS keeps (any host of a workspace they
-                          are in)
+                          are in). The code is asked for unless given
   backup FILE             Write a backup of your identity to FILE, sealed with a
                           passphrase: your person's ID, your recovery code, your log,
                           and the logs of your workspaces with their members' own.
@@ -389,7 +389,12 @@ Options:
   --give                  With adopt: give the sessions that can be given
   --all                   With bring: every session that can be brought
   --session ID            With export: the session to export
-  --recovery-code CODE    With remove, recover and backup: your recovery code
+  --recovery-code -       With remove, recover and backup: ask for your recovery code, or
+                          read it from standard input where that isn't a terminal. A
+                          code given here instead of - still works, with a warning: it
+                          shows in the list of processes and the shell's history
+  --recovery-code-file PATH
+                          The same, from a file that holds the recovery code
   --passphrase-file PATH  With backup and restore, and theirs under account: a file
                           that holds the passphrase.
                           Without it, the passphrase is asked for, or read from
@@ -797,6 +802,13 @@ async function recovery(context: Context, forget: boolean): Promise<void> {
     + "It outranks every device: with it you remove a lost or stolen one and enrol a new one. It can't be changed.\n");
 }
 
+function importedExtensionsNote(write: Write, short: string, extensions: readonly (OfferedExtension & { enabled: boolean })[]): void {
+  const off = extensions.filter(extension => extension.enabled && !importKeepsOn(extension)).map(extension => extension.source);
+  if (!off.length) return;
+  write(`${counted(off.length, "extension")} it had on came turned off, as the file that names ${off.length === 1 ? "it" : "them"} is anyone's to change: turn on each one you trust ("pikibun mesh accept ${short} NAME").\n`);
+  for (const source of off) write(`  ${source}\n               ${extensionOfferName(source)}\n`);
+}
+
 const DASHED = "\u0000";
 const named = (value: string): string => (value.startsWith(DASHED) ? value.slice(DASHED.length) : value);
 
@@ -846,6 +858,35 @@ async function passphraseOf(file: string | undefined, input: () => Promise<strin
   const typed = await hidden("Passphrase: ");
   if (twice && await hidden("The same passphrase again: ") !== typed) throw new ConnectorSetupError("The two passphrases differ.");
   return typed;
+}
+
+const RECOVERY_ON_COMMAND_LINE = "pikibun: a recovery code given on the command line shows in the list of processes and in your shell's history: "
+  + "next time give --recovery-code - to be asked for it, or --recovery-code-file FILE";
+
+async function recoveryCodeOf(values: { "recovery-code"?: string; "recovery-code-file"?: string }, input: () => Promise<string>, warn: (text: string) => void): Promise<string | undefined> {
+  const given = values["recovery-code"];
+  const file = values["recovery-code-file"];
+  if (given !== undefined && file !== undefined) throw new ConnectorSetupError("Give the recovery code with --recovery-code or --recovery-code-file, not both.");
+  let code: string | undefined;
+  if (file !== undefined) {
+    const path = resolve(file);
+    const found = await stat(path).catch(() => undefined);
+    if (!found?.isFile() || found.size > 4096) throw new ConnectorSetupError(`${path} isn't a file that holds a recovery code.`);
+    code = (await readFile(path, "utf8")).split(/\r?\n/)[0]!.trim();
+  } else if (given === "-") code = (await asked(input, "Recovery code: ", true)).trim();
+  else if (given !== undefined) {
+    warn(RECOVERY_ON_COMMAND_LINE);
+    code = given;
+  }
+  if (code === "") throw new ConnectorSetupError("That recovery code is empty.");
+  return code;
+}
+
+async function backupRecoveryCode(values: { "recovery-code"?: string; "recovery-code-file"?: string; "passphrase-file"?: string }, input: () => Promise<string>): Promise<string | undefined> {
+  if (values["recovery-code"] === "-" && values["passphrase-file"] === undefined && (input !== standardInput || !process.stdin.isTTY)) {
+    throw new ConnectorSetupError("Standard input gives the passphrase here: give the recovery code with --recovery-code-file FILE, or the passphrase with --passphrase-file.");
+  }
+  return recoveryCodeOf(values, input, warnStderr);
 }
 
 async function readBackup(file: string): Promise<{ path: string; text: string }> {
@@ -901,7 +942,7 @@ async function asked(input: () => Promise<string>, question: string, secret: boo
   finally { prompt.close(); }
 }
 
-interface AccountValues { username?: string; "recovery-code"?: string; "passphrase-file"?: string; replace?: boolean }
+interface AccountValues { username?: string; "recovery-code"?: string; "recovery-code-file"?: string; "passphrase-file"?: string; replace?: boolean }
 
 async function accountCommand(context: Context, rest: readonly string[], values: AccountValues, input: () => Promise<string>, fetcher: AccountFetch): Promise<void> {
   const [what, ...more] = rest;
@@ -953,7 +994,8 @@ async function accountCommand(context: Context, rest: readonly string[], values:
   if (what === "backup" && !more.length) {
     const backups = await account(context, fetcher);
     const { logs } = await mine(context);
-    const made = await refusing(() => logs.backup(values["recovery-code"]));
+    const code = await backupRecoveryCode(values, input);
+    const made = await refusing(() => logs.backup(code));
     const existing = await refusing(() => backups.summary());
     if (existing && !values.replace) {
       throw new ConnectorSetupError(`${backups.session.origin} already keeps a backup, saved on ${existing.savedAt}. --replace puts this one in its place; on a new host, "pikibun mesh account restore" first.`);
@@ -1002,7 +1044,7 @@ export async function meshMain(given: string[], write: Write = text => { process
   const args = given.map(arg => (/^-[^-]/.test(arg) ? `${DASHED}${arg}` : arg));
   const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
-    relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
+    relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, "recovery-code-file": { type: "string" }, forget: { type: "boolean" },
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" }, session: { type: "string" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
@@ -1107,20 +1149,27 @@ export async function meshMain(given: string[], write: Write = text => { process
     const { logs } = await mine(context);
     const { state } = await logs.me();
     const device = match(state.devices, rest[0]!, item => [item.key, item.name], "device").key;
-    const announced = await act<Announced>(context, { type: "remove-device", device, ...(values["recovery-code"] === undefined ? {} : { recovery: values["recovery-code"] }) }, "dial");
+    const recovery = await recoveryCodeOf(values, input, warnStderr);
+    const announced = await act<Announced>(context, { type: "remove-device", device, ...(recovery === undefined ? {} : { recovery }) }, "dial");
     write(`Removed device ${device}. What it signed in your workspaces counts up to what this host had seen.\n${reached(announced)}\n`);
     return;
   }
   if (command === "recover" && takes(2)) {
     if (!OPERATION_ID.test(rest[0]!) || !decodeMeshAddress(rest[1])) throw new ConnectorSetupError("recover takes the person's ID and a mesh address (it starts with mesh1.) of a host that keeps their log.");
-    if (values["recovery-code"] === undefined) throw new ConnectorSetupError("recover needs --recovery-code.");
-    const recovered = await act<{ person: string }>(context, { type: "recover", code: values["recovery-code"], person: rest[0]!, from: rest[1]! }, "dial");
+    const given = await recoveryCodeOf(values, input, warnStderr);
+    if (given === undefined && (input !== standardInput || !process.stdin.isTTY)) {
+      throw new ConnectorSetupError("recover needs the recovery code: --recovery-code - asks for it, and --recovery-code-file FILE reads it from a file.");
+    }
+    const code = given ?? (await hidden("Recovery code: ")).trim();
+    if (!code) throw new ConnectorSetupError("That recovery code is empty.");
+    const recovered = await act<{ person: string }>(context, { type: "recover", code, person: rest[0]!, from: rest[1]! }, "dial");
     write(`This host is now a device of person ${recovered.person}.\n`);
     return;
   }
   if (command === "backup" && takes(1)) {
     const { logs } = await mine(context);
-    const made = await refusing(() => logs.backup(values["recovery-code"]));
+    const code = await backupRecoveryCode(values, input);
+    const made = await refusing(() => logs.backup(code));
     const sealed = await refusing(async () => sealBackup(made, await passphraseOf(values["passphrase-file"], input, true)));
     const path = resolve(rest[0]!);
     await writePrivate(path, sealed, "replace");
@@ -1341,10 +1390,13 @@ export async function meshMain(given: string[], write: Write = text => { process
       const copy = await refusing(async () => copiedWorkspace(read));
       const made = await act<{ workspace: string; settings: number; extensions: number }>(context, { type: "copy", name: copy.name, settings: copy.settings, extensions: copy.extensions }, "none");
       const short = made.workspace.slice(0, 8);
+      const keys = Object.keys(copy.settings).sort();
       write(`Founded workspace ${copy.name}, with you as its first owner, as a copy of workspace ${copy.from} as it was exported on ${copy.exportedAt}.\n  ${made.workspace}\n`
         + `Carried into its log: ${counted(made.settings, "setting")} and ${counted(made.extensions, "extension")}.\n`
+        + (keys.length ? `Its settings, as the file had them ("pikibun mesh setting ${short} KEY" shows one): ${keys.join(", ")}.\n` : "")
         + (copy.left.length ? `Not carried, as no log takes them: ${copy.left.join(", ")}.\n` : "")
         + "What its members offered of their own (hosts, credentials, MCP servers, documents, skills and plugins) isn't carried: each offers it again. Its sessions stay with the workspace they were made in.\n");
+      importedExtensionsNote(write, short, copy.extensions);
       const { person } = await mine(context);
       const others = copy.members.filter(member => member.person !== person);
       write(others.length ? `Its ${others.length} other member${others.length === 1 ? " joins" : "s join"} by a code each ("pikibun mesh invite ${short} --role ROLE"):\n` : "It had no other member.\n");
@@ -1380,6 +1432,7 @@ export async function meshMain(given: string[], write: Write = text => { process
       : `Nobody is recorded as who you were there. "pikibun mesh imported ${short} WHO MEMBER" records who became whom.\n`);
     write(taken.carried.length ? `Carried into its log: ${taken.carried.join(", ")}.\n` : "Nothing of its settings was carried into its log.\n");
     if (taken.left.length) write(`Not carried, and kept beside this host's logs as the file had them: ${taken.left.join(", ")}.\n`);
+    importedExtensionsNote(write, short, taken.extensions);
     return;
   }
   if (command === "setting" && (takes(2) || takes(3))) {

@@ -2,8 +2,9 @@ import { execFile } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
-import { basename, delimiter, join } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { writePrivate } from "../private-file.js";
+import { hostProgram, programOnPath, windowsPowerShell } from "../program-path.js";
 
 export const KEYCHAIN_FILE = "keychain.json";
 const ENVELOPE = "pikibun-sealed-v1";
@@ -15,6 +16,26 @@ const SERVICE = "pikibun-host";
 const ACCOUNT = /^[A-Za-z0-9_-]{22}$/;
 const BLOB = /^[A-Za-z0-9+/=]{16,8192}$/;
 const POWERSHELL_WSL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+const SECURITY = "/usr/bin/security";
+
+export const SEALED_FILES: readonly { folder: readonly string[]; name: RegExp }[] = Object.freeze([
+  { folder: [], name: /^device\.json$/ },
+  { folder: ["mesh"], name: /^(host-token\.json|account\.json|notifications\.json|recovery-[A-Za-z0-9_-]+\.txt)$/ },
+  { folder: ["mesh", "backups"], name: /^(storage|key)\.json$/ },
+  { folder: ["mesh", "credentials"], name: /^[0-9a-f]{16}\.json$/ },
+  { folder: ["mesh", "mcp"], name: /^[A-Za-z0-9_-]+\.json$/ },
+  { folder: ["mesh", "sources"], name: /^[A-Za-z0-9_-]+\.json$/ },
+  { folder: ["mesh", "database"], name: /^[A-Za-z0-9_-]{43}\.json$/ },
+  { folder: ["mesh", "database-copies"], name: /^[A-Za-z0-9_-]{43}\.[0-9]{1,20}\.json$/ },
+]);
+
+export function sealedPath(directory: string, path: string): boolean {
+  const inside = relative(directory, path);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside)) return false;
+  const parts = inside.split(sep);
+  const name = parts.pop()!;
+  return SEALED_FILES.some(entry => entry.folder.length === parts.length && entry.folder.every((part, index) => part === parts[index]) && entry.name.test(name));
+}
 
 export type KeychainKind = "macos-keychain" | "windows-dpapi" | "secret-service";
 
@@ -41,7 +62,7 @@ export const keychainNames: Record<KeychainKind, string> = {
 export type Run = (program: string, args: readonly string[], input?: string) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 export const run: Run = (program, args, input) => new Promise(resolve => {
-  const child = execFile(program, [...args], { timeout: COMMAND_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+  const child = execFile(hostProgram(program), [...args], { timeout: COMMAND_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
     const code = error ? (typeof (error as NodeJS.ErrnoException & { code?: unknown }).code === "number" ? (error as unknown as { code: number }).code : -1) : 0;
     resolve({ code, stdout: String(stdout), stderr: String(stderr) });
   });
@@ -62,22 +83,22 @@ const account = (): string => randomBytes(16).toString("base64url");
 export function macosKeychain(exec: Run = run): Keychain {
   return {
     kind: "macos-keychain", name: keychainNames["macos-keychain"],
-    async available() { return process.platform === "darwin" && (await exec("security", ["list-keychains"])).code === 0; },
+    async available() { return process.platform === "darwin" && (await exec(SECURITY, ["list-keychains"])).code === 0; },
     async save(key) {
       const record = { kind: "macos-keychain" as const, account: account() };
-      const done = await exec("security", ["-i"], `add-generic-password -U -a ${record.account} -s ${SERVICE} -l ${SERVICE}-state-key -w ${Buffer.from(key).toString("base64")}\n`);
+      const done = await exec(SECURITY, ["-i"], `add-generic-password -U -a ${record.account} -s ${SERVICE} -l ${SERVICE}-state-key -w ${Buffer.from(key).toString("base64")}\n`);
       if (done.code !== 0) throw new Error(`The macOS keychain refused to keep the key: ${done.stderr.trim().slice(0, 200)}`);
       return record;
     },
     async load(record) {
       if (record.kind !== "macos-keychain") throw new Error("That key isn't in the macOS keychain");
-      const found = await exec("security", ["find-generic-password", "-a", record.account, "-s", SERVICE, "-w"]);
+      const found = await exec(SECURITY, ["find-generic-password", "-a", record.account, "-s", SERVICE, "-w"]);
       const key = found.code === 0 ? decoded(found.stdout) : undefined;
       if (!key) throw new Error(`The macOS keychain didn't give this host's key: unlock the login keychain, or allow Pikibun to read it (${found.stderr.trim().slice(0, 200) || "no answer"})`);
       return key;
     },
     async forget(record) {
-      if (record.kind === "macos-keychain") await exec("security", ["delete-generic-password", "-a", record.account, "-s", SERVICE]);
+      if (record.kind === "macos-keychain") await exec(SECURITY, ["delete-generic-password", "-a", record.account, "-s", SERVICE]);
     },
   };
 }
@@ -91,10 +112,9 @@ export function inWsl(): boolean {
 }
 
 export function powershell(): string | undefined {
-  if (process.platform === "win32") return "powershell.exe";
+  if (process.platform === "win32") return windowsPowerShell();
   if (!inWsl()) return undefined;
-  const onPath = (process.env.PATH ?? "").split(delimiter).map(folder => join(folder, "powershell.exe")).find(path => existsSync(path));
-  return onPath ?? (existsSync(POWERSHELL_WSL) ? POWERSHELL_WSL : undefined);
+  return programOnPath("powershell.exe") ?? (existsSync(POWERSHELL_WSL) ? POWERSHELL_WSL : undefined);
 }
 
 export function windowsDpapi(exec: Run = run, program: string | undefined = powershell()): Keychain {
@@ -238,9 +258,11 @@ export class StateSeal {
     return this.#key.key;
   }
 
-  async seal(name: string, text: string): Promise<string> {
+  async seal(path: string, text: string): Promise<string> {
     const record = await this.record();
-    return record ? sealWith(await this.#keyOf(record), name, text) : text;
+    if (!record) return text;
+    if (!sealedPath(this.#directory, path)) throw new Error(`${path} isn't in the list of files this host seals (SEALED_FILES), so "keychain off" wouldn't open it again`);
+    return sealWith(await this.#keyOf(record), basename(path), text);
   }
 
   async open(name: string, text: string): Promise<string> {
@@ -256,7 +278,7 @@ export class StateSeal {
   }
 
   async write(path: string, text: string, mode: "create" | "replace"): Promise<boolean> {
-    return writePrivate(path, await this.seal(basename(path), text), mode);
+    return writePrivate(path, await this.seal(path, text), mode, true);
   }
 }
 
@@ -287,16 +309,8 @@ async function listed(folder: string, pattern: RegExp): Promise<string[]> {
 }
 
 export async function sealedFiles(directory: string): Promise<string[]> {
-  const mesh = join(directory, "mesh");
-  const found = [
-    join(directory, "device.json"),
-    join(mesh, "host-token.json"), join(mesh, "account.json"), join(mesh, "notifications.json"),
-    join(mesh, "backups", "storage.json"), join(mesh, "backups", "key.json"),
-    ...await listed(mesh, /^recovery-[A-Za-z0-9_-]+\.txt$/),
-    ...await listed(join(mesh, "credentials"), /^[0-9a-f]{16}\.json$/),
-    ...await listed(join(mesh, "mcp"), /^[A-Za-z0-9_-]+\.json$/),
-    ...await listed(join(mesh, "sources"), /^[A-Za-z0-9_-]+\.json$/),
-  ];
+  const found: string[] = [];
+  for (const entry of SEALED_FILES) found.push(...await listed(join(directory, ...entry.folder), entry.name));
   const kept: string[] = [];
   for (const path of found) if (await lstat(path).then(stat => stat.isFile(), () => false)) kept.push(path);
   return kept;
@@ -324,7 +338,7 @@ export async function sealState(directory: string, keychain: Keychain): Promise<
   for (const path of await sealedFiles(directory)) {
     const text = await readFile(path, "utf8");
     if (isSealed(text)) continue;
-    await writePrivate(path, sealWith(key, basename(path), text), "replace");
+    await writePrivate(path, sealWith(key, basename(path), text), "replace", true);
     sealed++;
   }
   StateSeal.forget(directory);
@@ -338,7 +352,7 @@ export async function unsealState(directory: string, keychain: (kind: KeychainKi
   const files = await sealedFiles(directory);
   const plain = new Map<string, string>();
   for (const path of files) plain.set(path, await seal.read(path));
-  for (const [path, text] of plain) await writePrivate(path, text, "replace");
+  for (const [path, text] of plain) await writePrivate(path, text, "replace", true);
   await rm(join(directory, KEYCHAIN_FILE), { force: true });
   await keychain(record.kind).forget(record).catch(() => {});
   StateSeal.forget(directory);

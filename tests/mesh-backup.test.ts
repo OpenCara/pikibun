@@ -184,7 +184,26 @@ test("the command line writes a backup and restores it, onto a host that isn't r
   assert.ok(code && !(await readFile(file, "utf8")).includes(code));
   await run(laptop.directory, "recovery", "--forget");
   await assert.rejects(run(laptop.directory, "backup", file), /keeps no copy of your recovery code: give it/);
-  assert.doesNotMatch(await run(laptop.directory, "backup", file, "--recovery-code", code), /still keeps/);
+  const warned: string[] = [];
+  const stderr = process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => { warned.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try { assert.doesNotMatch(await run(laptop.directory, "backup", file, "--recovery-code", code), /still keeps/); }
+  finally { process.stderr.write = stderr; }
+  assert.match(warned.join(""), /a recovery code given on the command line shows in the list of processes and in your shell's history: next time give --recovery-code - to be asked for it, or --recovery-code-file FILE/,
+    "a code given as an argument still works, with a warning (finding 117 of #654)");
+  const codeFile = join(files, "recovery.txt");
+  await writeFile(codeFile, `${code}\n`, { mode: 0o600 });
+  assert.match(await run(laptop.directory, "backup", file, "--recovery-code-file", codeFile), /^Wrote a backup/, "the code is read from a file");
+  assert.deepEqual(await openBackup(await readFile(file, "utf8"), PASSPHRASE).then(opened => [opened.person, opened.recoveryCode]), [laptop.person, code]);
+  const sealedWith = join(files, "sealed-with.txt");
+  await writeFile(sealedWith, `${PASSPHRASE}\n`, { mode: 0o600 });
+  given = `${code}\n`;
+  assert.match(await run(laptop.directory, "backup", file, "--recovery-code", "-", "--passphrase-file", sealedWith), /^Wrote a backup/, "or from standard input, with - for the code");
+  await assert.rejects(run(laptop.directory, "backup", file, "--recovery-code", "-"), /Standard input gives the passphrase here: give the recovery code with --recovery-code-file FILE/);
+  await assert.rejects(run(laptop.directory, "backup", file, "--recovery-code", code, "--recovery-code-file", codeFile), /not both/);
+  await writeFile(codeFile, "\n");
+  await assert.rejects(run(laptop.directory, "backup", file, "--recovery-code-file", codeFile), /That recovery code is empty/);
+  await assert.rejects(run(laptop.directory, "backup", file, "--recovery-code-file", join(files, "absent")), /isn't a file that holds a recovery code/);
   given = "short\n";
   await assert.rejects(run(laptop.directory, "backup", file, "--recovery-code", code), /at least 12 characters/);
   given = `${PASSPHRASE}\n`;

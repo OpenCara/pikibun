@@ -138,11 +138,11 @@ test("a desktop: Xvnc on a display of its own, the program on it, and noVNC with
   await until(() => received.join("").length >= "RFB 003.008\n".length + "echo:key-event".length + big.length ? true : undefined, "a frame past 64 KiB");
   socket.close();
 
-  const handshake = (headers: string) => new Promise<string>(resolve => {
+  const handshake = (headers: string, host = `127.0.0.1:${port}`, path = "/websockify") => new Promise<string>(resolve => {
     const raw = connect(port, "127.0.0.1");
     let answer = "";
     raw.on("data", chunk => { answer += chunk.toString("latin1"); if (answer.includes("\r\n\r\n")) { raw.destroy(); resolve(answer); } });
-    raw.write(`GET /websockify HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${headers}\r\n`);
+    raw.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${headers}\r\n`);
   });
   const accepted = await handshake("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n");
   assert.match(accepted, /^HTTP\/1\.1 101 /);
@@ -150,6 +150,21 @@ test("a desktop: Xvnc on a display of its own, the program on it, and noVNC with
   assert.doesNotMatch(accepted, /Sec-WebSocket-Protocol/, "no protocol asked, none answered");
   assert.match(await handshake("Sec-WebSocket-Key: x\r\nSec-WebSocket-Version: 8\r\n"), /^HTTP\/1\.1 400 /, "only WebSocket version 13");
   assert.match(await handshake("Sec-WebSocket-Key: x\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: base64\r\n"), /^HTTP\/1\.1 400 /, "binary frames only");
+
+  const upgrade = "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+  for (const [origin, host] of [[`http://127.0.0.1:${port}`, `127.0.0.1:${port}`], [`http://localhost:${port}`, `localhost:${port}`], [`http://[::1]:${port}`, `[::1]:${port}`],
+    ["https://quiet-lake-1234.trycloudflare.com", "quiet-lake-1234.trycloudflare.com"], ["https://quiet-lake-1234.trycloudflare.com:443", "quiet-lake-1234.trycloudflare.com"]]) {
+    assert.match(await handshake(`${upgrade}Origin: ${origin}\r\n`, host), /^HTTP\/1\.1 101 /, `its own page at ${host} drives it`);
+  }
+  for (const [origin, host, why] of [
+    ["https://evil.example", `127.0.0.1:${port}`, "a page of another site, which a WebSocket's lack of CORS would let in (finding 93 of #654)"],
+    [`http://127.0.0.1:${port + 1}`, `127.0.0.1:${port}`, "another port of the same computer is another site"],
+    ["null", `127.0.0.1:${port}`, "a page with no origin, such as a file or a sandboxed frame"],
+    [`http://evil.example:${port}`, `evil.example:${port}`, "a name rebound to 127.0.0.1 (DNS rebinding), even from its own page"],
+    ["https://quiet-lake-1234.trycloudflare.com.evil.example", "quiet-lake-1234.trycloudflare.com.evil.example", "a name that only starts like the tunnel's"],
+  ]) assert.match(await handshake(`${upgrade}Origin: ${origin}\r\n`, host), /^HTTP\/1\.1 403 /, why);
+  assert.match(await handshake(upgrade, `evil.example:${port}`), /^HTTP\/1\.1 403 /, "a rebound name, with no Origin");
+  assert.match(await handshake("", `evil.example:${port}`, "/vnc.html"), /^HTTP\/1\.1 403 /, "nor any of its files under another site's name");
 
   process.kill(desktop.child.pid!, "SIGTERM");
   assert.equal(await desktop.closed, 0, desktop.output());
@@ -174,7 +189,7 @@ test("a display another desktop took is left for the next one, and a viewer that
   silent.on("data", chunk => bytes.push(chunk));
   const ended = new Promise<number>(resolve => silent.once("close", () => resolve(Date.now())));
   const started = Date.now();
-  silent.write("GET /websockify HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+  silent.write(`GET /websockify HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`);
   const closedAt = await ended;
   const received = Buffer.concat(bytes);
   assert.ok(received.includes(Buffer.from([0x89, 7, ...Buffer.from("pikibun")])), "pinged while it was quiet");
