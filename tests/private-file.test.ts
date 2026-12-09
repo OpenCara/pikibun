@@ -31,14 +31,15 @@ test("a private file is its user's alone: mode 0600, or on Windows an ACL that g
     for (const path of [replaced, created]) assert.equal((await stat(path)).mode & 0o777, 0o600, path);
     return;
   }
-  const user = await windowsUser();
+  const user: string | undefined = await windowsUser();
   assert.ok(user, "whoami names this Windows user");
+  const own: string = user;
   for (const path of [replaced, created]) {
     const sddl = await savedAcl(path, join(directory, "saved.acl"));
     assert.match(sddl, /^D:P/, `${path} inherits nothing from its folder: ${sddl}`);
-    const entries = [...sddl.matchAll(/\(([^)]*)\)/g)].map(match => match[1]!.split(";"));
-    const named = entries.map(entry => entry[5] === "LA" && user!.endsWith("-500") ? user : entry[5]);
-    assert.deepEqual(named.sort(), [user, "SY", "BA"].sort(), `only the user, SYSTEM and Administrators: ${sddl}`);
+    const entries: string[][] = [...sddl.matchAll(/\(([^)]*)\)/g)].map(match => (match[1] ?? "").split(";"));
+    const named: string[] = entries.map((entry: string[]): string => entry[5] === "LA" && own.endsWith("-500") ? own : entry[5] ?? "");
+    assert.deepEqual(named.sort(), [own, "SY", "BA"].sort(), `only the user, SYSTEM and Administrators: ${sddl}`);
     for (const entry of entries) assert.ok(entry[0] === "A" && !entry[1]!.includes("ID"), `${sddl}`);
   }
 });
