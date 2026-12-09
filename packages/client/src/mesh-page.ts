@@ -3,7 +3,7 @@ import { createMeshDoor, type MeshDoor } from "./mesh-api";
 import type { FollowedView, MeshClient } from "./mesh-client";
 import { MeshError, type MeshRelays } from "../../shared/src/mesh-endpoint";
 import { validRelayUrl } from "../../shared/src/mesh";
-import { PUBLIC_RELAYS } from "../../shared/src/mesh-relays";
+import { MOST_NAMED_RELAYS, PUBLIC_RELAYS } from "../../shared/src/mesh-relays";
 import type { MeshKeep } from "../../shared/src/mesh-storage";
 
 type Answer = { ok: true; value: unknown } | { ok: false; status: number; code: string; message: string };
@@ -19,7 +19,7 @@ async function pageRelays(): Promise<MeshRelays> {
   }
   if (named === undefined) return [...PUBLIC_RELAYS];
   if (!Array.isArray(named) || !named.length || !named.every(validRelayUrl)) throw new Error("This page's mesh.json names its relays as a list of https:// addresses, and this one doesn't.");
-  return named as string[];
+  return (named as string[]).slice(0, MOST_NAMED_RELAYS);
 }
 
 function refusal(error: unknown): Answer {

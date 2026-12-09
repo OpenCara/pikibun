@@ -85,6 +85,7 @@ export const MOST_NAMED_RELAYS = 8;
 export interface RelayPlace {
   browser?: boolean;
   plainPage?: boolean;
+  allowed?: readonly string[];
 }
 
 export function normalRelay(text: string): string | undefined {
@@ -102,6 +103,9 @@ export function relayProblem(text: string, place: RelayPlace = {}): string | und
   if (url.length > meshLimits.relayUrl) return "That address is too long";
   if (irohRelay(url)) return "That is one of iroh's public relays, which a workspace doesn't name: name relay.pikibun.com, a relay of your own, or none";
   if (place.browser && /^http:/i.test(url) && !place.plainPage) return "A page served over HTTPS reaches only a relay with a certificate: its address starts with https://";
+  if (place.browser && place.allowed && !place.allowed.some(item => (normalRelay(item) ?? item) === url)) {
+    return "This page's Content-Security-Policy doesn't let a browser reach it: whoever serves the page names it in the page's mesh.json";
+  }
   return undefined;
 }
 
