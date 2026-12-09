@@ -7,7 +7,7 @@ export {
   offeredLevels, parseChatPreference, preferredSelection, selectModel, type ChatPreference, type ChatSelection,
 } from "./chat-options";
 export {
-  activeStatuses, createViewCache, liveTiming, startLiveSession, type CachedView, type LiveSession, type LiveSessionDependencies,
+  activeStatuses, createViewCache, keptLongEnough, liveTiming, startLiveSession, stillKept, type CachedView, type LiveSession, type LiveSessionDependencies,
   type LiveSessionHandlers, type StreamStatus, type ViewCache, type WatchEnd,
 } from "./live-session";
 export {

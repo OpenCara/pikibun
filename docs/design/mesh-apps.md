@@ -440,6 +440,21 @@ A screen learns of any of it through `onChange`, as before.
   and 1.5 MB at most, rewritten only when one changed) with the person they are for. When the app opens, it shows
   them at once while it asks the hosts again, and replaces them with what they answer. Another person's are never
   shown, and they are removed when the device's person changes or signs out.
+- **The app keeps a session it opened for an hour.** A session's view (its latest page of transcript, its queue
+  and approvals) and its record are kept with when its host last confirmed them: each view the host sends, and the
+  moment the watch ends, the app goes to the background or the session is closed while the watch was live, so the
+  hour counts from when the host was last seen, not from the last change. They are kept in memory for the 8
+  sessions opened last, and in the app's storage (`pikibun.keptSessions`, `apps/nsh/src/lib/kept-sessions.ts`) for
+  the 6 confirmed last, a million characters at most in all, as the 5 MB `Storage` that every platform has is shared with the kept
+  lists and, where an app has no data folder, its logs; a view larger than that is kept in memory only. Storage is
+  written at most every 5 seconds while a session streams, and at once when the app goes to the background. A
+  session opened while its host or the network can't be reached shows that copy instead of "Unable to open
+  session": as it was, with a **Kept copy** badge and a banner that says how long ago the host confirmed it; the
+  next view the host sends replaces it. A copy older than an hour, or stamped more than a minute ahead of the
+  device's clock, is never shown, and is dropped from storage when the app next reads or writes it. The host
+  still decides who may read a session: a 401, 403 or 404 forgets the copy at once, in memory and in storage, and
+  like the lists, copies are another person's to nobody else and removed when the device's person changes or
+  signs out. `liveTiming.keptMs` in `packages/client/src/live-session.ts` is the hour.
 - **The app chooses a session's ID**, from 128 random bits, so that asking twice starts one session
   ([what a request names](mesh-sessions.md#what-a-request-names)).
 - **`view()` keeps a session's view current**: it applies what the host says changed, and where that doesn't fit
@@ -464,6 +479,9 @@ A screen learns of any of it through `onChange`, as before.
   connection lasts, [even once it may no longer read that log](#where-it-is-reached).
 - **An app that was removed keeps the logs it had.** It is given nothing signed after, as a removed host isn't
   ([who is given a log](mesh-hosts.md#who-is-given-a-log)).
+- **An app keeps the transcripts it showed in its storage for up to an hour**, readable by whoever reads that
+  storage, as its key is. A copy past its hour stays on the device until the app next opens; a person removed from a workspace keeps
+  reading a copy taken before, on a device that can't reach the host, until the hour is up.
 - **A peer may open streams that nobody reads**, up to what iroh's handshake allows: the two-way ones beyond the
   16 being answered, and one-way ones, which the endpoint never takes. What they hold is what iroh's flow control
   lets a peer send unread, which wasn't measured. Only a backing that sets `streams` before the handshake keeps a

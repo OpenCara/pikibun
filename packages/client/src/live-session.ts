@@ -10,6 +10,7 @@ export const activeStatuses = ["queued", "admitting", "running"];
 export const liveTiming = {
   firstBackoffMs: 2_000,
   maxBackoffMs: 60_000,
+  keptMs: 60 * 60_000,
 } as const;
 
 export interface LiveSessionHandlers {
@@ -17,11 +18,14 @@ export interface LiveSessionHandlers {
   view(view: SessionView | null): void;
   error(message: string): void;
   status(status: StreamStatus): void;
+  kept?(at: number | null): void;
 }
 
 export interface CachedView {
   view: SessionView;
   revision?: string;
+  session?: SessionRecord;
+  at?: number;
 }
 
 export interface ViewCache {
@@ -29,14 +33,27 @@ export interface ViewCache {
   set(sessionId: string, value: CachedView): void;
   delete(sessionId: string): void;
   clear(): void;
+  restore?(sessionId: string): Promise<CachedView | undefined>;
 }
 
-export function createViewCache(limit = 8): ViewCache {
+export function keptLongEnough(at: number, now = Date.now(), keptMs: number = liveTiming.keptMs): boolean {
+  return now >= at - 60_000 && now - at <= keptMs;
+}
+
+export function stillKept<T extends CachedView>(value: T | undefined, now = Date.now(), keptMs: number = liveTiming.keptMs): T | undefined {
+  if (!value) return undefined;
+  return value.at === undefined || keptLongEnough(value.at, now, keptMs) ? value : undefined;
+}
+
+export function createViewCache(limit = 8, keptMs: number = liveTiming.keptMs, now: () => number = Date.now): ViewCache {
   const views = new Map<string, CachedView>();
   return {
     get(sessionId) {
       const value = views.get(sessionId);
-      if (value) { views.delete(sessionId); views.set(sessionId, value); }
+      if (!value) return undefined;
+      views.delete(sessionId);
+      if (!stillKept(value, now(), keptMs)) return undefined;
+      views.set(sessionId, value);
       return value;
     },
     set(sessionId, value) {
@@ -79,6 +96,9 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
   const cached = dependencies.cache?.get(id);
   let current: SessionView | null = cached?.view ?? null;
   let revision: string | undefined = cached?.revision;
+  let record: SessionRecord | undefined = cached?.session;
+  let confirmedAt: number | undefined = cached?.at;
+  let live = false;
   let earlier: EarlierEntries = new Map();
   let watching: AbortController | undefined;
   let cancelRetry = () => {};
@@ -89,12 +109,27 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
   const reading = new Map<string, Promise<void>>();
   const running = () => !refused && !controller.signal.aborted;
 
+  function remember() {
+    if (!current) return;
+    dependencies.cache?.set(id, { view: current, ...(revision ? { revision } : {}), ...(record ? { session: record } : {}), at: confirmedAt ?? Date.now() });
+  }
+
+  function lastSeenLive() {
+    if (!live) return;
+    live = false;
+    confirmedAt = Date.now();
+    remember();
+  }
+
   function showView(view: SessionView, at: string | undefined) {
     earlier = carryEarlier(earlier, current, view);
     current = view;
     revision = at;
-    dependencies.cache?.set(id, { view, ...(at ? { revision: at } : {}) });
+    live = true;
+    confirmedAt = Date.now();
+    remember();
     handlers.view(withEarlier(view, earlier));
+    handlers.kept?.(null);
     handlers.error("");
   }
 
@@ -102,8 +137,12 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
     refused = true;
     current = null;
     revision = undefined;
+    record = undefined;
+    confirmedAt = undefined;
+    live = false;
     earlier = new Map();
     dependencies.cache?.delete(id);
+    handlers.kept?.(null);
     watching?.abort();
     cancelRetry();
     handlers.session(null);
@@ -118,7 +157,11 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
     loading = true;
     try {
       const found = await dependencies.api<{ session: SessionRecord }>(base, { signal: controller.signal });
-      if (running()) handlers.session(found.session);
+      if (running()) {
+        record = found.session;
+        handlers.session(found.session);
+        remember();
+      }
     } catch (reason) {
       if (!running()) return;
       if (reason instanceof ApiError && [401, 403, 404].includes(reason.status)) refuse(errorMessage(reason));
@@ -156,6 +199,7 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
       watching = undefined;
       if (!running() || end.status === STOPPED) return;
       if (end.status === 401 || end.status === 403 || end.status === 404) return refuse(end.reason);
+      lastSeenLive();
       handlers.error(end.reason);
       retry();
     }, reason => {
@@ -163,6 +207,7 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
       watching = undefined;
       if (!running() || mine.signal.aborted) return;
       if (reason instanceof ApiError && [401, 403, 404].includes(reason.status)) return refuse(errorMessage(reason));
+      lastSeenLive();
       handlers.error(errorMessage(reason));
       retry();
     }).finally(() => controller.signal.removeEventListener("abort", stop));
@@ -191,6 +236,7 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
     if (!running()) return;
     if (dependencies.hidden()) {
       cancelRetry();
+      lastSeenLive();
       const mine = watching;
       watching = undefined;
       mine?.abort();
@@ -199,7 +245,25 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
     void load();
     watch();
   });
-  if (current) handlers.view(current);
+  function showKept(at: number | undefined) {
+    if (!current) return;
+    if (record) handlers.session(record);
+    handlers.view(withEarlier(current, earlier));
+    handlers.kept?.(at ?? null);
+  }
+  if (current) showKept(confirmedAt);
+  else if (dependencies.cache?.restore) {
+    void dependencies.cache.restore(id).then(found => {
+      const usable = stillKept(found);
+      if (!usable || !running() || current) return;
+      current = usable.view;
+      revision = usable.revision;
+      confirmedAt = usable.at;
+      if (!record) record = usable.session;
+      else remember();
+      showKept(confirmedAt);
+    }, () => undefined);
+  }
   void load();
   watch();
 
@@ -217,6 +281,7 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
       return pending;
     },
     stop() {
+      if (running()) lastSeenLive();
       controller.abort();
       watching?.abort();
       cancelRetry();

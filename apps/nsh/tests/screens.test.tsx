@@ -1,6 +1,6 @@
 import { encodeMeshCode } from "../../../packages/shared/src/mesh";
 import { describe, expect, open, test } from "nsh/test";
-import { ORIGIN, server, sessionRecord, signedIn, workspace } from "./fixtures";
+import { ORIGIN, server, sessionRecord, signedIn, view, workspace } from "./fixtures";
 
 describe("an invite link", () => {
   const invitation = encodeMeshCode({ kind: "join", address: { device: "h".repeat(43), relay: "https://relay.example/" }, secret: "s".repeat(32), workspace: "w".repeat(43) });
@@ -105,6 +105,58 @@ describe("the lists the device kept", () => {
     }) });
     await app.waitFor("label:Try again");
     expect(app.shows("id:session-row-k1")).toBe(false);
+  });
+});
+
+describe("a session the device kept", () => {
+  const kept = (person: string, minutesAgo: number) => ({
+    "pikibun.keptSessions": JSON.stringify({ person, sessions: { s1: { at: Date.now() - minutesAgo * 60_000, text: JSON.stringify({ view, revision: "r1", session: sessionRecord }) } } }),
+  });
+  const away = (status = 502) => server({
+    [`GET ${ORIGIN}/api/sessions/s1`]: { status, body: { error: { code: status === 404 ? "not_found" : "host_unreachable", message: status === 404 ? "This host has no such session for you." : "ada-mac can't be reached." } } },
+    [`GET ${ORIGIN}/api/sessions/s1/view`]: { status, body: { error: { code: status === 404 ? "not_found" : "host_unreachable", message: status === 404 ? "This host has no such session for you." : "ada-mac can't be reached." } } },
+  });
+
+  test("shows its copy while the host can't be reached, saying so and how old it is", async () => {
+    const app = await open("../TestApp.tsx", { storage: { ...signedIn, ...kept("u1", 10) }, platform: "macos", width: 1280, height: 820, network: away() });
+    await app.press("id:session-row-s1");
+    await app.waitFor("text:Why does the login test fail on CI?");
+    await app.waitFor("id:session-kept-copy");
+    const texts = app.texts().join("\n");
+    expect(texts).toContain("Showing the copy kept on this device");
+    expect(texts).toContain("Kept copy");
+    expect(texts).toContain("ada-mac can't be reached.");
+    expect(app.shows("text:Unable to open session")).toBe(false);
+  });
+
+  test("shows nothing it kept more than an hour ago, or for another person", async () => {
+    for (const storage of [kept("u1", 61), kept("someone-else", 10)]) {
+      const app = await open("../TestApp.tsx", { storage: { ...signedIn, ...storage }, platform: "macos", width: 1280, height: 820, network: away() });
+      await app.press("id:session-row-s1");
+      await app.waitFor("text:Unable to open session");
+      expect(app.shows("text:Why does the login test fail on CI?")).toBe(false);
+      expect(app.shows("id:session-kept-copy")).toBe(false);
+    }
+  });
+
+  test("forgets its copy once the host says the session isn't the person's", async () => {
+    const app = await open("../TestApp.tsx", { storage: { ...signedIn, ...kept("u1", 10) }, platform: "macos", width: 1280, height: 820, network: away(404) });
+    await app.press("id:session-row-s1");
+    await app.waitFor("text:Unable to open session");
+    await app.waitUntil(() => app.storage()["pikibun.keptSessions"] === undefined, { timeout: 10_000 });
+    expect(app.shows("text:Why does the login test fail on CI?")).toBe(false);
+  });
+
+  test("is kept as the host shows it, for its person", async () => {
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1280, height: 820, network: server() });
+    await app.press("id:session-row-s1");
+    await app.waitFor("text:Why does the login test fail on CI?");
+    await app.waitUntil(() => Boolean(app.storage()["pikibun.keptSessions"]), { timeout: 15_000 });
+    const stored = JSON.parse(app.storage()["pikibun.keptSessions"]!) as { person: string; sessions: Record<string, { at: number; text: string }> };
+    expect(stored.person).toBe("u1");
+    const copy = JSON.parse(stored.sessions.s1!.text) as { view: typeof view; session: typeof sessionRecord };
+    expect(copy.view.entries.map(entry => entry.text)).toEqual(view.entries.map(entry => entry.text));
+    expect(copy.session.title).toBe(sessionRecord.title);
   });
 });
 
