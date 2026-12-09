@@ -501,6 +501,8 @@ export class MeshClient {
 
   setName(name: string): Promise<void> { return this.#done(this.logs.set("name", name)); }
 
+  nameDevice(device: string, name: string): Promise<void> { return this.#done(this.logs.nameDevice(device, name)); }
+
   setGitIdentity(change: { name?: string | null; email?: string | null }): Promise<void> {
     return this.#done((async () => {
       if (change.name !== undefined) await this.logs.set(GIT_NAME_SETTING, change.name);

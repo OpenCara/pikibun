@@ -2,6 +2,7 @@ import { effect, signal, untracked, View } from "nsh";
 import { listedPrerequisites } from "../../../../packages/shared/src/host-prerequisites";
 import type { HostInspection, HostState, LoginMethodType, PrerequisiteFix } from "../../../../packages/shared/src/app-host-protocol";
 import { session } from "../lib/auth";
+import { segment } from "../shared";
 import { openExternal } from "../lib/links";
 import { createAction } from "../lib/resource";
 import {
@@ -432,8 +433,18 @@ function HostSection(props: { host: LocalHost }) {
     const next = untracked(newName).trim();
     if (renameAction.busy() || !next) return;
     if (next === untracked(() => host.name())) { renaming.set(false); return; }
-    const saved = await renameAction.run(async () => { host.change({ name: next }); },
-      () => `Renamed to ${next} here. Your other devices keep the name it was given when it became one of them.`);
+    let told = false;
+    const saved = await renameAction.run(async () => {
+      host.change({ name: next });
+      const device = untracked(() => (host.person() ? host.device() : undefined));
+      if (device) {
+        try {
+          await untracked(session).api(`/api/connectors/${segment(device)}`, { method: "PATCH", body: { name: next } });
+          told = true;
+        } catch { told = false; }
+      }
+    }, () => (told ? `Renamed to ${next}, here and on your other devices.`
+      : untracked(() => host.person()) ? `Renamed to ${next} here. Your other devices show the new name once the host next starts.` : `Renamed to ${next}.`));
     if (saved) renaming.set(false);
   }
   const whose = () => {
@@ -466,7 +477,7 @@ function HostSection(props: { host: LocalHost }) {
             <Button testID="this-computer-rename-save" variant="primary" label={renameAction.busy() ? "Saving…" : "Rename"} disabled={renameAction.busy() || !newName().trim()}
               onPress={() => void rename()} />
           </>}>
-          <Field label="Host name" hint={`How this app lists the host. A host that isn't one of your devices yet takes it as its device's name when it starts`}>
+          <Field label="Host name" hint="How your devices list the host">
             <TextField testID="this-computer-rename-name" value={newName()} onChange={value => newName.set(value)} maxLength={100} autoFocus onSubmit={() => void rename()} />
           </Field>
           <Feedback error={renameAction.error()} />

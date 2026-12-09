@@ -88,7 +88,6 @@ function deviceName(value: unknown): value is string {
 
 export const DEVICE_NAME_SETTING = "device-name.";
 
-/** The setting of a person's log that renames one of their devices: a device keeps the name it was enrolled with until one of them sets it. */
 export function deviceNameKey(device: string): string {
   return `${DEVICE_NAME_SETTING}${Array.from(fromBase64url(device), byte => byte.toString(16).padStart(2, "0")).join("")}`;
 }
@@ -228,9 +227,12 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     const action = actions[node]!;
     return action.type === "setting" ? action : undefined;
   });
-  for (const { device } of enrolled) {
-    const renamed = settings[deviceNameKey(device.key)];
-    if (deviceName(renamed)) device.name = renamed;
+  if (Object.keys(settings).some(key => key.startsWith(DEVICE_NAME_SETTING))) {
+    for (const { device } of enrolled) {
+      let renamed: Json | undefined;
+      try { renamed = settings[deviceNameKey(device.key)]; } catch { continue; }
+      if (deviceName(renamed)) device.name = renamed;
+    }
   }
 
   return {

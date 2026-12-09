@@ -12,7 +12,7 @@ import { MeshPreferences } from "./mesh-preferences.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
-import { USER_RULES, userLogLimits, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
+import { deviceNameKey, USER_RULES, userLogLimits, validDeviceName, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
 import { base64url, canonicalJson, fromBase64url } from "./identity.js";
 import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential, extensionOfferName, extensionOfferValue, starterExtensionOffers, workspaceExtensions, type OfferedExtension,
   bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle, mcpOfferName, mcpOfferValue, offeredMcp, type LentMcp,
@@ -37,6 +37,7 @@ const PERSON_FILE = "person.json";
 const FOLLOW_FILE = "follow.json";
 const ENROLLER_FILE = "enroller.json";
 const HOST_TOKEN_FILE = "host-token.json";
+const NAME_FILE = "name.json";
 const ADOPT_TIMEOUT = 90_000;
 const TOKEN_HOURS = 24;
 const OFFER_MINUTES = 15;
@@ -1057,6 +1058,37 @@ export class MeshLogs {
     const { person } = await this.me();
     await this.#signed(() => this.store.sign(this.signer, "user", { log: person }, { type: "setting", key, value }));
     void this.announce([person]);
+  }
+
+  async nameDevice(device: string, name: string): Promise<void> {
+    const { state } = await this.me();
+    const listed = state.devices.find(item => item.key === device);
+    if (!listed) throw new MeshError(404, "That isn't one of your devices");
+    const next = name.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+    if (!validDeviceName(next)) throw new MeshError(400, `A device's name is 1 to ${userLogLimits.name} characters`);
+    if (next !== listed.name) await this.set(deviceNameKey(device), next);
+  }
+
+  async nameSelf(): Promise<boolean> {
+    if (this.options.kind !== "host") return false;
+    const { state } = await this.me();
+    const listed = state.devices.find(item => item.key === this.device);
+    if (!listed) return false;
+    const given = this.#deviceName();
+    const last = await this.#lastName();
+    const renamed = given !== (last ?? listed.name) && given !== listed.name;
+    if (renamed) await this.nameDevice(this.device, given);
+    if (last !== given) await this.keep.write(NAME_FILE, JSON.stringify({ version: 1, name: given }));
+    return renamed;
+  }
+
+  async #lastName(): Promise<string | undefined> {
+    try {
+      const value = JSON.parse(await this.keep.read(NAME_FILE) ?? "null") as { version?: unknown; name?: unknown } | null;
+      return value?.version === 1 && typeof value.name === "string" ? value.name : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async #chosen(): Promise<Record<string, string>> {
