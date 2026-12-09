@@ -69,7 +69,7 @@ const CLAIMS_MS = 10 * 60_000;
 const PREFERENCES_MS = 60_000;
 const NOTED_MOST = 500;
 const FEED_HOSTS = 64;
-const ARCHIVE_CHILDREN_LIMIT = 100;
+const ARCHIVE_CHILDREN_LIMIT = 200;
 const LISTS_ALL_MS = 10 * 60_000;
 
 const answerName = (workspace: string, device: string, active: boolean) => `${workspace} ${device}${active ? "" : " all"}`;
@@ -649,7 +649,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const archived: string[] = [];
     let skipped = 0;
     for (const child of found.sessions) {
-      if (!child.permissions.includes("manage")) { skipped++; continue; }
+      if (!child.permissions?.includes("manage")) { skipped++; continue; }
       try { await act(child.id, "archive", {}); archived.push(child.id); }
       catch { skipped++; }
     }
