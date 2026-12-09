@@ -758,6 +758,10 @@ keeps that safe:
 - **A device key never leaves its device**: restoring enrols a new one. The passphrase and the backup's logs never
   pass through a running host's control directory; the recovery code does, as it does for `pikibun mesh recover`, and
   so do its private preferences, which the host keeps in the same state directory.
+- **The code isn't an argument.** `remove`, `recover` and `backup` take it with `--recovery-code -`, asked for without
+  echo or read from standard input, or from `--recovery-code-file`, and `recover` asks for it on a terminal when it is
+  not given. A code written as the argument itself still works, so scripts and the documented commands keep working,
+  and the command warns that it shows in the list of processes and the shell's history (finding 117 of #654).
 - **Not covered:** whoever has the file can guess passphrases offline, and whoever opens it holds the recovery code;
   a backup can't be revoked, since the code can't be changed; the passphrase's only rule is its length.
 

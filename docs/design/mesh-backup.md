@@ -62,8 +62,10 @@ One line of JSON, whose keys are in order:
 ## Making one
 
 `pikibun mesh backup FILE` reads the host's own state, whether the host runs or not, and asks it nothing. It needs
-the recovery code: the one the host saved when it made the person, or one given with `--recovery-code`, which is
-checked against the log before anything is written. The passphrase is asked twice on a terminal, without echo, or
+the recovery code: the one the host saved when it made the person, or one given with `--recovery-code -` (asked for
+on a terminal, read from standard input elsewhere, so the passphrase then comes from `--passphrase-file`) or
+`--recovery-code-file FILE`, which is checked against the log before anything is written. A code written after
+`--recovery-code` itself still works, with a warning: it shows in `ps` and the shell's history (finding 117 of #654). The passphrase is asked twice on a terminal, without echo, or
 read from standard input, or from `--passphrase-file`. The file is written `0600`, in place of one already there.
 The command then says what the backup holds, that whoever opens it holds the recovery code, and, where the host
 still keeps the code, how to forget it there: a backup kept elsewhere is what makes forgetting it safe.

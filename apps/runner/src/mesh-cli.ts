@@ -97,9 +97,9 @@ You and your devices:
                           and their hosts check the gist. --gist ID names a gist you
                           made yourself, holding the line this command prints. With
                           --remove, take the claim back
-  recover PERSON ADDRESS  Make this host a device of PERSON with --recovery-code, from
+  recover PERSON ADDRESS  Make this host a device of PERSON with your recovery code, from
                           the log a host at ADDRESS keeps (any host of a workspace they
-                          are in)
+                          are in). The code is asked for unless given
   backup FILE             Write a backup of your identity to FILE, sealed with a
                           passphrase: your person's ID, your recovery code, your log,
                           and the logs of your workspaces with their members' own.
@@ -387,7 +387,12 @@ Options:
   --give                  With adopt: give the sessions that can be given
   --all                   With bring: every session that can be brought
   --session ID            With export: the session to export
-  --recovery-code CODE    With remove, recover and backup: your recovery code
+  --recovery-code -       With remove, recover and backup: ask for your recovery code, or
+                          read it from standard input where that isn't a terminal. A
+                          code given here instead of - still works, with a warning: it
+                          shows in the list of processes and the shell's history
+  --recovery-code-file PATH
+                          The same, from a file that holds the recovery code
   --passphrase-file PATH  With backup and restore, and theirs under account: a file
                           that holds the passphrase.
                           Without it, the passphrase is asked for, or read from
@@ -852,6 +857,35 @@ async function passphraseOf(file: string | undefined, input: () => Promise<strin
   return typed;
 }
 
+const RECOVERY_ON_COMMAND_LINE = "pikibun: a recovery code given on the command line shows in the list of processes and in your shell's history: "
+  + "next time give --recovery-code - to be asked for it, or --recovery-code-file FILE";
+
+async function recoveryCodeOf(values: { "recovery-code"?: string; "recovery-code-file"?: string }, input: () => Promise<string>, warn: (text: string) => void): Promise<string | undefined> {
+  const given = values["recovery-code"];
+  const file = values["recovery-code-file"];
+  if (given !== undefined && file !== undefined) throw new ConnectorSetupError("Give the recovery code with --recovery-code or --recovery-code-file, not both.");
+  let code: string | undefined;
+  if (file !== undefined) {
+    const path = resolve(file);
+    const found = await stat(path).catch(() => undefined);
+    if (!found?.isFile() || found.size > 4096) throw new ConnectorSetupError(`${path} isn't a file that holds a recovery code.`);
+    code = (await readFile(path, "utf8")).split(/\r?\n/)[0]!.trim();
+  } else if (given === "-") code = (await asked(input, "Recovery code: ", true)).trim();
+  else if (given !== undefined) {
+    warn(RECOVERY_ON_COMMAND_LINE);
+    code = given;
+  }
+  if (code === "") throw new ConnectorSetupError("That recovery code is empty.");
+  return code;
+}
+
+async function backupRecoveryCode(values: { "recovery-code"?: string; "recovery-code-file"?: string; "passphrase-file"?: string }, input: () => Promise<string>): Promise<string | undefined> {
+  if (values["recovery-code"] === "-" && values["passphrase-file"] === undefined && (input !== standardInput || !process.stdin.isTTY)) {
+    throw new ConnectorSetupError("Standard input gives the passphrase here: give the recovery code with --recovery-code-file FILE, or the passphrase with --passphrase-file.");
+  }
+  return recoveryCodeOf(values, input, warnStderr);
+}
+
 async function readBackup(file: string): Promise<{ path: string; text: string }> {
   const path = resolve(file);
   const found = await stat(path).catch(() => undefined);
@@ -905,7 +939,7 @@ async function asked(input: () => Promise<string>, question: string, secret: boo
   finally { prompt.close(); }
 }
 
-interface AccountValues { username?: string; "recovery-code"?: string; "passphrase-file"?: string; replace?: boolean }
+interface AccountValues { username?: string; "recovery-code"?: string; "recovery-code-file"?: string; "passphrase-file"?: string; replace?: boolean }
 
 async function accountCommand(context: Context, rest: readonly string[], values: AccountValues, input: () => Promise<string>, fetcher: AccountFetch): Promise<void> {
   const [what, ...more] = rest;
@@ -957,7 +991,8 @@ async function accountCommand(context: Context, rest: readonly string[], values:
   if (what === "backup" && !more.length) {
     const backups = await account(context, fetcher);
     const { logs } = await mine(context);
-    const made = await refusing(() => logs.backup(values["recovery-code"]));
+    const code = await backupRecoveryCode(values, input);
+    const made = await refusing(() => logs.backup(code));
     const existing = await refusing(() => backups.summary());
     if (existing && !values.replace) {
       throw new ConnectorSetupError(`${backups.session.origin} already keeps a backup, saved on ${existing.savedAt}. --replace puts this one in its place; on a new host, "pikibun mesh account restore" first.`);
@@ -1006,7 +1041,7 @@ export async function meshMain(given: string[], write: Write = text => { process
   const args = given.map(arg => (/^-[^-]/.test(arg) ? `${DASHED}${arg}` : arg));
   const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
-    relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, forget: { type: "boolean" },
+    relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, "recovery-code-file": { type: "string" }, forget: { type: "boolean" },
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" }, session: { type: "string" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
@@ -1110,20 +1145,27 @@ export async function meshMain(given: string[], write: Write = text => { process
     const { logs } = await mine(context);
     const { state } = await logs.me();
     const device = match(state.devices, rest[0]!, item => [item.key, item.name], "device").key;
-    const announced = await act<Announced>(context, { type: "remove-device", device, ...(values["recovery-code"] === undefined ? {} : { recovery: values["recovery-code"] }) }, "dial");
+    const recovery = await recoveryCodeOf(values, input, warnStderr);
+    const announced = await act<Announced>(context, { type: "remove-device", device, ...(recovery === undefined ? {} : { recovery }) }, "dial");
     write(`Removed device ${device}. What it signed in your workspaces counts up to what this host had seen.\n${reached(announced)}\n`);
     return;
   }
   if (command === "recover" && takes(2)) {
     if (!OPERATION_ID.test(rest[0]!) || !decodeMeshAddress(rest[1])) throw new ConnectorSetupError("recover takes the person's ID and a mesh address (it starts with mesh1.) of a host that keeps their log.");
-    if (values["recovery-code"] === undefined) throw new ConnectorSetupError("recover needs --recovery-code.");
-    const recovered = await act<{ person: string }>(context, { type: "recover", code: values["recovery-code"], person: rest[0]!, from: rest[1]! }, "dial");
+    const given = await recoveryCodeOf(values, input, warnStderr);
+    if (given === undefined && (input !== standardInput || !process.stdin.isTTY)) {
+      throw new ConnectorSetupError("recover needs the recovery code: --recovery-code - asks for it, and --recovery-code-file FILE reads it from a file.");
+    }
+    const code = given ?? (await hidden("Recovery code: ")).trim();
+    if (!code) throw new ConnectorSetupError("That recovery code is empty.");
+    const recovered = await act<{ person: string }>(context, { type: "recover", code, person: rest[0]!, from: rest[1]! }, "dial");
     write(`This host is now a device of person ${recovered.person}.\n`);
     return;
   }
   if (command === "backup" && takes(1)) {
     const { logs } = await mine(context);
-    const made = await refusing(() => logs.backup(values["recovery-code"]));
+    const code = await backupRecoveryCode(values, input);
+    const made = await refusing(() => logs.backup(code));
     const sealed = await refusing(async () => sealBackup(made, await passphraseOf(values["passphrase-file"], input, true)));
     const path = resolve(rest[0]!);
     await writePrivate(path, sealed, "replace");
