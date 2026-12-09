@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { writePrivate } from "../private-file.js";
 import { hostProgram, programOnPath, windowsPowerShell } from "../program-path.js";
 
@@ -17,6 +17,25 @@ const ACCOUNT = /^[A-Za-z0-9_-]{22}$/;
 const BLOB = /^[A-Za-z0-9+/=]{16,8192}$/;
 const POWERSHELL_WSL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 const SECURITY = "/usr/bin/security";
+
+export const SEALED_FILES: readonly { folder: readonly string[]; name: RegExp }[] = Object.freeze([
+  { folder: [], name: /^device\.json$/ },
+  { folder: ["mesh"], name: /^(host-token\.json|account\.json|notifications\.json|recovery-[A-Za-z0-9_-]+\.txt)$/ },
+  { folder: ["mesh", "backups"], name: /^(storage|key)\.json$/ },
+  { folder: ["mesh", "credentials"], name: /^[0-9a-f]{16}\.json$/ },
+  { folder: ["mesh", "mcp"], name: /^[A-Za-z0-9_-]+\.json$/ },
+  { folder: ["mesh", "sources"], name: /^[A-Za-z0-9_-]+\.json$/ },
+  { folder: ["mesh", "database"], name: /^[A-Za-z0-9_-]{43}\.json$/ },
+  { folder: ["mesh", "database-copies"], name: /^[A-Za-z0-9_-]{43}\.[0-9]{1,20}\.json$/ },
+]);
+
+export function sealedPath(directory: string, path: string): boolean {
+  const inside = relative(directory, path);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside)) return false;
+  const parts = inside.split(sep);
+  const name = parts.pop()!;
+  return SEALED_FILES.some(entry => entry.folder.length === parts.length && entry.folder.every((part, index) => part === parts[index]) && entry.name.test(name));
+}
 
 export type KeychainKind = "macos-keychain" | "windows-dpapi" | "secret-service";
 
@@ -239,9 +258,11 @@ export class StateSeal {
     return this.#key.key;
   }
 
-  async seal(name: string, text: string): Promise<string> {
+  async seal(path: string, text: string): Promise<string> {
     const record = await this.record();
-    return record ? sealWith(await this.#keyOf(record), name, text) : text;
+    if (!record) return text;
+    if (!sealedPath(this.#directory, path)) throw new Error(`${path} isn't in the list of files this host seals (SEALED_FILES), so "keychain off" wouldn't open it again`);
+    return sealWith(await this.#keyOf(record), basename(path), text);
   }
 
   async open(name: string, text: string): Promise<string> {
@@ -257,7 +278,7 @@ export class StateSeal {
   }
 
   async write(path: string, text: string, mode: "create" | "replace"): Promise<boolean> {
-    return writePrivate(path, await this.seal(basename(path), text), mode);
+    return writePrivate(path, await this.seal(path, text), mode);
   }
 }
 
@@ -288,16 +309,8 @@ async function listed(folder: string, pattern: RegExp): Promise<string[]> {
 }
 
 export async function sealedFiles(directory: string): Promise<string[]> {
-  const mesh = join(directory, "mesh");
-  const found = [
-    join(directory, "device.json"),
-    join(mesh, "host-token.json"), join(mesh, "account.json"), join(mesh, "notifications.json"),
-    join(mesh, "backups", "storage.json"), join(mesh, "backups", "key.json"),
-    ...await listed(mesh, /^recovery-[A-Za-z0-9_-]+\.txt$/),
-    ...await listed(join(mesh, "credentials"), /^[0-9a-f]{16}\.json$/),
-    ...await listed(join(mesh, "mcp"), /^[A-Za-z0-9_-]+\.json$/),
-    ...await listed(join(mesh, "sources"), /^[A-Za-z0-9_-]+\.json$/),
-  ];
+  const found: string[] = [];
+  for (const entry of SEALED_FILES) found.push(...await listed(join(directory, ...entry.folder), entry.name));
   const kept: string[] = [];
   for (const path of found) if (await lstat(path).then(stat => stat.isFile(), () => false)) kept.push(path);
   return kept;

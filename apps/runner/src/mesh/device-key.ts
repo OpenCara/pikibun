@@ -63,7 +63,7 @@ export async function deviceKey(directory: string): Promise<DeviceKey> {
     const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as unknown as CryptoKeyPair;
     const made: DeviceFile = { version: 1, publicKey: await publicKeyOf(pair.publicKey), createdAt: new Date().toISOString(),
       privateKey: base64url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey))) };
-    await createFilled(path, await StateSeal.for(directory).seal(DEVICE_FILE, JSON.stringify(made)));
+    await createFilled(path, await StateSeal.for(directory).seal(path, JSON.stringify(made)));
   }
   throw new Error("The device key could not be made");
 }

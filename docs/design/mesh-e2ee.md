@@ -91,7 +91,9 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    answers. That is the lender's host acting as an end, as the session's host does; encryption can't change it. The
    app should say so where it offers them.
 6. **At rest on hosts and devices. Built, for hosts.** Sessions' databases and worktrees, the logs, the credentials
-   and the device key are plain files that only their user may read (`0600` in `0700` directories). A stolen or
+   and the device key are plain files that only their user may read (`0600` in `0700` directories; on Windows, the
+   secrets' files get an ACL granting their user and SYSTEM alone, and the rest are as readable as the state
+   directory, [why](security-rationale.md#a-hosts-secrets-and-backups-at-rest)). A stolen or
    imaged disk reads them all. Two things now:
    - **The disk.** `pikibun connect` and the app's host (in its log) say when they can tell the host's disk isn't
      encrypted, and how to encrypt it ([Hosts](../hosts.md#the-hosts-secrets-and-its-disk)). On a Mac,
@@ -103,7 +105,8 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    - **The secrets.** `pikibun mesh keychain on`, on a stopped host, seals its secrets with a key the operating
      system keeps (`StateSeal`): the device key, the Git tokens, the MCP servers' and document sources' sign-ins,
      the account service's session, the host's token, the S3 key of its backups' storage, its backup key, its
-     notifications' VAPID key and its person's recovery code. Each file becomes AES-256-GCM under that key, with
+     notifications' VAPID key, its person's recovery code, and the workspaces' databases and their copies, as one
+     list (`SEALED_FILES`) names them for sealing, opening and refusing a file it doesn't name. Each file becomes AES-256-GCM under that key, with
      the file's name as additional data so one can't stand in for another; `keychain.json` beside them names where
      the key is and is no secret. The key is in the macOS keychain (`security`), behind Windows' data protection
      for the current Windows user (DPAPI, through PowerShell, which WSL reaches too), or in a running Secret
@@ -111,12 +114,15 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
      sealed host starts only where its keychain answers the user it runs as (a host started at boot before a
      desktop keyring is unlocked doesn't). The record is written once the keychain gave the key back and before
      any file is sealed, so a sealing that stopped partway is finished by running it again. `pikibun mesh keychain
-     off` opens them again and drops the key. On macOS the key reaches `security` on its standard input
-     (`security -i`), never in its arguments, which other users' `ps` would show.
+     off` opens them again and drops the key. On macOS the key reaches `/usr/bin/security` on its standard input
+     (`security -i`), never in its arguments, which other users' `ps` would show; on Windows it reaches System32's
+     PowerShell the same way, named by full path so that no `powershell.exe` in the current directory takes it.
      Checked by `tests/host-secrets.test.ts`: sealed, a host starts as the same device with its tokens and
      recovery code, keeps what it adds sealed, and doesn't start where the keychain refuses; a file sealed by
-     another key or moved into another's place is refused; and, on Windows or WSL, with Windows' real data
-     protection end to end. Not checked: the macOS keychain and the Secret Service on a real desktop.
+     another key or moved into another's place is refused; no file of a sealed host holds a secret in plain; a
+     workspace's database is opened again by `keychain off`; on Windows or WSL, with Windows' real data protection
+     end to end; and, on macOS, the real keychain keeps, gives back and forgets a key (CI's macOS and Windows jobs
+     run it). The Secret Service is checked only where one answers, which CI's Linux runners don't.
    - **Not covered:** sessions' conversations and files, and the logs, stay plain files for the disk's encryption
      to protect; Pi's own credentials (`~/.pi/agent`) are Pi's; a keychain protects against a disk read elsewhere,
      not against a program running as the same user, which the keychain answers as it answers the host; and the

@@ -811,9 +811,43 @@ isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps t
   the record names.
 - **A sealed host fails rather than forgets.** Where the keychain doesn't give the key, or a sealed file doesn't
   open, the host doesn't start, and nothing it keeps is written over with a fresh one.
+- **One list says what is sealed** (`SEALED_FILES` in `apps/runner/src/mesh/sealed.ts`): `keychain on` seals what it
+  names, `keychain off` opens what it names before the key is deleted, a host's own keeping (`FileKeep`) seals by it,
+  and sealing a file it doesn't name is refused, since `keychain off` would leave that file sealed with a key that is
+  gone. A workspace's database and its copies are on it (they were sealed and not opened again before). The test
+  seals a host holding each kind of secret and reads every file in its state for one still plain; CI's macOS and
+  Windows jobs run it with the macOS keychain and Windows' DPAPI for real.
+- **The keychain's programs are named by full path**: `/usr/bin/security` on macOS, and System32's
+  `WindowsPowerShell\v1.0\powershell.exe` on Windows, which is given the key on standard input. Windows looks for a
+  program named without a folder in the current directory before `PATH` (checked on Windows 11 with Node 26: a
+  `powershell.exe` in the folder a host started in ran in place of Windows' own), so a bare name would hand the key
+  to whatever program that folder holds. The rest of the host's own programs are found the same way (below).
+- **On Windows, a private file's ACL grants its user and SYSTEM alone.** A file mode means nothing there: a file
+  takes the ACL its folder passes on, which in a state folder outside the user's profile (`C:\pikibun`, a second
+  drive) lets every user of the computer read it, and even in the profile carries whatever was granted on the folders
+  above it. Each file the host
+  writes as private (`writePrivate`: the device key, tokens, the recovery code, credentials, sign-ins, the backup
+  key) is made with `icacls` (System32's), before anything is written to it, inheriting nothing and granting full
+  control to the host's Windows user (by SID, from `whoami`) and SYSTEM. Folders keep what they inherit, so the
+  names of the files in them can be listed; sessions, logs and databases are as readable as their folder. On a
+  volume without ACLs (FAT, exFAT) the file is as readable as the folder, as before.
 - **Not covered:** a program running as the host's user asks the keychain as the host does; sessions and logs are
   as plain as the disk is; the key in Windows' data protection is as strong as the Windows user's password; and a
   host whose state is lost loses its backup key with the list of its backups.
+
+## The programs a host runs
+
+- **By full path, never from the current directory.** Windows looks for a program named without a folder in the
+  current directory (the child's working directory, or the host's) before `PATH`, so a host started in a folder, or a
+  command run in a session's worktree, a clone or a relay's folder, would run a program of that name found there. On
+  Windows that let a sandboxed session put `gh.exe` (or `az.cmd`) in its worktree for the host to run as its user,
+  where the host's owner lets CLI tools use the host's own sign-in. Windows' own programs (`powershell.exe`,
+  `taskkill`, `reg`, `icacls`, `whoami`, `cmd.exe`) are run from System32 under `SystemRoot`, and macOS's from
+  `/usr/bin`. Programs that live where their install put them (`git`, `tailscale`, `secret-tool`, `nvidia-smi`, the
+  CLI tools, `iroh-relay`) are looked for in `PATH`'s absolute folders only (`apps/runner/src/program-path.ts`),
+  never an empty, `.` or relative entry, and where `PATH` doesn't hold one, in the system's own folder (`/usr/bin`,
+  System32), where it is most likely missing, as it was before. A path given explicitly (`--iroh-relay`,
+  `PIKIBUN_CLOUDFLARED`) is taken as given.
 
 ## A backup kept by an account
 

@@ -4,13 +4,12 @@ import { logLimits } from "../../../../packages/shared/src/mesh-log.js";
 import { LogStore } from "../../../../packages/shared/src/mesh-log-store.js";
 import type { LogStorage, MeshKeep } from "../../../../packages/shared/src/mesh-storage.js";
 import { createFilled, writePrivate } from "../private-file.js";
-import { StateSeal } from "./sealed.js";
+import { sealedPath, StateSeal } from "./sealed.js";
 
 const ENTRY_FILE_LIMIT = 2 * logLimits.operationBytes;
 const FRESH_NS = 2_000_000_000n;
 const LOG_NAME = /^[A-Za-z0-9_-]{1,128}$/;
 const KEPT_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}(\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127})?$/;
-const SECRET_NAME = /^(host-token\.json|account\.json|recovery-[A-Za-z0-9_-]+\.txt)$/;
 
 async function privateDirectory(path: string): Promise<string> {
   await mkdir(path, { recursive: true, mode: 0o700 });
@@ -96,14 +95,18 @@ export class FileKeep implements MeshKeep {
     return path;
   }
 
+  #secret(name: string): boolean {
+    return sealedPath(dirname(this.directory), this.path(name));
+  }
+
   async #sealed(name: string, text: string): Promise<string> {
-    return SECRET_NAME.test(name) ? StateSeal.for(dirname(this.directory)).seal(name, text) : text;
+    return this.#secret(name) ? StateSeal.for(dirname(this.directory)).seal(this.path(name), text) : text;
   }
 
   async read(name: string): Promise<string | undefined> {
     let text: string;
     try { text = await readFile(this.path(name), "utf8"); } catch { return undefined; }
-    return SECRET_NAME.test(name) ? StateSeal.for(dirname(this.directory)).open(name, text) : text;
+    return this.#secret(name) ? StateSeal.for(dirname(this.directory)).open(name.split("/").at(-1)!, text) : text;
   }
 
   async write(name: string, text: string): Promise<void> {
