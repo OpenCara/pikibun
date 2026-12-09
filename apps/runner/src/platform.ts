@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { dirname, join } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
+import { dirname, join, win32 } from "node:path";
 import { WindowsJob } from "./windows-job.js";
 
 export const windows = process.platform === "win32";
@@ -50,6 +50,14 @@ export function sandboxShellPath(): string | undefined {
     process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "busybox", "busybox.exe"),
     root && join(root, "mingw64", "bin", "busybox.exe"),
   ]);
+}
+
+const isFile = (path: string): boolean => { try { return statSync(path).isFile(); } catch { return false; } };
+
+export function windowsDotnetRoot(env: Readonly<Record<string, string | undefined>> = process.env, exists: (path: string) => boolean = isFile): string | undefined {
+  const programs = [env.ProgramW6432, env.ProgramFiles].filter((root): root is string => !!root).map(root => win32.join(root, "dotnet"));
+  const path = (env.PATH ?? env.Path ?? "").split(";").map(item => item.trim().replace(/^"(.*)"$/, "$1")).filter(item => win32.isAbsolute(item));
+  return [env.DOTNET_ROOT, ...programs, ...path].find((root): root is string => !!root && win32.isAbsolute(root) && exists(win32.join(root, "dotnet.exe")));
 }
 
 export const SANDBOX_SHELL_HINT = "download busybox64.exe from https://frippery.org/busybox/ and save it as %LOCALAPPDATA%\\Programs\\busybox\\busybox.exe";

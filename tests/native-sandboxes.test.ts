@@ -15,7 +15,8 @@ import { startGitHttpServer } from "./helpers/git-http.js";
 import { egressPort, HelperWorkspace, type HelperBackend, type HelperContext, type HelperLaunch, type HelperLayout } from "../apps/runner/src/helper-workspace.js";
 import { NODE_HELPER, NODE_HELPER_KINDS } from "../apps/runner/src/node-helper.js";
 import { HELPER, type SandboxRequest } from "../apps/runner/src/sandbox.js";
-import { bashPath, sandboxNodePath } from "../apps/runner/src/platform.js";
+import { bashPath, sandboxNodePath, windowsDotnetRoot } from "../apps/runner/src/platform.js";
+import { bundledToolDefinitions } from "../packages/shared/src/tool-definitions.js";
 import { GIT_SHIM_MAX_DEPTH, gitShimProgram, hostGitBashScript, hostGitEnvironment, HostGitShim } from "../apps/runner/src/host-git-shim.js";
 import { realpathSync } from "node:fs";
 import { validWindowsLimits } from "../apps/runner/src/sandbox-backend.js";
@@ -648,6 +649,18 @@ test("the Windows runner and helper are valid modules, and job limits are checke
 
 test("the Windows sandbox's steps run on the connector's own Node", () => {
   assert.equal(sandboxNodePath(), process.execPath);
+});
+
+test("the Windows sandbox offers the dotnet tool, with the host's .NET SDK: DOTNET_ROOT, then Program Files, then PATH", () => {
+  const offered = bundledToolDefinitions.filter(item => item.kind === "program" && item.windowsSandbox).map(item => item.name);
+  assert.deepEqual(offered, ["node", "dotnet"]);
+  const installed = (...roots: string[]) => (path: string) => roots.some(root => path.toLowerCase() === `${root}\\dotnet.exe`.toLowerCase());
+  const env = { ProgramW6432: "C:\\Program Files", ProgramFiles: "C:\\Program Files", PATH: "C:\\Windows\\System32;\"C:\\Tools\\dotnet\";relative\\dotnet" };
+  assert.equal(windowsDotnetRoot(env, installed("C:\\Program Files\\dotnet", "C:\\Tools\\dotnet")), "C:\\Program Files\\dotnet");
+  assert.equal(windowsDotnetRoot({ ...env, DOTNET_ROOT: "D:\\sdk" }, installed("D:\\sdk", "C:\\Program Files\\dotnet")), "D:\\sdk");
+  assert.equal(windowsDotnetRoot({ ...env, DOTNET_ROOT: "D:\\gone" }, installed("C:\\Tools\\dotnet")), "C:\\Tools\\dotnet", "a quoted PATH entry counts");
+  assert.equal(windowsDotnetRoot({ ...env, DOTNET_ROOT: "relative" }, installed("relative", "relative\\dotnet")), undefined, "relative roots never count");
+  assert.equal(windowsDotnetRoot({}, () => true), undefined);
 });
 
 test("in the macOS sandbox, an installed extension runs in a process Seatbelt confines: the worktree and its own files, nothing else of the host's, no network", { skip: seatbeltMissing() }, async t => {

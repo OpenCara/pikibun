@@ -301,7 +301,7 @@ const nodeTool: ProgramToolDefinition = {
 
 function ecosystemTool(name: string, extension: string, what: string, programs: string[], examples: string, example: string,
   environment: [string, string][], path: string[], summary: { programs: string; example: string }, grammar: Record<string, ProgramGrammar> = {},
-  systemDefaults?: { variable: string; value: string }[]): ProgramToolDefinition {
+  systemDefaults?: { variable: string; value: string }[], windowsSandbox = false): ProgramToolDefinition {
   return {
     kind: "program", name, extensions: [extension],
     description: `Run ${what} in the session worktree without a shell: program is one of ${programs.join(", ")}; `
@@ -311,7 +311,7 @@ function ecosystemTool(name: string, extension: string, what: string, programs: 
       + "In the Linux sandbox, its programs are those the host installed for the whole system (the sandbox sees only its /usr): a call to one it lacks is refused, saying how the host's owner installs it. "
       + approvalSentence,
     programs, example, environment, path, ...(systemDefaults ? { systemDefaults } : {}), grammar,
-    refusal: "acts on a package registry as an account, which sessions don't have", windowsSandbox: false, summary,
+    refusal: "acts on a package registry as an account, which sessions don't have", windowsSandbox, summary,
   };
 }
 
@@ -337,7 +337,7 @@ export const bundledToolDefinitions: readonly ToolDefinition[] = Object.freeze([
     { dotnet: { refuse: [
       { words: [["nuget"], ["push", "delete"]], command: "dotnet nuget {1}" },
       { words: [["nuget"], ["add", "update"], ["source"]], anyArgument: "^(?:-p|--password)(?:[:=].*)?$", command: "dotnet nuget {1} source with a password" },
-    ] } }),
+    ] } }, undefined, true),
   ecosystemTool("make", "piki:make", "make (a Makefile's recipes are shell commands, which the card's make stands for)", ["make"], '["test"], ["-C", "build"] or ["-j4", "all"]', '["test"]',
     [], ["/usr/local/bin"], { programs: "make", example: "make {program: \"make\", args: [\"test\"], directory: \"<name>\"}" }),
   {
