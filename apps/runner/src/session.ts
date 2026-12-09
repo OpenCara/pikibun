@@ -47,7 +47,8 @@ import { runnerModels } from "./provider.js";
 import { HostWorkspace, hostOwnersSession } from "./host-workspace.js";
 import { hostSessionCertificates, proxyConfigured } from "./trust-store.js";
 import { HostGitShim } from "./host-git-shim.js";
-import { isolatedWorkspace, type SessionWorkspace } from "./workspace.js";
+import { isolatedWorkspace, type FileRange, type SessionWorkspace } from "./workspace.js";
+import type { BrowseResult } from "./file-browser.js";
 import type { SandboxBackendConfig } from "./sandbox-backend.js";
 import { HelperWorkspace } from "./helper-workspace.js";
 import { SessionResources } from "./session-resources.js";
@@ -105,7 +106,7 @@ import { DirectGit } from "./git-direct.js";
 import { egressReadServices, type ApiAccessKind, type ApiReach, type EgressGrant, type EgressRepository, type GitDirectRequest } from "../../../packages/shared/src/network.js";
 import { sessionBranch } from "../../../packages/shared/src/git-push.js";
 import type { DocumentKind, GrantSource } from "../../../packages/shared/src/sources.js";
-import { defaultHostConfig, type HostCompaction, type HostConfig, type RequiredExtension } from "../../../packages/shared/src/host-config.js";
+import { defaultHostConfig, previewBytes, previewTooLarge, type HostCompaction, type HostConfig, type RequiredExtension } from "../../../packages/shared/src/host-config.js";
 
 export type { Run } from "./session/state.js";
 export type ForkedEntry = { kind: string; model: readonly Message[] };
@@ -1813,23 +1814,29 @@ export class RunnerSession {
     this.assertTicket(ticket);
     await this.authorize(ticket.actorId, "write", ticket.policyVersion);
     const authorize = async () => { await this.authorize(ticket.actorId, "write", ticket.policyVersion); };
+    let found: BrowseResult;
     try {
-      return { path, ...await this.sandbox.browse(path, authorize) };
+      found = await this.sandbox.browse(path, authorize);
     } catch (error) {
       throw fileReadError(error);
     }
+    if (found.type === "file" && found.image && found.size > previewBytes(await this.hostConfig())) return { path, type: "file", size: found.size, truncated: true, binary: true };
+    return { path, ...found };
   }
 
   async readRange(ticket: RunnerTicket, request: MediaRangeRequest): Promise<MediaRange> {
     this.assertTicket(ticket);
     await this.authorize(ticket.actorId, "write", ticket.policyVersion);
     const authorize = async () => { await this.authorize(ticket.actorId, "write", ticket.policyVersion); };
+    let range: FileRange;
     try {
-      const range = await this.sandbox.readRange(request.path, request.offset, request.length, authorize);
-      return { size: range.size, data: range.data.toString("base64") };
+      range = await this.sandbox.readRange(request.path, request.offset, request.length, authorize);
     } catch (error) {
       throw fileReadError(error);
     }
+    const config = await this.hostConfig();
+    if (range.size > previewBytes(config)) throw new RunnerError(413, previewTooLarge(range.size, config));
+    return { size: range.size, data: range.data.toString("base64") };
   }
 
   async changes(ticket: RunnerTicket, input: unknown): Promise<LocalChanges> {

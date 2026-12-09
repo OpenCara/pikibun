@@ -126,6 +126,7 @@ How a host runs its sessions is the host's own: a file in its state directory, w
 | `ownerForgeAccess` | Whether your own sessions that run on the host reach forges with the host's own sign-ins or through the session's proxy |
 | `repositoryCache` | `off`, or a full mirror of each repository on the host for every session (`shared`) or one per session owner (`owner`); see [Repository cache](#repository-cache-preview). Applies at the host's next start |
 | `cacheWarming` | Whether sessions on the host may keep their prompt caches warm at all; a workspace's own setting is followed only where this is on |
+| `previewMiB` | The largest file of a session's worktree the app shows or plays from the host, from 1 to 256 MB, 10 MB by default: images, videos, sounds and 3D models in the **Files** tab and the chat. The host refuses a larger one. Only you change it |
 | `serviceLifetimeSeconds` | The longest a session service runs, from 5 minutes to a day, 4 hours by default: a server a session keeps running after the call that started it, such as the one the tunnel tool puts online |
 | `browser`, `tunnel`, `fakeIpTunnels` | Where the [browser](#a-browser-for-sessions) and [cloudflared](#tunnels-for-sessions) come from, and how tunnels are reached |
 | `builtinExtensions`, `requiredExtensions`, `extensionFiles`, `modelExtensions` | Pi's own extensions, the ones every session on the host runs, the files of the host shared with an extension, and the extensions whose model providers the host loads |
