@@ -518,7 +518,7 @@ export class MeshLogs {
     const offer = await this.#take(request.secret, "enrol", peer);
     if (offer.token && proven) throw new MeshError(403, "A host's token enrols a host or an app, not a browser. Ask one of your devices for a code that enrols a browser");
     if ((offer.browser === true) !== proven) {
-      throw new MeshError(403, proven ? "That code enrols a host or an app, not a browser. Ask for one that enrols a browser" : "That code enrols a browser, and nothing else. Ask for one that enrols a host or an app");
+      throw new MeshError(403, proven ? "That code enrols a host or an app, not a browser. Ask for one that enrols a browser: in the app, Settings → Profile → Devices → Enrol a browser; on a host, pikibun mesh enrol --browser" : "That code enrols a browser, and nothing else. Ask for one that enrols a host or an app");
     }
     const { person } = await this.me();
     const until = request.kind === "browser" ? { until: new Date(this.#now() + BROWSER_DAYS * 24 * 3600 * 1000).toISOString() } : {};

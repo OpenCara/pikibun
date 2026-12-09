@@ -206,6 +206,31 @@ describe("settings", () => {
     expect(app.shows("id:profile-git-waits")).toBe(true);
   });
 
+  test("Devices shows a code that enrols a host or an app, and another that enrols a browser, each with the links that work for it", async () => {
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [
+        { id: "d1", name: "Ada's iPhone", kind: "app", you: true, reached: true, removable: true },
+      ], enrolled: true, enrols: true, recovery: true, leaving: [] } },
+      [`POST ${ORIGIN}/api/me/devices/codes`]: { body: { code: "mesh-enrol1.fixture", expiresAt: "2099-01-01T00:00:00.000Z" } },
+      [`POST ${ORIGIN}/api/codes/open`]: { body: { open: true } },
+    }, { platform: "web", host: { handlers: { "page.route": "#/", "page.setRoute": null, "page.open": null, "page.base": "https://ada.example" } } });
+    await openTab(app, "profile", "devices");
+    await app.waitFor("id:enrol-browser-code-start");
+    await app.press("id:enrol-browser-code-start");
+    await app.waitFor("id:enrol-code-code");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/devices/codes`)).toEqual({ enrols: "browser" });
+    await app.waitFor("id:enrol-code-link");
+    expect(app.texts().some(text => text.includes("enrolled for seven days"))).toBe(true);
+    await app.press("id:enrol-code-close");
+    await app.waitFor("id:enrol-code-start");
+    await app.press("id:enrol-code-start");
+    await app.waitFor("id:enrol-code-code");
+    const asked = app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/me/devices/codes`).map(item => JSON.parse(item.body ?? "null"));
+    expect(asked).toEqual([{ enrols: "browser" }, { enrols: "device" }]);
+    expect(app.shows("id:enrol-code-link")).toBe(false);
+    expect(app.texts().some(text => text.includes("It enrols no browser"))).toBe(true);
+  });
+
   test("Profile's Network tab shows the person as a network by their ID, with which of their hosts this device reaches, and the relays this device uses", async () => {
     const app = await openSettings("profile", {
       [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [

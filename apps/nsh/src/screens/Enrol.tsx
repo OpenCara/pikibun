@@ -111,8 +111,9 @@ export function Enrol() {
           </If>
           <Small>
             {`Pikibun has no account to sign in to. This ${mesh()?.kind === "browser" ? "browser" : "device"} becomes one of your devices by a code that another of them shows: `
-              + "in the app under Settings → Profile → Devices → Enrol a device, or on a host with pikibun mesh enrol. Open its link here, scan its QR code, or paste it."
-              + (mesh()?.kind === "browser" ? " A browser is enrolled for seven days." : "")}
+              + (mesh()?.kind === "browser"
+                ? "in the app under Settings → Profile → Devices → Enrol a browser, or on a host with pikibun mesh enrol --browser. Open its link here, or paste it. A browser is enrolled for seven days."
+                : "in the app under Settings → Profile → Devices → Enrol a device, or on a host with pikibun mesh enrol. Open its link here, scan its QR code, or paste it.")}
           </Small>
           <If when={!opened()}>
             <Input testID="enrol-code" value={typed()} onChange={event => typed.set(event.value)} autoCapitalize="none" autoCorrect={false} masked autoComplete="off"
