@@ -1,8 +1,11 @@
 import { effect, Image, signal, Text, untracked, View } from "nsh";
 import { Editor } from "nsh/base";
 import { fileBrowserLimits, type FileEntry, type SessionFiles, type SessionRecord } from "../../../../packages/shared/src/types";
-import { REDACTED, segment } from "../shared";
+import { mediaType } from "../../../../packages/shared/src/media";
+import { errorMessage, REDACTED, segment } from "../shared";
 import { createResource } from "../lib/resource";
+import { mediaLink, type MediaLink } from "../lib/media-links";
+import { WorktreeMedia } from "../components/Media";
 import { Icon, type IconName } from "../icons";
 import { monospace, palette, radius, text } from "../theme";
 import { Banner, EmptyState, IconButton, ResourceState, Row, Segmented, Small } from "../ui";
@@ -120,6 +123,32 @@ function DirectoryListing(props: { sessionId: string; path: string; onOpen: (pat
 
 export const imageTooLarge = (file: { truncated: boolean; size: number }) => file.truncated && file.size > fileBrowserLimits.imageBytes;
 
+export function previewedMedia(path: string, file: { truncated: boolean; size: number }): "image" | "media" | null {
+  const kind = mediaType(path)?.kind;
+  if (!kind) return null;
+  if (kind !== "image") return "media";
+  return file.truncated ? "image" : null;
+}
+
+function LargeImage(props: { sessionId: string; path: string }) {
+  const link = signal<MediaLink | null>(null);
+  const error = signal("");
+  effect(() => {
+    const sessionId = props.sessionId;
+    const path = props.path;
+    let live = true;
+    link.set(null);
+    error.set("");
+    mediaLink(sessionId, path).then(value => { if (live) link.set(value); }, reason => { if (live) error.set(errorMessage(reason)); });
+    return () => { live = false; };
+  });
+  return (
+    <If when={!error()} else={<EmptyState title="Can't preview this image">{error()}</EmptyState>}>
+      <If when={link()} else={<Small>Loading…</Small>}>{current => <ImageView src={current().url} path={props.path} />}</If>
+    </If>
+  );
+}
+
 function FilePreview(props: { sessionId: string; path: string; onBack: () => void; onDirectory: (path: string) => void }) {
   const preview = createResource<{ files: SessionFiles }>(() => filesHref(props.sessionId, props.path));
   const files = () => preview.data()?.files;
@@ -146,10 +175,19 @@ function FilePreview(props: { sessionId: string; path: string; onBack: () => voi
                 </If>
               </If>
               <If when={current().image}>{image => <ImageView src={`data:${image().mimeType};base64,${image().data}`} path={props.path} />}</If>
-              <If when={current().binary}>
-                <EmptyState title={imageTooLarge(current()) ? "Too large to preview" : "No preview"}>
-                  {imageTooLarge(current()) ? `Images up to ${formatBytes(fileBrowserLimits.imageBytes)} are shown.` : "This isn't a text file or an image."}
-                </EmptyState>
+              <If when={current().binary ? previewedMedia(props.path, current()) : null}
+                else={
+                  <If when={current().binary}>
+                    <EmptyState title={imageTooLarge(current()) ? "Too large to preview" : "No preview"}>
+                      {imageTooLarge(current()) ? `Images over ${formatBytes(fileBrowserLimits.imageBytes)} are shown when their name ends in .png, .jpg, .jpeg, .gif or .webp.` : "This isn't a text file, an image, a video, a sound or a 3D model."}
+                    </EmptyState>
+                  </If>
+                }>
+                {kind => (
+                  <If when={kind() === "image"} else={<WorktreeMedia sessionId={props.sessionId} path={props.path} />}>
+                    <LargeImage sessionId={props.sessionId} path={props.path} />
+                  </If>
+                )}
               </If>
             </View>
           )}
