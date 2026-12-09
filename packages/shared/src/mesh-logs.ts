@@ -478,12 +478,13 @@ export class MeshLogs {
     return encodeMeshCode({ kind: "enrol", address: this.#reach().address(), secret: token, person });
   }
 
-  async #tokenIs(secret: string, peer: string): Promise<boolean> {
-    if (!HOST_TOKEN.test(secret) && !TOKEN_PROOF.test(secret)) return false;
-    const token = (await this.#savedToken())?.token;
-    if (token === undefined) return false;
+  async #tokenIs(secret: string, peer: string): Promise<{ token: string; expiresAt?: string } | undefined> {
+    if (!HOST_TOKEN.test(secret) && !TOKEN_PROOF.test(secret)) return undefined;
+    const saved = await this.#savedToken();
+    const token = saved?.token;
+    if (token === undefined) return undefined;
     const expected = HOST_TOKEN.test(secret) ? token : await tokenProof(token, this.device, peer, "asker");
-    return base64url(await sha256(expected)) === base64url(await sha256(secret));
+    return base64url(await sha256(expected)) === base64url(await sha256(secret)) ? { token, ...(saved?.expiresAt === undefined ? {} : { expiresAt: saved.expiresAt }) } : undefined;
   }
 
   async #tokenAnswer(proof: string, peer: string, proven: boolean): Promise<MeshResponse> {
@@ -504,9 +505,9 @@ export class MeshLogs {
   }
 
   async #take(secret: string, kind: Offer["kind"], peer: string): Promise<Offer> {
-    if (kind === "enrol" && await this.#tokenIs(secret, peer)) {
-      const saved = await this.#savedToken();
-      if (saved?.expiresAt !== undefined && !await this.keep.remove(HOST_TOKEN_FILE).catch(() => false)) {
+    const matched = kind === "enrol" ? await this.#tokenIs(secret, peer) : undefined;
+    if (matched) {
+      if (matched.expiresAt !== undefined && !await this.keep.remove(HOST_TOKEN_FILE).catch(() => false)) {
         throw new MeshError(403, "That token was used already: a host's token enrols one device. Run pikibun mesh token on the host for another");
       }
       return { kind, expiresAt: new Date(this.#now() + 60_000).toISOString(), token: true };

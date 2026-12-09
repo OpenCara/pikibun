@@ -291,7 +291,8 @@ a path that no change of network touches.
   but the one `GET`; a rebound name closed unanswered; a second host on one computer on the next port; the same host
   listed once; no host makes a token until asked.
 - An app that is nobody's finding a host and enrolling with its token, refused a wrong one, the token refused to a
-  second app and gone, another made when asked, a kept token enrolling again, a new token ending the old, and one
+  second app and gone, another made when asked, of three enrolments with one token at once one let through, a kept
+  token enrolling again, a new token ending the old, and one
   turned off ending both.
 - An app that is somebody's adding a new host, and refused for a host whose identity has another device, one in a
   workspace with others, a wrong token, and an app that is nobody's.

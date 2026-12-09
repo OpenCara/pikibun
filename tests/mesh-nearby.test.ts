@@ -256,6 +256,10 @@ test("an app that is nobody's finds a host nearby and becomes one of its person'
   assert.equal(await laptop.logs.hostToken(), undefined, "and is gone once used");
   const next = (await laptop.logs.hostToken(true))!;
   assert.equal(await tablet.enrolByToken(laptop.address(), next), laptop.person, "asked, the host makes another");
+  const pair = (await laptop.logs.hostToken(true))!;
+  const racers = await Promise.all([app(t, "First"), app(t, "Second"), app(t, "Third")]);
+  const raced = await Promise.allSettled(racers.map(racer => racer.logs.enrolAt(laptop.address(), pair)));
+  assert.equal(raced.filter(result => result.status === "fulfilled").length, 1, "of enrolments with one token at once, one is let through");
 
   const kept = (await laptop.logs.setHostToken("new", { keep: true }))!;
   const desk = await app(t, "Fay's desk");
