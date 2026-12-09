@@ -11,6 +11,11 @@ const TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 
 export async function hostGitAuthorization(remote: string, options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {}): Promise<string> {
+  const { username, password } = await hostGitCredential(remote, options);
+  return `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`;
+}
+
+export async function hostGitCredential(remote: string, options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {}): Promise<{ username: string; password: string }> {
   let url: URL;
   try { url = new URL(remote); } catch { throw new HostCredentialError("Git remote URL is invalid"); }
   const loopback = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
@@ -30,7 +35,7 @@ export async function hostGitAuthorization(remote: string, options: { env?: Node
   if (!username || !password || /[\0-\x1f\x7f:]/.test(username) || /[\0-\x1f\x7f]/.test(password)) {
     throw new HostCredentialError(`The Git credentials for ${url.host} on this host have no usable user name and password`);
   }
-  return `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`;
+  return { username, password };
 }
 
 function fill(input: string, env: NodeJS.ProcessEnv, host: string, signal?: AbortSignal): Promise<string> {
