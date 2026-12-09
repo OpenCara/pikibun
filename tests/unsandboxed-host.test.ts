@@ -106,12 +106,13 @@ test("a chosen working directory is never the home directory, what holds it, or 
     assert.equal(workspace.worktree, worktree, `${name}: a folder inside the home, beside the keys, is still chosen`);
   }
 
-  const listed = await listHostDirectories("~", { refused: [join(directory, "data")], home });
+  const listing = async (path: string) => await listHostDirectories(path, { refused: [join(directory, "data")], home }) as { usable?: boolean; entries?: { name: string }[]; problem?: string };
+  const listed = await listing("~");
   assert.equal(listed.usable, false, "the home is browsed, not chosen");
   assert.deepEqual(listed.entries?.map(entry => entry.name), ["projects", ".config"], "folders of sign-in keys aren't listed");
-  assert.equal((await listHostDirectories("~/.ssh", { refused: [], home })).problem, "refused");
-  assert.equal((await listHostDirectories("~/projects", { refused: [], home })).usable, true);
-  assert.equal((await listHostDirectories(join(directory, "home"), { refused: [], home })).usable, false, "nor what holds the home");
+  assert.equal((await listing("~/.ssh")).problem, "refused");
+  assert.equal((await listing("~/projects")).usable, true);
+  assert.equal((await listing(join(directory, "home"))).usable, false, "nor what holds the home");
 });
 
 test("a working directory under ~ is the host user's home", () => {
