@@ -29,7 +29,7 @@ function drawable(value: string): boolean {
   try { encodeQr(value); return true; } catch { return false; }
 }
 
-export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol" | "join"; for?: "any" | "app" | "browser"; what: string; warning: string; testID: string; onUsed: () => void; onClose: () => void }) {
+export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol" | "join"; for?: "any" | "app" | "browser"; what: string | ((linked: boolean) => string); warning: string; testID: string; onUsed: () => void; onClose: () => void }) {
   const now = signal(Date.now());
   const origin = signal<string | undefined>(undefined);
   void pageOrigin().then(value => origin.set(value));
@@ -51,7 +51,7 @@ export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol"
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16, alignItems: "center" }}>
           <If when={appLink() && drawable(appLink())}><QrCode value={appLink()} testID={`${props.testID}-qr`} label="QR code of the link" /></If>
           <View style={{ flex: 1, minWidth: 220, gap: 10 }}>
-            <Small>{props.what}</Small>
+            <Small testID={`${props.testID}-what`}>{typeof props.what === "function" ? props.what(Boolean(appLink())) : props.what}</Small>
             <Field label="Code"><CopyField testID={`${props.testID}-code`} value={props.code} label="Copy code" /></Field>
             <If when={webLink()}>{link => <Field label="Link for a browser"><CopyField testID={`${props.testID}-link`} value={link()} label="Copy link" /></Field>}</If>
             <Small tone="warning" testID={`${props.testID}-expiry`}>{`Works once, for ${remaining(props.expiresAt, now())} more, and only while this device stays open: it is this device that answers for it. ${props.warning}`}</Small>
@@ -111,7 +111,7 @@ function DevicesSection() {
                 onUsed={() => { code.set(null); notice.set("A device was enrolled with the code."); void devices.refresh(); }} onClose={() => code.set(null)} />
             }>
             <CodeCard testID="enrol-code" kind="enrol" for="browser" code={current().code} expiresAt={current().expiresAt}
-              what="In the browser to enrol, scan this or open its link, or open Pikibun's page there and paste the code. The browser is enrolled for seven days, and enrols no other device."
+              what={linked => `${linked ? "In the browser to enrol, scan this or open its link, or open Pikibun's page there and paste the code." : "In the browser to enrol, open Pikibun's page and paste the code."} The browser is enrolled for seven days, and enrols no other device.`}
               warning="Whoever uses it becomes one of your browsers for seven days, so show it to nobody."
               onUsed={() => { code.set(null); notice.set("A browser was enrolled with the code."); void devices.refresh(); }} onClose={() => code.set(null)} />
           </If>

@@ -231,6 +231,24 @@ describe("settings", () => {
     expect(app.texts().some(text => text.includes("It enrols no browser"))).toBe(true);
   });
 
+  test("a browser's code shown where the app has no page offers no link nor QR code, only the code to paste", async () => {
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [
+        { id: "d1", name: "Ada's Mac", kind: "app", you: true, reached: true, removable: true },
+      ], enrolled: true, enrols: true, recovery: true, leaving: [] } },
+      [`POST ${ORIGIN}/api/me/devices/codes`]: { body: { code: "mesh-enrol1.fixture", expiresAt: "2099-01-01T00:00:00.000Z" } },
+      [`POST ${ORIGIN}/api/codes/open`]: { body: { open: true } },
+    });
+    await openTab(app, "profile", "devices");
+    await app.waitFor("id:enrol-browser-code-start");
+    await app.press("id:enrol-browser-code-start");
+    await app.waitFor("id:enrol-code-code");
+    expect(app.shows("id:enrol-code-link")).toBe(false);
+    expect(app.shows("id:enrol-code-qr")).toBe(false);
+    expect(app.texts().some(text => text.startsWith("In the browser to enrol, open Pikibun's page and paste the code."))).toBe(true);
+    expect(app.texts().some(text => text.includes("scan this"))).toBe(false);
+  });
+
   test("Profile's Network tab shows the person as a network by their ID, with which of their hosts this device reaches, and the relays this device uses", async () => {
     const app = await openSettings("profile", {
       [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [
