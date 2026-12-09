@@ -14,6 +14,7 @@ export const meshLimits = {
   logOperations: 256,
   addressBytes: 2048,
   relayUrl: 300,
+  relayVouched: 1024,
   directAddresses: 16,
   connections: 64,
   streams: 16,
@@ -152,6 +153,7 @@ export type MeshRequest =
   | { type: "join-ask"; workspace: string; person: string; address: MeshAddress }
   | { type: "join-asks"; workspace: string }
   | { type: "join-refuse"; workspace: string; person: string }
+  | { type: "relay-vouch"; relay: string; devices: string[] }
   | { type: "sessions"; person: string; workspace: string; active?: true }
   | { type: "sessions-changed"; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
@@ -186,10 +188,11 @@ export type MeshBetweenRequest = Extract<MeshRequest, { type: "between" }>;
 export type MeshDatabaseRequest = Extract<MeshRequest, { type: "database" }>;
 export type MeshShareRequest = Extract<MeshRequest, { type: "share" }>;
 export type MeshSessionsChangedRequest = Extract<MeshRequest, { type: "sessions-changed" }>;
+export type MeshRelayVouchRequest = Extract<MeshRequest, { type: "relay-vouch" }>;
 export type MeshLogRequest = Exclude<MeshHandledRequest, MeshSessionRequest | MeshOwnRequest | MeshNotificationRequest | MeshThroughRequest | MeshRelayRequest | MeshBundleRequest | MeshParcelRequest | MeshLentRequest
-  | MeshBetweenRequest | MeshDatabaseRequest | MeshShareRequest | MeshSessionsChangedRequest>;
+  | MeshBetweenRequest | MeshDatabaseRequest | MeshShareRequest | MeshSessionsChangedRequest | MeshRelayVouchRequest>;
 
-export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", ...meshSessionRequestTypes, "sessions-changed", "own", "notifications", "through", "relay", "bundle", "parcel", "lent", "between", "database", "share"];
+export const meshRequestTypes: readonly MeshRequest["type"][] = [...meshEndpointRequestTypes, "logs", "log-ids", "log-ops", "log-changed", "kept", "enrol", "join", "adopt", "host-token", "join-ask", "join-asks", "join-refuse", "relay-vouch", ...meshSessionRequestTypes, "sessions-changed", "own", "notifications", "through", "relay", "bundle", "parcel", "lent", "between", "database", "share"];
 
 export const meshLargeAnswerTypes: readonly MeshRequest["type"][] = ["session", "session-create", "bundle", "parcel", "lent", "between", "database", "share"];
 
@@ -429,6 +432,10 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "join-asks" && only(input, ["type", "workspace"]) && text(input.workspace, LOG_ID)) return { type: "join-asks", workspace: input.workspace };
   if (input.type === "join-refuse" && only(input, ["type", "workspace", "person"]) && text(input.workspace, LOG_ID) && text(input.person, LOG_ID)) {
     return { type: "join-refuse", workspace: input.workspace, person: input.person };
+  }
+  if (input.type === "relay-vouch" && only(input, ["type", "relay", "devices"]) && validRelayUrl(input.relay) && Array.isArray(input.devices) && input.devices.length <= meshLimits.relayVouched
+    && input.devices.every(device => text(device, IDENTITY_KEY))) {
+    return { type: "relay-vouch", relay: input.relay, devices: [...new Set(input.devices as string[])] };
   }
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"], ["active"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
     && (input.active === undefined || input.active === true)) {
