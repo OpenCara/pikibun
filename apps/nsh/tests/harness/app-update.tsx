@@ -49,6 +49,7 @@ mount(() => (
   <View style={{ flex: 1, gap: 16, padding: 16 }}>
     <HomeUpdate />
     <Button testID="fake-download-continue" label="Continue the download" onPress={() => resume?.()} />
+    <Button testID="fake-check" label="Scheduled check" onPress={() => void updater.check()} />
     <Section title="This app"><AppUpdateRows /></Section>
     <View testID="fake-sent">
       <Each of={sent()} key="index">{line => <Text>{`sent ${line()}`}</Text>}</Each>

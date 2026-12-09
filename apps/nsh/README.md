@@ -166,7 +166,10 @@ jobs check out the whole history); a build from the repository is a development 
 `pikibun@latest`. The app asks GitHub for the repository's releases at launch and every six
 hours, takes the newest published `app-v` one (a prerelease only while it runs one), and shows it on the main page (the home
 beside the sidebar, above the chat box; above the session list in a narrow window; **Later** puts it off until the next
-launch) and under **Settings → Profile → This app**. **Update** downloads the release's package for
+launch) and under **Settings → Appearance → This app**. There **Update Pikibun automatically** (`pikibun.appAutoUpdate` in the
+app's storage; off by default) skips the offer: a check that finds a release with this computer's package downloads, installs
+and restarts by itself. It tries each release once a launch, and never by itself a release that the last launch's update didn't
+install (`pending.json` says so), so a broken update can't restart the app at every launch. **Update** downloads the release's package for
 this computer into the app's data folder (`updates/`, `capabilities.fs.write`) with a progress bar, in parts of at most
 4 MiB that the platform's own `copy /b` or `cat` joins (NSH writes at most 8 MiB at once), checks it against the SHA-256
 GitHub publishes for the asset, installs it and quits; the new version starts once the old one has gone.
@@ -213,7 +216,9 @@ Linux one against a stand-in app and checks both parse. A failed update says why
 didn't finish by the next launch says so then.
 
 The `pikibun` command isn't in the package, so an update of the app doesn't carry it: the new version's first start
-updates the app's own copy from npm ([below](#this-computer)).
+updates the app's own copy from npm ([below](#this-computer)). The update stops the local hosts as the app quits, keeping
+each one's saved resume, and the signed-in app starts them again at launch (`resumeThisComputer` in `Root.tsx`'s `Shell`),
+with the consent they ran with.
 
 ## What the React client had that this client doesn't
 

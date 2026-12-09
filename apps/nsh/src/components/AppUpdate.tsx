@@ -1,6 +1,7 @@
 import { signal, Text, View, type ViewStyle } from "nsh";
 import { Progress } from "nsh/base";
 import { appUpdate, formatBytes, isVersion, type AppUpdater, type UpdatePhase } from "../lib/app-update";
+import { Checkbox } from "../form";
 import { openExternal } from "../lib/links";
 import { TUI_UPDATE_COMMAND } from "../lib/terminal";
 import { palette, radius, text } from "../theme";
@@ -40,6 +41,7 @@ const inProgress = (updater: AppUpdater) => {
 };
 
 const UPDATE_HINT = "It downloads here, installs, and Pikibun restarts. Sessions carry on on the server; this computer's host reconnects once Pikibun is back.";
+const AUTO_HINT = "Download and install a new release as soon as Pikibun finds it, then restart. This computer's hosts start again once Pikibun is back.";
 const NO_PACKAGE_HINT = "There is no package for this computer in the release: download it from the release page.";
 
 const putOff = signal("");
@@ -146,6 +148,10 @@ export function AppUpdateRows() {
         <If when={updater.notice()}>
           <CardBody testID="app-update-notice"><Feedback notice={updater.notice()} /></CardBody>
         </If>
+        <CardBody testID="app-update-auto">
+          <Checkbox testID="app-update-auto-toggle" label="Update Pikibun automatically" hint={AUTO_HINT}
+            checked={updater.automatic()} disabled={!updater.automaticLoaded()} onChange={on => void updater.setAutomatic(on)} />
+        </CardBody>
       </If>
     </>
   );
