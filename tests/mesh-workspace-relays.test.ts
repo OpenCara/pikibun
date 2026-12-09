@@ -15,6 +15,7 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { DEFAULT_WORKSPACE_RELAYS, followsPolicy, IROH_RELAYS, parseWorkspaceRelays, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, relayProblem, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { plainRelays, RelayFollower } from "../packages/shared/src/mesh-relay-policy.js";
+import { pageAllowed } from "../packages/mesh-wasm/src/browser-peer.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
 const RELAY = "http://127.0.0.1:9/";
@@ -111,6 +112,9 @@ test("a browser keeps its page's relays where its workspaces name only relays it
   assert.deepEqual([kept.relays, kept.policy?.unusable], [[...PUBLIC_RELAYS], ["https://relay.example.com/"]], "it keeps the relay it reaches, and says which it can't use");
   const named = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS], place: { browser: true, allowed: [...PUBLIC_RELAYS, "https://relay.example.com/"] } });
   assert.deepEqual((await named.wanted()).relays, ["https://relay.example.com/"], "a page whose mesh.json names the workspace's relay follows it");
+  const many = Array.from({ length: 10 }, (_, index) => `https://r${index}.example/`);
+  assert.deepEqual(pageAllowed(many).allowed, [...PUBLIC_RELAYS, ...many.slice(0, 8)], "what a page allows is what the server's policy names: relay.pikibun.com and at most 8 of its mesh.json's");
+  assert.deepEqual(pageAllowed("default"), {}, "a browser opened with no page's relays keeps to no list");
 });
 
 test("a device opened with the public relays takes relay.pikibun.com from a workspace that chose nothing, and iroh's from one that named none", async () => {

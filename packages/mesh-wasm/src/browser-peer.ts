@@ -1,7 +1,7 @@
 import { MeshClient } from "../../client/src/mesh-client.js";
 import type { MeshReport } from "../../shared/src/mesh-endpoint.js";
 import type { DeviceProver } from "../../shared/src/mesh-keys.js";
-import { PUBLIC_RELAYS } from "../../shared/src/mesh-relays.js";
+import { MOST_NAMED_RELAYS, PUBLIC_RELAYS } from "../../shared/src/mesh-relays.js";
 import type { MeshRelays } from "../../shared/src/mesh-transport.js";
 import { BrowserDevice } from "./browser-device.js";
 import { browserStorage, type BrowserStorage } from "./browser-storage.js";
@@ -40,7 +40,7 @@ export function guardedProver(prover: DeviceProver, guard?: () => Promise<void>)
 }
 
 export function pageAllowed(relays: MeshRelays | undefined): { allowed?: string[] } {
-  return Array.isArray(relays) ? { allowed: [...new Set([...PUBLIC_RELAYS, ...relays])] } : {};
+  return Array.isArray(relays) ? { allowed: [...new Set([...PUBLIC_RELAYS, ...relays.slice(0, MOST_NAMED_RELAYS)])] } : {};
 }
 
 export async function openBrowserPeer(options: BrowserPeerOptions): Promise<BrowserPeer> {
