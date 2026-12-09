@@ -16,7 +16,7 @@ function savedAcl(path: string, saved: string): Promise<string> {
   });
 }
 
-test("a private file is its user's alone: mode 0600, or on Windows an ACL that grants only its user and SYSTEM, whatever the folder grants", async t => {
+test("a private file is its user's alone: mode 0600, or on Windows an ACL that grants only its user, SYSTEM and Administrators, whatever the folder grants", async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "private-file-")));
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const replaced = join(directory, "token.json");
@@ -37,7 +37,8 @@ test("a private file is its user's alone: mode 0600, or on Windows an ACL that g
     const sddl = await savedAcl(path, join(directory, "saved.acl"));
     assert.match(sddl, /^D:P/, `${path} inherits nothing from its folder: ${sddl}`);
     const entries = [...sddl.matchAll(/\(([^)]*)\)/g)].map(match => match[1]!.split(";"));
-    assert.deepEqual(entries.map(entry => entry[5]).sort(), [user, "SY"].sort(), `only the user and SYSTEM: ${sddl}`);
+    const named = entries.map(entry => entry[5] === "LA" && user!.endsWith("-500") ? user : entry[5]);
+    assert.deepEqual(named.sort(), [user, "SY", "BA"].sort(), `only the user, SYSTEM and Administrators: ${sddl}`);
     for (const entry of entries) assert.ok(entry[0] === "A" && !entry[1]!.includes("ID"), `${sddl}`);
   }
 });

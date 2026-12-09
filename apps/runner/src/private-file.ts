@@ -6,6 +6,7 @@ import { windowsSystemProgram } from "./program-path.js";
 
 const ACL_MS = 30_000;
 const SYSTEM = "S-1-5-18";
+const ADMINISTRATORS = "S-1-5-32-544";
 
 let user: Promise<string | undefined> | undefined;
 
@@ -23,7 +24,7 @@ export async function ownerOnlyAcl(path: string): Promise<boolean> {
   const sid = await windowsUser();
   if (!sid) return false;
   return new Promise(resolve => {
-    execFile(windowsSystemProgram("icacls.exe"), [path, "/inheritance:r", "/grant:r", `*${sid}:F`, `*${SYSTEM}:F`, "/q"], { windowsHide: true, timeout: ACL_MS },
+    execFile(windowsSystemProgram("icacls.exe"), [path, "/inheritance:r", "/grant:r", `*${sid}:F`, `*${SYSTEM}:F`, `*${ADMINISTRATORS}:F`, "/q"], { windowsHide: true, timeout: ACL_MS },
       error => resolve(!error));
   });
 }

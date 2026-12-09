@@ -92,7 +92,7 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    app should say so where it offers them.
 6. **At rest on hosts and devices. Built, for hosts.** Sessions' databases and worktrees, the logs, the credentials
    and the device key are plain files that only their user may read (`0600` in `0700` directories; on Windows, the
-   secrets' files get an ACL granting their user and SYSTEM alone, and the rest are as readable as the state
+   secrets' files get an ACL granting their user, SYSTEM and Administrators alone, and the rest are as readable as the state
    directory, [why](security-rationale.md#a-hosts-secrets-and-backups-at-rest)). A stolen or
    imaged disk reads them all. Two things now:
    - **The disk.** `pikibun connect` and the app's host (in its log) say when they can tell the host's disk isn't
