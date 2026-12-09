@@ -240,6 +240,7 @@ export class MeshEndpoint {
   #accepted = 0;
   #handshakes = 0;
   #asking = 0;
+  #answering = 0;
   #watch?: MeshWatch;
   #published?: MeshAddress;
   #closing?: Promise<void>;
@@ -333,7 +334,7 @@ export class MeshEndpoint {
   }
 
   #busy(): boolean {
-    if (this.#asking > 0) return true;
+    if (this.#asking > 0 || this.#answering > 0) return true;
     for (const link of this.#links.values()) if (link.pipes > 0 && !link.gone.signal.aborted && !link.loopback) return true;
     return false;
   }
@@ -573,6 +574,7 @@ export class MeshEndpoint {
     if (link.gone.signal.aborted) stop();
     let watching = false;
     let piping = false;
+    let answering = false;
     try {
       const head = await within(reader.line(meshLimits.messageBytes), SERVE_TIMEOUT);
       const parsed = this.#parse(head?.bytes ?? new Uint8Array());
@@ -642,6 +644,10 @@ export class MeshEndpoint {
           else await send({ type: "end", status: 200, reason: "The host ended the stream" });
         }
       } else {
+        if (!link.loopback) {
+          answering = true;
+          this.#answering++;
+        }
         const answer = "refusal" in parsed ? parsed.refusal
           : early ?? await within(this.#respond(parsed.request, link, exchange), meshSlowRequest(parsed.request) ? SLOW_SERVE_TIMEOUT : SERVE_TIMEOUT) ?? refusal(500, `This ${this.#called} gave no answer`);
         const limit = answer.type === "session" ? meshLimits.sessionAnswerBytes : meshLimits.answerBytes;
@@ -656,6 +662,7 @@ export class MeshEndpoint {
     } finally {
       if (watching) link.watches--;
       if (piping) link.pipes--;
+      if (answering) this.#answering--;
       link.gone.signal.removeEventListener("abort", stop);
       stopped.abort();
     }

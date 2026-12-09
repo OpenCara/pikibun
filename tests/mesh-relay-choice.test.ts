@@ -89,6 +89,27 @@ test("an endpoint opens again with other relays, keeping its key, once no reques
   assert.equal(app.relays(), "none");
 });
 
+test("an endpoint serving a request waits for it before it opens again, as for one it asks", bounded, async t => {
+  const holding = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const host = await opened(t, {
+    handle: async request => {
+      if (request.type === "session") {
+        started.resolve();
+        await holding.promise;
+      }
+      return { type: "session", status: 200, body: { done: true } };
+    },
+  });
+  const app = await opened(t);
+  const asking = app.request(host.address(), { type: "session", person, session, action: "view" }, { timeoutMs: 20_000 });
+  await started.promise;
+  assert.equal(await host.reopen("none", { waitMs: 300 }), false, "a request the host is carrying out isn't cut");
+  holding.resolve();
+  assert.equal((await asking).response.type, "session", "and its asker gets the answer");
+  assert.equal(await host.reopen("none"), true, "then it opens again");
+});
+
 test("an endpoint that can't open with the relays it was given opens again with the ones it had, and says why", bounded, async t => {
   const real = irohTransport();
   let refuse = false;
