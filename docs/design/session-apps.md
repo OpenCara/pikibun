@@ -74,6 +74,16 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
    no window manager: one more program to find on hosts, for an app that is usually one window; windows open at the
    top left without decorations. The viewer's page is noVNC's own `vnc.html`, asked to connect at once, scale the
    display to the frame and reconnect after a drop.
+   **Its own address only** (finding 93 of #654). In a session on the host itself, with no network namespace, the
+   port is on the host's own loopback, and a WebSocket isn't bound by CORS: any page the host's person opened could
+   have opened `ws://127.0.0.1:<port>/websockify` and driven the desktop, and a name rebound to 127.0.0.1 (DNS
+   rebinding) could have read its pages. The helper now answers only a `Host` that is a loopback name (`localhost`,
+   `*.localhost`, `127.x.x.x`, `[::1]`) or a quick tunnel's (`<name>.trycloudflare.com`, which cloudflared passes on
+   and no page can point at loopback), and opens the WebSocket only where its `Origin` is that same address, or where
+   there is no `Origin` (a program, not a page). The browser tool's Chromium and the App tab load the viewer at one of
+   those addresses, so both work as before. Still open: a program of another local user on that host reaches the
+   bridge, and `Xvnc`'s own port, which takes no password; closing that needs a secret made at each start that the
+   tunnel's gate and the browser tool both learn, or `Xvnc` on a Unix socket, which no test here runs with a real `Xvnc`.
 8. **The host's programs.** Nothing is downloaded: `Xvnc` (TigerVNC: `tigervnc-standalone-server` on Debian and Ubuntu,
    `tigervnc-server-minimal` on Fedora, `tigervnc` on Arch) and noVNC's files (`novnc`, found under `/usr/share/novnc`
    or `/usr/share/webapps/novnc`) come from the host's packages, which the sandbox sees in its read-only `/usr`. Where
@@ -98,7 +108,7 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
 | `serve.desktop` | `packages/shared/src/browser.ts` (`BrowserServe`, `desktopLimits`); `apps/runner/src/browser-command.ts` (`serveRequest`); `session/tools/browser.ts` |
 | The desktop helper | `apps/runner/src/sandbox-python/desktop.py` (`DESKTOP_DRIVER`), started by `service.py` and `browser.py`; `sandbox.ts` mounts it at `/opt/pikibun/desktop/pikibun-desktop` |
 | NVIDIA's devices | `apps/runner/src/host-config.ts` (`gpuMounts`); `tests/host-config.test.ts` |
-| Tests | `apps/nsh/tests/panel.test.tsx` (the App tab), `tests/desktop-driver.test.ts` (the helper, with a stand-in `Xvnc`), `tests/tunnel.test.ts`, `tests/static.test.ts`, `tests/sandbox-python.test.ts` |
+| Tests | `apps/nsh/tests/panel.test.tsx` (the App tab), `tests/desktop-driver.test.ts` (the helper, with a stand-in `Xvnc`, and the `Host` and `Origin` it refuses), `tests/tunnel.test.ts`, `tests/static.test.ts`, `tests/sandbox-python.test.ts` |
 
 ## Later
 
