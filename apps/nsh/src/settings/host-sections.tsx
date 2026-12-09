@@ -19,6 +19,7 @@ import { Card } from "./accounts";
 const timeouts = [30, 60, 120, 300, 600, 1800, 3600];
 const NO_LIMIT = 0;
 const lifetimes = [900, 1800, 3600, 7200, 14_400, 28_800, 43_200, 86_400];
+const previewSizes = [1, 2, 5, 10, 25, 50, 100, 256];
 
 function duration(seconds: number): string {
   if (seconds % 3600 === 0) return seconds === 3600 ? "1 hour" : `${seconds / 3600} hours`;
@@ -51,7 +52,7 @@ function gibOf(value: string): number | undefined {
 
 const configInfo = (
   <View style={{ gap: 8 }}>
-    <Note>How this host runs sessions. Its owner and admins change the command time limit and the GPU; only its owner decides whether it uses its Git credentials, keeps a repository cache or build caches, lets workspaces warm prompt caches with its model accounts, runs their sessions without the sandbox or trusts a fake-IP proxy on it.</Note>
+    <Note>How this host runs sessions. Its owner and admins change the command time limit and the GPU; only its owner decides whether it uses its Git credentials, keeps a repository cache or build caches, lets workspaces warm prompt caches with its model accounts, how large a file the app previews from its sessions, runs their sessions without the sandbox or trusts a fake-IP proxy on it.</Note>
     <Note>Running sessions pick up a change within a minute. A repository cache change applies when the host's connector next connects.</Note>
     <Note>Build caches are directories this host keeps for each workspace's declared caches (Settings → Workspaces → Build caches), which commands find through an environment variable, so tools such as ccache, Gradle or Bazel reuse earlier builds. Past the size limit, the caches holding more than their fair share lose their least recently changed files first. They never enter backups, packs or moves.</Note>
     <Note>The service lifetime bounds a session service: a server a session keeps running after the call that started it, such as the one the tunnel tool puts online. It stops then, and goes offline.</Note>
@@ -116,6 +117,8 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
   }
   const choices = () => [...new Set([...timeouts, saved().commandTimeoutSeconds])].sort((a, b) => a - b);
   const lifetimeChoices = () => [...new Set([...lifetimes, saved().serviceLifetimeSeconds])].sort((a, b) => a - b);
+  const previewKnown = () => typeof saved().previewMiB === "number";
+  const previewChoices = () => [...new Set([...previewSizes, ...(previewKnown() ? [saved().previewMiB] : [])])].sort((a, b) => a - b);
   const gpuHint = () => (capabilities().unsandboxed ? "Commands on an unsandboxed host already run on the machine itself"
     : !capabilities().gpu ? "No GPU render device found on this host (WSL's /dev/dxg or Linux render nodes)"
     : `${capabilities().gpu === "dxg" ? "WSL GPU (/dev/dxg)" : "Linux render nodes (/dev/dri)"}: rendering and compute, never the screen, windows or input`);
@@ -166,6 +169,14 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
         : "Only the host's owner changes this"}
         trailing={owner() ? <Checkbox label="Allow" testID="host-cache-warming-allow" checked={config().cacheWarming} disabled={!editable()} onChange={cacheWarming => set({ cacheWarming })} />
           : <Badge tone={saved().cacheWarming ? "success" : "neutral"}>{saved().cacheWarming ? "Allowed" : "Off"}</Badge>} />
+      <Row title="Preview size limit" testID="host-preview-size" hint={!previewKnown() ? "This host's connector predates this setting and previews images up to 2 MB in the Files tab: update it (npx pikibun@latest connect) to change it"
+        : owner() ? "The largest file of a session's worktree the app shows or plays from this host: images in the Files tab, and images, videos, sounds and 3D models in the Files tab and the chat"
+        : "Only the host's owner changes this"}
+        trailing={owner() && previewKnown()
+          ? <Select<number> compact testID="host-preview-size-select" label="Preview size limit" value={config().previewMiB} disabled={!editable()}
+            options={previewChoices().map(mib => ({ value: mib, label: `${mib} MB`, ...(mib === defaultHostConfig.previewMiB ? { hint: "Default" } : {}) }))}
+            onChange={previewMiB => set({ previewMiB })} />
+          : <Badge>{previewKnown() ? `${saved().previewMiB} MB` : "Older connector"}</Badge>} />
       <Row title="Sessions on the host" hint={capabilities().unsandboxed ? "This host runs every session without the sandbox"
         : !owner() ? "Only the host's owner changes this"
         : capabilities().ownerHostSessions ? "You may always start sessions that run directly on this machine, without the sandbox, as its user. Members you grant it under Host command access may too while this is on. Turning it off stops their commands within half a minute"
