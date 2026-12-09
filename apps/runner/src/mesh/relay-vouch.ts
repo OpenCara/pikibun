@@ -166,6 +166,7 @@ export class RelayVouching {
 
   async #vouch(): Promise<number> {
     const now = this.options.now?.() ?? Date.now();
+    if (!await this.logs.me().then(() => true, () => false)) return 0;
     const targets = await vouchTargets(this.logs);
     const named = new Set(targets.map(target => target.device));
     for (const device of [...this.#sent.keys()]) if (!named.has(device)) this.#sent.delete(device);

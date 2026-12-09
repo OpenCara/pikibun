@@ -137,7 +137,8 @@ the host that uses the relay says whom it should carry.
   that serves a relay uses it as its home where a workspace names it ([above](#a-workspaces-relays)), so its address
   is how the others find it. A host that only uses that relay answers `404`, and isn't asked again for half an hour.
 - **When**: at start, after each pull that changed a log, and every minute, sending only where what it would send
-  changed or was last sent five minutes ago or more (`RelayVouching`).
+  changed or was last sent five minutes ago or more (`RelayVouching`). A host that is nobody's device yet sends
+  nothing.
 - **Who is listened to** (`answerVouch`): only a host that serves the relay named and limits it to members; only a
   device on its own endpoint's key, not a browser's connection key; and only this host's person's devices or the
   devices, not turned off, of the members of a workspace that this host keeps, in which its person has a role, and
