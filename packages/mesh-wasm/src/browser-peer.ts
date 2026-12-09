@@ -1,7 +1,7 @@
 import { MeshClient } from "../../client/src/mesh-client.js";
 import type { MeshReport } from "../../shared/src/mesh-endpoint.js";
 import type { DeviceProver } from "../../shared/src/mesh-keys.js";
-import { MOST_NAMED_RELAYS, PUBLIC_RELAYS } from "../../shared/src/mesh-relays.js";
+import { localRelay, MOST_NAMED_RELAYS, PUBLIC_RELAYS } from "../../shared/src/mesh-relays.js";
 import type { MeshRelays } from "../../shared/src/mesh-transport.js";
 import { BrowserDevice } from "./browser-device.js";
 import { browserStorage, type BrowserStorage } from "./browser-storage.js";
@@ -51,7 +51,7 @@ export async function openBrowserPeer(options: BrowserPeerOptions): Promise<Brow
     const client = await MeshClient.open({
       transport: browserTransport(source(options.wasm) ? loadMeshWasm(options.wasm) : options.wasm), storage, name: options.name, kind: "browser", device: guardedProver(device.prover(), options.guard),
       ...(options.relays === undefined ? {} : { relays: options.relays }), ...(options.background === undefined ? {} : { background: options.background }),
-      relayPlace: { browser: true, plainPage: typeof location !== "undefined" && location.protocol === "http:", ...pageAllowed(options.relays) },
+      relayPlace: { browser: true, plainPage: typeof location !== "undefined" && location.protocol === "http:", local: typeof location !== "undefined" && localRelay(location.origin), ...pageAllowed(options.relays) },
       ...(options.syncMs === undefined ? {} : { syncMs: options.syncMs }), ...(options.report ? { report: options.report } : {}),
     });
     return {

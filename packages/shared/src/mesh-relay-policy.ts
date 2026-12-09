@@ -10,6 +10,7 @@ const PROBED_MS = 30_000;
 const PROBE_TIMEOUT_MS = 3_000;
 const ONLINE_MS = 15_000;
 const REFUSED_MS = 30 * 60_000;
+const FAILED_MS = 60_000;
 
 export async function relayAnswers(url: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<boolean> {
   const fetching = (globalThis as { fetch?: typeof fetch }).fetch;
@@ -80,6 +81,7 @@ export class RelayFollower {
   #probed?: { at: number; up: boolean };
   #refusedUntil?: number;
   #verified = false;
+  #failed?: { relays: string; until: number; waitMs: number };
 
   constructor(private readonly endpoint: Pick<MeshEndpoint, "relays" | "reopen"> & Partial<Pick<MeshEndpoint, "online">>, private readonly logs: Pick<MeshLogs, "workspaces" | "store">,
     private readonly options: RelayFollowerOptions) {}
@@ -165,9 +167,20 @@ export class RelayFollower {
           return { ...kept, relays };
         }
         if (named(relays) === named(this.endpoint.relays())) this.#again = false;
-        else {
+        else if (this.#failed?.relays === named(relays) && this.#now() < this.#failed.until) {
+          this.#again = false;
+          return { ...kept, relays: this.endpoint.relays(), reopened: false };
+        } else {
           this.#verified = false;
-          reopened = await this.endpoint.reopen(relays);
+          try { reopened = await this.endpoint.reopen(relays); }
+          catch (error) {
+            const waitMs = this.#failed?.relays === named(relays) ? Math.min(this.#failed.waitMs * 2, REFUSED_MS) : FAILED_MS;
+            this.#failed = { relays: named(relays), until: this.#now() + waitMs, waitMs };
+            this.#again = false;
+            this.options.report?.(`Opening this device's endpoint again with ${typeof relays === "string" ? relays : relays.join(", ")} failed: it keeps the relays it has, and tries those again in ${Math.round(waitMs / 60_000)} minute${waitMs === FAILED_MS ? "" : "s"}`, error);
+            return { ...kept, relays: this.endpoint.relays(), reopened: false };
+          }
+          if (reopened) this.#failed = undefined;
           this.#again = !reopened;
           if (!reopened) return { ...kept, relays, reopened };
         }
@@ -193,10 +206,12 @@ export class RelayFollower {
     const line = fallback === "unanswered" ? `relay.pikibun.com doesn't answer: it uses iroh's public relays until it does.`
       : fallback === "refused" ? `relay.pikibun.com didn't let it on (it admits Pikibun's own releases, by the token they carry): it uses iroh's public relays, and tries relay.pikibun.com again in ${REFUSED_MS / 60_000} minutes.`
       : fallback === "none-named" ? "Its workspaces name no relay: it uses iroh's public relays."
+      : policy?.unusable?.length && !policy.relays.length ? `It can't use the relays its workspaces name (${policy.unusable.join(", ")}): it uses ${shown}.`
       : !policy?.relays.length ? `No workspace of this device names relays: it uses ${shown}.`
       : `It uses the relays ${policy.from.map(item => item.name).join(" and ")} name${policy.from.length === 1 ? "s" : ""}: ${policy.relays.join(", ")}.`
         + (policy.conflict ? " Those workspaces name different relays, so it is reached at whichever of them answers first. A relay a member's host serves carries the members of all of them, which a host vouches for there; another relay may not let the members of the others through." : "")
-        + (policy.unusable?.length ? ` It can't use ${policy.unusable.join(", ")}.` : "");
+        + (policy.unusable?.length ? ` It can't use ${policy.unusable.join(", ")}.` : "")
+        + (policy.unnamed?.length ? ` ${policy.unnamed.join(" and ")} name${policy.unnamed.length === 1 ? "s" : ""} no relay: ${policy.unnamed.length === 1 ? "its" : "their"} members reach it through these relays, where those let them through, or directly.` : "");
     if (line === this.#told) return;
     this.#told = line;
     this.options.log?.(line);

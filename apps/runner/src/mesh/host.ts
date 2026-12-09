@@ -36,9 +36,15 @@ export const meshDirectory = (directory: string): string => join(directory, MESH
 export const meshLogStore = (directory: string): LogStore => fileLogStore(join(directory, MESH_DIRECTORY, "logs"));
 
 export const MESH_RELAYS_ENV = "PIKIBUN_MESH_RELAYS";
+export const LOCAL_RELAYS_ENV = "PIKIBUN_MESH_LOCAL_RELAYS";
+
+export function localRelaysAllowed(env: string | undefined = process.env[LOCAL_RELAYS_ENV]): boolean {
+  return ["on", "1", "true", "yes"].includes((env ?? "").trim().toLowerCase());
+}
 
 export interface HostMeshOptions {
   relays?: MeshRelays;
+  localRelays?: boolean;
   bind?: string;
   iroh?: Iroh;
   name?: string;
@@ -225,6 +231,7 @@ export class HostMesh {
       const own = relays ?? "default";
       mesh.#relays = new RelayFollower(endpoint, logs, {
         own: () => own,
+        place: { local: options.localRelays ?? localRelaysAllowed(), ...(served ? { trusted: [served.url] } : {}) },
         arrange: chosen => (served && chosen.includes(served.url) ? ownRelayFirst(served.url, chosen) : chosen),
         log: hooks.log ?? stderrLine, probe: url => relayAnswers(url),
         report: (context, error) => mesh.#failures.report(context, error),
@@ -273,7 +280,6 @@ export class HostMesh {
 
   async #serveNearby(options: Omit<NearbyServeOptions, "log">, fallback: string | undefined): Promise<void> {
     try {
-      await this.logs.hostToken(true);
       this.#nearby = await serveNearby(() => this.nearbyAnswer(fallback), { ...options, ...(this.hooks.log ? { log: this.hooks.log } : {}) }, () => this.localAnswer());
     } catch (error) {
       this.#failures.report("Answering the devices on this host's networks failed", error);
@@ -283,7 +289,7 @@ export class HostMesh {
   async nearbyAnswer(fallback?: string): Promise<NearbyAnswer> {
     const { state } = await this.logs.me();
     const name = state.devices.find(device => device.key === this.device)?.name ?? fallback ?? hostname();
-    return nearbyAnswer({ device: this.device, name, address: this.endpoint.address(), token: await this.logs.hostToken() !== undefined });
+    return nearbyAnswer({ device: this.device, name, address: this.endpoint.address(), token: await this.logs.takesToken() });
   }
 
   loopback(): string[] { return this.endpoint.loopback(); }

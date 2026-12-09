@@ -37,7 +37,7 @@ import { processAlive } from "./lock-file.js";
 import type { Refused } from "./mesh/allowed.js";
 import { askHost, runMeshCommand, type MeshCommand } from "./mesh/control.js";
 import { deviceKey, savedDeviceKey } from "./mesh/device-key.js";
-import { HostMesh, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
+import { HostMesh, LOCAL_RELAYS_ENV, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
 import { irohTransport, meshReporter } from "./mesh/iroh.js";
 import { HostLogs } from "./mesh/logs.js";
 import { discover } from "./mesh/nearby.js";
@@ -47,7 +47,7 @@ import type { Adoption, ServerMadeWorkspace } from "./mesh/sessions.js";
 import { FORMER_AT_ONCE, type FormerBrought, type FormerSessions } from "../../../packages/shared/src/mesh-former.js";
 import { KEYCHAIN_FILE, keychainNames, keychainOf, sealState, StateSeal, systemKeychain, unsealState } from "./mesh/sealed.js";
 import { diskEncryption, diskWarning } from "./disk-encryption.js";
-import { DEFAULT_WORKSPACE_RELAYS, relayDescription, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../../../packages/shared/src/mesh-relays.js";
+import { DEFAULT_WORKSPACE_RELAYS, localRelay, relayDescription, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../../../packages/shared/src/mesh-relays.js";
 import { ConnectorSetupError } from "./protocol.js";
 
 const HELP = `Usage: pikibun mesh <command> [options]
@@ -182,7 +182,9 @@ Workspaces:
                           The relays every device of its members uses, relay.pikibun.com
                           by default: as an owner or admin, name them by their
                           addresses, --none for none (iroh's public relays), or
-                          --clear for the default again. Without one, show them
+                          --clear for the default again. Without one, show them.
+                          --local names a relay on a local network, which only
+                          devices with PIKIBUN_MESH_LOCAL_RELAYS=on use
   offers WORKSPACE        What its members offer it (hosts and credentials), and what its
                           owners and admins answered
   accept WORKSPACE OFFER  As an owner or admin, accept an offer, named by its ID, the
@@ -641,12 +643,13 @@ export function tokenText(token: string | null, code: string | undefined, change
     return "This host's token is off: nobody connects to it with one. Devices on its networks still find it (\"pikibun connect --no-discovery\" stops that).\n"
       + "\"pikibun mesh token --new\" makes a new one.\n";
   }
-  const lasts = expiresAt ? `It works until ${expiresAt}; then "pikibun mesh token" makes another. ` : "It doesn't expire (--keep): \"pikibun mesh token --new\" makes one that does. ";
+  const lasts = expiresAt ? `It enrols one device, until ${expiresAt}; then "pikibun mesh token" makes another. `
+    : "It doesn't expire and enrols as many devices as it is given to (--keep): \"pikibun mesh token --new\" makes one that works once, for 15 minutes. ";
   return `${token}\n\n${change === "new" ? "This is a new token: the one before it no longer works. " : ""}${lasts}`
     + "An app that finds this host on its network (on the same LAN, Tailscale or ZeroTier network) connects with it: under Hosts on this network, on its first screen\n"
     + "or in Settings → Hosts. An app that is nobody's device yet becomes one of yours; one that is somebody's adds this host to their devices, if this host\n"
-    + "has no other device and shares no workspace with anyone, and this host then makes itself a new token. Until then it works as often as it\n"
-    + "is given, until \"pikibun mesh token --new\" or --off: keep it as you would a password. For an app that is yours already, a code from\n"
+    + "has no other device and shares no workspace with anyone, and this host then drops its token. Until it is used or ends, or\n"
+    + "\"pikibun mesh token --new\" or --off, keep it as you would a password. For an app that is yours already, a code from\n"
     + "it run here with \"pikibun mesh join\" does the same and leaves nothing behind.\n"
     + (code ? `\nFrom anywhere this host is reached, through its relay too, this code does the same as the token:\n${code}\n` : "\nWhile the host runs, this command also shows a code that does the same from anywhere, through its relay.\n");
 }
@@ -1051,6 +1054,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
     "passphrase-file": { type: "string" }, replace: { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
     delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" }, all: { type: "boolean" }, clear: { type: "boolean" }, none: { type: "boolean" },
+    local: { type: "boolean" },
   } });
   const values = {
     ...parsed.values, ...(parsed.values.host === undefined ? {} : { host: named(parsed.values.host) }),
@@ -1644,13 +1648,14 @@ export async function meshMain(given: string[], write: Write = text => { process
     if ((values.clear || values.none) && rest.length > 1) throw new ConnectorSetupError(`relays WORKSPACE --${values.clear ? "clear" : "none"} takes no relay.`);
     if (values.clear && values.none) throw new ConnectorSetupError("Choose --clear, for the default relay, or --none, for no relay.");
     const given = values.none ? [] : rest.slice(1);
-    const problem = values.clear ? undefined : workspaceRelaysProblem(given);
+    const problem = values.clear ? undefined : workspaceRelaysProblem(given, { local: values.local === true });
     if (problem) throw new ConnectorSetupError(`${problem}.`.replace(/\.\.$/, "."));
     const value = values.clear ? null : workspaceRelaysValue(given);
     const announced = await act<Announced>(context, { type: "setting", workspace, key: WORKSPACE_RELAYS_SETTING, value }, "dial");
     const said = !value ? `Every device of its members is reached through ${shown(DEFAULT_WORKSPACE_RELAYS)}, the default, again from when it hears of this, within a minute while it runs.`
       : !value.relays.length ? "It names no relays: its members' devices use iroh's public relays, or those another of their workspaces names, from when they hear of this."
-        : `Every device of its members is reached through ${shown(value.relays)} from when it hears of this, within a minute while it runs. Each relay must let the workspace's members through.`;
+        : `Every device of its members is reached through ${shown(value.relays)} from when it hears of this, within a minute while it runs. Each relay must let the workspace's members through.`
+          + (value.relays.some(localRelay) ? ` A device uses a relay on a local network only where it was started with ${LOCAL_RELAYS_ENV}=on; the others leave it out.` : "");
     write(`${said}\n${reached(announced)}\n`);
     return;
   }
