@@ -816,7 +816,7 @@ test("a host gives a session the network and the repositories its workspace's lo
   assert.deepEqual([push.direct, !push.direct && push.reason], [false, "This host holds no credential that pushes to that repository"]);
   assert.equal((await authority.gitDirect(mine, { bindingId: "00000000000000cc", access: "read" })).direct, false, "a repository that isn't the workspace's is read by nobody");
   assert.equal((await authority.gitDirect({ ...mine, workspace: identity("n") }, { bindingId: "00000000000000aa", access: "read" })).direct, false);
-  assert.deepEqual(await authority.apiCredential(mine, "api.github.com", "read"), { available: false, reason: "This host holds no credential for github.com: its person adds one with \"pikibun mesh credential\"", cacheSeconds: 60 });
+  assert.deepEqual(await authority.apiCredential(mine, "api.github.com", "read"), { available: false, reason: "This host holds no credential for github.com: its person adds one with \"pikibun mesh credential\" (or Settings → Profile → Git accounts), or turns on its Git credentials (Settings → Hosts → this host → Configuration) to use the ones Git on it has, such as after gh auth setup-git", cacheSeconds: 60 });
 
   await a.logs.setWorkspace(ws, NETWORK_SETTING, { mode: "everything" });
   assert.deepEqual((await authority.egress(mine)).policy, { mode: "off", domains: [], packageRegistries: false }, "a policy that can't be read reaches nothing");
@@ -878,7 +878,7 @@ test("a host keeps its person's credentials, and gives them to the sessions it r
   assert.ok(api.available);
   assert.deepEqual(api.credentials.map(item => [item.account, item.authorization, item.repositories]).sort(),
     [["session-owner", "Bearer ghp_general", ["OpenCara/pikibun"]], ["session-owner", "Bearer ghp_other", ["Other/tools"]]]);
-  assert.deepEqual(await authority.apiCredential(mine, "gitlab.com", "read"), { available: false, reason: "This host holds no credential for gitlab.com: its person adds one with \"pikibun mesh credential\"", cacheSeconds: 60 });
+  assert.deepEqual(await authority.apiCredential(mine, "gitlab.com", "read"), { available: false, reason: "This host holds no credential for gitlab.com: its person adds one with \"pikibun mesh credential\" (or Settings → Profile → Git accounts), or turns on its Git credentials (Settings → Hosts → this host → Configuration) to use the ones Git on it has, such as after gh auth setup-git", cacheSeconds: 60 });
   assert.equal((await authority.apiCredential(mine, "dev.azure.com", "read")).available, false);
   assert.equal((await authority.apiCredential(mine, "example.org", "read")).available, false);
 
