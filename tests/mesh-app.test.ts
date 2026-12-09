@@ -909,6 +909,12 @@ test("a session's agent works with its host's other sessions: it lists them, sta
   assert.equal((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === childName), undefined, "an archived session is left out of the list");
   assert.equal((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions?archived=all")).sessions.find(item => item.id === childName)?.status, "archived");
   assert.match(String((await call({ action: "send", session: child.id, message: "after it was archived" })).said), /archived/);
+
+  const named = (id: string) => `${id}.${shared.device}`;
+  const withChildren = await post<{ session: SessionRecord; children: { archived: string[]; skipped: number; truncated?: boolean } }>(ana.api, `/api/sessions/${made.id}/archive`, { children: true });
+  assert.deepEqual([withChildren.session.status, withChildren.children], ["archived", { archived: [named(second.session.id), named(third.session.id)], skipped: 0 }],
+    "archiving a session with the ones it started archives the open ones below it, through one already archived");
+  assert.deepEqual((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.filter(item => item.workspaceId === ws), [], "and leaves none of them open");
 });
 
 test("a session's agent works with sessions on the workspace's other hosts, as its person, only where that person lets its host act for them", { ...sessions, timeout: 420_000 }, async t => {
@@ -1592,7 +1598,7 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual((await reader.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session.toolOutput, "brief", "which every member's app is told");
   await patch({ toolOutput: "full" });
   await assert.rejects(reader.api(`/api/sessions/${made.id}`, { method: "PATCH", body: { title: "Theirs" } }), refused(403, "refused"));
-  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/archive`, { children: true }), refused(400, "invalid_input", /starts no sessions of its own/));
+  await assert.rejects(post(ana.api, `/api/sessions/${made.id}/archive`, { children: "yes" }), refused(400, "invalid_input", /children to be true or false/));
   await assert.rejects(post(ana.api, `/api/sessions/${made.id}/pack`), refused(409, "refused", /Archive the session/));
   const archived = (await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/archive`)).session;
   assert.deepEqual(archived, { ...made, title: "The notes", status: "archived" });
