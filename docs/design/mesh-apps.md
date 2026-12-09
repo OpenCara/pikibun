@@ -418,6 +418,16 @@ A screen learns of any of it through `onChange`, as before.
   showing a host that hasn't answered by then as it last described itself (or as its sessions answer said, where
   its last description failed or there was none). A host that is still `asking` in one workspace but answered in
   another is shown with that answer in `GET /api/connectors`.
+- **A host found unreachable is asked again once it is reached.** The door kept a host's `unreachable` answer
+  thirty seconds, and nothing told the session list when the host came back: at start, before the connection to a host
+  was up, its sessions stayed out of the list for up to a minute (the list's poll could land just inside those thirty
+  seconds), while Settings → Hosts showed the host online from its description. Now such an answer is kept 20 seconds
+  at most, and no longer once this device reaches the host (`reaches` of the endpoint), which it didn't when it
+  answered; a change of the logs (a host's new address) drops it too. A host that answers again after it didn't, to any
+  list (the hosts page's, the models'), tells the session list to ask again, as a late answer does. A late answer
+  is marked late on the ask itself, so one that a write's `forget` dropped from the door still tells the list; an
+  older answer never replaces a newer one; and a host whose ask fails outright is shown as it last answered rather than
+  emptying its workspace's list.
 - **The session list asks for active sessions only.** Its request names `active`, and a host answers with the
   sessions that aren't archived, their titles and status, and only a count of the archived ones it left out
   (`archived`). The app asks for a workspace's archived sessions once Show archived is on for it, or for every
