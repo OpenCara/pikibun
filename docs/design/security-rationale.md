@@ -10,7 +10,7 @@ The source code has no comments (see [Comments](../development.md#comments)), so
 
 - **`script-src 'self' 'wasm-unsafe-eval'`.** Scripts come only from this server's files: no inline script, no `blob:` module. Native Shell's web runtime compiles WebAssembly, which needs `'wasm-unsafe-eval'` (not `'unsafe-eval'`, so JavaScript `eval` stays off). Up to 0.5 it also built the app's `nsh` modules as `blob:` URLs and mapped them with an inline `<script type="importmap">` whose content changed on every load, so the page had to allow `blob:` and `'unsafe-inline'` scripts. Since 0.6 `nsh package` links the app's modules to their published files when every native import is by name (`"linked"` in the page's app JSON) and the page starts from files of its own (longbridge/nsh#2155), so neither is needed. An app that imports a native module whole would get the import map back: `scripts/nsh-web-fixes.mjs` (`checkStrictPage`) fails the build on that, or on any inline script in the page, and `pnpm test:client-web` fails on a policy violation in a browser.
 - **No text as HTML all the same.** The client renders transcript text, tool output and Markdown through Native Shell's components, which put text in the page as text. `tests/transcript-html.test.ts` fails if anything the client ships, or the code the build adds to the runtime, uses an HTML sink (`innerHTML`, `insertAdjacentHTML`, `DOMParser`, `document.write` and the like) or runs text as code (`eval`, `new Function`, `javascript:` URLs).
-- **`connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com`.** Requests go only to this server, but for the page's mesh, which reaches its peers through `relay.pikibun.com`, the relay it uses where no `mesh.json` names others ([relays](mesh-relays.md#where-a-device-falls-back-to-irohs-relays)); the runtime reads its own blobs (a pasted image, a picked photo) with `fetch`. The relay sees which devices talk, never what: everything is encrypted between the two ends.
+- **`connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com`**, and the relays the page's `mesh.json` names. Requests go only to this server, but for the page's mesh, which reaches its peers through `relay.pikibun.com`, the relay it uses where no `mesh.json` names others ([relays](mesh-relays.md#where-a-device-falls-back-to-irohs-relays)), or through the relays `mesh.json` names, which the server reads as it serves each page and adds as origins (`https://` and `wss://`, or `http://` and `ws://` for one without a certificate), at most eight, and only what the page itself would take as a relay's address, so a file that names something else adds nothing to the policy. The runtime reads its own blobs (a pasted image, a picked photo) with `fetch`. The relay sees which devices talk, never what: everything is encrypted between the two ends. A browser uses only relays its page allows, and leaves out a workspace's others rather than open its endpoint on a relay it can't reach.
 - **`media-src 'self' blob:`.** A video or a sound the chat plays from a session's files is read from the session's host over the mesh and kept on the device as a `blob:` URL, which the player loads ([sessions](../sessions.md#images-videos-audio-and-3d-models-in-the-chat)). Before, media fell back to `default-src 'self'`, which refuses `blob:`. A blob is made by the app itself, from bytes it read with the reader's own rights, so it lets no other origin's media in.
 - **`frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`.** No framing, no `<base>` pointing elsewhere, no form posts or plugins to other origins.
 - **`frame-src 'self' https://*.trycloudflare.com`.** The page frames its runtime's own documents and, in the session panel's **App** tab, a session's app through its [tunnel](tunnel.md), which only ever has a Cloudflare quick tunnel's address. Before, frames fell back to `default-src 'self'`. The frame is Native Shell's sandboxed `<iframe>`, which keeps the tunnel's own origin, so the app never reaches the client's origin, cookies or storage, and the page posts nothing to it. Why the tunnel's link works inside it is in [A session's app in its panel](session-apps.md) (decision 5). This is the one wildcard the policy has: `tests/static.test.ts` fails on any other.
@@ -819,9 +819,48 @@ isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps t
   the record names.
 - **A sealed host fails rather than forgets.** Where the keychain doesn't give the key, or a sealed file doesn't
   open, the host doesn't start, and nothing it keeps is written over with a fresh one.
+- **One list says what is sealed** (`SEALED_FILES` in `apps/runner/src/mesh/sealed.ts`): `keychain on` seals what it
+  names, `keychain off` opens what it names before the key is deleted, a host's own keeping (`FileKeep`) seals by it,
+  and sealing a file it doesn't name is refused, since `keychain off` would leave that file sealed with a key that is
+  gone. A workspace's database and its copies are on it (they were sealed and not opened again before). The test
+  seals a host holding each kind of secret and reads every file in its state for one still plain; CI's macOS and
+  Windows jobs run it with the macOS keychain and Windows' DPAPI for real.
+- **The keychain's programs are named by full path**: `/usr/bin/security` on macOS, and System32's
+  `WindowsPowerShell\v1.0\powershell.exe` on Windows, which is given the key on standard input. Windows looks for a
+  program named without a folder in the current directory before `PATH` (checked on Windows 11 with Node 26: a
+  `powershell.exe` in the folder a host started in ran in place of Windows' own), so a bare name would hand the key
+  to whatever program that folder holds. The rest of the host's own programs are found the same way (below).
+- **On Windows, a secret file's ACL grants its user, SYSTEM and Administrators alone.** A file mode means nothing
+  there: a file takes the ACL its folder passes on, which in a state folder outside the user's profile
+  (`C:\pikibun`, a second drive) lets every user of the computer read it, and even in the profile carries whatever
+  was granted on the folders above it. Each file that holds a secret (the files `SEALED_FILES` names: the device
+  key, tokens, the recovery code, credentials, sign-ins, the backup key; and the command files `pikibun mesh` hands
+  the running host, which can carry a recovery code or a token) is made with `icacls` (System32's), before anything
+  is written to it, inheriting nothing and granting full control to the host's Windows user (by SID, from
+  `whoami`), SYSTEM and Administrators, as a user profile's own folders do: those two can take any file anyway, as
+  root reads a `0600` one. CI's Windows job reads the ACL back. Other files (logs, sessions, settings) keep what
+  their folder passes on: an `icacls` for each would cost a process per log entry. Folders keep what they inherit
+  too, so the names of the files in them can be listed. Where the ACL can't be set (`whoami` or `icacls` failing,
+  or a volume without ACLs such as FAT or exFAT), the secret is still written, as readable as its folder as
+  before, and the host says so once on its standard error; refusing would stop a host on such a drive from
+  starting. A failed `whoami` is asked again at the next secret.
 - **Not covered:** a program running as the host's user asks the keychain as the host does; sessions and logs are
   as plain as the disk is; the key in Windows' data protection is as strong as the Windows user's password; and a
   host whose state is lost loses its backup key with the list of its backups.
+
+## The programs a host runs
+
+- **By full path, never from the current directory.** Windows looks for a program named without a folder in the
+  current directory (the child's working directory, or the host's) before `PATH`, so a host started in a folder, or a
+  command run in a session's worktree, a clone or a relay's folder, would run a program of that name found there. On
+  Windows that let a sandboxed session put `gh.exe` (or `az.cmd`) in its worktree for the host to run as its user,
+  where the host's owner lets CLI tools use the host's own sign-in. Windows' own programs (`powershell.exe`,
+  `taskkill`, `reg`, `icacls`, `whoami`, `cmd.exe`) are run from System32 under `SystemRoot`, and macOS's from
+  `/usr/bin`. Programs that live where their install put them (`git`, `tailscale`, `secret-tool`, `nvidia-smi`, the
+  CLI tools, `iroh-relay`) are looked for in `PATH`'s absolute folders only (`apps/runner/src/program-path.ts`),
+  never an empty, `.` or relative entry, and where `PATH` doesn't hold one, in the system's own folder (`/usr/bin`,
+  System32), where it is most likely missing, as it was before. A path given explicitly (`--iroh-relay`,
+  `PIKIBUN_CLOUDFLARED`) is taken as given.
 
 ## A backup kept by an account
 

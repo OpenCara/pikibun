@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { dirname, join, win32 } from "node:path";
+import { programOnPath, windowsSystemProgram } from "./program-path.js";
 import { WindowsJob } from "./windows-job.js";
 
 export const windows = process.platform === "win32";
@@ -70,8 +71,9 @@ let gitRoot: string | null | undefined;
 export function gitForWindowsRoot(): string | undefined {
   if (!windows) return undefined;
   if (gitRoot === undefined) {
-    const result = spawnSync("git", ["--exec-path"], { encoding: "utf8", windowsHide: true, env: { PATH: process.env.PATH ?? "" } });
-    const exec = result.status === 0 ? result.stdout.trim() : "";
+    const git = programOnPath("git");
+    const result = git ? spawnSync(git, ["--exec-path"], { encoding: "utf8", windowsHide: true, env: { PATH: process.env.PATH ?? "" } }) : undefined;
+    const exec = result?.status === 0 ? result.stdout.trim() : "";
     gitRoot = exec ? dirname(dirname(dirname(exec))) : null;
   }
   return gitRoot ?? undefined;
@@ -116,7 +118,7 @@ export function killTree(child: ChildProcess): void {
   const job = hostJobs.get(child);
   if (job) { job.terminate(); return; }
   if (windows) {
-    const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    const killer = spawn(windowsSystemProgram("taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     killer.on("error", () => child.kill());
     return;
   }

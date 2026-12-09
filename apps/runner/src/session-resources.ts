@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { lstat, opendir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resourceLimits, type SessionResourcesView } from "../../../packages/shared/src/session-resources.js";
+import { hostProgram } from "./program-path.js";
 
 const TABLE_MS = 1000;
 const GPU_MS = 10_000;
@@ -63,7 +64,7 @@ export type Run = (file: string, args: string[]) => Promise<string>;
 
 function runProgram(file: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { timeout: PROBE_TIMEOUT_MS, maxBuffer: PROBE_OUTPUT_BYTES, windowsHide: true, encoding: "utf8" }, (error, stdout) => {
+    execFile(hostProgram(file), args, { timeout: PROBE_TIMEOUT_MS, maxBuffer: PROBE_OUTPUT_BYTES, windowsHide: true, encoding: "utf8" }, (error, stdout) => {
       if (error) reject(error); else resolve(stdout);
     });
   });
