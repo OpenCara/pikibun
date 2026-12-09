@@ -9,14 +9,14 @@ import type { MeshBetweenAction, MeshModel } from "../../../../packages/shared/s
 import type { MeshDatabaseAction } from "../../../../packages/shared/src/workspace-database.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
 import { accessModes, thinkingLevels, type AccessMode, type Permission, type SessionActivity, type SessionView, type SubmitResult, type ThinkingLevel } from "../../../../packages/shared/src/types.js";
-import { writePrivate } from "../private-file.js";
+import { appendPrivate, writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import type { HostedSession } from "./runtime.js";
 import { autoPick } from "../../../../packages/shared/src/auto-choice.js";
 
 const FILE = "messages.json";
-const UNATTENDED_FILE = "unattended-runs.json";
-const UNATTENDED_KEPT = 20_000;
+const UNATTENDED_FILE = "unattended-runs.log";
+const UNATTENDED_KEPT = 100_000;
 const UNATTENDED_DAYS_MS = 7 * 24 * 3600_000;
 const ADMISSION = /^[A-Za-z0-9_-]{43}$/;
 const ARCHIVING_FILE = "scheduled-archiving.json";
@@ -173,14 +173,13 @@ function qualified(result: unknown, away: string, self: string): SessionsToolRes
   return out as SessionsToolResult;
 }
 
-type UnattendedRun = { admission: string; at: number };
-type UnattendedState = { runs: UnattendedRun[]; lostAt?: number };
+type UnattendedState = { runs: Map<string, number>; lines: number; lostUntil?: number };
 
 export class UnattendedRuns {
   readonly #path: string;
   readonly #now: () => number;
   readonly #report: (context: string, error: unknown) => void;
-  #state?: UnattendedState;
+  #state?: Promise<UnattendedState>;
   #turn: Promise<unknown> = Promise.resolve();
 
   constructor(directory: string, now: () => number = Date.now, report: (context: string, error: unknown) => void = () => {}) {
@@ -189,21 +188,29 @@ export class UnattendedRuns {
     this.#report = report;
   }
 
-  async #read(): Promise<UnattendedState> {
-    if (this.#state) return this.#state;
+  #read(): Promise<UnattendedState> {
+    const reading = this.#state ??= this.#load();
+    reading.catch(() => { if (this.#state === reading) this.#state = undefined; });
+    return reading;
+  }
+
+  async #load(): Promise<UnattendedState> {
     let text: string;
     try { text = await readFile(this.#path, "utf8"); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      return this.#state ??= { runs: [] };
+      return { runs: new Map(), lines: 0 };
     }
-    const parsed = unattendedState(text);
-    if (parsed) return this.#state ??= parsed;
-    const lost: UnattendedState = { runs: [], lostAt: this.#now() };
-    await rename(this.#path, `${this.#path}.unreadable-${lost.lostAt}`).catch(() => {});
-    await writePrivate(this.#path, JSON.stringify({ version: 1, ...lost }), "replace");
-    this.#report("The record of the runs this host submitted itself couldn't be read, so for a while every run counts as one no person sent", new Error(`Moved aside to ${this.#path}.unreadable-${lost.lostAt}`));
-    return this.#state = lost;
+    const parsed = unattendedLog(text);
+    if (parsed && text.length && !text.endsWith("\n")) await this.#compact(parsed);
+    if (parsed) return parsed;
+    const now = this.#now();
+    const aside = `${this.#path}.unreadable-${now}`;
+    await rename(this.#path, aside).catch(() => {});
+    const lost: UnattendedState = { runs: new Map(), lines: 1, lostUntil: now + UNATTENDED_DAYS_MS };
+    await writePrivate(this.#path, `lost ${lost.lostUntil}\n`, "replace");
+    this.#report("The record of the runs this host submitted itself couldn't be read, so for a week every run counts as one no person sent", new Error(`Moved aside to ${aside}`));
+    return lost;
   }
 
   add(admission: string): Promise<void> {
@@ -214,32 +221,47 @@ export class UnattendedRuns {
 
   async #add(admission: string): Promise<void> {
     const state = await this.#read();
+    if (state.runs.has(admission)) return;
     const now = this.#now();
-    const recent = state.runs.filter(run => run.admission !== admission && now - run.at < UNATTENDED_DAYS_MS);
-    const runs = [...recent, { admission, at: now }];
-    const kept = runs.slice(-UNATTENDED_KEPT);
-    const lostAt = kept.length < runs.length ? now : state.lostAt !== undefined && now - state.lostAt < UNATTENDED_DAYS_MS ? state.lostAt : undefined;
-    const next: UnattendedState = { runs: kept, ...(lostAt !== undefined ? { lostAt } : {}) };
-    await writePrivate(this.#path, JSON.stringify({ version: 1, ...next }), "replace");
-    this.#state = next;
+    let lines = `${now} ${admission}\n`;
+    state.runs.set(admission, now);
+    for (const [old, at] of state.runs) {
+      if (now - at < UNATTENDED_DAYS_MS && state.runs.size <= UNATTENDED_KEPT) break;
+      state.runs.delete(old);
+      if (now - at < UNATTENDED_DAYS_MS) {
+        state.lostUntil = Math.max(state.lostUntil ?? 0, at + UNATTENDED_DAYS_MS);
+        lines += `lost ${state.lostUntil}\n`;
+      }
+    }
+    if (state.lines + 2 > 2 * state.runs.size + 1000) return this.#compact(state);
+    await appendPrivate(this.#path, lines);
+    state.lines += lines.split("\n").length - 1;
+  }
+
+  async #compact(state: UnattendedState): Promise<void> {
+    const lost = state.lostUntil !== undefined && state.lostUntil > this.#now() ? `lost ${state.lostUntil}\n` : "";
+    await writePrivate(this.#path, `${lost}${[...state.runs].map(([run, at]) => `${at} ${run}\n`).join("")}`, "replace");
+    state.lines = state.runs.size + (lost ? 1 : 0);
   }
 
   async has(admission: string): Promise<boolean> {
     const state = await this.#read();
-    if (state.runs.some(run => run.admission === admission)) return true;
-    return state.lostAt !== undefined && this.#now() - state.lostAt < UNATTENDED_DAYS_MS;
+    return state.runs.has(admission) || (state.lostUntil !== undefined && this.#now() < state.lostUntil);
   }
 }
 
-function unattendedState(text: string): UnattendedState | undefined {
-  let value: unknown;
-  try { value = JSON.parse(text); } catch { return undefined; }
-  if (!value || typeof value !== "object") return undefined;
-  const { runs, lostAt } = value as { runs?: unknown; lostAt?: unknown };
-  if (!Array.isArray(runs) || (lostAt !== undefined && !Number.isSafeInteger(lostAt))) return undefined;
-  const listed = runs.filter((run): run is UnattendedRun => !!run && typeof run === "object" && ADMISSION.test(String((run as UnattendedRun).admission)) && Number.isSafeInteger((run as UnattendedRun).at));
-  if (listed.length !== runs.length) return undefined;
-  return { runs: listed, ...(lostAt !== undefined ? { lostAt: lostAt as number } : {}) };
+function unattendedLog(text: string): UnattendedState | undefined {
+  const lines = text.split("\n");
+  lines.pop();
+  const state: UnattendedState = { runs: new Map(), lines: lines.length };
+  for (const line of lines) {
+    const run = /^(\d{1,15}) ([A-Za-z0-9_-]{43})$/.exec(line);
+    if (run) { state.runs.delete(run[2]!); state.runs.set(run[2]!, Number(run[1])); continue; }
+    const lost = /^lost (\d{1,15})$/.exec(line);
+    if (!lost) return undefined;
+    state.lostUntil = Math.max(state.lostUntil ?? 0, Number(lost[1]));
+  }
+  return state;
 }
 
 export function recordingUnattended(host: Omit<BetweenHost, "unattended">, runs: UnattendedRuns): BetweenHost {
@@ -373,7 +395,8 @@ export class SessionsBetween {
   async #counted<T>(origin: Origin, send: () => Promise<T>): Promise<T> {
     if (!origin.admission) return send();
     const key = `${origin.id}\n${origin.admission}`;
-    const sent = (await this.#read()).filter(item => item.originSessionId === origin.id && item.sentIn === origin.admission).length;
+    const read = await this.#read();
+    const sent = (this.#messages ?? read).filter(item => item.originSessionId === origin.id && item.sentIn === origin.admission).length;
     const sending = this.#sending.get(key) ?? 0;
     if (sent + sending >= crossSessionLimits.messagesPerMessage) {
       throw new RunnerError(429, `One message sends at most ${crossSessionLimits.messagesPerMessage} messages to other sessions, and this one has sent them. Reply in this session, or ask a person to continue.`);

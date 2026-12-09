@@ -18,6 +18,14 @@ export async function writePrivate(path: string, content: string | Uint8Array, m
   }
 }
 
+export async function appendPrivate(path: string, content: string): Promise<void> {
+  const handle = await open(path, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+  try {
+    await handle.writeFile(content);
+    await handle.sync();
+  } finally { await handle.close(); }
+}
+
 export async function createFilled(path: string, content: string): Promise<boolean> {
   return writePrivate(path, content, "create");
 }

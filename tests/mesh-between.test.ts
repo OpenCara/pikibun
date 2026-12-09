@@ -142,27 +142,39 @@ test("while the record of a host's own runs is unreadable or had to drop recent 
   let now = Date.parse("2026-01-01T00:00:00Z");
   const reported: string[] = [];
   const runs = () => new UnattendedRuns(directory, () => now, context => reported.push(context));
+  const log = join(directory, "unattended-runs.log");
   const person = admission("sorigin", PERSON, "app-7");
-  await writeFile(join(directory, "unattended-runs.json"), "{ not json");
+  const scheduled = admission("sother", PERSON, "schedule:y:1");
+  await writeFile(log, `${now} ${scheduled}\n${now} ${scheduled.slice(0, 20)}`);
+  const torn = runs();
+  assert.deepEqual([await torn.has(scheduled), await torn.has(person), reported.length], [true, false, 0], "a line a stopped host left unfinished is dropped, not taken for an unreadable record");
+  await torn.add(admission("sother", PERSON, "schedule:y:2"));
+  assert.equal(await readFile(log, "utf8"), `${now} ${scheduled}\n${now} ${admission("sother", PERSON, "schedule:y:2")}\n`);
+
+  await writeFile(log, "not a record\n");
   assert.equal(await runs().has(person), true, "an unreadable record answers that no person sent it");
   assert.equal(reported.length, 1);
-  assert.ok((await readdir(directory)).some(name => name.startsWith("unattended-runs.json.unreadable-")), "the unreadable record is kept aside");
+  assert.ok((await readdir(directory)).some(name => name.startsWith("unattended-runs.log.unreadable-")), "the unreadable record is kept aside");
   assert.equal(await runs().has(person), true, "and still after a restart");
   now += week;
   assert.equal(await runs().has(person), false, "until a week has passed");
 
-  const full = Array.from({ length: 20_000 }, (_, at) => ({ admission: admission("sother", PERSON, `schedule:y:${at}`), at: now }));
-  await writeFile(join(directory, "unattended-runs.json"), JSON.stringify({ version: 1, runs: full }));
+  const day = week / 7;
+  const full = Array.from({ length: 100_000 }, (_, index) => `${now - 2 * day} ${String(index).padStart(43, "a")}\n`).join("");
+  await writeFile(log, full);
   const record = runs();
   assert.equal(await record.has(person), false);
   await record.add(admission("sother", PERSON, "schedule:y:last"));
-  assert.equal(await record.has(person), true, "a run dropped within the week it is kept could be any run");
-  assert.equal((JSON.parse(await readFile(join(directory, "unattended-runs.json"), "utf8")) as { runs: unknown[] }).runs.length, 20_000);
-
-  now += week;
+  assert.equal(await record.has(person), true, "a run pushed out within the week it is kept could be any run");
+  assert.equal(await runs().has(person), true, "and still after a restart");
+  now += 5 * day - 1;
+  assert.equal(await record.has(person), true);
+  now += 1;
+  assert.equal(await record.has(person), false, "until the run pushed out would have been dropped anyway");
   await record.add(admission("sother", PERSON, "schedule:y:later"));
-  assert.equal(await record.has(person), false, "runs older than a week are dropped without that");
   assert.equal(await record.has(admission("sother", PERSON, "schedule:y:later")), true);
+  assert.equal(await record.has(String(5).padStart(43, "a")), false, "runs older than a week are dropped");
+  assert.equal(await runs().has(admission("sother", PERSON, "schedule:y:last")), true);
 });
 
 test("a host asked by another host's session keeps it off a session outside a sandbox unless that host says a person sent the message", async t => {

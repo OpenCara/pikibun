@@ -27,10 +27,10 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
   of #654). A sandboxed session's agent sends or asks a session outside a
   sandbox only in a message a person sent ([on the mesh](host-placement.md#on-the-mesh)).
 - **Who sent a message**: the host records every message it submits itself (from another session, a notification,
-  a schedule's run) before submitting it, in `mesh/unattended-runs.json`, and a message is a person's only where it
+  a schedule's run) before submitting it, in `mesh/unattended-runs.log`, and a message is a person's only where it
   isn't recorded there. A run is kept there for a week. If the record can't be read (it is moved aside and reported),
-  or more than 20,000 runs within a week push one out, every message the host doesn't find there counts as no
-  person's for a week.
+  every message the host doesn't find there counts as no person's for a week; if more than 100,000 runs within a
+  week push one out (about ten a minute, all week), until that run would have been dropped anyway.
 - **create** starts a session on the same host, owned by the same person, under the one that asked: at most
   twenty for a session. It runs in the host's sandbox, on the asking session's model unless the workspace lets it
   choose one. A sandboxed session's agent starts none with a message on a host that runs sessions without a
