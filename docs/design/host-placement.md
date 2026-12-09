@@ -151,6 +151,34 @@ notification brings a finished message's outcome back to the session that sent i
 one only for a message it sent itself, and takes in that reply as it would with a `read` or `wait`. A session that already runs without a sandbox sends and asks as
 before.
 
+#### On the mesh
+
+With no Pikibun server, a session's host answers its `sessions` tool (`apps/runner/src/mesh/between.ts`), and it keeps
+the same rule there (finding 107 of #654, which the mesh had lost):
+
+- **Where each session runs.** A session runs in a sandbox unless it was started directly on its host
+  (`hostEnvironment`) or its host runs every session without one (`runsSandboxed`, which the runtime answers for each
+  session from its binding). A session whose binding can't be read counts as outside a sandbox when it is the one
+  messaged, and as inside one when it is the one sending, so not knowing never lets a message through.
+- **Who sent the message the agent works on.** Every message a host submits itself, a message from another session
+  (`xs:`), a notification, a run of a session's schedule (`schedule:`) or of a workspace's (`ws:`), is recorded as
+  unattended (its admission, in `mesh/unattended-runs.json`, the newest 5,000) before it is submitted
+  (`recordingUnattended`). A message is a person's only when its admission isn't there. Recording first means a host
+  that stops between submitting and recording can't make a relay look like a person's message (finding 84).
+- **`send` and `ask`** from a sandboxed session to one outside a sandbox are refused unless a person sent the message,
+  as above.
+- **Across hosts.** The asking host says, in its `between` request, whether the asking session runs in a sandbox
+  (`sandboxed`) and whether a person sent the message (`person`), and the host asked applies the rule to its own
+  session. A request that says neither, as one from an older host, is taken as a sandboxed session's relay: an older
+  host's agent reaches a session outside a sandbox on an updated host only once the older host is updated too. The
+  host asked has only the asking host's word for both, as for everything else that host says of its sessions; it is
+  the person's own device or one they trust with their account, and a sandboxed agent can't change what its host
+  sends.
+- **`create` with a message** is refused, unless a person sent it, where the new session would run outside a sandbox
+  (on a host that runs sessions without one). Without a message nothing runs there yet, and a later `send` meets the
+  rule above. On a host that starts a person's sessions in their personal workspace directly on the host by default, a
+  session that a sandboxed session starts is started in the sandbox instead.
+
 ### Sessions directly on a host
 
 `create` with `host_environment: true` starts the session directly on its host, without the sandbox, as a person can

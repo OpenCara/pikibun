@@ -130,6 +130,24 @@ test("an owner or admin turns a member's device off in a workspace, and its host
   await until(async () => { await gus.logs.pull(fay.address(), [ws]); return gus.logs.store.workspace(ws); }, state => state?.name === "Renamed", "the device given the log again");
 });
 
+test("a device turned off in a workspace neither asks to join it nor is told who asked", bounded, async t => {
+  const [fay, ada, gus] = await Promise.all([host(t, "Fay"), host(t, "Ada"), host(t, "Gus")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await joined(fay, ada, ws, "admin");
+  await joined(fay, gus, ws, "member");
+  await fay.logs.setWorkspace(ws, JOIN_REQUESTS_SETTING, "on");
+  for (const other of [ada, gus]) await until(async () => fay.logs.store.user(other.person), user => !!user?.devices.some(device => device.key === other.device), "the owner holding the others' logs");
+  const asks = () => gus.endpoint.ask(fay.address(), { type: "join-ask", workspace: ws, person: gus.person, address: gus.address() }, "join-asked");
+  const told = () => ada.endpoint.ask(fay.address(), { type: "join-asks", workspace: ws }, "join-asks");
+  assert.deepEqual([(await asks() as { state?: string }).state, (await told()).type], ["admitted", "join-asks"]);
+
+  await fay.logs.setPeer(ws, gus.device, "inactive");
+  await fay.logs.setPeer(ws, ada.device, "inactive");
+  await assert.rejects(asks(), (error: unknown) => refused(403)(error) && (error as Error).message === PEER_OFF, "a device turned off asks the workspace nothing, not even whether it is in");
+  await assert.rejects(told(), refused(403), "and an admin's device turned off isn't told who asked to join");
+  assert.equal((await fay.logs.joinRequests(ws)).requests.length, 0);
+});
+
 test("someone asks to join a workspace by its network's link, and an owner or admin lets them in or refuses", bounded, async t => {
   const [fay, ada, hal, eve] = await Promise.all([host(t, "Fay"), host(t, "Ada"), host(t, "Hal"), host(t, "Eve")]);
   const ws = await fay.logs.foundWorkspace("Team");

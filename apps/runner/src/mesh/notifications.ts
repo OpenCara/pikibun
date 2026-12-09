@@ -280,7 +280,6 @@ export class HostNotifications {
       const notifications: Omit<FeedItem, "taken" | "log">[] = [];
       for (const { taken: _taken, log, ...item } of window) if (!log || !await this.host.off(request.person, peer, log)) notifications.push(item);
       return { notifications, cursor: window.at(-1)?.id ?? after };
-      return { notifications, cursor: notifications.at(-1)?.id ?? after };
     }
     if (request.action === "handled") {
       const ids = fields(body, ["ids"])?.ids;
