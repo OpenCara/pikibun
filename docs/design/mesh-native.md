@@ -209,14 +209,14 @@ took 6.5 minutes from its cache, proof (Linux) 5.5. A job's cache is 0.4 to 1.8 
 20 GB, twice the 10 GB GitHub's Actions cache keeps for a repository: there the first run that saved them all evicted
 every other cache, main's included, and each pull request would keep a copy of its own. So they live in a Cloudflare
 R2 bucket, `pikibun-ci-cache` (Eastern North America), one zstd tarball an object, `cargo/<key>.tar.zst`, which every
-branch and pull request reads: R2 has no egress fees, keeps 10 GB free and bills $0.015 a GB-month past it, and the
+branch and pull request reads and only runs on `main` or a tag write ([why](security-rationale.md#cis-rust-build-cache)): R2 has no egress fees, keeps 10 GB free and bills $0.015 a GB-month past it, and the
 bucket deletes an object 14 days after it was written. R2's lifecycle rules count only from the upload, so a restore of
 the job's own key copies the object onto itself (`copy-object`, inside R2, one write), which starts its 14 days again:
 only a cache no job used for 14 days goes, and "newest" means the one used last. `.github/actions/cargo` restores the
 job's key, or else the newest of its name, and `.github/actions/cargo/save` stores a new one after the build, both through the AWS CLI the
 runners carry (`r2.sh`). The bucket's S3 keys, an API token scoped to that bucket alone, are the secrets
 `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, and reach those two steps alone, never a build's steps, whose build
-scripts could read them; `R2_ENDPOINT` and `R2_BUCKET` are variables. A fork's pull request gets no secrets and
+scripts could read them, and the save step only on a run that saves; `R2_ENDPOINT` and `R2_BUCKET` are variables. A fork's pull request gets no secrets and
 builds with nothing cached.
 
 huacnlee/cargo collects its own builds after a build, at most once an hour: a project's units unused for a day, and
@@ -229,7 +229,7 @@ is thrown away after its job), and the save stores the job's key again whenever 
 `shared-deps` all the same, telling them by the inodes of their `.rlib` and `.rmeta` files against the list taken
 after the restore, and lists them in the log and, after an exact restore, the job's summary. Without the collection,
 a cache restored from an older one keeps that one's builds of crates since updated, so the key names its month
-(`cargo-v2-…-YYYYMM-…`) and each job's first run of a month builds from nothing; and a cache that grew past 4 GB
+(`cargo-v3-…-YYYYMM-…`; v3 since pull requests stopped saving) and each job's first run of a month builds from nothing; and a cache that grew past 4 GB
 compressed (`CARGO_CACHE_MAX_BYTES`), which would be one that something rebuilds every run, isn't saved.
 Two things follow from that Cargo. Its version is its own, not the Rust's, so `scripts/nsh.mjs` and
 `scripts/mesh-native.ts` check the pinned Rust by `rustc --version`, the rustup proxy that `RUSTUP_TOOLCHAIN` still
