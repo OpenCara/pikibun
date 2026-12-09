@@ -89,6 +89,19 @@ describe("a session's right-click menu", () => {
     await app.waitFor("text:Session archived with 2 sessions it started");
   });
 
+  test("says when a host holding sessions it started wasn't reached", async () => {
+    const child = { ...sessionRecord, id: "s3", title: "Side task", parentSessionId: "s1" };
+    const app = await desktop({
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, child] } },
+      [`POST ${ORIGIN}/api/sessions/s1/archive`]: { body: { session: sessionRecord, children: { archived: ["s3"], skipped: 0, unreached: 1 } } },
+    });
+    await app.waitFor("id:session-row-s1");
+    app.onDialog(() => "Archive all");
+    await app.rightClick("id:session-row-s1");
+    await app.press("id:menu-archive");
+    await app.waitFor("text:Session archived with 1 session it started. 1 host wasn't reached: the sessions it started there stay open");
+  });
+
   test("unarchives an archived session", async () => {
     const app = await desktop({ [`POST ${ORIGIN}/api/sessions/s2/unarchive`]: { body: { ok: true } } });
     await app.press("id:workspace-options-w1");
