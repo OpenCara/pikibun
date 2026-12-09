@@ -423,7 +423,7 @@ A screen learns of any of it through `onChange`, as before.
   was up, its sessions stayed out of the list for up to a minute (the list's poll could land just inside those thirty
   seconds), while Settings → Hosts showed the host online from its description. Now such an answer is kept 20 seconds
   at most, and no longer once this device reaches the host (`reaches` of the endpoint), which it didn't when it
-  answered; a change of the logs (a host's new address) drops it too. A host that answers again after it didn't, to any
+  asked; a change of the logs (a host's new address) drops it too. A host that answers again after it didn't, to any
   list (the hosts page's, the models'), tells the session list to ask again, as a late answer does. A late answer
   is marked late on the ask itself, so one that a write's `forget` dropped from the door still tells the list; an
   older answer never replaces a newer one; and a host whose ask fails outright is shown as it last answered rather than

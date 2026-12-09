@@ -317,13 +317,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
       }
     })();
-    const entry: HeldAnswer = { asked: ++asks, at: now(), pending: true, away: false, reached: false, late: false, found };
+    const entry: HeldAnswer = { asked: ++asks, at: now(), pending: true, away: false, reached: client.endpoint.reaches(host.device), late: false, found };
     answers.set(name, entry);
     void found.then(answer => {
       entry.at = now();
       entry.pending = false;
       entry.away = answer.state === "unreachable";
-      entry.reached = entry.away && client.endpoint.reaches(host.device);
       const last = settled.get(name);
       if (!last || last.asked < entry.asked) settled.set(name, { asked: entry.asked, answer });
       const back = answer.state === "listed" && last !== undefined && last.asked < entry.asked && last.answer.state !== "listed";
