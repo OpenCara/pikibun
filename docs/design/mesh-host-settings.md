@@ -34,6 +34,7 @@ by the same code. What takes effect on a host of the mesh:
 | `browser`, `tunnel`, `fakeIpTunnels` | Where the browser and cloudflared come from, and how tunnels are reached |
 | `repositoryCache` | The host's cache of repositories, from its next start |
 | `cacheWarming` | Whether the host warms prompt caches at all: a workspace's own setting is followed only where it does |
+| `previewMiB` | The largest worktree file the host answers the app's previews with, 10 MiB by default: `Session.readRange` refuses the parts of a larger file (413, with the limit in the message), and `Session.browse` answers an image over it as too large, as it does one over the 2 MB it sends whole |
 | `gitCredentials` | Whether the host's own person's sessions fall back to the credentials Git on the computer has (its credential helpers), where the host keeps no token of theirs for that Git host ([how](mesh-credentials.md#the-hosts-git-credentials)) |
 
 `buildCaches` is kept and does nothing yet: build caches are not built for the mesh.

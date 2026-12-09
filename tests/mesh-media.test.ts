@@ -16,6 +16,7 @@ import { findMeshRow } from "../packages/client/src/mesh-map.js";
 import { meshSessionName } from "../packages/client/src/mesh-names.js";
 import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
 import { mediaLimits } from "../packages/shared/src/media.js";
+import { defaultHostConfig, type HostConfig } from "../packages/shared/src/host-config.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import type { SessionView } from "../packages/shared/src/types.js";
 import { bash, git } from "./helpers/workspaces.js";
@@ -37,8 +38,9 @@ async function temporary(t: TestContext): Promise<string> {
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, options: { serves?: boolean } = {}): Promise<Host> {
+async function host(t: TestContext, name: string, options: { serves?: boolean; config?: () => HostConfig } = {}): Promise<Host> {
   const directory = await temporary(t);
+  const config = options.config;
   const mesh = await HostMesh.start(directory, {
     ...loopback, name,
     ...(options.serves ? {
@@ -46,6 +48,7 @@ async function host(t: TestContext, name: string, options: { serves?: boolean } 
         directory: join(directory, "mesh", "runner"), device,
         models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
         runner: { allowFaux: true, unsandboxed: true },
+        ...(config ? { host: { config: async () => config(), disabled: async () => new Set<string>() } } : {}),
       }, authority),
     } : {}),
   });
@@ -86,7 +89,8 @@ interface Media { url: string; path: string; kind: string; mimeType: string; exp
 
 test("the app asks a session's host for a video in parts and plays it from a blob kept on the device", sessions, async t => {
   assert.equal(findMeshRow("POST", "/api/sessions/s1/media")?.fate, "host");
-  const [a, b, c] = await Promise.all([host(t, "Fay's host", { serves: true }), host(t, "Cy"), host(t, "Vi")]);
+  let hostConfig: HostConfig = { ...defaultHostConfig };
+  const [a, b, c] = await Promise.all([host(t, "Fay's host", { serves: true, config: () => hostConfig }), host(t, "Cy"), host(t, "Vi")]);
   const ws = await a.logs.foundWorkspace("Team");
   await joins(a, ws, b, "collaborator");
   await joins(a, ws, c, "viewer");
@@ -103,6 +107,10 @@ test("the app asks a session's host for a video in parts and plays it from a blo
   await writeFile(join(worktree, "out", "beep.WAV"), Buffer.from("RIFF"));
   await writeFile(join(worktree, "out", "huge.webm"), "");
   await truncate(join(worktree, "out", "huge.webm"), mediaLimits.fileBytes + 1);
+  const photo = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), randomBytes(12 * 1024 * 1024)]);
+  await writeFile(join(worktree, "out", "photo.png"), photo);
+  const sketch = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), randomBytes(1536 * 1024)]);
+  await writeFile(join(worktree, "out", "sketch.png"), sketch);
 
   const cy = await phone(t, "Cy's phone", b, ws, a);
   const name = meshSessionName(id, a.device);
@@ -117,7 +125,23 @@ test("the app asks a session's host for a video in parts and plays it from a blo
   const sound = (await cy.api<{ media: Media }>(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/beep.WAV" } })).media;
   assert.deepEqual([sound.kind, sound.mimeType, await (await fetch(sound.url)).text()], ["audio", "audio/wav", "RIFF"], "a file of one part");
 
-  await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/huge.webm" } }), declined(413, "too_large", /256 MB/));
+  await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/photo.png" } }),
+    declined(413, "refused", /^This file is 12 MB: this host previews files up to 10 MB from a session's worktree/), "the host keeps to its owner's limit, 10 MB unless they chose another");
+  const files = await cy.api<{ files: { type: string; size: number; truncated: boolean; binary?: boolean } }>(`/api/sessions/${name}/files?path=out/photo.png`);
+  assert.deepEqual(files.files, { path: "out/photo.png", type: "file", size: photo.length, truncated: true, binary: true }, "the Files tab loads an image over 2 MB in parts");
+  hostConfig = { ...hostConfig, previewMiB: 25 };
+  const big = (await cy.api<{ media: Media }>(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/photo.png" } })).media;
+  assert.ok(Buffer.from(await (await fetch(big.url)).arrayBuffer()).equals(photo), "a raised limit shows the larger file");
+  await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/huge.webm" } }), declined(413, "refused", /up to 25 MB/));
+  hostConfig = { ...hostConfig, previewMiB: 256 };
+  await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/huge.webm" } }), declined(413, "refused", /up to 256 MB/));
+  hostConfig = { ...hostConfig, previewMiB: 1 };
+  await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/clip.mp4" } }), declined(413, "refused", /up to 1 MB/));
+  const sketched = async () => (await cy.api<{ files: { truncated: boolean; image?: unknown } }>(`/api/sessions/${name}/files?path=out/sketch.png`)).files;
+  assert.deepEqual(await sketched(), { path: "out/sketch.png", type: "file", size: sketch.length, truncated: true, binary: true }, "an image shown whole in the Files tab keeps to the limit too");
+  hostConfig = { ...defaultHostConfig };
+  assert.equal((await sketched()).truncated, false);
+  assert.ok((await sketched()).image);
   await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "notes.txt" } }), declined(400, "invalid_input"), "only what the chat plays or shows");
   await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "../outside.mp4" } }), declined(400, "invalid_input"));
   await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: {} }), declined(400, "invalid_input"));
