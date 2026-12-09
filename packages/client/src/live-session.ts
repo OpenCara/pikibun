@@ -36,9 +36,13 @@ export interface ViewCache {
   restore?(sessionId: string): Promise<CachedView | undefined>;
 }
 
+export function keptLongEnough(at: number, now = Date.now(), keptMs: number = liveTiming.keptMs): boolean {
+  return now >= at - 60_000 && now - at <= keptMs;
+}
+
 export function stillKept<T extends CachedView>(value: T | undefined, now = Date.now(), keptMs: number = liveTiming.keptMs): T | undefined {
   if (!value) return undefined;
-  return value.at === undefined || (now >= value.at - 60_000 && now - value.at <= keptMs) ? value : undefined;
+  return value.at === undefined || keptLongEnough(value.at, now, keptMs) ? value : undefined;
 }
 
 export function createViewCache(limit = 8, keptMs: number = liveTiming.keptMs, now: () => number = Date.now): ViewCache {
@@ -194,8 +198,8 @@ export function startLiveSession(id: string, handlers: LiveSessionHandlers, depe
       if (watching !== mine) return;
       watching = undefined;
       if (!running() || end.status === STOPPED) return;
-      if (end.status !== 401 && end.status !== 403 && end.status !== 404) lastSeenLive();
       if (end.status === 401 || end.status === 403 || end.status === 404) return refuse(end.reason);
+      lastSeenLive();
       handlers.error(end.reason);
       retry();
     }, reason => {

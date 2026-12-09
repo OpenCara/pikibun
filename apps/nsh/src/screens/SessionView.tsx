@@ -25,7 +25,7 @@ import { useAppData } from "../lib/app-data";
 import { sessionArtifacts } from "../lib/artifacts";
 import { session } from "../lib/auth";
 import { createDraft, forgetSentDraft, restoreDraft, saveDraft } from "../lib/drafts";
-import { randomId, usageStatus } from "../lib/format";
+import { randomId, relativeTime, usageStatus } from "../lib/format";
 import { createLiveSession, type LiveSessionState } from "../lib/live-session";
 import { createUsername, createWorkspacePeople, PeopleContext } from "../lib/people";
 import { createAction, createResource } from "../lib/resource";
@@ -210,6 +210,7 @@ export function SessionView(props: {
     if (archived()) return { text: "Archived", dot: false };
     if (startFailed()) return live.session()?.status === "error" ? { tone: "danger", text: "Not started", dot: true } : { tone: "running", text: "Starting", dot: true };
     if (!live.view() && live.error()) return { tone: "warning", text: "Unavailable", dot: true };
+    if (live.kept() !== null && live.error()) return { tone: "warning", text: "Kept copy", dot: true };
     switch (live.status()) {
       case "online": return { tone: "success", text: "Live", dot: true };
       case "reconnecting": return { tone: "warning", text: "Reconnecting", dot: true };
@@ -321,9 +322,18 @@ export function SessionView(props: {
               </Banner>
             </If>
             <If when={live.error() && !startFailed()}>
-              <Banner tone="danger" title={live.session() ? "Live updates interrupted" : "Unable to open session"} actions={<Button small variant="outline" label="Reconnect and check access" onPress={live.reconnect} />}>
-                {live.error()}
-              </Banner>
+              <If when={live.view() && live.session() ? live.kept() : null}
+                else={
+                  <Banner tone="danger" title={live.session() ? "Live updates interrupted" : "Unable to open session"} actions={<Button small variant="outline" label="Reconnect and check access" onPress={live.reconnect} />}>
+                    {live.error()}
+                  </Banner>
+                }>
+                {at => (
+                  <Banner testID="session-kept-copy" tone="warning" title="Showing the copy kept on this device" actions={<Button small variant="outline" label="Reconnect" onPress={live.reconnect} />}>
+                    {`Its host last confirmed it ${relativeTime(new Date(at()).toISOString())} and can't be reached now, so the session is shown as it was then. This device keeps a session it opened for an hour. ${live.error()}`}
+                  </Banner>
+                )}
+              </If>
             </If>
             <Feedback error={action.error() || actionsFeedback().error} notice={action.notice() || actionsFeedback().notice} />
           </View>
