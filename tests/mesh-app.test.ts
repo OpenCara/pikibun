@@ -724,6 +724,48 @@ test("an app that listed a host's sessions is told when they change, and a host 
   assert.ok((offering.asking ?? []).every(device => device === spare.device), "naming as still asked only a host that hasn't answered");
 });
 
+test("a host the app found unreachable is asked again once it is reached, and the session list is told, as the hosts page shows it online", sessions, async t => {
+  const shared = await host(t, "Shared host", { serves: true });
+  const phone = await app(t, "Ana's phone");
+  await phone.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await phone.client.sync(); return phone.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const offered = await until(() => phone.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  const made = (await post<{ session: SessionRecord }>(phone.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "Kept on the host" })).session;
+
+  const endpoint = phone.client.endpoint;
+  const ask = endpoint.ask.bind(endpoint);
+  let off = true;
+  let listings = 0;
+  t.mock.method(endpoint, "ask", ((to, request, expected, options) => {
+    if (request.type === "sessions") {
+      listings++;
+      if (off) return Promise.reject(new MeshError(502, "The peer couldn't be reached, or closed the connection"));
+    }
+    return ask(to, request, expected, options);
+  }) as typeof endpoint.ask);
+  t.mock.method(endpoint, "reaches", () => !off);
+  let clock = Date.now();
+  const door = createMeshDoor({ client: phone.client, askMs: 1_500, quickMs: 500, now: () => clock });
+  let told = 0;
+  door.onSessions(() => { told++; });
+  const listed = async () => (await door.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.map(item => item.id);
+  assert.deepEqual(await listed(), [], "a host that can't be reached lists nothing");
+  const asked = listings;
+  assert.ok(asked > 0);
+  clock += 5_000;
+  assert.deepEqual(await listed(), []);
+  assert.equal(listings, asked, "a host found unreachable isn't asked again soon while it still isn't reached");
+
+  off = false;
+  const rows = (await door.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors;
+  assert.ok(listings > asked, "a host reached since it was found unreachable is asked again");
+  assert.deepEqual(rows.filter(row => row.id === shared.device).map(row => [row.online, row.mesh.state]), [[true, "listed"]],
+    "once the host is reached, the hosts page asks it again rather than keep that it was unreachable");
+  await until(() => Promise.resolve(told), count => count > 0, "the session list being told that the host answers again");
+  assert.deepEqual(await listed(), [made.id], "and the session list lists its sessions at once");
+});
+
 test("a host stops telling a connection of a workspace's sessions only where it refused being told, never because it was slow", async t => {
   const asked: string[] = [];
   let answer: () => Promise<{ type: "ok" }> = () => Promise.resolve({ type: "ok" });

@@ -56,7 +56,7 @@ const LISTED_MS = 2_000;
 const ASK_MS = 8_000;
 const QUICK_MS = 2_000;
 const TOLD_AFTER_MS = 100;
-const AWAY_MS = 30_000;
+const AWAY_MS = 20_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
 const GITHUB_SIGN_IN_MS = 40_000;
@@ -90,6 +90,16 @@ interface Asked {
   params: Record<string, string>;
   query: URLSearchParams;
   body: Record<string, unknown>;
+}
+
+interface HeldAnswer {
+  asked: number;
+  at: number;
+  pending: boolean;
+  away: boolean;
+  reached: boolean;
+  late: boolean;
+  found: Promise<HostSessions>;
 }
 
 interface Located {
@@ -154,10 +164,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const now = options.now ?? Date.now;
   const askMs = options.askMs ?? ASK_MS;
   const quickMs = Math.min(options.quickMs ?? QUICK_MS, askMs);
-  const answers = new Map<string, { at: number; pending: boolean; away: boolean; late: boolean; found: Promise<HostSessions> }>();
-  const settled = new Map<string, HostSessions>();
+  const answers = new Map<string, HeldAnswer>();
+  const settled = new Map<string, { asked: number; answer: HostSessions }>();
   const sessionListeners = new Set<() => void>();
   let telling: ReturnType<typeof setTimeout> | undefined;
+  let asks = 0;
 
   function sessionsChanged(): void {
     if (telling || !sessionListeners.size) return;
@@ -174,6 +185,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     if (!names.some(name => answers.has(name) || settled.has(name))) return;
     for (const name of names) answers.delete(name);
     sessionsChanged();
+  });
+  client.onChange(() => {
+    let dropped = false;
+    for (const [name, entry] of answers) {
+      if (entry.pending || !entry.away) continue;
+      answers.delete(name);
+      dropped = true;
+    }
+    if (dropped) sessionsChanged();
   });
   const listsAll = new Map<string, number>();
   const records = new Map<string, SessionRecord>();
@@ -276,10 +296,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return { ...answer, sessions, archived: answer.sessions.length - sessions.length };
   }
 
-  function askedOf(person: string, host: WorkspaceHost, workspace: string, active: boolean): Promise<HostSessions> {
+  function reachedSince(entry: HeldAnswer, device: string): boolean {
+    return !entry.reached && client.endpoint.reaches(device);
+  }
+
+  function askedOf(person: string, host: WorkspaceHost, workspace: string, active: boolean): HeldAnswer {
     const name = answerName(workspace, host.device, active);
     const held = answers.get(name);
-    if (held && (held.pending || now() - held.at < (held.away ? AWAY_MS : LISTED_MS))) return held.found;
+    if (held && (held.pending || now() - held.at < (held.away && !reachedSince(held, host.device) ? AWAY_MS : LISTED_MS))) return held;
     const none = { host, sessions: [], creates: false, models: [] };
     const found = (async (): Promise<HostSessions> => {
       if (!host.address) return { ...none, state: "unaddressed" };
@@ -293,40 +317,41 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
       }
     })();
-    const entry = { at: now(), pending: true, away: false, late: false, found };
+    const entry: HeldAnswer = { asked: ++asks, at: now(), pending: true, away: false, reached: client.endpoint.reaches(host.device), late: false, found };
     answers.set(name, entry);
     void found.then(answer => {
       entry.at = now();
       entry.pending = false;
       entry.away = answer.state === "unreachable";
-      if (answers.get(name) === entry || !settled.has(name)) settled.set(name, answer);
-      if (entry.late) sessionsChanged();
+      const last = settled.get(name);
+      if (!last || last.asked < entry.asked) settled.set(name, { asked: entry.asked, answer });
+      const back = answer.state === "listed" && last !== undefined && last.asked < entry.asked && last.answer.state !== "listed";
+      if (entry.late || back) sessionsChanged();
     }, () => { if (answers.get(name) === entry) answers.delete(name); });
-    return found;
+    return entry;
   }
 
   async function asked(workspace: string, active: boolean): Promise<HostSessions[]> {
     const { person } = await identity();
-    return Promise.all((await client.hosts(workspace)).map(host => askedOf(person, host, workspace, active)));
+    return Promise.all((await client.hosts(workspace)).map(host => askedOf(person, host, workspace, active).found));
   }
 
   async function askedQuickly(workspace: string, options: { active: boolean; asking?: boolean }): Promise<HostSessions[]> {
     const { person } = await identity();
     const hosts = await client.hosts(workspace);
-    const found = hosts.map(host => askedOf(person, host, workspace, options.active));
+    const entries = hosts.map(host => askedOf(person, host, workspace, options.active));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waited = new Promise<"waited">(done => { timer = setTimeout(() => done("waited"), quickMs); });
     try {
-      const answered = await Promise.all(found.map(promise => Promise.race([promise, waited])));
+      const answered = await Promise.all(entries.map(entry => Promise.race([entry.found.catch(() => "failed" as const), waited])));
       return answered.flatMap((answer, index): HostSessions[] => {
-        if (answer !== "waited") return [answer];
+        if (answer !== "waited" && answer !== "failed") return [answer];
         const host = hosts[index]!;
-        const name = answerName(workspace, host.device, options.active);
-        const entry = answers.get(name);
-        if (entry?.pending) entry.late = true;
-        const last = settled.get(name);
-        if (last) return [last];
-        return options.asking ? [{ host, state: "asking", sessions: [], creates: false, models: [] }] : [];
+        const entry = entries[index]!;
+        if (answer === "waited" && entry.pending) entry.late = true;
+        const last = settled.get(answerName(workspace, host.device, options.active));
+        if (last) return [last.answer];
+        return options.asking && answer === "waited" ? [{ host, state: "asking", sessions: [], creates: false, models: [] }] : [];
       });
     } finally {
       clearTimeout(timer);
