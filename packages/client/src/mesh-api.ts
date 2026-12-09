@@ -69,6 +69,7 @@ const CLAIMS_MS = 10 * 60_000;
 const PREFERENCES_MS = 60_000;
 const NOTED_MOST = 500;
 const FEED_HOSTS = 64;
+const ARCHIVE_CHILDREN_LIMIT = 100;
 const LISTS_ALL_MS = 10 * 60_000;
 
 const answerName = (workspace: string, device: string, active: boolean) => `${workspace} ${device}${active ? "" : " all"}`;
@@ -623,6 +624,36 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }
     records.delete(name);
     throw new ApiError(404, "not_found", "This host has no such session for you.");
+  }
+
+  async function openDescendantsOf(name: string): Promise<{ sessions: SessionRecord[]; truncated: boolean }> {
+    const current = await found(name);
+    const { sessions } = await sessionsOf(current.workspaceId, true);
+    const byParent = new Map<string, SessionRecord[]>();
+    for (const item of sessions) if (item.parentSessionId) byParent.set(item.parentSessionId, [...(byParent.get(item.parentSessionId) ?? []), item]);
+    const open: SessionRecord[] = [];
+    const seen = new Set([name]);
+    const queue = [name];
+    while (queue.length) {
+      for (const child of byParent.get(queue.shift()!) ?? []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        queue.push(child.id);
+        if (child.status !== "archived") open.push(child);
+      }
+    }
+    return { sessions: open.slice(0, ARCHIVE_CHILDREN_LIMIT), truncated: open.length > ARCHIVE_CHILDREN_LIMIT };
+  }
+
+  async function archiveDescendants(found: { sessions: SessionRecord[]; truncated: boolean }): Promise<{ archived: string[]; skipped: number; truncated?: true }> {
+    const archived: string[] = [];
+    let skipped = 0;
+    for (const child of found.sessions) {
+      if (!child.permissions.includes("manage")) { skipped++; continue; }
+      try { await act(child.id, "archive", {}); archived.push(child.id); }
+      catch { skipped++; }
+    }
+    return { archived, skipped, ...(found.truncated ? { truncated: true as const } : {}) };
   }
 
   async function grants(name: string): Promise<{ grants: { userId: string; permissions: Permission[]; sessionRole: SessionRole | null; workspaceRole?: WorkspaceRole }[] }> {
@@ -2173,10 +2204,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { session: await found(params.session!) };
     },
     "POST /api/sessions/:session/archive": async ({ params, body }) => {
-      if (body.children === true) throw invalid("A session of the mesh starts no sessions of its own yet, so there are none to archive with it.");
-      await act(params.session!, "archive", {});
+      if (body.children !== undefined && typeof body.children !== "boolean") throw invalid("Expected children to be true or false.");
+      const name = params.session!;
+      const descendants = body.children === true ? await openDescendantsOf(name) : undefined;
+      await act(name, "archive", {});
       forget();
-      return { session: await found(params.session!) };
+      if (!descendants) return { session: await found(name) };
+      const children = await archiveDescendants(descendants);
+      forget();
+      return { session: await found(name), children };
     },
     "POST /api/sessions/:session/unarchive": async ({ params }) => {
       await act(params.session!, "unarchive", {});
