@@ -32,6 +32,28 @@ signs in with where the token needs one, and the repositories it is limited to.
   comes first, then one limited to its owner (`owner/*`), then one with no limit; a credential limited to other
   repositories doesn't serve it.
 
+## The host's Git credentials
+
+A host whose person turned on `gitCredentials` ([its settings](mesh-host-settings.md)) also serves that person's
+sessions with the credentials Git on the computer has, where it keeps no token of theirs for the repository's
+Git host: what `git credential fill` gives for the repository's address, asked without a prompt (after
+`gh auth setup-git`, say, or from Git Credential Manager, which a WSL2 host shares with Windows). It is the Pikibun
+server's **Host's Git credentials** push identity, carried over as the host's own choice, since the mesh keeps no
+workspace's push access.
+
+- **Its person's sessions alone**, on that host. It is never lent, passed to trusted hosts, or used for a call
+  through another host, and another member's session never gets it.
+- **It is kept in memory only**, for a minute for each repository's address, and so is the answer that there is
+  none, so that a host without a helper doesn't ask Git each time. Turned off, it serves nothing from the next
+  asking.
+- **It serves what a kept token does**: clones, pushes of the session's branch, `git_push` and its pull request,
+  the GitHub tools, and a forge's API through the proxy. The user name Git gives signs in to Git, and the password
+  is the API's token, which a helper's GitHub token is.
+
+The problem it answers: a host where `gh` and Git work, a WSL2 one for instance, had nothing kept with
+`pikibun mesh credential`, so its person's sessions cloned and fetched, through the computer's own Git, and their
+`github_issue`, `github_comment`, `github_merge` and `git_push` were refused.
+
 ## Who it serves
 
 **A host gives its person's credentials to the sessions it runs for that person, and to no other.** A session

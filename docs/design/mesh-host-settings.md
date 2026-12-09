@@ -34,9 +34,9 @@ by the same code. What takes effect on a host of the mesh:
 | `browser`, `tunnel`, `fakeIpTunnels` | Where the browser and cloudflared come from, and how tunnels are reached |
 | `repositoryCache` | The host's cache of repositories, from its next start |
 | `cacheWarming` | Whether the host warms prompt caches at all: a workspace's own setting is followed only where it does |
+| `gitCredentials` | Whether the host's own person's sessions fall back to the credentials Git on the computer has (its credential helpers), where the host keeps no token of theirs for that Git host ([how](mesh-credentials.md#the-hosts-git-credentials)) |
 
-`gitCredentials` and `buildCaches` are kept and do nothing yet: a host's tokens are
-[its credentials](mesh-credentials.md), and build caches are not built for the mesh.
+`buildCaches` is kept and does nothing yet: build caches are not built for the mesh.
 
 A new host has the defaults, with Pi's tool search on, as a host new to a Pikibun server had.
 
@@ -139,7 +139,7 @@ it adds and forgets credentials.
 
 ## Not built, not checked
 
-- **Build caches**, and a host's own Git credentials for pushes (`gitCredentials`).
+- **Build caches**.
 - **Admins of a host** (above).
 - **A host command a granted member's session ran**: the checks are of what the host answers a session that asks,
   and of a granted member's session starting on the host. No extension's tool was run by one.
