@@ -1059,8 +1059,11 @@ export function startCommandAutoUpdates(delay = AUTO_FIRST_CHECK_MS, interval = 
   schedule(delay);
 }
 
+let resumed = false;
+
 export function resumeThisComputer(): void {
-  if (!hostsHere) return;
+  if (!hostsHere || resumed) return;
+  resumed = true;
   void nativeEnvironment().commandUpdated();
   void localHosts().resumeHosting();
   startCommandAutoUpdates();
