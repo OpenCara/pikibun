@@ -19,6 +19,7 @@ import { browseDirectory, browseFile, checkedBrowse, checkedEntries, type Browse
 import type { FileRange, SessionWorkspace } from "./workspace.js";
 import { findInWorker, searchInWorker, type FindRequest, type FindResult, type SearchRequest, type SearchResult } from "./search.js";
 import { bashPath, CREATE_FILE, hostBashArgs, hostServicesSupported, killTree, OPEN_DIRECTORY, OPEN_FILE, privateEntry, startHostBash, windows, windowsSystemEnvironment } from "./platform.js";
+import { hostProgram } from "./program-path.js";
 import { readCloneBranches, type CloneBranch } from "./clone-branches.js";
 import { fileOperationInWorker, type FileOperationRequest, type FileOperationResult, type ResolvedFileOperation } from "./file-operations.js";
 import { ATTACHMENT_CANDIDATES, attachmentCandidate } from "../../../packages/shared/src/file-uploads.js";
@@ -176,7 +177,7 @@ export class HostWorkspace implements SessionWorkspace {
     return this.#exclusive(async () => {
       if (this.#closed || !this.#ready) throw new Error("Sandbox is closed");
       if (options.signal?.aborted) throw new SandboxProcessError("Service stopped before it started", null, null, "", "");
-      const child = spawn("python3", ["-I", this.#driver("service"), "--host", "--desktop", this.#driver("desktop"), "--socket", options.socket, JSON.stringify(serve)],
+      const child = spawn(hostProgram("python3", { env: this.#environment }), ["-I", this.#driver("service"), "--host", "--desktop", this.#driver("desktop"), "--socket", options.socket, JSON.stringify(serve)],
         { cwd: this.worktree, env: this.#environment, detached: true, stdio: ["pipe", "pipe", "pipe"] });
       child.stdin.on("error", () => {});
       child.stdout.on("data", (chunk: Buffer) => options.onOutput(chunk));
@@ -518,8 +519,9 @@ export class HostWorkspace implements SessionWorkspace {
     if (!validCloneDirectory(path) || !OID.test(input.commit) || input.exclude.length > 1024 || !input.exclude.every(oid => OID.test(oid))) throw new Error("Invalid push request");
     const child = await this.#operation(authorize, async () => {
       const directory = await this.#cloneDirectory(path);
-      const spawned = spawn("git", this.#cloneGitArgs(directory, ["-c", "core.bigFileThreshold=64m", "pack-objects", "--stdout", "--revs", "--delta-base-offset", "-q"]),
-        { cwd: directory, env: { ...this.#isolated, ...CLONE_GIT_ENVIRONMENT }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+      const env = { ...this.#isolated, ...CLONE_GIT_ENVIRONMENT };
+      const spawned = spawn(hostProgram("git", { env }), this.#cloneGitArgs(directory, ["-c", "core.bigFileThreshold=64m", "pack-objects", "--stdout", "--revs", "--delta-base-offset", "-q"]),
+        { cwd: directory, env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
       spawned.stdin.on("error", () => {});
       spawned.stdin.end(`${input.commit}\n${input.exclude.map(oid => `^${oid}\n`).join("")}`);
       return spawned;
@@ -686,7 +688,8 @@ export class HostWorkspace implements SessionWorkspace {
   #spawn(command: string, args: string[], input?: string, options: SpawnOptions = {}): Promise<Captured> {
     const { promise, resolve: resolveResult, reject } = Promise.withResolvers<Captured>();
     const askpass = options.isolated ? undefined : this.#sudo?.helper;
-    const child = spawn(command, args, { cwd: this.worktree, env: { ...(options.isolated ? this.#isolated : this.#environment), ...(askpass ? { SUDO_ASKPASS: askpass } : {}), ...options.env },
+    const env = { ...(options.isolated ? this.#isolated : this.#environment), ...(askpass ? { SUDO_ASKPASS: askpass } : {}), ...options.env };
+    const child = spawn(hostProgram(command, { env }), args, { cwd: this.worktree, env,
       detached: !windows, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
     const started = Date.now();
