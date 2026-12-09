@@ -25,6 +25,43 @@ async function meshCall(name, args) {
   }
 }
 
+const KEPT_DATABASE = "pikibun-kept-sessions";
+const KEPT_VIEWS = "views";
+let keptDatabase = null;
+
+function keptOpened() {
+  if (typeof indexedDB === "undefined") return Promise.reject(new Error("This browser keeps nothing for the page."));
+  keptDatabase ??= new Promise((resolve, reject) => {
+    const opening = indexedDB.open(KEPT_DATABASE, 1);
+    opening.onupgradeneeded = () => {
+      if (!opening.result.objectStoreNames.contains(KEPT_VIEWS)) opening.result.createObjectStore(KEPT_VIEWS);
+    };
+    opening.onsuccess = () => {
+      const database = opening.result;
+      database.onversionchange = () => { database.close(); keptDatabase = null; };
+      resolve(database);
+    };
+    opening.onerror = () => reject(opening.error ?? new Error("The browser's storage couldn't be opened."));
+    opening.onblocked = () => reject(new Error("The browser's storage is held by another page of this site."));
+  });
+  keptDatabase.catch(() => { keptDatabase = null; });
+  return keptDatabase;
+}
+
+async function keptDo(mode, work) {
+  const transaction = (await keptOpened()).transaction(KEPT_VIEWS, mode);
+  const request = work(transaction.objectStore(KEPT_VIEWS));
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve(request.result ?? null);
+    transaction.onabort = transaction.onerror = () => reject(transaction.error ?? new Error("The browser's storage failed."));
+  });
+}
+
+const keptKey = id => {
+  if (typeof id !== "string" || !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$/.test(id)) throw new Error("Invalid kept session.");
+  return id;
+};
+
 const depthOf = state => (typeof state?.nsh === "number" ? state.nsh : 0);
 let depth = 0;
 let traversedAt = 0;
@@ -39,6 +76,13 @@ const functions = new Map([
   }],
   ["page.base", () => (page ? new URL(".", location.href.split("#")[0]).href.replace(/\/$/, "") : "")],
   ...["open", "identity", "enrol", "found", "recover", "api", "follow", "unfollow"].map(name => [`mesh.${name}`, args => meshCall(name, args)]),
+  ["page.kept.ids", () => keptDo("readonly", store => store.getAllKeys()).then(keys => (keys ?? []).filter(key => typeof key === "string"))],
+  ["page.kept.read", args => keptDo("readonly", store => store.get(keptKey(args?.id))).then(text => (typeof text === "string" ? text : null))],
+  ["page.kept.write", args => {
+    if (typeof args?.text !== "string") throw new Error("A kept session is text.");
+    return keptDo("readwrite", store => store.put(args.text, keptKey(args?.id))).then(() => null);
+  }],
+  ["page.kept.remove", args => keptDo("readwrite", store => store.delete(keptKey(args?.id))).then(() => null)],
   ["page.pickFiles", args => pickFiles(args)],
   ["page.saveFile", args => saveFile(args)],
   ["page.encodeImage", args => encodeImage(args)],
