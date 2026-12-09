@@ -7,7 +7,7 @@ import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { meshLogStore } from "../apps/runner/src/mesh/host.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
-import { defaultExtensionIntegrity, isPikiExtensionSource, starterWorkspaceExtensions } from "../packages/shared/src/host-extensions.js";
+import { defaultExtensionIntegrity, defaultWorkspaceExtensions, isPikiExtensionSource } from "../packages/shared/src/host-extensions.js";
 import { importedExtensionOffers, importedSettings } from "../packages/shared/src/mesh-import.js";
 import { extensionOfferName, workspaceExtensions } from "../packages/shared/src/mesh-offers.js";
 import { workspaceNetwork, workspaceRepositories } from "../packages/shared/src/mesh-workspace.js";
@@ -69,14 +69,14 @@ test("pikibun mesh import founds a workspace from a file a Pikibun server wrote,
   for (const item of others) assert.ok(output.includes(`\n  ${item.source}\n               ${extensionOfferName(item.source)}\n`), `${item.source} is listed with the name that turns it on`);
 });
 
-test("a copied or imported workspace keeps on only Pikibun's own extensions and those a new workspace turns on itself: any other its file had on comes turned off (finding 130 of #654)", () => {
+test("a copied or imported workspace keeps on only Pikibun's own extensions and those a new workspace offers itself: any other its file had on comes turned off (finding 130 of #654)", () => {
   let next = 0;
   const offers = importedExtensionOffers([
     { source: "piki:node", tools: "automatic", settings: {}, enabled: true },
     { source: "npm:pi-web-access@1.2.3", tools: "automatic", settings: {}, enabled: true },
     { source: "git:https://github.com/example/ext@0123456789abcdef0123456789abcdef01234567", tools: "automatic", settings: {}, enabled: true },
     { source: "piki:git", tools: "automatic", settings: {}, enabled: false },
-    ...starterWorkspaceExtensions.filter(source => !isPikiExtensionSource(source)).flatMap(source => [
+    ...defaultWorkspaceExtensions.filter(source => !isPikiExtensionSource(source)).flatMap(source => [
       { source, tools: "automatic" as const, settings: {}, ...(defaultExtensionIntegrity[source] ? { integrity: defaultExtensionIntegrity[source] } : {}), enabled: true },
       { source, tools: "automatic" as const, settings: {}, integrity: `sha512-${"A".repeat(86)}==`, enabled: true }]),
   ], "founder", () => `offer-${next++}`);
@@ -85,10 +85,10 @@ test("a copied or imported workspace keeps on only Pikibun's own extensions and 
     [extensionOfferName("npm:pi-web-access@1.2.3"), "disabled", "founder", "founder"],
     [extensionOfferName("git:https://github.com/example/ext@0123456789abcdef0123456789abcdef01234567"), "disabled", "founder", "founder"],
     [extensionOfferName("piki:git"), "disabled", "founder", "founder"],
-    ...starterWorkspaceExtensions.filter(source => !isPikiExtensionSource(source)).flatMap(source => [
+    ...defaultWorkspaceExtensions.filter(source => !isPikiExtensionSource(source)).flatMap(source => [
       [extensionOfferName(source), "accepted", "founder", "founder"], [extensionOfferName(source), "disabled", "founder", "founder"]]),
-  ], "one a new workspace turns on itself stays on, at the digest Pikibun gives it");
-  assert.ok(starterWorkspaceExtensions.some(source => !isPikiExtensionSource(source)), "the starter set has one that isn't Pikibun's own");
+  ], "one a new workspace offers itself, such as the cc-safety-net guard, stays on where the file had it on, at the digest Pikibun gives it or none where it gives none (review of #704)");
+  assert.ok(defaultWorkspaceExtensions.some(source => source.startsWith("npm:cc-safety-net@")), "the defaults include a guard that isn't Pikibun's own");
 });
 
 test("what is left of the Pikibun server exports nothing, and says which release did", () => {

@@ -137,7 +137,7 @@ workspace with what the mesh has a place for:
 |---|---|
 | `network` | The `network` setting |
 | `repositories` | A `repository.<id>` setting each, at most 100: the provider, the host, the name, the branch or tag, and Git LFS. Whether pushes to its default branch were forbidden, and whose account read it, are not carried |
-| `extensions` | An offer each, the importer's: Pikibun's own and the starter set's accepted or disabled as they were on or off, any other disabled, which the command lists to turn on (finding 130 of #654) |
+| `extensions` | An offer each, the importer's: Pikibun's own and the defaults a new workspace offers accepted or disabled as they were on or off, any other disabled, which the command lists to turn on (finding 130 of #654) |
 | `tool-groups` | The groups, as settings. Who was in which isn't carried: a member is nobody in the new log until they join |
 | `transcript`, `attachments`, `child-sessions`, `packing`, `cache-warming` | [The workspace's settings for its sessions](mesh-sessions.md#what-a-workspaces-log-sets-for-its-sessions). Whether transcripts were paged isn't: the mesh always pages |
 

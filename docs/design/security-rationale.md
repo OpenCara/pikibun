@@ -795,7 +795,7 @@ keeps that safe:
   everything it carries anyway; it drops the records that would make the copy claim a Pikibun server's sessions,
   and carries no member, no member's offer and no session.
 - **An imported file doesn't choose code to run.** The file is unsigned, so whoever handed it over chose what it
-  names. Extensions other than Pikibun's own and the starter set (at the digest Pikibun gives it) come turned off, for
+  names. Extensions other than Pikibun's own and the defaults a new workspace offers (at the version and digest Pikibun gives them, so the `cc-safety-net` guard stays on where it was) come turned off, for
   a copy and for a Pikibun server's export alike, and the command lists each with the name that turns it on
   (`importKeepsOn` in `packages/shared/src/mesh-import.ts`; finding 130 of #654). The settings it carries are named
   one by one, so the importer sees a network policy or repositories the file set; they are carried, as the importer,
