@@ -56,6 +56,9 @@ export const mediaLimits = {
   chunkBytes: 1024 * 1024,
   linkSeconds: 60 * 60,
   pathLength: 1024,
+  fileBytes: 256 * 1024 * 1024,
+  keptBytes: 512 * 1024 * 1024,
+  parts: 4,
 } as const;
 
 function extensionOf(path: string): string | undefined {
