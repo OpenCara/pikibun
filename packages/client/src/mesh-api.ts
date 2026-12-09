@@ -40,6 +40,7 @@ import type { LocalModelSummary } from "../../shared/src/connector";
 import type { HostConfig } from "../../shared/src/host-config";
 import { extensionAvailability, hostRunsExtension, parseHostExtensionsReport, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
+import { checkMediaRange, mediaLimits, mediaLinkType, type MediaRange } from "../../shared/src/media";
 import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
 import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
@@ -139,6 +140,15 @@ function key(value: unknown, what: string): string {
   return value;
 }
 
+function mediaBytes(data: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
+
 function worktreePath(value: string | null): string {
   const path = (value ?? "").replace(/^\.\/+/, "").replace(/\/+$/, "") || ".";
   if (path.length > 1024 || path.startsWith("/") || path.includes("\\") || /[\x00-\x1f\x7f]/.test(path)
@@ -198,6 +208,55 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const listsAll = new Map<string, number>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
+  const media = new Map<string, number>();
+  let mediaKept = 0;
+
+  function keepMedia(url: string, bytes: number): void {
+    media.set(url, bytes);
+    mediaKept += bytes;
+    for (const [kept, size] of media) {
+      if (mediaKept <= mediaLimits.keptBytes || kept === url) break;
+      media.delete(kept);
+      mediaKept -= size;
+      URL.revokeObjectURL(kept);
+    }
+  }
+
+  async function mediaFile(session: string, path: string, mimeType: string): Promise<string> {
+    const chunk = mediaLimits.chunkBytes;
+    const part = async (offset: number): Promise<MediaRange> => {
+      const said = await act(session, "files", { path, offset, length: chunk });
+      const range = checkMediaRange(said.range, { offset, length: chunk });
+      if (!range) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't the part of the file asked for.");
+      return range;
+    };
+    const first = await part(0);
+    const size = first.size;
+    if (size > mediaLimits.fileBytes) {
+      throw new ApiError(413, "too_large", `This file is ${megabytes(size)}: the app plays and shows files up to ${megabytes(mediaLimits.fileBytes)} from a session's worktree.`);
+    }
+    const parts: Uint8Array<ArrayBuffer>[] = [mediaBytes(first.data)];
+    const offsets: number[] = [];
+    for (let offset = chunk; offset < size; offset += chunk) offsets.push(offset);
+    let next = 0;
+    let failed = false;
+    await Promise.all(Array.from({ length: Math.min(mediaLimits.parts, offsets.length) }, async () => {
+      while (!failed && next < offsets.length) {
+        const index = next++;
+        try {
+          const range = await part(offsets[index]!);
+          if (range.size !== size) throw new ApiError(409, "changed", "The file changed while it was read: try again.");
+          parts[index + 1] = mediaBytes(range.data);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    }));
+    const url = URL.createObjectURL(new Blob(parts, { type: mimeType }));
+    keepMedia(url, size);
+    return url;
+  }
 
   async function identity(): Promise<MeshIdentity> {
     const found = await client.identity();
@@ -2066,6 +2125,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "POST /api/sessions/:session/revert": async ({ params, body }) => act(params.session!, "revert", { entryId: body.entryId }),
     "POST /api/sessions/:session/restart": async ({ params }) => act(params.session!, "restart", {}),
     "GET /api/sessions/:session/files": async ({ params, query }) => act(params.session!, "files", { path: worktreePath(query.get("path")) }),
+    "POST /api/sessions/:session/media": async ({ params, body }) => {
+      const path = typeof body.path === "string" ? worktreePath(body.path) : ".";
+      const type = path === "." ? undefined : mediaLinkType(path);
+      if (!type) throw invalid("Expected the path of an image, a video, a sound or a 3D model (or a file a model names) in the session worktree.");
+      const url = await mediaFile(params.session!, path, type.mimeType);
+      return { media: { url, path, kind: type.kind, mimeType: type.mimeType, expiresAt: now() + mediaLimits.linkSeconds * 1000 } };
+    },
     "GET /api/sessions/:session/changes": async ({ params, query }) => act(params.session!, "changes", {
       ...(query.get("directory") !== null ? { directory: query.get("directory") } : {}), ...(query.get("commit") !== null ? { commit: query.get("commit") } : {}),
     }),

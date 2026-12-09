@@ -54,7 +54,7 @@ async function localRelay(work: string, binary: string, stop: (() => void | Prom
 export function standPolicy(relays: readonly string[]): string {
   const reached = relays.flatMap(relay => { const { protocol, host } = new URL(relay); return [`${protocol}//${host}`, `${protocol === "https:" ? "wss:" : "ws:"}//${host}`]; });
   return [
-    "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' blob: data:", "font-src 'self' data:",
+    "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' blob: data:", "font-src 'self' data:", "media-src 'self' blob:",
     `connect-src 'self' blob: data: ${reached.join(" ")}`, "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'", "form-action 'self'",
   ].join("; ");
 }

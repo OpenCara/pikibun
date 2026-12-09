@@ -47,6 +47,7 @@ export function pageContentSecurityPolicy(): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://avatars.githubusercontent.com",
     "font-src 'self' data:",
+    "media-src 'self' blob:",
     `connect-src 'self' blob: data: ${PUBLIC_RELAYS.flatMap(url => [url.replace(/\/$/, ""), url.replace(/^https:/, "wss:").replace(/\/$/, "")]).join(" ")}`,
     "worker-src 'self' blob:",
     `frame-src 'self' https://*.${QUICK_TUNNEL_DOMAIN}`,

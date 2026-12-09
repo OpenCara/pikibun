@@ -413,7 +413,7 @@ Six choices of this step were the owner's to make, and they agreed to each as bu
 
 ## Not built
 
-- **Moving a session to another host**, and playing a video or a sound from its files.
+- **Moving a session to another host.**
 - **Deleting a session.** One is archived, and its files packed.
 - **A bound on how long after a message its run uses a credential** (the Pikibun server's admission lasted an hour).
 - **A host that became another person's device** keeps the sessions it started before under the person it was.
