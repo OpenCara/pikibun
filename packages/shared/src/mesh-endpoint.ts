@@ -34,6 +34,7 @@ const HINT_MS = 60 * 60_000;
 const HINTS = 256;
 const LOCAL_DIAL_MS = 1_500;
 const UNREACHED_MS = 5 * 60_000;
+const PEER_CONNECTIONS = 4;
 const CLOSED = 0;
 const REFUSED = 1;
 const NEWLINE = 10;
@@ -215,6 +216,9 @@ interface Link {
   readonly gone: AbortController;
   watches: number;
   pipes: number;
+  streams: number;
+  active: number;
+  asked?: boolean;
   challenge?: { nonce: string; at: number };
   proven?: { device: string; until: number };
   proof?: { at: number; timer?: ReturnType<typeof setTimeout> };
@@ -499,7 +503,7 @@ export class MeshEndpoint {
       }
       if (!incoming) return;
       const loopback = this.#loopback !== undefined && endpoint === this.#loopback;
-      if (this.#closing || (this.#swapping && !loopback) || !this.#serves(endpoint) || this.options.prover || this.#accepted + this.#handshakes >= meshLimits.connections) {
+      if (this.#closing || (this.#swapping && !loopback) || !this.#serves(endpoint) || this.options.prover || this.#handshakes >= meshLimits.connections) {
         try { incoming.refuse(); } catch { }
         continue;
       }
@@ -513,12 +517,34 @@ export class MeshEndpoint {
     try { connection = await incoming.accept(); }
     catch { return; }
     finally { this.#handshakes--; }
-    if (this.#closing || (this.#swapping && !loopback)) return end(connection);
+    if (this.#closing || (this.#swapping && !loopback) || !this.#room(base64url(connection.peer))) return end(connection);
     this.#link(connection, false, loopback);
   }
 
+  #room(key: string): boolean {
+    const accepted = [...this.#links.values()].filter(link => !link.dialled && !link.gone.signal.aborted);
+    const same = accepted.filter(link => link.key === key);
+    if (same.length < PEER_CONNECTIONS && this.#accepted < meshLimits.connections) return true;
+    const idlest = this.#idlest(same.length >= PEER_CONNECTIONS ? same : accepted);
+    if (!idlest) return false;
+    this.#drop(idlest);
+    return this.#accepted < meshLimits.connections;
+  }
+
+  #idlest(links: readonly Link[]): Link | undefined {
+    let found: Link | undefined;
+    for (const link of links) {
+      if (link.streams > 0 || link.asked) continue;
+      const proven = this.#proven(link);
+      if (!found || (proven !== this.#proven(found) ? !proven : link.active < found.active)) found = link;
+    }
+    return found;
+  }
+
   #link(connection: MeshConnection, dialled: boolean, loopback = false): Link {
-    const link: Link = { connection, key: base64url(connection.peer), dialled, gone: new AbortController(), watches: 0, pipes: 0, ...(loopback ? { loopback } : {}) };
+    const link: Link = {
+      connection, key: base64url(connection.peer), dialled, gone: new AbortController(), watches: 0, pipes: 0, streams: 0, active: this.#now(), ...(loopback ? { loopback } : {}),
+    };
     this.#links.set(connection, link);
     if (!dialled) this.#accepted++;
     void this.#serve(link);
@@ -534,10 +560,10 @@ export class MeshEndpoint {
   }
 
   async #serve(link: Link): Promise<void> {
-    let answering = 0;
     let freed = () => {};
     const answered = () => {
-      answering--;
+      link.streams--;
+      link.active = this.#now();
       freed();
     };
     const closed = link.connection.closed().then(() => true as const, () => true as const);
@@ -545,13 +571,14 @@ export class MeshEndpoint {
     try {
       link.connection.limitStreams(meshLimits.streams);
       for (;;) {
-        if (answering >= meshLimits.streams) {
+        if (link.streams >= meshLimits.streams) {
           if (await Promise.race([new Promise<false>(resolve => { freed = () => resolve(false); }), closed])) break;
           continue;
         }
         let stream: MeshStream;
         try { stream = await link.connection.accept(); } catch { break; }
-        answering++;
+        link.streams++;
+        link.active = this.#now();
         void this.#answer(stream, link).then(answered, answered);
       }
     } catch (error) {
@@ -718,7 +745,11 @@ export class MeshEndpoint {
       if (link && !link.gone.signal.aborted) return { link, dialing: pooled, reused: true };
       this.#forget(to.device, pooled);
     }
-    for (const link of this.#links.values()) if (!link.dialled && link.key === to.device && !link.gone.signal.aborted) return { link, reused: true };
+    for (const link of this.#links.values()) {
+      if (link.dialled || link.key !== to.device || link.gone.signal.aborted) continue;
+      link.asked = true;
+      return { link, reused: true };
+    }
     const direct = [...new Set([...(to.direct ?? []), ...this.#hinted(to.device)])];
     const local = this.#local(to.device);
     if (!to.relay && !direct.length && !local.length) throw new MeshError(502, "That peer isn't connected, and its address names nowhere to reach it");
