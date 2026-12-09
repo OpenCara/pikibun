@@ -822,17 +822,18 @@ isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps t
   program named without a folder in the current directory before `PATH` (checked on Windows 11 with Node 26: a
   `powershell.exe` in the folder a host started in ran in place of Windows' own), so a bare name would hand the key
   to whatever program that folder holds. The rest of the host's own programs are found the same way (below).
-- **On Windows, a private file's ACL grants its user, SYSTEM and Administrators alone.** A file mode means nothing there: a file
-  takes the ACL its folder passes on, which in a state folder outside the user's profile (`C:\pikibun`, a second
-  drive) lets every user of the computer read it, and even in the profile carries whatever was granted on the folders
-  above it. Each file the host
-  writes as private (`writePrivate`: the device key, tokens, the recovery code, credentials, sign-ins, the backup
-  key) is made with `icacls` (System32's), before anything is written to it, inheriting nothing and granting full
-  control to the host's Windows user (by SID, from `whoami`), SYSTEM and Administrators, as a user profile's own
-  folders do: those two can take any file anyway, as root reads a `0600` one. CI's Windows job reads the ACL back.
-  Folders keep what they inherit, so the
-  names of the files in them can be listed; sessions, logs and databases are as readable as their folder. On a
-  volume without ACLs (FAT, exFAT) the file is as readable as the folder, as before.
+- **On Windows, a secret file's ACL grants its user, SYSTEM and Administrators alone.** A file mode means nothing
+  there: a file takes the ACL its folder passes on, which in a state folder outside the user's profile
+  (`C:\pikibun`, a second drive) lets every user of the computer read it, and even in the profile carries whatever
+  was granted on the folders above it. Each file that holds a secret (the files `SEALED_FILES` names: the device
+  key, tokens, the recovery code, credentials, sign-ins, the backup key; and the command files `pikibun mesh` hands
+  the running host, which can carry a recovery code or a token) is made with `icacls` (System32's), before anything
+  is written to it, inheriting nothing and granting full control to the host's Windows user (by SID, from
+  `whoami`), SYSTEM and Administrators, as a user profile's own folders do: those two can take any file anyway, as
+  root reads a `0600` one. CI's Windows job reads the ACL back. Other files (logs, sessions, settings) keep what
+  their folder passes on: an `icacls` for each would cost a process per log entry. Folders keep what they inherit
+  too, so the names of the files in them can be listed. On a volume without ACLs (FAT, exFAT) a secret file is as
+  readable as its folder, as before.
 - **Not covered:** a program running as the host's user asks the keychain as the host does; sessions and logs are
   as plain as the disk is; the key in Windows' data protection is as strong as the Windows user's password; and a
   host whose state is lost loses its backup key with the list of its backups.

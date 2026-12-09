@@ -110,13 +110,13 @@ export class FileKeep implements MeshKeep {
   }
 
   async write(name: string, text: string): Promise<void> {
-    await writePrivate(await this.#made(name), await this.#sealed(name, text), "replace");
+    await writePrivate(await this.#made(name), await this.#sealed(name, text), "replace", this.#secret(name));
   }
 
   async create(name: string, text: string): Promise<boolean> {
     const path = await this.#made(name);
     const sealed = await this.#sealed(name, text);
-    return inTurn(path, () => createFilled(path, sealed));
+    return inTurn(path, () => createFilled(path, sealed, this.#secret(name)));
   }
 
   remove(name: string): Promise<boolean> {

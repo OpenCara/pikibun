@@ -16,15 +16,15 @@ function savedAcl(path: string, saved: string): Promise<string> {
   });
 }
 
-test("a private file is its user's alone: mode 0600, or on Windows an ACL that grants only its user, SYSTEM and Administrators, whatever the folder grants", async t => {
+test("a secret file is its user's alone: mode 0600, or on Windows an ACL that grants only its user, SYSTEM and Administrators, whatever the folder grants", async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "private-file-")));
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const replaced = join(directory, "token.json");
   const created = join(directory, "device.json");
-  assert.equal(await writePrivate(replaced, "first", "replace"), true);
-  assert.equal(await writePrivate(replaced, "second", "replace"), true);
-  assert.equal(await createFilled(created, "made"), true);
-  assert.equal(await createFilled(created, "again"), false, "a file made once isn't made again");
+  assert.equal(await writePrivate(replaced, "first", "replace", true), true);
+  assert.equal(await writePrivate(replaced, "second", "replace", true), true);
+  assert.equal(await createFilled(created, "made", true), true);
+  assert.equal(await createFilled(created, "again", true), false, "a file made once isn't made again");
   assert.equal(await readFile(replaced, "utf8"), "second");
   assert.equal(await readFile(created, "utf8"), "made");
   if (process.platform !== "win32") {

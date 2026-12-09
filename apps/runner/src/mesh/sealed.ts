@@ -278,7 +278,7 @@ export class StateSeal {
   }
 
   async write(path: string, text: string, mode: "create" | "replace"): Promise<boolean> {
-    return writePrivate(path, await this.seal(path, text), mode);
+    return writePrivate(path, await this.seal(path, text), mode, true);
   }
 }
 
@@ -338,7 +338,7 @@ export async function sealState(directory: string, keychain: Keychain): Promise<
   for (const path of await sealedFiles(directory)) {
     const text = await readFile(path, "utf8");
     if (isSealed(text)) continue;
-    await writePrivate(path, sealWith(key, basename(path), text), "replace");
+    await writePrivate(path, sealWith(key, basename(path), text), "replace", true);
     sealed++;
   }
   StateSeal.forget(directory);
@@ -352,7 +352,7 @@ export async function unsealState(directory: string, keychain: (kind: KeychainKi
   const files = await sealedFiles(directory);
   const plain = new Map<string, string>();
   for (const path of files) plain.set(path, await seal.read(path));
-  for (const [path, text] of plain) await writePrivate(path, text, "replace");
+  for (const [path, text] of plain) await writePrivate(path, text, "replace", true);
   await rm(join(directory, KEYCHAIN_FILE), { force: true });
   await keychain(record.kind).forget(record).catch(() => {});
   StateSeal.forget(directory);
