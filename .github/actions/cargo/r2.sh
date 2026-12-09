@@ -80,7 +80,16 @@ restore() {
   fi
 }
 
+trusted_run() {
+  [[ "${GITHUB_EVENT_NAME:-}" != pull_request* ]] || return 1
+  [[ "${GITHUB_REF:-}" == refs/heads/main || "${GITHUB_REF:-}" == refs/tags/* ]]
+}
+
 save() {
+  if ! trusted_run; then
+    echo "Not saving: only runs on main or a tag write the cache (this is a ${GITHUB_EVENT_NAME:-} run on ${GITHUB_REF:-no ref}), so nothing a pull request or a branch builds reaches a release's build."
+    return 0
+  fi
   if [[ -z "${CARGO_CACHE_KEY:-}" ]]; then
     echo "No cache key: .github/actions/cargo didn't run in this job."
     return 0
