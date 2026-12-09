@@ -41,4 +41,5 @@ runs:
       env:
         EVENT: ${{ github.event_name }}
         REF: ${{ github.ref }}
-      run: echo "Not saving the Rust builds: only runs on main or a tag write the cache, and this is a $EVENT run on $REF."
+      run: |
+        echo "Not saving the Rust builds: only runs on main or a tag write the cache, and this is a $EVENT run on $REF."

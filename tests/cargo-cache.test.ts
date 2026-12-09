@@ -66,6 +66,10 @@ test("runs on main and on a tag save the cache", { skip: !unix }, async () => {
 test("the save step gets the bucket's keys only on runs that may save", async () => {
   const action = await readFile(join(root, ".github/actions/cargo/save/action.yml"), "utf8");
   const trusted = "github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))";
+  for (const line of action.split("\n")) {
+    const plain = /^\s+(?:run|if|name): (?![|>'"])(.*)$/.exec(line)?.[1];
+    assert.ok(plain === undefined || !/: |#/.test(plain), `a plain YAML value with ": " or "#" doesn't load: ${line.trim()}`);
+  }
   const steps = action.split(/\n    - name: /).slice(1);
   assert.ok(steps.length >= 1);
   for (const step of steps) {
