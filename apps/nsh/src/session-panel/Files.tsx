@@ -127,7 +127,7 @@ export function previewedMedia(path: string, file: { truncated: boolean; size: n
   const kind = mediaType(path)?.kind;
   if (!kind) return null;
   if (kind !== "image") return "media";
-  return imageTooLarge(file) ? "image" : null;
+  return file.truncated ? "image" : null;
 }
 
 function LargeImage(props: { sessionId: string; path: string }) {

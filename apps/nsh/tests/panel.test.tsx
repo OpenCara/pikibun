@@ -204,6 +204,16 @@ describe("a session's panel", () => {
     expect(refused.texts().join(" ")).toContain("this host previews files up to 10 MB");
     refused.dispose();
 
+    const small = await openPanel({ ...files,
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=photo.png`]: { body: { files: { type: "file", path: "photo.png", size: 1536 * 1024, truncated: true, binary: true } } },
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: { status: 413, body: { error: "This file is 1.5 MB: this host previews files up to 1 MB from a session's worktree. Its owner can raise that in the host's settings." } } });
+    await small.press("text:Files");
+    await small.waitFor("id:file-photo.png");
+    await small.press("id:file-photo.png");
+    await small.waitFor("text:Can't preview this image");
+    expect(small.texts().join(" ")).toContain("this host previews files up to 1 MB");
+    small.dispose();
+
     const played = await openPanel({ ...files,
       [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "/api/media/token-clip", path: "clip.mp4", kind: "video", mimeType: "video/mp4", expiresAt: Date.now() + 3600000 } } } });
     await played.press("text:Files");
