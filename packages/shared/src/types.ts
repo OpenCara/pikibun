@@ -2,6 +2,7 @@ import type { GitProvider, SessionRepository } from "./repositories.js";
 import type { SessionTunnelRecord, SessionTunnelView } from "./tunnel.js";
 import type { ChatImage } from "./chat-images.js";
 import type { SessionCommand } from "./session-commands.js";
+import type { WorkspaceScheduleRow } from "./workspace-database.js";
 
 export const permissions = ["read", "ask", "write", "approve", "manage"] as const;
 export type Permission = (typeof permissions)[number];
@@ -166,6 +167,8 @@ export interface SessionPullRequest {
 }
 export const scheduleRunIns = ["session", "child"] as const;
 export type ScheduleRunIn = (typeof scheduleRunIns)[number];
+export const scheduleToolRunIns = [...scheduleRunIns, "workspace"] as const;
+export type ScheduleToolRunIn = (typeof scheduleToolRunIns)[number];
 export interface Schedule {
   id: string;
   workspaceId: string;
@@ -393,13 +396,13 @@ export interface ScheduleToolRequest {
   timeZone?: string;
   content?: string;
   access?: AccessMode;
-  runIn?: ScheduleRunIn;
+  runIn?: ScheduleToolRunIn;
   oneShot?: boolean;
   modelId?: string | null;
   thinkingLevel?: ThinkingLevel | null;
   enabled?: boolean;
 }
-export type ScheduleToolResult = { schedules: SessionSchedule[] } | { schedule: SessionSchedule } | { deleted: string };
+export type ScheduleToolResult = { schedules: SessionSchedule[]; workspaceSchedules?: WorkspaceScheduleRow[]; workspaceSchedulesError?: string } | { schedule: SessionSchedule } | { workspaceSchedule: WorkspaceScheduleRow } | { deleted: string };
 export type GitHubMergeRequest = GitHubEffectAuthority & {
   sessionId: string;
   actorId: string;

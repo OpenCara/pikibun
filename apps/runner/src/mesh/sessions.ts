@@ -507,6 +507,11 @@ export class MeshSessions {
         reach: (workspace, person) => this.#reachAcross(workspace, person),
         ask: (device, person, workspace, action, body) => this.#askAcross(device, person, workspace, action, body),
       },
+      database: async (session, person, action, body) => {
+        const followed = await this.#workspace(session.workspace);
+        if (!followed) throw new RunnerError(404, "This host doesn't follow the session's workspace");
+        return this.#databaseCall(followed, person, action, body);
+      },
       name: async person => plain((await this.logs.store.user(person))?.settings.name, 60, "").replace(/[[\]]/g, "") || undefined,
       admission: (session, person, requestId) => admission(session, person, requestId),
       host: async () => {
