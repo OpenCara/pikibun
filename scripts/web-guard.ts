@@ -8,7 +8,8 @@ export type GuardState =
   | { kind: "trusting"; version: string }
   | { kind: "kept"; version: string; refused: string | null }
   | { kind: "checking"; version: string }
-  | { kind: "blocked"; reason: string };
+  | { kind: "blocked"; reason: string }
+  | { kind: "unchecked"; reason: string };
 
 export interface GuardWorker {
   scriptURL: string;
@@ -34,7 +35,14 @@ export interface GuardEnvironment {
   caches: KeptCaches | null;
   serviceWorker: GuardContainer | null;
   show(state: GuardState): void;
+  retryMs?: readonly number[];
 }
+
+const RETRY_MS = [1_000, 3_000, 9_000];
+
+class CouldNotCheck extends Error {}
+
+const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
 
 export class SigningRefused extends Error {
   constructor(reason: string) {
@@ -64,14 +72,14 @@ export class WebGuard {
     await this.started;
     for (;;) {
       const state = this.current;
-      if (state.kind === "blocked") throw new SigningRefused(state.reason);
+      if (state.kind === "blocked" || state.kind === "unchecked") throw new SigningRefused(state.reason);
       if (state.kind !== "checking" && state.kind !== "starting") return;
       await this.changed.promise;
     }
   }
 
   private set(state: GuardState): void {
-    if (this.current.kind === "blocked") return;
+    if (this.current.kind === "blocked" || (this.current.kind === "unchecked" && state.kind !== "blocked")) return;
     this.current = state;
     const changed = this.changed;
     this.changed = Promise.withResolvers<void>();
@@ -122,7 +130,7 @@ export class WebGuard {
   private async reread(): Promise<void> {
     if (!this.env.caches) return;
     const kept = await readKept({ ...this.env, caches: this.env.caches });
-    if (!kept || this.current.kind === "checking" || this.current.kind === "blocked") return;
+    if (!kept || this.current.kind === "checking" || this.current.kind === "blocked" || this.current.kind === "unchecked") return;
     this.kept = kept;
     this.set(this.keptState());
   }
@@ -137,49 +145,79 @@ export class WebGuard {
 
   private async check(worker: GuardWorker, controlling: boolean): Promise<void> {
     const kept = this.kept;
-    if (this.current.kind === "blocked" || !kept) return;
+    if (this.current.kind === "blocked" || this.current.kind === "unchecked" || !kept) return;
     this.set({ kind: "checking", version: kept.current.version });
-    try {
-      const url = new URL(worker.scriptURL);
-      if (url.origin !== this.env.origin || url.pathname !== `/${WEB_WORKER}`) {
-        this.set({ kind: "blocked", reason: `the site registered another service worker, ${url.pathname}, than Pikibun's ${WEB_WORKER}` });
+    const waits = this.env.retryMs ?? RETRY_MS;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.checkOnce(kept, worker, controlling);
         return;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        if (!(error instanceof CouldNotCheck)) {
+          this.set({ kind: "blocked", reason: `the browser took a new ${WEB_WORKER}, and this page couldn't check it: ${reason}` });
+          return;
+        }
+        if (attempt >= waits.length) {
+          this.set({ kind: "unchecked", reason: `the browser took a new ${WEB_WORKER}, and this page couldn't check it: ${reason}` });
+          return;
+        }
+        await pause(waits[attempt]!);
       }
-      const response = await this.env.fetch(url.href, { cache: "no-store", redirect: "error" });
-      if (!response.ok) throw new Error(`the site answered ${response.status} for ${WEB_WORKER}`);
-      const got = await sha256Hex(new Uint8Array(await response.arrayBuffer()));
-      if (this.startWorker && got === this.startWorker) {
-        this.set({ kind: "blocked", reason: `the browser took a new ${WEB_WORKER}, and the site gave this page the one this browser already had: it serves the browser other code than it shows` });
-        return;
-      }
-      if (this.trusted.has(got)) {
-        if (controlling) this.startWorker = got;
-        this.set(this.keptState());
-        return;
-      }
-      const signed = new Set<string>();
-      const keptWorker = buildFile(parseWebBuild(kept.current.text), WEB_WORKER);
-      if (keptWorker) signed.add(keptWorker.sha256);
-      const offer = await offerOf(this.env);
-      if (offer.kind === "signed" && compareVersions(offer.build.version!, kept.current.version) >= 0) {
-        const listed = buildFile(offer.build, WEB_WORKER);
-        if (listed) signed.add(listed.sha256);
-      }
-      if (!signed.has(got)) {
-        this.set({ kind: "blocked", reason: `the site replaced Pikibun's ${WEB_WORKER} with one that no signed build at least as new as ${kept.current.version} lists` });
-        return;
-      }
-      this.trusted.add(got);
+    }
+  }
+
+  private async checkOnce(kept: Kept, worker: GuardWorker, controlling: boolean): Promise<void> {
+    const url = new URL(worker.scriptURL);
+    if (url.origin !== this.env.origin || url.pathname !== `/${WEB_WORKER}`) {
+      this.set({ kind: "blocked", reason: `the site registered another service worker, ${url.pathname}, than Pikibun's ${WEB_WORKER}` });
+      return;
+    }
+    const unanswered = (error: unknown) => new CouldNotCheck(error instanceof Error ? error.message : String(error));
+    let response: Response;
+    try { response = await this.env.fetch(url.href, { cache: "no-store", redirect: "error" }); } catch (error) { throw unanswered(error); }
+    if (response.status >= 500) throw new CouldNotCheck(`the site answered ${response.status} for ${WEB_WORKER}`);
+    if (!response.ok) throw new Error(`the site answered ${response.status} for ${WEB_WORKER}`);
+    let bytes: Uint8Array<ArrayBuffer>;
+    try { bytes = new Uint8Array(await response.arrayBuffer()); } catch (error) { throw unanswered(error); }
+    const got = await sha256Hex(bytes);
+    if (this.startWorker && got === this.startWorker) {
+      this.set({ kind: "blocked", reason: `the browser took a new ${WEB_WORKER}, and the site gave this page the one this browser already had: it serves the browser other code than it shows` });
+      return;
+    }
+    if (this.trusted.has(got)) {
       if (controlling) this.startWorker = got;
       this.set(this.keptState());
-    } catch (error) {
-      this.set({ kind: "blocked", reason: `the browser took a new ${WEB_WORKER}, and this page couldn't check it: ${error instanceof Error ? error.message : String(error)}` });
+      return;
     }
+    const signed = new Set<string>();
+    const keptWorker = buildFile(parseWebBuild(kept.current.text), WEB_WORKER);
+    if (keptWorker) signed.add(keptWorker.sha256);
+    const offer = await offerOf(this.env);
+    if (offer.kind === "signed" && compareVersions(offer.build.version!, kept.current.version) >= 0) {
+      const listed = buildFile(offer.build, WEB_WORKER);
+      if (listed) signed.add(listed.sha256);
+    }
+    if (!signed.has(got) && offer.kind === "unreachable") throw new CouldNotCheck(`the signed build to check it against wasn't there: ${offer.reason}`);
+    if (!signed.has(got)) {
+      this.set({ kind: "blocked", reason: `the site replaced Pikibun's ${WEB_WORKER} with one that no signed build at least as new as ${kept.current.version} lists` });
+      return;
+    }
+    this.trusted.add(got);
+    if (controlling) this.startWorker = got;
+    this.set(this.keptState());
   }
 }
 
 export const BLOCKED_TITLE = "This page has stopped signing as you";
 export const REFUSED_TITLE = "This browser keeps Pikibun's signed build";
+export const UNCHECKED_TITLE = "This page has paused signing as you";
+
+export function uncheckedText(reason: string): string {
+  return `${reason[0]!.toUpperCase()}${reason.slice(1)}. Pikibun's page keeps to builds signed with Pikibun's release key, and it couldn't check the code the site now gives this browser, `
+    + "so it signs nothing more with this browser's key on this page. A dropped connection while the site updates does this: load the page again. "
+    + "If it happens again, tell whoever runs this site, and use Pikibun from another device meanwhile.";
+}
 
 export function blockedText(reason: string): string {
   return `${reason[0]!.toUpperCase()}${reason.slice(1)}. Pikibun's page keeps to builds signed with Pikibun's release key, and the site now serves this browser code that isn't one. `
@@ -198,9 +236,10 @@ export function domNotice(document: Document): (state: GuardState) => void {
   return state => {
     shown?.remove();
     shown = null;
-    if (state.kind !== "blocked" && !(state.kind === "kept" && state.refused) && !(state.kind === "unsigned" && state.note)) return;
-    const blocking = state.kind === "blocked";
+    if (state.kind !== "blocked" && state.kind !== "unchecked" && !(state.kind === "kept" && state.refused) && !(state.kind === "unsigned" && state.note)) return;
+    const blocking = state.kind === "blocked" || state.kind === "unchecked";
     const body = state.kind === "blocked" ? blockedText(state.reason)
+      : state.kind === "unchecked" ? uncheckedText(state.reason)
       : state.kind === "kept" ? refusedText(state.version, state.refused!)
       : `This site's build says it is signed, and its signature isn't Pikibun's: ${(state as { note: string }).note}. This page runs as any unsigned build does.`;
     if (!blocking && body === dismissed) return;
@@ -214,7 +253,7 @@ export function domNotice(document: Document): (state: GuardState) => void {
     const inner = document.createElement("div");
     inner.style.cssText = "max-width:40em";
     const title = document.createElement("strong");
-    title.textContent = blocking ? BLOCKED_TITLE : REFUSED_TITLE;
+    title.textContent = state.kind === "blocked" ? BLOCKED_TITLE : state.kind === "unchecked" ? UNCHECKED_TITLE : REFUSED_TITLE;
     title.style.cssText = `display:block;margin-bottom:8px;font-size:${blocking ? "22px" : "15px"}`;
     const text = document.createElement("p");
     text.style.cssText = "margin:0";
