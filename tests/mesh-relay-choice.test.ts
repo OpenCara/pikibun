@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { IROH_RELAYS, irohRelay, normalRelay, PIKIBUN_RELAY, pikibunRelay, relayDescription, relayHost, relayKind, relayKindLabel, relayProblem } from "../packages/shared/src/mesh-relays.js";
+import { localRelaysAllowed } from "../apps/runner/src/mesh/host.js";
+import { IROH_RELAYS, irohRelay, LOCAL_RELAY_PROBLEM, localRelay, normalRelay, parseWorkspaceRelays, PIKIBUN_RELAY, pikibunRelay, relayDescription, relayHost, relayKind, relayKindLabel, relayProblem, workspaceRelaysProblem } from "../packages/shared/src/mesh-relays.js";
 import type { MeshAddress, MeshRequest, MeshResponse } from "../packages/shared/src/mesh.js";
 import type { MeshTransport } from "../packages/shared/src/mesh-transport.js";
 
@@ -41,9 +42,32 @@ test("a relay a workspace names is checked as a host's is, and as a browser can 
   assert.equal(relayProblem("http://203.0.113.5:3340"), undefined, "a device names a relay without a certificate, as a host does");
   assert.match(relayProblem(IROH_RELAYS[0]!)!, /iroh's public relays, which a workspace doesn't name/);
   assert.match(relayProblem("http://203.0.113.5:3340", { browser: true })!, /only a relay with a certificate/);
-  assert.equal(relayProblem("http://127.0.0.1:3340", { browser: true, plainPage: true }), undefined, "a page served over plain HTTP reaches a plain relay");
+  assert.equal(relayProblem("http://127.0.0.1:3340", { browser: true, plainPage: true, local: true }), undefined, "a page served over plain HTTP reaches a plain relay");
   assert.equal(relayProblem(PIKIBUN_RELAY, { browser: true }), undefined, "relay.pikibun.com is open to everyone, browsers too");
   assert.equal(relayProblem(PIKIBUN_RELAY), undefined, "a workspace may still name it");
+});
+
+test("a relay on a local network is refused unless the device takes local relays, or serves that relay itself", () => {
+  for (const local of ["http://127.0.0.1:3340", "http://127.1:3340", "http://2130706433/", "http://0x7f000001/", "http://localhost:3340", "https://relay.localhost", "http://10.1.2.3/", "http://172.16.0.1/",
+    "http://172.31.255.255/", "http://192.168.1.1/", "http://169.254.169.254/", "http://100.101.102.103/", "http://0.0.0.0/", "https://relay/", "https://nas.local/", "https://relay.internal/",
+    "https://box.home.arpa/", "http://[::1]:3340/", "http://[::]/", "http://[fd00::1]/", "http://[fe80::1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:a9fe:a9fe]/", "http://[64:ff9b::a00:1]/"]) {
+    assert.ok(localRelay(normalRelay(local)!), local);
+    assert.equal(relayProblem(local), LOCAL_RELAY_PROBLEM, local);
+    assert.equal(relayProblem(local, { local: true }), undefined, local);
+  }
+  for (const internet of [OWN, PIKIBUN_RELAY, "http://203.0.113.5:3340", "http://8.8.8.8/", "http://172.32.0.1/", "http://100.128.0.1/", "http://[2001:4860::8888]/", "http://[::ffff:808:808]/", "https://local.example.com/"]) {
+    assert.equal(localRelay(normalRelay(internet)!), false, internet);
+    assert.equal(relayProblem(internet), undefined, internet);
+  }
+  assert.equal(relayProblem("http://192.168.1.5:3340", { trusted: ["http://192.168.1.5:3340/"] }), undefined, "a host's own relay is one it chose itself");
+  assert.equal(relayProblem("http://192.168.1.6:3340", { trusted: ["http://192.168.1.5:3340/"] }), LOCAL_RELAY_PROBLEM);
+  assert.deepEqual(parseWorkspaceRelays({ relays: ["http://192.168.1.5:3340"] }), ["http://192.168.1.5:3340/"], "a workspace's setting that names one is still read, for the devices that take it");
+  assert.equal(workspaceRelaysProblem(["http://192.168.1.5:3340"]), `http://192.168.1.5:3340: ${LOCAL_RELAY_PROBLEM}`);
+  assert.equal(workspaceRelaysProblem(["http://192.168.1.5:3340"], { local: true }), undefined);
+  assert.equal(localRelaysAllowed("on"), true);
+  assert.equal(localRelaysAllowed(" 1 "), true);
+  assert.equal(localRelaysAllowed(undefined), false);
+  assert.equal(localRelaysAllowed("off"), false);
 });
 
 const person = Buffer.alloc(32, "p").toString("base64url");
@@ -87,6 +111,27 @@ test("an endpoint opens again with other relays, keeping its key, once no reques
   assert.equal((await host.ping(app.address())).path.kind, "direct", "and they reach it");
   await assert.rejects(app.reopen(["ftp://relay.example.com"]), /Invalid relay address/);
   assert.equal(app.relays(), "none");
+});
+
+test("an endpoint serving a request waits for it before it opens again, as for one it asks", bounded, async t => {
+  const holding = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const host = await opened(t, {
+    handle: async request => {
+      if (request.type === "session") {
+        started.resolve();
+        await holding.promise;
+      }
+      return { type: "session", status: 200, body: { done: true } };
+    },
+  });
+  const app = await opened(t);
+  const asking = app.request(host.address(), { type: "session", person, session, action: "view" }, { timeoutMs: 20_000 });
+  await started.promise;
+  assert.equal(await host.reopen("none", { waitMs: 300 }), false, "a request the host is carrying out isn't cut");
+  holding.resolve();
+  assert.equal((await asking).response.type, "session", "and its asker gets the answer");
+  assert.equal(await host.reopen("none"), true, "then it opens again");
 });
 
 test("an endpoint that can't open with the relays it was given opens again with the ones it had, and says why", bounded, async t => {

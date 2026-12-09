@@ -85,8 +85,53 @@ export const MOST_NAMED_RELAYS = 8;
 export interface RelayPlace {
   browser?: boolean;
   plainPage?: boolean;
+  local?: boolean;
+  trusted?: readonly string[];
   allowed?: readonly string[];
 }
+
+const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|home\.arpa)$/;
+
+function localIpv4(text: string): boolean | undefined {
+  const parts = text.split(".");
+  if (parts.length !== 4 || !parts.every(part => /^\d{1,3}$/.test(part))) return undefined;
+  const [a, b] = parts.map(Number) as [number, number, number, number];
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || a >= 224;
+}
+
+function ipv6Words(text: string): number[] | undefined {
+  const halves = text.split("::");
+  if (halves.length > 2) return undefined;
+  const part = (piece: string) => (piece ? piece.split(":") : []);
+  const head = part(halves[0]!);
+  const tail = halves.length === 2 ? part(halves[1]!) : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 0) return undefined;
+  const words = [...head, ...Array<string>(halves.length === 2 ? missing : 0).fill("0"), ...tail];
+  return words.every(word => /^[0-9a-f]{1,4}$/.test(word)) ? words.map(word => parseInt(word, 16)) : undefined;
+}
+
+function localIpv6(text: string): boolean {
+  const words = ipv6Words(text);
+  if (!words) return true;
+  const [first, second, , , , sixth, high, low] = words as [number, number, number, number, number, number, number, number];
+  const embedded = () => localIpv4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`) === true;
+  const zero = (from: number, to: number) => words.slice(from, to).every(word => word === 0);
+  if (zero(0, 6)) return (high === 0 && low <= 1) || embedded();
+  if (zero(0, 5) && sixth === 0xffff) return embedded();
+  if (first === 0x64 && second === 0xff9b && zero(2, 6)) return embedded();
+  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xffc0) === 0xfec0 || (first & 0xff00) === 0xff00;
+}
+
+export function localRelay(url: string): boolean {
+  const name = hostname(url);
+  if (name === undefined) return false;
+  if (name.startsWith("[")) return localIpv6(name.slice(1, -1));
+  return localIpv4(name) ?? (!name.includes(".") || LOCAL_NAME.test(name));
+}
+
+export const LOCAL_RELAY_PROBLEM = "That address is on a local network (loopback, a private or link-local address, or a name without a dot), which every member's device would dial inside its own network: name a relay on the internet. "
+  + "A relay on your own network is named with \"pikibun mesh relays WORKSPACE RELAY --local\", and only devices started to take local relays use it";
 
 export function normalRelay(text: string): string | undefined {
   const trimmed = text.trim();
@@ -102,6 +147,7 @@ export function relayProblem(text: string, place: RelayPlace = {}): string | und
   if (!url) return "A relay is an https:// address with no path, query or password (http:// for one without a certificate)";
   if (url.length > meshLimits.relayUrl) return "That address is too long";
   if (irohRelay(url)) return "That is one of iroh's public relays, which a workspace doesn't name: name relay.pikibun.com, a relay of your own, or none";
+  if (!place.local && localRelay(url) && !place.trusted?.some(item => (normalRelay(item) ?? item) === url)) return LOCAL_RELAY_PROBLEM;
   if (place.browser && /^http:/i.test(url) && !place.plainPage) return "A page served over HTTPS reaches only a relay with a certificate: its address starts with https://";
   if (place.browser && place.allowed && !place.allowed.some(item => (normalRelay(item) ?? item) === url)) {
     return "This page's Content-Security-Policy doesn't let a browser reach it: whoever serves the page names it in the page's mesh.json";
@@ -123,6 +169,7 @@ export interface RelayPolicy {
   from: WorkspaceRelays[];
   conflict: boolean;
   unusable?: string[];
+  unnamed?: string[];
 }
 
 export function parseWorkspaceRelays(value: unknown): string[] | undefined {
@@ -131,7 +178,7 @@ export function parseWorkspaceRelays(value: unknown): string[] | undefined {
   if (relays.length > MOST_NAMED_RELAYS) return undefined;
   const urls: string[] = [];
   for (const item of relays) {
-    if (typeof item !== "string" || relayProblem(item)) return undefined;
+    if (typeof item !== "string" || relayProblem(item, { local: true })) return undefined;
     const url = normalRelay(item)!;
     if (!urls.includes(url)) urls.push(url);
   }
@@ -143,10 +190,10 @@ export function workspaceRelaysOf(value: unknown): { relays: string[]; chosen: b
   return relays ? { relays, chosen: true } : { relays: [...DEFAULT_WORKSPACE_RELAYS], chosen: false };
 }
 
-export function workspaceRelaysProblem(given: readonly string[]): string | undefined {
+export function workspaceRelaysProblem(given: readonly string[], place: RelayPlace = {}): string | undefined {
   if (given.length > MOST_NAMED_RELAYS) return `Name at most ${MOST_NAMED_RELAYS} relays`;
   for (const url of given) {
-    const problem = relayProblem(url);
+    const problem = relayProblem(url, place);
     if (problem) return `${url}: ${problem}`;
   }
   return undefined;
@@ -163,9 +210,11 @@ export function relayPolicy(set: readonly WorkspaceRelays[], place: RelayPlace =
   if (!from.length) return undefined;
   const all: string[] = [];
   for (const item of from) for (const url of item.relays) if (!all.includes(url)) all.push(url);
-  const relays = place.browser ? all.filter(url => !relayProblem(url, place)) : all;
+  const relays = all.filter(url => !relayProblem(url, place));
   const unusable = all.filter(url => !relays.includes(url));
-  return { relays, from: from.map(item => ({ ...item, relays: [...item.relays] })), conflict: from.some(item => !sameSet(item.relays, from[0]!.relays)), ...(unusable.length ? { unusable } : {}) };
+  const unnamed = set.filter(item => item.chosen !== false && !item.relays.length).map(item => item.name);
+  return { relays, from: from.map(item => ({ ...item, relays: [...item.relays] })), conflict: from.some(item => !sameSet(item.relays, from[0]!.relays)), ...(unusable.length ? { unusable } : {}),
+    ...(unnamed.length ? { unnamed } : {}) };
 }
 
 export function followsPolicy(relay: string | undefined, policy: Pick<RelayPolicy, "relays">): boolean {

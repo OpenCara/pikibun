@@ -39,7 +39,7 @@ const ENROLLER_FILE = "enroller.json";
 const HOST_TOKEN_FILE = "host-token.json";
 const NAME_FILE = "name.json";
 const ADOPT_TIMEOUT = 90_000;
-const TOKEN_HOURS = 24;
+const TOKEN_MINUTES = 15;
 const OFFER_MINUTES = 15;
 const BROWSER_DAYS = 7;
 const ANNOUNCE_TIMEOUT = 8_000;
@@ -452,7 +452,7 @@ export class MeshLogs {
 
   #tokenFile(keep: boolean): string {
     const now = this.#now();
-    return JSON.stringify({ version: 1, token: newHostToken(), createdAt: new Date(now).toISOString(), ...(keep ? {} : { expiresAt: new Date(now + TOKEN_HOURS * 3600_000).toISOString() }) });
+    return JSON.stringify({ version: 1, token: newHostToken(), createdAt: new Date(now).toISOString(), ...(keep ? {} : { expiresAt: new Date(now + TOKEN_MINUTES * 60_000).toISOString() }) });
   }
 
   async hostTokenInfo(make = false): Promise<{ token: string; expiresAt?: string } | undefined> {
@@ -469,6 +469,10 @@ export class MeshLogs {
     return (await this.hostTokenInfo(make))?.token;
   }
 
+  async takesToken(): Promise<boolean> {
+    return this.options.kind === "host" && (await this.#savedToken())?.off !== true;
+  }
+
   async setHostToken(change: "new" | "off", options: { keep?: boolean } = {}): Promise<string | undefined> {
     if (this.options.kind !== "host") throw new MeshError(400, "Only a host has a token");
     await this.keep.write(HOST_TOKEN_FILE, change === "off" ? JSON.stringify({ version: 1, off: true, at: new Date(this.#now()).toISOString() }) : this.#tokenFile(options.keep === true));
@@ -480,12 +484,13 @@ export class MeshLogs {
     return encodeMeshCode({ kind: "enrol", address: this.#reach().address(), secret: token, person });
   }
 
-  async #tokenIs(secret: string, peer: string): Promise<boolean> {
-    if (!HOST_TOKEN.test(secret) && !TOKEN_PROOF.test(secret)) return false;
-    const token = (await this.#savedToken())?.token;
-    if (token === undefined) return false;
+  async #tokenIs(secret: string, peer: string): Promise<{ token: string; expiresAt?: string } | undefined> {
+    if (!HOST_TOKEN.test(secret) && !TOKEN_PROOF.test(secret)) return undefined;
+    const saved = await this.#savedToken();
+    const token = saved?.token;
+    if (token === undefined) return undefined;
     const expected = HOST_TOKEN.test(secret) ? token : await tokenProof(token, this.device, peer, "asker");
-    return base64url(await sha256(expected)) === base64url(await sha256(secret));
+    return base64url(await sha256(expected)) === base64url(await sha256(secret)) ? { token, ...(saved?.expiresAt === undefined ? {} : { expiresAt: saved.expiresAt }) } : undefined;
   }
 
   async #tokenAnswer(proof: string, peer: string, proven: boolean): Promise<MeshResponse> {
@@ -506,7 +511,13 @@ export class MeshLogs {
   }
 
   async #take(secret: string, kind: Offer["kind"], peer: string): Promise<Offer> {
-    if (kind === "enrol" && await this.#tokenIs(secret, peer)) return { kind, expiresAt: new Date(this.#now() + 60_000).toISOString(), token: true };
+    const matched = kind === "enrol" ? await this.#tokenIs(secret, peer) : undefined;
+    if (matched) {
+      if (matched.expiresAt !== undefined && !await this.keep.remove(HOST_TOKEN_FILE).catch(() => false)) {
+        throw new MeshError(403, "That token was used already: a host's token enrols one device. Run pikibun mesh token on the host for another");
+      }
+      return { kind, expiresAt: new Date(this.#now() + 60_000).toISOString(), token: true };
+    }
     const name = await offerFile(secret);
     const refused = new MeshError(403, "That code isn't valid here, was used already, or is too old. Ask for a new one");
     let offer: (Offer & { version?: unknown }) | null;
@@ -724,7 +735,7 @@ export class MeshLogs {
     }
     const joined = await this.enrolWith(code);
     await this.enrolledBy(code.address);
-    await this.setHostToken("new").catch(error => this.#report("Replacing this host's token after it joined another identity failed", error));
+    await this.keep.remove(HOST_TOKEN_FILE).catch(error => this.#report("Removing this host's token after it joined another identity failed", error));
     this.#settleAdoption(code.address);
     return { type: "enrolled", person: joined };
   }

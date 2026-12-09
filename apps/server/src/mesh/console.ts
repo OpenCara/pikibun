@@ -79,7 +79,7 @@ export class MeshConsole implements MeshConsoleLike {
     const client = await MeshClient.open({
       transport: options.transport,
       storage: { keep: new FileKeep(options.directory), logs: new FileLogStorage(join(options.directory, 'logs')) },
-      name: options.name, kind: 'app',
+      name: options.name, kind: 'app', fixedRelays: true,
       ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
       ...(options.syncMs ? { syncMs: options.syncMs } : {}), ...(options.report ? { report: options.report } : {}), ...(options.now ? { now: options.now } : {}),
       background: options.background !== false,

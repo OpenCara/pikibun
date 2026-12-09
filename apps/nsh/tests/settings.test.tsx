@@ -752,6 +752,17 @@ describe("settings", () => {
     expect(texts()).toContain("Those workspaces name different relays");
   });
 
+  test("Relays says which workspaces name no relay beside those that do, and which relays this device can't use", async () => {
+    const app = await openRelays({
+      [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: { relays: ["https://relay.example.com/"], conflict: false, unnamed: ["Difference Engine"], unusable: ["http://192.168.1.5:3340/"],
+        from: [{ workspace: "w1", name: "Analytical Engine", relays: ["https://relay.example.com/", "http://192.168.1.5:3340/"] }] } } },
+    });
+    await app.waitFor("id:relays-workspaces");
+    const texts = () => app.texts().join("\n");
+    expect(texts()).toContain("Difference Engine names no relay: its members reach this device through these relays, where those let them through, or directly.");
+    expect(texts()).toContain("This device can't use 192.168.1.5:3340.");
+  });
+
   test("Workspaces names relay.pikibun.com by default, and lets an owner replace it, or go back to it, once confirmed, and shows which hosts aren't on them yet", async () => {
     let named: string[] | null = null;
     const puts: (string[] | null)[] = [];
