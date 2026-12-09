@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { egressPort, helperMirror, type HelperBackend, type HelperContext, type HelperLaunch, type HelperLayout } from "./helper-workspace.js";
 import { gitShimProgram, sandboxGitLauncher } from "./host-git-shim.js";
 import { NODE_HELPER, NODE_HELPER_KINDS } from "./node-helper.js";
-import { gitForWindowsRoot, SANDBOX_SHELL_HINT, sandboxNodePath, sandboxShellPath } from "./platform.js";
+import { gitForWindowsRoot, SANDBOX_SHELL_HINT, sandboxNodePath, sandboxShellPath, windowsDotnetRoot } from "./platform.js";
 import { mxcEntry, mxcInstallHint, validWindowsLimits, type WindowsJobLimits } from "./sandbox-backend.js";
 import type { SandboxRequest } from "./sandbox.js";
 import { WindowsJob } from "./windows-job.js";
@@ -151,6 +151,7 @@ export class WindowsBackend implements HelperBackend {
   readonly #bash: string;
   readonly #gitRoot: string;
   readonly #node: string;
+  readonly #dotnet: string | undefined;
 
   constructor(options: WindowsBackendOptions) {
     if (process.platform !== "win32") throw new Error("The Windows sandbox runs only on Windows");
@@ -168,8 +169,9 @@ export class WindowsBackend implements HelperBackend {
     this.#gitRoot = gitRoot;
     this.#git = join(gitRoot, "cmd", "git.exe");
     this.#bash = bash;
+    this.#dotnet = windowsDotnetRoot();
     const system = process.env.SystemRoot ?? "C:\\Windows";
-    this.path = [join(gitRoot, "usr", "bin"), join(gitRoot, "mingw64", "bin"), join(gitRoot, "cmd"), dirname(node),
+    this.path = [join(gitRoot, "usr", "bin"), join(gitRoot, "mingw64", "bin"), join(gitRoot, "cmd"), dirname(node), ...(this.#dotnet ? [this.#dotnet] : []),
       join(system, "System32"), system, join(system, "System32", "WindowsPowerShell", "v1.0")].join(";");
   }
 
@@ -208,9 +210,10 @@ export class WindowsBackend implements HelperBackend {
       LOCALAPPDATA: join(layout.home, "AppData", "Local"), APPDATA: join(layout.home, "AppData", "Roaming"),
       MSYSTEM: "MINGW64", CHERE_INVOKING: "1",
       NODE_OPTIONS: "--preserve-symlinks --preserve-symlinks-main",
+      ...(this.#dotnet ? { DOTNET_ROOT: this.#dotnet, MSBUILDDISABLENODEREUSE: "1", DOTNET_CLI_USE_MSBUILD_SERVER: "0" } : {}),
       ...(port !== undefined ? { SANDBOX_EGRESS_PROXY: context.environment.HTTPS_PROXY!, SANDBOX_EGRESS_NO_PROXY: context.environment.NO_PROXY ?? "" } : {}),
     };
-    const readonly = [system, dirname(this.#node), this.#gitRoot, this.#bash, layout.bin, layout.ownerConfig, layout.caBundle, join(layout.worktree, ".git"),
+    const readonly = [system, dirname(this.#node), ...(this.#dotnet ? [this.#dotnet] : []), this.#gitRoot, this.#bash, layout.bin, layout.ownerConfig, layout.caBundle, join(layout.worktree, ".git"),
       ...(context.gitWritable ? [] : [layout.git]), ...mirrors];
     const readwrite = context.readOnly ? [] : [layout.home, layout.worktree, ...(context.gitWritable ? [layout.git] : [])];
     if (context.readOnly) readonly.push(layout.home, layout.worktree);
