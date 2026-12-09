@@ -235,7 +235,7 @@ function browseFile(path) {
     let data = Buffer.concat([head, readPrefix(fd, BROWSE_TEXT + 1 - head.length)]);
     const truncated = data.length > BROWSE_TEXT || size > BROWSE_TEXT;
     data = data.subarray(0, BROWSE_TEXT);
-    if (data.includes(0)) return { type: "file", size, truncated, binary: true };
+    if (data.includes(0)) return { type: "file", size, truncated: false, binary: true };
     const decoder = new TextDecoder("utf-8", { fatal: true });
     try { return { type: "file", size, truncated, text: decoder.decode(data) }; }
     catch {
@@ -243,7 +243,7 @@ function browseFile(path) {
       for (let cut = 1; cut <= 3; cut++) {
         try { return { type: "file", size, truncated, text: new TextDecoder("utf-8", { fatal: true }).decode(data.subarray(0, data.length - cut)) }; } catch {}
       }
-      return { type: "file", size, truncated, binary: true };
+      return { type: "file", size, truncated: false, binary: true };
     }
   } finally { closeSync(fd); }
 }
