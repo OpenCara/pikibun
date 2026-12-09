@@ -2,7 +2,9 @@ name: Cargo, save
 description: >
   Stores the dependency builds that .github/actions/cargo restored and the job added to, as cargo/<key>.tar.zst in the
   repository's R2 bucket, unless that object was restored as it is and the job's builds compiled nothing into it, or
-  there are no keys. Lists the crates the builds compiled. Runs after the job's builds, with the same R2 inputs.
+  there are no keys. Only a run on main or on a tag saves: a pull request's run, or one by hand on another branch,
+  reads the cache and writes nothing, so what its code built never reaches a release's build. Lists the crates the
+  builds compiled. Runs after the job's builds, with the same R2 inputs.
 
 inputs:
   r2-endpoint:
@@ -21,7 +23,11 @@ inputs:
 runs:
   using: composite
   steps:
+    # The job's builds ran the code under test, build scripts included, and a build script can add to GITHUB_PATH and
+    # GITHUB_ENV what later steps run. So on a run that saves nothing the keys never reach a step after the build:
+    # this condition is the runner's, which those files can't change, and r2.sh checks the same again.
     - name: Save the dependencies' builds
+      if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
       shell: bash
       env:
         AWS_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
@@ -29,3 +35,10 @@ runs:
         ENDPOINT: ${{ inputs.r2-endpoint }}
         BUCKET: ${{ inputs.r2-bucket }}
       run: bash "$GITHUB_ACTION_PATH/../r2.sh" save
+    - name: Save nothing from this run
+      if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) }}
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+      run: echo "Not saving the Rust builds: only runs on main or a tag write the cache, and this is a $EVENT run on $REF."

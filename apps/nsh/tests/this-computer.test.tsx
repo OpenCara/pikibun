@@ -409,6 +409,31 @@ describe("automatic updates of the command", () => {
     expect(offline.sent().some(line => line.startsWith("install"))).toBe(false);
   });
 
+  test("a newer pikibun that npm can't show came from Pikibun's release workflow isn't installed, and the host keeps running", async () => {
+    const { app, sent, showsText } = await openPanel({ ...current, latest: "0.42.0", provenance: "it has no provenance" }, updated);
+    await app.press("id:fake-resume");
+    await app.waitFor("id:local-host-stop-default");
+    await app.press("id:this-computer-auto-update-toggle");
+    await app.waitUntil(() => showsText("npm can't show that pikibun 0.42.0 was built by Pikibun's release workflow (it has no provenance), so it wasn't installed."));
+    expect(sent()).toContain("npm provenance 0.42.0");
+    expect(sent().some(line => line.startsWith("install"))).toBe(false);
+    expect(sent()).not.toContain(JSON.stringify({ type: "stop" }));
+    expect(app.storage()[COMMAND_AUTO_VERSION_KEY]).toBeUndefined();
+    await app.press("text:Recent activity");
+    await app.waitUntil(() => showsText("so the pikibun on this Mac stays at 0.40.0. Pikibun checks again at its next check."));
+    await app.press("id:this-computer-auto-update-check");
+    await app.waitUntil(() => sent().filter(line => line === "npm provenance 0.42.0").length === 2);
+    expect(sent().some(line => line.startsWith("install"))).toBe(false);
+  });
+
+  test("a newer pikibun whose provenance npm couldn't be asked for isn't installed either", async () => {
+    const { app, sent, showsText } = await openPanel({ ...current, latest: "0.42.0", provenance: "offline" }, { ...updated, [COMMAND_AUTO_UPDATE_KEY]: "on" });
+    await app.waitFor("id:this-computer-auto-update-check");
+    await app.press("id:this-computer-auto-update-check");
+    await app.waitUntil(() => showsText("Pikibun couldn't ask npm where pikibun 0.42.0 was built (fetch failed), so it wasn't installed."));
+    expect(sent().some(line => line.startsWith("install"))).toBe(false);
+  });
+
   test("the app's own update keeps the newer pikibun installed automatically, unless they were turned off", async () => {
     const kept = await openPanel({ ...current }, { [COMMAND_UPDATED_KEY]: "0.35.0", [COMMAND_AUTO_UPDATE_KEY]: "on", [COMMAND_AUTO_VERSION_KEY]: "0.42.0" });
     await kept.app.waitUntil(() => kept.app.storage()[COMMAND_UPDATED_KEY] === "0.36.0");

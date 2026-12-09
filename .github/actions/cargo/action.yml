@@ -29,7 +29,8 @@ inputs:
   r2-access-key-id:
     description: >
       The bucket's S3 access key (the secret R2_ACCESS_KEY_ID). Without it, as in a fork's pull request, which gets no
-      secrets, the job builds with nothing cached.
+      secrets, the job builds with nothing cached. A pull request from a branch of this repository restores with it
+      and saves nothing.
     required: false
   r2-secret-access-key:
     description: The bucket's S3 secret key (the secret R2_SECRET_ACCESS_KEY).
@@ -111,7 +112,8 @@ runs:
 
     # The dependencies' builds are rustc's: another Rust starts another cache. The month starts another too: with no
     # collection, a cache restored from an older one keeps that one's builds of crates since updated, and so grows
-    # with each change of the lockfiles until the month ends. The first run of a month builds from nothing.
+    # with each change of the lockfiles until the month ends. The first run of a month builds from nothing. v3 leaves
+    # behind every object saved before pull requests stopped saving (v2), some of which a pull request's build wrote.
     - name: Check cargo and name the cache
       shell: bash
       env:
@@ -124,12 +126,13 @@ runs:
         channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
         if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
         rustc=$(RUSTUP_TOOLCHAIN="$channel" rustc -vV | "${sum[@]}")
-        prefix="cargo-v2-$RUNNER_OS-$RUNNER_ARCH-$CACHE-${rustc:0:12}-$(date -u +%Y%m)-"
+        prefix="cargo-v3-$RUNNER_OS-$RUNNER_ARCH-$CACHE-${rustc:0:12}-$(date -u +%Y%m)-"
         { echo "CARGO_CACHE_PREFIX=$prefix"; echo "CARGO_CACHE_KEY=$prefix$LOCKFILES"; } >> "$GITHUB_ENV"
 
     # The registry's index and the fork's builds of the dependencies, one zstd tarball an object, cargo/<key>.tar.zst:
     # the job's own key, or else the newest of the job's name. The keys reach this step and the save alone, never the
-    # build's steps, whose build scripts could read them. The bucket deletes an object 14 days after it was
+    # build's steps, whose build scripts could read them. Only runs on main or a tag save (.github/actions/cargo/save),
+    # so a pull request's run restores what those built and writes nothing a release could restore. The bucket deletes an object 14 days after it was
     # written; restoring a job's own key copies the object onto itself, which counts as writing it, so only a cache no
     # job used for 14 days goes. The save stores the job's key again when its builds compiled crates into shared-deps
     # all the same, and lists them in the job's log and summary.

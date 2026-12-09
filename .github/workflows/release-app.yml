@@ -21,8 +21,9 @@ name: Release app
 #
 # Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
 # for review (a draft's pushes would each start every platform's build; run it by hand on a draft's branch); so does a
-# run by hand. Each job builds its Rust with huacnlee/cargo, and keeps the crates it built for its next run in the
-# repository's R2 bucket (.github/actions/cargo). They have no release secrets: Android is signed with a throwaway key
+# run by hand. Each job builds its Rust with huacnlee/cargo, from the crates the last release's run kept in the
+# repository's R2 bucket (.github/actions/cargo): only a run on a tag or on main saves them, so nothing a pull request
+# built reaches a release. They have no release secrets: Android is signed with a throwaway key
 # made for the run, so its signing runs as a release's does, macOS is ad hoc signed, and Windows is unsigned.
 #
 # Signing, in the `release` environment, each platform's all or nothing. A tag's run fails for macOS or Android while

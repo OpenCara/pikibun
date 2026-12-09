@@ -134,7 +134,7 @@ jobs:
   # built yet. huacnlee/cargo (.github/actions/cargo) builds the ones from crates.io once for every build of the job,
   # and the job's cache in the repository's R2 bucket keeps them for its next run (.github/actions/cargo/save), so a run
   # compiles the few crates that changed and links: proof (Windows) took 44 minutes with nothing cached and 6.5 with its
-  # cache.
+  # cache. Runs on main save it; a pull request's run restores main's and saves nothing.
   mesh:
     needs: plan
     strategy:
