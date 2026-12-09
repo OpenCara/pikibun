@@ -402,7 +402,7 @@ export interface ScheduleToolRequest {
   thinkingLevel?: ThinkingLevel | null;
   enabled?: boolean;
 }
-export type ScheduleToolResult = { schedules: SessionSchedule[]; workspaceSchedules?: WorkspaceScheduleRow[] } | { schedule: SessionSchedule } | { workspaceSchedule: WorkspaceScheduleRow } | { deleted: string };
+export type ScheduleToolResult = { schedules: SessionSchedule[]; workspaceSchedules?: WorkspaceScheduleRow[]; workspaceSchedulesError?: string } | { schedule: SessionSchedule } | { workspaceSchedule: WorkspaceScheduleRow } | { deleted: string };
 export type GitHubMergeRequest = GitHubEffectAuthority & {
   sessionId: string;
   actorId: string;

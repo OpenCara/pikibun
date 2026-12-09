@@ -1136,6 +1136,8 @@ test("a workspace's schedules are kept in its database, and its home starts each
   const listedByTool = await call<{ schedules: unknown[]; workspaceSchedules?: Row[] }>({ action: "list" }, 3);
   assert.deepEqual([listedByTool.schedules, listedByTool.workspaceSchedules?.map(item => item.id)], [[], [byTool.id]], "a list shows the owner's workspace schedules apart from the session's");
   assert.equal((await call<{ deleted: string }>({ action: "delete", id: byTool.id }, 4)).deleted, byTool.id);
+  await post(ana.api, `/api/sessions/${chat.id}/submit`, { content: `TEST_CALL schedule ${JSON.stringify({ action: "update", id: byTool.id, enabled: true })}`, requestId: "tool-gone" });
+  await shown(ana, chat.id, found => !found.busy && texts(found).includes("Neither this session nor the workspace's Schedules have such a schedule"));
   assert.deepEqual((await ana.api<Listing>(at)).schedules, []);
 });
 

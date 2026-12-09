@@ -340,14 +340,26 @@ export class HostSchedules {
     if (action === "list") {
       const found = (await this.#read()).schedules.filter(item => item.workspace === open.workspace && (item.session === session.id || item.origin === session.id || (item.session === null && item.owner === person)));
       const schedules = await Promise.all(found.map(item => this.#record(item, person)));
-      const kept = this.host.database ? await this.host.database(session, person, "schedules", {}).catch(() => undefined) as { schedules?: WorkspaceScheduleRow[] } | undefined : undefined;
-      return { schedules, ...(kept?.schedules ? { workspaceSchedules: kept.schedules.filter(item => item.owner === person) } : {}) };
+      if (!this.host.database) return { schedules };
+      try {
+        const kept = await this.host.database(session, person, "schedules", {}) as { schedules?: WorkspaceScheduleRow[] };
+        return { schedules, workspaceSchedules: (kept.schedules ?? []).filter(item => item.owner === person) };
+      } catch (error) {
+        if (!(error instanceof RunnerError)) throw error;
+        return { schedules, workspaceSchedulesError: error.message.slice(0, 300) };
+      }
     }
     if (inWorkspace) return this.#workspaceTool(session, person, action, scheduleId, fields);
     if (action === "create") return { schedule: await this.create(session, person, fields, true) };
     const here = (await this.#read()).schedules.some(item => item.id === scheduleId && item.workspace === open.workspace
       && (item.session === session.id || item.origin === session.id || (item.session === null && item.owner === person)));
-    if (!here && this.host.database) return this.#workspaceTool(session, person, action, scheduleId, fields);
+    if (!here && this.host.database && fields.runIn === undefined) {
+      try { return await this.#workspaceTool(session, person, action, scheduleId, fields); }
+      catch (error) {
+        if (error instanceof RunnerError && error.status === 404 && !/model/.test(error.message)) throw new RunnerError(404, "Neither this session nor the workspace's Schedules have such a schedule.");
+        throw error;
+      }
+    }
     const own = (await this.#read()).schedules.find(item => item.id === scheduleId && item.workspace === open.workspace && item.session === null && item.owner === person);
     const home = own?.origin && own.origin !== session.id ? await this.host.session(own.origin) ?? session : session;
     if (action === "delete") return { deleted: await this.remove(home, person, scheduleId!) };
