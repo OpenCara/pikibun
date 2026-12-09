@@ -136,8 +136,8 @@ at once.
   At most one a person and 64 a network, for seven days.
 - **Counted before anything is fetched.** A stranger's log costs the asked host a fetch and a place in its store, so
   where it doesn't already list the device, the host first checks that the network has room for another request
-  and that it fetched fewer than 16 askers' logs for that network in the last ten minutes, and answers `429`
-  otherwise. It fetches only a person's log (not a workspace's), of at most 1,024 operations. It forgets a log it
+  and, for a person whose log it doesn't keep yet, that it fetched fewer than 16 such logs for that network in the
+  last ten minutes, and answers `429` otherwise. It fetches only a person's log (not a workspace's), of at most 1,024 operations. It forgets a log it
   fetched for a request (one it didn't keep before) as soon as the request fails, and once the request is refused
   or expires, unless the person is in one of its workspaces or waits to join another. A refusal is still said
   once: the next ask fetches the log again to check the device, says `refused` and forgets it. The count of fetches

@@ -615,22 +615,22 @@ export class MeshLogs {
     let pulled = false;
     if (!await listed()) {
       if (!open) throw new MeshError(403, CLOSED);
+      const had = await this.store.kind(request.person) !== undefined;
       await this.#serialised(workspace, async () => {
         const kept = (await this.#keptRequests(workspace)).filter(item => !state.roles[item.person]);
         if (!kept.some(item => item.person === request.person) && kept.length >= JOIN_REQUESTS) {
           throw new MeshError(429, "This workspace has as many requests to join waiting as a host keeps: ask again later");
         }
-        if (!this.#askerPull(workspace)) throw new MeshError(429, "This host has fetched as many logs of people asking to join this workspace as it does in ten minutes: ask again later");
+        if (!had && !this.#askerPull(workspace)) throw new MeshError(429, "This host has fetched as many logs of people asking to join this workspace as it does in ten minutes: ask again later");
       });
-      const had = await this.store.kind(request.person) !== undefined;
       try { await this.pull(from, [request.person], { changed: new Set(), differing: new Set(), missing: new Set(), most: ASKER_OPERATIONS }); }
       catch (error) {
-        if (!had) await this.store.forget(request.person);
+        if (!had) await this.#forgetAsker(request.person);
         throw error;
       }
       pulled = !had && await this.store.kind(request.person) !== undefined;
       if (!await listed()) {
-        if (pulled) await this.store.forget(request.person);
+        if (pulled) await this.#forgetAsker(request.person);
         throw new MeshError(403, "The asking device isn't one of that person's, or that person's log is longer than a host fetches for a request to join");
       }
     }

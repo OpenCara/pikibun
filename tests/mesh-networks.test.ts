@@ -239,6 +239,8 @@ test("a host fetches the logs of a limited number of people asking to join a wor
   const ask = (index: number) => eve.endpoint.ask(fay.address(), { type: "join-ask", workspace: ws, person: Buffer.alloc(32, index + 1).toString("base64url"), address: eve.address() }, "join-asked");
   for (let index = 0; index < 16; index++) await assert.rejects(ask(index), refused(403), `stranger ${index} isn't listed by a log the host can fetch`);
   await assert.rejects(ask(16), refused(429), "a seventeenth fetch in ten minutes is refused before it is made");
+  await assert.rejects(eve.endpoint.ask(fay.address(), { type: "join-ask", workspace: ws, person: fay.person, address: eve.address() }, "join-asked"), refused(403),
+    "a person whose log the host keeps already uses up no fetch");
   const other = await fay.logs.foundWorkspace("Other");
   await fay.logs.setWorkspace(other, JOIN_REQUESTS_SETTING, "on");
   await assert.rejects(eve.endpoint.ask(fay.address(), { type: "join-ask", workspace: other, person: id("x"), address: eve.address() }, "join-asked"), refused(403),
