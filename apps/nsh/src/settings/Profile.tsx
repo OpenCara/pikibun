@@ -29,12 +29,13 @@ function drawable(value: string): boolean {
   try { encodeQr(value); return true; } catch { return false; }
 }
 
-export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol" | "join"; what: string; warning: string; testID: string; onUsed: () => void; onClose: () => void }) {
+export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol" | "join"; for?: "any" | "app" | "browser"; what: string | ((linked: boolean) => string); warning: string; testID: string; onUsed: () => void; onClose: () => void }) {
   const now = signal(Date.now());
   const origin = signal<string | undefined>(undefined);
   void pageOrigin().then(value => origin.set(value));
-  const appLink = () => meshLink({ kind: props.kind, code: props.code });
-  const webLink = () => (origin() ? meshLink({ kind: props.kind, code: props.code }, origin()) : undefined);
+  const opener = () => props.for ?? "any";
+  const webLink = () => (origin() && opener() !== "app" ? meshLink({ kind: props.kind, code: props.code }, origin()) : undefined);
+  const appLink = () => (opener() === "browser" ? webLink() ?? "" : meshLink({ kind: props.kind, code: props.code }));
   effect(() => {
     const { api } = untracked(session);
     const timer = setInterval(() => now.set(Date.now()), 1000);
@@ -48,14 +49,14 @@ export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol"
     <CardBody testID={props.testID}>
       <If when={!expired()} else={<Banner tone="warning" actions={<Button small variant="ghost" label="Close" onPress={props.onClose} />}>The code ran out before anyone used it. Show a new one.</Banner>}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16, alignItems: "center" }}>
-          <If when={drawable(appLink())}><QrCode value={appLink()} testID={`${props.testID}-qr`} label="QR code of the link" /></If>
+          <If when={appLink() && drawable(appLink())}><QrCode value={appLink()} testID={`${props.testID}-qr`} label="QR code of the link" /></If>
           <View style={{ flex: 1, minWidth: 220, gap: 10 }}>
-            <Small>{props.what}</Small>
+            <Small testID={`${props.testID}-what`}>{typeof props.what === "function" ? props.what(Boolean(appLink())) : props.what}</Small>
             <Field label="Code"><CopyField testID={`${props.testID}-code`} value={props.code} label="Copy code" /></Field>
             <If when={webLink()}>{link => <Field label="Link for a browser"><CopyField testID={`${props.testID}-link`} value={link()} label="Copy link" /></Field>}</If>
             <Small tone="warning" testID={`${props.testID}-expiry`}>{`Works once, for ${remaining(props.expiresAt, now())} more, and only while this device stays open: it is this device that answers for it. ${props.warning}`}</Small>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-              <If when={platform.os === "web"}>
+              <If when={platform.os === "web" && opener() !== "browser"}>
                 <Button small variant="outline" icon="external-link" label="Open in the Pikibun app" onPress={() => void openUrl(appLink()).catch(() => undefined)} />
               </If>
               <Button testID={`${props.testID}-close`} small variant="ghost" label="Close" onPress={props.onClose} />
@@ -70,11 +71,12 @@ export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol"
 function DevicesSection() {
   const devices = createResource<MeshDevices>(() => "/api/me/devices", 15_000);
   const action = createAction();
-  const code = signal<{ code: string; expiresAt: string } | null>(null);
+  const code = signal<{ code: string; expiresAt: string; enrols: "device" | "browser" } | null>(null);
   const notice = signal("");
-  const show = () => void action.run(async () => {
+  const show = (enrols: "device" | "browser") => void action.run(async () => {
     notice.set("");
-    code.set(await session().api<{ code: string; expiresAt: string }>("/api/me/devices/codes", { method: "POST" }));
+    const made = await session().api<{ code: string; expiresAt: string }>("/api/me/devices/codes", { method: "POST", body: { enrols } });
+    code.set({ ...made, enrols });
   });
   async function remove(device: MeshDeviceRow) {
     if (action.busy()) return;
@@ -93,13 +95,26 @@ function DevicesSection() {
   return (
     <Section title="Devices" testID="devices"
       info="You are your devices: every host, app and browser that acts as you. Any of them but a browser enrols another, and a device removes the ones enrolled after it."
-      action={code() || !devices.data()?.enrols ? undefined : <Button testID="enrol-code-start" small variant="outline" icon="key" label="Enrol a device" disabled={action.busy()} onPress={show} />}>
+      action={code() || !devices.data()?.enrols ? undefined : (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button testID="enrol-code-start" small variant="outline" icon="key" label="Enrol a device" disabled={action.busy()} onPress={() => show("device")} />
+          <Button testID="enrol-browser-code-start" small variant="outline" icon="key" label="Enrol a browser" disabled={action.busy()} onPress={() => show("browser")} />
+        </View>
+      )}>
       <If when={code()}>
         {current => (
-          <CodeCard testID="enrol-code" kind="enrol" code={current().code} expiresAt={current().expiresAt}
-            what="On the device to enrol, open Pikibun and scan this, open its link, or paste the code. On a host: pikibun mesh join, then the code."
-            warning="Whoever uses it becomes one of your devices, so show it to nobody."
-            onUsed={() => { code.set(null); notice.set("A device was enrolled with the code."); void devices.refresh(); }} onClose={() => code.set(null)} />
+          <If when={current().enrols === "browser"}
+            else={
+              <CodeCard testID="enrol-code" kind="enrol" for="app" code={current().code} expiresAt={current().expiresAt}
+                what="On the host or app to enrol, open Pikibun and scan this, open its link, or paste the code. On a host: pikibun mesh join, then the code. It enrols no browser: for one, close this and choose Enrol a browser."
+                warning="Whoever uses it becomes one of your devices, so show it to nobody."
+                onUsed={() => { code.set(null); notice.set("A device was enrolled with the code."); void devices.refresh(); }} onClose={() => code.set(null)} />
+            }>
+            <CodeCard testID="enrol-code" kind="enrol" for="browser" code={current().code} expiresAt={current().expiresAt}
+              what={linked => `${linked ? "In the browser to enrol, scan this or open its link, or open Pikibun's page there and paste the code." : "In the browser to enrol, open Pikibun's page and paste the code."} The browser is enrolled for seven days, and enrols no other device.`}
+              warning="Whoever uses it becomes one of your browsers for seven days, so show it to nobody."
+              onUsed={() => { code.set(null); notice.set("A browser was enrolled with the code."); void devices.refresh(); }} onClose={() => code.set(null)} />
+          </If>
         )}
       </If>
       <ResourceState inline loading={devices.loading() && !devices.data()} error={devices.error()} retry={devices.refresh}>
