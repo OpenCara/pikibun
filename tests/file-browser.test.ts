@@ -33,6 +33,8 @@ async function exercise(browser: Browser, outside: string): Promise<void> {
   await writeFile(join(work, "src", "a.txt"), "hello\nworld\n");
   await writeFile(join(work, "src", "big.txt"), Buffer.concat([Buffer.alloc(fileBrowserLimits.textBytes - 1, "x"), Buffer.from("é")]));
   await writeFile(join(work, "src", "nul.bin"), Buffer.from("abc\0def"));
+  await writeFile(join(work, "src", "large.bin"), Buffer.alloc(fileBrowserLimits.textBytes + 1));
+  await writeFile(join(work, "src", "large-latin1.txt"), Buffer.alloc(fileBrowserLimits.textBytes + 1, 0xe9));
   await writeFile(join(work, "src", "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
   await writeFile(join(work, "src", "image.png"), png);
   await writeFile(join(work, "src", "huge.png"), Buffer.concat([png, Buffer.alloc(fileBrowserLimits.imageBytes)]));
@@ -55,6 +57,9 @@ async function exercise(browser: Browser, outside: string): Promise<void> {
   assert.equal(big.type === "file" && big.text?.length, fileBrowserLimits.textBytes - 1);
   assert.deepEqual(await browser.browse("src/nul.bin", authorize), { type: "file", size: 7, truncated: false, binary: true });
   assert.deepEqual(await browser.browse("src/latin1.txt", authorize), { type: "file", size: 4, truncated: false, binary: true });
+  assert.deepEqual(await browser.browse("src/large.bin", authorize), { type: "file", size: fileBrowserLimits.textBytes + 1, truncated: false, binary: true },
+    "a binary over the text limit isn't an image too large to show");
+  assert.deepEqual(await browser.browse("src/large-latin1.txt", authorize), { type: "file", size: fileBrowserLimits.textBytes + 1, truncated: false, binary: true });
   assert.deepEqual(await browser.browse("src/image.png", authorize), { type: "file", size: png.length, truncated: false, image: { mimeType: "image/png", data: png.toString("base64") } });
   assert.deepEqual(await browser.browse("src/huge.png", authorize), { type: "file", size: png.length + fileBrowserLimits.imageBytes, truncated: true, binary: true });
 

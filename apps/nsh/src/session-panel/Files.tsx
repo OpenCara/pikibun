@@ -118,6 +118,8 @@ function DirectoryListing(props: { sessionId: string; path: string; onOpen: (pat
   );
 }
 
+export const imageTooLarge = (file: { truncated: boolean; size: number }) => file.truncated && file.size > fileBrowserLimits.imageBytes;
+
 function FilePreview(props: { sessionId: string; path: string; onBack: () => void; onDirectory: (path: string) => void }) {
   const preview = createResource<{ files: SessionFiles }>(() => filesHref(props.sessionId, props.path));
   const files = () => preview.data()?.files;
@@ -145,8 +147,8 @@ function FilePreview(props: { sessionId: string; path: string; onBack: () => voi
               </If>
               <If when={current().image}>{image => <ImageView src={`data:${image().mimeType};base64,${image().data}`} path={props.path} />}</If>
               <If when={current().binary}>
-                <EmptyState title={current().truncated ? "Too large to preview" : "No preview"}>
-                  {current().truncated ? `Images up to ${formatBytes(fileBrowserLimits.imageBytes)} are shown.` : "This isn't a text file or an image."}
+                <EmptyState title={imageTooLarge(current()) ? "Too large to preview" : "No preview"}>
+                  {imageTooLarge(current()) ? `Images up to ${formatBytes(fileBrowserLimits.imageBytes)} are shown.` : "This isn't a text file or an image."}
                 </EmptyState>
               </If>
             </View>

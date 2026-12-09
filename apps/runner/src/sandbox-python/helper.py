@@ -224,12 +224,12 @@ def browse_file(parent, name):
         truncated = len(data) > BROWSE_TEXT or size > BROWSE_TEXT
         data = data[:BROWSE_TEXT]
         if b'\0' in data:
-            return {'type': 'file', 'size': size, 'truncated': truncated, 'binary': True}
+            return {'type': 'file', 'size': size, 'truncated': False, 'binary': True}
         try:
             content = data.decode('utf-8')
         except UnicodeDecodeError as error:
             if not truncated or error.start < len(data) - 3 or error.reason != 'unexpected end of data':
-                return {'type': 'file', 'size': size, 'truncated': truncated, 'binary': True}
+                return {'type': 'file', 'size': size, 'truncated': False, 'binary': True}
             content = data[:error.start].decode('utf-8')
         return {'type': 'file', 'size': size, 'truncated': truncated, 'text': content}
     finally:
