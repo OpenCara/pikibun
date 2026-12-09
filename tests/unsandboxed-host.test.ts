@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONNECTOR_ENVIRONMENT, HostWorkspace, chosenWorktree, hostOwnersSession, ownerHostEnvironment } from "../apps/runner/src/host-workspace.js";
 import { withholdProgramResumeToken } from "../apps/runner/src/program-resume.js";
+import { listHostDirectories } from "../apps/runner/src/host-directories.js";
 import { runHostShell } from "../apps/runner/src/host-shell.js";
 import { Sandbox, type SandboxAuthorize } from "../apps/runner/src/sandbox.js";
 import { isolatedWorkspace } from "../apps/runner/src/workspace.js";
@@ -75,6 +76,42 @@ test("a chosen working directory must already be a directory of the host, outsid
     await assert.rejects(workspace.initialize(), refusal, name);
   }
   assert.throws(() => new HostWorkspace(binding("host-relative"), join(directory, "relative"), { worktree: "projects/app" }), /absolute path/);
+});
+
+test("a chosen working directory is never the home directory, what holds it, or a folder of sign-in keys, and the picker says so (finding 88 of #654)", hostMode, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-host-keys-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const home = join(directory, "home", "alice");
+  for (const path of ["projects/app", ".ssh/keys", ".config/gh", ".config/other", ".aws"]) await mkdir(join(home, path), { recursive: true });
+  await mkdir(join(directory, "elsewhere", "gnupg"), { recursive: true });
+  await symlink(join(directory, "elsewhere", "gnupg"), join(home, ".gnupg"));
+  const cases: [string, string, RegExp][] = [
+    ["home", home, /is the home directory of this host's user, with its sign-in keys and settings: choose a folder inside it/],
+    ["above-home", join(directory, "home"), /holds the home directory of this host's user/],
+    ["ssh", join(home, ".ssh"), /is in ~\/\.ssh, which holds sign-in keys on this host/],
+    ["inside-ssh", join(home, ".ssh", "keys"), /is in ~\/\.ssh, which holds sign-in keys/],
+    ["gh", join(home, ".config", "gh"), /is in ~\/\.config\/gh, which holds sign-in keys/],
+    ["config", join(home, ".config"), /holds ~\/\.config\/gh .*: choose a folder beside it/],
+    ["linked-keys", join(directory, "elsewhere"), /holds ~\/\.gnupg .*which holds sign-in keys on this host: choose a folder beside it/],
+  ];
+  for (const [name, worktree, refusal] of cases) {
+    const workspace = new HostWorkspace(binding(`host-keys-${name}`), join(directory, `session-${name}`), { worktree, refused: [join(directory, "data")], hostHome: home });
+    t.after(() => workspace.close());
+    await assert.rejects(workspace.initialize(), refusal, name);
+  }
+  for (const [name, worktree] of [["project", join(home, "projects", "app")], ["beside", join(home, ".config", "other")]] as const) {
+    const workspace = new HostWorkspace(binding(`host-keys-${name}`), join(directory, `session-${name}`), { worktree, refused: [join(directory, "data")], hostHome: home });
+    t.after(() => workspace.close());
+    await workspace.initialize();
+    assert.equal(workspace.worktree, worktree, `${name}: a folder inside the home, beside the keys, is still chosen`);
+  }
+
+  const listed = await listHostDirectories("~", { refused: [join(directory, "data")], home });
+  assert.equal(listed.usable, false, "the home is browsed, not chosen");
+  assert.deepEqual(listed.entries?.map(entry => entry.name), ["projects", ".config"], "folders of sign-in keys aren't listed");
+  assert.equal((await listHostDirectories("~/.ssh", { refused: [], home })).problem, "refused");
+  assert.equal((await listHostDirectories("~/projects", { refused: [], home })).usable, true);
+  assert.equal((await listHostDirectories(join(directory, "home"), { refused: [], home })).usable, false, "nor what holds the home");
 });
 
 test("a working directory under ~ is the host user's home", () => {

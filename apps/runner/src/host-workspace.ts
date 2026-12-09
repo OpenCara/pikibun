@@ -54,12 +54,21 @@ export type HostWorkspaceOptions = {
   ownerEnvironment?: boolean; privateEnvironment?: readonly string[]; sudo?: HostSudo;
   gitShim?: () => Promise<string | undefined>;
   forgeEnvironment?: () => Promise<Record<string, string> | undefined>;
-  worktree?: string; refused?: readonly string[];
+  worktree?: string; refused?: readonly string[]; hostHome?: string;
   browser?: () => BrowserToolchain | undefined;
 };
 
 export function chosenWorktree(value: string, home = homedir()): string {
   return resolve(value === "~" || /^~[\\/]/.test(value) ? join(home, value.slice(2)) : value);
+}
+
+export const HOST_CREDENTIAL_DIRECTORIES: readonly string[] = Object.freeze([
+  ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gh", ".config/glab-cli", ".config/gcloud", ".pi", ".password-store",
+  ".local/share/keyrings", "Library/Keychains",
+]);
+
+export function hostCredentialDirectories(home: string): string[] {
+  return HOST_CREDENTIAL_DIRECTORIES.map(path => join(home, path));
 }
 const SUDO_RECHECK_MS = 1000;
 
@@ -106,6 +115,7 @@ export class HostWorkspace implements SessionWorkspace {
   readonly #clone: boolean;
   readonly #chosen: boolean;
   readonly #refused: readonly string[];
+  readonly #hostHome: string;
   #initialization: Promise<void> | undefined;
   #ready = false;
   #closed = false;
@@ -134,6 +144,7 @@ export class HostWorkspace implements SessionWorkspace {
     this.#chosen = options.worktree !== undefined;
     if (this.#chosen && !isAbsolute(options.worktree!) && !/^~(?:[\\/]|$)/.test(options.worktree!)) throw new Error("The session's working directory must be an absolute path on the host");
     this.#refused = [this.#root, ...(options.refused ?? [])].map(path => resolve(path));
+    this.#hostHome = resolve(options.hostHome ?? homedir());
     this.#identity = Object.freeze({
       ownerId, githubLogin, gitName, gitEmail, home: join(this.#root, "home"),
       worktree: this.#chosen ? chosenWorktree(options.worktree!) : join(this.#root, "worktree"),
@@ -579,6 +590,17 @@ export class HostWorkspace implements SessionWorkspace {
       const within = (outer: string, inner: string) => { const path = relative(outer, inner); return !path || (!path.startsWith("..") && !isAbsolute(path)); };
       if (within(storage, real)) throw new Error(`The session's working directory ${shown} is in Pikibun's own storage on this host`);
       if (within(real, storage)) throw new Error(`The session's working directory ${shown} holds Pikibun's own storage on this host (${storage}): choose a directory beside it`);
+    }
+    const home = await realpath(this.#hostHome).catch(() => this.#hostHome);
+    const inside = (outer: string, inner: string) => { const path = relative(outer, inner); return !path || (!path.startsWith("..") && !isAbsolute(path)); };
+    if (inside(real, home)) {
+      throw new Error(`The session's working directory ${shown} ${real === home ? "is" : "holds"} the home directory of this host's user, with its sign-in keys and settings: choose a folder inside it`);
+    }
+    for (const named of hostCredentialDirectories(this.#hostHome)) {
+      const keys = await realpath(named).catch(() => named);
+      const shownKeys = `~${named.slice(this.#hostHome.length)}`;
+      if (inside(keys, real)) throw new Error(`The session's working directory ${shown} is in ${shownKeys}, which holds sign-in keys on this host`);
+      if (inside(real, keys)) throw new Error(`The session's working directory ${shown} holds ${shownKeys} (${keys}), which holds sign-in keys on this host: choose a folder beside it`);
     }
   }
 
