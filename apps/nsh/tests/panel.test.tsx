@@ -169,6 +169,51 @@ describe("a session's panel", () => {
     await app.waitFor("id:file-src");
   });
 
+  test("Files shows an image over 2 MB in parts, plays a video, and says why the host refused one", async () => {
+    const big = 12 * 1024 * 1024;
+    const listing = { type: "directory", path: ".", entries: [{ name: "photo.png", type: "file", size: big }, { name: "clip.mp4", type: "file", size: 4096 },
+      { name: "data.bin", type: "file", size: big }], total: 3, truncated: false };
+    const files = {
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=.`]: { body: { files: listing } },
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=photo.png`]: { body: { files: { type: "file", path: "photo.png", size: big, truncated: true, binary: true } } },
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=clip.mp4`]: { body: { files: { type: "file", path: "clip.mp4", size: 4096, truncated: false, binary: true } } },
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=data.bin`]: { body: { files: { type: "file", path: "data.bin", size: big, truncated: false, binary: true } } },
+    };
+    const media = (app: Awaited<ReturnType<typeof openPanel>>) => app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/media`).map(item => JSON.parse(item.body ?? "{}").path);
+
+    const shown = await openPanel({ ...files,
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", path: "photo.png", kind: "image", mimeType: "image/png", expiresAt: Date.now() + 3600000 } } } });
+    await shown.press("text:Files");
+    await shown.waitFor("id:file-photo.png");
+    await shown.press("id:file-photo.png");
+    await shown.waitFor("label:Show image at actual size");
+    expect(shown.shows("text:Too large to preview")).toBe(false);
+    await shown.press("id:file-back");
+    await shown.waitFor("id:file-data.bin");
+    await shown.press("id:file-data.bin");
+    await shown.waitFor("text:No preview");
+    expect(media(shown)).toEqual(["photo.png"]);
+    shown.dispose();
+
+    const refused = await openPanel({ ...files,
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: { status: 413, body: { error: "This file is 12 MB: this host previews files up to 10 MB from a session's worktree. Its owner can raise that in the host's settings." } } });
+    await refused.press("text:Files");
+    await refused.waitFor("id:file-photo.png");
+    await refused.press("id:file-photo.png");
+    await refused.waitFor("text:Can't preview this image");
+    expect(refused.texts().join(" ")).toContain("this host previews files up to 10 MB");
+    refused.dispose();
+
+    const played = await openPanel({ ...files,
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "/api/media/token-clip", path: "clip.mp4", kind: "video", mimeType: "video/mp4", expiresAt: Date.now() + 3600000 } } } });
+    await played.press("text:Files");
+    await played.waitFor("id:file-clip.mp4");
+    await played.press("id:file-clip.mp4");
+    await played.waitFor("text:This app isn't allowed to load this video.");
+    expect(played.shows("text:No preview")).toBe(false);
+    expect(media(played)).toEqual(["clip.mp4"]);
+  });
+
   test("Browser says when the agent hasn't used it", async () => {
     const app = await openPanel();
     await app.press("text:Browser");

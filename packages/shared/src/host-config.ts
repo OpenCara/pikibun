@@ -88,6 +88,11 @@ export const hostConfigLimits = Object.freeze({
 
 export const previewBytes = (config: Pick<HostConfig, "previewMiB">): number => config.previewMiB * 1024 * 1024;
 
+export function previewTooLarge(size: number, config: Pick<HostConfig, "previewMiB">): string {
+  const mib = size / 1024 / 1024;
+  return `This file is ${mib < 10 ? mib.toFixed(1) : Math.round(mib)} MB: this host previews files up to ${config.previewMiB} MB from a session's worktree. Its owner can raise that in the host's settings.`;
+}
+
 export const unlimitedCommandSeconds = 2_000_000;
 
 export function commandSeconds(config: Pick<HostConfig, "commandTimeoutSeconds" | "commandTimeoutUnlimited">): number {
