@@ -162,8 +162,10 @@ the same rule there (finding 107 of #654, which the mesh had lost):
   messaged, and as inside one when it is the one sending, so not knowing never lets a message through.
 - **Who sent the message the agent works on.** Every message a host submits itself, a message from another session
   (`xs:`), a notification, a run of a session's schedule (`schedule:`) or of a workspace's (`ws:`), is recorded as
-  unattended (its admission, in `mesh/unattended-runs.json`, the newest 5,000) before it is submitted
-  (`recordingUnattended`). A message is a person's only when its admission isn't there. Recording first means a host
+  unattended (its admission, in `mesh/unattended-runs.json`, for a week) before it is submitted
+  (`recordingUnattended`). A message is a person's only when its admission isn't there, and the record fails
+  closed: while it is unreadable, or after more than 20,000 runs in a week pushed a recent one out, every admission
+  it doesn't list counts as unattended, for a week. Recording first means a host
   that stops between submitting and recording can't make a relay look like a person's message (finding 84).
 - **`send` and `ask`** from a sandboxed session to one outside a sandbox are refused unless a person sent the message,
   as above.

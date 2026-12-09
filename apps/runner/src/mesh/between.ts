@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   crossSessionHeader, crossSessionLimits, cut, matchesTerms, messageOutcome, searchSnippet, searchTerms, sessionsToolActions, sessionsWriteActions,
@@ -16,7 +16,8 @@ import { autoPick } from "../../../../packages/shared/src/auto-choice.js";
 
 const FILE = "messages.json";
 const UNATTENDED_FILE = "unattended-runs.json";
-const UNATTENDED_KEPT = 5000;
+const UNATTENDED_KEPT = 20_000;
+const UNATTENDED_DAYS_MS = 7 * 24 * 3600_000;
 const ADMISSION = /^[A-Za-z0-9_-]{43}$/;
 const ARCHIVING_FILE = "scheduled-archiving.json";
 const ARCHIVING_KEPT = 500;
@@ -172,22 +173,37 @@ function qualified(result: unknown, away: string, self: string): SessionsToolRes
   return out as SessionsToolResult;
 }
 
+type UnattendedRun = { admission: string; at: number };
+type UnattendedState = { runs: UnattendedRun[]; lostAt?: number };
+
 export class UnattendedRuns {
   readonly #path: string;
-  #runs?: string[];
+  readonly #now: () => number;
+  readonly #report: (context: string, error: unknown) => void;
+  #state?: UnattendedState;
   #turn: Promise<unknown> = Promise.resolve();
 
-  constructor(directory: string) {
+  constructor(directory: string, now: () => number = Date.now, report: (context: string, error: unknown) => void = () => {}) {
     this.#path = join(directory, UNATTENDED_FILE);
+    this.#now = now;
+    this.#report = report;
   }
 
-  async #read(): Promise<string[]> {
-    if (this.#runs) return this.#runs;
-    let listed: unknown = [];
-    try { listed = (JSON.parse(await readFile(this.#path, "utf8")) as { runs?: unknown }).runs; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
-    this.#runs = Array.isArray(listed) ? listed.filter((item): item is string => typeof item === "string" && ADMISSION.test(item)).slice(-UNATTENDED_KEPT) : [];
-    return this.#runs;
+  async #read(): Promise<UnattendedState> {
+    if (this.#state) return this.#state;
+    let text: string;
+    try { text = await readFile(this.#path, "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return this.#state ??= { runs: [] };
+    }
+    const parsed = unattendedState(text);
+    if (parsed) return this.#state ??= parsed;
+    const lost: UnattendedState = { runs: [], lostAt: this.#now() };
+    await rename(this.#path, `${this.#path}.unreadable-${lost.lostAt}`).catch(() => {});
+    await writePrivate(this.#path, JSON.stringify({ version: 1, ...lost }), "replace");
+    this.#report("The record of the runs this host submitted itself couldn't be read, so for a while every run counts as one no person sent", new Error(`Moved aside to ${this.#path}.unreadable-${lost.lostAt}`));
+    return this.#state = lost;
   }
 
   add(admission: string): Promise<void> {
@@ -197,16 +213,33 @@ export class UnattendedRuns {
   }
 
   async #add(admission: string): Promise<void> {
-    const runs = await this.#read();
-    if (runs.includes(admission)) return;
-    const next = [...runs, admission].slice(-UNATTENDED_KEPT);
-    await writePrivate(this.#path, JSON.stringify({ version: 1, runs: next }), "replace");
-    this.#runs = next;
+    const state = await this.#read();
+    const now = this.#now();
+    const recent = state.runs.filter(run => run.admission !== admission && now - run.at < UNATTENDED_DAYS_MS);
+    const runs = [...recent, { admission, at: now }];
+    const kept = runs.slice(-UNATTENDED_KEPT);
+    const lostAt = kept.length < runs.length ? now : state.lostAt !== undefined && now - state.lostAt < UNATTENDED_DAYS_MS ? state.lostAt : undefined;
+    const next: UnattendedState = { runs: kept, ...(lostAt !== undefined ? { lostAt } : {}) };
+    await writePrivate(this.#path, JSON.stringify({ version: 1, ...next }), "replace");
+    this.#state = next;
   }
 
   async has(admission: string): Promise<boolean> {
-    return (await this.#read()).includes(admission);
+    const state = await this.#read();
+    if (state.runs.some(run => run.admission === admission)) return true;
+    return state.lostAt !== undefined && this.#now() - state.lostAt < UNATTENDED_DAYS_MS;
   }
+}
+
+function unattendedState(text: string): UnattendedState | undefined {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return undefined; }
+  if (!value || typeof value !== "object") return undefined;
+  const { runs, lostAt } = value as { runs?: unknown; lostAt?: unknown };
+  if (!Array.isArray(runs) || (lostAt !== undefined && !Number.isSafeInteger(lostAt))) return undefined;
+  const listed = runs.filter((run): run is UnattendedRun => !!run && typeof run === "object" && ADMISSION.test(String((run as UnattendedRun).admission)) && Number.isSafeInteger((run as UnattendedRun).at));
+  if (listed.length !== runs.length) return undefined;
+  return { runs: listed, ...(lostAt !== undefined ? { lostAt: lostAt as number } : {}) };
 }
 
 export function recordingUnattended(host: Omit<BetweenHost, "unattended">, runs: UnattendedRuns): BetweenHost {
@@ -226,6 +259,7 @@ const SANDBOX_REQUIRED = (action: "ask" | "send" | "create") => `This session ru
 
 export class SessionsBetween {
   readonly #path: string;
+  readonly #sending = new Map<string, number>();
   #messages?: Kept[];
   #turn: Promise<unknown> = Promise.resolve();
   #sweep?: NodeJS.Timeout;
@@ -336,11 +370,19 @@ export class SessionsBetween {
     throw new RunnerError(403, SANDBOX_REQUIRED(action));
   }
 
-  async #counted(origin: Origin): Promise<void> {
-    if (!origin.admission) return;
+  async #counted<T>(origin: Origin, send: () => Promise<T>): Promise<T> {
+    if (!origin.admission) return send();
+    const key = `${origin.id}\n${origin.admission}`;
     const sent = (await this.#read()).filter(item => item.originSessionId === origin.id && item.sentIn === origin.admission).length;
-    if (sent >= crossSessionLimits.messagesPerMessage) {
+    const sending = this.#sending.get(key) ?? 0;
+    if (sent + sending >= crossSessionLimits.messagesPerMessage) {
       throw new RunnerError(429, `One message sends at most ${crossSessionLimits.messagesPerMessage} messages to other sessions, and this one has sent them. Reply in this session, or ask a person to continue.`);
+    }
+    this.#sending.set(key, sending + 1);
+    try { return await send(); }
+    finally {
+      const left = (this.#sending.get(key) ?? 1) - 1;
+      if (left > 0) this.#sending.set(key, left); else this.#sending.delete(key);
     }
   }
 
@@ -398,7 +440,12 @@ export class SessionsBetween {
     const reach = await across.reach(workspace, request.actorId);
     if (reach.refusal) throw new RunnerError(403, reach.refusal);
     if (!reach.hosts.some(host => host.device === device)) throw new RunnerError(404, "That isn't a host of this workspace that this host reaches: list names the ones it does.");
-    if (request.action === "ask" || request.action === "send" || (request.action === "create" && request.message !== undefined)) await this.#counted(origin);
+    const counted = request.action === "ask" || request.action === "send" || (request.action === "create" && request.message !== undefined);
+    return counted ? this.#counted(origin, () => this.#sentAway(device, origin, workspace, request, chain)) : this.#sentAway(device, origin, workspace, request, chain);
+  }
+
+  async #sentAway(device: string, origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+    const across = this.host.across!;
     const result = await across.ask(device, request.actorId, workspace, request.action, await this.#carried(origin, request, chain));
     const shown = qualified(result, device, this.host.device);
     const sent = (shown as { message?: CrossSessionMessage }).message;
@@ -591,8 +638,7 @@ export class SessionsBetween {
     if (action === "ask" || action === "send") {
       const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write");
       await this.#keptInSandbox(origin, chain, action, other.session);
-      await this.#counted(origin);
-      return { message: await this.#deliver(origin, workspace, request, chain, other.session, action, message!, request.access, request.notify === true) };
+      return { message: await this.#counted(origin, () => this.#deliver(origin, workspace, request, chain, other.session, action, message!, request.access, request.notify === true)) };
     }
     if (action === "create") return this.#create(origin, workspace, request, chain);
     const other = await this.#other(origin, workspace, request.actorId, target!, action === "stop" ? "write" : "manage");
@@ -707,11 +753,14 @@ export class SessionsBetween {
     if (placement?.models?.length && request.modelId !== undefined) throw new RunnerError(400, "Name a model, or models in placement, not both.");
     const children = (await Promise.all((await this.host.listed(workspace)).map(async session => (await this.host.kept(session)).parent === origin.id))).filter(Boolean).length;
     if (children >= crossSessionLimits.children) throw new RunnerError(429, `A session starts at most ${crossSessionLimits.children} sessions.`);
-    if (request.message !== undefined) {
-      this.#sendable(origin, chain, null);
-      await this.#keptInSandbox(origin, chain, "create", null);
-      await this.#counted(origin);
-    }
+    if (request.message === undefined) return this.#started(origin, workspace, request, chain);
+    this.#sendable(origin, chain, null);
+    await this.#keptInSandbox(origin, chain, "create", null);
+    return this.#counted(origin, () => this.#started(origin, workspace, request, chain));
+  }
+
+  async #started(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+    const placement = request.placement;
     const offered = await this.host.models();
     let auto: ReturnType<typeof autoPick<MeshModel>> | undefined;
     if (request.modelId === "auto") {

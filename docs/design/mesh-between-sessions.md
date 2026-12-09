@@ -23,11 +23,14 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
   session it came from, so chains end and never loop. A session reached by a Read-only message, or by a side
   ask, changes no other session. One message sends at most ten messages to other sessions (ask, send, and create
   with a message, on any host), counted by the host of the session that sends them from what it keeps, so a restart
-  doesn't reset the count (finding 102 of #654). A sandboxed session's agent sends or asks a session outside a
+  doesn't reset the count, and from those still being sent, so sending several at once doesn't pass it (finding 102
+  of #654). A sandboxed session's agent sends or asks a session outside a
   sandbox only in a message a person sent ([on the mesh](host-placement.md#on-the-mesh)).
 - **Who sent a message**: the host records every message it submits itself (from another session, a notification,
   a schedule's run) before submitting it, in `mesh/unattended-runs.json`, and a message is a person's only where it
-  isn't recorded there.
+  isn't recorded there. A run is kept there for a week. If the record can't be read (it is moved aside and reported),
+  or more than 20,000 runs within a week push one out, every message the host doesn't find there counts as no
+  person's for a week.
 - **create** starts a session on the same host, owned by the same person, under the one that asked: at most
   twenty for a session. It runs in the host's sandbox, on the asking session's model unless the workspace lets it
   choose one. A sandboxed session's agent starts none with a message on a host that runs sessions without a

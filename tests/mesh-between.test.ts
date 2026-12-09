@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordingUnattended, SessionsBetween, UnattendedRuns, type BetweenHost } from "../apps/runner/src/mesh/between.js";
@@ -123,6 +123,46 @@ test("one message sends at most so many messages to other sessions, across a res
   const restarted = await at.again();
   await assert.rejects(restarted.between.ask(origin, request("app-3", { targetSessionId: "starget", message: "After a restart" })), refusal(429, /One message sends at most/));
   await restarted.between.ask(origin, request("app-4", { targetSessionId: "starget", message: "The next message" }));
+});
+
+test("messages one message sends at once count against its limit before any of them is kept", async t => {
+  const at = await stand(t, { sandboxed: { sorigin: false, starget: false } });
+  const origin = at.sessions.get("sorigin")!;
+  const tries = crossSessionLimits.messagesPerMessage + 5;
+  const settled = await Promise.allSettled(Array.from({ length: tries }, (_, sent) => at.between.ask(origin, request("app-6", { targetSessionId: "starget", message: `At once ${sent}` }))));
+  assert.equal(settled.filter(item => item.status === "fulfilled").length, crossSessionLimits.messagesPerMessage);
+  assert.ok(settled.every(item => item.status === "fulfilled" || refusal(429, /One message sends at most/)(item.reason)));
+  assert.equal(at.submitted.length, crossSessionLimits.messagesPerMessage);
+});
+
+test("while the record of a host's own runs is unreadable or had to drop recent runs, a run it doesn't know counts as no person's", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "mesh-unattended-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const week = 7 * 24 * 3600_000;
+  let now = Date.parse("2026-01-01T00:00:00Z");
+  const reported: string[] = [];
+  const runs = () => new UnattendedRuns(directory, () => now, context => reported.push(context));
+  const person = admission("sorigin", PERSON, "app-7");
+  await writeFile(join(directory, "unattended-runs.json"), "{ not json");
+  assert.equal(await runs().has(person), true, "an unreadable record answers that no person sent it");
+  assert.equal(reported.length, 1);
+  assert.ok((await readdir(directory)).some(name => name.startsWith("unattended-runs.json.unreadable-")), "the unreadable record is kept aside");
+  assert.equal(await runs().has(person), true, "and still after a restart");
+  now += week;
+  assert.equal(await runs().has(person), false, "until a week has passed");
+
+  const full = Array.from({ length: 20_000 }, (_, at) => ({ admission: admission("sother", PERSON, `schedule:y:${at}`), at: now }));
+  await writeFile(join(directory, "unattended-runs.json"), JSON.stringify({ version: 1, runs: full }));
+  const record = runs();
+  assert.equal(await record.has(person), false);
+  await record.add(admission("sother", PERSON, "schedule:y:last"));
+  assert.equal(await record.has(person), true, "a run dropped within the week it is kept could be any run");
+  assert.equal((JSON.parse(await readFile(join(directory, "unattended-runs.json"), "utf8")) as { runs: unknown[] }).runs.length, 20_000);
+
+  now += week;
+  await record.add(admission("sother", PERSON, "schedule:y:later"));
+  assert.equal(await record.has(person), false, "runs older than a week are dropped without that");
+  assert.equal(await record.has(admission("sother", PERSON, "schedule:y:later")), true);
 });
 
 test("a host asked by another host's session keeps it off a session outside a sandbox unless that host says a person sent the message", async t => {

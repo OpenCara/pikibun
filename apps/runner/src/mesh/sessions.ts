@@ -445,7 +445,8 @@ export class MeshSessions {
       perform: (action, body, peer) => (this.notifications.handles(action) ? this.notifications.perform(action, body, peer) : OWN_MCP.includes(action) ? this.ownMcp(action, body)
         : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : OWN_FORMER.includes(action) ? this.#ownFormer(action, body, peer) : this.#ownBackups(action as "backups", body)),
     }, this.claims);
-    const between = recordingUnattended(this.#betweenHost(), new UnattendedRuns(directory));
+    const hosting = this.#betweenHost();
+    const between = recordingUnattended(hosting, new UnattendedRuns(directory, () => hosting.now(), (context, error) => hosting.report(context, error)));
     this.#between = new SessionsBetween(directory, between);
     this.#schedules = new HostSchedules(directory, between);
   }
