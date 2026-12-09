@@ -34,6 +34,7 @@ const HINT_MS = 60 * 60_000;
 const HINTS = 256;
 const LOCAL_DIAL_MS = 1_500;
 const UNREACHED_MS = 5 * 60_000;
+const PEER_CONNECTIONS = 4;
 const CLOSED = 0;
 const REFUSED = 1;
 const NEWLINE = 10;
@@ -215,6 +216,9 @@ interface Link {
   readonly gone: AbortController;
   watches: number;
   pipes: number;
+  streams: number;
+  asks: number;
+  active: number;
   challenge?: { nonce: string; at: number };
   proven?: { device: string; until: number };
   proof?: { at: number; timer?: ReturnType<typeof setTimeout> };
@@ -499,7 +503,7 @@ export class MeshEndpoint {
       }
       if (!incoming) return;
       const loopback = this.#loopback !== undefined && endpoint === this.#loopback;
-      if (this.#closing || (this.#swapping && !loopback) || !this.#serves(endpoint) || this.options.prover || this.#accepted + this.#handshakes >= meshLimits.connections) {
+      if (this.#closing || (this.#swapping && !loopback) || !this.#serves(endpoint) || this.options.prover || this.#handshakes >= meshLimits.connections) {
         try { incoming.refuse(); } catch { }
         continue;
       }
@@ -513,12 +517,34 @@ export class MeshEndpoint {
     try { connection = await incoming.accept(); }
     catch { return; }
     finally { this.#handshakes--; }
-    if (this.#closing || (this.#swapping && !loopback)) return end(connection);
+    if (this.#closing || (this.#swapping && !loopback) || !this.#room(base64url(connection.peer))) return end(connection);
     this.#link(connection, false, loopback);
   }
 
+  #room(key: string): boolean {
+    const accepted = [...this.#links.values()].filter(link => !link.dialled && !link.gone.signal.aborted);
+    const same = accepted.filter(link => link.key === key);
+    if (same.length < PEER_CONNECTIONS && this.#accepted < meshLimits.connections) return true;
+    const idlest = this.#idlest(same.length >= PEER_CONNECTIONS ? same : accepted);
+    if (!idlest) return false;
+    this.#drop(idlest);
+    return this.#accepted < meshLimits.connections;
+  }
+
+  #idlest(links: readonly Link[]): Link | undefined {
+    let found: Link | undefined;
+    for (const link of links) {
+      if (link.streams > 0 || link.asks > 0) continue;
+      const proven = this.#proven(link);
+      if (!found || (proven !== this.#proven(found) ? !proven : link.active < found.active)) found = link;
+    }
+    return found;
+  }
+
   #link(connection: MeshConnection, dialled: boolean, loopback = false): Link {
-    const link: Link = { connection, key: base64url(connection.peer), dialled, gone: new AbortController(), watches: 0, pipes: 0, ...(loopback ? { loopback } : {}) };
+    const link: Link = {
+      connection, key: base64url(connection.peer), dialled, gone: new AbortController(), watches: 0, pipes: 0, streams: 0, asks: 0, active: this.#now(), ...(loopback ? { loopback } : {}),
+    };
     this.#links.set(connection, link);
     if (!dialled) this.#accepted++;
     void this.#serve(link);
@@ -534,10 +560,10 @@ export class MeshEndpoint {
   }
 
   async #serve(link: Link): Promise<void> {
-    let answering = 0;
     let freed = () => {};
     const answered = () => {
-      answering--;
+      link.streams--;
+      link.active = this.#now();
       freed();
     };
     const closed = link.connection.closed().then(() => true as const, () => true as const);
@@ -545,13 +571,14 @@ export class MeshEndpoint {
     try {
       link.connection.limitStreams(meshLimits.streams);
       for (;;) {
-        if (answering >= meshLimits.streams) {
+        if (link.streams >= meshLimits.streams) {
           if (await Promise.race([new Promise<false>(resolve => { freed = () => resolve(false); }), closed])) break;
           continue;
         }
         let stream: MeshStream;
         try { stream = await link.connection.accept(); } catch { break; }
-        answering++;
+        link.streams++;
+        link.active = this.#now();
         void this.#answer(stream, link).then(answered, answered);
       }
     } catch (error) {
@@ -791,13 +818,27 @@ export class MeshEndpoint {
     }, RENEW_MS));
   }
 
-  async #stream(address: MeshAddress, left: () => number): Promise<{ link: Link; stream: MeshStream }> {
+  #using(link: Link): () => void {
+    link.asks++;
+    link.active = this.#now();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      link.asks--;
+      link.active = this.#now();
+    };
+  }
+
+  async #stream(address: MeshAddress, left: () => number): Promise<{ link: Link; stream: MeshStream; done: () => void }> {
     let reached = await this.#connect(address, left);
     for (let attempt = 0; ; attempt++) {
+      const done = this.#using(reached.link);
       try {
         if (this.options.prover && reached.link.dialled && (!reached.link.proof || clock() - reached.link.proof.at >= RENEW_MS)) await within(this.#renew(reached.link), left());
-        return { link: reached.link, stream: await within(reached.link.connection.open(), left()) };
+        return { link: reached.link, stream: await within(reached.link.connection.open(), left()), done };
       } catch (error) {
+        done();
         if (reached.dialing) this.#forget(address.device, reached.dialing);
         if (!reached.reused || attempt > 0 || left() <= 0) throw failure(error);
         if (!reached.dialing) this.#drop(reached.link);
@@ -855,12 +896,15 @@ export class MeshEndpoint {
     const left = () => deadline - clock();
     const address = this.#target(to);
     const payload = this.#payload(request, body);
-    let { link, stream } = await this.#stream(address, left);
-    let response = await this.#converse(stream, payload, request, left, body !== undefined);
+    const asked = async () => {
+      const { link, stream, done } = await this.#stream(address, left);
+      try { return { link, response: await this.#converse(stream, payload, request, left, body !== undefined) }; }
+      finally { done(); }
+    };
+    let { link, response } = await asked();
     if (response.type === "error" && response.status === 401 && this.options.prover && link.dialled) {
       await within(this.#renew(link), left());
-      ({ link, stream } = await this.#stream(address, left));
-      response = await this.#converse(stream, payload, request, left, body !== undefined);
+      ({ link, response } = await asked());
     }
     return { response, path: await pathOf(link.connection) };
   }
@@ -872,12 +916,15 @@ export class MeshEndpoint {
     const address = this.#target(to);
     const payload = this.#payload(request, undefined);
     for (let attempt = 0; ; attempt++) {
-      const { link, stream } = await this.#stream(address, left);
+      const { link, stream, done } = await this.#stream(address, left);
       let frames = 0;
-      const ended = await this.#watching(stream, payload, parsed => {
-        frames++;
-        return frame(parsed);
-      }, left, idleMs, signal);
+      let ended: MeshEnd;
+      try {
+        ended = await this.#watching(stream, payload, parsed => {
+          frames++;
+          return frame(parsed);
+        }, left, idleMs, signal);
+      } finally { done(); }
       if (ended.status !== 401 || frames > 0 || attempt > 0 || !this.options.prover || !link.dialled || signal?.aborted) return ended;
       await within(this.#renew(link), left());
     }
@@ -960,7 +1007,7 @@ export class MeshEndpoint {
     const address = this.#target(to);
     const head = encoder.encode(`${JSON.stringify(request)}\n`);
     if (head.length > meshLimits.messageBytes) throw new MeshError(413, "The request is too large");
-    const { stream } = await this.#stream(address, left);
+    const { stream, done } = await this.#stream(address, left);
     const sending = (async () => {
       await writeBytes(stream.send, head, left);
       if (body instanceof Uint8Array) await writeBytes(stream.send, body, () => idleMs);
@@ -984,16 +1031,24 @@ export class MeshEndpoint {
         ...answered,
         body: {
           read: async () => {
-            try { return await within(reader.chunk(), idleMs); }
-            catch (error) {
+            try {
+              const chunk = await within(reader.chunk(), idleMs);
+              if (!chunk) done();
+              return chunk;
+            } catch (error) {
+              done();
               drop(stream);
               throw failure(error);
             }
           },
-          cancel: () => drop(stream),
+          cancel: () => {
+            done();
+            drop(stream);
+          },
         },
       };
     } catch (error) {
+      done();
       drop(stream);
       throw failure(error);
     }

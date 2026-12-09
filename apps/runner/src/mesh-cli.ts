@@ -1109,7 +1109,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     }
     const found = await act<ConsoleJoinRequests>(context, { type: "console", action: { action: "requests", workspace } }, "dial");
     if (!found.requests.length) write(`Nobody is waiting to join. Asked ${found.answered} of ${found.asked} other hosts of its owners and admins.\n`);
-    for (const request of found.requests) write(`${request.name ?? "(no name)"}, asked ${request.at}\n  ${request.person}\n`);
+    for (const request of found.requests) write(`${request.name ? `"${request.name}" (a name they chose, not verified)` : "(no name)"}, asked ${request.at} from device ${request.device}\n  ${request.person}\n`);
     return;
   }
   if (command === "link" && takes(1)) {

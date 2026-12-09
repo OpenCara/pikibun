@@ -291,7 +291,13 @@ export class LogStore {
     return entry as LogEntry<A>;
   }
 
-  async forget(log: string): Promise<void> {
+  forget(log: string): Promise<void> {
+    const work = this.#queue.then(() => this.#forget(log));
+    this.#queue = work.catch(() => {});
+    return work;
+  }
+
+  async #forget(log: string): Promise<void> {
     if (!OPERATION_ID.test(log)) return;
     await this.storage.forget(log);
     this.#held.delete(log);

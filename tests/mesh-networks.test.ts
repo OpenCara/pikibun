@@ -16,7 +16,7 @@ import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { decodeMeshCode, decodeNetworkLink, encodeNetworkLink, parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { randomBytes } from "node:crypto";
-import { JOIN_REQUESTS_SETTING } from "../packages/shared/src/mesh-logs.js";
+import { JOIN_REQUESTS_SETTING, SHARED_DEVICE } from "../packages/shared/src/mesh-logs.js";
 import { ConsoleCore, parseConsoleAction } from "../packages/shared/src/mesh-console-core.js";
 import type { ConsoleNetwork } from "../packages/shared/src/mesh-console.js";
 import { consolePage } from "../packages/shared/src/mesh-console-page.js";
@@ -199,6 +199,73 @@ test("someone asks to join a workspace by its network's link, and an owner or ad
     "and so does a host that has the hand-over but not yet the log it continues as");
 });
 
+test("a host counts requests to join before it fetches the asker's log, fetches only a short person's log, and forgets it when the request is refused, fails or expires", bounded, async t => {
+  const [fay, hal, eve] = await Promise.all([host(t, "Fay"), host(t, "Hal"), host(t, "Eve")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await fay.logs.setWorkspace(ws, JOIN_REQUESTS_SETTING, "on");
+  const link = decodeNetworkLink(await fay.logs.networkLink(ws))!;
+  const file = `join-requests/${ws}.json`;
+  const at = new Date().toISOString();
+  const others = Array.from({ length: 64 }, (_, index) => ({ person: Buffer.alloc(32, index + 1).toString("base64url"), device: Buffer.alloc(32, index + 100).toString("base64url"), at }));
+  await fay.logs.keep.write(file, JSON.stringify({ version: 1, requests: others }));
+  await assert.rejects(hal.logs.askToJoin(link), refused(429), "a workspace with as many requests waiting as a host keeps takes no more");
+  assert.equal(await fay.logs.store.kind(hal.person), undefined, "and the host didn't fetch the asker's log to say so");
+  await fay.logs.keep.remove(file);
+
+  await eve.logs.pull(hal.address(), [hal.person]);
+  await assert.rejects(eve.endpoint.ask(fay.address(), { type: "join-ask", workspace: ws, person: hal.person, address: eve.address() }, "join-asked"), refused(403),
+    "a device that asks in the name of a person whose log doesn't list it is refused");
+  assert.equal(await fay.logs.store.kind(hal.person), undefined, "and the log it was fetched for to check is forgotten");
+
+  assert.equal((await hal.logs.askToJoin(link)).state, "waiting");
+  assert.equal(await fay.logs.store.kind(hal.person), "user", "a waiting request keeps its asker's log, for an admin to admit them");
+  await fay.logs.refuseRequest(ws, hal.person);
+  assert.equal(await fay.logs.store.kind(hal.person), undefined, "a refused request forgets it");
+  assert.equal((await hal.logs.askToJoin(link)).state, "refused", "the refusal is still said");
+  assert.equal(await fay.logs.store.kind(hal.person), undefined, "without keeping the log fetched to say it");
+  assert.equal((await hal.logs.askToJoin(link)).state, "waiting", "and they may ask again");
+  assert.equal(await fay.logs.store.kind(hal.person), "user");
+  const saved = JSON.parse((await fay.logs.keep.read(file))!) as { version: number; requests: { at: string }[] };
+  await fay.logs.keep.write(file, JSON.stringify({ ...saved, requests: saved.requests.map(item => ({ ...item, at: new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString() })) }));
+  assert.deepEqual((await fay.logs.joinRequests(ws)).requests, [], "a request expires after a week");
+  assert.equal(await fay.logs.store.kind(hal.person), undefined, "and forgets the log fetched for it");
+  assert.equal(await fay.logs.store.kind(fay.person), "user", "while the host keeps its own person's");
+});
+
+test("a host fetches the logs of a limited number of people asking to join a workspace in ten minutes", bounded, async t => {
+  const [fay, eve] = await Promise.all([host(t, "Fay"), host(t, "Eve")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await fay.logs.setWorkspace(ws, JOIN_REQUESTS_SETTING, "on");
+  const ask = (index: number) => eve.endpoint.ask(fay.address(), { type: "join-ask", workspace: ws, person: Buffer.alloc(32, index + 1).toString("base64url"), address: eve.address() }, "join-asked");
+  for (let index = 0; index < 16; index++) await assert.rejects(ask(index), refused(403), `stranger ${index} isn't listed by a log the host can fetch`);
+  await assert.rejects(ask(16), refused(429), "a seventeenth fetch in ten minutes is refused before it is made");
+  await assert.rejects(eve.endpoint.ask(fay.address(), { type: "join-ask", workspace: ws, person: fay.person, address: eve.address() }, "join-asked"), refused(403),
+    "a person whose log the host keeps already uses up no fetch");
+  const other = await fay.logs.foundWorkspace("Other");
+  await fay.logs.setWorkspace(other, JOIN_REQUESTS_SETTING, "on");
+  await assert.rejects(eve.endpoint.ask(fay.address(), { type: "join-ask", workspace: other, person: id("x"), address: eve.address() }, "join-asked"), refused(403),
+    "each workspace counts its own");
+});
+
+test("a device two members' logs list is taken as nobody's, so that listing someone else's key doesn't let an admin turn an owner's device off as their own", bounded, async t => {
+  const [fay, ada, gus] = await Promise.all([host(t, "Fay"), host(t, "Ada"), host(t, "Gus")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await joined(fay, ada, ws, "admin");
+  await joined(fay, gus, ws, "member");
+  const signer = (ada.logs as unknown as { signer: Parameters<typeof ada.logs.store.sign>[0] }).signer;
+  await ada.logs.store.sign(signer, "user", { log: ada.person }, { type: "enrol", device: fay.device, kind: "host", name: "Not mine" });
+  await fay.logs.pull(ada.address(), [ada.person]);
+  await until(() => fay.logs.store.user(ada.person), user => !!user?.devices.some(device => device.key === fay.device), "the owner's host fetching the admin's log");
+  await until(() => ada.logs.store.user(fay.person), user => !!user?.devices.some(device => device.key === fay.device), "the admin's host keeping the owner's log");
+  assert.deepEqual(await fay.logs.devicePeople(ws, fay.device), [ada.person, fay.person].sort());
+  assert.equal(await fay.logs.deviceOwner(ws, fay.device), undefined, "neither of them is taken as its person");
+  const shared = (error: unknown) => error instanceof MeshError && error.status === 409 && error.message === SHARED_DEVICE;
+  await assert.rejects(ada.logs.setPeer(ws, fay.device, "inactive"), shared, "the admin who listed the owner's key doesn't turn it off as theirs");
+  await assert.rejects(fay.logs.setPeer(ws, fay.device, "inactive"), shared, "and the owner is told why the device is nobody's");
+  assert.equal(await fay.logs.deviceOwner(ws, gus.device), gus.person, "a device one log lists is still its person's");
+  await fay.logs.setPeer(ws, gus.device, "inactive");
+});
+
 test("a host's networks, as the app and the server's console read them, and the changes its command channel signs", bounded, async t => {
   const [fay, gus] = await Promise.all([host(t, "Fay"), host(t, "Gus")]);
   const ws = await fay.logs.foundWorkspace("Team");
@@ -305,7 +372,7 @@ test("the command line turns devices off, takes requests to join, and lets someo
   const asking = meshMain(["join", link, "--state-dir", hal.directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => { said += text; }, 60_000);
   await until(() => Promise.resolve(said), text => text.includes("Asked to join"), "the request");
   const listed = await until(() => run(fay.directory, "requests", "Team"), text => text.includes(hal.person), "the request listed");
-  assert.match(listed, /^Hal, asked /);
+  assert.match(listed, new RegExp(`^"Hal" \\(a name they chose, not verified\\), asked \\S+ from device ${hal.device}\n  ${hal.person}\n`), "the name the asker chose is marked as theirs, beside their device's key and their ID");
   assert.match(await run(fay.directory, "admit", "Team", hal.person, "--role", "viewer"), /Admitted them as viewer/);
   await asking;
   assert.match(said, new RegExp(`You joined workspace ${ws} as viewer`));

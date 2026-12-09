@@ -651,9 +651,11 @@ hadn't started on that computer in part 5b, so nothing is known of it.
 - **A host's clock while it sleeps.** A host counts a proof's fifteen minutes on a clock that runs from when its
   process started. Where that clock stands still while the computer sleeps, a proof lasts fifteen minutes of the
   host's waking time. Not checked on any system.
-- **A host with many pages.** An endpoint accepts sixty-four connections at once and turns the next away, so the
-  sixty-fifth open app or page isn't told of changes and isn't answered until one closes. Read from the code;
-  no test opened more than a few.
+- **A host with many pages.** An endpoint accepts sixty-four connections at once, four from one key. The next takes
+  the place of the one idle the longest, so the sixty-fifth open app or page is answered, and one left idle is
+  dropped and dials again when it next asks; it misses a change told while it was out. Only when all sixty-four
+  are busy is the next turned away. A test with a stand-in transport opens sixty-five; no test opened more than a
+  few real pages.
 - **The public relays, more than once.** One run, without the logs' tests, from one computer, and none with the
   page served over HTTPS, which part 5b did with its own page. A relay of one's own with a real certificate
   wasn't tried: only iroh's public relays were used over TLS.
