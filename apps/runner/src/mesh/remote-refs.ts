@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { hostProgram } from "../program-path.js";
 import { RunnerError } from "../protocol.js";
 
 const TIMEOUT_MS = 20_000;
@@ -14,7 +15,7 @@ export function remoteRef(remote: string, authorization: string | undefined, ref
   };
   const patterns = ref === "HEAD" ? ["HEAD"] : [`refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`];
   return new Promise((resolve, reject) => {
-    execFile("git", ["ls-remote", "--", remote, ...patterns], { env, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, encoding: "utf8" }, (error, stdout, stderr) => {
+    execFile(hostProgram("git"), ["ls-remote", "--", remote, ...patterns], { env, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, encoding: "utf8" }, (error, stdout, stderr) => {
       if (error && (error as NodeJS.ErrnoException).code === "ENOENT") { resolve("unchecked"); return; }
       if (error) {
         const said = String(stderr || error.message).replace(/Authorization:[^\n]*/gi, "").split("\n").find(line => line.trim())?.trim().slice(0, 300) ?? "it couldn't be reached";

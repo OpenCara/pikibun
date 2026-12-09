@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-a
 import type { PikiExtensionInfo } from "../../../../../packages/shared/src/piki-extensions.js";
 import { forgeWriteTools } from "../../../../../packages/shared/src/tool-groups.js";
 import { killTree, windows, windowsSystemEnvironment } from "../../platform.js";
+import { programOnPath, windowsSystemProgram } from "../../program-path.js";
 import { boundOutput, fitsModel, SAVED_OUTPUT_BYTES, scriptOutput } from "../../tool-output.js";
 
 export interface CliSpec {
@@ -143,11 +144,14 @@ export function runCli(spec: Pick<CliSpec, "command" | "windowsCommand" | "passE
     throw new Error(`On Windows, ${spec.command} runs through cmd.exe: its arguments can't hold " % ! ^ & | < > ( ) or line breaks.`);
   }
   const file = windows && spec.windowsCommand ? spec.windowsCommand.file : spec.command;
+  const env = options.env ?? cliEnvironment(spec);
+  const program = programOnPath(file, { env });
+  if (!program) return Promise.reject(new MissingCommandError(file));
   return new Promise((resolvePromise, reject) => {
     const child = shim
-      ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${[file, ...args].map(arg => `"${arg}"`).join(" ")}"`],
-        { cwd: options.cwd, env: options.env ?? cliEnvironment(spec), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: true })
-      : spawn(file, [...args], { cwd: options.cwd, env: options.env ?? cliEnvironment(spec), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !windows });
+      ? spawn(windowsSystemProgram("cmd.exe"), ["/d", "/s", "/c", `"${[program, ...args].map(arg => `"${arg}"`).join(" ")}"`],
+        { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: true })
+      : spawn(program, [...args], { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !windows });
     const output = new Output();
     let failure: string | undefined;
     let missing = false;

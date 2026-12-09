@@ -2,8 +2,9 @@ import { execFile } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
-import { basename, delimiter, join } from "node:path";
+import { basename, join } from "node:path";
 import { writePrivate } from "../private-file.js";
+import { hostProgram, programOnPath, windowsPowerShell } from "../program-path.js";
 
 export const KEYCHAIN_FILE = "keychain.json";
 const ENVELOPE = "pikibun-sealed-v1";
@@ -15,6 +16,7 @@ const SERVICE = "pikibun-host";
 const ACCOUNT = /^[A-Za-z0-9_-]{22}$/;
 const BLOB = /^[A-Za-z0-9+/=]{16,8192}$/;
 const POWERSHELL_WSL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+const SECURITY = "/usr/bin/security";
 
 export type KeychainKind = "macos-keychain" | "windows-dpapi" | "secret-service";
 
@@ -41,7 +43,7 @@ export const keychainNames: Record<KeychainKind, string> = {
 export type Run = (program: string, args: readonly string[], input?: string) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 export const run: Run = (program, args, input) => new Promise(resolve => {
-  const child = execFile(program, [...args], { timeout: COMMAND_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+  const child = execFile(hostProgram(program), [...args], { timeout: COMMAND_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
     const code = error ? (typeof (error as NodeJS.ErrnoException & { code?: unknown }).code === "number" ? (error as unknown as { code: number }).code : -1) : 0;
     resolve({ code, stdout: String(stdout), stderr: String(stderr) });
   });
@@ -62,22 +64,22 @@ const account = (): string => randomBytes(16).toString("base64url");
 export function macosKeychain(exec: Run = run): Keychain {
   return {
     kind: "macos-keychain", name: keychainNames["macos-keychain"],
-    async available() { return process.platform === "darwin" && (await exec("security", ["list-keychains"])).code === 0; },
+    async available() { return process.platform === "darwin" && (await exec(SECURITY, ["list-keychains"])).code === 0; },
     async save(key) {
       const record = { kind: "macos-keychain" as const, account: account() };
-      const done = await exec("security", ["-i"], `add-generic-password -U -a ${record.account} -s ${SERVICE} -l ${SERVICE}-state-key -w ${Buffer.from(key).toString("base64")}\n`);
+      const done = await exec(SECURITY, ["-i"], `add-generic-password -U -a ${record.account} -s ${SERVICE} -l ${SERVICE}-state-key -w ${Buffer.from(key).toString("base64")}\n`);
       if (done.code !== 0) throw new Error(`The macOS keychain refused to keep the key: ${done.stderr.trim().slice(0, 200)}`);
       return record;
     },
     async load(record) {
       if (record.kind !== "macos-keychain") throw new Error("That key isn't in the macOS keychain");
-      const found = await exec("security", ["find-generic-password", "-a", record.account, "-s", SERVICE, "-w"]);
+      const found = await exec(SECURITY, ["find-generic-password", "-a", record.account, "-s", SERVICE, "-w"]);
       const key = found.code === 0 ? decoded(found.stdout) : undefined;
       if (!key) throw new Error(`The macOS keychain didn't give this host's key: unlock the login keychain, or allow Pikibun to read it (${found.stderr.trim().slice(0, 200) || "no answer"})`);
       return key;
     },
     async forget(record) {
-      if (record.kind === "macos-keychain") await exec("security", ["delete-generic-password", "-a", record.account, "-s", SERVICE]);
+      if (record.kind === "macos-keychain") await exec(SECURITY, ["delete-generic-password", "-a", record.account, "-s", SERVICE]);
     },
   };
 }
@@ -91,10 +93,9 @@ export function inWsl(): boolean {
 }
 
 export function powershell(): string | undefined {
-  if (process.platform === "win32") return "powershell.exe";
+  if (process.platform === "win32") return windowsPowerShell();
   if (!inWsl()) return undefined;
-  const onPath = (process.env.PATH ?? "").split(delimiter).map(folder => join(folder, "powershell.exe")).find(path => existsSync(path));
-  return onPath ?? (existsSync(POWERSHELL_WSL) ? POWERSHELL_WSL : undefined);
+  return programOnPath("powershell.exe") ?? (existsSync(POWERSHELL_WSL) ? POWERSHELL_WSL : undefined);
 }
 
 export function windowsDpapi(exec: Run = run, program: string | undefined = powershell()): Keychain {
