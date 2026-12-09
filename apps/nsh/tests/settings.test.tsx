@@ -1160,6 +1160,21 @@ describe("settings", () => {
     expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/network/requests`)).toEqual({ on: true });
   });
 
+  test("Workspaces shows who asks to join by the start of their ID, with the name they chose marked as not verified", async () => {
+    const person = "hal45678abcdefghijklmnopqrstuvwxyz0123456789";
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/network`]: { body: { network: { id: "w1", name: "Analytical Engine", role: "owner", manages: true, members: [], hosts: [], joinRequests: true, pendingOffers: 0, devices: [] } } },
+      [`GET ${ORIGIN}/api/workspaces/w1/network/requests`]: { body: { workspace: "w1", asked: 1, answered: 1, requests: [{ person, device: "dev12345xyz", at: "2026-12-01T10:00:00.000Z", name: "Ada Lovelace", hosts: ["c1"] }] } },
+    });
+    await openWorkspace(app, "network");
+    await app.press("id:network-requests");
+    await app.waitFor(`id:network-request-${person}`);
+    const shown = app.texts().join(" ");
+    expect(shown).toContain("Ada Lovelace (hal45678)");
+    expect(shown).toContain("A name they chose, not verified");
+    expect(shown).toContain("from device dev12345");
+  });
+
   test("Hosts lets a member trust a host another member shared with their own account, once they confirm, and take that back", async () => {
     const theirs = { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box", capabilities: { ...host.capabilities, unsandboxed: true } };
     let trusted = false;
