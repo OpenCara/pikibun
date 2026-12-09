@@ -1396,10 +1396,11 @@ export class MeshSessions {
   }
 
   async #hostOf(state: WorkspaceLogState, device: string): Promise<string | undefined> {
+    const found: string[] = [];
     for (const person of Object.keys(state.roles)) {
-      if ((await this.logs.store.user(person))?.devices.some(item => item.key === device && item.kind === "host")) return person;
+      if ((await this.logs.store.user(person))?.devices.some(item => item.key === device)) found.push(person);
     }
-    return undefined;
+    return found.length === 1 && (await this.logs.store.user(found[0]!))?.devices.some(item => item.key === device && item.kind === "host") ? found[0] : undefined;
   }
 
   async #lends(peer: string, asked: MeshThrough, writes: boolean): Promise<{ workspace: Followed; repository: MeshRepository; credential: HostCredential; host: string }> {
