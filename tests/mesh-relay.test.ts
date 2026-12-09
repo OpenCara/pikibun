@@ -11,10 +11,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { servedRelay } from "../apps/runner/src/connect-cli.js";
 import { HostMesh, type HostMeshOptions } from "../apps/runner/src/mesh/host.js";
 import { endpointDevice, IROH_RELAY_INSTALL, IROH_RELAY_VERSION, ownRelayFirst, relayAdmission, relayConfig, relayPlan, serveRelay } from "../apps/runner/src/mesh/relay.js";
+import { answerVouch, peerDevices, RelayVouches, VOUCHED_MS } from "../apps/runner/src/mesh/relay-vouch.js";
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
-import { decodeMeshCode, type MeshCode } from "../packages/shared/src/mesh.js";
+import { decodeMeshCode, meshLimits, parseMeshRequest, type MeshCode } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { DEFAULT_WORKSPACE_RELAYS, IROH_RELAYS, PIKIBUN_RELAY } from "../packages/shared/src/mesh-relays.js";
+import { DEFAULT_WORKSPACE_RELAYS, IROH_RELAYS, PIKIBUN_RELAY, WORKSPACE_RELAYS_SETTING } from "../packages/shared/src/mesh-relays.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { loadConfig } from "../apps/server/src/config.js";
@@ -255,6 +256,67 @@ test("a host admits to its relay its person's devices and its workspaces' member
   assert.equal(await cached(cy.device), false);
 });
 
+test("a relay-vouch request names a relay and at most a thousand and twenty-four device keys", () => {
+  const device = Buffer.alloc(32, 7).toString("base64url");
+  assert.deepEqual(parseMeshRequest({ type: "relay-vouch", relay: "https://relay.example.com/", devices: [device, device] }), { type: "relay-vouch", relay: "https://relay.example.com/", devices: [device] });
+  assert.deepEqual(parseMeshRequest({ type: "relay-vouch", relay: "http://203.0.113.5:3340/", devices: [] }), { type: "relay-vouch", relay: "http://203.0.113.5:3340/", devices: [] });
+  assert.equal(parseMeshRequest({ type: "relay-vouch", relay: "ftp://relay.example.com/", devices: [device] }), null);
+  assert.equal(parseMeshRequest({ type: "relay-vouch", relay: "https://relay.example.com/", devices: ["not a key"] }), null);
+  assert.equal(parseMeshRequest({ type: "relay-vouch", relay: "https://relay.example.com/", devices: [device], workspace: "x" }), null);
+  const many = Array.from({ length: meshLimits.relayVouched + 1 }, (_, index) => Buffer.alloc(32, index % 256).toString("base64url"));
+  assert.equal(parseMeshRequest({ type: "relay-vouch", relay: "https://relay.example.com/", devices: many }), null);
+  assert.ok(JSON.stringify({ type: "relay-vouch", relay: `https://${"r".repeat(250)}.example/`, devices: many.slice(1) }).length < meshLimits.messageBytes, "the most it names fits in a message");
+});
+
+test("a host's relay carries whom the members of a workspace that names it vouch for, while they are members and for fifteen minutes", bounded, async t => {
+  const relay = "http://127.0.0.1:9/";
+  const ada = await started(t, await made(), { relays: [relay] });
+  const engine = await ada.logs.foundWorkspace("Engine");
+  await ada.logs.setWorkspace(engine, WORKSPACE_RELAYS_SETTING, { relays: [relay] });
+  const plain = await ada.logs.foundWorkspace("Plain");
+  const hal = await started(t, await made(), { relays: [relay] });
+  const bea = await started(t, await made(), { relays: "none" });
+  const ivy = await started(t, await made(), { relays: "none" });
+  await hal.logs.join(invitation(await ada.logs.inviteCode(engine, "viewer")));
+  await ivy.logs.join(invitation(await ada.logs.inviteCode(plain, "member")));
+  await until(() => ada.logs.members(engine), found => found.length === 2, "Hal joining Engine");
+  await until(() => ada.logs.members(plain), found => found.length === 2, "Ivy joining Plain");
+  await until(() => peerDevices(ada.logs), found => found.has(hal.device) && found.has(ivy.device), "Ada keeping Hal's and Ivy's devices");
+
+  let clock = Date.now();
+  const vouches = new RelayVouches(relay, () => clock);
+  const admits = relayAdmission(ada.logs, join(ada.logs.directory, "offers"), { now: () => clock, cacheMs: 0, vouches });
+  const vouch = (by: HostMesh, devices: string[], options: { relay?: string; connection?: string; into?: RelayVouches } = {}) =>
+    answerVouch(ada.logs, "into" in options ? options.into : vouches, { type: "relay-vouch", relay: options.relay ?? relay, devices }, by.device, { connection: options.connection ?? by.device });
+  const refused = (status: number) => (error: unknown) => error instanceof MeshError && error.status === status;
+
+  assert.equal(await admits(bea.device), false, "a member of none of its workspaces isn't carried");
+  assert.deepEqual(await vouch(hal, [bea.device]), { type: "ok" });
+  assert.equal(await admits(bea.device), true, "a member of a workspace that names the relay vouches for a member of another of its workspaces, which the relay's host doesn't keep");
+  assert.equal((await peerDevices(ada.logs)).has(bea.device), false, "so it is the vouch that lets her through");
+
+  await assert.rejects(vouch(ivy, [bea.device]), refused(403), "a member of a workspace that doesn't name the relay");
+  await assert.rejects(vouch(bea, [bea.device]), refused(403), "a stranger");
+  await assert.rejects(vouch(hal, [bea.device], { connection: ivy.device }), refused(403), "a key proven over another device's connection");
+  await assert.rejects(vouch(hal, [bea.device], { relay: "https://relay.example.com/" }), refused(404), "a relay this host doesn't serve");
+  await assert.rejects(vouch(hal, [bea.device], { into: undefined }), refused(404), "a host that serves no relay limited to members");
+  assert.deepEqual(await vouch(ada, [ivy.device]), { type: "ok" }, "the relay's own person vouches too");
+
+  await vouch(hal, [ivy.device]);
+  assert.equal(await admits(bea.device), false, "a vouch replaces the one before it");
+  await vouch(hal, [bea.device]);
+  clock += VOUCHED_MS;
+  assert.equal(await admits(bea.device), false, "and lasts fifteen minutes unless it is made again");
+  await vouch(hal, [bea.device]);
+  assert.equal(await admits(bea.device), true);
+  await ada.logs.setWorkspace(engine, WORKSPACE_RELAYS_SETTING, null);
+  assert.equal(await admits(bea.device), false, "it counts only while the voucher's workspace names the relay");
+  await ada.logs.setWorkspace(engine, WORKSPACE_RELAYS_SETTING, { relays: [relay] });
+  assert.equal(await admits(bea.device), true);
+  await ada.logs.setRole(engine, (await hal.logs.me()).person, "none");
+  assert.equal(await admits(bea.device), false, "and while the voucher is a member");
+});
+
 test("a host serves iroh's relay, names it in its address, admits its members' devices through it and refuses a stranger's", needsRelay, async t => {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -290,6 +352,37 @@ test("a host serves iroh's relay, names it in its address, admits its members' d
 
   await ada.close();
   assert.equal(await tcpListening(port), false, "the relay ends with the host");
+});
+
+test("a host whose home is a member's relay vouches there for its other workspaces' members, who then reach it through that relay alone", needsRelay, async t => {
+  const url = `http://127.0.0.1:${await freePort()}/`;
+  const adaDirectory = await made();
+  const adaFirst = await started(t, adaDirectory, { relays: "none" });
+  const engine = await adaFirst.logs.foundWorkspace("Engine");
+  await adaFirst.logs.setWorkspace(engine, WORKSPACE_RELAYS_SETTING, { relays: [url] });
+  const beaDirectory = await made();
+  const beaFirst = await started(t, beaDirectory, { relays: "none" });
+  const other = await beaFirst.logs.foundWorkspace("Other");
+  const halDirectory = await made();
+  const halFirst = await started(t, halDirectory, { relays: "none" });
+  await halFirst.logs.join(invitation(await adaFirst.logs.inviteCode(engine, "member")));
+  await halFirst.logs.join(invitation(await beaFirst.logs.inviteCode(other, "member")));
+  await until(() => adaFirst.logs.members(engine), found => found.length === 2, "Hal joining Engine");
+  await until(() => beaFirst.logs.members(other), found => found.length === 2, "Hal joining Other");
+  await Promise.all([adaFirst.close(), beaFirst.close(), halFirst.close()]);
+
+  const ada = await started(t, adaDirectory, { relays: [url], relay: { url, binary: binary!, bind: "127.0.0.1" } });
+  await until(() => Promise.resolve(ada.address().relay), relay => relay === url, "Ada's address to name her relay");
+  const hal = await started(t, halDirectory, { relays: [url] });
+  await until(() => Promise.resolve(hal.address().relay), relay => relay === url, "Hal's home to be the relay Engine names");
+  await hal.logs.syncWith(ada.address());
+  const bea = await started(t, beaDirectory, { relays: [url] });
+  assert.equal((await peerDevices(ada.logs)).has(bea.device), false, "Ada keeps nothing of Bea, who shares no workspace with her");
+
+  await until(() => hal.vouchToRelays().then(() => bea.endpoint.ping({ device: hal.device, relay: url }, { timeoutMs: 5_000 })).catch(() => undefined), reached => reached !== undefined,
+    "Bea reaching Hal through Ada's relay once Hal vouched for her there", 20);
+  const stranger = await started(t, await made(), { relays: [url] });
+  await assert.rejects(stranger.endpoint.ping({ device: hal.device, relay: url }, { timeoutMs: 6_000 }), MeshError, "while a device nobody vouched for is still turned away");
 });
 
 test("a relay that asks the console carries the devices of the workspaces shared with it, a stranger only while it is open, and nobody while the console is down", needsRelay, async t => {

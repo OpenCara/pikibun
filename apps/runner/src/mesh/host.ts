@@ -21,6 +21,7 @@ import { HostLogs, recoverySaved } from "./logs.js";
 import type { ServerSessions, SessionAuthority, SessionRuntime } from "./runtime.js";
 import { serveNearby, type NearbyServeOptions, type NearbyServing } from "./nearby.js";
 import { ownRelayFirst, relayAdmission, serveRelay, type RelayServeOptions, type ServedRelay } from "./relay.js";
+import { answerVouch, RelayVouches, RelayVouching } from "./relay-vouch.js";
 import { MeshSessions } from "./sessions.js";
 import type { PushSend } from "./notifications.js";
 import { fileLogStore } from "./storage.js";
@@ -149,6 +150,7 @@ export class HostMesh {
   #nearby?: NearbyServing;
   #relay?: ServedRelay;
   #relays?: RelayFollower;
+  #vouching?: RelayVouching;
 
   private constructor(readonly endpoint: MeshEndpoint, readonly logs: HostLogs, readonly sessions: MeshSessions, readonly person: string, private readonly statusPath: string,
     private readonly hooks: HostMeshHooks) {
@@ -165,6 +167,7 @@ export class HostMesh {
     let admits: ((device: string) => Promise<boolean>) | undefined;
     const served = options.relay ? await serveRelay(meshDirectory(directory), options.relay,
       device => device === key.publicKey ? Promise.resolve(true) : admits ? admits(device) : Promise.resolve(false), hooks.log) : undefined;
+    const vouches = served?.access === "members" ? new RelayVouches(served.url, options.now) : undefined;
     const relays = served ? ownRelayFirst(served.url, options.relays) : options.relays;
     const endpoint = await MeshEndpoint.open({
       transport: irohTransport(options.iroh), secret: key.secret, ...(relays !== undefined ? { relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
@@ -185,6 +188,7 @@ export class HostMesh {
         if (request.type === "database") return sessions.database(request, peer, asked);
         if (request.type === "share") return sessions.shareLink(request);
         if (request.type === "sessions-changed") throw new MeshError(404, "A host asks the hosts that run sessions for them: it isn't told when they change");
+        if (request.type === "relay-vouch") return answerVouch(logs, vouches, request, peer, asked);
         const answering = logs;
         return request.type === "join" ? imported.joining(request, () => answering.answer(request, peer, asked)) : logs.answer(request, peer, asked);
       },
@@ -194,9 +198,10 @@ export class HostMesh {
     });
     let runtime: SessionRuntime | undefined;
     try {
-      const reviewing: { sessions?: MeshSessions; relays?: RelayFollower } = {};
+      const reviewing: { sessions?: MeshSessions; relays?: RelayFollower; vouching?: RelayVouching } = {};
       logs = new HostLogs(meshDirectory(directory), meshLogStore(directory), keySigner(key.publicKey, await signingKey(key.secret)), endpoint,
-        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}), pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); void reviewing.relays?.check(); } });
+        { ...(options.name ? { name: options.name } : {}), ...(hooks.log ? { log: hooks.log } : {}), ...(options.now ? { now: options.now } : {}),
+          pulled: () => { void reviewing.sessions?.review(); void reviewing.sessions?.own.sync(); void reviewing.relays?.check(); void reviewing.vouching?.vouch(); } });
       const failures = new FailureLog(hooks.log);
       if (options.enrol !== undefined) await enrolled(logs, options.enrol, (context, error) => failures.report(context, error));
       const person = await logs.person();
@@ -206,7 +211,7 @@ export class HostMesh {
           ...(options.push ? { push: options.push } : {}) });
       reviewing.sessions = sessions;
       if (served) {
-        admits = relayAdmission(logs, join(meshDirectory(directory), "offers"), options.now ? { now: options.now } : {});
+        admits = relayAdmission(logs, join(meshDirectory(directory), "offers"), { ...(options.now ? { now: options.now } : {}), ...(vouches ? { vouches } : {}) });
         (hooks.log ?? stderrLine)(`Serving iroh's relay at ${served.url} beside this host, ${served.access === "everyone" ? "for anyone" : "for the devices of its person and of its workspaces' members"}; this host uses it first.`);
       }
       if (options.sessions) {
@@ -224,6 +229,8 @@ export class HostMesh {
         report: (context, error) => mesh.#failures.report(context, error),
       });
       reviewing.relays = mesh.#relays;
+      mesh.#vouching = new RelayVouching(endpoint, logs, { ...(options.now ? { now: options.now } : {}), report: (context, error) => mesh.#failures.report(context, error) });
+      reviewing.vouching = mesh.#vouching;
       started = mesh;
       if (options.background === false) await mesh.#relays.check();
       if (options.background !== false) void runtime?.resume?.().catch(error => mesh.#failures.report("Resuming the mesh's sessions failed", error));
@@ -234,6 +241,7 @@ export class HostMesh {
       if (options.background !== false) {
         mesh.#background(directory, options.syncMs ?? SYNC_MS);
         mesh.#relays.start();
+        mesh.#vouching.start();
       }
       return mesh;
     } catch (error) {
@@ -252,6 +260,10 @@ export class HostMesh {
 
   followRelays(): Promise<RelayFollowing> {
     return this.#relays!.check();
+  }
+
+  vouchToRelays(): Promise<number> {
+    return this.#vouching!.vouch();
   }
 
   get relayPolicy(): RelayPolicy | undefined { return this.#relays?.policy; }
@@ -329,6 +341,7 @@ export class HostMesh {
   async close(): Promise<void> {
     this.#closed = true;
     this.#relays?.stop();
+    this.#vouching?.stop();
     this.#control?.stop();
     for (const timer of this.#timers) clearTimeout(timer);
     this.logs.close();

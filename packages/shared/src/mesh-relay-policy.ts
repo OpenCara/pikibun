@@ -195,7 +195,7 @@ export class RelayFollower {
       : fallback === "none-named" ? "Its workspaces name no relay: it uses iroh's public relays."
       : !policy?.relays.length ? `No workspace of this device names relays: it uses ${shown}.`
       : `It uses the relays ${policy.from.map(item => item.name).join(" and ")} name${policy.from.length === 1 ? "s" : ""}: ${policy.relays.join(", ")}.`
-        + (policy.conflict ? " Those workspaces name different relays, so it is reached at whichever of them answers first, which members of the others may not be admitted to." : "")
+        + (policy.conflict ? " Those workspaces name different relays, so it is reached at whichever of them answers first. A relay a member's host serves carries the members of all of them, which a host vouches for there; another relay may not let the members of the others through." : "")
         + (policy.unusable?.length ? ` It can't use ${policy.unusable.join(", ")}.` : "");
     if (line === this.#told) return;
     this.#told = line;
