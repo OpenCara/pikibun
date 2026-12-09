@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 92 are asked of a host, 2 are kept on the device, 48 are gone, and 29 wait (0 for step 7, 4 for an open question, and 25 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
+The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (92)
 
@@ -105,7 +105,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (96)
+### Asked of a host (97)
 
 | The app asks | What it is |
 |---|---|
@@ -165,6 +165,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 | `GET, POST /api/connectors/:host/former-sessions` | The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace (new) |
 | `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
+| `POST /api/sessions/:session/media` | Playing a video or a sound, or showing an image or a 3D model, from a session's files: read from its host in parts and kept on this device while it is shown |
 | `POST /api/sessions/:session/migrate` | Moving a session to another host: its host sets it aside for the other, which makes it again and tells the first, which archives its own |
 | `GET /api/sessions/:session/migrations` | A session's moves under way: none, since a move is one step |
 | `POST /api/sessions/:session/backup` | A session's backup, made by its host and kept by a host of its owner's, in its own state or with the storage provider set on it |
@@ -232,7 +233,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/sessions/:session/migrations/:migration/cancel` | Cancelling a session's move | a move is one step: nothing waits between the host that sets a session aside and the one that makes it again |
 | `GET /api/sessions/:session/backups/:backup/download` | Downloading a session's backup | a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage) |
 
-### Waiting (29)
+### Waiting (28)
 
 | The app asks | What it is | For |
 |---|---|---|
@@ -244,7 +245,6 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/workspaces/:workspace/preset` | A workspace's presets | Nothing planned |
 | `PUT, DELETE /api/connectors/:host/admins/:person` | Other people who manage a host: a host answers for its settings to its own person's devices alone | An open question |
 | `PATCH /api/connectors/:host/extensions` | A host's settings for extensions, which a host of the mesh takes from its connector's flags | Nothing planned |
-| `POST /api/sessions/:session/media` | Playing a video or a sound from a session's files | Nothing planned |
 | `PUT /api/sessions/:session/audience-sharing`<br>`GET /api/shared/artifacts` | A page for someone who is no member | An open question |
 <!-- the map ends -->
 
@@ -500,9 +500,10 @@ screens were written for.
   session.
 - **The app against a Pikibun server on a developer's computer** (`pnpm test:client-live`, `pnpm dev:native`) is
   deleted. `pnpm dev:host` starts a host to point a development build at.
-- **Tests that went with no replacement**: desktop notifications fed by a Pikibun server's events, the panel's
-  video from a session's media, an MCP server's sign-in opened from the app, and two of a host that is off. What
-  they covered waits with the names the door says wait.
+- **Tests that went with no replacement**: desktop notifications fed by a Pikibun server's events, an MCP server's
+  sign-in opened from the app, and two of a host that is off. What they covered waits with the names the door says
+  wait. The panel's video from a session's media is checked below the screens instead (`tests/mesh-media.test.ts`):
+  the door reads it from a real host, and no player in a window plays it.
 - **The page's policy against iroh's public relays**, whose names end in a dot
   ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use)): the policy was tried with a relay on
   the same computer only.
