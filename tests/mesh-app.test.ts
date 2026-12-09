@@ -1118,6 +1118,25 @@ test("a workspace's schedules are kept in its database, and its home starts each
   assert.ok(after.lastSessionId && after.lastSessionId !== ran.startedSessionId && Date.parse(after.nextRunAt!) > Date.now(), "once, with its next time computed from now");
   await api(ana, "DELETE", `${at}/${made.id}`);
   assert.deepEqual((await ana.api<Listing>(at)).schedules, []);
+
+  const chat = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: model.id, title: "Scheduler" })).session;
+  const results = (view: SessionView) => view.entries.filter(entry => entry.role === "assistant" && /^Deterministic test provider result:\n\{/.test(entry.text));
+  const call = async <T,>(args: Record<string, unknown>, count: number): Promise<T> => {
+    await post(ana.api, `/api/sessions/${chat.id}/submit`, { content: `TEST_CALL schedule ${JSON.stringify(args)}`, requestId: `tool-${count}` });
+    const view = await shown(ana, chat.id, found => !found.busy && results(found).length >= count);
+    return JSON.parse(results(view).at(-1)!.text.split("\n").slice(1).join("\n")) as T;
+  };
+  type Row = { id: string; name: string; owner: string; host: string; model: { provider: string; modelId: string }; enabled: boolean; nextRunAt: string | null };
+  const byTool = (await call<{ workspaceSchedule: Row }>({ action: "create", run_in: "workspace", cron: "0 4 * * 1", message: "Review the architecture", name: "Weekly review" }, 1)).workspaceSchedule;
+  assert.deepEqual([byTool.name, byTool.owner, byTool.host, byTool.model, byTool.enabled, typeof byTool.nextRunAt], ["Weekly review", mine.person, mine.device, { provider: "faux", modelId: "faux-1" }, true, "string"],
+    "the agent's run_in workspace keeps the schedule in the workspace's database, run on its session's host and model");
+  assert.deepEqual((await ana.api<Listing>(at)).schedules.map(item => [item.name, item.modelId, item.sessionId]), [["Weekly review", model.id, null]], "the workspace's Schedules list it");
+  const paused = (await call<{ workspaceSchedule: Row }>({ action: "update", id: byTool.id, enabled: false }, 2)).workspaceSchedule;
+  assert.deepEqual([paused.id, paused.enabled, paused.nextRunAt], [byTool.id, false, null], "an update reaches it by its id alone");
+  const listedByTool = await call<{ schedules: unknown[]; workspaceSchedules?: Row[] }>({ action: "list" }, 3);
+  assert.deepEqual([listedByTool.schedules, listedByTool.workspaceSchedules?.map(item => item.id)], [[], [byTool.id]], "a list shows the owner's workspace schedules apart from the session's");
+  assert.equal((await call<{ deleted: string }>({ action: "delete", id: byTool.id }, 4)).deleted, byTool.id);
+  assert.deepEqual((await ana.api<Listing>(at)).schedules, []);
 });
 
 test("auto mode: the session's host chooses each message's model among its own that the workspace and the member let Auto choose, and an agent starts a session on the model Auto picks", { ...sessions, timeout: 300_000 }, async t => {

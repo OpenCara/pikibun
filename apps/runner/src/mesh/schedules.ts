@@ -7,6 +7,7 @@ import {
   accessModes, scheduleRunIns, scheduleToolActions, thinkingLevels,
   type AccessMode, type Schedule, type ScheduleModelChoice, type ScheduleRunIn, type ScheduleToolRequest, type ScheduleToolResult, type ThinkingLevel,
 } from "../../../../packages/shared/src/types.js";
+import type { WorkspaceScheduleRow } from "../../../../packages/shared/src/workspace-database.js";
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import type { BetweenHost } from "./between.js";
@@ -333,17 +334,58 @@ export class HostSchedules {
     if (!open.owner) throw new RunnerError(403, session.owner === person ? "The requester can no longer write to this session." : "Only the session owner's messages schedule prompts.");
     const { action, scheduleId } = request;
     if ((action === "update" || action === "delete") !== (scheduleId !== undefined)) throw new RunnerError(400, scheduleId === undefined ? `Name the schedule to ${action} by its id.` : `A ${action} names no schedule.`);
-    const fields: ScheduleFields = Object.fromEntries(scheduleFieldNames.filter(key => request[key] !== undefined).map(key => [key, request[key]]));
+    const inWorkspace = request.runIn === "workspace";
+    const fields: ScheduleFields = Object.fromEntries(scheduleFieldNames.filter(key => request[key] !== undefined && !(key === "runIn" && inWorkspace)).map(key => [key, request[key]]));
     if ((action === "list" || action === "delete") && Object.keys(fields).length) throw new RunnerError(400, `A ${action} takes no schedule fields.`);
     if (action === "list") {
       const found = (await this.#read()).schedules.filter(item => item.workspace === open.workspace && (item.session === session.id || item.origin === session.id || (item.session === null && item.owner === person)));
-      return { schedules: await Promise.all(found.map(item => this.#record(item, person))) };
+      const schedules = await Promise.all(found.map(item => this.#record(item, person)));
+      const kept = this.host.database ? await this.host.database(session, person, "schedules", {}).catch(() => undefined) as { schedules?: WorkspaceScheduleRow[] } | undefined : undefined;
+      return { schedules, ...(kept?.schedules ? { workspaceSchedules: kept.schedules.filter(item => item.owner === person) } : {}) };
     }
+    if (inWorkspace) return this.#workspaceTool(session, person, action, scheduleId, fields);
     if (action === "create") return { schedule: await this.create(session, person, fields, true) };
+    const here = (await this.#read()).schedules.some(item => item.id === scheduleId && item.workspace === open.workspace
+      && (item.session === session.id || item.origin === session.id || (item.session === null && item.owner === person)));
+    if (!here && this.host.database) return this.#workspaceTool(session, person, action, scheduleId, fields);
     const own = (await this.#read()).schedules.find(item => item.id === scheduleId && item.workspace === open.workspace && item.session === null && item.owner === person);
     const home = own?.origin && own.origin !== session.id ? await this.host.session(own.origin) ?? session : session;
     if (action === "delete") return { deleted: await this.remove(home, person, scheduleId!) };
     return { schedule: await this.update(home, person, scheduleId!, fields, true) };
+  }
+
+  async #workspaceTool(session: HostedSession, person: string, action: "create" | "update" | "delete", scheduleId: string | undefined, input: ScheduleFields): Promise<ScheduleToolResult> {
+    const database = this.host.database?.bind(this.host);
+    if (!database) throw new RunnerError(501, "This host keeps no workspace schedules: leave out run_in workspace.");
+    if (action === "delete") return { deleted: ((await database(session, person, "schedule-remove", { id: scheduleId })) as { deleted: string }).deleted };
+    const fields = this.#fields(input);
+    if (fields.runIn !== undefined) throw new RunnerError(400, "A workspace schedule always runs in a new session of its own: leave out run_in, or make it anew in this session.");
+    const change: Record<string, unknown> = {};
+    if (fields.name !== undefined) change.name = fields.name;
+    else if (action === "create" && fields.content !== undefined) change.name = fields.content.trim().split("\n")[0]!.slice(0, 80).trim() || "Scheduled prompt";
+    for (const key of ["cron", "timeZone", "content", "access", "oneShot", "enabled"] as const) if (fields[key] !== undefined) change[key] = fields[key];
+    if (action === "create" && (fields.cron === undefined || fields.content === undefined)) throw new RunnerError(400, "A schedule takes a cron expression and the message each run sends.");
+    const chooses = (fields.model !== undefined && fields.model !== null) || (fields.thinkingLevel !== undefined && fields.thinkingLevel !== null);
+    if (chooses && !await this.host.childModels(session)) {
+      throw new RunnerError(403, "This workspace runs the sessions agents start on their parent's model and reasoning level. Leave out model and thinking.");
+    }
+    const current = action === "create" || fields.model === null || fields.thinkingLevel === null ? (await this.host.view(session, true).catch(() => undefined))?.agent : undefined;
+    if (action === "create" || fields.model !== undefined) {
+      const offered = await this.#models();
+      const model = typeof fields.model === "string" ? offered.find(item => item.id === fields.model)
+        : current ? offered.find(item => item.provider === current.provider && item.modelId === current.modelId) : undefined;
+      if (!model) {
+        throw new RunnerError(404, typeof fields.model === "string" ? "This session's host offers no such model: a workspace schedule the agent makes runs on this session's host."
+          : "This host no longer offers this session's model: choose a model for the schedule.");
+      }
+      change.host = this.host.device;
+      change.model = { provider: model.provider, modelId: model.modelId };
+    }
+    if (fields.thinkingLevel !== undefined) change.thinkingLevel = fields.thinkingLevel ?? current?.thinkingLevel ?? null;
+    else if (action === "create" && typeof fields.model !== "string" && current?.thinkingLevel) change.thinkingLevel = current.thinkingLevel;
+    if (!Object.keys(change).length) throw new RunnerError(400, "An update changes at least one field.");
+    const put = await database(session, person, "schedule-put", { ...(action === "update" ? { id: scheduleId } : {}), change }) as { schedule: WorkspaceScheduleRow };
+    return { workspaceSchedule: put.schedule };
   }
 
   async #send(schedule: Kept, at: number): Promise<{ submissionId: string; startedSessionId?: string; fallback?: string }> {

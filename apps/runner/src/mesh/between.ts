@@ -6,6 +6,7 @@ import {
   type CrossSessionMessage, type CrossSessionSummary, type SessionConnections, type SessionSearchResult, type SessionSearchSkipped, type SessionsToolRequest, type SessionsToolResult,
 } from "../../../../packages/shared/src/cross-session.js";
 import type { MeshBetweenAction, MeshModel } from "../../../../packages/shared/src/mesh.js";
+import type { MeshDatabaseAction } from "../../../../packages/shared/src/workspace-database.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
 import { accessModes, thinkingLevels, type AccessMode, type Permission, type SessionActivity, type SessionView, type SubmitResult, type ThinkingLevel } from "../../../../packages/shared/src/types.js";
 import { writePrivate } from "../private-file.js";
@@ -109,6 +110,7 @@ export interface BetweenHost {
   host(): Promise<{ name: string; owner: string; sandboxed: boolean }>;
   report(context: string, error: unknown): void;
   across?: BetweenAcross;
+  database?(session: HostedSession, person: string, action: MeshDatabaseAction, body: Record<string, unknown>): Promise<unknown>;
 }
 
 function kept(value: unknown): Kept | undefined {

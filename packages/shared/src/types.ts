@@ -167,7 +167,6 @@ export interface SessionPullRequest {
 }
 export const scheduleRunIns = ["session", "child"] as const;
 export type ScheduleRunIn = (typeof scheduleRunIns)[number];
-/** What the agent's schedule tool takes as run_in: a session's own kinds, or workspace, a schedule kept in the workspace's database, as its Schedules settings make. */
 export const scheduleToolRunIns = [...scheduleRunIns, "workspace"] as const;
 export type ScheduleToolRunIn = (typeof scheduleToolRunIns)[number];
 export interface Schedule {
