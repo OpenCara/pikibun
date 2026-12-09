@@ -198,6 +198,7 @@ export class MeshClient {
         if (request.type === "between" || request.type === "database" || request.type === "share") throw new MeshError(404, "This device runs no sessions: ask the host that runs them");
         if (request.type === "bundle" || request.type === "parcel" || request.type === "lent") throw new MeshError(404, "This device keeps nothing to give or to lend: ask a host");
         if (request.type === "notifications") throw new MeshError(404, "This device sends no notifications: the host that runs a session does");
+        if (request.type === "relay-vouch") throw new MeshError(404, "This device serves no relay: a host that serves one is vouched to");
         if (request.type === "sessions-changed") {
           started.#sessionsChanged(peer, request.workspace);
           return { type: "ok" };

@@ -98,6 +98,9 @@ The host answers that, on `127.0.0.1` at a port of its own, from its own logs:
 - **Admitted** (`--relay-access members`, the default): the host itself; every device of its person; and every
   device of every member of each workspace it keeps in which its person has a role. An endpoint's ID is its device
   key ([the device key](mesh.md#what-is-built)), so a host or an app is known by the key its person's log lists.
+- **And whom the hosts that use it vouch for** ([below](#vouching-for-a-hosts-other-workspaces)): the members of
+  their other workspaces, which this host doesn't keep, so that a host whose home is this relay is reached by all of
+  its workspaces' members and not only by this host's.
 - **And anyone, while a code this host made is unused and not yet too old** (an enrolment or an invitation, for 15
   minutes). Whoever a code is for has a key the logs don't name yet, and a device on another network reaches the host
   through its relay: without this, enrolling a phone or a member's new host would work only where a direct path
@@ -113,6 +116,50 @@ The host answers that, on `127.0.0.1` at a port of its own, from its own logs:
 - **Only the relay asks.** The host makes a secret for each start and gives it to the relay in its environment, never
   in the configuration file; a request without it is refused. The address is on loopback.
 - `--relay-access everyone` is iroh's default: any peer.
+
+### Vouching for a host's other workspaces
+
+**Built**, as the owner chose it among the ways around [a device's one home relay](#the-setting):
+`apps/runner/src/mesh/relay-vouch.ts`, the `relay-vouch` request in `packages/shared/src/mesh.ts`, and
+`HostMesh` (`apps/runner/src/mesh/host.ts`), which answers it and sends it.
+
+A host in workspaces A and B has one home relay. Where A names a relay that a member's host serves, limited to
+members, and the host settles on it, a member of B who isn't in A dials the host there and is refused: the relay's
+host keeps A's log and not B's, so it doesn't know B's members, and relays don't pass traffic to one another. So
+the host that uses the relay says whom it should carry.
+
+- **What is sent**: `{ "type": "relay-vouch", "relay": URL, "devices": [KEY, ...] }`, the devices this host's own
+  relay would admit from its logs: its person's, and those of every member of each workspace it keeps in which its
+  person has a role, not turned off there. Its person's own come first; at most 1,024 (`meshLimits.relayVouched`),
+  which fits a message.
+- **To whom**: every host, of its person or of a member of one of its workspaces, whose signed address names, as its
+  relay, one of the relays its workspaces chose (a workspace that keeps the default names none of its own). A host
+  that serves a relay uses it as its home where a workspace names it ([above](#a-workspaces-relays)), so its address
+  is how the others find it. A host that only uses that relay answers `404`, and isn't asked again for half an hour.
+- **When**: at start, after each pull that changed a log, and every minute, sending only where what it would send
+  changed or was last sent five minutes ago or more (`RelayVouching`).
+- **Who is listened to** (`answerVouch`): only a host that serves the relay named and limits it to members; only a
+  device on its own endpoint's key, not a browser's connection key; and only this host's person's devices or the
+  devices, not turned off, of the members of a workspace that this host keeps, in which its person has a role, and
+  that names the relay. Anyone else is answered `403`, and a host asked about another relay `404`.
+- **What is kept** (`RelayVouches`): in memory, a list per device that vouched, replacing its last, for 15 minutes,
+  for at most 128 devices that vouched, the oldest dropped first. The relay admits a vouched key only while the device
+  that vouched for it would still be listened to, so a member removed from A, or A naming another relay, ends what
+  they vouched for at the next answer, at most 5 seconds later.
+- **Older hosts** answer the request `404` as one they don't know, and the sender waits half an hour before asking
+  them again; a host that doesn't send it leaves its other workspaces' members refused, as before.
+
+What it costs, and what it doesn't protect against:
+
+- **A member of a workspace that names the relay can have it carry anyone**, up to 1,024 keys for as long as they
+  keep vouching. That is the relay's bandwidth, not its authority: relays read nothing ([decision 9](mesh.md#decisions)),
+  and a key carried still reaches only the hosts that admit it. Removing the member, or naming another relay, ends it.
+- **The relay's host learns the device keys of the members of its users' other workspaces**: not their names, their
+  roles or which workspace they are in, and no more than the relay sees once they connect through it.
+- **A host that restarts forgets what it was told**: the hosts that use its relay vouch again within five minutes, and
+  until then the members of their other workspaces are refused there, as before.
+- **The console's relay** ([below](#a-private-relay-that-asks-the-console)) doesn't take vouches: it carries the
+  workspaces an administrator shared with it.
 
 ## `relay.pikibun.com`
 
@@ -279,10 +326,14 @@ whole workspace is what keeps its members reaching each other through the same r
   with them where they differ from what it has. Where the endpoint is busy it tries again five seconds later. A check
   asked for while another runs runs once more after it, so a change that pass read too early for isn't left for the
   next tick.
-- **Several workspaces, several lists. Proposed**: a device uses every relay its workspaces name, in their order by
-  name, and says so. iroh keeps as its home the one that answers first, so a member of only one of those workspaces
-  may reach it through a relay of another's, which may not let them through. A device has one home: nothing better is
-  possible short of choosing which workspace wins.
+- **Several workspaces, several lists. Proposed**: a device uses every relay
+  its workspaces name, in their order by name, and says so. iroh keeps as its home the one that answers first, so a
+  member of only one of those workspaces may reach it through a relay of another's. A device has one home: iroh 1.6
+  keeps one (`set_home_relay` takes one URL), keeps a connection to another relay only for a minute after it last
+  used it, and an endpoint's address names its home alone, so a peer can't reach it unasked anywhere else. Where that
+  relay is a member's host's, limited to members, the host [vouches there](#vouching-for-a-hosts-other-workspaces)
+  for its other workspaces' members, so whichever such relay becomes its home carries all of them; a relay that
+  isn't a Pikibun host's, such as the console's, may still not let them through.
 - **A host that serves its own relay** keeps it first where a workspace names it, and doesn't use it where its
   workspaces name only others: its members are to use the same relays as the rest.
 - **A browser** keeps the relays a browser can use: an `http://` relay only from a page served over plain HTTP, as a
@@ -403,6 +454,14 @@ changes nothing that passes.
 - Admission from the logs: the host, a member's host, a stranger refused; the stranger admitted while an enrolment
   code is open and refused once it is too old; a code found among more than a thousand old ones; a member of another workspace admitted, refused once removed; and what
   was admitted kept for its few seconds.
+- Vouching: the request's form, its limit and that its largest fits a message; a member of a workspace that names the
+  relay vouching for a device the relay's host keeps nothing of, which it then admits; the relay's own person
+  vouching; a member of a workspace that doesn't name it, a stranger, a key proven over another device's connection,
+  another relay and a host serving none refused; a vouch replacing the one before, lasting fifteen minutes, and
+  counting only while the workspace names the relay and the voucher is its member.
+- Against the binary, vouching: a host in two workspaces, whose home is the relay a member of one serves, vouches
+  there; a member of the other, whom the relay's host keeps nothing of, then reaches it by its key and that relay
+  alone, while a device nobody vouched for is still turned away. Without the vouch counted, the same test times out.
 - Against the binary: a host serving its relay names it in its address; its loopback answer refuses a request without
   the relay's secret; a member's host, using that relay alone, reaches it by its key and relay with no direct
   address; a stranger's is turned away, and the same stranger gets through once the host has a code open; a relay
@@ -473,6 +532,8 @@ A workspace's relays:
   for the host's target here (type-checked), and is built and run for WebAssembly only in CI.
 - **A device and a host on different computers through a workspace's relay**, or `relay.pikibun.com` named by a
   workspace.
+- **Vouching on more than one computer**, its timer and its pulls in a long-running host, and the hosts that use a
+  relay vouching again after its host restarted: the tests call it once, on one computer.
 
 - **Let's Encrypt**: no certificate was asked for; the configuration is iroh's documented one, checked as text.
 - **QUIC address discovery in use**: the relay listened on its port; no peer was seen to learn its address from it,

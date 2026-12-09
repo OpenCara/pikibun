@@ -8,11 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { endpointDevice, IROH_RELAYS } from "../../../../packages/shared/src/mesh-relays.js";
 import { validRelayUrl } from "../../../../packages/shared/src/mesh.js";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-endpoint.js";
-import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
-import { peerTurnedOff } from "../../../../packages/shared/src/mesh-peers.js";
 import { stderrLine, type LogLine } from "../failure-log.js";
 import { writePrivate } from "../private-file.js";
 import { ConnectorSetupError } from "../protocol.js";
+import { peerDevices, relayVouchers, type RelayLogs, type RelayVouches } from "./relay-vouch.js";
 
 export const IROH_RELAY_VERSION = "1.6.0";
 export const IROH_RELAY_INSTALL = `cargo install iroh-relay --version ${IROH_RELAY_VERSION} --features server --locked`;
@@ -153,27 +152,15 @@ async function codeOutstanding(directory: string, now: number, expired: Set<stri
   return false;
 }
 
-export function relayAdmission(logs: Pick<MeshLogs, "device" | "me" | "store">, offers: string, options: { now?: () => number; cacheMs?: number } = {}): (device: string) => Promise<boolean> {
+export function relayAdmission(logs: RelayLogs, offers: string, options: { now?: () => number; cacheMs?: number; vouches?: RelayVouches } = {}): (device: string) => Promise<boolean> {
   const now = options.now ?? Date.now;
   const keep = options.cacheMs ?? ADMITTED_MS;
   let cached: { at: number; devices: Set<string> } | undefined;
   const expired = new Set<string>();
   const admitted = async (): Promise<Set<string>> => {
     if (cached && now() - cached.at < keep) return cached.devices;
-    const devices = new Set<string>([logs.device]);
-    const { person, state } = await logs.me();
-    for (const device of state.devices) devices.add(device.key);
-    for (const log of await logs.store.logs()) {
-      if (log.kind !== "workspace") continue;
-      const workspace = await logs.store.workspace(log.id).catch(() => undefined);
-      if (!workspace?.roles[person]) continue;
-      for (const member of Object.keys(workspace.roles)) {
-        if (member === person) continue;
-        for (const device of (await logs.store.user(member).catch(() => undefined))?.devices ?? []) {
-          if (!peerTurnedOff(workspace, member, device.key)) devices.add(device.key);
-        }
-      }
-    }
+    const devices = await peerDevices(logs);
+    if (options.vouches) for (const device of options.vouches.vouched(await relayVouchers(logs, options.vouches.relay))) devices.add(device);
     cached = { at: now(), devices };
     return devices;
   };
