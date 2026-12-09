@@ -1,3 +1,4 @@
+import { fromBase64url } from "./identity.js";
 import { parseMeshAddress, type MeshAddress } from "./mesh.js";
 import { buildLogGraph, DEVICE_KEY, logLimits, OPERATION_ID, type LogEntry, type LogKind } from "./mesh-log.js";
 import {
@@ -84,6 +85,15 @@ const deviceKey = (value: unknown): value is string => typeof value === "string"
 function deviceName(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= userLogLimits.name && !/[\x00-\x1f\x7f]/.test(value);
 }
+
+export const DEVICE_NAME_SETTING = "device-name.";
+
+/** The setting of a person's log that renames one of their devices: a device keeps the name it was enrolled with until one of them sets it. */
+export function deviceNameKey(device: string): string {
+  return `${DEVICE_NAME_SETTING}${Array.from(fromBase64url(device), byte => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export const validDeviceName = (value: unknown): value is string => deviceName(value);
 
 function parseFounding(input: Record<string, unknown>): UserFounding {
   const device = record(input.device);
@@ -214,16 +224,22 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     removed[key] = Object.fromEntries([...kept].sort(([left], [right]) => (left < right ? -1 : 1)).map(([other, heads]) => [other, [...heads].sort()]));
   }
 
+  const settings = latestSettings(graph, judged, founding.settings, node => {
+    const action = actions[node]!;
+    return action.type === "setting" ? action : undefined;
+  });
+  for (const { device } of enrolled) {
+    const renamed = settings[deviceNameKey(device.key)];
+    if (deviceName(renamed)) device.name = renamed;
+  }
+
   return {
     state: {
       log, rules: founding.rules,
       ...(recovery ? { recovery } : {}),
       devices: enrolled.sort((left, right) => seniority(left.level, right.level) || (left.device.key < right.device.key ? -1 : 1)).map(item => item.device),
       leaving, removed, removedBrowsers: removedBrowsers.sort(),
-      settings: latestSettings(graph, judged, founding.settings, node => {
-        const action = actions[node]!;
-        return action.type === "setting" ? action : undefined;
-      }),
+      settings,
       heads: graph.heads, waiting: graph.waiting,
       refused: [...judged.reasons.keys()].sort((left, right) => left - right).map(node => ({ id: ids[node]!, reason: judged.reasons.get(node)! })),
     },
