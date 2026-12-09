@@ -97,7 +97,7 @@ export function PublicRelayNote(props: { connectors: readonly ConnectorInfo[]; g
             <Note>{`${listed()} ${relayed().length === 1 ? "is" : "are"} reached through iroh's public relays, which learn which of your devices talk to which, and when. A workspace's owners and admins choose the relays every device of its members uses, under Settings → Workspaces → the workspace → Network → Relays.`}</Note>
           </View>
           <If when={props.go && !props.here}>
-            <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "settings", section: "relays" })} />
+            <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "settings", section: "profile", tab: "network" })} />
           </If>
         </View>
       </CardBody>

@@ -9,8 +9,7 @@ import { startUpdateChecks } from "./lib/app-update";
 import { CommandsContext, createCommandRegistry, type AppCommand, type CommandRegistry } from "./lib/commands";
 import { auth, restore, session } from "./lib/auth";
 import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
-import { isWorkspaceTab, shownWorkspaceTab, showWorkspaceTab, type WorkspaceTab } from "./lib/workspace-tabs";
-import { isProfileTab, showProfileTab } from "./lib/profile-tabs";
+import { firstTab, isTabOf, shownTab, showTab } from "./lib/settings-tabs";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
 import { NewSessionForm } from "./screens/NewSession";
 import { OpenSession } from "./screens/OpenSession";
@@ -22,7 +21,7 @@ import { Enrol, madeRecoveryCode, RecoveryCode, RecoveryReminder } from "./scree
 import { applyStoredLanguage } from "./lib/language";
 import { appearanceAppliers, applyStoredAppearance } from "./settings/Appearance";
 import { followPreferences } from "./lib/preferences";
-import { findSection, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
+import { findSection, resolveTarget, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
 import { canCreateSessions, shortId, type PaletteSession } from "./shared";
 import { SharedSession } from "./screens/SharedSession";
 import { layout, palette } from "./theme";
@@ -120,9 +119,13 @@ function Shell() {
       nav.push({ name: "settings" });
     }
   }
-  function openSettingsAt(target: SettingsTarget) {
-    if (target.section === "workspaces" && target.id && target.tab) showWorkspaceTab(target.id, target.tab as WorkspaceTab);
-    if (target.section === "profile" && isProfileTab(target.tab)) showProfileTab(target.tab);
+  function wantTab(section: string | undefined, id: string | undefined, tab: string | undefined) {
+    const first = firstTab(section, id);
+    if (section && first) showTab(section, id, isTabOf(section, id, tab) ? tab : first);
+  }
+  function openSettingsAt(wanted: SettingsTarget) {
+    const target = resolveTarget(wanted);
+    wantTab(target.section, target.id, target.tab);
     openSettings(target.section, target.id);
   }
   function leaveSettings() {
@@ -137,9 +140,11 @@ function Shell() {
       case "sessions": nav.popToRoot(); nav.push({ name: "all-sessions" }); break;
       case "session": nav.popToRoot(); openSession(route.sessionId); break;
       case "new": nav.popToRoot(); startNew(route.workspaceId); break;
-      case "settings":
-        if (route.section === "workspaces" && route.id) showWorkspaceTab(route.id, isWorkspaceTab(route.tab) ? route.tab : "overview");
-        nav.popToRoot(); openSettings(route.section, route.id); break;
+      case "settings": {
+        const target = resolveTarget(route);
+        wantTab(target.section, target.id, target.tab);
+        nav.popToRoot(); openSettings(target.section, target.id); break;
+      }
       case "join": nav.popToRoot(); nav.push({ name: "join", token: route.token }); break;
       case "enrol": nav.popToRoot(); selected.set(null); break;
       case "shared": break;
@@ -153,8 +158,8 @@ function Shell() {
     const top = nav.routes().at(-1);
     const beside = selected();
     const at = settingsAt();
-    const shownTab = shownWorkspaceTab();
-    const tabOf = (section?: string, id?: string) => (section === "workspaces" && id && shownTab?.workspaceId === id && shownTab.tab !== "overview" ? { tab: shownTab.tab } : {});
+    const shown = shownTab();
+    const tabOf = (section?: string, id?: string) => (shown && section === shown.section && (id ?? "") === (shown.id ?? "") && shown.tab !== firstTab(section, id) ? { tab: shown.tab } : {});
     untracked(() => {
       if (!top) return;
       switch (top.name) {

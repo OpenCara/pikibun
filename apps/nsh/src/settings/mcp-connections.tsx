@@ -11,10 +11,11 @@ import { createAction, createResource } from "../lib/resource";
 import { Icon } from "../icons";
 import { palette } from "../theme";
 import { Field, TextField } from "../form";
-import { Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyButton, Feedback, FormSheet, Note, ResourceState, Row, Small } from "../ui";
+import { Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyButton, Feedback, FormSheet, InfoTip, Note, ResourceState, Row, Small } from "../ui";
 import { Card, GroupTitle } from "./accounts";
 import { otherSignInReason, signInForm } from "./workspace-mcp-servers";
 import { deviceSignIn } from "./mcp-device-sign-in";
+import { createMcpSharing, McpShareRow, McpSharingAbout, sharesOf } from "./mcp-sharing";
 
 interface ChangeOffer { connection: McpConnection; initial?: RemoteMcpSignInMethod; reason?: string }
 
@@ -109,6 +110,7 @@ export function McpConnectionsGroup() {
   const adding = signal(false);
   const changing = signal<ChangeOffer | undefined>(undefined);
   const connections = () => resource.data()?.connections ?? [];
+  const sharing = createMcpSharing(() => resource.refresh());
   const app = appSignInFinisher(() => resource.refresh());
   const AppPanel = app.Panel;
   const device = deviceSignIn(() => { action.clear(); resource.refresh(); });
@@ -230,6 +232,17 @@ export function McpConnectionsGroup() {
                           onPress={() => void run(() => session().api(`${base}/${segment(connection().id)}/workspaces/${segment(item().id)}`, { method: "PUT" }), `${item().name} uses it for your requests from your next message.`)} />} />
                     )}
                   </Each>
+                  <If when={sharesOf(connection()).length}>
+                    <View testID={`mcp-sharing-${connection().id}`} style={{ gap: 4 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 4 }}>
+                        <Small>Share with a whole workspace</Small>
+                        <InfoTip><McpSharingAbout /></InfoTip>
+                      </View>
+                      <Each of={sharesOf(connection())} key={share => share.id}>
+                        {share => <McpShareRow connection={connection()} share={share()} sharing={sharing} />}
+                      </Each>
+                    </View>
+                  </If>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                     <View style={{ flex: 1 }} />
                     <If when={connection().oauth || !connection().headerNames.length}>
@@ -248,8 +261,9 @@ export function McpConnectionsGroup() {
         </ResourceState>
         <AppPanel />
         <DevicePanel />
-        <If when={action.error() || action.notice() || app.action.error() || app.action.notice() || device.action.error() || device.action.notice()}>
-          <CardBody><Feedback error={action.error() || app.action.error() || device.action.error()} notice={action.notice() || app.action.notice() || device.action.notice()} /></CardBody>
+        <If when={action.error() || action.notice() || app.action.error() || app.action.notice() || device.action.error() || device.action.notice() || sharing.action.error() || sharing.action.notice()}>
+          <CardBody><Feedback error={action.error() || app.action.error() || device.action.error() || sharing.action.error()}
+            notice={action.notice() || app.action.notice() || device.action.notice() || sharing.action.notice()} /></CardBody>
         </If>
       </Card>
       <If when={adding()}>
