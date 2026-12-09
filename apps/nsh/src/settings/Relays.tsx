@@ -5,7 +5,6 @@ import { session } from "../lib/auth";
 import { createResource } from "../lib/resource";
 import { createConnections, hostLink, PublicRelayNote } from "../hosts";
 import { Note, Row, Section, Small, StatusDot } from "../ui";
-import { SectionPage, type SectionProps } from "./parts";
 
 export function relaysSummary(relays: MeshRelays): string {
   if (relays === "default") return "iroh's public relays";
@@ -15,7 +14,7 @@ export function relaysSummary(relays: MeshRelays): string {
   return !named.length ? "iroh's public relays" : `${named.join(", ")}${iroh ? ", and iroh's public relays" : ""}`;
 }
 
-export function Relays(_props: SectionProps) {
+export function RelaySections() {
   const mesh = untracked(session).mesh;
   const browser = mesh.kind === "browser";
   const connections = createConnections(() => "/api/connectors");
@@ -39,7 +38,7 @@ export function Relays(_props: SectionProps) {
   const connectors = () => connections.data()?.connectors ?? [];
   const relayed = () => connectors().filter(connector => hostLink(connector)?.method === "relay");
   return (
-    <SectionPage testID="settings-relays">
+    <>
       <Section title="Relays" testID="relays-summary"
         info="Two devices talk directly where their networks allow, and through a relay otherwise. A relay carries what is encrypted between the two ends and reads none of it; it learns which devices talk to which, from which addresses, when and how much. A device's relays are where it is reached, and what it uses where a direct path isn't found.">
         <Row title="In use now" testID="relays-in-use" hint={inUse()} />
@@ -69,6 +68,6 @@ export function Relays(_props: SectionProps) {
         </If>
         <PublicRelayNote connectors={connectors()} here />
       </Section>
-    </SectionPage>
+    </>
   );
 }

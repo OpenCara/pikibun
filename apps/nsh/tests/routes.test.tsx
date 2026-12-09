@@ -13,8 +13,13 @@ describe("the web app's addresses", () => {
     expect(parseRoute("#/settings/workspaces/w1/agents")).toEqual({ name: "settings", section: "workspaces", id: "w1", tab: "agents" });
     expect(routeHash({ name: "settings", section: "workspaces", id: "w1", tab: "sessions" })).toBe("#/settings/workspaces/w1/sessions");
     expect(routeHash({ name: "settings", section: "workspaces", tab: "sessions" })).toBe("#/settings/workspaces");
+    expect(parseRoute("#/settings/profile/devices")).toEqual({ name: "settings", section: "profile", tab: "devices" });
+    expect(routeHash({ name: "settings", section: "profile", tab: "accounts" })).toBe("#/settings/profile/accounts");
+    expect(parseRoute("#/settings/hosts/c1/access")).toEqual({ name: "settings", section: "hosts", id: "c1", tab: "access" });
+    expect(parseRoute("#/settings/relays")).toEqual({ name: "settings", section: "relays" });
     for (const unknown of ["", "#", "#/", "#/nope", "#/s/", "#/s/%E0%A4%A"]) expect(parseRoute(unknown)).toEqual({ name: "home" });
-    for (const route of [{ name: "session", sessionId: "a b" }, { name: "shared", token: "x/y" }, { name: "settings", section: "hosts", id: "c1" }, { name: "new", workspaceId: "w1" }] as const) {
+    for (const route of [{ name: "session", sessionId: "a b" }, { name: "shared", token: "x/y" }, { name: "settings", section: "hosts", id: "c1" }, { name: "new", workspaceId: "w1" },
+      { name: "settings", section: "profile", tab: "network" }, { name: "settings", section: "hosts", id: "c1", tab: "setup" }] as const) {
       expect(parseRoute(routeHash(route))).toEqual(route);
     }
     expect(routeHash({ name: "home" })).toBe("#/");

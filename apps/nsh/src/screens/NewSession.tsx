@@ -20,7 +20,7 @@ import { randomId } from "../lib/format";
 import type { PageRoute } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
 import { thisComputerDevices } from "../lib/this-computer";
-import type { WorkspaceTab } from "../lib/workspace-tabs";
+import type { WorkspaceTab } from "../lib/settings-tabs";
 import { control, palette, radius, text } from "../theme";
 import { Logo } from "../logo";
 import { Banner, Button, Chip, EmptyState, Feedback, IconButton, Loading, Note, Picker, Small } from "../ui";
@@ -394,7 +394,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
         <If when={!blocking() && missingOnHost().length ? missingOnHost() : null}>
           {missing => (
             <Banner testID="new-missing-extensions" tone="warning" title={`${host()?.name ?? "This host"} lacks ${missing().length === 1 ? "an extension" : `${missing().length} extensions`} of this workspace`}
-              actions={settings(workspaceSettings, "Extensions", "new-missing-extensions-settings", "agents")}>
+              actions={settings(workspaceSettings, "Extensions", "new-missing-extensions-settings", "tools")}>
               <Text>{`${missing().join(", ")}: a session started there runs without ${missing().length === 1 ? "it" : "them"} until the host's owner installs ${missing().length === 1 ? "it" : "them"} from the workspace's Extensions, or with pikibun extensions on the host, or updates its connector for Pikibun's own.`}</Text>
             </Banner>
           )}

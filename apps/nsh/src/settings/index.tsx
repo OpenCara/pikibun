@@ -3,17 +3,16 @@ import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
+import type { SettingsTab } from "../lib/settings-tabs";
 import { computerTitle, hostsHere } from "../lib/this-computer";
 import { Icon, type IconName } from "../icons";
 import { layout, palette, radius, text, weight } from "../theme";
 import { IdentityBadge, NavItem, Row, SearchField } from "../ui";
 import { Appearance } from "./Appearance";
 import { Hosts } from "./Hosts";
-import { McpSharing } from "./McpSharing";
 import { Notifications } from "./Notifications";
 import type { SectionProps } from "./parts";
 import { Profile } from "./Profile";
-import { Relays } from "./Relays";
 import { searchSettings, type SettingsResult, type SettingsTarget } from "./search";
 import { ThisComputer } from "./ThisComputer";
 import { Workspaces } from "./Workspaces";
@@ -34,26 +33,32 @@ export interface SettingsSection {
   Component: (props: SectionProps) => JSX.Element;
 }
 
-type SectionId = "profile" | "notifications" | "hosts" | "workspaces" | "mcp-sharing" | "desktop" | "appearance" | "relays";
+type SectionId = "profile" | "notifications" | "hosts" | "workspaces" | "desktop" | "appearance";
 
 const sectionList: (Omit<SettingsSection, "label" | "id"> & { id: SectionId })[] = [
   { id: "profile", icon: "user", scope: "server", Component: Profile,
-    keywords: ["Identity", "Display name", "Git author name", "Git author email", "Environment variables", "Connected accounts", "Git accounts", "Document accounts",
-      "Remote MCP servers", "Devices", "Enrol a device", "Recovery code", "Person", "This app", "App updates"] },
+    keywords: ["Identity", "Display name", "Git author name", "Git author email", "Environment variables", "Person"] },
   { id: "notifications", icon: "bell", scope: "server", Component: Notifications,
     keywords: ["Notifications on this device", "Notify me when", "Devices"] },
   { id: "hosts", icon: "server", scope: "server", Component: Hosts,
     keywords: ["Pair a host", "Shared with you", "Trust with my account", "Host sharing", "Host configuration", "Command time limit", "Sessions on the host", "Compaction",
       "Host admins", "Host command access", "Host models", "Host extensions", "Revoke host"] },
   { id: "workspaces", icon: "users", scope: "server", Component: Workspaces, keywords: ["New workspace", "Deleted workspaces"] },
-  { id: "mcp-sharing", icon: "sparkles", scope: "server", keywords: ["Share remote MCP servers", "MCP connections"], Component: McpSharing },
   { id: "desktop", icon: "monitor", scope: "device", desktop: true, Component: ThisComputer,
     keywords: [computerTitle, "Add a host", "Pair this computer", "Sandbox", "WSL", "Models offered", "Sign Pi in to a provider", "Pikibun's command", "Command updates"] },
   { id: "appearance", icon: "palette", scope: "device", Component: Appearance,
-    keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language"] },
-  { id: "relays", icon: "globe", scope: "device", Component: Relays,
-    keywords: ["Relays", "Pikibun's public relay", "relay.pikibun.com", "iroh's public relays", "Private relay", "Relays in use", "Who talks to whom"] },
+    keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language", "This app", "App updates", "Platform"] },
 ];
+
+const movedSections: Record<string, { section: SectionId; tab: SettingsTab }> = {
+  relays: { section: "profile", tab: "network" },
+  "mcp-sharing": { section: "profile", tab: "accounts" },
+};
+
+export function resolveTarget<T extends { section?: string; id?: string; tab?: string }>(target: T): T {
+  const moved = target.section ? movedSections[target.section] : undefined;
+  return moved ? { ...target, section: moved.section, tab: moved.tab, id: undefined } : target;
+}
 
 export const settingsSections: readonly SettingsSection[] = sectionList.map(section => ({ ...section, get label() { return t(`settings.section.${section.id}`); } }));
 
@@ -169,7 +174,6 @@ function ResultItem(props: { result: SettingsResult; active: boolean; onPress: (
 }
 
 export function SettingsSidebar(props: { section: string; id?: string; onOpen: (target: SettingsTarget) => void; onBack: () => void }) {
-  const data = useAppData();
   const search = createSettingsSearch(() => props.section);
   const openFirst = () => { const first = search.results()[0]; if (first) props.onOpen(first.target); };
   return (
@@ -190,20 +194,8 @@ export function SettingsSidebar(props: { section: string; id?: string; onOpen: (
                     <SidebarHeading testID={`settings-group-title-${group().scope}`}>{scopeTitle(group().scope)}</SidebarHeading>
                     <Each of={group().sections} key={section => section.id}>
                       {section => (
-                        <>
-                          <NavItem testID={`settings-section-${section().id}`} icon={section().icon} label={section().label}
-                            active={props.section === section().id && !(section().id === "workspaces" && props.id)} onPress={() => props.onOpen({ section: section().id })} />
-                          <If when={section().id === "workspaces"}>
-                            <Each of={data.workspaces().filter(workspace => !workspace.personal)} key={workspace => workspace.id}>
-                              {workspace => (
-                                <NavItem testID={`settings-workspace-${workspace().id}`} label={workspace().name} style={{ paddingLeft: 32, minHeight: 30, paddingVertical: 4 }}
-                                  leading={<IdentityBadge name={workspace().name} id={workspace().id} size={16} />}
-                                  active={props.section === "workspaces" && props.id === workspace().id}
-                                  onPress={() => props.onOpen({ section: "workspaces", id: workspace().id })} />
-                              )}
-                            </Each>
-                          </If>
-                        </>
+                        <NavItem testID={`settings-section-${section().id}`} icon={section().icon} label={section().label}
+                          active={props.section === section().id} onPress={() => props.onOpen({ section: section().id })} />
                       )}
                     </Each>
                   </View>

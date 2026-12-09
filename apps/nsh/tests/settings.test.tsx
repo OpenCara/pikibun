@@ -17,7 +17,21 @@ async function openSettings(section: string, overrides: Record<string, unknown> 
   return app;
 }
 
-async function openWorkspace(app: { waitFor(target: string): Promise<unknown>; press(target: string): Promise<unknown> }, tab?: "sources" | "agents" | "sessions" | "network") {
+type Pressing = { waitFor(target: string): Promise<unknown>; press(target: string): Promise<unknown> };
+
+async function openTab(app: Pressing, prefix: "profile" | "workspace" | "host", tab: string) {
+  await app.waitFor(`id:${prefix}-tabs-${tab}`);
+  await app.press(`id:${prefix}-tabs-${tab}`);
+  await app.waitFor(`id:${prefix}-tab-${tab}`);
+}
+
+async function openRelays(overrides: Record<string, unknown> = {}, options: Partial<Parameters<typeof open>[1]> = {}) {
+  const app = await openSettings("profile", overrides, options);
+  await openTab(app, "profile", "network");
+  return app;
+}
+
+async function openWorkspace(app: Pressing, tab?: "sources" | "agents" | "tools" | "sessions" | "network") {
   await app.waitFor("id:workspace-w1");
   await app.press("id:workspace-w1");
   await app.waitFor("id:workspace-tab-overview");
@@ -68,6 +82,7 @@ describe("settings", () => {
 
   test("Profile's backup is sealed with a passphrase typed twice, handed to the share sheet, and says how to keep one in an account", async () => {
     const app = await openSettings("profile", { [`POST ${ORIGIN}/api/me/backup`]: { body: made } }, { host: { params: { share: "shared" } } });
+    await openTab(app, "profile", "devices");
     await app.waitFor("id:backup-passphrase");
     expect(app.shows("id:backup-recovery-code")).toBe(false);
     expect(app.shows("id:backup-account")).toBe(true);
@@ -100,6 +115,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/me/backup/account`]: signedInAccount({ size: 2048, savedAt: "2026-12-01T10:00:00.000Z" }),
       [`POST ${ORIGIN}/api/me/backup/account`]: { body: { origin: "https://accounts.example", size: 3000, savedAt: "2026-12-03T10:00:00.000Z" } },
     });
+    await openTab(app, "profile", "devices");
     await app.waitFor("id:backup-keep");
     expect(app.texts().some(text => text.includes("In your account at https://accounts.example"))).toBe(true);
     expect(app.texts().some(text => text.includes("Through Laptop, signed in as ada."))).toBe(true);
@@ -120,6 +136,7 @@ describe("settings", () => {
     const app = await openSettings("profile", {
       [`GET ${ORIGIN}/api/me/backup/account`]: { body: { account: { host: "h1", hostName: "Laptop", origin: "https://accounts.example", expiresAt: null, user: { username: "ada" }, backup: null, backupError: "Unavailable" }, hosts: 1, unreachable: [] } },
     });
+    await openTab(app, "profile", "devices");
     await app.waitFor("id:backup-keep");
     expect(app.texts().some(text => text.includes("Whether it keeps a backup couldn't be read (Unavailable), so this device keeps none there until it can."))).toBe(true);
     await app.type("id:backup-passphrase", PASSPHRASE);
@@ -136,6 +153,7 @@ describe("settings", () => {
     await app.waitFor("id:session-row-s1");
     await app.press("id:open-settings");
     await app.press("id:settings-section-profile");
+    await openTab(app, "profile", "devices");
     await app.waitFor("id:backup-passphrase");
     await app.type("id:backup-passphrase", PASSPHRASE);
     await app.type("id:backup-passphrase-again", PASSPHRASE);
@@ -152,6 +170,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/me/backup`]: { body: { recovery: true, kept: false, workspaces: 1, preferences: false } },
       [`POST ${ORIGIN}/api/me/backup`]: { body: made },
     });
+    await openTab(app, "profile", "devices");
     await app.waitFor("id:backup-recovery-code");
     await app.type("id:backup-passphrase", PASSPHRASE);
     await app.type("id:backup-passphrase-again", PASSPHRASE);
@@ -163,12 +182,22 @@ describe("settings", () => {
     expect(app.shows("id:backup-copy")).toBe(app.texts().some(text => text.includes("copy it, and keep it as a file")));
   });
 
-  test("Profile saves the name others read, and lists the person's devices and connected accounts", async () => {
+  test("Profile saves the name others read, and lists the person's connected accounts and devices on their own tabs", async () => {
     const app = await openSettings("profile");
     await app.waitFor("id:settings-profile");
-    await app.waitFor("text:Ada's iPhone");
-    expect(app.shows("id:git-accounts")).toBe(true);
+    await app.waitFor("id:profile-tab-profile");
+    expect(app.shows("id:devices")).toBe(false);
+    expect(app.shows("id:connected-accounts")).toBe(false);
+    expect(app.shows("id:app-platform")).toBe(false);
+    await openTab(app, "profile", "accounts");
+    await app.waitFor("id:git-accounts");
     expect(app.shows("id:document-accounts")).toBe(true);
+    await openTab(app, "profile", "devices");
+    await app.waitFor("text:Ada's iPhone");
+    expect(app.shows("id:recovery")).toBe(true);
+    expect(app.shows("id:backup")).toBe(true);
+    await openTab(app, "profile", "profile");
+    await app.waitFor("id:profile-display-name");
     await app.clear("id:profile-display-name");
     await app.type("id:profile-display-name", "Countess Ada");
     await app.press("id:profile-save");
@@ -177,7 +206,7 @@ describe("settings", () => {
     expect(app.shows("id:profile-git-waits")).toBe(true);
   });
 
-  test("Profile's Network tab shows the person as a network by their ID, with which of their hosts this device reaches, and the relays in use", async () => {
+  test("Profile's Network tab shows the person as a network by their ID, with which of their hosts this device reaches, and the relays this device uses", async () => {
     const app = await openSettings("profile", {
       [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [
         { id: "d1", name: "Ada's iPhone", kind: "app", you: true, reached: true, removable: true },
@@ -197,9 +226,23 @@ describe("settings", () => {
     expect(app.texts().some(text => text.startsWith("Hasn't said where it is reached · Host"))).toBe(true);
     expect(app.texts().some(text => text.startsWith("This device · App"))).toBe(true);
     await app.waitFor("text:1 of 2 reached from this device");
-    await app.waitFor("text:iroh's public relays");
-    await app.press("id:profile-network-relays-open");
-    await app.waitFor("id:settings-relays");
+    await app.waitFor("id:relays-summary");
+    await app.waitFor("id:relays-in-use");
+    expect(app.shows("id:relays-hosts")).toBe(true);
+    expect(app.shows("id:settings-section-relays")).toBe(false);
+  });
+
+  test("Appearance shows this app's version and platform, and an old link to Relays opens Profile's Network tab", async () => {
+    const app = await openSettings("appearance");
+    await app.waitFor("id:appearance-this-app");
+    expect(app.shows("id:app-platform")).toBe(true);
+    app.dispose();
+    const linked = await open("../TestApp.tsx", {
+      platform: "web", network: server(), storage: signedIn,
+      host: { handlers: { "page.route": "#/settings/relays", "page.setRoute": null, "page.open": null, "page.base": null } },
+    });
+    await linked.waitFor("id:profile-tab-network");
+    await linked.waitFor("id:relays-summary");
   });
 
   test("Search opens the Network tab of the profile", async () => {
@@ -220,6 +263,7 @@ describe("settings", () => {
       [`POST ${ORIGIN}/api/git/accounts/github/device`]: { body: { signIn } },
       [`POST ${ORIGIN}/api/git/accounts/github/device/${encodeURIComponent(signIn.id)}`]: () => (++checks > 1 ? { body: { status: "connected", account: github } } : { body: { status: "pending", interval: 1 } }),
     });
+    await openTab(app, "profile", "accounts");
     await app.waitFor("id:github-account");
     await app.waitFor("text:github.com · Not connected");
     await app.press("id:connect-github");
@@ -245,6 +289,7 @@ describe("settings", () => {
         return { body: { account: accounts[0] } };
       },
     });
+    await openTab(app, "profile", "accounts");
     await app.waitFor("id:document-accounts");
     await app.press("id:document-sign-in-dropbox");
     await app.waitFor("id:document-sign-in");
@@ -268,6 +313,7 @@ describe("settings", () => {
       [`POST ${ORIGIN}/api/mcp-connections`]: () => { added = true; return { status: 201, body: { connection: mine } }; },
       [`PUT ${ORIGIN}/api/mcp-connections/mc1/workspaces/w1`]: () => { used = true; return { body: { connection: mine } }; },
     });
+    await openTab(app, "profile", "accounts");
     await app.waitFor("id:mcp-connections");
     await app.waitFor("text:No connections");
     await app.press("id:mcp-connection-add");
@@ -300,6 +346,7 @@ describe("settings", () => {
         return { body: { connection } };
       },
     });
+    await openTab(app, "profile", "accounts");
     await app.waitFor("id:mcp-connections");
     await app.press("id:mcp-connection-add");
     await app.waitFor("id:mcp-connection-name");
@@ -339,6 +386,7 @@ describe("settings", () => {
         return { body: { status: "signed-in", connection } };
       },
     }, { clock: {} });
+    await openTab(app, "profile", "accounts");
     await app.waitFor("id:mcp-connections");
     await app.press("id:mcp-connection-add");
     await app.waitFor("id:mcp-connection-name");
@@ -369,7 +417,7 @@ describe("settings", () => {
     await app.waitUntil(() => app.texts().join(" ").includes("signed in with OAuth"));
   });
 
-  test("MCP sharing lists the workspaces a member can share each remote MCP server with, and shares it with a whole workspace once confirmed", async () => {
+  test("Profile's Accounts lists the workspaces a member can share each remote MCP server with, and shares it with a whole workspace once confirmed", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     let shared = false;
     const mine = () => ({ id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: ["Authorization"], workspaces: [], offeredIn: [], createdAt: at, updatedAt: at,
@@ -377,12 +425,16 @@ describe("settings", () => {
         shared ? { id: "w1", name: workspace.name, shared: true, server: { id: "srv1", prefix: "linear" } } : { id: "w1", name: workspace.name, shared: false },
         { id: "w2", name: "Full house", shared: false, unavailable: "It already has the 8 remote MCP servers a workspace can have." },
       ] });
-    const app = await openSettings("mcp-sharing", {
+    const app = await openSettings("profile", {
       [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections: [mine()] } }),
       [`PUT ${ORIGIN}/api/mcp-connections/mc1/shares/w1`]: () => { shared = true; return { body: { connection: mine() } }; },
       [`DELETE ${ORIGIN}/api/mcp-connections/mc1/shares/w1`]: () => { shared = false; return { body: { connection: mine() } }; },
     });
-    await app.waitFor("id:settings-mcp-sharing");
+    expect(app.shows("id:settings-section-mcp-sharing")).toBe(false);
+    await openTab(app, "profile", "accounts");
+    await app.waitFor("id:mcp-connection-mc1");
+    await app.press("text:Linear");
+    await app.waitFor("id:mcp-sharing-mc1");
     await app.waitFor("id:mcp-share-mc1-w1");
     await app.waitFor("text:It already has the 8 remote MCP servers a workspace can have.");
     const asked: string[] = [];
@@ -399,17 +451,22 @@ describe("settings", () => {
     expect(app.requests().some(item => item.url === `${ORIGIN}/api/mcp-connections/mc1/shares/w2`)).toBe(false);
   });
 
-  test("MCP sharing asks a workspace's owners and admins to accept a share from a member who is neither", async () => {
+  test("a member shares one of their remote MCP servers from the workspace's Tools, which waits for its owners and admins where the member is neither", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     let asked = false;
     const mine = () => ({ id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: ["Authorization"], workspaces: [], offeredIn: [], createdAt: at, updatedAt: at,
       shares: [asked ? { id: "w1", name: workspace.name, shared: true, pending: true, server: { id: "srv1", prefix: "linear" } }
         : { id: "w1", name: workspace.name, shared: false, needsApproval: true }] });
-    const app = await openSettings("mcp-sharing", {
+    const app = await openSettings("workspaces", {
       [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections: [mine()] } }),
       [`PUT ${ORIGIN}/api/mcp-connections/mc1/shares/w1`]: () => { asked = true; return { body: { connection: mine() } }; },
     });
+    await openWorkspace(app, "tools");
+    await app.waitFor("id:mcp-share-mine");
+    await app.press("id:mcp-share-mine");
+    await app.waitFor("id:mcp-share-mine-sheet");
     await app.waitFor("id:mcp-share-mc1-w1");
+    expect(app.texts()).toContain("Linear · mcp.linear.app");
     expect(app.texts().join(" ")).toContain("Sharing here waits for an owner or admin to accept it");
     const titles: string[] = [];
     app.onDialog(dialog => { titles.push(dialog.title ?? ""); return dialog.title?.startsWith("Ask ") ? "Ask" : null; });
@@ -417,6 +474,17 @@ describe("settings", () => {
     await app.waitFor(`text:Asked ${workspace.name}'s owners and admins to accept Linear. Its tools are offered once one of them does.`);
     expect(titles).toEqual([`Ask ${workspace.name} to use Linear?`]);
     await app.waitUntil(() => app.texts().join(" ").includes("Waiting for an owner or admin of this workspace to accept it"));
+  });
+
+  test("a member with no remote MCP server of their own is sent from the workspace's Tools to Profile's Accounts to connect one", async () => {
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/mcp-connections`]: { body: { connections: [] } } });
+    await openWorkspace(app, "tools");
+    await app.waitFor("id:mcp-share-mine");
+    await app.press("id:mcp-share-mine");
+    await app.waitFor("text:No remote MCP servers of yours");
+    await app.press("id:mcp-share-mine-accounts");
+    await app.waitFor("id:profile-tab-accounts");
+    await app.waitFor("id:mcp-connections");
   });
 
   test("no Password section is listed: nobody signs in", async () => {
@@ -429,16 +497,19 @@ describe("settings", () => {
     const app = await openSettings("appearance");
     await app.waitFor("id:appearance-scheme");
     await app.type("id:settings-search", "recovery code");
-    await app.waitFor("id:settings-result-setting-profile-recovery-code");
+    await app.waitFor("id:settings-result-profile-setting-recovery-code");
     expect(app.shows("id:settings-sections")).toBe(false);
-    await app.press("id:settings-result-setting-profile-recovery-code");
+    expect(app.texts()).toContain("Profile · Devices");
+    await app.press("id:settings-result-profile-setting-recovery-code");
+    await app.waitFor("id:profile-tab-devices");
     await app.waitFor("id:recovery");
     await app.clear("id:settings-search");
     await app.type("id:settings-search", "tool groups");
     await app.waitFor("id:settings-result-workspace-setting-w1-tool-groups");
-    expect(app.texts()).toContain("Analytical Engine · Agents");
+    expect(app.texts()).toContain("Analytical Engine · Tools");
     await app.submit("id:settings-search");
-    await app.waitFor("id:workspace-tab-agents");
+    await app.waitFor("id:workspace-tab-tools");
+    await app.waitFor("id:workspace-tool-groups");
     await app.clear("id:settings-search");
     await app.type("id:settings-search", "analytical members");
     await app.waitFor("id:settings-result-workspace-setting-w1-members");
@@ -455,12 +526,19 @@ describe("settings", () => {
     expect(app.value("id:settings-search")).toBe("");
   });
 
-  test("each workspace is one step away under Workspaces in the settings' sidebar, named over its page", async () => {
-    const app = await openSettings("profile");
-    await app.waitFor("id:settings-workspace-w1");
-    await app.press("id:settings-workspace-w1");
-    await app.waitFor("id:workspace-tab-overview");
+  test("the settings' sidebar lists sections, not workspaces, and a workspace's page switches to another workspace on the same tab", async () => {
+    const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, second] } } });
+    await app.waitFor("id:workspace-w2");
+    expect(app.shows("id:settings-workspace-w1")).toBe(false);
+    expect(app.shows("id:settings-workspace-w2")).toBe(false);
+    await openWorkspace(app, "sessions");
     expect(app.texts().filter(item => item === "Analytical Engine").length).toBeGreaterThan(1);
+    await app.press("id:workspace-switch");
+    await app.press("id:workspace-switch-w2");
+    await app.waitUntil(() => app.texts().filter(item => item === "Difference Engine").length > 1);
+    await app.waitFor("id:workspace-tab-sessions");
+    expect(app.shows("id:workspace-switch-w2")).toBe(false);
     await app.press("id:settings-section-workspaces");
     await app.waitFor("id:workspace-w1");
   });
@@ -489,7 +567,19 @@ describe("settings", () => {
     await app.waitFor("id:host-row-c1");
     await app.press("id:host-row-c1");
     await app.waitFor("id:host-detail");
-    for (const part of ["host-models", "host-sharing", "host-configuration", "host-extensions", "host-admins", "host-danger"]) await app.waitFor(`id:${part}`);
+    expect(app.texts()).toContain("ada-mac");
+    const tabs: Record<string, string[]> = {
+      overview: ["host-danger"],
+      models: ["host-models"],
+      access: ["host-sharing", "host-admins"],
+      setup: ["host-configuration", "host-extensions"],
+    };
+    const everyPart = Object.values(tabs).flat();
+    for (const [tab, parts] of Object.entries(tabs)) {
+      await openTab(app, "host", tab);
+      for (const part of parts) await app.waitFor(`id:${part}`);
+      for (const part of everyPart.filter(item => !parts.includes(item))) expect(app.shows(`id:${part}`)).toBe(false);
+    }
     await app.press("id:hosts-back");
     await app.waitFor("id:host-row-c1");
     await app.press("id:pair-host");
@@ -579,14 +669,14 @@ describe("settings", () => {
     await app.press("id:hosts-back");
     await app.waitFor("id:public-relay-settings");
     await app.press("id:public-relay-settings");
-    await app.waitFor("id:settings-relays");
+    await app.waitFor("id:profile-tab-network");
     await app.waitFor("id:relays-host-c2");
     expect(texts()).toContain("iroh's public relay euc1-1.relay.n0.iroh.link");
     expect(texts()).toContain("Pikibun's public relay relay.pikibun.com");
   });
 
   test("Relays shows what this device uses and which workspaces name it, and offers no choice of its own: a workspace's owners and admins choose", async () => {
-    const app = await openSettings("relays", {}, { storage: { ...signedIn, "pikibun.relays": JSON.stringify({ iroh: false, named: ["https://relay.example.com/"] }) } });
+    const app = await openRelays({}, { storage: { ...signedIn, "pikibun.relays": JSON.stringify({ iroh: false, named: ["https://relay.example.com/"] }) } });
     await app.waitFor("id:relays-workspaces-none");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer."));
@@ -596,7 +686,7 @@ describe("settings", () => {
   });
 
   test("Relays says what this device uses now, iroh's while relay.pikibun.com doesn't answer, and not only what its workspaces name", async () => {
-    const app = await openSettings("relays", {
+    const app = await openRelays({
       [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: { relays: ["https://relay.pikibun.com/"], conflict: false,
         from: [{ workspace: "w1", name: "Analytical Engine", relays: ["https://relay.pikibun.com/"], chosen: false }] },
         inUse: ["https://aps1-1.relay.n0.iroh.link./", "https://euc1-1.relay.n0.iroh.link./", "https://use1-1.relay.n0.iroh.link./", "https://usw1-1.relay.n0.iroh.link./"] } },
@@ -609,7 +699,7 @@ describe("settings", () => {
   });
 
   test("Relays says when the device's workspaces name the relays it uses", async () => {
-    const app = await openSettings("relays", {
+    const app = await openRelays({
       [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: { relays: ["https://relay.example.com/", "https://relay.pikibun.com/"], conflict: true,
         from: [{ workspace: "w1", name: "Analytical Engine", relays: ["https://relay.example.com/"] }, { workspace: "w2", name: "Difference Engine", relays: ["https://relay.pikibun.com/"] }] } } },
     });
@@ -696,7 +786,7 @@ describe("settings", () => {
   });
 
   test("Relays in a browser says it uses its page's relays where no workspace names any", async () => {
-    const app = await openSettings("relays", {}, { host: { params: { browser: true } } });
+    const app = await openRelays({}, { host: { params: { browser: true } } });
     await app.waitFor("id:relays-workspaces-none");
     await app.waitUntil(() => app.texts().join("\n").includes("None of your workspaces names relays: this device uses the relays its page names, or relay.pikibun.com."));
   });
@@ -730,6 +820,7 @@ describe("settings", () => {
       [`DELETE ${ORIGIN}/api/connectors/c1/shares/w1`]: { body: { shared: { offered: false, accepted: false } } },
     }, { clock: {} });
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "access");
     await app.waitFor("id:host-sharing");
     for (const id of ["w0", "w1", "w2", "w3", "w4"]) await app.waitFor(`id:host-share-${id}`);
     await app.waitFor("text:Shared with 1 of 4");
@@ -767,6 +858,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/workspaces/w0/models`]: { body: { models: [{ id: "m0", workspaceId: "w0", name: "Claude Sonnet", connectorId: "c1", provider: "anthropic", modelId: "claude-sonnet" }] } },
     });
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
     await app.waitFor("text:piki:browser");
     await app.press("text:piki:browser");
     await app.waitFor("id:install-chat-browser");
@@ -788,6 +880,7 @@ describe("settings", () => {
       [`POST ${ORIGIN}/api/connectors/c1/extensions/requests`]: { body: { done: true } },
     });
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
     await app.waitFor("text:npm:pi-team@1.0.0");
     expect(app.shows("text:Fetched on first use")).toBe(true);
     expect(app.shows("id:host-auto-cache")).toBe(false);
@@ -813,6 +906,7 @@ describe("settings", () => {
     const patched = (app: Parameters<typeof bodyOf>[0]) => app.requests().filter(item => item.method === "PATCH" && item.url === `${ORIGIN}/api/connectors/c1/config`).map(item => JSON.parse(item.body ?? "{}"));
     const app = await openSettings("hosts", routes("owner", { extensionModels: true }));
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
     await app.waitFor("text:npm:pi-provider@1.0.0");
     await app.waitFor("text:npm:pi-gone@1.0.0");
     expect(app.texts().join(" ")).toContain("Marked to provide models, but not installed here at that version");
@@ -835,6 +929,7 @@ describe("settings", () => {
 
     const refusing = await openSettings("hosts", routes("owner", {}));
     await refusing.press("id:host-row-c1");
+    await openTab(refusing, "host", "setup");
     await refusing.waitFor("text:npm:pi-provider@1.0.0");
     await refusing.press("text:npm:pi-provider@1.0.0");
     await refusing.waitFor("text:Provide models (not with this host's connector)");
@@ -843,6 +938,7 @@ describe("settings", () => {
 
     const admin = await openSettings("hosts", routes("admin", { extensionModels: true }));
     await admin.press("id:host-row-c1");
+    await openTab(admin, "host", "setup");
     await admin.waitFor("text:npm:pi-provider@1.0.0");
     await admin.press("text:npm:pi-provider@1.0.0");
     await admin.waitFor("text:Not supported: provider proxy");
@@ -863,6 +959,7 @@ describe("settings", () => {
     const patched = (app: Parameters<typeof bodyOf>[0]) => app.requests().filter(item => item.method === "PATCH" && item.url === `${ORIGIN}/api/connectors/c1/config`).map(item => JSON.parse(item.body ?? "{}"));
     const app = await openSettings("hosts", routes("owner"));
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
     await app.waitFor("id:host-extension-files");
     await app.waitFor("text:~/other.json");
     await app.press("id:share-extension-file");
@@ -880,6 +977,7 @@ describe("settings", () => {
 
     const admin = await openSettings("hosts", routes("admin"));
     await admin.press("id:host-row-c1");
+    await openTab(admin, "host", "setup");
     await admin.waitFor("text:npm:pi-web-access@0.46.0");
     expect(admin.shows("id:host-extension-files")).toBe(false);
     expect(admin.shows("text:~/other.json")).toBe(false);
@@ -902,7 +1000,8 @@ describe("settings", () => {
     const tabs: Record<string, string[]> = {
       overview: ["workspace-members", "invite-member"],
       sources: ["workspace-sources", "workspace-connections", "workspace-push-access"],
-      agents: ["workspace-extensions", "workspace-tool-groups", "workspace-network", "workspace-github-reach", "workspace-memory"],
+      agents: ["workspace-network", "workspace-github-reach", "workspace-memory"],
+      tools: ["workspace-extensions", "workspace-mcp-servers", "workspace-tool-groups"],
       sessions: ["workspace-schedules", "workspace-cache-warming", "workspace-database"],
       network: ["workspace-mesh-network", "workspace-relays"],
     };
@@ -1073,7 +1172,7 @@ describe("settings", () => {
         return { body: { server } };
       },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.press("id:mcp-add-server");
     await app.waitFor("id:mcp-add-name");
     await app.type("id:mcp-add-name", "Gen");
@@ -1120,7 +1219,7 @@ describe("settings", () => {
         return { body: { status: "signed-in", server } };
       },
     }, { clock: {} });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.press("text:Studio · studio_");
     await app.waitFor("id:mcp-change-sign-in-studio");
     await app.press("id:mcp-change-sign-in-studio");
@@ -1160,7 +1259,7 @@ describe("settings", () => {
     await app.waitFor("id:session-row-s1");
     await app.press("id:open-settings");
     await app.press("id:settings-section-workspaces");
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("id:mcp-sign-in-reason");
     expect(app.texts().join(" ")).toContain("Signing in failed: The server offers no OAuth sign-in. Give it a token, a username and password or a header instead.");
     expect(app.shows("id:mcp-sign-in-token")).toBe(true);
@@ -1184,7 +1283,7 @@ describe("settings", () => {
       [`DELETE ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth`]: () => { server = { ...server, oauth: undefined }; return { body: { server } }; },
       [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/app`]: { status: 201, body: { url: begin, expiresAt: "2099-01-01T00:00:00.000Z" } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.press("text:Gen · gen_");
     await app.press("id:mcp-change-sign-in-gen");
     await app.press("label:Token");
@@ -1208,7 +1307,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers, admin: true } }),
       [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => { servers = [mcp]; return { status: 201, body: { server: mcp } }; },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.press("id:mcp-add-server");
     await app.waitFor("id:mcp-add-name");
     await app.type("id:mcp-add-name", "Gen");
@@ -1232,7 +1331,7 @@ describe("settings", () => {
     const app = await openSettings("workspaces", {
       [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [failed, partial], admin: true } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:Gen · gen_");
     await app.press("text:Gen · gen_");
     await app.waitUntil(() => app.texts().join(" ").includes("Signed in, but its tools couldn't be listed"));
@@ -1254,7 +1353,7 @@ describe("settings", () => {
       [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => { added = true; return { status: 201, body: { server: tripo } }; },
       [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/h1`]: { body: { server: tripo } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("id:http-api-add");
     await app.press("id:http-api-add");
     await app.waitFor("id:http-api-sheet");
@@ -1291,7 +1390,7 @@ describe("settings", () => {
       [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/m1`]: (request: { body?: string }) => { offTools = (JSON.parse(request.body!) as { offTools: string[] }).offTools; return { body: { server: server() } }; },
     });
     const patches = () => app.requests().filter(item => item.method === "PATCH").map(item => JSON.parse(item.body!) as Record<string, unknown>);
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:ElevenLabs · eleven_");
     expect(app.texts().join(" ")).toContain("3 tools · 1 off");
     await app.press("text:ElevenLabs · eleven_");
@@ -1314,7 +1413,7 @@ describe("settings", () => {
     const member = await openSettings("workspaces", {
       [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [server()], admin } }),
     });
-    await openWorkspace(member, "agents");
+    await openWorkspace(member, "tools");
     await member.press("text:ElevenLabs · eleven_");
     await member.waitUntil(() => member.texts().includes("Off"));
     expect(member.shows("id:mcp-tools-eleven")).toBe(false);
@@ -1332,7 +1431,7 @@ describe("settings", () => {
       [`PUT ${ORIGIN}/api/mcp-connections/mc1/workspaces/w1`]: () => { using = true; return { body: { connection: {} } }; },
       [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/m1`]: { body: { server: tracker } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:Tracker · tracker_");
     expect(app.texts().join(" ")).toContain("each member's own");
     await app.press("text:Tracker · tracker_");
@@ -1351,7 +1450,7 @@ describe("settings", () => {
     const app = await openSettings("workspaces", {
       [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [shared], admin: true } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:Linear · linear_");
     await app.press("text:Linear · linear_");
     await app.waitFor("id:mcp-shared-by-linear");
@@ -1372,7 +1471,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [server()], admin: true } }),
       [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m2/accept`]: () => { pending = false; return { body: { server: server() } }; },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:Linear · linear_");
     await app.press("text:Linear · linear_");
     await app.waitFor("id:mcp-pending-linear");
@@ -1410,7 +1509,7 @@ describe("settings", () => {
 
   test("Workspaces shows each role's tools and creates a tool group with the tools an admin picks", async () => {
     const app = await openSettings("workspaces");
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("id:workspace-tool-groups");
     await app.waitFor("id:workspace-member-tools");
     expect(app.texts().join(" ")).toContain("Members (role)");
@@ -1431,6 +1530,7 @@ describe("settings", () => {
       [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { ok: true } },
     });
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
     await app.waitFor("id:host-build-caches");
     expect(app.shows("id:host-build-cache-gib")).toBe(false);
     await app.press("text:By role");
@@ -1489,10 +1589,10 @@ describe("settings", () => {
 
     const none = await openSettings("hosts");
     await none.press("id:host-row-c1");
-    await none.waitFor("id:host-admins");
+    await none.waitFor("id:host-danger");
     await none.waitUntil(() => none.requests().some(item => item.url === `${ORIGIN}/api/connectors/c1/former-sessions`));
     await none.waitUntil(() => !none.shows("id:host-former"));
-    expect(none.shows("id:host-models")).toBe(true);
+    expect(none.shows("id:host-tab-overview")).toBe(true);
   });
 
   test("Hosts say how many sessions were brought before a later batch failed", async () => {
@@ -1524,6 +1624,7 @@ describe("settings", () => {
       [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { ok: true } },
     });
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
     await app.waitFor("id:host-command-time-limit");
     expect(app.texts()).toContain("1 hour");
     await app.press("id:host-command-time-limit");
@@ -1540,6 +1641,7 @@ describe("settings", () => {
       [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { ok: true } },
     });
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
     await app.waitFor("id:host-cache-warming-allow");
     await app.press("id:host-cache-warming-allow");
     await app.press("id:host-config-save");
@@ -1552,6 +1654,7 @@ describe("settings", () => {
         config: { ...defaultHostConfig, cacheWarming: false }, capabilities: { ...host.capabilities, hostConfig: true } }] } },
     });
     await admin.press("id:host-row-c1");
+    await openTab(admin, "host", "setup");
     await admin.waitFor("id:host-cache-warming");
     expect(admin.shows("id:host-cache-warming-allow")).toBe(false);
     expect(admin.texts().join(" ")).toContain("Only the host's owner changes this");
@@ -1564,6 +1667,7 @@ describe("settings", () => {
       [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { ok: true } },
     });
     await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
     await app.waitFor("id:host-owner-forge-access-use");
     await app.press("id:host-owner-forge-access-use");
     await app.press("id:host-config-save");
@@ -1576,6 +1680,7 @@ describe("settings", () => {
         config: { ...defaultHostConfig, ownerForgeAccess: true }, capabilities: { ...host.capabilities, hostConfig: true } }] } },
     });
     await admin.press("id:host-row-c1");
+    await openTab(admin, "host", "setup");
     await admin.waitFor("id:host-owner-forge-access");
     expect(admin.shows("id:host-owner-forge-access-use")).toBe(false);
   });
@@ -1619,7 +1724,7 @@ describe("settings", () => {
         extensions: ["piki:git", "piki:node", "piki:python", "piki:schedule", "piki:sessions", "piki:workspace", "piki:gh", "npm:cc-safety-net@2.7.2"].map(on) } },
       [`DELETE ${ORIGIN}/api/workspaces/w1/extensions?source=piki%3Anode`]: { body: { extensions: [] } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("id:extensions-filter");
     await app.waitFor("id:session-tools-node");
     expect(app.texts().join(" ")).not.toContain("each call checked as a command is");
@@ -1654,6 +1759,7 @@ describe("settings", () => {
       const asked: string[] = [];
       app.onDialog(dialog => { asked.push(dialog.message ?? ""); return "Trust it"; });
       await app.press("id:host-row-c1");
+      await openTab(app, "host", "setup");
       await app.waitFor("id:host-fake-ip");
       expect(app.texts().join(" ")).toContain("remote MCP servers this host keeps");
       await app.press("id:host-fake-ip-trust");
@@ -1700,6 +1806,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0", capabilities: { ...host.capabilities, hostConfig: true } }] } },
     });
     await older.press("id:host-row-c1");
+    await openTab(older, "host", "setup");
     await older.waitFor("id:host-build-caches");
     expect(older.texts().join(" ")).toContain("Only sandboxed Linux and macOS hosts offer it");
     expect(older.shows("text:By role")).toBe(false);
@@ -1709,6 +1816,7 @@ describe("settings", () => {
         capabilities: { ...host.capabilities, hostConfig: true, buildCaches: true } }] } },
     });
     await admin.press("id:host-row-c1");
+    await openTab(admin, "host", "setup");
     await admin.waitFor("id:host-build-caches");
     expect(admin.shows("text:By role")).toBe(false);
     expect(admin.shows("id:host-build-cache-gib")).toBe(false);
@@ -1805,7 +1913,7 @@ describe("settings", () => {
     const app = await openSettings("workspaces", {
       [`PUT ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { extensions: [autoMode] } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("id:workspace-extensions");
     await app.press("text:Add extension");
     await app.waitFor("text:Pikibun features");
@@ -1821,7 +1929,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { admin: true, extensions: [{ source: "piki:auto-mode", enabled: true, tools: "automatic", settings: {} }],
         hosts: [{ id: "c1", name: "ada-mac", ownerId: "u1", ownerName: "ada" }] } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:Auto mode · piki:auto-mode");
     expect(app.texts().join(" ")).toContain("Runs in Pikibun itself: hosts install nothing");
     expect(app.texts().join(" ")).not.toContain("0 of 1 host");
@@ -1833,7 +1941,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { admin: true, extensions: [autoMode], hosts: [] } },
       [`PUT ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { extensions: [{ ...autoMode, settings: { models: "anthropic/claude-sonnet-*" } }] } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:Auto mode · piki:auto-mode");
     await app.press("text:Auto mode · piki:auto-mode");
     await app.waitFor("id:auto-mode-models");
@@ -1859,7 +1967,7 @@ describe("settings", () => {
   test("Your Auto models stays hidden while auto mode is off", async () => {
     const app = await openSettings("workspaces");
     await openWorkspace(app, "agents");
-    await app.waitFor("id:workspace-extensions");
+    await app.waitFor("id:workspace-memory");
     expect(app.shows("id:workspace-auto-models")).toBe(false);
     expect(app.requests().some(item => item.url.endsWith("/auto-mode/models"))).toBe(false);
   });
@@ -1901,7 +2009,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { admin: true, hosts: [],
         extensions: [{ source: "piki:auto-mode", enabled: true, tools: "automatic", settings: { models: "x".repeat(201) } }] } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:Auto mode · piki:auto-mode");
     await app.press("text:Auto mode · piki:auto-mode");
     await app.waitFor("id:auto-mode-models");
@@ -1914,7 +2022,7 @@ describe("settings", () => {
         { source: "piki:sub-agents", enabled: true, tools: "automatic", settings: {} }, { source: "piki:sessions", enabled: false, tools: "automatic", settings: {} }] } },
       [`PUT ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { extensions: [] } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("text:Sub-agents · piki:sub-agents");
     expect(app.texts().join(" ")).toContain("Does nothing without Other sessions, which is off here");
     await app.press("text:Sub-agents · piki:sub-agents");
@@ -1932,7 +2040,7 @@ describe("settings", () => {
       [`PUT ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { extensions: [] } },
       [`DELETE ${ORIGIN}/api/workspaces/w1/extensions?source=piki%3Anode`]: { body: { extensions: [] } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("id:manage-extensions");
     await app.press("id:manage-extensions");
     await app.waitFor("id:extensions-manager");
@@ -1949,7 +2057,7 @@ describe("settings", () => {
     const app = await openSettings("workspaces", {
       [`GET ${ORIGIN}/api/workspaces/w1/extensions`]: { body: { admin: true, hosts: [], extensions: [{ source: "piki:sessions", enabled: false, tools: "automatic", settings: {} }] } },
     });
-    await openWorkspace(app, "agents");
+    await openWorkspace(app, "tools");
     await app.waitFor("id:workspace-extensions");
     await app.press("text:Add extension");
     await app.waitFor("text:Workflows");

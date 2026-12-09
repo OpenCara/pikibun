@@ -132,7 +132,7 @@ const linkHints: Record<DocumentKind, string> = {
 
 export function DocumentSources(props: {
   workspaceId: string; workspaceName: string; admin: boolean; sources: WorkspaceDocumentSource[] | null; loading: boolean; error: string; refresh: () => void; changed: () => void;
-  connections: WorkspaceConnection[] | null; go: (route: { name: "settings"; section: string }) => void;
+  connections: WorkspaceConnection[] | null; go: (route: { name: "settings"; section: string; tab?: string }) => void;
 }) {
   const action = createAction();
   const accounts = createResource<SourceAccountList>(() => (props.admin ? "/api/source-accounts" : null));
@@ -177,8 +177,8 @@ export function DocumentSources(props: {
         <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
       </Card>
       <If when={props.admin && accounts.data() && !connected().length}>
-        <Banner tone="info" title="Connect an account to add documents" actions={<Button small variant="outline" label="Open profile" onPress={() => props.go({ name: "settings", section: "profile" })} />}>
-          Pikibun checks each item you add with your own connection to its provider, in Settings → Profile → Connected accounts, or with the workspace's connection under Connections.
+        <Banner tone="info" title="Connect an account to add documents" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "settings", section: "profile", tab: "accounts" })} />}>
+          Pikibun checks each item you add with your own connection to its provider, in Settings → Profile → Accounts, or with the workspace's connection under Connections.
         </Banner>
       </If>
       <If when={props.admin && full()}><Banner tone="info" title="Document source limit reached">{`A workspace has at most ${sourceLimits.documents} document sources. Remove one to add another.`}</Banner></If>
@@ -448,7 +448,7 @@ function PushIdentitySheet(props: { path: string; oidc: PushIdentitiesResponse["
           {text("audience", "Audience")}
         </If>
         <If when={kind() === "owner-account"}>
-          <Note>{`Agents push as the session owner, with ${ownerAccount[provider()]} (Settings → Profile → Connected accounts). Only sessions on the owner's own hosts push this way, and on other members' hosts the owner trusts with their account (Settings → Hosts → Shared with you): the token is sent to that host for each push and held only in its memory. ${provider() === "github" ? "Pikibun resets it when the push ends, so the host's copy stops working while the owner stays connected." : "It stays valid after the push: these tokens can't be reset."}`}</Note>
+          <Note>{`Agents push as the session owner, with ${ownerAccount[provider()]} (Settings → Profile → Accounts). Only sessions on the owner's own hosts push this way, and on other members' hosts the owner trusts with their account (Settings → Hosts → Shared with you): the token is sent to that host for each push and held only in its memory. ${provider() === "github" ? "Pikibun resets it when the push ends, so the host's copy stops working while the owner stays connected." : "It stays valid after the push: these tokens can't be reset."}`}</Note>
         </If>
         <If when={kind() === "host-credentials"}>
           <Note>Agents push with the Git credentials set up on the host running the session, read through its Git credential helpers (for example gh auth setup-git, the macOS keychain or Git Credential Manager). Only the host's owner pushes this way, in sessions on their own host, once they turn on Git credentials in its configuration (Settings → Hosts).</Note>

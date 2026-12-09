@@ -50,7 +50,7 @@ export function LocalHostsPanel(props: { id?: string; go?: SectionProps["go"] })
   };
   return (
     <If when={opened()} else={<HostList open={open} />}>
-      {id => <HostPage id={id()} back={() => open()} />}
+      {id => <HostPage id={id()} back={() => open()} go={props.go} />}
     </If>
   );
 }
@@ -385,7 +385,7 @@ function sandboxHint(sandbox: LocalSandbox): string {
   }
 }
 
-function HostPage(props: { id: string; back: () => void }) {
+function HostPage(props: { id: string; back: () => void; go?: SectionProps["go"] }) {
   const hosts = localHosts();
   const loaded = signal(false);
   void hosts.load().finally(() => loaded.set(true));
@@ -399,8 +399,13 @@ function HostPage(props: { id: string; back: () => void }) {
   });
   return (
     <SectionPage testID="local-host">
-      <View style={{ flexDirection: "row", marginLeft: -8, marginBottom: -16 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -8, marginBottom: -16 }}>
         <Button small variant="ghost" icon="chevron-left" label="Local hosts" testID="local-hosts-back" onPress={props.back} />
+        <View style={{ flex: 1 }} />
+        <If when={props.go && host()?.device()}>
+          {device => <Button small variant="outline" icon="server" label="In Hosts" testID="local-host-open-in-hosts"
+            onPress={() => props.go!({ name: "settings", section: "hosts", id: device() })} />}
+        </If>
       </View>
       <If when={host()} else={<Section title="Host"><Row title={loaded() ? `${computerTitle} has no such host` : "Loading…"} hint={loaded() ? "It may have been removed." : undefined} /></Section>}>
         {current => (

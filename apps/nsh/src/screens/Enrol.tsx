@@ -154,7 +154,7 @@ export function Enrol() {
             <View testID="restore-form" style={{ gap: 8, borderWidth: 1, borderColor: palette().border, borderRadius: radius.medium, padding: 12 }}>
               <Text role="header" style={{ fontSize: text.reading, color: palette().text }}>Restore from a backup</Text>
               <Small>
-                A backup is the file Pikibun made under Settings → Profile → Backup, or pikibun mesh backup on a host. Its recovery code makes this device one of its person's devices, with their workspaces, and no other device of theirs needs to be up.
+                A backup is the file Pikibun made under Settings → Profile → Devices → Backup, or pikibun mesh backup on a host. Its recovery code makes this device one of its person's devices, with their workspaces, and no other device of theirs needs to be up.
               </Small>
               <Button testID="restore-pick" variant="outline" icon="file" label={backup()?.name ?? "Choose the backup file"} disabled={action.busy()} onPress={pickBackup} />
               <Input testID="restore-passphrase" value={passphrase()} onChange={event => passphrase.set(event.value)} masked autoCapitalize="none" autoCorrect={false} autoComplete="off"
