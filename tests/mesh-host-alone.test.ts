@@ -246,10 +246,11 @@ test("pikibun mesh host shows and changes a host's own settings, whether it is r
   assert.match(await run(dataDir, "host-commands", "Team", "--remove"), /^The members of that workspace run no host commands here by that grant any more\. This host keeps 0 grants\.\n$/);
   assert.match(await run(dataDir, "host"), /\n {2}commandTimeoutSeconds {4}900\n[^]*\nTurned off: faux\/faux-1\.\n$/);
 
-  const connector = createConnector({ dataDir, allowFaux: true, unsandboxed: true, localModels: models, browser: { supported: false }, tunnel: { supported: false }, hardware: null, mesh: loopback });
+  const connector = createConnector({ dataDir, allowFaux: true, unsandboxed: true, localModels: models, browser: { supported: false }, tunnel: { supported: false }, hardware: null, gpu: "render", mesh: loopback });
   t.after(() => connector.stop());
   await connector.start();
   assert.match(await run(dataDir, "host"), /\n {2}commandTimeoutSeconds {4}900\n[^]*\nIt offers 0 models\.\nTurned off: faux\/faux-1\.\n$/, "a running host answers with what it kept while it was stopped");
+  assert.equal((await connector.mesh!.sessions.host!.describe()).gpu, undefined, "a host without the sandbox has no GPU to lend: its commands already run on the machine");
   assert.deepEqual(await connector.mesh!.sessions.host!.describe().then(said => [said.config.commandTimeoutSeconds, said.models.length, said.disabledModels.map(model => model.modelId)]), [900, 0, ["faux-1"]]);
   assert.match(await run(dataDir, "model", "faux/faux-1", "on"), /^This host offers faux\/faux-1 again\.\n$/);
   await run(dataDir, "host", "cacheWarming", "false");
