@@ -24,9 +24,22 @@ import { extensionLabel } from "../packages/shared/src/workspace-tools.js";
 
 const context = BACKGROUND_CONTEXT;
 
+const cleanups = new WeakMap<test.TestContext, (() => unknown)[]>();
+
+function later(t: test.TestContext, step: () => unknown): void {
+  let steps = cleanups.get(t);
+  if (!steps) {
+    const registered: (() => unknown)[] = [];
+    cleanups.set(t, registered);
+    t.after(async () => { for (const each of registered.reverse()) await each(); });
+    steps = registered;
+  }
+  steps.push(step);
+}
+
 async function directory(t: test.TestContext): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "pikibun-extensions-"));
-  t.after(() => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  later(t, () => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   return path;
 }
 
@@ -252,7 +265,7 @@ async function session(t: test.TestContext, source: string, root: string, option
   };
   const extensions = new SessionExtensions(host, ["bash", "read_file"]);
   await extensions.ensure(loaded);
-  t.after(() => extensions.shutdown());
+  later(t, () => extensions.shutdown());
   const prompts: string[] = [];
   const faux = fauxProvider({ models: [{ id: "faux-1", name: "faux" }] });
   const respond: FauxResponseFactory = async request => {
@@ -279,7 +292,7 @@ async function session(t: test.TestContext, source: string, root: string, option
   const { selected, created } = extensions.select(loaded.map(item => item.summary.source));
   for (const extension of created) registry.install(extension);
   const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
-  t.after(() => harness.close(context));
+  later(t, () => harness.close(context));
   const root_ = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" },
     extensions: [workspace, ...selected.map(item => item.extension)], tools: selected.flatMap(item => item.tools) } });
   await extensions.sessionStart();
@@ -479,7 +492,7 @@ test("an extension's tool runs only where the host's owner lets it, never in a R
     extensions: { installed: () => installed, workspace: async () => answer },
   });
   await service.initialize();
-  t.after(() => service.close());
+  later(t, () => service.close());
   const claims = async (action: RunnerAction, actorId = "test:alice", body = "") => {
     const now = Math.floor(Date.now() / 1000);
     return { aud: "runner" as const, sessionId: target.session.id, actorId, ownerId: "test:alice", action, policyVersion: 1, iat: now, exp: now + 60,
@@ -536,7 +549,7 @@ test("a Pikibun extension's command runs with the host's own sign-in only where 
   await writeFile(join(root, "bin", "gh"), "#!/bin/sh\necho \"gh ran: $*\"\n", { mode: 0o755 });
   const path = process.env.PATH;
   process.env.PATH = `${join(root, "bin")}:${path}`;
-  t.after(() => { process.env.PATH = path; });
+  later(t, () => { process.env.PATH = path; });
   const installed = await loadInstalled(new ExtensionStore(join(root, "state")));
   const answer = { extensions: parseWorkspaceExtensions([{ source: "piki:gh", tools: "automatic" }]), automaticTools: true };
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
@@ -563,7 +576,7 @@ test("a Pikibun extension's command runs with the host's own sign-in only where 
     extensions: { installed: () => installed, workspace: async () => answer },
   });
   await service.initialize();
-  t.after(() => service.close());
+  later(t, () => service.close());
   const now = Math.floor(Date.now() / 1000);
   const claims = async (action: RunnerAction, body = "") => ({ aud: "runner" as const, sessionId: target.session.id, actorId: "test:alice", ownerId: "test:alice", action,
     policyVersion: 1, iat: now, exp: now + 60, jti: randomUUID(), bodyHash: await sha256(body), connectorId: "host-connector" });
@@ -593,7 +606,7 @@ test("tool name clashes are settled per selection: another version of an extensi
   const runtime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: join(root, "models.json"), refreshOnCreate: false, allowModelNetwork: false } as never);
   const extensions = new SessionExtensions({ directory: root, modelRegistry: new ModelRegistry(runtime), model: () => undefined, state: async () => ({ active: true, settings: {} }),
     runTool: async (call, execute) => execute(call.signal), hookTimeoutMs: 1000, warn: (_source, message) => { warnings.push(message); } }, ["bash"]);
-  t.after(() => extensions.shutdown());
+  later(t, () => extensions.shutdown());
   await extensions.ensure(loaded);
   const names = (selection: ReturnType<SessionExtensions["select"]>) => selection.selected.map(item => [item.source, item.tools.map(tool => tool.name)]);
   const first = extensions.select([one!]);
@@ -649,7 +662,7 @@ test("an extension sees the model and reasoning level the running message uses, 
     extensions: { installed: () => installed, workspace: async () => ({ extensions: [], automaticTools: false }), modelRegistry },
   });
   await service.initialize();
-  t.after(() => service.close());
+  later(t, () => service.close());
   const claims = async (action: RunnerAction) => {
     const now = Math.floor(Date.now() / 1000);
     return { aud: "runner" as const, sessionId: target.session.id, actorId: "test:alice", ownerId: "test:alice", action, policyVersion: 1, iat: now, exp: now + 60,
