@@ -153,6 +153,83 @@ test("a host comments, opens an issue once and merges a pull request, and says w
   assert.deepEqual(await new GitHubApi(token, new GitHubMemory()).merge("owner/repo", 5, headSha, "squash"), { sha: mergedSha, url: "https://github.com/owner/repo/pull/5" }, "and a merge that did happen is reported as one");
 });
 
+test("an unclear comment settles itself: the comment found is the answer, none found says nothing was posted", bounded, async t => {
+  let listing: () => Response = () => Response.json([]);
+  let posted: () => Response = () => new Response("bad gateway", { status: 502 });
+  const { calls } = github(t, {
+    "https://api.github.com/user": () => Response.json({ id: 42, login: "ada" }),
+    [`POST ${api}/issues/5/comments`]: () => posted(),
+  });
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).startsWith(`${api}/issues/5/comments?since=`)) return real(input, init);
+    calls.push(`GET ${String(input)}`);
+    return listing();
+  });
+  const at = Date.parse("2026-10-01T00:10:00Z");
+  const writes = new GitHubApi(token, new GitHubMemory());
+  listing = () => Response.json([
+    { id: 80, user: { id: 7 }, body: "Fixed in abc", created_at: "2026-10-01T00:09:30Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-80" },
+    { id: 81, user: { id: 42 }, body: "Fixed in abc", created_at: "2026-10-01T00:08:00Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-81" },
+    { id: 82, user: { id: 42 }, body: "Fixed in abc", created_at: "2026-10-01T00:10:01Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-82" },
+  ]);
+  assert.deepEqual(await writes.comment("owner/repo", 5, "Fixed in abc", () => at), { id: 82, url: "https://github.com/owner/repo/pull/5#issuecomment-82" },
+    "the comment this account posted with this body since a minute before is the one GitHub didn't confirm");
+  assert.ok(calls.some(call => call.includes(`comments?since=${encodeURIComponent("2026-10-01T00:09:00.000Z")}`)));
+  await assert.rejects(writes.comment("owner/repo", 5, "Another answer", () => at), refused(422, /reading its comments again shows none .*nothing was posted, so commenting again is safe$/));
+  listing = () => Response.json([{ id: 83, user: { id: 42 }, body: "LGTM", created_at: "2026-10-01T00:09:30Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-83" }]);
+  await assert.rejects(writes.comment("owner/repo", 5, "LGTM", () => at), refused(502, /could not confirm the outcome/), "the same body posted before this attempt isn't taken for it");
+  listing = () => Response.json([]);
+  posted = () => Response.json({ html_url: "https://github.com/owner/repo/pull/5#issuecomment-84" }, { status: 201 });
+  await assert.rejects(writes.comment("owner/repo", 5, "Fixed in abc", () => at), refused(502, /could not confirm the outcome/), "a comment GitHub said it created is never said not to be posted");
+  posted = () => new Response("bad gateway", { status: 502 });
+  listing = () => new Response("bad gateway", { status: 502 });
+  await assert.rejects(writes.comment("owner/repo", 5, "Fixed in abc", () => at), refused(502, /could not confirm the outcome/), "only a read that fails too leaves it unknown");
+  assert.equal(calls.filter(call => call === `POST ${api}/issues/5/comments`).length, 5, "nothing is posted again");
+});
+
+test("git_push's pull request goes to the branch's open one whatever its base, and refuses another base for it", bounded, async t => {
+  let pulls: Record<string, unknown>[] = [];
+  const pull = (number: number, base: string, draft: boolean) => ({ number, html_url: `https://github.com/owner/repo/pull/${number}`, draft, node_id: `PR_node${number}`,
+    head: { ref: "step", repo: { full_name: "owner/repo" } }, base: { ref: base } });
+  const { calls } = github(t, {
+    [api]: () => Response.json({ id: 7, full_name: "owner/repo", default_branch: "main" }),
+    [`POST ${api}/pulls`]: init => {
+      const body = JSON.parse(String(init?.body)) as { base: string; draft?: boolean };
+      pulls = [pull(41, body.base, body.draft === true)];
+      return Response.json(pulls[0], { status: 201 });
+    },
+    [`PATCH ${api}/pulls/40`]: init => Response.json(JSON.parse(String(init?.body))),
+    "POST https://api.github.com/graphql": () => Response.json({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } }),
+  });
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).startsWith(`${api}/pulls?state=open`)) return real(input, init);
+    calls.push(`GET ${String(input)}`);
+    return Response.json(pulls);
+  });
+  const writes = new GitHubApi(token, new GitHubMemory());
+  const asked = { head: "step", title: "Step one", body: "Ready" };
+  pulls = [pull(40, "cutover", true)];
+  assert.deepEqual(await writes.openPullRequest("owner/repo", { ...asked, draft: false }), { url: "https://github.com/owner/repo/pull/40", number: 40, draft: false, created: false },
+    "a draft against a branch other than the default one is made ready when base is left out");
+  assert.ok(calls.includes(`PATCH ${api}/pulls/40`) && calls.includes("POST https://api.github.com/graphql"));
+  assert.ok(!calls.includes(`POST ${api}/pulls`) && !calls.includes(`GET ${api}`), "and nothing is opened against the default branch");
+  pulls = [pull(40, "cutover", false)];
+  assert.deepEqual(await writes.openPullRequest("owner/repo", { ...asked, base: "cutover" }), { url: "https://github.com/owner/repo/pull/40", number: 40, draft: false, created: false });
+  await assert.rejects(writes.openPullRequest("owner/repo", { ...asked, base: "main", draft: false }),
+    refused(409, /^step already has an open pull request against another base: owner\/repo#40 against cutover \(https:\/\/github\.com\/owner\/repo\/pull\/40\)\. Nothing was opened/));
+  pulls = [pull(40, "cutover", false), pull(39, "main", false)];
+  await assert.rejects(writes.openPullRequest("owner/repo", asked), refused(409, /^step has 2 open pull requests: owner\/repo#40 against cutover .*, owner\/repo#39 against main .*give base to say which one$/));
+  assert.equal((await writes.openPullRequest("owner/repo", { ...asked, base: "main" })).number, 39, "with base given, the one against it is used");
+  assert.ok(!calls.includes(`POST ${api}/pulls`));
+  pulls = [];
+  assert.deepEqual(await writes.openPullRequest("owner/repo", { ...asked, draft: true }), { url: "https://github.com/owner/repo/pull/41", number: 41, draft: true, created: true },
+    "with none open, one is opened against the default branch");
+  assert.ok(calls.includes(`GET ${api}`));
+  await assert.rejects(writes.openPullRequest("owner/repo", { ...asked, head: "main" }), refused(400, /base must differ from the pushed branch/));
+});
+
 type Host = HostMesh & { directory: string };
 
 async function host(t: TestContext, name: string, facet?: HostFacet): Promise<Host> {
@@ -275,7 +352,7 @@ test("git_push gets the credential that serves the session, and its pull request
   const ask = (hosted: HostedSession, operation: ReturnType<typeof push>, approvalId = "tool-1") => authority.pushCredential(hosted, { sessionId: hosted.id, approvalId, actorId: hosted.owner, operation, admissionId: "admission" });
   let pulls: Record<string, unknown>[] = [];
   let creation: (body: Record<string, unknown>) => Response = body => {
-    const made = { number: 31, html_url: "https://github.com/owner/repo/pull/31", draft: body.draft === true, node_id: "PR_node31", head: { ref: body.head, repo: { full_name: "owner/repo" } } };
+    const made = { number: 31, html_url: "https://github.com/owner/repo/pull/31", draft: body.draft === true, node_id: "PR_node31", head: { ref: body.head, repo: { full_name: "owner/repo" } }, base: { ref: body.base } };
     pulls = [made];
     return Response.json(made, { status: 201 });
   };

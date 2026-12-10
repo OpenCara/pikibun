@@ -1773,9 +1773,8 @@ export class MeshSessions {
       return linked ? { pullRequest: { url: linked.url, number: linked.number, created: false } } : {};
     }
     if (await api.branchTip(repository.fullName, operation.branch) !== request.tip) throw new RunnerError(409, "The pushed branch moved; the pull request was not opened");
-    const base = pull.base ?? await api.defaultBranch(repository.fullName);
-    if (base === operation.branch) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
-    const opened = await api.openPullRequest(repository.fullName, { head: operation.branch, base, title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
+    if (pull.base === operation.branch) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
+    const opened = await api.openPullRequest(repository.fullName, { head: operation.branch, ...(pull.base === undefined ? {} : { base: pull.base }), title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
     await this.#keepPull(session, repository.fullName, opened, opened.created);
     return { pullRequest: { url: opened.url, number: opened.number, created: opened.created, ...(pull.draft === undefined ? {} : { draft: opened.draft }) } };
   }
