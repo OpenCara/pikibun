@@ -440,6 +440,20 @@ A screen learns of any of it through `onChange`, as before.
   and 1.5 MB at most, rewritten only when one changed) with the person they are for. When the app opens, it shows
   them at once while it asks the hosts again, and replaces them with what they answer. Another person's are never
   shown, and they are removed when the device's person changes or signs out.
+- **The door keeps what each host last answered, across restarts.** Those kept lists alone didn't hold after a
+  restart: the door had settled nothing yet, so its first answer held only the hosts that answered within the quick
+  wait, and replaced the kept list with that, until the others answered or for good where they never did. So the door
+  keeps, beside the device's other files (`seen-hosts.json` in what the device keeps, through `MeshClient`'s storage:
+  the app's data folder, or IndexedDB in a browser), each host's last settled answer to the active session list of
+  each workspace (its sessions' titles and records, its models and whether it was listed, refused or unreachable) and
+  the last path the app reached it by (direct or relayed, the network, the address). After a restart they are what
+  it settled before, as if it had asked a moment ago: used while the host is asked again, a fresh answer replacing
+  them, and a late one telling the session list. The hosts page shows a host so with the path it last had until a
+  live one replaces it. What changes from moment to moment is left out (a session's activity, a path's round trip),
+  as are the archived lists; what is kept is for its person alone, ignored for another, read strictly (a session as
+  a host's answer is), dropped after 30 days and held to 1 MB, newest first. Its times are kept to the day, so it is
+  written, a second after a change at most, only when an answer or a path changed or a day turned (a path in use is
+  kept fresh so), not each time a host answers the same; a write that failed is tried again at the next change.
 - **The app keeps a session it opened for an hour.** A session's view (its latest page of transcript, its queue
   and approvals) and its record are kept with when its host last confirmed them: each view the host sends, and the
   moment the watch ends, the app goes to the background or the session is closed while the watch was live, so the

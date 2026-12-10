@@ -1,12 +1,12 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
-import { decodeMeshCode, invitedRoles, meshLimits, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
+import { decodeMeshCode, invitedRoles, meshLimits, parseMeshResponse, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { peerStates, type PeerState } from "../../shared/src/mesh-peers";
 import { askNotifications, listSessions, type SessionListing } from "../../shared/src/mesh-asks";
 import {
   defaultNotificationPreferences, MAX_HANDLED_NOTIFICATIONS, notificationKinds, notificationText, notificationWanted, parseNotificationPreferences,
   type FeedNotification, type NotificationDevice, type NotificationKind, type NotificationPreferences,
 } from "../../shared/src/notifications";
-import { meshLink } from "../../shared/src/mesh-network";
+import { meshLink, meshNetworkNames, type MeshLink, type MeshNetwork } from "../../shared/src/mesh-network";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, startsSessions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
 import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
@@ -72,6 +72,13 @@ const FEED_HOSTS = 64;
 const ARCHIVE_CHILDREN_LIMIT = 200;
 const ARCHIVE_CHILDREN_AT_ONCE = 6;
 const LISTS_ALL_MS = 10 * 60_000;
+const SEEN_FILE = "seen-hosts.json";
+const DAY_MS = 24 * 60 * 60_000;
+const SEEN_MS = 30 * DAY_MS;
+const SEEN_AFTER_MS = 1_000;
+const SEEN_CHARACTERS = 1_000_000;
+const SEEN_ANSWER = /^[A-Za-z0-9_-]{1,128} [A-Za-z0-9_-]{43}$/;
+const SEEN_DEVICE = /^[A-Za-z0-9_-]{43}$/;
 
 const answerName = (workspace: string, device: string, active: boolean) => `${workspace} ${device}${active ? "" : " all"}`;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
@@ -109,6 +116,58 @@ interface Located {
   session: string;
   host: WorkspaceHost;
   address: MeshAddress;
+}
+
+type SettledAnswer = Omit<HostSessions, "host"> & { host?: WorkspaceHost };
+
+interface Settled {
+  asked: number;
+  at: number;
+  answer: SettledAnswer;
+}
+
+function seenEntries(value: unknown, named: RegExp, oldest: number): [string, Record<string, unknown> & { at: number }][] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  return Object.entries(value as Record<string, unknown>).flatMap(([name, item]): [string, Record<string, unknown> & { at: number }][] => {
+    const entry = item as { at?: unknown } | null;
+    return named.test(name) && entry && typeof entry === "object" && typeof entry.at === "number" && entry.at >= oldest ? [[name, entry as Record<string, unknown> & { at: number }]] : [];
+  });
+}
+
+function seenError(value: unknown): { status: number; message: string } | undefined {
+  const given = value as { status?: unknown; message?: unknown } | null | undefined;
+  return given && typeof given === "object" && Number.isInteger(given.status) && typeof given.message === "string" && given.message.length <= 1000
+    ? { status: given.status as number, message: given.message } : undefined;
+}
+
+function seenAnswer(value: unknown): SettledAnswer | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const given = value as Record<string, unknown>;
+  if (given.state === "listed") {
+    const listing = parseMeshResponse({ type: "sessions", workspace: given.workspace, sessions: given.sessions, creates: given.creates, models: given.models,
+      ...(given.archived === undefined ? {} : { archived: given.archived }) });
+    if (listing?.type !== "sessions") return undefined;
+    return { state: "listed", workspace: listing.workspace, sessions: listing.sessions, creates: listing.creates, models: listing.models,
+      ...(listing.archived === undefined ? {} : { archived: listing.archived }) };
+  }
+  if (given.state !== "refused" && given.state !== "unreachable" && given.state !== "unaddressed") return undefined;
+  const error = seenError(given.error);
+  return { state: given.state, sessions: [], creates: false, models: [], ...(error ? { error } : {}) };
+}
+
+function seenLink(value: unknown): MeshLink | undefined {
+  const given = value as Partial<Record<keyof MeshLink, unknown>> | null | undefined;
+  if (!given || typeof given !== "object" || (given.method !== "direct" && given.method !== "relay" && given.method !== "unknown")) return undefined;
+  if (given.network !== undefined && (typeof given.network !== "string" || !Object.hasOwn(meshNetworkNames, given.network))) return undefined;
+  if (given.address !== undefined && (typeof given.address !== "string" || given.address.length > 300)) return undefined;
+  return { method: given.method, ...(typeof given.network === "string" ? { network: given.network as MeshNetwork } : {}), ...(typeof given.address === "string" ? { address: given.address } : {}) };
+}
+
+const dayOf = (at: number): number => at - (at % DAY_MS);
+
+function lasting(answer: SettledAnswer): SettledAnswer {
+  const { host: _host, ...rest } = answer;
+  return { ...rest, sessions: rest.sessions.map(({ activity: _activity, ...session }) => session) };
 }
 
 function refused(error: unknown): unknown {
@@ -177,10 +236,68 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const askMs = options.askMs ?? ASK_MS;
   const quickMs = Math.min(options.quickMs ?? QUICK_MS, askMs);
   const answers = new Map<string, HeldAnswer>();
-  const settled = new Map<string, { asked: number; answer: HostSessions }>();
+  const settled = new Map<string, Settled>();
+  const links = new Map<string, { at: number; link: MeshLink }>();
   const sessionListeners = new Set<() => void>();
   let telling: ReturnType<typeof setTimeout> | undefined;
   let asks = 0;
+  let restoring: Promise<void> | undefined;
+  let keeping: ReturnType<typeof setTimeout> | undefined;
+  let kept: string | undefined;
+
+  function restoreSeen(): Promise<void> {
+    restoring ??= (async () => {
+      const found = await client.identity();
+      if (!found) { restoring = undefined; return; }
+      let saved: { version?: unknown; person?: unknown; answers?: unknown; links?: unknown } | null;
+      try { saved = JSON.parse(await client.logs.keep.read(SEEN_FILE) ?? "null") as typeof saved; } catch { return; }
+      if (!saved || saved.version !== 1 || saved.person !== found.person) return;
+      const oldest = now() - SEEN_MS;
+      for (const [name, item] of seenEntries(saved.answers, SEEN_ANSWER, oldest)) {
+        const answer = seenAnswer(item.answer);
+        if (answer && !settled.has(name)) settled.set(name, { asked: 0, at: item.at, answer });
+      }
+      for (const [device, item] of seenEntries(saved.links, SEEN_DEVICE, oldest)) {
+        const link = seenLink(item.link);
+        if (link && !links.has(device)) links.set(device, { at: item.at, link });
+      }
+    })().catch(() => undefined);
+    return restoring;
+  }
+
+  function keepSeen(): void {
+    if (keeping) return;
+    keeping = setTimeout(() => { keeping = undefined; void writeSeen().catch(() => undefined); }, SEEN_AFTER_MS);
+    (keeping as { unref?: () => void }).unref?.();
+  }
+
+  async function writeSeen(): Promise<void> {
+    await restoreSeen();
+    const found = await client.identity();
+    if (!found) return;
+    const oldest = now() - SEEN_MS;
+    const answers: Record<string, { at: number; answer: SettledAnswer }> = {};
+    let size = 0;
+    const newest = [...settled].filter(([name, item]) => SEEN_ANSWER.test(name) && item.at >= oldest && item.answer.state !== "asking").sort(([, left], [, right]) => right.at - left.at);
+    for (const [name, item] of newest) {
+      const answer = lasting(item.answer);
+      size += name.length + JSON.stringify(answer).length;
+      if (size > SEEN_CHARACTERS) break;
+      answers[name] = { at: dayOf(item.at), answer };
+    }
+    const seen = [...links].filter(([, item]) => item.at >= oldest).map(([device, item]) => [device, { at: dayOf(item.at), link: item.link }]);
+    const text = JSON.stringify({ version: 1, person: found.person, answers, links: Object.fromEntries(seen) });
+    if (text === kept) return;
+    await client.logs.keep.write(SEEN_FILE, text);
+    kept = text;
+  }
+
+  function rememberLink(device: string, link: MeshLink): void {
+    const { rttMs: _rtt, ...shown } = link;
+    const known = links.get(device);
+    links.set(device, { at: now(), link: shown });
+    if (!known || dayOf(known.at) !== dayOf(now()) || JSON.stringify(known.link) !== JSON.stringify(shown)) keepSeen();
+  }
 
   function sessionsChanged(): void {
     if (telling || !sessionListeners.size) return;
@@ -385,7 +502,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       entry.pending = false;
       entry.away = answer.state === "unreachable";
       const last = settled.get(name);
-      if (!last || last.asked < entry.asked) settled.set(name, { asked: entry.asked, answer });
+      if (!last || last.asked < entry.asked) {
+        settled.set(name, { asked: entry.asked, at: now(), answer });
+        if (active) keepSeen();
+      }
       const back = answer.state === "listed" && last !== undefined && last.asked < entry.asked && last.answer.state !== "listed";
       if (entry.late || back) sessionsChanged();
     }, () => { if (answers.get(name) === entry) answers.delete(name); });
@@ -399,6 +519,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   async function askedQuickly(workspace: string, options: { active: boolean; asking?: boolean }): Promise<HostSessions[]> {
     const { person } = await identity();
+    await restoreSeen();
     const hosts = await client.hosts(workspace);
     const entries = hosts.map(host => askedOf(person, host, workspace, options.active));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -828,12 +949,19 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function withLink(row: MeshHost): Promise<MeshHost> {
-    const path = row.online ? await client.endpoint.path(row.id).catch(() => undefined) : undefined;
-    if (!path) return row;
-    return { ...row, mesh: { ...row.mesh, link: meshLink(path) } };
+    if (!row.online) return row;
+    const path = await client.endpoint.path(row.id).catch(() => undefined);
+    if (path) {
+      const link = meshLink(path);
+      rememberLink(row.id, link);
+      return { ...row, mesh: { ...row.mesh, link } };
+    }
+    const seen = links.get(row.id)?.link;
+    return seen ? { ...row, mesh: { ...row.mesh, link: seen } } : row;
   }
 
   async function withSettings(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
+    await restoreSeen();
     return Promise.all((await withDescriptions(rows, models)).map(withLink));
   }
 

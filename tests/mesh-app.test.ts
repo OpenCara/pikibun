@@ -809,6 +809,65 @@ test("a host the app found unreachable is asked again once it is reached, and th
   assert.deepEqual(await listed(), [made.id], "and the session list lists its sessions at once");
 });
 
+test("an app that restarts lists the sessions and shows the connection of the hosts it saw before, until they answer again", bounded, async t => {
+  const shared = await host(t, "Shared host");
+  const phone = await app(t, "Ana's phone");
+  await phone.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await phone.client.sync(); return phone.client.hosts(ws); }, found => found.some(item => item.device === shared.device && item.address), "the phone knowing the host");
+  const { person } = (await phone.client.identity())!;
+  const summary = { id: "s-kept", workspace: ws, owner: person, title: "Kept across restarts", createdAt: new Date().toISOString(), model: faux, activity: "working" as const };
+
+  const endpoint = phone.client.endpoint;
+  const ask = endpoint.ask.bind(endpoint);
+  let slow = false;
+  t.mock.method(endpoint, "ask", (async (to, request, expected, options) => {
+    if (to.device !== shared.device) return ask(to, request, expected, options);
+    if (slow) {
+      await delay(2_000);
+      throw new MeshError(504, "The peer couldn't be reached in time");
+    }
+    if (request.type === "sessions") return { type: "sessions", workspace: request.workspace, sessions: request.workspace === ws ? [summary] : [], creates: false, models: [fauxModel] };
+    return ask(to, request, expected, options);
+  }) as typeof endpoint.ask);
+  t.mock.method(endpoint, "reaches", () => !slow);
+  t.mock.method(endpoint, "path", async () => (slow ? undefined : { kind: "direct" as const, address: "192.168.1.20:4433", rttMs: 3 }));
+
+  const before = createMeshDoor({ client: phone.client, askMs: 1_500, quickMs: 500 });
+  assert.deepEqual((await before.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.map(item => [item.title, item.activity]), [["Kept across restarts", "working"]]);
+  const seen = (await before.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(row => row.id === shared.device);
+  assert.deepEqual([seen?.online, seen?.mesh.link?.method, seen?.mesh.link?.address], [true, "direct", "192.168.1.20:4433"]);
+  const kept = await until(() => phone.storage.keep.read("seen-hosts.json"), text => Boolean(text?.includes("Kept across restarts") && text.includes("192.168.1.20:4433")), "the app keeping what it saw");
+  assert.ok(!kept!.includes("working") && !kept!.includes("rttMs"), "what changes from moment to moment, a session's activity and a connection's round trip, isn't kept");
+  const saved = JSON.parse(kept!) as { answers: Record<string, { at: number }>; links: Record<string, { at: number }> };
+  const times = [...Object.values(saved.answers), ...Object.values(saved.links)].map(item => item.at);
+  assert.ok(times.length >= 2 && times.every(at => at % 86_400_000 === 0), `its times are kept to the day, so the same answers don't write it again: ${times.join(", ")}`);
+
+  slow = true;
+  const after = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 500 });
+  let told = 0;
+  after.onSessions(() => { told++; });
+  const asking = Date.now();
+  const restored = (await after.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
+  assert.ok(Date.now() - asking < 1_900, `the list came after ${Date.now() - asking} ms, before the host answered`);
+  assert.deepEqual(restored.map(item => [item.id, item.title, item.activity]), [[`s-kept.${shared.device}`, "Kept across restarts", undefined]],
+    "after a restart, the sessions of a host that hasn't answered yet are listed as the app last saw them");
+  const row = (await after.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === shared.device);
+  const { rttMs: _rtt, ...lastLink } = seen!.mesh.link!;
+  assert.deepEqual([row?.online, row?.mesh.state, row?.mesh.link], [true, "listed", lastLink], "and the host is shown with the connection it last had");
+
+  await until(() => Promise.resolve(told), count => count > 0, "the session list being told once the host's answer settles");
+  assert.deepEqual((await after.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [], "a host found unreachable once asked again lists nothing, as before");
+  await until(() => phone.storage.keep.read("seen-hosts.json"), text => Boolean(text?.includes("unreachable")), "the app keeping that the host was unreachable");
+
+  await phone.storage.keep.write("seen-hosts.json", "{ not what the app keeps");
+  const unreadable = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 500 });
+  assert.deepEqual((await unreadable.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [], "what can't be read is left alone");
+  await phone.storage.keep.write("seen-hosts.json", kept!.replace(person, shared.device));
+  const another = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 500 });
+  assert.deepEqual((await another.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [], "and what another person's device kept isn't shown");
+});
+
 test("a host stops telling a connection of a workspace's sessions only where it refused being told, never because it was slow", async t => {
   const asked: string[] = [];
   let answer: () => Promise<{ type: "ok" }> = () => Promise.resolve({ type: "ok" });
