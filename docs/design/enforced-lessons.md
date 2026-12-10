@@ -97,8 +97,8 @@ bounded"), so one can't stall the connector either.
   Pikibun server, and the host's owner fixes the host. Agents had taken it for GitHub being down or a failed check.
   It isn't reported in the host's health: that needs a report field and a place in Settings → Hosts, more than a hint.
 - **GitHub at a non-public address** (#525). Output with `does not resolve to a public address`, the session network's
-  refusal when the host's DNS gives GitHub a private, loopback or otherwise non-public address outside the fake-IP
-  range, gets a hint: retrying won't help, the GitHub tools (`github_read` with `wait`, `github_comment`,
+  refusal when the host's DNS gives GitHub no public address (no answer, or a private, loopback or otherwise
+  non-public one outside the fake-IP range), gets a hint: retrying won't help, the GitHub tools (`github_read` with `wait`, `github_comment`,
   `github_issue`, `github_merge`) still work because the host calls GitHub for them itself, outside the session's
   network, and the host's owner fixes the host's DNS (a proxy's fake-IP mode answering in `198.18.0.0/15`, which the
   host's **Fake-IP proxy** setting can trust). An issue-watcher run had triaged nothing, retrying `gh` until it stopped.

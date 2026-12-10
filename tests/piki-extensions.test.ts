@@ -307,7 +307,9 @@ test('the gh tool explains a TLS certificate failure and a failed view --comment
   run = { exitCode: null, signal: 'SIGKILL', output: tls };
   await assert.rejects(call({ args: ['run', 'watch', '7'] }), error => /ended with SIGKILL/.test((error as Error).message) && !/Hint:/.test((error as Error).message), 'nor one a signal ended');
   run = { exitCode: 1, signal: null, output: 'HTTP 502: api.github.com does not resolve to a public address (it resolves to 10.7.0.3 on this host) (https://api.github.com/graphql)\n' };
-  await assert.rejects(call({ args: ['pr', 'checks', '7'] }), /exited with 1\.\nHTTP 502: .*10\.7\.0\.3 on this host.*\nHint: This host's DNS gave GitHub an address that isn't public \(the refusal names it\), .*retrying won't help\. github_read \(with wait: "checks" or "change"\), github_comment, github_issue and github_merge still reach GitHub: the host calls GitHub for them itself, outside the session's network\. .*Fake-IP proxy setting can trust\.$/);
+  await assert.rejects(call({ args: ['pr', 'checks', '7'] }), /exited with 1\.\nHTTP 502: .*10\.7\.0\.3 on this host.*\nHint: This host's DNS gave GitHub no public address \(no answer, or a private or loopback one, which the refusal may name\), .*retrying won't help\. github_read \(with wait: "checks" or "change"\), github_comment, github_issue and github_merge still reach GitHub: the host calls GitHub for them itself, outside the session's network\. .*Fake-IP proxy setting can trust\.$/);
+  run = { exitCode: 1, signal: null, output: 'HTTP 502: api.github.com does not resolve to a public address (https://api.github.com/graphql)\n' };
+  await assert.rejects(call({ args: ['issue', 'list'] }), /\nHint: This host's DNS gave GitHub no public address/, 'as the session network words it, without an address');
   run = { exitCode: 1, signal: null, output: 'HTTP 404: Not Found' };
   await assert.rejects(call({ args: ['run', 'view', '7'] }), error => !/Hint:/.test((error as Error).message), 'another failure gets no hint');
 

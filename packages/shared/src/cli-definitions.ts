@@ -98,7 +98,7 @@ export const ghDefinition: CliDefinition = {
         + "That is not GitHub being down, nor a failed check, and retrying won't help. github_read (with wait: \"checks\" or \"change\"), github_comment, "
         + "github_issue and github_merge still reach GitHub through the Pikibun server: use them, and tell the person that the host's owner has to fix the host's certificates." },
     { outputPattern: "does not resolve to a public address",
-      hint: "This host's DNS gave GitHub an address that isn't public (the refusal names it), and the session's network refuses such addresses. "
+      hint: "This host's DNS gave GitHub no public address (no answer, or a private or loopback one, which the refusal may name), and the session's network refuses that. "
         + "That is not GitHub being down, nor a failed check, and retrying won't help. github_read (with wait: \"checks\" or \"change\"), github_comment, "
         + "github_issue and github_merge still reach GitHub: the host calls GitHub for them itself, outside the session's network. Use them, and tell the person "
         + "that the host's owner has to fix the host's DNS for GitHub: a proxy's fake-IP mode should answer in 198.18.0.0/15, which the host's Fake-IP proxy setting can trust." },
