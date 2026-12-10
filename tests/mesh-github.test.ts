@@ -363,6 +363,10 @@ test("git_push gets the credential that serves the session, and its pull request
     [`POST ${api}/pulls`]: init => creation(JSON.parse(String(init?.body)) as Record<string, unknown>),
     [`PATCH ${api}/pulls/31`]: () => Response.json({}),
     "POST https://api.github.com/graphql": () => Response.json({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } }),
+    [`${api}/actions/runs?event=push&branch=cli-v1.0.0&per_page=20`]: () => Response.json({ workflow_runs: [
+      { name: "Release pikibun (npm)", head_branch: "cli-v1.0.0", head_sha: headSha, status: "queued", conclusion: null, html_url: "https://github.com/owner/repo/actions/runs/77" },
+      { name: "Release pikibun (npm)", head_branch: "cli-v1.0.0", head_sha: "e".repeat(40), status: "completed", conclusion: "success", html_url: "https://github.com/owner/repo/actions/runs/70" },
+    ] }),
   });
   const real = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith(`${api}/pulls?state=open`) ? Response.json(pulls) : real(input, init)));
@@ -395,6 +399,10 @@ test("git_push gets the credential that serves the session, and its pull request
     { pullRequest: { url: "https://github.com/owner/repo/pull/31", number: 31, created: false } }, "a push that asks for none is told of the open one for its branch");
   const failed = await ask(mine, push("pikibun/work-444444444444", { pullRequest: { title: "T", body: "B" } }), "tool-5");
   assert.deepEqual(await authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-5", credentialId: failed.credentialId, outcome: "failed" }), {}, "a push that failed opens nothing");
+  const tagged = await ask(mine, push("main", { tag: "cli-v1.0.0" }), "tool-9");
+  assert.deepEqual(await authority.pushComplete(mine, { sessionId: mine.id, approvalId: "tool-9", credentialId: tagged.credentialId, outcome: "pushed", tip: headSha }),
+    { workflowRuns: { runs: [{ name: "Release pikibun (npm)", url: "https://github.com/owner/repo/actions/runs/77", status: "queued" }], waitedSeconds: 0 } },
+    "a tag's push is told the workflow runs it started on its commit, and opens no pull request");
 
   await assert.rejects(ask(theirs, push("pikibun/work-444444444444")), refused(409, /lent this workspace no credential for github\.com that writes/));
   await a.logs.lendCredential(ws, { id: credential.id, provider: "github", host: "github.com", account: "ada", writes: true }, true);

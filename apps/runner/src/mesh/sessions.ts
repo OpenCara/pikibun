@@ -78,7 +78,7 @@ import {
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
 import { apiAuthorization, apiHostOf, credentialLimits, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { HostCredentialError, hostGitCredential } from "../git-credentials.js";
-import { GitHubApi } from "./github.js";
+import { GitHubApi, tagWorkflowRuns } from "./github.js";
 import type {
   GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, GitPushOperation,
   PushCompleteRequest, PushCompletionResult, PushCredential, PushCredentialRequest, SubmitResult,
@@ -438,7 +438,7 @@ export class MeshSessions {
         const { person: mine } = await this.logs.me();
         return followed && followed.state.roles[person] && followed.state.roles[mine] ? plain(followed.state.name, 100, "A workspace") : undefined;
       },
-      off: async (person, device, log) => peerTurnedOff((await this.#workspace(log).catch(() => undefined))?.state, person, device),
+      off: async (person, device, log) => this.logs.deviceOff((await this.#workspace(log).catch(() => undefined))?.state, person, device),
     }, options.push);
     this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, {
       handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || OWN_FORMER.includes(action) || this.notifications.handles(action),
@@ -559,11 +559,10 @@ export class MeshSessions {
 
   async database(request: MeshDatabaseRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     await this.review();
-    const followed = await this.#workspace(request.workspace);
+    const followed = await this.#reached(request.workspace, request.person, peer);
     if (!followed || !followed.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
     const user = await this.logs.store.user(request.person);
     const standing = deviceStanding(user, peer, this.#now(), asked.proven());
-    if (standing === "enrolled" && peerTurnedOff(followed.state, request.person, peer)) throw new MeshError(403, PEER_OFF);
     const host = standing === "enrolled" ? undefined : await this.#hostOf(followed.state, peer);
     if (standing !== "enrolled" && !(host && servesOn(user, peer))) throw new MeshError(403, "That person hasn't let the asking device act for them");
     const body = request.body ? await asked.body() : {};
@@ -856,10 +855,9 @@ export class MeshSessions {
   async between(request: MeshBetweenRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     await this.review();
     this.#serving();
-    const workspace = await this.#workspace(request.workspace);
+    const workspace = await this.#reached(request.workspace, request.person, peer);
     const host = workspace && await this.#hostOf(workspace.state, peer);
     if (!workspace || !host || !workspace.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
-    if (peerTurnedOff(workspace.state, host, peer)) throw new MeshError(403, PEER_OFF);
     if (request.action !== "notify") {
       const user = await this.logs.store.user(request.person);
       const own = user?.devices.some(device => device.key === peer && device.kind === "host") === true;
@@ -948,6 +946,12 @@ export class MeshSessions {
     return followed;
   }
 
+  async #reached(log: string, person: string, peer: string): Promise<Followed | undefined> {
+    const followed = await this.#workspace(log);
+    if (followed && await this.logs.deviceOff(followed.state, person, peer)) throw new MeshError(403, PEER_OFF);
+    return followed;
+  }
+
   async #workspace(log: string): Promise<Followed | undefined> {
     const { person } = await this.logs.me();
     if (isPersonal(log, person)) return { id: person, state: personalState(person) };
@@ -1006,7 +1010,7 @@ export class MeshSessions {
     const workspace = await this.#workspace(hosted.workspace);
     if (!workspace) return { decision: { allowed: false, refusal: "member", permissions: [] }, workspace, standing };
     const standingOf = asker.device === undefined ? undefined : deviceStanding(await this.logs.store.user(asker.person), asker.device, this.#now(), asker.proven?.());
-    const device = standingOf === "enrolled" && peerTurnedOff(workspace.state, asker.person, asker.device!) ? "off" as const : standingOf;
+    const device = standingOf === "enrolled" && await this.logs.deviceOff(workspace.state, asker.person, asker.device!) ? "off" as const : standingOf;
     return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, managerOnly, ...(device ? { device } : {}) }), workspace, standing };
   }
 
@@ -1149,10 +1153,9 @@ export class MeshSessions {
 
   async lent(request: MeshLentRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     await this.review();
-    const workspace = await this.#workspace(request.workspace);
+    const workspace = await this.#reached(request.workspace, request.person, peer);
     const host = workspace && await this.#hostOf(workspace.state, peer);
     if (!workspace || !host || request.person !== host) throw new MeshError(404, NO_WORKSPACE);
-    if (peerTurnedOff(workspace.state, host, peer)) throw new MeshError(403, PEER_OFF);
     const me = await this.logs.me();
     const mcp = request.action === "source-read" ? undefined : workspaceMcp(workspace.state).find(item => item.mcp.id === request.offer && item.offer.member === me.person);
     const kept = mcp && await this.mcp.get(request.offer);
@@ -1334,9 +1337,8 @@ export class MeshSessions {
     if (standing === "unknown") throw new MeshError(403, "This host's copy of that person's log doesn't list this device. If it was enrolled a moment ago, try again shortly");
     if (standing === "unproven") throw new MeshError(403, proven ? MISPROVEN : UNPROVEN);
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
-    const followed = await this.#workspace(request.workspace);
+    const followed = await this.#reached(request.workspace, request.person, peer);
     if (!followed?.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
-    if (peerTurnedOff(followed.state, request.person, peer)) throw new MeshError(403, PEER_OFF);
     if (!namesBundle(followed.state, request.digest)) throw new MeshError(404, "No offer of that workspace names those files");
     const bundle = await this.bundles.get(request.digest);
     if (!bundle) throw new MeshError(404, "This host doesn't keep those files");
@@ -1410,10 +1412,9 @@ export class MeshSessions {
   }
 
   async #lends(peer: string, asked: MeshThrough, writes: boolean): Promise<{ workspace: Followed; repository: MeshRepository; credential: HostCredential; host: string }> {
-    const workspace = await this.#workspace(asked.workspace);
+    const workspace = await this.#reached(asked.workspace, asked.person, peer);
     const host = workspace && await this.#hostOf(workspace.state, peer);
     if (!workspace || !host || asked.person !== host) throw new MeshError(404, NO_WORKSPACE);
-    if (peerTurnedOff(workspace.state, host, peer)) throw new MeshError(403, PEER_OFF);
     if (!startsSessions(workspace.state, asked.owner)) throw new MeshError(403, "That session's owner starts no sessions in this workspace");
     if (asked.owner !== host && !hostShared(workspace.state, host, peer)) throw new MeshError(403, "That host takes sessions in this workspace from its own person only, so it runs none of another member's");
     const repository = workspaceRepositories(workspace.state.settings).find(item => item.id === asked.repository);
@@ -1747,7 +1748,8 @@ export class MeshSessions {
     if (!held || held.session !== session.id || held.approval !== request.approvalId) throw new RunnerError(403, "This completion does not match a push this host gave a credential for");
     this.#pushes.delete(request.credentialId);
     const { repository, operation } = held;
-    if ((request.outcome !== "pushed" && request.outcome !== "up-to-date") || !request.tip || operation.tag !== undefined) return {};
+    if ((request.outcome !== "pushed" && request.outcome !== "up-to-date") || !request.tip) return {};
+    if (operation.tag !== undefined) return repository.provider === "github" ? this.#tagRuns(session, repository, operation.tag, request.tip, request.outcome === "pushed") : {};
     if (repository.provider !== "github") {
       const pull = operation.pullRequest;
       if (!pull) return {};
@@ -1776,6 +1778,13 @@ export class MeshSessions {
     const opened = await api.openPullRequest(repository.fullName, { head: operation.branch, ...(pull.base === undefined ? {} : { base: pull.base }), title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
     await this.#keepPull(session, repository.fullName, opened, opened.created);
     return { pullRequest: { url: opened.url, number: opened.number, created: opened.created, ...(pull.draft === undefined ? {} : { draft: opened.draft }) } };
+  }
+
+  async #tagRuns(session: HostedSession, repository: MeshRepository, tag: string, tip: string, pushed: boolean): Promise<PushCompletionResult> {
+    const followed = await this.#workspace(session.workspace);
+    const credential = followed && await this.#credentialFor(session, followed.state, repository, true);
+    if (!credential) return { workflowRuns: { runs: [], waitedSeconds: 0, error: "this host no longer holds a credential for that repository" } };
+    return { workflowRuns: await tagWorkflowRuns(new GitHubApi(credential.token), repository.fullName, tag, tip, pushed ? {} : { waitMs: 0 }) };
   }
 
   async authorize(request: AuthorizationRequest): Promise<AuthorizationResult> {
@@ -1808,7 +1817,7 @@ export class MeshSessions {
     if (standing === "unknown") throw new MeshError(403, "This host's copy of that person's log doesn't list this device. If it was enrolled a moment ago, try again shortly");
     if (standing === "unproven") throw new MeshError(403, proven ? MISPROVEN : UNPROVEN);
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
-    const asker: Asker = { person: request.person, device: peer, proven: () => asked.proven() };
+    const asker = { person: request.person, device: peer, proven: () => asked.proven() };
     if (request.type === "sessions") return this.#list(asker, request.workspace, asked, request.active === true);
     if (request.type === "session-create") return this.#start(asker, request);
     if (request.type === "session") return this.#act(asker, request, asked);
@@ -1930,7 +1939,7 @@ export class MeshSessions {
       const host = (await this.logs.me()).person;
       if (!followed?.state.roles[host]) throw new MeshError(404, "This host keeps no such workspace, or you have no role in it");
       if (!startsSessions(followed.state, host)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it, and is brought none");
-      if (device && peerTurnedOff(followed.state, host, device)) throw new MeshError(403, PEER_OFF);
+      if (device && await this.logs.deviceOff(followed.state, host, device)) throw new MeshError(403, PEER_OFF);
       if (!this.#runtime?.adopt) throw new MeshError(409, NOT_RUNNING_TO_GIVE);
       const models = await this.#runtime.models();
       const user = await this.logs.store.user(host);
@@ -2045,22 +2054,20 @@ export class MeshSessions {
     return refused ? stays(refused) : { ...whose, outcome: "given" };
   }
 
-  async #list(asker: Asker, named: string, asked: MeshAsked, active: boolean): Promise<MeshResponse> {
-    const workspace = await this.#workspace(named);
+  async #list(asker: Asker & { device: string }, named: string, asked: MeshAsked, active: boolean): Promise<MeshResponse> {
+    const workspace = await this.#reached(named, asker.person, asker.device);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
-    if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     const { sessions, archived } = await this.#hosted(workspace.id, active);
     const creates = await this.#takes(asker.person, workspace);
     this.#allow(asker, workspace.id, LISTED);
-    if (asker.device) this.#listings.listed(asked.connection, asker.device, workspace.id);
+    this.#listings.listed(asked.connection, asker.device, workspace.id);
     return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#serving().models() : [], ...(active ? { archived } : {}) };
   }
 
-  async #start(asker: Asker, request: Extract<MeshSessionRequest, { type: "session-create" }>): Promise<MeshResponse> {
+  async #start(asker: Asker & { device: string }, request: Extract<MeshSessionRequest, { type: "session-create" }>): Promise<MeshResponse> {
     const runtime = this.#serving();
-    const workspace = await this.#workspace(request.workspace);
+    const workspace = await this.#reached(request.workspace, asker.person, asker.device);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
-    if (asker.device && peerTurnedOff(workspace.state, asker.person, asker.device)) throw new MeshError(403, PEER_OFF);
     if (!startsSessions(workspace.state, asker.person)) throw new MeshError(403, "A viewer of a workspace starts no sessions in it");
     const personal = isPersonal(workspace.id, asker.person);
     if (personal && !personalAllows("start", asker.proven?.() === true)) throw new MeshError(403, PERSONAL_BROWSER);
@@ -2410,7 +2417,7 @@ export class MeshSessions {
     if (standing !== "enrolled") throw new MeshError(403, "This host's copy of that person's log doesn't list this device as one it answers");
     const parcel = this.#parcels.get(request.id, peer);
     if (!parcel) throw new MeshError(404, NO_PARCEL);
-    if (peerTurnedOff((await this.#workspace(parcel.workspace).catch(() => undefined))?.state, request.person, peer)) throw new MeshError(403, PEER_OFF);
+    await this.#reached(parcel.workspace, request.person, peer);
     if (!request.done) {
       const bytes = await this.#parcels.bytes(parcel);
       this.#allow({ person: request.person, device: peer }, parcel.workspace, `parcel:${parcel.kind}`, undefined, undefined, false);

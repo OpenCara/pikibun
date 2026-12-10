@@ -11,6 +11,8 @@ name: Release Pi extensions (npm)
 # npm auth: a trusted publisher on npmjs.com for each package, this workflow file (release-extensions.yml, keep its
 # name) and environment `release`, or an NPM_TOKEN secret. npm sets up a trusted publisher only for a package that
 # exists, so an extension's first release needs NPM_TOKEN, with publish rights to the @pikibun scope.
+# A run for a version npm has already (a second run of the tag, queued behind the first) publishes nothing and passes:
+# release-check.yml says why, and the publish step looks again, as npm may show a new version a little late.
 on:
   push:
     tags: ["ext-*-v*.*.*"]
@@ -54,6 +56,7 @@ jobs:
   # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
     needs: check
+    if: needs.check.outputs.released != 'true'
     permissions:
       contents: read
       actions: read
@@ -61,6 +64,7 @@ jobs:
 
   npm:
     needs: [extension, check, ci]
+    if: needs.check.outputs.released != 'true'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -90,7 +94,15 @@ jobs:
         env:
           NAME: ${{ needs.extension.outputs.name }}
         run: node scripts/check-extension-packages.mjs --release "$NAME"
+      - name: npm has this version already
+        id: published
+        env:
+          PREFIX: ${{ needs.extension.outputs.prefix }}
+          VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-published.mjs "$PREFIX" "$VERSION"
       - name: Publish the extension
+        if: steps.published.outputs.released != 'true'
         working-directory: extensions/${{ needs.extension.outputs.name }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

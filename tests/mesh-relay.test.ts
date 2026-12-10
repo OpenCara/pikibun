@@ -11,7 +11,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { servedRelay } from "../apps/runner/src/connect-cli.js";
 import { HostMesh, type HostMeshOptions } from "../apps/runner/src/mesh/host.js";
 import { endpointDevice, IROH_RELAY_INSTALL, IROH_RELAY_VERSION, ownRelayFirst, relayAdmission, relayConfig, relayPlan, serveRelay } from "../apps/runner/src/mesh/relay.js";
-import { answerVouch, peerDevices, RelayVouches, VOUCHED_MS } from "../apps/runner/src/mesh/relay-vouch.js";
+import { answerVouch, peerDevices, relayVouchers, RelayVouches, vouchTargets, VOUCHED_MS, type RelayLogs } from "../apps/runner/src/mesh/relay-vouch.js";
+import { peerSettingKey } from "../packages/shared/src/mesh-peers.js";
+import type { UserLogState } from "../packages/shared/src/user-log.js";
+import type { WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
 import { ConnectorSetupError } from "../apps/runner/src/protocol.js";
 import { decodeMeshCode, meshLimits, parseMeshRequest, type MeshCode } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
@@ -315,6 +318,32 @@ test("a host's relay carries whom the members of a workspace that names it vouch
   assert.equal(await admits(bea.device), true);
   await ada.logs.setRole(engine, (await hal.logs.me()).person, "none");
   assert.equal(await admits(bea.device), false, "and while the voucher is a member");
+});
+
+test("a host vouches to the hosts on its workspaces' relays, to none turned off in the workspace it shares with them, and takes no vouch from one", async () => {
+  const relay = "https://relay.example.com/";
+  const key = (fill: number) => Buffer.alloc(32, fill).toString("base64url");
+  const [ada, hal, ivy, log] = [key(1), key(2), key(3), key(4)];
+  const [adas, hals, ivys] = [key(11), key(12), key(13)];
+  const at = (device: string) => ({ key: device, kind: "host", name: "A host", address: { device, relay } });
+  const users: Record<string, Pick<UserLogState, "devices" | "settings">> = { [ada]: { devices: [at(adas)], settings: {} }, [hal]: { devices: [at(hals)], settings: {} }, [ivy]: { devices: [at(ivys)], settings: {} } } as never;
+  const named: WorkspaceLogState = {
+    log, rules: 1, name: "Engine", founder: ada, owners: [ada], roles: { [ada]: "owner", [hal]: "member", [ivy]: "member" },
+    unconfirmed: {}, grants: {}, settings: { [WORKSPACE_RELAYS_SETTING]: { relays: [relay] } }, offers: [], successors: [], heads: [], waiting: [], refused: [],
+  };
+  let state = named;
+  const logs = {
+    device: adas, me: async () => ({ person: ada, state: users[ada] }),
+    store: { logs: async () => [{ id: log, kind: "workspace" }], workspace: async () => state, user: async (person: string) => users[person] },
+  } as unknown as RelayLogs;
+  const targets = async () => (await vouchTargets(logs)).map(target => target.device).sort();
+  assert.deepEqual(await targets(), [hals, ivys].sort(), "the members' hosts on a relay the workspace names");
+  assert.equal((await relayVouchers(logs, relay)).has(hals), true);
+
+  const off = { value: { state: "inactive" as const }, by: { person: ada } };
+  state = { ...named, settings: { ...named.settings, [peerSettingKey(hals)]: off.value }, peerWrites: { [peerSettingKey(hals)]: [off] } };
+  assert.deepEqual(await targets(), [ivys], "a host turned off in the workspace is told nothing of whom this host knows");
+  assert.equal((await relayVouchers(logs, relay)).has(hals), false, "and isn't taken as a voucher");
 });
 
 test("a host serves iroh's relay, names it in its address, admits its members' devices through it and refuses a stranger's", needsRelay, async t => {
