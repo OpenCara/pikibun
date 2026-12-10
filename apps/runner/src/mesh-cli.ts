@@ -2,7 +2,7 @@ import { importedSettings, importKeepsOn } from "../../../packages/shared/src/me
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Json } from "../../../packages/shared/src/log-rules.js";
@@ -455,7 +455,10 @@ export async function appHostFolders(home: string = homedir()): Promise<string[]
 export function appHostsNote(directory: string, folders: readonly string[], home: string = homedir()): string {
   const others = folders.filter(folder => resolve(folder) !== resolve(directory));
   if (!others.length) return "";
-  const shown = (folder: string) => (folder.startsWith(`${home}/`) ? `~/${folder.slice(home.length + 1)}` : folder);
+  const shown = (folder: string) => {
+    const inside = relative(home, folder);
+    return inside && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside) ? `~/${inside.split(sep).join("/")}` : folder;
+  };
   return `This is the host in ${shown(directory)}. The Pikibun app runs ${others.length === 1 ? "a host" : "hosts"} of this computer from ${others.length === 1 ? "a folder" : "folders"} of ${others.length === 1 ? "its" : "their"} own, which ${others.length === 1 ? "doesn't" : "don't"} read this one. `
     + `To give ${others.length === 1 ? "it" : "one of them"} the credential, run the command again with ${others.map(folder => `--state-dir ${shown(folder)}`).join(" or ")}.\n`;
 }

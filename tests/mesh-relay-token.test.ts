@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { MeshEndpoint } from "../packages/shared/src/mesh-endpoint.js";
@@ -60,7 +61,7 @@ test("the token goes to relay.pikibun.com alone, and only a token that can trave
 test("a release writes the token from its secret, and refuses to build without one, or with one a URL can't carry", async t => {
   const directory = await temporary(t);
   const out = join(directory, "relay-token.ts");
-  const script = new URL("scripts/relay-token.mjs", root).pathname;
+  const script = fileURLToPath(new URL("scripts/relay-token.mjs", root));
   const env = (token?: string) => ({ ...process.env, PIKIBUN_RELAY_TOKEN: token ?? "" });
   await run(process.execPath, [script, "--out", out], { env: env(TOKEN) });
   assert.equal(await readFile(out, "utf8"), `export const PIKIBUN_RELAY_TOKEN: string = ${JSON.stringify(TOKEN)};\n`);

@@ -11,11 +11,22 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 
 | Lesson | Now |
 |---|---|
-| Sources carry no comments; run `tests/no-comments.test.ts` before pushing | CI's fast `checks` job runs it (`pnpm check:comments`), so it fails within minutes (the `tests` jobs leave it to `checks`); `pnpm check:fast` runs it with lint locally; `piki:pr-flow`'s `pre-push-check` can refuse a push before it passed |
-| The `@earendil-works` packages pin each other exactly: upgrade them together, in both manifests and both lockfiles | `tests/pinned-dependencies.test.ts`, in `checks` too |
+| Sources carry no comments; run `tests/no-comments.test.ts` before pushing | CI's fast `checks` job runs it (`pnpm check:rules`), so it fails within minutes (the `tests` jobs leave it to `checks`); `pnpm check:fast` runs it with lint locally; `piki:pr-flow`'s `pre-push-check` can refuse a push before it passed |
+| The `@earendil-works` packages pin each other exactly: upgrade them together, in both manifests and both lockfiles | `tests/pinned-dependencies.test.ts`, in `check:rules` too |
+| Run the repository's rule tests before pushing, not one CI round at a time (#633) | `pnpm check:rules` runs every test that holds a rule by reading the repository's files and finishes in seconds: no comments, pinned dependencies, no conflict markers, the platforms list, `authority-boundary`, `package-boundaries`, `request-schemas`, `security`, `static`, `docker-image`, `migrations`, `upstream-workarounds` and `nsh-download`. `pnpm check:fast` runs it after lint, so `pre-push-check` refuses a push that breaks one, and CI's `checks` job runs it within minutes |
+| After resolving a merge, search for conflict markers left behind (#644) | `tests/no-conflict-markers.test.ts` fails on a line of a tracked text file that starts with `<<<<<<< `, `>>>>>>> ` or `\|\|\|\|\|\|\| `, or is `=======` alone, naming the file and line; in `check:rules`. Nothing tracked needs an exclusion: a Markdown setext heading of exactly seven `=` would be one, and none is |
+| A new mesh, host or sandbox test file goes in the macOS and Windows job's list too (#632) | `tests/platform-tests.test.ts` reads the `platforms` job of `.github/workflows/ci.yml` and fails on a `tests/` file named `mesh*`, `host-*`, `sandbox*`, `native-*`, `windows-*`, `pi-file-tools`, `private-file` or `program-path` that is neither in its list nor in the test's exclusions, each with its reason (`mesh-relay` runs in the `mesh-wasm` job beside its relay), and on a name in either that doesn't exist; in `check:rules` |
 | `pnpm --filter pikibun run shrinkwrap` fails under npm 12 | `packages/cli/scripts/shrinkwrap.mjs` copies `package-lock.json` to `npm-shrinkwrap.json` instead of running `npm shrinkwrap`, which npm 12 dropped. The two are the same file under another name since npm 7 |
 | Release the connector before the server that raises `MINIMUM_CONNECTOR_VERSION`; pin only an extension version npm has | `release-server.yml`'s `prerequisites` job (`scripts/release-prerequisites.ts`) fails the release while npm lacks either, before the image is built |
 | A release tag starts its workflow once (#634) | Each release workflow queues a tag's runs one behind another (`concurrency` keyed by the tag), and `release-check.yml` says whether the version is released already (`scripts/release-published.mjs`, `tests/release-published.test.ts`): the later jobs then skip, so a second run publishes and deploys nothing and passes. `git_push` with a tag names the workflow runs its push started (below) |
+
+Listing every such file in the `platforms` job (31 more: 19 of the mesh, the rest of the host and the sandboxes) found what
+only Windows showed, fixed in the same change: a checkout there turned line feeds into CRLF, so tests that compare a
+file with what generates it failed (`.gitattributes` now checks every text file out with line feeds); the cgroup paths
+of `apps/runner/src/resources.ts` were checked with Windows' path rules (now `path.posix`, as they are Linux's); a
+host's note about the app's own hosts and a Pi extension's module paths showed `\` (now `~/` and `/`); and some tests
+checked POSIX file modes, Linux's GPU devices or a `python3` that `sh` names, or deleted a directory a session still ran
+in, where Windows has none of those or refuses it. The job took about two minutes longer on macOS (7.7 against 5.7).
 
 `pre-push-check` gates a `git_push` or `git push` that pushes a branch; one of only tags or deletions, or a dry run,
 passes ([its design](piki-extensions.md), note 40).
