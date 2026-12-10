@@ -18,8 +18,10 @@ every file alike, the runner's variance rather than a test's.
   table of cases, about 35 seconds), out of the shards' way. The end-to-end suite that ran after it
   (`pnpm test:connected`, a Pikibun server and a host paired with it) went with the Pikibun server; what hosts and
   apps do together is in `tests/mesh*.test.ts`, in the shards.
-- `tests/no-comments.test.ts` and `tests/pinned-dependencies.test.ts` run in the `checks` job only: they ran in both,
-  and `no-comments` alone took 19-27 seconds.
+- `tests/no-comments.test.ts`, `tests/pinned-dependencies.test.ts`, `tests/no-conflict-markers.test.ts` and
+  `tests/platform-tests.test.ts` run in the `checks` job only (`pnpm check:rules`): they ran in both, and `no-comments`
+  alone took 19-27 seconds. The other rule tests `check:rules` runs (the boundaries, request schemas, security and the
+  rest) run in the shards as well, for the coverage of the code they load; they take a few seconds together.
 
 Node's own `--test-shard` was tried first: it takes every Nth file of the sorted list, balancing by count, and the slow
 files fell together. Four shards took 77, 93, 143 and 193 seconds of tests, the longest worse than three shards; split by
