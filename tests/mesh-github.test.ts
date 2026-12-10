@@ -155,9 +155,10 @@ test("a host comments, opens an issue once and merges a pull request, and says w
 
 test("an unclear comment settles itself: the comment found is the answer, none found says nothing was posted", bounded, async t => {
   let listing: () => Response = () => Response.json([]);
+  let posted: () => Response = () => new Response("bad gateway", { status: 502 });
   const { calls } = github(t, {
     "https://api.github.com/user": () => Response.json({ id: 42, login: "ada" }),
-    [`POST ${api}/issues/5/comments`]: () => new Response("bad gateway", { status: 502 }),
+    [`POST ${api}/issues/5/comments`]: () => posted(),
   });
   const real = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -176,9 +177,15 @@ test("an unclear comment settles itself: the comment found is the answer, none f
     "the comment this account posted with this body since a minute before is the one GitHub didn't confirm");
   assert.ok(calls.some(call => call.includes(`comments?since=${encodeURIComponent("2026-10-01T00:09:00.000Z")}`)));
   await assert.rejects(writes.comment("owner/repo", 5, "Another answer", () => at), refused(422, /reading its comments again shows none .*nothing was posted, so commenting again is safe$/));
+  listing = () => Response.json([{ id: 83, user: { id: 42 }, body: "LGTM", created_at: "2026-10-01T00:09:30Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-83" }]);
+  await assert.rejects(writes.comment("owner/repo", 5, "LGTM", () => at), refused(502, /could not confirm the outcome/), "the same body posted before this attempt isn't taken for it");
+  listing = () => Response.json([]);
+  posted = () => Response.json({ html_url: "https://github.com/owner/repo/pull/5#issuecomment-84" }, { status: 201 });
+  await assert.rejects(writes.comment("owner/repo", 5, "Fixed in abc", () => at), refused(502, /could not confirm the outcome/), "a comment GitHub said it created is never said not to be posted");
+  posted = () => new Response("bad gateway", { status: 502 });
   listing = () => new Response("bad gateway", { status: 502 });
   await assert.rejects(writes.comment("owner/repo", 5, "Fixed in abc", () => at), refused(502, /could not confirm the outcome/), "only a read that fails too leaves it unknown");
-  assert.equal(calls.filter(call => call === `POST ${api}/issues/5/comments`).length, 3, "nothing is posted again");
+  assert.equal(calls.filter(call => call === `POST ${api}/issues/5/comments`).length, 5, "nothing is posted again");
 });
 
 test("git_push's pull request goes to the branch's open one whatever its base, and refuses another base for it", bounded, async t => {

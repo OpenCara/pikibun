@@ -13,6 +13,7 @@ const CHECK_PAGES = 10;
 const BODY_CHARACTERS = 16_000;
 const HUNK_CHARACTERS = 1_500;
 const DUPLICATE_ISSUE_MINUTES = 15;
+const COMMENT_SKEW_MS = 5_000;
 const encoder = new TextEncoder();
 
 interface Remembered { etag: string; bytes: Uint8Array; link: string | null }
@@ -365,7 +366,7 @@ export class GitHubApi {
     return url.protocol === "https:" && url.hostname === "github.com" ? url.href : undefined;
   }
 
-  async #ownComments(fullName: string, issue: number, body: string, sinceMs: number): Promise<{ id: number; url: string }[] | undefined> {
+  async #ownComments(fullName: string, issue: number, body: string, sinceMs: number): Promise<{ id: number; url: string; createdAt: number }[] | undefined> {
     const user = await this.#user();
     if (!user) return undefined;
     const { value, last } = await this.get(`/repos/${fullName}/issues/${issue}/comments?since=${encodeURIComponent(new Date(sinceMs).toISOString())}&per_page=${LIST_ITEMS}`);
@@ -377,16 +378,17 @@ export class GitHubApi {
       const createdAt = Date.parse(string(found.created_at));
       if (String(author) !== user || found.body !== body || !(createdAt >= sinceMs) || !Number.isSafeInteger(found.id)) return [];
       const url = this.#commentUrl(found.html_url);
-      return url ? [{ id: found.id as number, url }] : [];
+      return url ? [{ id: found.id as number, url, createdAt }] : [];
     });
   }
 
   async comment(fullName: string, issue: number, body: string, now: () => number = Date.now): Promise<{ id: number; url: string }> {
     const started = now();
-    const ambiguous = async (): Promise<{ id: number; url: string }> => {
+    const ambiguous = async (created = false): Promise<{ id: number; url: string }> => {
       const found = await this.#ownComments(fullName, issue, body, started - 60_000).catch(() => undefined);
-      if (found?.length) return found.at(-1)!;
-      if (found) {
+      const fresh = found?.filter(item => item.createdAt >= started - COMMENT_SKEW_MS).sort((left, right) => left.createdAt - right.createdAt).at(-1);
+      if (fresh) return { id: fresh.id, url: fresh.url };
+      if (found && !found.length && !created) {
         throw new RunnerError(422, `GitHub didn't confirm the comment on ${fullName}#${issue}, and reading its comments again shows none with this body from this account: `
           + "nothing was posted, so commenting again is safe");
       }
@@ -396,9 +398,9 @@ export class GitHubApi {
     if (!response) return ambiguous();
     const result = await this.#answer(response, 1024 * 1024);
     if (response.status >= 400 && response.status < 500) this.#refused(response, result, `GitHub did not take the comment on ${fullName}#${issue}`);
-    if (response.status !== 201 || typeof result?.id !== "number") return ambiguous();
+    if (response.status !== 201 || typeof result?.id !== "number") return ambiguous(response.status === 201);
     const url = this.#commentUrl(result.html_url);
-    return url ? { id: result.id, url } : ambiguous();
+    return url ? { id: result.id, url } : ambiguous(true);
   }
 
   async #mergeState(fullName: string, pull: number): Promise<{ merged: true; sha: string; head: string } | { merged: false; state: string; head: string } | undefined> {

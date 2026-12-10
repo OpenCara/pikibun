@@ -50,9 +50,11 @@ connector's, so it reaches hosts with a `cli-v` release.
   short window keep it from refusing a different issue.
 - **An unclear comment settles itself.** When GitHub doesn't confirm a comment (no answer, a 5xx, an answer without its
   id or URL), the host lists the issue's or pull request's comments since a minute before the attempt and looks for one
-  by the same account with exactly this body. One found is the answer, with its URL. None found is a definite refusal
-  (422) saying nothing was posted, so commenting again is safe. Only a read that fails too (or a listing longer than a
-  page, or an account the host can't name) leaves the outcome unknown. Sessions had to list the comments by hand, and one
+  by the same account with exactly this body. One created since the attempt (less 5 seconds for clocks) is the answer,
+  with its URL; one only from before it, such as an earlier "LGTM", is not, and leaves the outcome unknown. None found
+  is a definite refusal (422) saying nothing was posted, so commenting again is safe, except after GitHub answered 201
+  without a usable id or URL, which stays unknown. A read that fails too (or a listing longer than a page, or an
+  account the host can't name) leaves the outcome unknown as well. Sessions had to list the comments by hand, and one
   that skipped it could post the same answer twice (#578).
 - **git_push keeps a branch's open pull request.** `git_push` with `pull_request` first lists the open pull requests
   from its branch, by head alone. With `base` left out it uses the branch's open one, whatever its base, marking a
