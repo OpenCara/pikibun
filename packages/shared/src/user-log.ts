@@ -41,6 +41,12 @@ export interface UserDevice {
   until?: string;
   enrolled: string;
   address?: MeshAddress;
+  signed?: true;
+}
+
+export interface DeviceListing {
+  person: string;
+  signed: boolean;
 }
 
 export interface UserLogState {
@@ -184,6 +190,7 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     },
   });
 
+  const signers = new Set(actors.filter((_, node) => judged.counts(node)));
   const enrolled: { device: UserDevice; level: Level }[] = [];
   const leaving: string[] = [];
   const removed: Record<string, Record<string, string[]>> = {};
@@ -201,6 +208,7 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
       if (device.kind === "host" && address?.type === "address" && (address.relay !== undefined || address.direct !== undefined)) {
         device.address = { device: key, ...(address.relay === undefined ? {} : { relay: address.relay }), ...(address.direct === undefined ? {} : { direct: address.direct }) };
       }
+      if (signers.has(key)) device.signed = true;
       enrolled.push({ device, level: now.level });
       continue;
     }
@@ -254,6 +262,12 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
 
 export function resolveUser(log: string, entries: Iterable<LogEntry<UserAction>>): UserLogState {
   return judgeUser(log, entries).state;
+}
+
+export function deviceHolder(listed: readonly DeviceListing[]): string | undefined {
+  if (listed.length === 1) return listed[0]!.person;
+  const signed = listed.filter(item => item.signed);
+  return signed.length === 1 ? signed[0]!.person : undefined;
 }
 
 export function vouchFor(state: UserLogState | undefined, device: string, log: string): Vouch {
