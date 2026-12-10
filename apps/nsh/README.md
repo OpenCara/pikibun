@@ -44,9 +44,9 @@ it), and keeps its key and its logs in IndexedDB. The page's host (`web/host.js`
 `#/settings/<section>/<id>`, `#/shared/<token>` (for a device that is nobody's too) and `#/join/<token>`; it also does what NSH's web runtime
 can't: the browser's own file chooser for any file, and an image too large for a message drawn again smaller.
 
-Native builds sign in to nothing either. The first screen (`src/screens/Enrol.tsx`) takes a code one of the person's
-devices shows (**Settings → Profile → Devices → Enrol a device**, or `pikibun mesh enrol` on a host), pasted or
-opened as a `pikibun://mesh/enrol` link, and asks before it enrols where a link opened it; the app shows such a code
+Native builds don't sign in to anything either. The first screen (`src/screens/Enrol.tsx`) takes a code one of the
+person's devices shows (**Settings → Profile → Devices → Enrol a device**, or `pikibun mesh enrol` on a host), pasted or
+opened as a `pikibun://mesh/enrol` link, and asks before it enrols when a link opens it; the app shows such a code
 as a QR code too, drawn by its own encoder, `src/lib/qr.ts`, as NSH has none. The same screen connects to a host
 found on the same network with that host's token (**Look for hosts**), founds a new identity (**Start as a new
 person**, which shows its recovery code once), or restores one from a backup file (**Restore from a backup**). There is
@@ -234,7 +234,7 @@ Signing in, the password and Administration went with the Pikibun server, and th
 instead ([what each screen became](../../docs/design/mesh-app-screens.md#the-screens)). What is left out, and why:
 
 - **This Computer**: the desktop builds have it ([below](#this-computer)) as **Local hosts**, this computer's hosts,
-  WSL2 on Windows among them. What the Electron app's had is left out: installing prerequisites itself, and hosting
+  WSL2 on Windows among them. What the Electron app had is left out: installing prerequisites itself, and hosting
   while the app is closed (its tray). Self host, which ran a Pikibun server on this computer, is gone with it
   ([Moving from a Pikibun server](../../docs/local.md)). In a browser there are no such sections.
 - **Notifications while the app is closed**: the apps show their person's notifications only while they run

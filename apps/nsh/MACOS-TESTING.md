@@ -9,7 +9,7 @@
 >   network through iroh in WebAssembly, and `pnpm test:client-web` runs it in headless Chrome in CI: a page that is
 >   nobody's device, enrolled by a code, a settings address and a session on a host, with no page errors or policy
 >   violations.
-> - **Native GitHub sign-in**: gone. The app signs in with neither GitHub, a password nor a code from a signed-in app:
+> - **Native GitHub sign-in**: gone. The app does not sign in with GitHub, a password or a code from a signed-in app:
 >   its first screen enrols it as one of its person's devices. The GitHub OAuth findings below describe nothing that
 >   exists now.
 > - **Tests the table names that are gone**: `tests/nsh-web.test.ts`, `pnpm test:nsh` and `pnpm test:nsh-live`,
