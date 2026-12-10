@@ -683,6 +683,7 @@ test("the pull request a session opened is kept by its host, shown with the sess
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer ghp_the_hosts_token");
     if (call === `GET ${repo}`) return Response.json({ id: 7, full_name: "owner/repo", default_branch: "main" });
     if (call === `GET ${repo}/branches/${hosted.branch}`) return Response.json({ name: hosted.branch, commit: { sha } });
+    if (call.startsWith(`GET ${repo}/pulls?state=open&`)) return Response.json([]);
     if (call === `POST ${repo}/pulls`) return Response.json({ number: 31, html_url: "https://github.com/owner/repo/pull/31", draft: true, node_id: "PR_node31" }, { status: 201 });
     if (call === `GET ${repo}/pulls/31`) return Response.json(state);
     throw new Error(`unexpected GitHub call ${call}`);

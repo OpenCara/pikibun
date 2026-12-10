@@ -13,6 +13,7 @@ const CHECK_PAGES = 10;
 const BODY_CHARACTERS = 16_000;
 const HUNK_CHARACTERS = 1_500;
 const DUPLICATE_ISSUE_MINUTES = 15;
+const COMMENT_SKEW_MS = 5_000;
 const encoder = new TextEncoder();
 
 interface Remembered { etag: string; bytes: Uint8Array; link: string | null }
@@ -359,17 +360,47 @@ export class GitHubApi {
     throw new RunnerError(422, `${what}: ${reason || `HTTP ${response.status}`}`);
   }
 
-  async comment(fullName: string, issue: number, body: string): Promise<{ id: number; url: string }> {
-    const unknown = new RunnerError(502, "GitHub could not confirm the outcome. Look at the issue or pull request before commenting again");
+  #commentUrl(given: unknown): string | undefined {
+    let url: URL;
+    try { url = new URL(string(given)); } catch { return undefined; }
+    return url.protocol === "https:" && url.hostname === "github.com" ? url.href : undefined;
+  }
+
+  async #ownComments(fullName: string, issue: number, body: string, sinceMs: number): Promise<{ id: number; url: string; createdAt: number }[] | undefined> {
+    const user = await this.#user();
+    if (!user) return undefined;
+    const { value, last } = await this.get(`/repos/${fullName}/issues/${issue}/comments?since=${encodeURIComponent(new Date(sinceMs).toISOString())}&per_page=${LIST_ITEMS}`);
+    if (!Array.isArray(value) || (last !== null && last > 1)) return undefined;
+    return value.flatMap(item => {
+      if (!item || typeof item !== "object") return [];
+      const found = item as Record<string, unknown>;
+      const author = found.user && typeof found.user === "object" ? (found.user as Record<string, unknown>).id : undefined;
+      const createdAt = Date.parse(string(found.created_at));
+      if (String(author) !== user || found.body !== body || !(createdAt >= sinceMs) || !Number.isSafeInteger(found.id)) return [];
+      const url = this.#commentUrl(found.html_url);
+      return url ? [{ id: found.id as number, url, createdAt }] : [];
+    });
+  }
+
+  async comment(fullName: string, issue: number, body: string, now: () => number = Date.now): Promise<{ id: number; url: string }> {
+    const started = now();
+    const ambiguous = async (created = false): Promise<{ id: number; url: string }> => {
+      const found = await this.#ownComments(fullName, issue, body, started - 60_000).catch(() => undefined);
+      const fresh = found?.filter(item => item.createdAt >= started - COMMENT_SKEW_MS).sort((left, right) => left.createdAt - right.createdAt).at(-1);
+      if (fresh) return { id: fresh.id, url: fresh.url };
+      if (found && !found.length && !created) {
+        throw new RunnerError(422, `GitHub didn't confirm the comment on ${fullName}#${issue}, and reading its comments again shows none with this body from this account: `
+          + "nothing was posted, so commenting again is safe");
+      }
+      throw new RunnerError(502, "GitHub could not confirm the outcome. Look at the issue or pull request before commenting again");
+    };
     const response = await this.#send("POST", `/repos/${fullName}/issues/${issue}/comments`, { body });
-    if (!response) throw unknown;
+    if (!response) return ambiguous();
     const result = await this.#answer(response, 1024 * 1024);
     if (response.status >= 400 && response.status < 500) this.#refused(response, result, `GitHub did not take the comment on ${fullName}#${issue}`);
-    if (response.status !== 201 || typeof result?.id !== "number" || typeof result.html_url !== "string") throw unknown;
-    let url: URL;
-    try { url = new URL(result.html_url); } catch { throw unknown; }
-    if (url.protocol !== "https:" || url.hostname !== "github.com") throw unknown;
-    return { id: result.id, url: url.href };
+    if (response.status !== 201 || typeof result?.id !== "number") return ambiguous(response.status === 201);
+    const url = this.#commentUrl(result.html_url);
+    return url ? { id: result.id, url } : ambiguous(true);
   }
 
   async #mergeState(fullName: string, pull: number): Promise<{ merged: true; sha: string; head: string } | { merged: false; state: string; head: string } | undefined> {
@@ -469,25 +500,45 @@ export class GitHubApi {
     return item.draft === true ? "draft" : "open";
   }
 
-  async openBranchPullRequest(fullName: string, head: string): Promise<{ url: string; number: number; draft: boolean } | null> {
+  async #openFrom(fullName: string, head: string): Promise<{ url: string; number: number; draft: boolean; node: unknown; base: string }[]> {
     const owner = fullName.split("/")[0]!;
-    const { value } = await this.get(`/repos/${fullName}/pulls?state=open&sort=created&direction=desc&per_page=10&head=${encodeURIComponent(`${owner}:${head}`)}`);
-    if (!Array.isArray(value)) return null;
-    for (const item of value) {
-      if (!item || typeof item !== "object") continue;
-      const from = (item as Record<string, unknown>).head;
-      const source = from && typeof from === "object" ? from as Record<string, unknown> : {};
+    const { value } = await this.get(`/repos/${fullName}/pulls?state=open&sort=created&direction=desc&per_page=${LIST_ITEMS}&head=${encodeURIComponent(`${owner}:${head}`)}`);
+    if (!Array.isArray(value)) return [];
+    return value.flatMap(item => {
+      if (!item || typeof item !== "object") return [];
+      const fields = item as Record<string, unknown>;
+      const source = fields.head && typeof fields.head === "object" ? fields.head as Record<string, unknown> : {};
       const repository = source.repo && typeof source.repo === "object" ? source.repo as Record<string, unknown> : {};
-      if (source.ref !== head || String(repository.full_name ?? "").toLowerCase() !== fullName.toLowerCase()) continue;
-      const { url, number, draft } = this.#pull(item);
-      return { url, number, draft };
-    }
-    return null;
+      if (source.ref !== head || String(repository.full_name ?? "").toLowerCase() !== fullName.toLowerCase()) return [];
+      const target = fields.base && typeof fields.base === "object" ? string((fields.base as Record<string, unknown>).ref) : "";
+      return [{ ...this.#pull(item), base: target }];
+    });
   }
 
-  async openPullRequest(fullName: string, input: { head: string; base: string; title: string; body: string; draft?: boolean }): Promise<{ url: string; number: number; created: boolean; draft: boolean }> {
+  async openBranchPullRequest(fullName: string, head: string): Promise<{ url: string; number: number; draft: boolean } | null> {
+    const open = (await this.#openFrom(fullName, head))[0];
+    return open ? { url: open.url, number: open.number, draft: open.draft } : null;
+  }
+
+  async openPullRequest(fullName: string, input: { head: string; base?: string; title: string; body: string; draft?: boolean }): Promise<{ url: string; number: number; created: boolean; draft: boolean }> {
     const unavailable = new RunnerError(502, "GitHub could not open or find the pull request. Look at the repository before asking again");
-    const creation = await this.#send("POST", `/repos/${fullName}/pulls`, { title: input.title, head: input.head, base: input.base, body: input.body, ...(input.draft ? { draft: true } : {}) });
+    const open = await this.#openFrom(fullName, input.head).catch(error => {
+      if (error instanceof RunnerError && (error.status === 409 || error.status === 429)) throw error;
+      throw new RunnerError(502, `GitHub could not list ${input.head}'s open pull requests, so nothing was opened. Try again later`);
+    });
+    const named = (pull: { number: number; url: string; base: string }) => `${fullName}#${pull.number} against ${pull.base || "an unknown base"} (${pull.url})`;
+    if (input.base === undefined && open.length > 1) {
+      throw new RunnerError(409, `${input.head} has ${open.length} open pull requests: ${open.map(named).join(", ")}. Nothing was opened or changed: give base to say which one`);
+    }
+    const same = input.base === undefined ? open[0] : open.find(pull => pull.base === input.base);
+    if (same) return this.#settlePull(fullName, same, input, unavailable);
+    if (open[0]) {
+      throw new RunnerError(409, `${input.head} already has an open pull request against another base: ${named(open[0])}. Nothing was opened: `
+        + `leave base out or give base ${open[0].base} to use that one, or close it before opening one against ${input.base}`);
+    }
+    const base = input.base ?? await this.defaultBranch(fullName);
+    if (base === input.head) throw new RunnerError(400, "The pull request base must differ from the pushed branch");
+    const creation = await this.#send("POST", `/repos/${fullName}/pulls`, { title: input.title, head: input.head, base, body: input.body, ...(input.draft ? { draft: true } : {}) });
     if (!creation) throw unavailable;
     const made = await this.#answer(creation, 1024 * 1024);
     if (creation.status === 200 || creation.status === 201) {
@@ -500,10 +551,15 @@ export class GitHubApi {
     if (input.draft && /draft pull requests? (?:are|is) not supported|draft.*not (?:supported|available|enabled)/.test(refusal)) {
       throw new RunnerError(422, "GitHub refused a draft pull request for this repository; open it without draft: true");
     }
-    const owner = fullName.split("/")[0]!;
-    const found = (await this.get(`/repos/${fullName}/pulls?state=open&head=${encodeURIComponent(`${owner}:${input.head}`)}&base=${encodeURIComponent(input.base)}`)).value;
-    if (!Array.isArray(found) || !found[0]) this.#refused(creation, made, `GitHub did not open a pull request in ${fullName}`);
-    const { node, ...open } = this.#pull(found[0]);
+    const found = (await this.#openFrom(fullName, input.head)).find(pull => pull.base === base);
+    if (!found) this.#refused(creation, made, `GitHub did not open a pull request in ${fullName}`);
+    return this.#settlePull(fullName, found, input, unavailable);
+  }
+
+  async #settlePull(fullName: string, found: { url: string; number: number; draft: boolean; node: unknown }, input: { title: string; body: string; draft?: boolean }, unavailable: RunnerError):
+  Promise<{ url: string; number: number; created: boolean; draft: boolean }> {
+    const { node, url, number, draft } = found;
+    const open = { url, number, draft };
     if (input.draft !== false || !open.draft) return { ...open, created: false };
     if (typeof node !== "string" || !/^[A-Za-z0-9_=-]{1,200}$/.test(node)) throw unavailable;
     const patched = await fetch(`${API}/repos/${fullName}/pulls/${open.number}`, { method: "PATCH", redirect: "manual", signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),

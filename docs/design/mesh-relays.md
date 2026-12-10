@@ -133,7 +133,9 @@ the host that uses the relay says whom it should carry.
   person has a role, not turned off there. Its person's own come first; at most 1,024 (`meshLimits.relayVouched`),
   which fits a message.
 - **To whom**: every host, of its person or of a member of one of its workspaces, whose signed address names, as its
-  relay, one of the relays its workspaces chose (a workspace that keeps the default names none of its own). A host
+  relay, one of the relays its workspaces chose (a workspace that keeps the default names none of its own). A
+  member's host turned off in a workspace isn't sent it for that workspace's sake, as it isn't listened to there
+  (#706); it still is where another workspace the two share chose relays of its own and it isn't off there. A host
   that serves a relay uses it as its home where a workspace names it ([above](#a-workspaces-relays)), so its address
   is how the others find it. A host that only uses that relay answers `404`, and isn't asked again for half an hour.
 - **When**: at start, after each pull that changed a log, and every minute, sending only where what it would send

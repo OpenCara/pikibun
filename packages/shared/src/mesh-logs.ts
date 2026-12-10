@@ -624,7 +624,7 @@ export class MeshLogs {
       const next = current !== workspace ? current : state.successors.join(" or ");
       throw new MeshError(409, `That workspace continues as ${next}, which its first owner handed it to: ask one of its owners or admins for its new link`);
     }
-    if (peerTurnedOff(state, request.person, peer)) throw new MeshError(403, PEER_OFF);
+    if (await this.deviceOff(state, request.person, peer)) throw new MeshError(403, PEER_OFF);
     const { person } = await this.me();
     const mine = state.roles[person];
     const open = (mine === "owner" || mine === "admin") && state.settings[JOIN_REQUESTS_SETTING] === "on";
@@ -691,10 +691,13 @@ export class MeshLogs {
     const workspace = await this.current(request.workspace);
     const state = await this.store.workspace(workspace);
     let manager: string | undefined;
+    let off = false;
     for (const [member, role] of Object.entries(state?.roles ?? {})) {
-      if ((role === "owner" || role === "admin") && !peerTurnedOff(state!, member, peer)
-        && (await this.store.user(member))?.devices.some(device => device.key === peer && (device.kind === "browser") === proven)) manager = member;
+      if ((role !== "owner" && role !== "admin") || !(await this.store.user(member))?.devices.some(device => device.key === peer && (device.kind === "browser") === proven)) continue;
+      if (await this.deviceOff(state, member, peer)) off = true;
+      else manager = member;
     }
+    if (off && !manager) throw new MeshError(403, PEER_OFF);
     if (!state || !manager) throw new MeshError(403, "Only the devices of a workspace's owners and admins are told who asked to join it");
     return this.#serialised(workspace, async () => {
       const kept = (await this.#keptRequests(workspace)).filter(item => !state.roles[item.person]);
@@ -1347,7 +1350,10 @@ export class MeshLogs {
   }
 
   async deviceListings(workspace: string, device: string): Promise<DeviceListing[]> {
-    const state = await this.#workspace(workspace);
+    return this.#listings(await this.#workspace(workspace), device);
+  }
+
+  async #listings(state: WorkspaceLogState, device: string): Promise<DeviceListing[]> {
     const found: DeviceListing[] = [];
     for (const member of [...new Set([...Object.keys(state.roles), ...Object.keys(state.grants)])].sort()) {
       const listed = (await this.store.user(member))?.devices.find(item => item.key === device);
@@ -1358,6 +1364,14 @@ export class MeshLogs {
 
   async devicePeople(workspace: string, device: string): Promise<string[]> {
     return (await this.deviceListings(workspace, device)).map(item => item.person);
+  }
+
+  async deviceOff(state: WorkspaceLogState | undefined, person: string, device: string): Promise<boolean> {
+    if (!state?.peerWrites?.[peerSettingKey(device)]?.length) return false;
+    if ((await this.store.user(person))?.devices.some(item => item.key === device)) return peerTurnedOff(state, person, device);
+    const listed = await this.#listings(state, device);
+    const holder = deviceHolder(listed);
+    return holder ? peerTurnedOff(state, holder, device) : listed.some(item => peerTurnedOff(state, item.person, device));
   }
 
   async deviceOwner(workspace: string, device: string): Promise<string | undefined> {

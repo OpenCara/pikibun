@@ -82,8 +82,24 @@ network.
   device), nor given what a host set aside for it from one of the workspace's sessions (a parcel), nor shown the
   workspace's sessions in its person's notification feed or pushed them. And the workspace's hosts send it nothing
   of the workspace either: no lent calls, no Git traffic through it, no skill bundles asked of it, no copy of the
-  workspace's database, and no notification of the workspace's sessions (findings 133 and 137 of #654). The device
-  keeps its person's other networks, and what it was given before. **Turn on** undoes it.
+  workspace's database, and no notification of the workspace's sessions (findings 133 and 137 of #654). That holds
+  whether it asks for its own person or as a host another member lets act for them: the workspace's database, its
+  memory and schedules included, answers neither (#706). The device keeps its person's other networks, and what it
+  was given before. **Turn on** undoes it.
+- **One gate, and a test that walks every request.** A host's handlers that answer a peer about a workspace get the
+  workspace's state through one function (`#reached` in `apps/runner/src/mesh/sessions.ts`), which takes the asking
+  device and the person it asks for, and refuses with `PEER_OFF` where the device is turned off there. Whose device
+  it is comes from one place too (`deviceOff` in `packages/shared/src/mesh-logs.ts`): the person asked for where
+  their log lists it, and otherwise its holder (below, where more than one member's log lists it), or any member
+  whose log lists it and has it turned off where it has none, so a host acting for a member who trusts it is judged
+  as its own person's device, and a member who lists another's host and writes it off as their own turns nothing
+  off. Requests to join, and who asked, use the same
+  (`join-ask`, `join-asks`, `join-refuse`). `tests/mesh-networks.test.ts` asks a host every type of `MeshRequest`
+  from a device turned off, for its own person and for another member who lets it act for them, and expects
+  `PEER_OFF` or an exception it lists with its reason: requests the endpoint answers itself, the log's own requests
+  (which answer a turned-off device as one that reads nothing of the log), requests that name a person's log or a
+  secret rather than a workspace, and those a device asks for its own person only, which refuse another's before
+  any workspace is read. A request type added later fails that test until someone decides which it is.
 - **What turning off doesn't do yet**: the apps still list a turned-off host's sessions in the workspace, and a
   person may still start one there or message one, from their own device; only the hosts leave it out. Whether the
   apps should too, for its own person as well, is the owner's to decide.
@@ -237,7 +253,9 @@ fetching the asker's log, a log fetched for a device it doesn't list forgotten, 
 that is refused or expires, sixteen fetches a network in ten minutes, a device two members' logs list taken as
 the one's where its key signed (an admin who lists the owner's host takes nothing from her), as nobody's where it
 signed in neither or in both, with a refusal that names both members and where it signed, and the network's rows
-saying so, a host that says it let the asker into
+saying so, a host turned off that a member lets act for them refused the workspace's database as its own person's
+device is, every type of request walked as a turned-off device for its own person and for another, a host that
+says it let the asker into
 another workspace passed over, with that workspace forgotten, and an old link to a workspace handed over refused
 with what it continues as; a host's networks as the core reads them, and the changes its command channel signs, a
 member's read-only; the server's console turning a device off, which its relay then refuses; the app's routes, on

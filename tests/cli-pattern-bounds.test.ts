@@ -57,7 +57,7 @@ test("a pattern sees arguments of at most 4096 characters and output of at most 
 
 test("a definition carries at most 32 patterns of at most 256 characters, hints' output patterns included", () => {
   for (const definition of bundledCliDefinitions) assert.ok(cliPatternCount(definition) <= cliDefinitionLimits.patterns, definition.name);
-  assert.equal(cliPatternCount(ghDefinition), 5);
+  assert.equal(cliPatternCount(ghDefinition), 6);
   const plain = JSON.parse(JSON.stringify(ghDefinition)) as CliDefinition;
   const refusals = (count: number) => Array.from({ length: count }, (_, index) => ({ words: ["x"], argPattern: `p${index}`, reason: "x" }));
   const hints = (count: number) => Array.from({ length: count }, (_, index) => ({ outputPattern: `p${index}`, hint: "x" }));

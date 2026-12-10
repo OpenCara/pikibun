@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
+import { runnerModels } from "../apps/runner/src/provider.js";
 import { runMeshCommand } from "../apps/runner/src/mesh/control.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
@@ -13,7 +15,9 @@ import { ApiError } from "../packages/client/src/api.js";
 import { createMeshDoor } from "../packages/client/src/mesh-api.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
-import { decodeMeshCode, decodeNetworkLink, encodeNetworkLink, parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh.js";
+import { decodeMeshCode, decodeNetworkLink, encodeNetworkLink, meshEndpointRequestTypes, meshRequestTypes, parseMeshRequest, parseMeshResponse, type MeshModel, type MeshRequest } from "../packages/shared/src/mesh.js";
+import { newSessionId } from "../packages/shared/src/mesh-asks.js";
+import { servedHostKey } from "../packages/shared/src/mesh-trust.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { randomBytes } from "node:crypto";
 import { JOIN_REQUESTS_SETTING, SHARED_DEVICE, sharedDevice } from "../packages/shared/src/mesh-logs.js";
@@ -23,9 +27,13 @@ import type { ConsoleNetwork } from "../packages/shared/src/mesh-console.js";
 import { consolePage } from "../packages/shared/src/mesh-console-page.js";
 import { outranks, peerEntries, peerOfKey, peerSettingKey, peerState, PEER_OFF } from "../packages/shared/src/mesh-peers.js";
 import type { WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
+import { bash, git } from "./helpers/workspaces.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
 const bounded = { timeout: 120_000 };
+const serving = { timeout: 180_000, skip: process.platform !== "win32" && git && bash ? false : "a session on a host without the sandbox needs a POSIX host with git and bash" };
+const faux = { provider: "faux", modelId: "faux-1" };
+const fauxModel: MeshModel = { ...faux, name: "Deterministic test provider" };
 
 setTimeout(() => { process.stderr.write("tests/mesh-networks.test.ts: still running after 300s\n"); process.exit(1); }, 300_000).unref();
 after(() => { setTimeout(() => { process.stderr.write("tests/mesh-networks.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
@@ -37,9 +45,18 @@ async function temporary(t: TestContext): Promise<string> {
   return directory;
 }
 
-async function host(t: TestContext, name: string): Promise<HostMesh & { directory: string }> {
+async function host(t: TestContext, name: string, serves = false): Promise<HostMesh & { directory: string }> {
   const where = await temporary(t);
-  const mesh = await HostMesh.start(where, { ...loopback, name });
+  const mesh = await HostMesh.start(where, {
+    ...loopback, name,
+    ...(serves ? {
+      sessions: (authority, device) => new RunnerRuntime({
+        directory: join(where, "mesh", "runner"), device,
+        models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+        runner: { allowFaux: true, unsandboxed: true },
+      }, authority),
+    } : {}),
+  });
   t.after(() => mesh.close());
   await mesh.logs.set("name", name);
   return Object.assign(mesh, { directory: where });
@@ -149,6 +166,179 @@ test("a device turned off in a workspace neither asks to join it nor is told who
   await assert.rejects(asks(), (error: unknown) => refused(403)(error) && (error as Error).message === PEER_OFF, "a device turned off asks the workspace nothing, not even whether it is in");
   await assert.rejects(told(), refused(403), "and an admin's device turned off isn't told who asked to join");
   assert.equal((await fay.logs.joinRequests(ws)).requests.length, 0);
+});
+
+test("a host turned off in a workspace isn't answered by the workspace's database, for its own person nor for a member who lets it act for them", bounded, async t => {
+  const [fay, ada, gus] = await Promise.all([host(t, "Fay"), host(t, "Ada"), host(t, "Gus")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await joined(fay, ada, ws, "member");
+  await joined(fay, gus, ws, "member");
+  await ada.logs.set(servedHostKey(gus.device), true);
+  await until(async () => { await fay.logs.pull(ada.address(), [ada.person]); return fay.logs.store.user(ada.person); }, user => user?.settings[servedHostKey(gus.device)] === true,
+    "the owner's host hearing that Ada lets Gus's host act for her");
+  await until(async () => fay.logs.store.user(gus.person), user => !!user?.devices.some(device => device.key === gus.device), "the owner's host holding Gus's log");
+  const copy = (person: string) => gus.endpoint.ask(fay.address(), { type: "database", person, workspace: ws, action: "copy" }, "session");
+  const note = (person: string) => gus.endpoint.ask(fay.address(), { type: "database", person, workspace: ws, action: "memory-note", body: true }, "session", { body: { text: "Remember this" } });
+  assert.deepEqual([(await copy(ada.person)).status, (await copy(gus.person)).status], [200, 200], "a host reads the database's copy for its person, and for a member who lets it act for her");
+
+  await fay.logs.setPeer(ws, gus.device, "inactive");
+  const off = (error: unknown) => refused(403)(error) && (error as Error).message === PEER_OFF;
+  await assert.rejects(copy(ada.person), off, "turned off, it reads nothing of the database for the member who trusts it");
+  await assert.rejects(note(ada.person), off, "and writes nothing there for her");
+  await assert.rejects(copy(gus.person), off, "nor for its own person");
+
+  await fay.logs.setPeer(ws, gus.device, null);
+  assert.equal((await copy(ada.person)).status, 200, "turned on, it is answered again");
+});
+
+interface Said { status: number; error?: string; answer?: unknown }
+
+async function said(asking: Promise<unknown>): Promise<Said> {
+  try {
+    const answer = await asking as { type?: string; status?: number; error?: string; reason?: string; body?: unknown };
+    if (answer.type === "error") return { status: answer.status!, ...(answer.error ? { error: answer.error } : {}) };
+    if (answer.type === "end") return { status: answer.status!, ...(answer.reason ? { error: answer.reason } : {}) };
+    const error = answer.type === "session" ? (answer.body as { error?: unknown } | null)?.error : undefined;
+    return { status: typeof answer.status === "number" ? answer.status : 200, ...(typeof error === "string" ? { error } : {}), answer };
+  } catch (error) {
+    if (error instanceof MeshError) return { status: error.status, error: error.message };
+    throw error;
+  }
+}
+
+type Expected = "off" | { because: string; said: (said: Said) => boolean };
+interface Walked { ask?: (person: string) => Promise<Said>; own: Expected; other: Expected }
+
+test("a device turned off in a workspace is refused every request about it, as its own person's and acting for another member, or the request is listed here with why", serving, async t => {
+  const [fay, ada, gus] = await Promise.all([host(t, "Fay", true), host(t, "Ada"), host(t, "Gus")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await joined(fay, ada, ws, "member");
+  await joined(fay, gus, ws, "admin");
+  await fay.logs.setWorkspace(ws, JOIN_REQUESTS_SETTING, "on");
+  await fay.sessions.share(ws, true);
+  await ada.logs.set(servedHostKey(gus.device), true);
+  await until(async () => { await fay.logs.pull(ada.address(), [ada.person]); return fay.logs.store.user(ada.person); }, user => user?.settings[servedHostKey(gus.device)] === true,
+    "the owner's host hearing that Ada lets Gus's host act for her");
+  await until(async () => fay.logs.store.user(gus.person), user => !!user?.devices.some(device => device.key === gus.device), "the owner's host holding Gus's log");
+  await until(() => gus.logs.store.workspace(ws), state => state?.offers.some(offer => offer.answer === "accepted") === true, "Gus's host hearing that the owner's host is shared");
+  const session = newSessionId();
+  await gus.sessions.startAt(fay.address(), { workspace: ws, session, title: "Gus's session", model: faux });
+  const set = await gus.sessions.actAt(fay.address(), session, "backup", { to: gus.device, conversationOnly: true });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  const parcel = (set.body as { parcel: string }).parcel;
+  await fay.logs.setPeer(ws, gus.device, "inactive");
+
+  const to = fay.address();
+  const asks = (request: MeshRequest, body?: unknown) => {
+    assert.ok(parseMeshRequest(request), `${request.type} is a request a host takes`);
+    return said(gus.endpoint.request(to, request, body === undefined ? {} : { body }).then(found => found.response));
+  };
+  const refusedWith = (status: number) => (answer: Said) => answer.status === status;
+  const ownOnly: Expected = { because: "a device asks this for its own person only: one acting for another member is refused before any workspace is read", said: refusedWith(403) };
+  const unreadLog: Expected = { because: "a device turned off is none of the workspace's log's readers, so it is answered as one that may read nothing of it", said: refusedWith(404) };
+  const repository = "0123456789abcdef";
+  const through = (person: string) => ({ person, workspace: ws, session, owner: person, repository });
+  const code = await gus.logs.enrolCode();
+  const walk: Record<MeshRequest["type"], Walked> = {
+    ping: { own: { because: "the endpoint answers it before any host does: it names no workspace", said: () => true }, other: { because: "as for its own person", said: () => true } },
+    challenge: { own: { because: "the endpoint answers it to prove a connection's key: it names no workspace", said: () => true }, other: { because: "as for its own person", said: () => true } },
+    device: { own: { because: "the endpoint answers it to prove a connection's key: it names no workspace", said: () => true }, other: { because: "as for its own person", said: () => true } },
+    logs: {
+      ask: () => asks({ type: "logs", logs: [ws] }),
+      own: { because: "it may name other logs too: it is answered, and gives nothing of a workspace's log to a device turned off in it", said: answer => answer.status === 200 && !(ws in ((answer.answer as { summaries?: object }).summaries ?? {})) },
+      other: { because: "it names no person: as for its own", said: answer => answer.status === 200 && !(ws in ((answer.answer as { summaries?: object }).summaries ?? {})) },
+    },
+    "log-ids": { ask: () => asks({ type: "log-ids", log: ws }), own: unreadLog, other: unreadLog },
+    "log-ops": { ask: () => asks({ type: "log-ops", log: ws, ids: [ws] }), own: unreadLog, other: unreadLog },
+    "log-changed": {
+      ask: () => asks({ type: "log-changed", logs: [ws], address: gus.address() }),
+      own: { because: "it may name other logs too: it is taken, and nothing is fetched from a device for a workspace it is turned off in", said: refusedWith(200) },
+      other: { because: "it names no person: as for its own", said: refusedWith(200) },
+    },
+    kept: {
+      ask: () => asks({ type: "kept" }),
+      own: { because: "it lists the workspaces whose logs the device reads, which leaves out one it is turned off in", said: answer => answer.status === 403 || !((answer.answer as { logs?: string[] }).logs ?? []).includes(ws) },
+      other: { because: "it names no person: as for its own", said: answer => answer.status === 403 || !((answer.answer as { logs?: string[] }).logs ?? []).includes(ws) },
+    },
+    enrol: {
+      ask: () => asks({ type: "enrol", secret: "x".repeat(32), kind: "host", name: "Gus's" }),
+      own: { because: "a code from one of a person's devices adds a device to that person's log, which is no workspace's", said: answer => answer.status >= 400 },
+      other: { because: "it names no person: as for its own", said: answer => answer.status >= 400 },
+    },
+    join: {
+      ask: person => asks({ type: "join", secret: "x".repeat(32), person, address: gus.address() }),
+      own: { because: "an invitation's secret, which an owner or admin gave, lets a person in; a device of theirs turned off still reads nothing of the log", said: answer => answer.status >= 400 },
+      other: { because: "as for its own person: the secret is what is checked", said: answer => answer.status >= 400 },
+    },
+    adopt: {
+      ask: () => asks({ type: "adopt", secret: "x".repeat(32), code }),
+      own: { because: "a host is added to a person's devices by a code, which names no workspace", said: answer => answer.status >= 400 },
+      other: { because: "it names no person: as for its own", said: answer => answer.status >= 400 },
+    },
+    "host-token": {
+      ask: () => asks({ type: "host-token", proof: "x".repeat(43) }),
+      own: { because: "a host gives its token to its own person's devices, about the host and not a workspace", said: answer => answer.status >= 400 },
+      other: { because: "it names no person: as for its own", said: answer => answer.status >= 400 },
+    },
+    "join-ask": { ask: person => asks({ type: "join-ask", workspace: ws, person, address: gus.address() }), own: "off", other: "off" },
+    "join-asks": { ask: () => asks({ type: "join-asks", workspace: ws }), own: "off", other: "off" },
+    "join-refuse": { ask: () => asks({ type: "join-refuse", workspace: ws, person: ada.person }), own: "off", other: "off" },
+    "relay-vouch": {
+      ask: () => asks({ type: "relay-vouch", relay: "https://relay.example.com/", devices: [] }),
+      own: { because: "a relay's host takes vouches from the devices it would carry for a workspace that names the relay, which leave out one turned off there (relayVouchers, in tests/mesh-relay.test.ts); this host serves no relay", said: refusedWith(404) },
+      other: { because: "it names no person: as for its own", said: refusedWith(404) },
+    },
+    sessions: { ask: person => asks({ type: "sessions", person, workspace: ws }), own: "off", other: ownOnly },
+    "session-create": { ask: person => asks({ type: "session-create", person, workspace: ws, session: newSessionId(), title: "Another", model: faux }), own: "off", other: ownOnly },
+    session: { ask: person => asks({ type: "session", person, session, action: "view" }), own: "off", other: ownOnly },
+    "session-watch": {
+      ask: person => said(gus.endpoint.watch(to, { type: "session-watch", person, session }, () => {}, { signal: AbortSignal.timeout(20_000) })),
+      own: "off", other: ownOnly,
+    },
+    "sessions-changed": {
+      ask: () => asks({ type: "sessions-changed", workspace: ws }),
+      own: { because: "a host answers it to no device: hosts ask the hosts that run sessions for them", said: refusedWith(404) },
+      other: { because: "it names no person: as for its own", said: refusedWith(404) },
+    },
+    own: {
+      ask: person => asks({ type: "own", person, action: "host" }),
+      own: { because: "a host answers its own person's devices only, about that person rather than a workspace; bringing former sessions into a workspace checks the device (bringFormer)", said: refusedWith(404) },
+      other: { because: "as for its own person", said: refusedWith(404) },
+    },
+    notifications: {
+      ask: person => asks({ type: "notifications", person, action: "push", body: true }, { workspace: ws, session, kind: "finished", title: "Done" }),
+      own: "off", other: ownOnly,
+    },
+    through: { ask: person => asks({ type: "through", action: "check", ...through(person) }), own: "off", other: "off" },
+    relay: { ask: person => said(gus.endpoint.pipe(to, { type: "relay", service: "info-refs", ...through(person) })), own: "off", other: "off" },
+    bundle: { ask: person => asks({ type: "bundle", person, workspace: ws, digest: "x".repeat(43) }), own: "off", other: ownOnly },
+    parcel: { ask: person => asks({ type: "parcel", person, id: parcel }), own: "off", other: ownOnly },
+    lent: { ask: person => asks({ type: "lent", person, workspace: ws, offer: repository, action: "mcp-tools" }), own: "off", other: "off" },
+    between: { ask: person => asks({ type: "between", person, workspace: ws, action: "list", body: true }, {}), own: "off", other: "off" },
+    database: { ask: person => asks({ type: "database", person, workspace: ws, action: "copy" }), own: "off", other: "off" },
+    share: {
+      ask: () => asks({ type: "share", session, secret: "x".repeat(43), action: "view" }),
+      own: { because: "a link's secret is what is checked: whoever holds it reads that one session, with a device or none", said: answer => answer.status >= 400 },
+      other: { because: "it names no person: as for its own", said: answer => answer.status >= 400 },
+    },
+  };
+  assert.deepEqual(Object.keys(walk).sort(), [...meshRequestTypes].sort(), "every request type a host takes is decided here");
+  for (const type of meshRequestTypes) {
+    const walked = walk[type];
+    if (!walked.ask) {
+      assert.ok((meshEndpointRequestTypes as readonly string[]).includes(type), `${type} is asked here, unless the endpoint answers it`);
+      continue;
+    }
+    for (const [whose, person, expected] of [["its own person", gus.person, walked.own], ["another member", ada.person, walked.other]] as const) {
+      const answer = await walked.ask(person);
+      const shown = `${type}, asked for ${whose}: ${JSON.stringify(answer).slice(0, 300)}`;
+      if (expected === "off") assert.deepEqual([answer.status, answer.error], [403, PEER_OFF], shown);
+      else {
+        assert.ok(expected.because.length > 0 && expected.said(answer), `${shown} (listed because ${expected.because})`);
+        assert.notEqual(answer.error, PEER_OFF, `${shown}: refused as turned off, so it is no longer an exception`);
+      }
+    }
+  }
 });
 
 test("someone asks to join a workspace by its network's link, and an owner or admin lets them in or refuses", bounded, async t => {
@@ -282,6 +472,12 @@ test("a device more than one member's log lists is the member's in whose log the
   assert.equal(await fay.logs.deviceOwner(ws, fay.device), fay.person, "the owner keeps her host: its key signed in her log, and never in the admin's");
   assert.equal(await ada.logs.deviceOwner(ws, fay.device), fay.person, "and the admin's host takes it as the owner's too");
   await assert.rejects(ada.logs.setPeer(ws, fay.device, "inactive"), refused(403), "so the admin who listed the owner's key turns it off neither as hers nor as the first owner's");
+  await ada.logs.setWorkspace(ws, peerSettingKey(fay.device), { state: "inactive" });
+  await fay.logs.pull(ada.address(), [ws]);
+  const written = await until(() => fay.logs.store.workspace(ws), state => (state?.peerWrites?.[peerSettingKey(fay.device)]?.length ?? 0) > 0, "the owner's host hearing the admin's own setting");
+  assert.equal(peerState(written, ada.person, fay.device), "inactive", "as the device the admin's log lists, she may write it off");
+  assert.equal(await fay.logs.deviceOff(written, gus.person, fay.device), false, "but it isn't hers, so a host asked by it for another member takes it as on");
+  assert.equal(await fay.logs.deviceOff(written, fay.person, fay.device), false, "as it does for the owner herself");
   await fay.logs.setPeer(ws, fay.device, "inactive");
   await fay.logs.setPeer(ws, fay.device, null);
 
