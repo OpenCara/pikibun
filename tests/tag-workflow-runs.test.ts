@@ -66,7 +66,7 @@ test("git_push's result for a tag names the runs it started, or says to look bef
     "Workflow runs the tag started, so don't start them by hand:",
     "- Release pikibun (npm) (queued): https://github.com/owner/repo/actions/runs/1",
   ].join("\n"));
-  assert.match(pushSummary(tag, undefined, { runs: [], waitedSeconds: 25 }), /No workflow run for cli-v1\.0\.0 had started 25 seconds after the push\. .*look again \(gh run list --branch cli-v1\.0\.0\) before starting it by hand/);
+  assert.match(pushSummary(tag, undefined, { runs: [], waitedSeconds: 25 }), /No workflow run for cli-v1\.0\.0 had started 25 seconds after the push\. If a workflow runs on this tag \(a release's\), it may start later: look again \(gh run list --branch cli-v1\.0\.0\) before starting it by hand/);
   assert.match(pushSummary({ ...tag, outcome: "up-to-date" }, undefined, { runs: [], waitedSeconds: 0 }), /already exists[^]*No workflow run for cli-v1\.0\.0 is listed: look/);
   assert.match(pushSummary(tag, undefined, { runs: [], waitedSeconds: 0, error: "GitHub didn't list the repository's workflow runs to the credential this host uses" }),
     /Couldn't see whether it started a workflow run \(GitHub didn't list .*\): look \(gh run list --branch cli-v1\.0\.0\) before starting its workflow by hand/);

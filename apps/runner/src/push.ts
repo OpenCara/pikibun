@@ -149,7 +149,7 @@ export function tagRunsLines(tag: string, found: NonNullable<PushCompletionResul
   if (found.error !== undefined) return [`Couldn't see whether it started a workflow run (${found.error}): look (${look}) before starting its workflow by hand on the tag.`];
   if (found.runs.length > 0) return [`Workflow runs the tag started, so don't start them by hand:`, ...found.runs.slice(0, 10).map(run => `- ${run.name} (${run.status}): ${run.url}`)];
   return [found.waitedSeconds > 0
-    ? `No workflow run for ${tag} had started ${found.waitedSeconds} seconds after the push. A tag pushed with a person's credential starts its workflow, sometimes later than that: look again (${look}) before starting it by hand on the tag.`
+    ? `No workflow run for ${tag} had started ${found.waitedSeconds} seconds after the push. If a workflow runs on this tag (a release's), it may start later: look again (${look}) before starting it by hand on the tag.`
     : `No workflow run for ${tag} is listed: look (${look}) before starting its workflow by hand on the tag.`];
 }
 
