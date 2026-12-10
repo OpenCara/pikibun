@@ -7,6 +7,8 @@ name: Release pikibun (npm)
 # (managed packages, docs/design/extension-loading.md). The other release lines are in release-check.yml.
 # npm auth: a trusted publisher on npmjs.com for this workflow file (release.yml, keep its name) and environment
 # `release`, or an NPM_TOKEN secret.
+# A run for a version npm has already (a second run of the tag, queued behind the first) publishes nothing and passes:
+# release-check.yml says why, and the publish step looks again, as npm may show a new version a little late.
 on:
   push:
     tags: ["cli-v*.*.*"]
@@ -26,6 +28,7 @@ jobs:
   # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
     needs: check
+    if: needs.check.outputs.released != 'true'
     permissions:
       contents: read
       actions: read
@@ -33,6 +36,7 @@ jobs:
 
   npm:
     needs: [check, ci]
+    if: needs.check.outputs.released != 'true'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -64,8 +68,15 @@ jobs:
         env:
           PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
         run: node scripts/relay-token.mjs --required
+      - name: npm has this version already
+        id: published
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-published.mjs cli- "$VERSION"
       # prepublishOnly checks the shrinkwrap and builds dist.
       - name: Publish pikibun
+        if: steps.published.outputs.released != 'true'
         working-directory: packages/cli
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

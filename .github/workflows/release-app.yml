@@ -19,6 +19,12 @@ name: Release app
 # A release is a run on its tag: pushed, or started by hand on the tag (Actions → Release app → Run workflow, "Use
 # workflow from" the tag), for a tag whose push started nothing. A run by hand on a branch releases nothing.
 #
+# A run on a tag whose GitHub release has every platform's package and signature already (a second run of the tag,
+# queued behind the first) builds and releases nothing and passes (release-check.yml). Released means all of them, not
+# the release alone: a release that failed part way is finished by a run on its tag, or by "Re-run failed jobs", which
+# keeps the first answer. iOS, which only TestFlight shows, is released again by starting this by hand on the tag with
+# force, which builds every platform and replaces the release's packages.
+#
 # Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
 # for review (a draft's pushes would each start every platform's build; run it by hand on a draft's branch); so does a
 # run by hand. Each job builds its Rust with huacnlee/cargo, from the crates the last release's run kept in the
@@ -62,6 +68,11 @@ on:
       - scripts/app-version.mjs
       - packages/tui/**
   workflow_dispatch:
+    inputs:
+      force:
+        description: On a tag, release even where its GitHub release has every platform's package already.
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -79,10 +90,11 @@ jobs:
     uses: ./.github/workflows/release-check.yml
     with:
       prefix: app-
+      force: ${{ inputs.force == true }}
 
   # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && needs.check.outputs.released != 'true'
     needs: check
     permissions:
       contents: read
@@ -91,7 +103,7 @@ jobs:
 
   windows:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: windows-latest
     # Long enough for a release's signing request to wait for its approval in SignPath.
     timeout-minutes: 270
@@ -253,7 +265,7 @@ jobs:
 
   macos:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: macos-latest # Apple silicon: Native Shell publishes its macOS CLI and runtime for arm64.
     timeout-minutes: 75
     environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
@@ -435,7 +447,7 @@ jobs:
   # github-release's needs and the Linux update it signs, to bring them back.
 #  linux:
 #    needs: [check, ci]
-#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
 #    runs-on: ubuntu-latest
 #    timeout-minutes: 60
 #    steps:
@@ -508,7 +520,7 @@ jobs:
 #
 #  android:
 #    needs: [check, ci]
-#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
 #    runs-on: ubuntu-latest # With the Android SDK (ANDROID_HOME), its NDK and a JDK, which packaging needs.
 #    timeout-minutes: 60
 #    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
@@ -643,7 +655,7 @@ jobs:
   # the `remote-notification` background mode; the `aps-environment` entitlement comes from the provisioning profile.
   ios:
     needs: [check, ci]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 90
     environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
@@ -861,7 +873,7 @@ jobs:
 #  # computer than its job's fails here, and again where it is packed.
 #  tui-host:
 #    needs: [check, ci]
-#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
+#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
 #    strategy:
 #      fail-fast: false
 #      matrix:
@@ -1118,7 +1130,7 @@ jobs:
 
   # One release for every platform's files; a re-run replaces them.
   github-release:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && needs.check.outputs.released != 'true'
     needs: [check, windows, macos] # linux, android: paused for now
     runs-on: ubuntu-latest
     environment: release
