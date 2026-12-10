@@ -77,18 +77,19 @@ jobs:
         run: node packages/cli/scripts/shrinkwrap.mjs --check
       # oxlint's correctness rules, as .oxlintrc.json sets them; any finding fails.
       - run: pnpm lint
-      # Comments in sources and drifting pins, the most common failures: checked here as well as in the tests job, so they
-      # fail within minutes. `pnpm check:fast` runs the same before a push.
-      - run: pnpm check:comments
-      - run: node --import tsx --test tests/pinned-dependencies.test.ts
+      # The rules the repository keeps in tests that only read its files (comments in sources, drifting pins, conflict
+      # markers, the macOS and Windows list, the package and authority boundaries and the rest: `check:rules` in
+      # package.json), so they fail within minutes. `pnpm check:fast` runs the same, with lint, before a push.
+      - run: pnpm check:rules
       - run: pnpm typecheck
       # The sandbox's Python programs: Ruff and Pyright, from npm (embedded as checked by tests/sandbox-python.test.ts).
       - run: pnpm python:check
 
   # The tests, in the Linux sandbox and against Postgres, split over parallel jobs: the tests were one job of 8-11
   # minutes, the run's critical path (docs/design/ci-tests.md). Four shards share tests/*.test.ts by the time each file
-  # took (tests/timings.json, through scripts/test-shards.mjs), and `sandbox` runs the sandboxes' shared cases. The two
-  # tests the `checks` job runs (no comments, pinned dependencies) aren't run again here.
+  # took (tests/timings.json, through scripts/test-shards.mjs), and `sandbox` runs the sandboxes' shared cases. The tests
+  # of the `checks` job that read only the repository's files (no comments, pinned dependencies, conflict markers, the
+  # platforms list) aren't run again here; its other rule tests run here too, for their coverage.
   tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -143,7 +144,7 @@ jobs:
             files=tests/sandbox-conformance.test.ts
           else
             files=$(node scripts/test-shards.mjs pick "$SHARD" \
-              $(ls tests/*.test.ts | grep -vxE 'tests/(sandbox-conformance|no-comments|pinned-dependencies)\.test\.ts'))
+              $(ls tests/*.test.ts | grep -vxE 'tests/(sandbox-conformance|no-comments|pinned-dependencies|no-conflict-markers|platform-tests)\.test\.ts'))
           fi
           echo "$files"
           node --import tsx --test --experimental-test-coverage --test-coverage-include='apps/**' \
@@ -266,7 +267,66 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts tests/mesh.test.ts tests/mesh-logs.test.ts tests/mesh-sessions.test.ts tests/mesh-transport.test.ts tests/mesh-client.test.ts tests/mesh-browser.test.ts tests/mesh-app.test.ts tests/mesh-host-alone.test.ts tests/mesh-import.test.ts tests/host-cli.test.ts tests/mesh-bundles.test.ts tests/mesh-moves.test.ts tests/mesh-claims.test.ts tests/mesh-mcp.test.ts tests/mesh-documents.test.ts tests/mesh-served.test.ts tests/mesh-backup.test.ts tests/mesh-networks.test.ts tests/host-secrets.test.ts tests/private-file.test.ts tests/program-path.test.ts
+      # The files whose code differs by platform: tests/platform-tests.test.ts fails on a mesh, host or sandbox test missing
+      # here that it doesn't exclude with a reason.
+      - run: >-
+          node --import tsx --test
+          tests/sandbox-conformance.test.ts
+          tests/native-sandboxes.test.ts
+          tests/windows-cmd.test.ts
+          tests/pi-file-tools.test.ts
+          tests/host-cli.test.ts
+          tests/host-config-migration.test.ts
+          tests/host-config.test.ts
+          tests/host-extensions.test.ts
+          tests/host-forge-access.test.ts
+          tests/host-npm.test.ts
+          tests/host-secrets.test.ts
+          tests/host-setup.test.ts
+          tests/host-shell.test.ts
+          tests/mesh-account.test.ts
+          tests/mesh-app-map.test.ts
+          tests/mesh-app.test.ts
+          tests/mesh-backup.test.ts
+          tests/mesh-between.test.ts
+          tests/mesh-browser.test.ts
+          tests/mesh-bundles.test.ts
+          tests/mesh-claims.test.ts
+          tests/mesh-cli-app-hosts.test.ts
+          tests/mesh-client.test.ts
+          tests/mesh-console.test.ts
+          tests/mesh-database-copies.test.ts
+          tests/mesh-documents.test.ts
+          tests/mesh-endpoint-limits.test.ts
+          tests/mesh-exports.test.ts
+          tests/mesh-forges.test.ts
+          tests/mesh-git.test.ts
+          tests/mesh-github.test.ts
+          tests/mesh-host-alone.test.ts
+          tests/mesh-import.test.ts
+          tests/mesh-logs.test.ts
+          tests/mesh-mcp.test.ts
+          tests/mesh-media.test.ts
+          tests/mesh-moves.test.ts
+          tests/mesh-nearby.test.ts
+          tests/mesh-network.test.ts
+          tests/mesh-networks.test.ts
+          tests/mesh-notifications.test.ts
+          tests/mesh-preferences.test.ts
+          tests/mesh-relay-choice.test.ts
+          tests/mesh-relay-token.test.ts
+          tests/mesh-served.test.ts
+          tests/mesh-sessions.test.ts
+          tests/mesh-transport.test.ts
+          tests/mesh-workspace-relays.test.ts
+          tests/mesh.test.ts
+          tests/private-file.test.ts
+          tests/program-path.test.ts
+          tests/sandbox-identity.test.ts
+          tests/sandbox-isolation.test.ts
+          tests/sandbox-python.test.ts
+          tests/sandbox-record.test.ts
+          tests/sandbox-resources.test.ts
 
   # A browser as a peer of the mesh (docs/design/mesh-browser.md): iroh compiled to WebAssembly with the toolchain
   # packages/mesh-wasm pins, then its proof in the runner's Chrome: the mesh's client (packages/client) in a page,
