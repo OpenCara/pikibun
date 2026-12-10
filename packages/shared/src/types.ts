@@ -519,6 +519,7 @@ export interface HostPushCredential {
 export type PushOutcome = "pushed" | "up-to-date" | "failed" | "unknown";
 export interface PushCompletionResult {
   pullRequest?: { url: string; number: number; created: boolean; draft?: boolean };
+  workflowRuns?: { runs: { name: string; url: string; status: string }[]; waitedSeconds: number; error?: string };
 }
 export interface PushCredentialRequest {
   sessionId: string;

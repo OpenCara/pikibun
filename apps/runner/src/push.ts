@@ -1,4 +1,4 @@
-import type { GitPushOperation, PushCredential } from "../../../packages/shared/src/types.js";
+import type { GitPushOperation, PushCompletionResult, PushCredential } from "../../../packages/shared/src/types.js";
 import { GitRemote, GitRemoteError, ZERO_OID } from "./git-remote.js";
 import type { SandboxAuthorize } from "./sandbox.js";
 
@@ -144,11 +144,21 @@ export function pullRequestLine(pull: { url: string; number: number; created: bo
   return `Pull request #${pull.number} ${pull.created ? "opened" : "already open"}${state}: ${pull.url}`;
 }
 
-export function pushSummary(result: PushResult, pullRequest?: { url: string; number: number; created: boolean; draft?: boolean }): string {
+export function tagRunsLines(tag: string, found: NonNullable<PushCompletionResult["workflowRuns"]>): string[] {
+  const look = `gh run list --branch ${tag}`;
+  if (found.error !== undefined) return [`Couldn't see whether it started a workflow run (${found.error}): look (${look}) before starting its workflow by hand on the tag.`];
+  if (found.runs.length > 0) return [`Workflow runs the tag started, so don't start them by hand:`, ...found.runs.slice(0, 10).map(run => `- ${run.name} (${run.status}): ${run.url}`)];
+  return [found.waitedSeconds > 0
+    ? `No workflow run for ${tag} had started ${found.waitedSeconds} seconds after the push. A tag pushed with a person's credential starts its workflow, sometimes later than that: look again (${look}) before starting it by hand on the tag.`
+    : `No workflow run for ${tag} is listed: look (${look}) before starting its workflow by hand on the tag.`];
+}
+
+export function pushSummary(result: PushResult, pullRequest?: { url: string; number: number; created: boolean; draft?: boolean }, workflowRuns?: PushCompletionResult["workflowRuns"]): string {
   if (result.tag !== undefined) {
-    return result.outcome === "up-to-date"
+    const line = result.outcome === "up-to-date"
       ? `Tag ${result.tag} already exists at ${result.tip}.`
       : `Created tag ${result.tag} at ${result.tip.slice(0, 12)}, on ${result.branch} (at ${result.base.slice(0, 12)}).`;
+    return [line, ...(workflowRuns ? tagRunsLines(result.tag, workflowRuns) : [])].join("\n");
   }
   const lines = [result.outcome === "up-to-date"
     ? `Branch ${result.branch} is already up to date at ${result.tip}.`

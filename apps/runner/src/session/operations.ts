@@ -230,7 +230,7 @@ export class SessionOperations {
     const confirmation = completion ? "" : operation.pullRequest
       ? `\nThe pull request was not opened${completionFailure || "; the control plane did not confirm completion"}.`
       : "\nThe control plane did not confirm completion.";
-    return { status: "executed", result: pushSummary(pushed, completion?.pullRequest) + confirmation };
+    return { status: "executed", result: pushSummary(pushed, completion?.pullRequest, completion?.workflowRuns) + confirmation };
   }
 
   async #hostAuthorization(remote: string, signal?: AbortSignal): Promise<string> {

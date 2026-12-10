@@ -570,4 +570,42 @@ export class GitHubApi {
     if (response.status < 400 || response.status >= 500) return ambiguous();
     return this.#refused(response, result, `GitHub did not open an issue in ${fullName}`);
   }
+
+  async tagWorkflowRuns(fullName: string, tag: string, sha: string): Promise<TagWorkflowRun[]> {
+    const { value } = await this.get(`/repos/${fullName}/actions/runs?event=push&branch=${encodeURIComponent(tag)}&per_page=${TAG_RUNS_LISTED}`, 1024 * 1024);
+    const runs = record(value).workflow_runs;
+    if (!Array.isArray(runs)) throw new RunnerError(502, "GitHub returned an unexpected response");
+    return runs.map(record).filter(run => run.head_branch === tag && run.head_sha === sha).flatMap(run => {
+      let url: URL;
+      try { url = new URL(string(run.html_url)); } catch { return []; }
+      if (url.protocol !== "https:" || url.hostname !== "github.com") return [];
+      return [{ name: string(run.name).slice(0, 200) || "workflow", url: url.href, status: string(run.conclusion) || string(run.status) || "unknown" }];
+    });
+  }
+}
+
+export interface TagWorkflowRun { name: string; url: string; status: string }
+
+const TAG_RUNS_LISTED = 20;
+export const TAG_RUNS_WAIT_MS = 25_000;
+const TAG_RUNS_POLL_MS = 5_000;
+
+export async function tagWorkflowRuns(api: Pick<GitHubApi, "tagWorkflowRuns">, fullName: string, tag: string, sha: string,
+  options: { waitMs?: number; pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<unknown> } = {}): Promise<{ runs: TagWorkflowRun[]; waitedSeconds: number; error?: string }> {
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const started = now();
+  const until = started + (options.waitMs ?? TAG_RUNS_WAIT_MS);
+  for (;;) {
+    let runs: TagWorkflowRun[];
+    try {
+      runs = await api.tagWorkflowRuns(fullName, tag, sha);
+    } catch (error) {
+      const said = error instanceof RunnerError && error.status === 429 ? error.message : "GitHub didn't list the repository's workflow runs to the credential this host uses";
+      return { runs: [], waitedSeconds: Math.round((now() - started) / 1000), error: said };
+    }
+    const left = until - now();
+    if (runs.length > 0 || left <= 0) return { runs, waitedSeconds: Math.round((now() - started) / 1000) };
+    await sleep(Math.min(options.pollMs ?? TAG_RUNS_POLL_MS, left));
+  }
 }
