@@ -12,6 +12,7 @@ import { createResource } from "./resource";
 const MODEL_IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_EDGE = 1568;
 const MAX_PASTE_BYTES = 32 * 1024 * 1024;
+const PICKED_QUALITY = 0.7;
 
 export interface PendingImage {
   id: string;
@@ -168,12 +169,12 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
   async function attachFound(found: readonly File[], maxBytes: number, anyFile: boolean, problem = "") {
     const fitting = found.filter(file => file.size <= maxBytes);
     const chosen: Blob[] = [];
-    const asImage = (file: File) => file.size <= MAX_PASTE_BYTES && !untracked(options.imagesUnavailable);
     for (const file of fitting) {
       if (!MODEL_IMAGE_TYPES.includes(file.type) || base64Length(file.size) <= chatImageLimits.imageBase64) chosen.push(file);
-      else if (asImage(file) && pageAvailable()) chosen.push(file);
+      else if (untracked(options.imagesUnavailable)) chosen.push(anyFile ? new File([file], file.name) : file);
+      else if (file.size <= MAX_PASTE_BYTES && pageAvailable()) chosen.push(file);
       else {
-        const scaled = asImage(file) ? await scaleImageNatively(file, { maxEdge: MAX_EDGE, budget: chatImageLimits.imageBase64 }) : undefined;
+        const scaled = file.size <= MAX_PASTE_BYTES ? await scaleImageNatively(file, { maxEdge: MAX_EDGE, budget: chatImageLimits.imageBase64 }) : undefined;
         if (scaled) chosen.push(new File([scaled], scaledName(file.name), { type: "image/png" }));
         else if (anyFile) chosen.push(new File([file], file.name));
       }
@@ -209,8 +210,8 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
       }
       const room = chatImageLimits.count - untracked(images).length;
       if (room <= 0) { notice.set(`A message can carry at most ${chatImageLimits.count} images.`); return; }
-      const picked = await Picker.pickImages({ multiple: room > 1, limit: room, maxDimension: MAX_EDGE, quality: 0.8, format: "compatible" });
-      if (picked.length) attach(picked.map(item => item.file));
+      const picked = await Picker.pickImages({ multiple: room > 1, limit: room, maxDimension: MAX_EDGE, quality: PICKED_QUALITY, format: "compatible" });
+      if (picked.length) await attachFound(picked.map(item => item.file), MAX_PASTE_BYTES, anyFile);
     } catch (reason) {
       notice.set(reason instanceof Error ? reason.message : "Couldn't attach that.");
     }
@@ -240,10 +241,10 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
   const pasteLimit = () => (takesFiles() ? Math.max(MAX_PASTE_BYTES, options.fileOptions!().maxBytes) : MAX_PASTE_BYTES);
 
   function attachPasted(pasted: readonly File[], tooLarge: readonly unknown[]) {
-    if (pasted.length) attach(pasted);
-    if (!tooLarge.length) return;
     const anyFile = untracked(takesFiles);
-    notice.set(tooLargeNotice(anyFile, anyFile ? untracked(options.fileOptions!).maxBytes : MAX_PASTE_BYTES));
+    const problem = tooLarge.length ? tooLargeNotice(anyFile, anyFile ? untracked(options.fileOptions!).maxBytes : MAX_PASTE_BYTES) : "";
+    if (pasted.length) void attachFound(pasted, untracked(pasteLimit), anyFile, problem);
+    else if (problem) notice.set(problem);
   }
 
   function remove(id: string) {
