@@ -13,7 +13,7 @@ Run [Pi](https://github.com/earendil-works/pi) coding agents on your own machine
 
 Pikibun has two parts. The `pikibun` command turns a computer into a host that offers its local Pi to your workspaces. One app, written on [Native Shell](https://nsh.dev) (`apps/nsh`), connects to your hosts from a browser (a web page any static server can serve), Mac, Windows, Linux, iPhone, iPad, Android, or a terminal ([`@pikibun/tui`](docs/tui.md)).
 
-> **Pikibun used to have a server.** `main` and the releases now run peer to peer ([the design](docs/design/mesh.md)). Pages under [Using Pikibun](#documentation) with a note at the top still describe the old server; [what went with the server](docs/design/mesh.md#what-went-with-the-pikibun-server) lists what the move left out.
+> **Pikibun used to have a server.** `main` and the releases now run peer to peer ([the design](docs/design/mesh.md)), and the pages under [Documentation](#documentation) describe that. [What went with the server](docs/design/mesh.md#what-went-with-the-pikibun-server) lists what the move left out, and [Moving from a Pikibun server](docs/local.md) says how a workspace and its sessions come over.
 
 ## Peer to peer
 

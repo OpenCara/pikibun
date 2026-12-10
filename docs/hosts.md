@@ -64,7 +64,7 @@ In the app, **Settings → Profile → Connected accounts → GitHub → Sign in
 gh auth token | npx pikibun@latest mesh credential github.com
 ```
 
-A host the Pikibun app started runs from a folder of its own, `~/.local/share/pikibun/hosts/<id>`, not the command line's `~/.local/share/pikibun/connector`: give that host the token with `--state-dir ~/.local/share/pikibun/hosts/<id>`. Kept in the command line's folder while the app's hosts are elsewhere, the command says so and names theirs. Run `gh auth token` in a shell of your own: in a Pikibun session, `GH_TOKEN` holds a stand-in, not your token.
+A host the Pikibun app started may run from a folder of its own, `~/.local/share/pikibun/hosts/<id>`, rather than the command line's `~/.local/share/pikibun/connector` (the first one on a computer shares the command line's; a host's page under **Local hosts** shows its **State directory**): give such a host the token with `--state-dir ~/.local/share/pikibun/hosts/<id>`. Kept in the command line's folder while the app's hosts are elsewhere, the command says so and names theirs. Run `gh auth token` in a shell of your own: in a Pikibun session, `GH_TOKEN` holds a stand-in, not your token.
 
 A host keeps your tokens in files only your user reads, and adds them to a session's requests itself: they are in no log, and the sandbox never sees them. `pikibun mesh credentials` lists them without their secrets, `credential ID --remove` forgets one, and the app's **Settings → Profile → Git accounts** does the same from any of your devices. `pikibun mesh trust` has the hosts you trust pass your tokens to each other, so that one kept by one is kept by all. [How, and what it doesn't protect against](design/mesh-credentials.md).
 
