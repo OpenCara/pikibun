@@ -115,7 +115,10 @@ needs a decision stand out:
 - **Attaching**: a file dropped on the chat box or pasted from a file manager is read wherever it is: since NSH 0.7
   the person's drop or paste lets the app read that one path, so `nsh.json` grants no read of the home folder (only
   the app's own `updates` and `cli` folders). In a browser NSH reads a dropped file itself and hands over its bytes
-  (`onFileDrop`'s `files`, `attachDropped` in `src/lib/attachments.ts`). A pasted file larger than the box takes
+  (`onFileDrop`'s `files`, `attachDropped` in `src/lib/attachments.ts`). An image too large to go with a message stays
+  an image: the page draws it again smaller as it is sent (`web/host.js`), and the apps draw it again into NSH's
+  `OffscreenCanvas` (`src/lib/image-scaling.ts`), which renders PNG only, as they attach it and as they send it; where
+  that fails (a terminal, the headless tests), it is attached as a file, or refused, as before. A pasted file larger than the box takes
   (`pasteMaxSize`, the workspace's file limit or 32 MiB for images) is left unread and only named, with the same notice
   as a picked one. A refusal (`ERR_ACCESS_DENIED`) now comes only from a host that narrows what the app reads.
 - **Copying**: `Clipboard.writeText` says since 0.7 what became of the write; `writeClipboard` (`src/lib/clipboard.ts`)
