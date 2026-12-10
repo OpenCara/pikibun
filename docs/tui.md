@@ -1,7 +1,7 @@
 # Pikibun in a terminal
 
-Pikibun's app runs in a terminal too: sign in, start sessions, follow and answer their chats, review their changes and
-manage your workspaces, as in the desktop app, from any terminal, over SSH, in tmux or in a container. It is the same
+Pikibun's app runs in a terminal too: make it one of your devices, start sessions, follow and answer their chats, review
+their changes and manage your workspaces, as in the desktop app, from any terminal, over SSH, in tmux or in a container. It is the same
 app, drawn in the terminal by [Native Shell](https://github.com/longbridge/nsh)'s terminal backend.
 
 ```sh
@@ -15,11 +15,17 @@ It needs Linux, macOS or Windows on x64 or arm64, and Node.js 18 or newer. npm i
 (`@pikibun/tui-<platform>-<arch>`) as an optional dependency: an install with `--omit=optional` leaves it out, and
 `pikibun-tui` then says so.
 
-## Signing in
+## Making it one of your devices
 
-It signs in with a code, as the desktop and phone apps do: where you are signed in already, on the web or in another
-app, open **Settings → Profile → Signed-in apps**, choose **Sign in an app**, and paste its link into the terminal app.
-It lists itself there as "Pikibun in a terminal". Its sign-ins and settings are its own, apart from the desktop app's.
+It signs in to nothing: Pikibun has no accounts ([You and your devices](accounts.md)). Its first screen asks whose device
+it is, as the desktop and phone apps' do, and takes a code from a device that is already yours: in another app, open
+**Settings → Profile → Devices** and choose **Enrol a device**, or run `pikibun mesh enrol` on a host, and paste the code
+into the terminal app ([More devices](accounts.md#more-devices)). On the same screen, **Start as a new person** founds an
+identity where this is your first device with Pikibun, and **Look for hosts** connects it to a host on the computer's
+networks by that host's token ([Hosts](hosts.md#finding-a-host-on-your-network-and-its-token)).
+
+Your devices list it as "Pikibun in a terminal", with the system it runs on. It is a device of its own, with its own key,
+its own copy of your logs and its own settings, apart from the desktop app's on the same computer.
 
 ## Keys and the mouse
 
@@ -48,7 +54,7 @@ Copying goes to your computer's clipboard through the terminal (OSC 52), over SS
 - **Pictures.** Images keep their place on the page, blank.
 - **Attachments.** A terminal has no file picker, so the chat box has no attach button: attach files from the web or
   the desktop app.
-- **Updates.** npm updates it: `npm install -g @pikibun/tui@latest`. Settings → Profile → This app says so, where the
+- **Updates.** npm updates it: `npm install -g @pikibun/tui@latest`. Settings → Appearance → This app says so, where the
   desktop app offers its own updates.
 
 A terminal with 256 colors or true color shows cards and panels as bands of its own background; 16 colors and
@@ -62,6 +68,6 @@ A terminal with 256 colors or true color shows cards and panels as bands of its 
 | `--points-per-cell <WxH>` | The size of one terminal Cell in points (`8x16`): a larger one fits less on the screen |
 | `--fps` | The frame rate and frame times in the top right corner |
 | `--log-file <path>` | Where the log goes (`~/.local/state/pikibun/tui.log`, `~/Library/Logs/Pikibun/tui.log` on macOS, `%LOCALAPPDATA%\Pikibun\Logs\tui.log` on Windows) |
-| `--data-dir <path>` | Where it keeps its sign-ins and settings |
+| `--data-dir <path>` | Where it keeps its device key, its copy of your logs and its settings |
 
 How it is built and released: [its design](design/tui.md).
