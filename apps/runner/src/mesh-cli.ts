@@ -457,7 +457,7 @@ export function appHostsNote(directory: string, folders: readonly string[], home
   if (!others.length) return "";
   const shown = (folder: string) => {
     const inside = relative(home, folder);
-    return inside && !inside.startsWith("..") && !isAbsolute(inside) ? `~/${inside.split(sep).join("/")}` : folder;
+    return inside && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside) ? `~/${inside.split(sep).join("/")}` : folder;
   };
   return `This is the host in ${shown(directory)}. The Pikibun app runs ${others.length === 1 ? "a host" : "hosts"} of this computer from ${others.length === 1 ? "a folder" : "folders"} of ${others.length === 1 ? "its" : "their"} own, which ${others.length === 1 ? "doesn't" : "don't"} read this one. `
     + `To give ${others.length === 1 ? "it" : "one of them"} the credential, run the command again with ${others.map(folder => `--state-dir ${shown(folder)}`).join(" or ")}.\n`;

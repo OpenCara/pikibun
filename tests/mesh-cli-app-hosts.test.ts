@@ -27,4 +27,6 @@ test("a credential kept in the default folder names the hosts the app runs from 
   assert.match(one, /run the command again with --state-dir ~\/\.local\/share\/pikibun\/hosts\/c072da46\.\n$/);
   assert.match(appHostsNote(connector, folders, home), /--state-dir ~\/\.local\/share\/pikibun\/hosts\/b1 or --state-dir ~\/\.local\/share\/pikibun\/hosts\/c072da46/);
   assert.equal(appHostsNote(join(hosts, "c072da46"), [join(hosts, "c072da46")], home), "", "kept by the app's own host, nothing to say");
+  assert.match(appHostsNote(connector, [join(home, "..hosts", "x")], home), /--state-dir ~\/\.\.hosts\/x\.\n$/, "a folder whose name starts with two dots is still in home");
+  assert.ok(appHostsNote(connector, [join(home, "..", "elsewhere")], home).endsWith(`--state-dir ${join(home, "..", "elsewhere")}.\n`), "one outside home is shown whole");
 });

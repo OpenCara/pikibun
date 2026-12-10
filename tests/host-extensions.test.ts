@@ -31,7 +31,14 @@ function later(t: test.TestContext, step: () => unknown): void {
   if (!steps) {
     const registered: (() => unknown)[] = [];
     cleanups.set(t, registered);
-    t.after(async () => { for (const each of registered.reverse()) await each(); });
+    t.after(async () => {
+      const errors: unknown[] = [];
+      for (const each of registered.reverse()) {
+        try { await each(); } catch (error) { errors.push(error); }
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length) throw new AggregateError(errors, "cleanups failed");
+    });
     steps = registered;
   }
   steps.push(step);
