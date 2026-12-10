@@ -73,7 +73,8 @@ const ARCHIVE_CHILDREN_LIMIT = 200;
 const ARCHIVE_CHILDREN_AT_ONCE = 6;
 const LISTS_ALL_MS = 10 * 60_000;
 const SEEN_FILE = "seen-hosts.json";
-const SEEN_MS = 30 * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+const SEEN_MS = 30 * DAY_MS;
 const SEEN_AFTER_MS = 1_000;
 const SEEN_CHARACTERS = 1_000_000;
 const SEEN_ANSWER = /^[A-Za-z0-9_-]{1,128} [A-Za-z0-9_-]{43}$/;
@@ -161,6 +162,8 @@ function seenLink(value: unknown): MeshLink | undefined {
   if (given.address !== undefined && (typeof given.address !== "string" || given.address.length > 300)) return undefined;
   return { method: given.method, ...(typeof given.network === "string" ? { network: given.network as MeshNetwork } : {}), ...(typeof given.address === "string" ? { address: given.address } : {}) };
 }
+
+const dayOf = (at: number): number => at - (at % DAY_MS);
 
 function lasting(answer: SettledAnswer): SettledAnswer {
   const { host: _host, ...rest } = answer;
@@ -280,19 +283,20 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const answer = lasting(item.answer);
       size += name.length + JSON.stringify(answer).length;
       if (size > SEEN_CHARACTERS) break;
-      answers[name] = { at: item.at, answer };
+      answers[name] = { at: dayOf(item.at), answer };
     }
-    const text = JSON.stringify({ version: 1, person: found.person, answers, links: Object.fromEntries([...links].filter(([, item]) => item.at >= oldest)) });
+    const seen = [...links].filter(([, item]) => item.at >= oldest).map(([device, item]) => [device, { at: dayOf(item.at), link: item.link }]);
+    const text = JSON.stringify({ version: 1, person: found.person, answers, links: Object.fromEntries(seen) });
     if (text === kept) return;
-    kept = text;
     await client.logs.keep.write(SEEN_FILE, text);
+    kept = text;
   }
 
   function rememberLink(device: string, link: MeshLink): void {
     const { rttMs: _rtt, ...shown } = link;
     const known = links.get(device);
     links.set(device, { at: now(), link: shown });
-    if (!known || JSON.stringify(known.link) !== JSON.stringify(shown)) keepSeen();
+    if (!known || dayOf(known.at) !== dayOf(now()) || JSON.stringify(known.link) !== JSON.stringify(shown)) keepSeen();
   }
 
   function sessionsChanged(): void {

@@ -839,6 +839,9 @@ test("an app that restarts lists the sessions and shows the connection of the ho
   assert.deepEqual([seen?.online, seen?.mesh.link?.method, seen?.mesh.link?.address], [true, "direct", "192.168.1.20:4433"]);
   const kept = await until(() => phone.storage.keep.read("seen-hosts.json"), text => Boolean(text?.includes("Kept across restarts") && text.includes("192.168.1.20:4433")), "the app keeping what it saw");
   assert.ok(!kept!.includes("working") && !kept!.includes("rttMs"), "what changes from moment to moment, a session's activity and a connection's round trip, isn't kept");
+  const saved = JSON.parse(kept!) as { answers: Record<string, { at: number }>; links: Record<string, { at: number }> };
+  const times = [...Object.values(saved.answers), ...Object.values(saved.links)].map(item => item.at);
+  assert.ok(times.length >= 2 && times.every(at => at % 86_400_000 === 0), `its times are kept to the day, so the same answers don't write it again: ${times.join(", ")}`);
 
   slow = true;
   const after = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 500 });
