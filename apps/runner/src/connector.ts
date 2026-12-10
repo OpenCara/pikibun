@@ -241,9 +241,8 @@ export class LocalConnector {
   }
 
   private gpu(): GpuKind | undefined {
-    if (this.options.unsandboxed) return undefined;
-    if (this.options.gpu !== undefined) return this.options.gpu ?? undefined;
-    return this.lendsGpu ? gpuMounts()?.kind : undefined;
+    if (!this.lendsGpu) return undefined;
+    return this.options.gpu !== undefined ? this.options.gpu ?? undefined : gpuMounts()?.kind;
   }
 
   private hostFacet(settings: HostSettings, sandboxed: boolean): HostFacet {
