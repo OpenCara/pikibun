@@ -15,12 +15,42 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 | The `@earendil-works` packages pin each other exactly: upgrade them together, in both manifests and both lockfiles | `tests/pinned-dependencies.test.ts`, in `checks` too |
 | `pnpm --filter pikibun run shrinkwrap` fails under npm 12 | `packages/cli/scripts/shrinkwrap.mjs` copies `package-lock.json` to `npm-shrinkwrap.json` instead of running `npm shrinkwrap`, which npm 12 dropped. The two are the same file under another name since npm 7 |
 | Release the connector before the server that raises `MINIMUM_CONNECTOR_VERSION`; pin only an extension version npm has | `release-server.yml`'s `prerequisites` job (`scripts/release-prerequisites.ts`) fails the release while npm lacks either, before the image is built |
+| A release tag starts its workflow once (#634) | Each release workflow queues a tag's runs one behind another (`concurrency` keyed by the tag), and `release-check.yml` says whether the version is released already (`scripts/release-published.mjs`, `tests/release-published.test.ts`): the later jobs then skip, so a second run publishes and deploys nothing and passes. `git_push` with a tag names the workflow runs its push started (below) |
 
 `pre-push-check` gates a `git_push` or `git push` that pushes a branch; one of only tags or deletions, or a dry run,
 passes ([its design](piki-extensions.md), note 40).
 
 The prerequisites check runs only for a server release, not on pull requests: a pull request that raises the minimum
 is merged before the connector it names is released, and that order is right.
+
+A release tag started its workflow twice: `docs/development.md` said a tag made through `git_push` starts none, so
+agents started each one by hand as well, though the tag's push had started it (a host pushes a tag with its person's
+own credential, and only a workflow's `GITHUB_TOKEN` starts nothing). The connector's second run failed on npm's
+refusal of a version it has, the server's deployed the preview again, and the app's had to be cancelled before it
+released again. Three things now stop that:
+
+- **A second run is a no-op.** The release workflows already queued a tag's second run behind its first. The check now
+  looks where the line publishes: npm for `cli-v` and `ext-<name>-v`, GHCR's image tag for `server-v` (asked
+  anonymously, so that no workflow needs `packages: read` for it; a private image isn't seen, and is released as before), and for `app-v` the tag's GitHub release with every platform's package and
+  its `.sig`. Released, every later job skips, with a notice that says why, and the run passes. The app counts as
+  released only with every package, not the release alone, because a release fails part way (a platform's job, an
+  approval that timed out): a run on its tag then builds and releases it, and "Re-run failed jobs" keeps the check's
+  first answer. What the check can't see (TestFlight) or where a person means to publish again, the server's and the
+  app's workflows take `force` when started by hand. The npm lines take none, as npm never takes a version twice, and
+  their publish step looks again just before publishing, since npm shows a new version a little late. Where the check
+  can't tell (no answer, a private image) it warns and releases, as before.
+- **`git_push` says what started.** After a tag's push, the host lists the repository's workflow runs of a push of
+  that tag on its commit (`GET /repos/{repo}/actions/runs?event=push&branch=<tag>`) every 5 seconds, for up to 25
+  seconds, and the tool's result names them, or says none had started and to look again with `gh run list --branch`
+  before starting one by hand, or that it couldn't see. A tag that was there already is looked for once. It is the
+  connector's, so it reaches hosts with a `cli-v` release.
+- **The docs say what happens**: `docs/development.md` and `docs/LESSONS.md` say a tag's push starts its workflow and
+  to start one by hand only when none started.
+
+What CI can't exercise before merge: the workflows' new conditions run only on a release tag. `actionlint` passes on
+them, `tests/release-published.test.ts` holds each workflow's later jobs to the check's answer and tests the lookups
+against recorded answers, but the first real releases after the merge are the test that npm, GHCR and GitHub answer
+as recorded.
 
 Already enforced before this note, so their lessons only point at the check: migrations for both providers
 (`tests/migrations.test.ts`), a bundled extension's version from its latest release tag (`scripts/set-release-version.mjs`), the

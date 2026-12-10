@@ -78,7 +78,7 @@ import {
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
 import { apiAuthorization, apiHostOf, credentialLimits, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { HostCredentialError, hostGitCredential } from "../git-credentials.js";
-import { GitHubApi } from "./github.js";
+import { GitHubApi, tagWorkflowRuns } from "./github.js";
 import type {
   GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, GitPushOperation,
   PushCompleteRequest, PushCompletionResult, PushCredential, PushCredentialRequest, SubmitResult,
@@ -1748,7 +1748,8 @@ export class MeshSessions {
     if (!held || held.session !== session.id || held.approval !== request.approvalId) throw new RunnerError(403, "This completion does not match a push this host gave a credential for");
     this.#pushes.delete(request.credentialId);
     const { repository, operation } = held;
-    if ((request.outcome !== "pushed" && request.outcome !== "up-to-date") || !request.tip || operation.tag !== undefined) return {};
+    if ((request.outcome !== "pushed" && request.outcome !== "up-to-date") || !request.tip) return {};
+    if (operation.tag !== undefined) return repository.provider === "github" ? this.#tagRuns(session, repository, operation.tag, request.tip, request.outcome === "pushed") : {};
     if (repository.provider !== "github") {
       const pull = operation.pullRequest;
       if (!pull) return {};
@@ -1777,6 +1778,13 @@ export class MeshSessions {
     const opened = await api.openPullRequest(repository.fullName, { head: operation.branch, ...(pull.base === undefined ? {} : { base: pull.base }), title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
     await this.#keepPull(session, repository.fullName, opened, opened.created);
     return { pullRequest: { url: opened.url, number: opened.number, created: opened.created, ...(pull.draft === undefined ? {} : { draft: opened.draft }) } };
+  }
+
+  async #tagRuns(session: HostedSession, repository: MeshRepository, tag: string, tip: string, pushed: boolean): Promise<PushCompletionResult> {
+    const followed = await this.#workspace(session.workspace);
+    const credential = followed && await this.#credentialFor(session, followed.state, repository, true);
+    if (!credential) return { workflowRuns: { runs: [], waitedSeconds: 0, error: "this host no longer holds a credential for that repository" } };
+    return { workflowRuns: await tagWorkflowRuns(new GitHubApi(credential.token), repository.fullName, tag, tip, pushed ? {} : { waitMs: 0 }) };
   }
 
   async authorize(request: AuthorizationRequest): Promise<AuthorizationResult> {
