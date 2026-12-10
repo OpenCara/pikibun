@@ -2,23 +2,37 @@
 
 # Pikibun
 
-Run [Pi](https://github.com/earendil-works/pi) coding agents on your own machines and work on them together with your team. Pikibun has no server: every host that runs agents, every app and every browser is a peer of one network, and reaches the others by key. A team needs its members' machines and a relay they can all reach, which holds nothing.
+**Peer-to-peer coding agents on your team's own machines, with no server.**
 
-Its parts are the `pikibun` command, which makes a computer a host and offers its local Pi to your workspaces, and one app, written on [Native Shell](https://nsh.dev) (`apps/nsh`): a web page that any static server can serve, apps for Mac, Windows, Linux, iPhone, iPad and Android, and [`@pikibun/tui`](docs/tui.md) in a terminal.
+Run [Pi](https://github.com/earendil-works/pi) coding agents on your own machines and work on them together with your team. Pikibun has no server: every host that runs agents, every app and every browser is a peer on one network. Sessions, their files, model logins and Git tokens are kept on your team's machines, so there is nothing central to run or to trust with them. A team needs its members' machines and a relay they can all reach, which holds nothing.
 
-> **This is the branch that moves Pikibun to that network** ([the design](docs/design/mesh.md)). It isn't released. The pages under [Using Pikibun](#documentation) that carry a note at their top still describe Pikibun with a server, and [what went with the server](docs/design/mesh.md#what-went-with-the-pikibun-server) lists what the move left out.
+```text
+ an app or a browser ──iroh──▶ a member's host ◀──iroh──▶ another member's host
+ (one of your devices)         (pikibun connect + Pi)     (keeps the same logs)
+```
 
-Two things set it apart:
+Pikibun has two parts. The `pikibun` command turns a computer into a host that offers its local Pi to your workspaces. One app, written on [Native Shell](https://nsh.dev) (`apps/nsh`), connects to your hosts from a browser (a web page any static server can serve), Mac, Windows, Linux, iPhone, iPad, Android, or a terminal ([`@pikibun/tui`](docs/tui.md)).
 
-- **One subscription, the whole team.** Run a host where Pi is signed in to your model provider, share it with a workspace, and every teammate can start their own sessions on its models. They never see its API keys or subscription login: those stay on the host. See [Sharing a host](docs/hosts.md#sharing-a-host).
-- **Nothing in the middle.** Who you are is a log your own devices sign, and a workspace is a log its members' devices sign: members, roles, repositories, what each member offers it. Every host keeps a copy and decides from it who may do what, at each request. Tokens for Git hosts stay on their owner's hosts, are lent to a workspace without being handed over, and never enter a log or a sandbox.
+> **Pikibun used to have a server.** `main` and the releases now run peer to peer ([the design](docs/design/mesh.md)). Pages under [Using Pikibun](#documentation) with a note at the top still describe the old server; [what went with the server](docs/design/mesh.md#what-went-with-the-pikibun-server) lists what the move left out.
 
-And around them:
+## Peer to peer
 
-- **Your machines, your models.** Sessions run on members' own hosts with the models and credentials configured in Pi there. A host opens an [endpoint](docs/hosts.md#the-hosts-endpoint) that others reach directly where their networks allow, and through a relay otherwise: no inbound port to open, and no tunnel. The app [finds the hosts](docs/hosts.md#finding-a-host-on-your-network-and-its-token) on its LAN, tailnet or ZeroTier network, and connects to one with its token.
-- **Isolated work.** Each session clones its workspace's repositories into its own sandbox, whose only way out is a proxy that follows the workspace's network policy and adds a token only where the host may use one. On your own host you can start a session [directly on the computer](docs/hosts.md#sessions-on-the-host) instead, as you, with your files, credentials and network.
-- **Tool groups decide.** A session runs at once the tools of its owner's tool group, which workspace owners and admins choose, and refuses everything else; nothing waits for anyone's approval. A **Read only** message changes nothing, and what runs on a host's own machine runs only for its person and members they granted host commands.
-- **Built for teams.** Workspace roles (viewer, member, collaborator, admin, owner) set what each person can do, with the workspace's owners and admins managing every session in it, and session roles add more for one session at a time. A session's agent can start, message and read the other sessions of its host, and a host wakes a session on a schedule.
+No Pikibun server sits between your devices and the machines that run your agents. The network is [iroh](https://www.iroh.computer)'s, and on it Pikibun works like this:
+
+- **Identity by device key.** Every host, app and browser has a device key of its own, proved on every connection. Your identity doesn't depend on a server account or a certificate authority: a peer is who the signed logs say its key belongs to.
+- **Signed logs, not a central database.** Who you are is a log your devices sign. A workspace is a log its members' devices sign: members, roles, repositories and what each member offers. Every member's host keeps a copy, syncs it with the others, and checks its own copy on every request and tool call.
+- **Direct where networks allow.** A host opens an [endpoint](docs/hosts.md#the-hosts-endpoint) that other peers reach by its key. Between hosts and installed apps, a connection starts on a relay and moves to a direct path where the two networks allow one, usually within a few seconds, with no inbound port to open and no tunnel. An installed app also [finds hosts](docs/hosts.md#finding-a-host-on-your-network-and-its-token) on its LAN, tailnet or ZeroTier network, and the app shows whether each host is reached directly or through which relay.
+- **Encrypted through a relay otherwise.** Where no direct path exists, a [relay](docs/relays.md) carries the connection; a browser always connects through one. Traffic is encrypted between the two ends (QUIC with TLS 1.3), so a relay sees who talks to whom, never what ([what is end to end, and what isn't](docs/design/mesh-e2ee.md)). The host running a session is one of those ends, so its operator can read every session on it. Workspaces default to Pikibun's public relay, `relay.pikibun.com`, until their owners and admins choose others or remove it; any host with a public address can serve a relay beside itself.
+- **Credentials stay on their owner's hosts.** Model credentials never leave the host where Pi is signed in. Git tokens stay on their owner's hosts and never enter a log or a sandbox: when a token is lent to a workspace, calls that need it go through the lender's own host.
+
+What that costs: each session lives on one host, so while that host is off its sessions can't be read and no work runs on them; a removed member keeps access on any host that hasn't heard of the removal yet; and a relay learns who talks to whom. [What it doesn't protect against](docs/design/mesh.md#what-it-doesnt-protect-against) says the rest.
+
+## What a team gets
+
+- **One subscription, the whole team.** Sign Pi in on a machine and offer that host to a workspace. Once an owner or admin accepts, teammates can start their own sessions on its models without seeing its API keys or login; any member can bring machines and models the same way. See [Sharing a host](docs/hosts.md#sharing-a-host).
+- **Isolated work.** A session in the sandbox clones its workspace's repositories there, and the sandbox's only way out is a proxy. The proxy follows the workspace's network policy and adds a token only where the host may use one. On your own host, your sessions run [directly on the computer](docs/hosts.md#sessions-on-the-host) by default, as you, with your files, credentials and network; the sandbox is the other choice, and where other members' sessions start.
+- **Tool groups decide.** A session runs the tools of its owner's tool group and refuses everything else; nothing waits for anyone's approval. The group is the one for its owner's role, unless the workspace's owners and admins chose another. A **Read only** message changes nothing, and commands on a host's own machine run only for its owner and members granted host commands.
+- **Built for teams.** Workspace roles (viewer, member, collaborator, admin, owner) set what each person can do; owners and admins manage every session in the workspace, and session roles grant extra access one session at a time. An agent can start, message and read other sessions in its workspace, and hosts wake sessions on a schedule.
 
 ## Pi and pi-durable
 
@@ -55,6 +69,7 @@ Open the app, paste the code, and start a session on your host. The [quick start
   - [Workspaces and members](docs/workspaces.md)
   - [Repositories and Git accounts](docs/repositories.md): repositories, document sources and workspace connections
   - [Hosts](docs/hosts.md): starting one, your identity and devices, models, sharing, the sandbox and network access
+  - [Relays](docs/relays.md): the relays a workspace names, Pikibun's public one, and running your own
   - [Models and tools](docs/models-and-tools.md)
   - [Extensions](docs/extensions.md)
   - [Sessions](docs/sessions.md)
