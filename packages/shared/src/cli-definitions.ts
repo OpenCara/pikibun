@@ -97,6 +97,11 @@ export const ghDefinition: CliDefinition = {
       hint: "gh couldn't verify GitHub's TLS certificate: this host's TLS setup (its certificate store, or a proxy that intercepts HTTPS) refused it. "
         + "That is not GitHub being down, nor a failed check, and retrying won't help. github_read (with wait: \"checks\" or \"change\"), github_comment, "
         + "github_issue and github_merge still reach GitHub through the Pikibun server: use them, and tell the person that the host's owner has to fix the host's certificates." },
+    { outputPattern: "does not resolve to a public address",
+      hint: "This host's DNS gave GitHub an address that isn't public (the refusal names it), and the session's network refuses such addresses. "
+        + "That is not GitHub being down, nor a failed check, and retrying won't help. github_read (with wait: \"checks\" or \"change\"), github_comment, "
+        + "github_issue and github_merge still reach GitHub: the host calls GitHub for them itself, outside the session's network. Use them, and tell the person "
+        + "that the host's owner has to fix the host's DNS for GitHub: a proxy's fake-IP mode should answer in 198.18.0.0/15, which the host's Fake-IP proxy setting can trust." },
     { outputPattern: "Bad credentials|\\bHTTP 401\\b",
       hint: "GitHub refused the token this request went with (401 Bad credentials). Usually a git_push, in this session or another of the session owner's, "
         + "just reset the owner's GitHub token and this host still held the old one: that is not a lost sign-in, and it passes within a minute, so run the command again then. "
