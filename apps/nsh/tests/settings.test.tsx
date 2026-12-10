@@ -1171,6 +1171,26 @@ describe("settings", () => {
     expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/network/requests`)).toEqual({ on: true });
   });
 
+  test("Workspaces says who lists a key that more than one member's log lists, where it has signed, and whose it is taken as", async () => {
+    const shared = [{ person: "u1", signed: true }, { person: "u2", signed: false }];
+    const tied = [{ person: "u1", signed: false }, { person: "u2", signed: false }];
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/members`]: { body: { members: [{ userId: "u1", githubLogin: "ada", displayName: "Ada", role: "owner" }, { userId: "u2", githubLogin: "eve", displayName: "Eve", role: "admin" }] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/network`]: { body: { network: { id: "w1", name: "Analytical Engine", role: "owner", manages: true, members: [], hosts: [], joinRequests: false, pendingOffers: 0, devices: [
+        { device: "d1", name: "Laptop", kind: "host", person: "u1", changeable: true, shared, holder: "u1" },
+        { device: "d1", name: "Not mine", kind: "host", person: "u2", changeable: false, shared, holder: "u1" },
+        { device: "d2", name: "Phone", kind: "app", person: "u1", changeable: false, shared: tied },
+      ] } } },
+    });
+    await openWorkspace(app, "network");
+    await app.waitFor("id:network-device-Not mine");
+    const shown = app.texts().join(" ");
+    expect(shown).toContain("Listed by Ada, where the key has signed; Eve, where it hasn't · taken as Ada's");
+    expect(shown).toContain("Listed by Ada, where it hasn't; Eve, where it hasn't · taken as nobody's: an owner or admin removes the member who listed a key that isn't theirs");
+    expect(app.shows("label:Actions for Laptop")).toBe(true);
+    expect(app.shows("label:Actions for Not mine")).toBe(false);
+  });
+
   test("Workspaces shows who asks to join by the start of their ID, with the name they chose marked as not verified", async () => {
     const person = "hal45678abcdefghijklmnopqrstuvwxyz0123456789";
     const app = await openSettings("workspaces", {

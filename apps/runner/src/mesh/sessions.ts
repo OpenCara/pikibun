@@ -92,7 +92,7 @@ import { DirectGit } from "../git-direct.js";
 import type { RelayRequest } from "../egress.js";
 import { servesOn } from "../../../../packages/shared/src/mesh-trust.js";
 import { PEER_OFF, peerTurnedOff } from "../../../../packages/shared/src/mesh-peers.js";
-import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
+import { deviceHolder, type UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 import { SessionListings } from "./session-listings.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
@@ -1402,11 +1402,13 @@ export class MeshSessions {
   }
 
   async #hostOf(state: WorkspaceLogState, device: string): Promise<string | undefined> {
-    const found: string[] = [];
+    const found: (UserDevice & { person: string })[] = [];
     for (const person of Object.keys(state.roles)) {
-      if ((await this.logs.store.user(person))?.devices.some(item => item.key === device)) found.push(person);
+      const listed = (await this.logs.store.user(person))?.devices.find(item => item.key === device);
+      if (listed) found.push({ ...listed, person });
     }
-    return found.length === 1 && (await this.logs.store.user(found[0]!))?.devices.some(item => item.key === device && item.kind === "host") ? found[0] : undefined;
+    const holder = deviceHolder(found.map(item => ({ person: item.person, signed: item.signed === true })));
+    return found.some(item => item.person === holder && item.kind === "host") ? holder : undefined;
   }
 
   async #lends(peer: string, asked: MeshThrough, writes: boolean): Promise<{ workspace: Followed; repository: MeshRepository; credential: HostCredential; host: string }> {

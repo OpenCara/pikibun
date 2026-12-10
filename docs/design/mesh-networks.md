@@ -117,13 +117,28 @@ changes: a log's version can't, and a new kind of operation would need every wor
   and ignored. An author later lowered below the device's person stops counting.
 - **What is stored is a key, not a person.** A member with a phone turned off still acts from their laptop. To take
   a person out, an admin removes the member, as before.
-- **A key two members list is nobody's.** Enrolling a device is an operation of its person's log alone, which the
-  device doesn't sign, so anyone can list someone else's key among their devices. Where more than one member's log
-  lists a key, a device's person is taken as nobody: turning it off or on is refused with the reason (`409`), and a
-  host takes it for no member's host where it asks whose host is asking (lent accounts and servers, messages
-  between sessions, the workspace's database). Taking the first, as before, let a member who listed an owner's key
-  be taken for its person, and turn it off as their own. What remains: a member who lists another's key makes that
-  device nobody's in the workspace until the listing is gone, so the owner or admin removes such a member.
+- **A key two members list is the one's where it has signed.** Enrolling a device is an operation of its person's
+  log alone, which the device doesn't sign, so anyone can list someone else's key among their devices. But only the
+  key itself signs an operation in a log: a host its `address`es, a founding device the founding, any device what
+  it enrols, removes or sets. A person's state marks each of its devices that has signed an operation there that
+  counts (`signed`). Where more than one member's log lists a key, a device's person is the one member in whose log
+  the key has signed (`deviceHolder`, `packages/shared/src/user-log.ts`); a key that has signed in none of them, or
+  in more than one (a device that really moved between people and wasn't removed), is nobody's. For a key that is
+  nobody's, turning it off or on is refused (`409`) with the members who list it, by name and person ID, and which
+  of them it has signed for, so an owner or admin knows whom to remove rather than guess; and a host takes it for no
+  member's host where it asks whose host is asking (lent accounts and servers, messages between sessions, the
+  workspace's database). Taking the first listing, before #700, let a member who listed an owner's key be taken for
+  its person; taking every listed key as nobody's, from #700 to #707, let any member, a viewer too, cut another's
+  host out of the workspace with one `enrol` in their own log.
+- **What a key signed in one log can't be carried into another.** An operation names its log (`log`), which its
+  signature covers and its ID hashes, and a log's graph takes no operation that names another
+  (`buildLogGraph`); a founding operation is its own log. So a host's `address` in its person's log shows nothing
+  in a log that only lists it. Operations are signed under `pikibun log v1`, which no other signature of a device
+  key shares (`pikibun connection v1` proves a connection).
+- **The network says who lists a key.** The console's networks give each row of a key that more than one member
+  lists the members who list it, which of them it has signed for, and whose it is taken as (`shared`, `holder`).
+  Only its holder's row can be turned off or on, and only its holder's host is listed as a host. The app's
+  **Network** section and the server's console show it beside the device.
 - **It takes effect as the log reaches each host**, like a removal, and the console says how many hosts it reached.
 
 ## Joining by a network's link
@@ -192,8 +207,12 @@ someone's device that their own devices didn't approve would hand over the ident
 - **A host that takes requests fetches the asking person's log**, and keeps it while the request waits; only after
   counting the request and its fetches, and it forgets the log once the request fails, is refused or expires. A
   flood of strangers can use up a network's 16 fetches in ten minutes, and so hold off real requests for that long.
-- **A member who lists another's device key makes it nobody's** in the workspace until one of the listings is gone:
-  a device can't be turned off or on, nor act as a member's host there, while two logs claim it.
+- **A member who lists another's device key that has signed nothing in its person's log makes it nobody's** in the
+  workspace until one of the listings is gone: a device can't be turned off or on, nor act as a member's host there,
+  while two logs claim it and it has signed in neither. A host signs its founding or its address soon after it is
+  enrolled, so this is mostly an app, a browser, or a host with no address yet. The refusal names both members and
+  where the key has signed, so the owner or admin removes the right one. Having the enrolled device countersign its
+  enrolment, in a later rules version of a person's log, would close it for logs founded then (#716).
 
 ## Not built
 
@@ -206,6 +225,8 @@ someone's device that their own devices didn't approve would hand over the ident
 
 ## What was checked
 
+`tests/user-log.test.ts`: a log marks the devices that signed in it, an operation a key signed in its own log
+counts in no other one it is given to, and naming another log breaks its signature.
 `tests/mesh-networks.test.ts`, on one computer with no relay: who outranks whom for a device; an admin turning a
 member's host off, which the owner's host then gives nothing more of the workspace while it gives the others the
 rename, a setting that names a device above its author kept and ignored, an admin's later value that doesn't undo
@@ -214,13 +235,16 @@ requests are off and on, waiting on every host it names, a refusal said once, an
 admitting, the asker then keeping the log, a stranger told nothing, a full network refusing a request without
 fetching the asker's log, a log fetched for a device it doesn't list forgotten, as is one fetched for a request
 that is refused or expires, sixteen fetches a network in ten minutes, a device two members' logs list taken as
-nobody's, a host that says it let the asker into
+the one's where its key signed (an admin who lists the owner's host takes nothing from her), as nobody's where it
+signed in neither or in both, with a refusal that names both members and where it signed, and the network's rows
+saying so, a host that says it let the asker into
 another workspace passed over, with that workspace forgotten, and an old link to a workspace handed over refused
 with what it continues as; a host's networks as the core reads them, and the changes its command channel signs, a
 member's read-only; the server's console turning a device off, which its relay then refuses; the app's routes, on
 an app enrolled into the owner's person, answering a host's and an app's requests; and the command line's `peers`,
 `peer`, `requests`, `link`, `admit` and a `join` by link that waits for the answer.
 `apps/nsh/tests/settings.test.tsx` shows the **Network** section, with a host that answers and one not reached,
-and sends its requests, and lists who asks to join by the start of their ID, with their name marked as not verified. By hand, in Chromium, before `pikibun console` was removed: its page, with the same core and
+and sends its requests, says who lists a key more than one member lists, where it signed and whose it is taken as,
+with no actions on another member's row of it, and lists who asks to join by the start of their ID, with their name marked as not verified. By hand, in Chromium, before `pikibun console` was removed: its page, with the same core and
 the server's page, with two workspaces, a member's host turned off, the link shown and a request admitted. Not
 checked: two computers and a relay.

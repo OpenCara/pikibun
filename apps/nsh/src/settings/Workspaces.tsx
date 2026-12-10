@@ -704,6 +704,10 @@ function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
     return found?.online ? "success" : found?.mesh?.state === "unreachable" ? "danger" : found ? "warning" : "neutral";
   };
   const names = () => new Map((members.data()?.members ?? []).map(member => [member.userId, member.displayName || shortId(member.userId)]));
+  const nameOf = (person: string) => names().get(person) ?? shortId(person);
+  const sharedText = (device: ConsoleNetworkDevice): string => device.shared
+    ? ` · Listed by ${device.shared.map(item => `${nameOf(item.person)}, ${item.signed ? "where the key has signed" : "where it hasn't"}`).join("; ")} · ${device.holder ? `taken as ${nameOf(device.holder)}'s` : "taken as nobody's: an owner or admin removes the member who listed a key that isn't theirs"}`
+    : "";
   const done = (said: string) => { notice.set(said); resource.refresh(); };
   const setPeer = async (device: ConsoleNetworkDevice, state: PeerState | null) => {
     if (state === "deleted" && !await confirm({ title: `Delete ${device.name}?`, confirmLabel: "Delete", destructive: true,
@@ -741,6 +745,7 @@ function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
   return (
     <Section title="Network" testID="workspace-mesh-network" info={<View style={{ gap: 8 }}>
       <Note>A workspace is a network, named by its ID. Its devices are its members' devices, which their own logs list.</Note>
+      <Note>Anyone can list a key in their own log, but only the key itself signs in a log it is in. Where more than one member's log lists a key, it is the device of the member in whose log the key has signed, and nobody's where it has signed in none of them or in more than one: the list says who lists it and where it has signed, so an owner or admin knows whom to remove.</Note>
       <Note>An owner or admin turns a device off in it, or deletes it from it: its hosts stop answering it here once they hear of it. Only someone above the device's person does: an admin for a collaborator's, a member's or a viewer's, an owner for an admin's. Only its person removes it from their devices.</Note>
       <Note>With requests to join on, anyone with the workspace's link asks to join, and an owner or admin lets them in or refuses. The link isn't secret and lets nobody in by itself.</Note>
     </View>}>
@@ -772,11 +777,11 @@ function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
             </Each>
           </If>
         </If>
-        <Each of={network()?.devices ?? []} key={device => device.device}>
+        <Each of={network()?.devices ?? []} key={device => `${device.person}:${device.device}`}>
           {device => (
             <Row testID={`network-device-${device().name}`} title={device().name}
               leading={<StatusDot tone={reachTone(device())} label={reach(device())} testID={`network-device-${device().name}-status`} />}
-              hint={`${reach(device())} · ${kindLabel[device().kind] ?? device().kind} · ${names().get(device().person) ?? shortId(device().person)} · ${shortId(device().device)}${device().set ? " · a change by someone not above its person, which hosts ignore" : ""}`} trailing={<>
+              hint={`${reach(device())} · ${kindLabel[device().kind] ?? device().kind} · ${nameOf(device().person)} · ${shortId(device().device)}${device().set ? " · a change by someone not above its person, which hosts ignore" : ""}${sharedText(device())}`} trailing={<>
                 <If when={device().state}>{state => <Badge tone="danger">{peerLabel[state()]}</Badge>}</If>
                 <If when={device().changeable}>
                   <DropdownMenu label={`Actions for ${device().name}`} items={device().state ? [

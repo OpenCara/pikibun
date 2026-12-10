@@ -50,7 +50,7 @@ test("a host makes its person the first time it starts, with a recovery code bes
   const a = await host(t, "Laptop");
   const { person, state } = await a.logs.me();
   assert.equal(person, a.person);
-  assert.deepEqual(state.devices, [{ key: a.device, kind: "host", name: "Laptop", enrolled: person, address: { device: a.device, direct: a.address().direct } }]);
+  assert.deepEqual(state.devices, [{ key: a.device, kind: "host", name: "Laptop", enrolled: person, address: { device: a.device, direct: a.address().direct }, signed: true }]);
   const path = a.logs.recoveryPath(person);
   const code = (await readFile(path, "utf8")).trim();
   assert.match(code, /^([0-9A-HJKMNP-TV-Z]{4}-){7}[0-9A-HJKMNP-TV-Z]{4}$/);

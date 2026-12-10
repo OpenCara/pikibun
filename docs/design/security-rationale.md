@@ -936,8 +936,10 @@ A host answers its peers' requests for the sessions it keeps for the mesh, with 
   record names, never from the request. Naming the person matters: anyone can enrol any key in a log of their own, so
   a host that searched its members' logs for a key could be told a device is someone else's. Where a host does
   search for a key (whose host asks for a lent account or the workspace's database, whose device an owner or admin
-  turns off), a key that more than one member's log lists is taken as nobody's and refused, with the reason, rather
-  than given to the first ([a key two members list](mesh-networks.md#how-it-is-kept)).
+  turns off), a key that more than one member's log lists is the member's in whose log the key itself has signed an
+  operation, since only the key signs there and an operation can't be carried from one log into another; where it
+  has signed in none of them or in more than one, it is nobody's and refused, with the members who list it and where
+  it signed, rather than given to the first ([a key two members list](mesh-networks.md#how-it-is-kept)).
 - **A request to join is counted before the stranger's log is fetched**, the log fetched is a person's of at most
   1,024 operations, at most 16 a network in ten minutes, and it is forgotten once the request fails, is refused or
   expires ([joining by a link](mesh-networks.md#joining-by-a-networks-link)). The name a request shows is the
