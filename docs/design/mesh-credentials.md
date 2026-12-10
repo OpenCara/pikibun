@@ -238,9 +238,11 @@ server.
 - **With a lent credential, a session pushes its own branch only**, and no tag. **Proposed**: it is what lending
   says ("their sessions' branches"), and what the proxy already holds Git in the sandbox to.
 - **A pull request is opened by the host, on github.com**, for the tip that was pushed: if the branch moved in
-  between, none is opened. Its base is the one asked for, or the repository's default branch. One that is already
-  open for the branch is found and reported, and made ready for review where the push asks for that. A push that
-  asks for none is told of the open one for its branch.
+  between, none is opened. The branch's open pull request, found by head alone, is the one used when the push names
+  no base or names its base: it is reported, and made ready for review where the push asks for that. A base other
+  than the open one's is refused, naming it, and so is a missing base when several are open. With none open, one is
+  opened against the base asked for, or the repository's default branch. A push that asks for none is told of the
+  open one for its branch.
 - **A push is completed once**, by the tool call that asked for its credential. What a host remembers of a push
   between the two is in memory: a host that restarts in between opens no pull request for it, and the tool says
   that completion wasn't confirmed.
