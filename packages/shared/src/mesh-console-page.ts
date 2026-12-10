@@ -239,6 +239,12 @@ function roleSelect(current, roles, onchange) {
   return select;
 }
 
+function sharedText(device, names) {
+  if (!device.shared) return "";
+  const who = device.shared.map(item => (names[item.person] || short(item.person)) + (item.signed ? ", where the key has signed" : ", where it hasn't")).join("; ");
+  return " · listed by " + who + " · " + (device.holder ? "taken as " + (names[device.holder] || short(device.holder)) + "'s" : "taken as nobody's: an owner or admin removes the member who listed a key that isn't theirs");
+}
+
 function networkCard(network, status, yours, shared, names) {
   const id = network.id;
   const parts = [
@@ -298,7 +304,7 @@ function networkCard(network, status, yours, shared, names) {
           answer => device.name + (device.state === "deleted" ? " is allowed again in " : " is on again in ") + network.name + "." + reachedText(answer)) }, device.state === "deleted" ? "Allow again" : "Turn on"));
       }
       return el("li", {}, el("span", {}, el("span", { class: "dot " + (status[device.device] || "unaddressed") }), device.name, " ", label,
-        el("div", { class: "small muted" }, kindNames[device.kind] + " · " + (names[device.person] || short(device.person)) + (yours.has(device.device) ? " · yours" : ""))),
+        el("div", { class: "small muted" }, kindNames[device.kind] + " · " + (names[device.person] || short(device.person)) + (yours.has(device.device) ? " · yours" : "") + sharedText(device, names))),
         el("span", { class: "row" }, ...buttons));
     })));
   parts.push(el("div", { class: "small muted", style: "margin-top:8px" }, "Hosts · " + network.hosts.length + (network.pendingOffers ? " · " + network.pendingOffers + " offers waiting for an answer" : "")),

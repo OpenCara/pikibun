@@ -2,7 +2,7 @@ import type { JoinRequest, MeshAddress } from "./mesh.js";
 import type { MeshLink } from "./mesh-network.js";
 import type { PeerState } from "./mesh-peers.js";
 import type { WorkspaceRole } from "./types.js";
-import type { DeviceKind } from "./user-log.js";
+import type { DeviceKind, DeviceListing } from "./user-log.js";
 
 export type ConsoleMachineStatus = "online" | "offline" | "unchecked" | "unaddressed";
 
@@ -48,6 +48,8 @@ export interface ConsoleNetworkDevice {
   state?: PeerState;
   set?: PeerState;
   changeable: boolean;
+  shared?: DeviceListing[];
+  holder?: string;
 }
 
 export interface ConsoleNetwork {

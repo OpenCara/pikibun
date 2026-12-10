@@ -12,7 +12,7 @@ import { MeshPreferences } from "./mesh-preferences.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
-import { deviceNameKey, USER_RULES, userLogLimits, validDeviceName, type DeviceKind, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
+import { deviceHolder, deviceNameKey, USER_RULES, userLogLimits, validDeviceName, type DeviceKind, type DeviceListing, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
 import { base64url, canonicalJson, fromBase64url } from "./identity.js";
 import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential, extensionOfferName, extensionOfferValue, starterExtensionOffers, workspaceExtensions, type OfferedExtension,
   bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle, mcpOfferName, mcpOfferValue, offeredMcp, type LentMcp,
@@ -61,7 +61,12 @@ const ASKER_PULL_MS = 10 * 60_000;
 const CLOSED = "This workspace takes no requests to join here: an owner or admin turns them on, and its link names their hosts";
 
 export const JOIN_REQUESTS_SETTING = "join.requests";
-export const SHARED_DEVICE = "More than one member's log lists that device, so it is taken as nobody's: anyone can list a key in their own log, and which of them holds it can't be told. The member who listed a key that isn't theirs removes it from their devices, or an owner or admin removes that member from the workspace";
+export const SHARED_DEVICE = "Anyone can list a key in their own log, but only the key itself signs in a log it is in. The member who listed a key that isn't theirs removes it from their devices, or an owner or admin removes that member from the workspace";
+
+export function sharedDevice(listed: readonly (DeviceListing & { name?: string })[]): string {
+  const who = listed.map(item => `${item.name ? `${item.name.slice(0, 40)} (person ${item.person})` : `person ${item.person}`}, ${item.signed ? "where it has signed" : "where it hasn't"}`);
+  return `More than one member's log lists that device, and the key has signed in ${listed.some(item => item.signed) ? "more than one of them" : "none of them"}, so it is taken as nobody's: ${who.join("; ")}. ${SHARED_DEVICE}`;
+}
 
 const requestsFile = (workspace: string): string => `join-requests/${workspace}.json`;
 
@@ -1344,27 +1349,33 @@ export class MeshLogs {
     return this.announce([workspace]);
   }
 
-  async devicePeople(workspace: string, device: string): Promise<string[]> {
-    const state = await this.#workspace(workspace);
-    const found: string[] = [];
+  async deviceListings(workspace: string, device: string): Promise<DeviceListing[]> {
+    return this.#listings(await this.#workspace(workspace), device);
+  }
+
+  async #listings(state: WorkspaceLogState, device: string): Promise<DeviceListing[]> {
+    const found: DeviceListing[] = [];
     for (const member of [...new Set([...Object.keys(state.roles), ...Object.keys(state.grants)])].sort()) {
-      if ((await this.store.user(member))?.devices.some(item => item.key === device)) found.push(member);
+      const listed = (await this.store.user(member))?.devices.find(item => item.key === device);
+      if (listed) found.push({ person: member, signed: listed.signed === true });
     }
     return found;
+  }
+
+  async devicePeople(workspace: string, device: string): Promise<string[]> {
+    return (await this.deviceListings(workspace, device)).map(item => item.person);
   }
 
   async deviceOff(state: WorkspaceLogState | undefined, person: string, device: string): Promise<boolean> {
     if (!state?.peerWrites?.[peerSettingKey(device)]?.length) return false;
     if ((await this.store.user(person))?.devices.some(item => item.key === device)) return peerTurnedOff(state, person, device);
-    for (const member of new Set([...Object.keys(state.roles), ...Object.keys(state.grants)])) {
-      if (peerTurnedOff(state, member, device) && (await this.store.user(member))?.devices.some(item => item.key === device)) return true;
-    }
-    return false;
+    const listed = await this.#listings(state, device);
+    const holder = deviceHolder(listed);
+    return holder ? peerTurnedOff(state, holder, device) : listed.some(item => peerTurnedOff(state, item.person, device));
   }
 
   async deviceOwner(workspace: string, device: string): Promise<string | undefined> {
-    const found = await this.devicePeople(workspace, device);
-    return found.length === 1 ? found[0] : undefined;
+    return deviceHolder(await this.deviceListings(workspace, device));
   }
 
   async setPeer(workspace: string, device: string, state: PeerState | null): Promise<Announced> {
@@ -1372,9 +1383,15 @@ export class MeshLogs {
     const current = await this.#workspace(workspace);
     const mine = current.roles[person];
     if (mine !== "owner" && mine !== "admin") throw new MeshError(403, "Only a workspace's owners and admins turn its devices off and on");
-    const people = await this.devicePeople(workspace, device);
-    if (people.length > 1) throw new MeshError(409, SHARED_DEVICE);
-    const owner = people[0];
+    const listed = await this.deviceListings(workspace, device);
+    const owner = deviceHolder(listed);
+    if (!owner && listed.length > 1) {
+      const named = await Promise.all(listed.map(async item => {
+        const name = (await this.store.user(item.person))?.settings.name;
+        return { ...item, ...(typeof name === "string" ? { name } : {}) };
+      }));
+      throw new MeshError(409, sharedDevice(named));
+    }
     if (!owner) throw new MeshError(404, "No member of that workspace has that device");
     if (!mayChangePeer(current, person, this.options.kind === "browser", owner, device)) {
       throw new MeshError(403, "Only someone above a device's person turns it off or on: an admin for a collaborator's, a member's or a viewer's, an owner for an admin's or a later owner's, and nobody for the first owner's. A device's own person doesn't turn it on over someone above them");

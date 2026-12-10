@@ -20,7 +20,8 @@ import { newSessionId } from "../packages/shared/src/mesh-asks.js";
 import { servedHostKey } from "../packages/shared/src/mesh-trust.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { randomBytes } from "node:crypto";
-import { JOIN_REQUESTS_SETTING, SHARED_DEVICE } from "../packages/shared/src/mesh-logs.js";
+import { JOIN_REQUESTS_SETTING, SHARED_DEVICE, sharedDevice } from "../packages/shared/src/mesh-logs.js";
+import { keySigner, newDeviceKey, signingKey } from "../packages/shared/src/mesh-keys.js";
 import { ConsoleCore, parseConsoleAction } from "../packages/shared/src/mesh-console-core.js";
 import type { ConsoleNetwork } from "../packages/shared/src/mesh-console.js";
 import { consolePage } from "../packages/shared/src/mesh-console-page.js";
@@ -79,6 +80,8 @@ async function joined(owner: HostMesh, other: HostMesh, ws: string, role: "admin
 }
 
 const id = (fill: string) => fill.repeat(43).slice(0, 43);
+
+const signerOf = (mesh: HostMesh) => (mesh.logs as unknown as { signer: Parameters<typeof mesh.logs.store.sign>[0] }).signer;
 
 test("whose change to a device counts: someone above its person, by the workspace's ranks", () => {
   const [fay, ola, ada, gus] = [id("f"), id("o"), id("a"), id("g")];
@@ -455,21 +458,62 @@ test("a host fetches the logs of a limited number of people asking to join a wor
     "each workspace counts its own");
 });
 
-test("a device two members' logs list is taken as nobody's, so that listing someone else's key doesn't let an admin turn an owner's device off as their own", bounded, async t => {
+test("a device more than one member's log lists is the member's in whose log the key itself has signed, so listing someone else's key takes nothing from them", bounded, async t => {
   const [fay, ada, gus] = await Promise.all([host(t, "Fay"), host(t, "Ada"), host(t, "Gus")]);
   const ws = await fay.logs.foundWorkspace("Team");
   await joined(fay, ada, ws, "admin");
   await joined(fay, gus, ws, "member");
-  const signer = (ada.logs as unknown as { signer: Parameters<typeof ada.logs.store.sign>[0] }).signer;
-  await ada.logs.store.sign(signer, "user", { log: ada.person }, { type: "enrol", device: fay.device, kind: "host", name: "Not mine" });
+  await ada.logs.store.sign(signerOf(ada), "user", { log: ada.person }, { type: "enrol", device: fay.device, kind: "host", name: "Not mine" });
   await fay.logs.pull(ada.address(), [ada.person]);
   await until(() => fay.logs.store.user(ada.person), user => !!user?.devices.some(device => device.key === fay.device), "the owner's host fetching the admin's log");
   await until(() => ada.logs.store.user(fay.person), user => !!user?.devices.some(device => device.key === fay.device), "the admin's host keeping the owner's log");
   assert.deepEqual(await fay.logs.devicePeople(ws, fay.device), [ada.person, fay.person].sort());
-  assert.equal(await fay.logs.deviceOwner(ws, fay.device), undefined, "neither of them is taken as its person");
-  const shared = (error: unknown) => error instanceof MeshError && error.status === 409 && error.message === SHARED_DEVICE;
-  await assert.rejects(ada.logs.setPeer(ws, fay.device, "inactive"), shared, "the admin who listed the owner's key doesn't turn it off as theirs");
-  await assert.rejects(fay.logs.setPeer(ws, fay.device, "inactive"), shared, "and the owner is told why the device is nobody's");
+  assert.deepEqual(await fay.logs.deviceListings(ws, fay.device), [{ person: ada.person, signed: false }, { person: fay.person, signed: true }].sort((left, right) => (left.person < right.person ? -1 : 1)));
+  assert.equal(await fay.logs.deviceOwner(ws, fay.device), fay.person, "the owner keeps her host: its key signed in her log, and never in the admin's");
+  assert.equal(await ada.logs.deviceOwner(ws, fay.device), fay.person, "and the admin's host takes it as the owner's too");
+  await assert.rejects(ada.logs.setPeer(ws, fay.device, "inactive"), refused(403), "so the admin who listed the owner's key turns it off neither as hers nor as the first owner's");
+  await ada.logs.setWorkspace(ws, peerSettingKey(fay.device), { state: "inactive" });
+  await fay.logs.pull(ada.address(), [ws]);
+  const written = await until(() => fay.logs.store.workspace(ws), state => (state?.peerWrites?.[peerSettingKey(fay.device)]?.length ?? 0) > 0, "the owner's host hearing the admin's own setting");
+  assert.equal(peerState(written, ada.person, fay.device), "inactive", "as the device the admin's log lists, she may write it off");
+  assert.equal(await fay.logs.deviceOff(written, gus.person, fay.device), false, "but it isn't hers, so a host asked by it for another member takes it as on");
+  assert.equal(await fay.logs.deviceOff(written, fay.person, fay.device), false, "as it does for the owner herself");
+  await fay.logs.setPeer(ws, fay.device, "inactive");
+  await fay.logs.setPeer(ws, fay.device, null);
+
+  const core = new ConsoleCore({ logs: fay.logs, name: "test", address: () => fay.address(), ping: (address, timeoutMs) => fay.logs.ping(address, timeoutMs), sync: () => fay.logs.sync() });
+  const rows = (await core.networks())[0]!.devices.filter(device => device.device === fay.device);
+  assert.deepEqual(rows.map(row => [row.person, row.holder, row.changeable, row.shared?.length]).sort(), [[ada.person, fay.person, false, 2], [fay.person, fay.person, true, 2]].sort(),
+    "the network lists who lists it, whose it is taken as, and turns it off only as its holder's");
+  assert.ok(!(await core.networks())[0]!.hosts.some(item => item.device === fay.device && item.person === ada.person), "and doesn't list it as the admin's host");
+
+  const spare = await newDeviceKey();
+  const spareSigner = keySigner(spare.publicKey, await signingKey(spare.secret));
+  await ada.logs.store.sign(signerOf(ada), "user", { log: ada.person }, { type: "enrol", device: spare.publicKey, kind: "host", name: "Spare" });
+  await gus.logs.store.sign(signerOf(gus), "user", { log: gus.person }, { type: "enrol", device: spare.publicKey, kind: "host", name: "Spare" });
+  const fetched = async (signed: [boolean, boolean]) => {
+    await fay.logs.pull(ada.address(), [ada.person]);
+    await fay.logs.pull(gus.address(), [gus.person]);
+    await until(() => fay.logs.deviceListings(ws, spare.publicKey), listed => listed.length === 2
+      && listed.find(item => item.person === ada.person)?.signed === signed[0] && listed.find(item => item.person === gus.person)?.signed === signed[1], "the owner's host fetching both logs");
+  };
+  const tie = (signed: [boolean, boolean]) => (error: unknown) => error instanceof MeshError && error.status === 409
+    && error.message === sharedDevice([{ person: ada.person, signed: signed[0], name: "Ada" }, { person: gus.person, signed: signed[1], name: "Gus" }].sort((left, right) => (left.person < right.person ? -1 : 1)))
+    && error.message.includes(ada.person) && error.message.includes(gus.person) && error.message.endsWith(SHARED_DEVICE);
+  await fetched([false, false]);
+  assert.equal(await fay.logs.deviceOwner(ws, spare.publicKey), undefined, "a key two members list and that signed in neither log is nobody's");
+  await assert.rejects(fay.logs.setPeer(ws, spare.publicKey, "inactive"), tie([false, false]), "and the refusal names both, and that it signed for neither");
+  const tied = (await core.networks())[0]!.devices.filter(device => device.device === spare.publicKey);
+  assert.deepEqual(tied.map(row => [row.holder, row.changeable, row.shared?.map(item => item.signed)]), [[undefined, false, [false, false]], [undefined, false, [false, false]]]);
+
+  await ada.logs.store.sign(spareSigner, "user", { log: ada.person }, { type: "address" });
+  await fetched([true, false]);
+  assert.equal(await fay.logs.deviceOwner(ws, spare.publicKey), ada.person, "once the key signs in one of their logs, it is that member's");
+  await gus.logs.store.sign(spareSigner, "user", { log: gus.person }, { type: "address" });
+  await fetched([true, true]);
+  assert.equal(await fay.logs.deviceOwner(ws, spare.publicKey), undefined, "and once it signed in both, nobody's again");
+  await assert.rejects(fay.logs.setPeer(ws, spare.publicKey, "inactive"), tie([true, true]), "the refusal says it signed for both");
+
   assert.equal(await fay.logs.deviceOwner(ws, gus.device), gus.person, "a device one log lists is still its person's");
   await fay.logs.setPeer(ws, gus.device, "inactive");
 });

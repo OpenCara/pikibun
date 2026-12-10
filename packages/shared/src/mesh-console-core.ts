@@ -7,6 +7,7 @@ import { meshLink, type MeshLink } from "./mesh-network.js";
 import type { MeshPath } from "./mesh-transport.js";
 import { hostOffer } from "./mesh-offers.js";
 import { mayChangePeer, parsePeerValue, peerSettingKey, peerState, peerStates, type PeerState } from "./mesh-peers.js";
+import { deviceHolder, type DeviceListing, type UserLogState } from "./user-log.js";
 import type { MemberRole } from "./workspace-log.js";
 
 const PROBE_TIMEOUT_MS = 5_000;
@@ -165,16 +166,25 @@ export class ConsoleCore {
       const members = await this.logs.members(workspace.id);
       const hosts: ConsoleNetwork["hosts"] = [];
       const devices: ConsoleNetworkDevice[] = [];
-      for (const member of [...members].map(item => item.person)) {
-        const user = await this.logs.store.user(member);
+      const users = new Map<string, UserLogState | undefined>();
+      for (const member of members) users.set(member.person, await this.logs.store.user(member.person));
+      const listings = new Map<string, DeviceListing[]>();
+      for (const [member, user] of users) {
+        for (const device of user?.devices ?? []) listings.set(device.key, [...listings.get(device.key) ?? [], { person: member, signed: device.signed === true }]);
+      }
+      for (const [member, user] of users) {
         for (const device of user?.devices ?? []) {
           const set = parsePeerValue(state.settings[peerSettingKey(device.key)]);
           const standing = peerState(state, member, device.key);
+          const listed = listings.get(device.key) ?? [];
+          const shared = listed.length > 1 ? listed : undefined;
+          const holder = shared && deviceHolder(shared);
+          const held = !shared || holder === member;
           devices.push({
-            device: device.key, name: device.name, kind: device.kind, person: member, changeable: manages && mayChangePeer(state, me, browser, member, device.key),
-            ...(standing ? { state: standing } : {}), ...(set && !standing ? { set } : {}),
+            device: device.key, name: device.name, kind: device.kind, person: member, changeable: manages && held && mayChangePeer(state, me, browser, member, device.key),
+            ...(standing ? { state: standing } : {}), ...(set && !standing ? { set } : {}), ...(shared ? { shared, ...(holder ? { holder } : {}) } : {}),
           });
-          if (device.kind !== "host") continue;
+          if (device.kind !== "host" || !held) continue;
           const offer = hostOffer(state, member, device.key);
           hosts.push({ device: device.key, name: device.name, person: member, ...(offer ? { offer: offer.answer ?? "offered" } : {}) });
         }

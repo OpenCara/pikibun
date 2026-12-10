@@ -4,7 +4,7 @@ import { base64url, publicKeyOf } from "../packages/shared/src/identity.js";
 import { UnknownRules } from "../packages/shared/src/log-rules.js";
 import { parseOperation, signOperation, verifyOperation, type LogEntry, type LogOperation } from "../packages/shared/src/mesh-log.js";
 import {
-  deviceNameKey, judgeUser, resolveUser, userLog, USER_RULES, vouchFor, vouching,
+  deviceHolder, deviceNameKey, judgeUser, resolveUser, userLog, USER_RULES, vouchFor, vouching,
   type DeviceKind, type UserAction, type UserFounding, type UserLogState,
 } from "../packages/shared/src/user-log.js";
 import { resolveWorkspace, WORKSPACE_RULES, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
@@ -47,7 +47,7 @@ class Person {
 test("a person's log starts from their first device, and from a recovery key above it where they made one", async () => {
   const fay = await Person.found();
   assert.deepEqual(fay.state(), {
-    log: fay.log, rules: 1, devices: [{ key: laptop, kind: "host", name: "Laptop", enrolled: fay.log }], leaving: [], removed: {}, removedBrowsers: [], settings: {},
+    log: fay.log, rules: 1, devices: [{ key: laptop, kind: "host", name: "Laptop", enrolled: fay.log, signed: true }], leaving: [], removed: {}, removedBrowsers: [], settings: {},
     heads: [fay.log], waiting: [], refused: [],
   });
   const careful = await Person.found({ recovery: phrase, settings: { name: "Fay" } });
@@ -67,9 +67,9 @@ test("any device enrols another, which ranks below it, and a browser enrols noth
   const third = await fay.enrol(desktop, phone, "app");
   const page = await fay.enrol(phone, browser, "browser");
   assert.deepEqual(fay.state().devices, [
-    { key: laptop, kind: "host", name: "Laptop", enrolled: fay.log },
-    { key: desktop, kind: "host", name: "A host", enrolled: second },
-    { key: phone, kind: "app", name: "A app", enrolled: third },
+    { key: laptop, kind: "host", name: "Laptop", enrolled: fay.log, signed: true },
+    { key: desktop, kind: "host", name: "A host", enrolled: second, signed: true },
+    { key: phone, kind: "app", name: "A app", enrolled: third, signed: true },
     { key: browser, kind: "browser", name: "A browser", until, enrolled: page },
   ]);
   assert.equal(fay.reason(await fay.enrol(browser, tablet, "app")), "unauthorised", "a browser's key enrols nothing");
@@ -338,6 +338,36 @@ test("random logs of a person settle in one pass, whatever order they arrive in"
   }
   assert.ok(refusedSomewhere > seeds * 0.9 && overriddenSomewhere > seeds * 0.3 && removedSomewhere > seeds * 0.5,
     `of ${seeds} random logs, ${refusedSomewhere} refuse something, ${overriddenSomewhere} override something and ${removedSomewhere} remove a device`);
+});
+
+test("a log says which of its devices have signed in it, and what a key signed in one log can't be carried into another, so a key listed by two people is the one's where it signed", async () => {
+  const pair = async () => {
+    const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
+    return { privateKey: keys.privateKey, publicKey: await publicKeyOf(keys.publicKey) };
+  };
+  const [host, eve, spare] = [await pair(), await pair(), await pair()];
+  const at = "2026-12-10T00:00:00.000Z";
+  const found = (by: Awaited<ReturnType<typeof pair>>, name: string) => signOperation(by.privateKey, { device: by.publicKey, seen: [], at, action: { type: "found", kind: "user", rules: 1, nonce, device: { kind: "host", name } } }, userLog);
+  const [fay, ada] = [await found(host, "Fay's host"), await found(eve, "Ada's host")];
+  const address = await signOperation(host.privateKey, { log: fay.id, device: host.publicKey, seen: [fay.id], at, action: { type: "address", relay: "https://relay.example/" } }, userLog);
+  const listed = await signOperation(eve.privateKey, { log: ada.id, device: eve.publicKey, seen: [ada.id], at, action: { type: "enrol", device: host.publicKey, kind: "host", name: "Not mine" } }, userLog);
+  const kiosked = await signOperation(eve.privateKey, { log: ada.id, device: eve.publicKey, seen: [listed.id], at, action: { type: "enrol", device: spare.publicKey, kind: "host", name: "Spare" } }, userLog);
+
+  const faysHost = resolveUser(fay.id, [fay, address]).devices.find(device => device.key === host.publicKey);
+  assert.equal(faysHost?.signed, true, "the host signed its log's founding and its address there");
+  const carried = resolveUser(ada.id, [ada, listed, kiosked, fay, address]);
+  assert.equal(carried.devices.find(device => device.key === host.publicKey)?.signed, undefined, "what the host signed in its own log counts in no other one");
+  assert.equal(carried.devices.find(device => device.key === spare.publicKey)?.signed, undefined, "and a key that only was listed signed nothing");
+  assert.equal(carried.devices.find(device => device.key === eve.publicKey)?.signed, true);
+  await assert.rejects(verifyOperation({ ...address, operation: { ...address.operation, log: ada.id, seen: [ada.id] } }, userLog), /Invalid signature/,
+    "an operation names its log, and naming another breaks its signature");
+
+  const listing = (person: string, state: UserLogState) => ({ person, signed: state.devices.find(device => device.key === host.publicKey)?.signed === true });
+  const fays = resolveUser(fay.id, [fay, address]);
+  assert.equal(deviceHolder([listing(fay.id, fays), listing(ada.id, carried)]), fay.id, "of two people who list a key, it is the one's in whose log it signed");
+  assert.equal(deviceHolder([{ person: ada.id, signed: false }]), ada.id, "a key one person lists is theirs");
+  assert.equal(deviceHolder([{ person: ada.id, signed: false }, { person: fay.id, signed: false }]), undefined, "and one it signed for none of is nobody's");
+  assert.equal(deviceHolder([{ person: ada.id, signed: true }, { person: fay.id, signed: true }]), undefined, "as is one it signed for more than one of");
 });
 
 test("a person's operations name no actor, and their actions are parsed strictly", async () => {
