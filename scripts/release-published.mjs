@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { RELEASE_VERSION } from "./release-versions.mjs";
 
-export const APP_ASSET_SUFFIXES = ["macos-arm64.dmg", "windows-x64-setup.exe"];
+export const APP_ASSET_SUFFIXES = ["macos-arm64.dmg", "windows-x64-setup.exe", "linux-x86_64.tar.gz"];
 
 const TIMEOUT_MS = 20_000;
 const MANIFEST_TYPES = [
