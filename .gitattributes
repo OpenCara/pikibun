@@ -1,2 +1,5 @@
 # Shell scripts run in Linux (and in WSL2, from a Windows checkout): line feeds only.
 *.sh text eol=lf
+# Every text file is checked out with line feeds, on Windows too: tests compare files with what generates them, and
+# the sandboxes' Python programs are embedded as they are.
+* text=auto eol=lf

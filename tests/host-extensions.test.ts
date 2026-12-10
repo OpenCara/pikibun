@@ -26,7 +26,7 @@ const context = BACKGROUND_CONTEXT;
 
 async function directory(t: test.TestContext): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "pikibun-extensions-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
+  t.after(() => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   return path;
 }
 

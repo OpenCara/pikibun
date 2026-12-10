@@ -105,7 +105,7 @@ test("the console is nobody's until a host's code enrols it, then lists its pers
   const first = await meshConsole(t, directory);
   const before = await first.overview();
   assert.deepEqual(before.enabled && [before.console.enrolled, before.console.person, before.machines, before.networks], [false, undefined, [], []], "it is nobody's device and shows nothing");
-  assert.equal((await stat(join(directory, "device.json"))).mode & 0o777, 0o600, "its key is its own, private to the server");
+  if (process.platform !== "win32") assert.equal((await stat(join(directory, "device.json"))).mode & 0o777, 0o600, "its key is its own, private to the server");
   await assert.rejects(first.enrol(await laptop.logs.inviteCode(ws, "member")), (error: unknown) => error instanceof MeshError && error.status === 400, "an invitation isn't an enrolment");
 
   assert.deepEqual(await first.enrol(await laptop.logs.enrolCode()), { person: laptop.person });
@@ -383,7 +383,7 @@ test("the relay admits every device of the members of the workspaces shared with
   assert.deepEqual(enabled(await again.overview()).relay?.shared, [team], "what is shared outlives a restart");
   assert.equal(await again.relayAdmits(nas.device), true);
   assert.equal(JSON.parse(await readFile(join(directory, "relay.json"), "utf8")).version, 1);
-  assert.equal((await stat(join(directory, "relay.json"))).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal((await stat(join(directory, "relay.json"))).mode & 0o777, 0o600);
 });
 
 test("the relay asks the server about each endpoint with its token, and the console's administrators share it and open it", async t => {

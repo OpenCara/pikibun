@@ -154,7 +154,7 @@ export function summarizeModules(root: string, files: string[], result: LoadExte
   const models = result.runtime.pendingVirtualModelRegistrations;
   const servers = result.runtime.mcpServers.list() as { name: string; extensionPath?: string }[];
   for (const file of files.slice(0, extensionLimits.modulesPerSource)) {
-    const path = relative(root, file) || basename(file);
+    const path = relative(root, file).split(sep).join("/") || basename(file);
     const extension: PiExtension | undefined = result.extensions.find(item => item.path === file || item.resolvedPath === file);
     const error = result.errors.find(item => item.path === file || resolve(item.path) === file)?.error;
     if (!extension) {

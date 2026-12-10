@@ -169,7 +169,7 @@ test("a longer command time limit gives builds room; the default keeps the short
   assert.equal(commandLimits(90.7, 1).seconds, 90);
 });
 
-test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nodes with their sysfs device", async t => {
+test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nodes with their sysfs device", { skip: process.platform === "win32" && "lending a GPU is the Linux sandbox's, and Windows paths can't hold its sysfs names' colons" }, async t => {
   const root = await mkdtemp(join(tmpdir(), "pikibun-gpu-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const base = realpathSync(root);
@@ -198,7 +198,7 @@ test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nod
   assert.equal(gpuMounts(root)?.kind, "dxg");
 });
 
-test("NVIDIA's devices are lent with the render nodes, or alone, so CUDA runs in the sandbox, and never through a link", async t => {
+test("NVIDIA's devices are lent with the render nodes, or alone, so CUDA runs in the sandbox, and never through a link", { skip: process.platform === "win32" && "lending a GPU is the Linux sandbox's, and Windows paths can't hold its sysfs names' colons" }, async t => {
   const root = await mkdtemp(join(tmpdir(), "pikibun-nvidia-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const base = realpathSync(root);

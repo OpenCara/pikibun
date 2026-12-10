@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { isAbsolute, resolve } from "node:path";
+import { posix } from "node:path";
 import { unlimitedCommandSeconds } from "../../../packages/shared/src/host-config.js";
 
 export interface ResourceConfig {
@@ -22,7 +22,7 @@ export function validateResourceConfig(config: ResourceConfig): Readonly<Resourc
   if (!config || typeof config !== "object") throw new Error("Limited commands require a provisioned ResourceConfig");
   for (const field of ["cgroupRoot", "controlRoot"] as const) {
     const value = config[field];
-    if (typeof value !== "string" || !isAbsolute(value) || resolve(value) !== value || value === "/" || /[\0\r\n]/.test(value)) {
+    if (typeof value !== "string" || !posix.isAbsolute(value) || posix.resolve(value) !== value || value === "/" || /[\0\r\n]/.test(value)) {
       throw new Error(`Invalid resource ${field}`);
     }
     if (["/usr", "/lib", "/lib64"].some((path) => value === path || value.startsWith(`${path}/`))) {
