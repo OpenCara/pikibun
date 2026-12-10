@@ -1,48 +1,45 @@
-# Host: run sessions on this computer
+# Hosts on this computer
 
-> **Not rewritten for the mesh.** This page describes Pikibun with a Pikibun server, which this branch [replaces with a network of peers](../design/mesh.md). Where it speaks of signing in, pairing, the server or its settings, read [How it works](../how-it-works.md), [Hosts](../hosts.md) and [what went with the server](../design/mesh.md#what-went-with-the-pikibun-server) instead.
+The app can start hosts on this computer, which run Pikibun sessions with the models Pi is signed in to here. It does what `pikibun connect` does in a terminal: each host it starts is a peer of [Pikibun's network](../how-it-works.md) with a device key of its own, and one of your devices, as the app itself is. A host pairs with nothing. It keeps its own copy of your logs, runs your sessions in every workspace you belong to, and decides by itself what it allows.
 
-As a host, this computer runs Pikibun sessions with the models Pi is signed in to here. You keep using the app as a [client](client.md) at the same time. The app makes this computer one of your hosts on a Pikibun server you're signed in to, and does what `pikibun connect` does in a terminal.
+One computer can run several hosts, each with its own state directory, sandbox and models. On Windows, for example, one host can run its sessions in Windows' own sandbox and another in WSL2.
 
-One computer can run several hosts: one for each server you use, or more than one for the same server with different settings. On Windows, for example, one host can run its sessions in Windows' own sandbox and another in WSL2, both for `pikibun.com`. Each host has its own pairing, sandbox and models, and appears as a host of its own on its server.
-
-Choose this mode when:
+Add one when:
 
 - you want your sessions to run on this computer, with your own model subscription or API keys, or
 - you want teammates to use your subscription without seeing your credentials: share this host with their workspace.
 
-Your provider's credentials stay in Pi on this computer. Pikibun never receives them.
+Your provider's credentials stay in Pi on this computer. No other device receives them.
 
 ## Before you start
 
-- **Sign in** to the server you want to host for (see [Client](client.md)). You can add hosts for any server the app is signed in to, without switching to it.
+- **Make the app one of your devices** (see [The app as one of your devices](client.md#1-make-the-app-one-of-your-devices)). The app starts no host while it is nobody's device.
 - **Node.js 24 or newer**, from [nodejs.org](https://nodejs.org) (on a Mac, `brew install node` also works). The app runs the `pikibun` command with it. For a host in WSL2, Node.js 24 inside the WSL distribution.
 - You don't need to install Pi separately. The app signs Pi in to your provider for you.
 
 ## 1. Open Local hosts
 
-Settings come in two sets: the ones of the server you're signed in to (Profile, Notifications, Hosts, Workspaces…), under its address, and the ones of this computer, under **This Mac** (**This Computer** on Windows and Linux). Open **Settings → This Mac → Local hosts**. The page checks this computer, then lists its hosts, or offers to add the first.
+Settings come in two sets: yours, under your name (Profile, Notifications, Hosts, Workspaces), and this computer's, under **This Mac** (**This Computer** on Windows and Linux). Open **Settings → This Mac → Local hosts**. The page checks this computer, then lists its hosts, or offers to add the first.
 
 If **Install Pikibun's command** appears, choose **Install pikibun**. npm installs the version of `pikibun` released with this version of the app into the app's own folder, in about a minute: no `sudo` and no PATH change. Its progress appears under **Recent activity** at the bottom of the page. If that fails, the page shows a command to run in a terminal instead (`npm install -g pikibun@latest`); run it, then choose **Refresh**.
 
-The app keeps that copy current: the first time it starts after an update of the app, it installs the `pikibun` released with the new version from npm before any host starts again, which takes about a minute. It installs that exact version, the latest `cli-v` release when the app was released, never whatever npm calls latest at the time, so nobody who could move npm's `latest` tag changes what runs on your computer without a release of the app. If that fails (no network, say), the hosts start with the command they have, **Recent activity** says why, and the app tries again the next time it opens. A `pikibun` you installed in a terminal is yours to update (`npm install -g pikibun@latest`); when it is too old for the app, the same place offers **Update pikibun**. Stop the hosts that run there first: the app never replaces the command under a running host.
+The app keeps that copy current: the first time it starts after an update of the app, it installs the `pikibun` released with the new version from npm before any host starts again, which takes about a minute. It installs that exact version, the latest `cli-v` release when the app was released, never whatever npm calls latest at the time. If that fails (no network, say), the hosts start with the command they have, **Recent activity** says why, and the app tries again the next time it opens. To take a newer `pikibun` as soon as npm has it, turn on **Update Pikibun's command automatically** under **Updates** on the same page (see **Updates** on [the apps page](../apps.md)). A `pikibun` you installed in a terminal is yours to update (`npm install -g pikibun@latest`); when it is too old for the app, the same place offers **Update pikibun**. Stop the hosts that run there first: the app never replaces the command under a running host.
 
-Each time a host (or Pikibun on this computer) starts, the app checks the version of the `pikibun` it actually runs, wherever it came from: its own copy, one installed in a terminal, or the one in a WSL distribution. When that is older than the version released with the app (an update that failed, say, or a terminal install that was never updated), the host still runs, but the app says so: a notice on the home screen, a warning under **Recent activity**, and **Update pikibun** on **Local hosts**, which installs the released version into the app's own folder, ahead of any other on PATH. As with any install, stop the hosts there, and Pikibun on this computer under **Self host**, first. Once it is installed, the next start of each stopped host runs it; a host signing Pi in to a provider at the time finishes the sign-in first. The warning lasts as long as anything still runs the old command, such as a host started while npm was installing, and goes once that has stopped.
+Each time a host starts, the app checks the version of the `pikibun` it actually runs, wherever it came from: its own copy, one installed in a terminal, or the one in a WSL distribution. When that is older than the version released with the app, the host still runs, and the app says so: a warning under **Recent activity**, and **Update pikibun** on **Local hosts**, which installs the released version into the app's own folder, ahead of any other on PATH. Once it is installed, the next start of each stopped host runs it.
 
 ## 2. Add a host
 
 Under **Add a host** (or **Add a host** beside **Hosts on this Mac**, once there is one):
 
-- **Pikibun server**: where the host runs sessions. It lists the servers the app is signed in to, the one you're on first.
-- **Host name**: how the server lists it, such as *My Mac*. Change it later with **Rename** on the host's page, which renames it here and on your other devices.
+- **Host name**: how your devices list it, such as *My Mac*. Change it later with **Rename** on the host's page, which renames it here and on your other devices.
 - **Sandbox**: how its sessions are isolated:
   - **macOS:** **No sandbox** (sessions run directly as you) or **macOS sandbox** (experimental; needs macOS 15 or later and the developer tools, `xcode-select --install`).
   - **Windows:** **Windows sandbox** (Windows' own, experimental, where this computer meets its requirements, which **Prerequisites** lists) or **WSL2** (WSL2's bubblewrap sandbox, with the **WSL distribution** you choose, or WSL's default). See [WSL2](#wsl2) below.
-  - **Linux:** the bubblewrap sandbox once it is installed, along with Python 3, Git and `flock`.
+  - **Linux:** there is nothing to choose: the bubblewrap sandbox once it is installed, along with Python 3, Git and `flock`.
 
 The form says how sessions would run, and lists the **Prerequisites** with the command that installs each missing item. Without a sandbox, the app asks first: **Run unsandboxed** lets the agent's commands run as you, with access to your files, credentials and network. Read [Running without the sandbox](../hosts.md#running-without-the-sandbox) before you agree.
 
-Choose **Pair host**. There's no code to copy: the app creates the pairing on that server and hands it to the host in one step. The host appears under **Hosts on this Mac**, its badge goes from **Connecting** to **Online**, and it appears under that server's **Settings → Hosts**.
+Choose **Start host**. There's no code to copy: the app makes a code that enrols a device, as **Settings → Profile → Devices** does, and hands it to the host as it starts, so the host becomes one of your devices in the same step. The host appears under **Hosts on this Mac**, its badge goes from **Starting** to **Online**, and it appears under **Settings → Hosts**. **Whose device** on its page says whose device it is.
 
 If Pi has no model yet, the form says so and shows **Sign Pi in to a provider** below it: see step 3.
 
@@ -63,14 +60,16 @@ Each host offers its own models. By default Pi chooses: its `enabledModels` sett
 
 ## 5. Start and stop
 
-**Start** and **Stop** on a host's row, or **Start host** and **Stop host** on its page, turn it on and off. The pairing is kept, so you don't need to pair again. Each host runs on its own: stopping one leaves the others as they are.
+**Start** and **Stop** on a host's row, or **Start host** and **Stop host** on its page, turn it on and off. It stays one of your devices while it is stopped, so starting it again needs no code. Each host runs on its own: stopping one leaves the others as they are.
 
 On a Mac, a host's page also changes its sandbox between **No sandbox** and **macOS sandbox** while it is stopped. On Windows, a host stays in the sandbox it was added with: to run sessions in the other one, add another host.
 
 ## 6. Run sessions on it
 
-- **Your own sessions:** in your **Private** workspace, a new session picks one of this computer's hosts for that server while it's online. There it runs [directly on the host](../hosts.md#sessions-on-the-host) by default, as you, with your files. To isolate a session, choose **Where it runs → Sandbox**. Pick another of your hosts, or one in other workspaces, under **Host**.
-- **Teammates' sessions:** under the server's **Settings → Hosts →** this host **→ Sharing**, turn on the toggle of a workspace (one with a bound repository). Its members can then pick your models, and their sessions run as them, not as you. As the host's operator, you can see the prompts and files of every session that runs on it. Turning it off stops sharing at once. See [Sharing a host](../hosts.md#sharing-a-host).
+- **Your own sessions:** a new **Personal** session, one that belongs to no workspace, picks one of this computer's hosts while it's online. It runs [directly on the host](../hosts.md#sessions-on-the-host), as you, with your files, and only your devices reach it. In a workspace, pick the host under **Host**. A session you start on your own host runs directly on it by default too; where the host has a sandbox, **Where it runs → Sandbox** isolates it.
+- **Teammates' sessions:** offer the host to a workspace under **Settings → Hosts →** this host **→ Sharing** (**In Hosts**, on the host's page here, opens it). It takes the members' sessions once an owner or admin of the workspace accepted the offer, which sharing does itself where you are one. Their sessions run as them, not as you. As the host's operator, you can see the prompts and files of every session that runs on it. See [Sharing a host](../hosts.md#sharing-a-host).
+
+Every request for a session on this host comes to the host itself, which checks from its own copy of the logs which device asks, whose it is and what that person's role allows. While it is stopped, nobody reads its sessions and nothing runs on them.
 
 ## WSL2
 
@@ -78,13 +77,15 @@ On Windows, a host with the **WSL2** sandbox runs `pikibun host` inside a WSL di
 
 - **Set up WSL** first if you haven't: in PowerShell, `wsl --install`, restart if Windows asks, and open Ubuntu once to create your Linux user. Then install Node.js 24 there (for example with [nvm](https://github.com/nvm-sh/nvm): `nvm install 24`), and bubblewrap, Python 3, Git and util-linux (on Ubuntu: `sudo apt install bubblewrap python3 git util-linux`). The host's **Prerequisites** list what is still missing.
 - **Install Pikibun's command in WSL**: where the distribution has no `pikibun`, the form and the host's page offer **Install pikibun**, which installs it with npm into `~/.local/share/pikibun/app-cli` inside WSL. The app updates that copy with the app, as it does its own.
-- **Its state** (pairing and sessions) is inside WSL, under `~/.local/share/pikibun/hosts/`.
+- **Its state** (its device key, its logs and its sessions) is inside WSL, under `~/.local/share/pikibun/hosts/`.
 
 ## Good to know
 
-- **Hosting lasts while the app is open.** Quitting the app stops its hosts. Sessions that were working on them wait, and carry on when they start again. Each host that was running when you quit starts again at the next launch, with the consent you gave before. For a host that runs while you're signed out of your computer, use `pikibun connect` under a service manager instead (see [Hosts](../hosts.md#starting-one-and-whose-it-is)).
-- **Sessions on this computer open from it.** The app reads a session that runs on one of this computer's hosts straight from that host, rather than through the server, and keeps showing it, read-only, while the server can't be reached. The server still checks every 30 seconds that you may read it, and sending a message still needs the server. See [the design](../design/local-views.md).
-- **One pairing shared with the command line.** The first host on this computer uses the same state directory as `pikibun connect` (`~/.local/share/pikibun/connector`), so a computer you paired from a terminal shows up as a host here. Only one of the two runs at a time. Every other host has a folder of its own, `~/.local/share/pikibun/hosts/<id>` (hosts added for a second server before this version keep `~/.local/share/pikibun/servers/<server>`).
-- **A private session whose host is offline** says so at the top. If it ran on one of this computer's hosts, **Start host** starts it. Otherwise **Connect This Mac** opens Local hosts to add one for that server; where this computer has several hosts for that server and the app can't tell which, **Local hosts** opens the list.
-- **Removing a host:** **Remove this host** on its page stops it and forgets it here; the host stays in that server's **Settings → Hosts**, offline, until you remove it there, and its sessions' files stay in its folder. The host in `pikibun connect`'s state directory can't be removed here, only stopped.
-- **When something goes wrong,** **Recent activity** on a host's page shows what it did, and **Refresh** checks again. The same section shows the host's **State directory** and the server it's **Paired with**.
+- **Hosting lasts while the app is open.** Quitting the app stops its hosts. Sessions that were working on them wait, and carry on when they start again. Each host that was running when you quit starts again at the next launch, with the consent you gave before. For a host that runs while the app is closed or you are logged out of your computer, use `pikibun connect` under a service manager instead (see [Hosts](../hosts.md#starting-one-and-whose-it-is)).
+- **The app reaches this computer's hosts directly.** A host that answers the devices on its networks, as it does unless that is turned off, also listens on this computer's loopback addresses, and the app connects to it there first, whatever networks the computer moves between: **Settings → Hosts** shows it as **This computer · Direct**. Your other devices reach it over their networks or through a relay ([Finding a host on your network](../hosts.md#finding-a-host-on-your-network-and-its-token)).
+- **One state directory shared with the command line.** The first host on this computer uses the same state directory as `pikibun connect` (`~/.local/share/pikibun/connector`), so a host you ran from a terminal shows up in the list here. Only one of the two runs at a time. Every other host has a folder of its own, `~/.local/share/pikibun/hosts/<id>` (a host that an earlier version of the app added for a second Pikibun server keeps `~/.local/share/pikibun/servers/<server>`).
+- **A host that is another identity's device isn't started.** A host you started from a terminal before the app was anyone's device made an identity of its own. The app says so when you choose **Start**, and leaves it as it is. To make it yours, show a code under **Settings → Profile → Devices → Enrol a device** and run `pikibun mesh join CODE` in a terminal here; or add another host, which gets a folder of its own.
+- **`pikibun mesh` acts on the command line's folder** unless you name another: for a host with a folder of its own, add `--state-dir ~/.local/share/pikibun/hosts/<id>`, for example to give it a [token for a Git host](../hosts.md#tokens-for-git-hosts). A host's page shows its **State directory**.
+- **A Personal session whose host is offline** says so at the top. If it ran on one of this computer's hosts, **Start host** starts it. Otherwise it says that its host isn't one of this computer's, and **Local hosts** opens the list.
+- **Removing a host:** **Remove this host** on its page stops it and forgets it here; it stays one of your devices, offline, until you remove it under **Settings → Profile → Devices**, and its sessions' files stay in its folder. The host in `pikibun connect`'s state directory can't be removed here, only stopped.
+- **When something goes wrong,** **Recent activity** on a host's page shows what it did, and **Refresh** checks again.
