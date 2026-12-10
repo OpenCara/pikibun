@@ -58,7 +58,7 @@ This is how a team shares one model subscription or set of API keys. Sign Pi in 
 
 ## Tokens for Git hosts
 
-In the app, **Settings → Profile → Connected accounts → GitHub → Sign in with GitHub** shows a code to enter on GitHub; one of your hosts asks GitHub for it and keeps the token GitHub grants. On a host, or to use a token you made:
+In the app, **Settings → Profile → Accounts → Connected accounts → GitHub → Sign in with GitHub** shows a code to enter on GitHub; one of your hosts asks GitHub for it and keeps the token GitHub grants. On a host, or to use a token you made:
 
 ```sh
 gh auth token | npx pikibun@latest mesh credential github.com
@@ -66,7 +66,7 @@ gh auth token | npx pikibun@latest mesh credential github.com
 
 A host the Pikibun app started may run from a folder of its own, `~/.local/share/pikibun/hosts/<id>`, rather than the command line's `~/.local/share/pikibun/connector` (the first one on a computer shares the command line's; a host's page under **Local hosts** shows its **State directory**). Give such a host the token with `--state-dir ~/.local/share/pikibun/hosts/<id>`. If you keep the token in the command line's folder while the app's hosts are elsewhere, the command says so and names their folders. Run `gh auth token` in a shell of your own: in a Pikibun session, `GH_TOKEN` holds a stand-in, not your token.
 
-A host keeps your tokens in files only your user reads, and adds them to a session's requests itself: they are in no log, and the sandbox never sees them. `pikibun mesh credentials` lists them without their secrets, `credential ID --remove` forgets one, and the app's **Settings → Profile → Git accounts** does the same from any of your devices. `pikibun mesh trust` has the hosts you trust pass your tokens to each other, so that one kept by one is kept by all. [How, and what it doesn't protect against](design/mesh-credentials.md).
+A host keeps your tokens in files only your user reads, and adds them to a session's requests itself: they are in no log, and the sandbox never sees them. `pikibun mesh credentials` lists them without their secrets, `credential ID --remove` forgets one, and the app's **Settings → Profile → Accounts → Connected accounts** does the same from any of your devices. `pikibun mesh trust` has the hosts you trust pass your tokens to each other, so that one kept by one is kept by all. [How, and what it doesn't protect against](design/mesh-credentials.md).
 
 Or use the credentials Git on the host already has: turn on **Git credentials** in the host's [configuration](#host-configuration) (**Settings → Hosts →** the host **→ Use for my pushes**, or `pikibun mesh host gitCredentials true`). Where the host keeps no token of yours for a Git host, your own sessions there then clone, push, open pull requests and issues, comment and merge with what its credential helpers give (after `gh auth setup-git`, say, or from Git Credential Manager, which a WSL2 host can share with Windows). The host asks Git without prompting, at most once a minute for each repository, and keeps nothing of it on disk; other members' sessions never get it.
 

@@ -17,9 +17,9 @@ sequenceDiagram
     Alice->>H: Share host with workspace
     Bob->>H: Start session: "Fix the login redirect"
     H->>H: Run the message as Bob
-    H->>B: The agent pushes fix/login: ask Bob's host
+    H->>B: The agent pushes the session's branch: ask Bob's host
     B-->>H: Pushed with Bob's token, which stays on Bob's host
-    H-->>Carol: The push to fix/login, in the transcript
+    H-->>Carol: The push of the session's branch, in the transcript
     Dan->>H: Side ask: "Why does it redirect after refresh?"
     H-->>Dan: Answer in a separate read-only thread (the shared work is unchanged)
     Bob->>H: Create share link
