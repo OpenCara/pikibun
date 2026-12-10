@@ -188,6 +188,11 @@ describe("a session's panel", () => {
     await shown.press("id:file-photo.png");
     await shown.waitFor("label:Show image at actual size");
     expect(shown.shows("text:Too large to preview")).toBe(false);
+    await shown.press("label:Show image at actual size");
+    await shown.waitFor("label:Fit image to panel");
+    expect(shown.shows("label:photo.png")).toBe(true);
+    await shown.press("label:Fit image to panel");
+    await shown.waitFor("label:Show image at actual size");
     await shown.press("id:file-back");
     await shown.waitFor("id:file-data.bin");
     await shown.press("id:file-data.bin");
