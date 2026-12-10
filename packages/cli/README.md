@@ -76,12 +76,13 @@ How the host runs sessions is its own, in a file in its state directory. `pikibu
 
 - `commandTimeoutSeconds`: how long a command (what `git`, `node`, `python` and the other program tools run) may run, from 30 seconds to an hour (the default); `commandTimeoutUnlimited` lifts it.
 - `gpu`: sandboxed commands get the host's GPU render device for offscreen rendering and compute.
+- `gitCredentials`: your own sessions on this host use the credentials Git on the computer has (after `gh auth setup-git`, say), where the host keeps no token of yours for the Git host.
 - `repositoryCache`: `off`, `shared` or `owner` (see below); applies at the next start.
 - `hostSessions`: members you granted it may start sessions directly on this machine.
 - `browser`, `tunnel`: where the session browser's Chromium and cloudflared come from.
 - `requiredExtensions`, `modelExtensions`, `extensionFiles`, `builtinExtensions`, `compaction`, `cacheWarming`, `serviceLifetimeSeconds`.
 
-`--git-credentials`, `--repo-cache`, `--repo-cache-scope` and `--build-caches` are named as gone when given.
+`--git-credentials`, `--repo-cache`, `--repo-cache-scope` and `--build-caches` are named as gone when given: `gitCredentials` and `repositoryCache` above replace the first three, and build caches aren't built for the network of peers.
 
 ## Host commands
 
@@ -114,7 +115,7 @@ Every session starts with an empty worktree, and its agent clones the workspace 
 
 ## Pushing commits
 
-A session has a branch of its own, named for its work (`pikibun/<title-slug>-<short id>`, for example `pikibun/add-dark-mode-1a2b3c4d5e6f`), and pushes it with plain `git push`: the host's proxy adds a token the host may use, and the sandbox never sees one. That is your own token in your own sessions, and one a member lent the workspace in everyone else's, through the host that keeps it. Agents with the `git_push` tool push a clone's checked-out commit, as it is, to another branch of the workspace repository it was cloned from, in the host's own person's sessions, and can ask for a pull request, which the host opens on github.com. Pushes are fast-forward only and never forced. With a lent token a session pushes its own branch only, and no tag. Pull requests on other forges aren't opened by Pikibun: push the branch, and open one with the forge's own command line.
+A session has a branch of its own, named for its work (`pikibun/<title-slug>-<short id>`, for example `pikibun/add-dark-mode-1a2b3c4d5e6f`), and pushes it with plain `git push`: the host's proxy adds a token the host may use, and the sandbox never sees one. That is your own token in your own sessions, and one a member lent the workspace in everyone else's, through the host that keeps it. Agents with the `git_push` tool push a clone's checked-out commit, as it is, to another branch of the workspace repository it was cloned from, in the host's own person's sessions, and can ask for a pull request, which the host opens on GitHub, GitLab, Gitea, Forgejo, Bitbucket or Azure DevOps with the token that pushed. Pushes are fast-forward only and never forced. With a lent token a session pushes its own branch only, and no tag. On any other Git host no pull request is opened: push the branch without one. See [Tokens for Git hosts](https://github.com/OpenCara/pikibun/blob/main/docs/hosts.md#tokens-for-git-hosts).
 
 ## GitHub issues and pull requests
 
@@ -124,7 +125,7 @@ Agents read and act on GitHub through the session's host, with a token it may us
 - `github_merge` merges a pull request at the exact head commit the agent read, with a merge commit, squash or rebase. It runs at once, never in a **Read only** message; leave `github_merge` out of a member's tool group, or protect branches on GitHub, where merges need a person.
 - `github_comment` posts a comment, and `github_issue` opens an issue with exactly the agent's title and body, never in a **Read only** message.
 
-GitHub Enterprise and other providers are not covered, and a repository outside the workspace isn't reached.
+GitHub Enterprise and other providers are not covered. A repository outside the workspace is reached only in a message the session's owner sent themselves, in their own session on their own host, once they turned on **Your GitHub reach** under the workspace's **Agents** tab.
 
 ## Extensions
 
@@ -148,7 +149,7 @@ Three extensions are built into the host, so there is nothing to install: `piki:
 
 ## Not built, not checked
 
-This release moves Pikibun from its server to the network of peers, and leaves things out: document sources, remote MCP servers, a workspace's database and memory, build caches, notifications, backups, moving a session to another host, share links. [The design](https://github.com/OpenCara/pikibun/blob/main/docs/design/mesh.md#what-went-with-the-pikibun-server) lists them, and each part's note says what was run and what wasn't: nearly every check was on one computer, with a test model and a stand-in for the forge.
+Pikibun moved from its server to the network of peers, and some of what the Pikibun server did wasn't built again: build caches, placing a session on the least loaded host, automatic backups, notifications pushed to the phone apps while they are closed, and share links that let someone who is no member write. [The design](https://github.com/OpenCara/pikibun/blob/main/docs/design/mesh.md#what-went-with-the-pikibun-server) lists them, and each part's note says what was run and what wasn't: nearly every check was on one computer, with a test model and a stand-in for the forge.
 
 ## License
 
