@@ -19,6 +19,14 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 | `pnpm --filter pikibun run shrinkwrap` fails under npm 12 | `packages/cli/scripts/shrinkwrap.mjs` copies `package-lock.json` to `npm-shrinkwrap.json` instead of running `npm shrinkwrap`, which npm 12 dropped. The two are the same file under another name since npm 7 |
 | Release the connector before the server that raises `MINIMUM_CONNECTOR_VERSION`; pin only an extension version npm has | `release-server.yml`'s `prerequisites` job (`scripts/release-prerequisites.ts`) fails the release while npm lacks either, before the image is built |
 
+Listing every such file in the `platforms` job (31 more: 19 of the mesh, the rest of the host and the sandboxes) found what
+only Windows showed, fixed in the same change: a checkout there turned line feeds into CRLF, so tests that compare a
+file with what generates it failed (`.gitattributes` now checks every text file out with line feeds); the cgroup paths
+of `apps/runner/src/resources.ts` were checked with Windows' path rules (now `path.posix`, as they are Linux's); a
+host's note about the app's own hosts and a Pi extension's module paths showed `\` (now `~/` and `/`); and some tests
+checked POSIX file modes, Linux's GPU devices or a `python3` that `sh` names, or deleted a directory a session still ran
+in, where Windows has none of those or refuses it. The job took about two minutes longer on macOS (7.7 against 5.7).
+
 `pre-push-check` gates a `git_push` or `git push` that pushes a branch; one of only tags or deletions, or a dry run,
 passes ([its design](piki-extensions.md), note 40).
 
