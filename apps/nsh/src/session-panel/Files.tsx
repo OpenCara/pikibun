@@ -261,8 +261,7 @@ export function ImageView(props: { src: string; path: string }) {
       <View style={{ gap: 6 }}>
         <View onPress={() => actual.update(value => !value)} accessibilityLabel={actual() ? "Fit image to panel" : "Show image at actual size"}
           style={{ borderRadius: radius.medium, borderWidth: 1, borderColor: palette().border, overflow: "hidden", backgroundColor: palette().surfaceRaised }}>
-          {/* At actual size a wide image is wider than the panel: it scrolls sideways in the frame rather than being cut off. Its height scrolls with the page. */}
-          <If when={actual() && size()} else={image()}>
+          <If when={actual() && size() !== null} else={image()}>
             <Scroll horizontal testID="image-actual-size" style={{ width: "100%" }}>{image()}</Scroll>
           </If>
         </View>
