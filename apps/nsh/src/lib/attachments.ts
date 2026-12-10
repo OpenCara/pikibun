@@ -168,12 +168,13 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
   async function attachFound(found: readonly File[], maxBytes: number, anyFile: boolean, problem = "") {
     const fitting = found.filter(file => file.size <= maxBytes);
     const chosen: Blob[] = [];
+    const asImage = (file: File) => file.size <= MAX_PASTE_BYTES && !untracked(options.imagesUnavailable);
     for (const file of fitting) {
       if (!MODEL_IMAGE_TYPES.includes(file.type) || base64Length(file.size) <= chatImageLimits.imageBase64) chosen.push(file);
-      else if (file.size <= MAX_PASTE_BYTES && pageAvailable()) chosen.push(file);
+      else if (asImage(file) && pageAvailable()) chosen.push(file);
       else {
-        const scaled = file.size <= MAX_PASTE_BYTES ? await scaleImageNatively(file, { maxEdge: MAX_EDGE, budget: chatImageLimits.imageBase64 }) : undefined;
-        if (scaled) chosen.push(new Blob([scaled], { type: "image/png" }));
+        const scaled = asImage(file) ? await scaleImageNatively(file, { maxEdge: MAX_EDGE, budget: chatImageLimits.imageBase64 }) : undefined;
+        if (scaled) chosen.push(new File([scaled], scaledName(file.name), { type: "image/png" }));
         else if (anyFile) chosen.push(new File([file], file.name));
       }
     }
@@ -290,6 +291,11 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
     count: computed(() => images().length + files().length),
     attach, addImages, attachLocal, attachDropped, pasteLimit, attachPasted, pick, remove, sent, upload,
   };
+}
+
+function scaledName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return `${dot > 0 ? name.slice(0, dot) : name || "image"}.png`;
 }
 
 function tooLargeNotice(anyFile: boolean, maxBytes: number): string {

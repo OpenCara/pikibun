@@ -13,7 +13,7 @@ Run [Pi](https://github.com/earendil-works/pi) coding agents on your own machine
 
 Pikibun has two parts. The `pikibun` command turns a computer into a host that offers its local Pi to your workspaces. One app, written on [Native Shell](https://nsh.dev) (`apps/nsh`), connects to your hosts from a browser (a web page any static server can serve), Mac, Windows, Linux, iPhone, iPad, Android, or a terminal ([`@pikibun/tui`](docs/tui.md)).
 
-> **Pikibun used to have a server.** `main` and the releases now run peer to peer ([the design](docs/design/mesh.md)). Pages under [Using Pikibun](#documentation) with a note at the top still describe the old server; [what went with the server](docs/design/mesh.md#what-went-with-the-pikibun-server) lists what the move left out.
+> **Pikibun used to have a server.** `main` and the releases now run peer to peer ([the design](docs/design/mesh.md)), and the pages under [Documentation](#documentation) describe that. [What went with the server](docs/design/mesh.md#what-went-with-the-pikibun-server) lists what the move left out, and [Moving from a Pikibun server](docs/local.md) says how a workspace and its sessions come over.
 
 ## Peer to peer
 
@@ -82,7 +82,7 @@ Open the app, paste the code, and start a session on your host. The [quick start
   - [Backups, restores and moving sessions](docs/backups.md)
   - [iPhone, iPad, Mac and Windows apps](docs/apps.md)
   - [Pikibun in a terminal](docs/tui.md): `npm install -g @pikibun/tui`, or `pikibun tui`
-  - [Desktop app user guide](docs/desktop/README.md): choose a mode for the Mac, Windows or Linux app: [client](docs/desktop/client.md), [host](docs/desktop/host.md) or [self host](docs/desktop/self-host.md)
+  - [Desktop app user guide](docs/desktop/README.md): the Mac, Windows or Linux app as [one of your devices](docs/desktop/client.md), and [hosts on this computer](docs/desktop/host.md)
 - [Moving from a Pikibun server](docs/local.md): exporting its workspaces, importing them, and giving their sessions
 - [The account service](docs/self-hosting.md): what is left of the server, which nothing needs
 - [Development](docs/development.md): building, testing, releasing and the repository layout
