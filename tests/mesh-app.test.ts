@@ -574,7 +574,7 @@ test("a person's session runs directly on their own sandboxed host, in the folde
   await chmod(directory, 0o700);
   const chosen = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-chosen-")));
   const connector = createConnector({
-    dataDir: directory, allowFaux: true, browser: { supported: false }, tunnel: { supported: false }, hardware: null,
+    dataDir: directory, allowFaux: true, browser: { supported: false }, tunnel: { supported: false }, hardware: null, gpu: "render",
     localModels: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
     acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: { ...loopback, syncMs: 3_600_000, name: "My host" },
   });
@@ -590,6 +590,7 @@ test("a person's session runs directly on their own sandboxed host, in the folde
   const row = await until(async () => (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === mine.device), found => found?.hostSessions === true, "the host saying it has a sandbox");
   assert.deepEqual([row!.capabilities.sandbox, row!.capabilities.ownerHostSessions, row!.capabilities.hostDirectoryBrowser, row!.hostCommandAccess], [true, true, true, "owner"]);
   assert.equal(row!.capabilities.extensionModels, undefined, "a host whose models take no extension's providers doesn't offer Provide models");
+  assert.equal(row!.capabilities.gpu, "render", "a sandboxed host with a GPU render device says so, so its settings let its owner lend it");
   await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, hostEnvironment: true, hostDirectory: "relative/path" }), refused(400, "invalid_input"));
 
   const onHost = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "On the computer itself", hostEnvironment: true, hostDirectory: chosen })).session;

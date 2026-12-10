@@ -25,7 +25,8 @@ import { listHostDirectories } from "./host-directories.js";
 import { HardwareProbe } from "./hardware.js";
 import { providerSources, type ProvidedModels } from "./extensions/providers.js";
 import { RepositoryCache } from "./repo-cache.js";
-import type { HostConfig } from "../../../packages/shared/src/host-config.js";
+import type { GpuKind, HostConfig } from "../../../packages/shared/src/host-config.js";
+import { gpuMounts } from "./host-config.js";
 import type { HostHardware } from "../../../packages/shared/src/hardware.js";
 import { meshRunnerDirectory, RunnerRuntime, type RunnerRuntimeOptions, type ServerSessions, type SessionAuthority } from "./mesh/runtime.js";
 import type { MeshAddress } from "../../../packages/shared/src/mesh.js";
@@ -62,6 +63,7 @@ export interface ConnectorOptions {
   sessionsLeaveSandbox?: boolean;
   privateEnvironment?: readonly string[];
   sandboxBackend?: SandboxBackendConfig;
+  gpu?: GpuKind | null;
   version?: string;
   browser?: Partial<Omit<HostBrowserOptions, "root" | "signal">>;
   tunnel?: Partial<Omit<HostTunnelOptions, "root" | "signal">>;
@@ -95,6 +97,7 @@ export class LocalConnector {
   private settings?: HostSettings;
   private hardwareProbe?: HardwareProbe;
   private provided = "[]";
+  private lendsGpu = false;
 
   constructor(private readonly options: ConnectorOptions) {
     this.ready = this.readiness.promise;
@@ -135,6 +138,7 @@ export class LocalConnector {
       ...this.options.browser, root: browserDownloads(this.directory), signal: this.lifetime.signal });
     const linuxSandboxed = process.platform === "linux" && !this.options.unsandboxed && !this.options.sandboxBackend && runs;
     const seatbeltSandboxed = process.platform === "darwin" && !this.options.unsandboxed && this.options.sandboxBackend?.kind === "seatbelt" && runs;
+    this.lendsGpu = linuxSandboxed;
     await this.prepareServices(linuxSandboxed, seatbeltSandboxed);
     this.settings = new HostSettings(meshDirectory(this.directory));
     await this.applySettings(await this.settings.config());
@@ -236,6 +240,12 @@ export class LocalConnector {
     if (!results.length) process.stderr.write("Extension models: no extension provides models any more\n");
   }
 
+  private gpu(): GpuKind | undefined {
+    if (this.options.unsandboxed) return undefined;
+    if (this.options.gpu !== undefined) return this.options.gpu ?? undefined;
+    return this.lendsGpu ? gpuMounts()?.kind : undefined;
+  }
+
   private hostFacet(settings: HostSettings, sandboxed: boolean): HostFacet {
     const probe = this.options.hardware === undefined ? (this.hardwareProbe ??= new HardwareProbe(this.options.dataDir)) : this.options.hardware;
     return {
@@ -245,11 +255,12 @@ export class LocalConnector {
         const disabled = (model: LocalModelSummary) => off.has(modelKey(model.provider, model.modelId));
         const hardware = await probe?.report().catch(() => undefined);
         const version = this.options.version ?? buildVersion;
+        const gpu = this.gpu();
         const extensions = this.hostExtensions;
         await extensions?.refreshIfChanged().catch(() => {});
         return {
           config: await settings.config(), models: all.filter(model => !disabled(model)), disabledModels: all.filter(disabled),
-          platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
+          platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(gpu ? { gpu } : {}), ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
           grants: await settings.grants(), ...(extensions ? { extensions: extensions.describedReport() } : {}),
           ...(this.takesExtensionModels() ? { extensionModels: true as const } : {}), ...(this.takesModelCalls() ? { modelCalls: true as const } : {}),
         };

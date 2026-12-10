@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LocalModelSummary } from "../../../../packages/shared/src/connector.js";
-import { newHostBuiltinExtensions, parseHostConfigChange, readHostConfig, type HostConfig } from "../../../../packages/shared/src/host-config.js";
+import { newHostBuiltinExtensions, parseHostConfigChange, readHostConfig, type GpuKind, type HostConfig } from "../../../../packages/shared/src/host-config.js";
 import type { HostDirectoryListing } from "../../../../packages/shared/src/host-directory.js";
 import type { HostHardware } from "../../../../packages/shared/src/hardware.js";
 import type { HostExtensionsReport } from "../../../../packages/shared/src/host-extensions.js";
@@ -42,6 +42,7 @@ export interface HostDescription {
   platform: string;
   sandbox: boolean;
   unsandboxed: boolean;
+  gpu?: GpuKind;
   version?: string;
   hardware?: HostHardware;
   grants: HostGrant[];

@@ -37,7 +37,7 @@ import { gitProviderHosts, gitProviders, repositoryFullName, type GitAccount, ty
 import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
-import type { HostConfig } from "../../shared/src/host-config";
+import { gpuKinds, type GpuKind, type HostConfig } from "../../shared/src/host-config";
 import { extensionAvailability, hostRunsExtension, parseHostExtensionsReport, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import { checkMediaRange, mediaLimits, mediaLinkType, type MediaRange } from "../../shared/src/media";
@@ -857,7 +857,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
             expiresAt: typeof grant.expiresAt === "string" ? grant.expiresAt : null, createdBy: row.ownerId, createdAt: grant.createdAt,
           }] : [])),
         capabilities: { ...row.capabilities, platform: typeof said.platform === "string" ? said.platform : row.capabilities.platform, sandbox: said.sandbox === true,
-          ...(said.unsandboxed === true ? { unsandboxed: true } : {}), hostConfig: true, compactionConfig: true, hostDirectories: true, hostDirectoryBrowser: true,
+          ...(said.unsandboxed === true ? { unsandboxed: true } : {}), ...(sandboxed && gpuKinds.includes(said.gpu as GpuKind) ? { gpu: said.gpu as GpuKind } : {}), hostConfig: true, compactionConfig: true, hostDirectories: true, hostDirectoryBrowser: true,
           hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, fakeIpTunnels: true, ...(sandboxed ? { ownerHostSessions: true } : {}),
           builtinExtensions: true, ...(said.extensions && typeof said.extensions === "object" ? { extensions: true, requiredExtensions: true } : {}),
           ...(said.extensionModels === true ? { extensionModels: true } : {}), ...(said.modelCalls === true ? { modelCalls: true } : {}),
