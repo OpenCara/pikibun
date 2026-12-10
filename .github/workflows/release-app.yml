@@ -442,82 +442,81 @@ jobs:
           path: ${{ runner.temp }}/release/*
           if-no-files-found: error
 
-  # Paused for now: only the macOS (arm64), Windows (x64) and iOS (TestFlight) builds run. The Linux, Android and
-  # terminal app (tui-host, tui, tui-start, npm-tui) jobs below are commented out; uncomment them, and restore
-  # github-release's needs and the Linux update it signs, to bring them back.
-#  linux:
-#    needs: [check, ci]
-#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
-#    runs-on: ubuntu-latest
-#    timeout-minutes: 60
-#    steps:
-#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-#        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
-#        with:
-#          fetch-depth: 0
-#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-#        with:
-#          node-version-file: .node-version
-#      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-#        with:
-#          path: .cache/nsh
-#          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-#      - name: Version
-#        env:
-#          TAG_VERSION: ${{ needs.check.outputs.version }}
-#        run: |
-#          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
-#          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
-#      - name: Stamp the version into the app
-#        run: node scripts/app-version.mjs "$VERSION"
-#      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
-#        env:
-#          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
-#        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
-#      # What Native Shell's Linux runner is built against. The runner is this job's own, so it needs the C library of
-#      # this runner's Ubuntu or a newer one.
-#      - name: GTK and WebKitGTK
-#        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
-#      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
-#      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
-#      - name: The Rust toolchain the mesh's module pins
-#        run: |
-#          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-#          rustup toolchain install "$channel" --profile minimal --no-self-update
-#      - uses: ./.github/actions/cargo
-#        with:
-#          cache: release-app-linux
-#          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-#          r2-bucket: ${{ vars.R2_BUCKET }}
-#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-#      # The app's directory (the runner, its bundle, a .desktop file and the icon) as a .tar.gz.
-#      - name: Package
-#        run: |
-#          node scripts/nsh.mjs package App.tsx --target linux --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
-#          mkdir -p "$RUNNER_TEMP/release"
-#          mv "$RUNNER_TEMP/app/Pikibun.tar.gz" "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz"
-#      # The layout the app's own update unpacks and swaps in (LINUX_INSTALL in apps/nsh/src/lib/update-scripts.ts).
-#      - uses: ./.github/actions/cargo/save
-#        with:
-#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-#          r2-bucket: ${{ vars.R2_BUCKET }}
-#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-#      - name: The tarball has the app's folder as the update expects it
-#        run: |
-#          listing=$(tar -tzvf "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz")
-#          echo "$listing" | awk '$NF == "Pikibun/Pikibun" && $1 ~ /^-..x/ { found = 1 } END { exit !found }' \
-#            || { echo "::error::The tarball has no executable Pikibun/Pikibun, which the app's update starts."; exit 1; }
-#          echo "$listing" | awk '$NF == "Pikibun/nsh/" { found = 1 } END { exit !found }' \
-#            || { echo "::error::The tarball has no Pikibun/nsh/ folder, by which the app's update knows its folder."; exit 1; }
-#      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-#        with:
-#          name: app-linux
-#          path: ${{ runner.temp }}/release/*
-#          if-no-files-found: error
-#
+  linux:
+    needs: [check, ci]
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache/nsh
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+      - name: Version
+        env:
+          TAG_VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
+          { echo "VERSION=$version"; echo "APP_VERSION=${version%%-*}"; echo "BUILD=$GITHUB_RUN_NUMBER"; } >> "$GITHUB_ENV"
+      - name: Stamp the version into the app
+        run: node scripts/app-version.mjs "$VERSION"
+      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
+        env:
+          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
+      # What Native Shell's Linux runner is built against. The runner is this job's own, so it needs the C library of
+      # this runner's Ubuntu or a newer one.
+      - name: GTK and WebKitGTK
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+      # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
+      # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
+      - name: The Rust toolchain the mesh's module pins
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - uses: ./.github/actions/cargo
+        with:
+          cache: release-app-linux
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      # The app's directory (the runner, its bundle, a .desktop file and the icon) as a .tar.gz.
+      - name: Package
+        run: |
+          node scripts/nsh.mjs package App.tsx --target linux --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
+          mkdir -p "$RUNNER_TEMP/release"
+          mv "$RUNNER_TEMP/app/Pikibun.tar.gz" "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz"
+      # The layout the app's own update unpacks and swaps in (LINUX_INSTALL in apps/nsh/src/lib/update-scripts.ts).
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - name: The tarball has the app's folder as the update expects it
+        run: |
+          listing=$(tar -tzvf "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz")
+          echo "$listing" | awk '$NF == "Pikibun/Pikibun" && $1 ~ /^-..x/ { found = 1 } END { exit !found }' \
+            || { echo "::error::The tarball has no executable Pikibun/Pikibun, which the app's update starts."; exit 1; }
+          echo "$listing" | awk '$NF == "Pikibun/nsh/" { found = 1 } END { exit !found }' \
+            || { echo "::error::The tarball has no Pikibun/nsh/ folder, by which the app's update knows its folder."; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-linux
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+
+  # Paused for now: the Android job below is commented out; uncomment it, and add it to github-release's needs and
+  # its APK to scripts/release-published.mjs's APP_ASSET_SUFFIXES, to bring it back.
 #  android:
 #    needs: [check, ci]
 #    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
@@ -868,270 +867,270 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/profile.mobileprovision"
 
-#  # The terminal app's six hosts, each built on a runner of its kind: Native Shell's terminal host with the mesh's
-#  # module (apps/nsh/tui, with plain Cargo: Native Shell's CLI runs on three of the six). A host built for another
-#  # computer than its job's fails here, and again where it is packed.
-#  tui-host:
-#    needs: [check, ci]
-#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
-#    strategy:
-#      fail-fast: false
-#      matrix:
-#        include:
-#          - host: linux-x64
-#            os: ubuntu-latest
-#          - host: linux-arm64
-#            os: ubuntu-24.04-arm
-#          - host: darwin-arm64
-#            os: macos-latest
-#          - host: darwin-x64
-#            os: macos-15-intel
-#          - host: win32-x64
-#            os: windows-latest
-#          - host: win32-arm64
-#            os: windows-11-arm
-#            rust-host: aarch64-pc-windows-msvc
-#    name: tui-host (${{ matrix.host }})
-#    runs-on: ${{ matrix.os }}
-#    timeout-minutes: 75
-#    defaults:
-#      run:
-#        shell: bash
-#    steps:
-#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-#        with:
-#          node-version-file: .node-version
-#      - name: The Rust toolchain the mesh's module pins
-#        env:
-#          RUST_HOST: ${{ matrix.rust-host }}
-#        run: |
-#          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-#          [ -z "$RUST_HOST" ] || rustup set default-host "$RUST_HOST"
-#          rustup toolchain install "$channel" --profile minimal --no-self-update
-#          RUSTUP_TOOLCHAIN="$channel" rustc --version --verbose
-#      # huacnlee/cargo has no build for Windows on Arm: that host is built with rustup's cargo, from scratch.
-#      - uses: ./.github/actions/cargo
-#        if: matrix.host != 'win32-arm64'
-#        with:
-#          cache: release-app-tui-host-${{ matrix.host }}
-#          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
-#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-#          r2-bucket: ${{ vars.R2_BUCKET }}
-#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-#      - name: Build the host
-#        run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
-#      # Packed, so that the host keeps its executable bit, which an artifact's files lose.
-#      - uses: ./.github/actions/cargo/save
-#        if: matrix.host != 'win32-arm64'
-#        with:
-#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-#          r2-bucket: ${{ vars.R2_BUCKET }}
-#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-#      - name: It is this job's host
-#        env:
-#          HOST: ${{ matrix.host }}
-#        run: |
-#          cd "$RUNNER_TEMP"
-#          ls -l tui-hosts/*
-#          [ -d "tui-hosts/$HOST" ] || { echo "::error::This runner built a host for $(ls tui-hosts), not for $HOST."; exit 1; }
-#          tar -czf "tui-host-$HOST.tar.gz" -C tui-hosts "$HOST"
-#      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-#        with:
-#          name: tui-host-${{ matrix.host }}
-#          path: ${{ runner.temp }}/tui-host-${{ matrix.host }}.tar.gz
-#          if-no-files-found: error
-#          retention-days: 14
-#
-#  # The terminal app's npm packages, at the app's version (docs/design/tui.md): @pikibun/tui, the app's bundle and its
-#  # launcher, and @pikibun/tui-<platform>-<arch>, the host tui-host built for each platform. The bundle is built to
-#  # load the mesh's module, which takes the Rust toolchain too, for the program that says what the module offers.
-#  # Packed here, where the hosts keep their executable bit, which an artifact would lose; npm-tui publishes the
-#  # tarballs.
-#  tui:
-#    needs: [check, ci, tui-host]
-#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
-#    runs-on: ubuntu-latest
-#    timeout-minutes: 45
-#    steps:
-#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-#        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
-#        with:
-#          fetch-depth: 0
-#      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-#        with:
-#          node-version-file: .node-version
-#          cache: pnpm
-#      - run: pnpm install --frozen-lockfile
-#      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-#        with:
-#          path: .cache/nsh
-#          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-#      - name: Version
-#        env:
-#          TAG_VERSION: ${{ needs.check.outputs.version }}
-#        run: |
-#          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
-#          echo "VERSION=$version" >> "$GITHUB_ENV"
-#      - name: Stamp the version into the app
-#        run: node scripts/app-version.mjs "$VERSION"
-#      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
-#        env:
-#          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
-#        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
-#      - name: The Rust toolchain the mesh's module pins
-#        run: |
-#          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-#          rustup toolchain install "$channel" --profile minimal --no-self-update
-#      - uses: ./.github/actions/cargo
-#        with:
-#          cache: release-app-tui
-#          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
-#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-#          r2-bucket: ${{ vars.R2_BUCKET }}
-#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-#      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-#        with:
-#          pattern: tui-host-*
-#          merge-multiple: true
-#          path: ${{ runner.temp }}/tui-host-archives
-#      - name: The six hosts
-#        run: |
-#          mkdir -p "$RUNNER_TEMP/tui-hosts"
-#          for file in "$RUNNER_TEMP"/tui-host-archives/*.tar.gz; do tar -xzf "$file" -C "$RUNNER_TEMP/tui-hosts"; done
-#          ls -l "$RUNNER_TEMP"/tui-hosts/*
-#      - name: Build the packages
-#        run: node packages/tui/scripts/build.mjs --version "$VERSION" --hosts all --built "$RUNNER_TEMP/tui-hosts"
-#      - uses: ./.github/actions/cargo/save
-#        with:
-#          r2-endpoint: ${{ vars.R2_ENDPOINT }}
-#          r2-bucket: ${{ vars.R2_BUCKET }}
-#          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-#          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-#      - name: Pack them
-#        run: |
-#          mkdir -p "$RUNNER_TEMP/npm-tui"
-#          for dir in packages/tui/dist/hosts/* packages/tui/dist/tui; do
-#            (cd "$dir" && npm pack --pack-destination "$RUNNER_TEMP/npm-tui")
-#          done
-#          ls -l "$RUNNER_TEMP/npm-tui"
-#          [ "$(ls "$RUNNER_TEMP/npm-tui"/*.tgz | wc -l)" = 7 ] || { echo "::error::Expected 7 tarballs: @pikibun/tui and its 6 hosts."; exit 1; }
-#      - name: Each host is executable in its tarball
-#        run: |
-#          for file in "$RUNNER_TEMP"/npm-tui/pikibun-tui-[a-z]*.tgz; do
-#            tar -tzvf "$file" | awk '$NF ~ /^package\/bin\/nsh-tui-host(\.exe)?$/ && $1 ~ /^-..x/ { found = 1 } END { exit !found }' \
-#              || { echo "::error::$file has no executable package/bin/nsh-tui-host."; exit 1; }
-#          done
-#      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-#        with:
-#          name: npm-tui
-#          path: ${{ runner.temp }}/npm-tui/*.tgz
-#          if-no-files-found: error
-#
-#  # What npm would install on each kind of computer, unpacked from the tarballs and started on a terminal kept in
-#  # memory: the app has made its device's key within a minute only where its host carries the mesh's module and its
-#  # bundle loads it. Nothing is published before each of the six did.
-#  tui-start:
-#    needs: [check, ci, tui]
-#    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft }}
-#    strategy:
-#      fail-fast: false
-#      matrix:
-#        include:
-#          - host: linux-x64
-#            os: ubuntu-latest
-#          - host: linux-arm64
-#            os: ubuntu-24.04-arm
-#          - host: darwin-arm64
-#            os: macos-latest
-#          - host: darwin-x64
-#            os: macos-15-intel
-#          - host: win32-x64
-#            os: windows-latest
-#          - host: win32-arm64
-#            os: windows-11-arm
-#    name: tui-start (${{ matrix.host }})
-#    runs-on: ${{ matrix.os }}
-#    timeout-minutes: 15
-#    defaults:
-#      run:
-#        shell: bash
-#    steps:
-#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-#        with:
-#          sparse-checkout: |
-#            .node-version
-#            packages/tui/scripts
-#          sparse-checkout-cone-mode: false
-#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-#        with:
-#          node-version-file: .node-version
-#      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-#        with:
-#          name: npm-tui
-#          path: npm-tui
-#      - name: The app starts with this computer's host and makes its device's key
-#        env:
-#          HOST: ${{ matrix.host }}
-#        run: |
-#          mkdir -p unpacked/tui "unpacked/hosts/$HOST"
-#          tar -xzf npm-tui/pikibun-tui-[0-9]*.tgz -C unpacked/tui --strip-components=1
-#          tar -xzf npm-tui/pikibun-tui-"$HOST"-[0-9]*.tgz -C "unpacked/hosts/$HOST" --strip-components=1
-#          node packages/tui/scripts/start.mjs --packages unpacked --host "$HOST"
-#
-#  # The hosts first, then @pikibun/tui, which names them: an install never finds its host missing from the registry.
-#  # A re-run skips what the registry already has. npm auth: a trusted publisher on npmjs.com for this workflow file
-#  # (release-app.yml) and environment `release` for each of the seven packages, or the NPM_TOKEN secret.
-#  npm-tui:
-#    if: github.ref_type == 'tag'
-#    needs: [check, tui, tui-start]
-#    runs-on: ubuntu-latest
-#    environment: release
-#    permissions:
-#      contents: read
-#      id-token: write # npm trusted publishing and provenance
-#    steps:
-#      # Only for .node-version: the tarballs come from the tui job's artifact.
-#      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-#        with:
-#          sparse-checkout: .node-version
-#          sparse-checkout-cone-mode: false
-#      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-#        with:
-#          node-version-file: .node-version
-#          registry-url: https://registry.npmjs.org
-#      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-#        with:
-#          name: npm-tui
-#          path: npm-tui
-#      - name: Publish
-#        env:
-#          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-#          DIST_TAG: ${{ needs.check.outputs.prerelease == 'true' && 'next' || 'latest' }}
-#        run: |
-#          shopt -s nullglob
-#          # ./ keeps npm from reading npm-tui/<file> as a GitHub owner/repo shorthand.
-#          main=(./npm-tui/pikibun-tui-[0-9]*.tgz)
-#          [ ${#main[@]} -eq 1 ] || { echo "::error::Expected one @pikibun/tui tarball, found ${#main[@]}."; exit 1; }
-#          hosts=()
-#          for file in ./npm-tui/pikibun-tui-*.tgz; do [ "$file" = "${main[0]}" ] || hosts+=("$file"); done
-#          for file in "${hosts[@]}" "${main[0]}"; do
-#            id=$(tar -xzOf "$file" package/package.json | node -p 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); `${m.name}@${m.version}`')
-#            if npm view "$id" version > /dev/null 2>&1; then
-#              echo "$id is on npm already."
-#              continue
-#            fi
-#            npm publish "$file" --provenance --access public --tag "$DIST_TAG"
-#          done
+  # The terminal app's six hosts, each built on a runner of its kind: Native Shell's terminal host with the mesh's
+  # module (apps/nsh/tui, with plain Cargo: Native Shell's CLI runs on three of the six). A host built for another
+  # computer than its job's fails here, and again where it is packed.
+  tui-host:
+    needs: [check, ci]
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux-x64
+            os: ubuntu-latest
+          - host: linux-arm64
+            os: ubuntu-24.04-arm
+          - host: darwin-arm64
+            os: macos-latest
+          - host: darwin-x64
+            os: macos-15-intel
+          - host: win32-x64
+            os: windows-latest
+          - host: win32-arm64
+            os: windows-11-arm
+            rust-host: aarch64-pc-windows-msvc
+    name: tui-host (${{ matrix.host }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+      - name: The Rust toolchain the mesh's module pins
+        env:
+          RUST_HOST: ${{ matrix.rust-host }}
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          [ -z "$RUST_HOST" ] || rustup set default-host "$RUST_HOST"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          RUSTUP_TOOLCHAIN="$channel" rustc --version --verbose
+      # huacnlee/cargo has no build for Windows on Arm: that host is built with rustup's cargo, from scratch.
+      - uses: ./.github/actions/cargo
+        if: matrix.host != 'win32-arm64'
+        with:
+          cache: release-app-tui-host-${{ matrix.host }}
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - name: Build the host
+        run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
+      # Packed, so that the host keeps its executable bit, which an artifact's files lose.
+      - uses: ./.github/actions/cargo/save
+        if: matrix.host != 'win32-arm64'
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - name: It is this job's host
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          cd "$RUNNER_TEMP"
+          ls -l tui-hosts/*
+          [ -d "tui-hosts/$HOST" ] || { echo "::error::This runner built a host for $(ls tui-hosts), not for $HOST."; exit 1; }
+          tar -czf "tui-host-$HOST.tar.gz" -C tui-hosts "$HOST"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tui-host-${{ matrix.host }}
+          path: ${{ runner.temp }}/tui-host-${{ matrix.host }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # The terminal app's npm packages, at the app's version (docs/design/tui.md): @pikibun/tui, the app's bundle and its
+  # launcher, and @pikibun/tui-<platform>-<arch>, the host tui-host built for each platform. The bundle is built to
+  # load the mesh's module, which takes the Rust toolchain too, for the program that says what the module offers.
+  # Packed here, where the hosts keep their executable bit, which an artifact would lose; npm-tui publishes the
+  # tarballs.
+  tui:
+    needs: [check, ci, tui-host]
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache/nsh
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+      - name: Version
+        env:
+          TAG_VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          version="${TAG_VERSION:-$(node -p 'require("./apps/nsh/nsh.json").version')-dev.$GITHUB_RUN_NUMBER}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Stamp the version into the app
+        run: node scripts/app-version.mjs "$VERSION"
+      - name: The token relay.pikibun.com admits the app by (scripts/relay-token.mjs)
+        env:
+          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+        run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
+      - name: The Rust toolchain the mesh's module pins
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - uses: ./.github/actions/cargo
+        with:
+          cache: release-app-tui
+          lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: tui-host-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/tui-host-archives
+      - name: The six hosts
+        run: |
+          mkdir -p "$RUNNER_TEMP/tui-hosts"
+          for file in "$RUNNER_TEMP"/tui-host-archives/*.tar.gz; do tar -xzf "$file" -C "$RUNNER_TEMP/tui-hosts"; done
+          ls -l "$RUNNER_TEMP"/tui-hosts/*
+      - name: Build the packages
+        run: node packages/tui/scripts/build.mjs --version "$VERSION" --hosts all --built "$RUNNER_TEMP/tui-hosts"
+      - uses: ./.github/actions/cargo/save
+        with:
+          r2-endpoint: ${{ vars.R2_ENDPOINT }}
+          r2-bucket: ${{ vars.R2_BUCKET }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - name: Pack them
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm-tui"
+          for dir in packages/tui/dist/hosts/* packages/tui/dist/tui; do
+            (cd "$dir" && npm pack --pack-destination "$RUNNER_TEMP/npm-tui")
+          done
+          ls -l "$RUNNER_TEMP/npm-tui"
+          [ "$(ls "$RUNNER_TEMP/npm-tui"/*.tgz | wc -l)" = 7 ] || { echo "::error::Expected 7 tarballs: @pikibun/tui and its 6 hosts."; exit 1; }
+      - name: Each host is executable in its tarball
+        run: |
+          for file in "$RUNNER_TEMP"/npm-tui/pikibun-tui-[a-z]*.tgz; do
+            tar -tzvf "$file" | awk '$NF ~ /^package\/bin\/nsh-tui-host(\.exe)?$/ && $1 ~ /^-..x/ { found = 1 } END { exit !found }' \
+              || { echo "::error::$file has no executable package/bin/nsh-tui-host."; exit 1; }
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-tui
+          path: ${{ runner.temp }}/npm-tui/*.tgz
+          if-no-files-found: error
+
+  # What npm would install on each kind of computer, unpacked from the tarballs and started on a terminal kept in
+  # memory: the app has made its device's key within a minute only where its host carries the mesh's module and its
+  # bundle loads it. Nothing is published before each of the six did.
+  tui-start:
+    needs: [check, ci, tui]
+    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux-x64
+            os: ubuntu-latest
+          - host: linux-arm64
+            os: ubuntu-24.04-arm
+          - host: darwin-arm64
+            os: macos-latest
+          - host: darwin-x64
+            os: macos-15-intel
+          - host: win32-x64
+            os: windows-latest
+          - host: win32-arm64
+            os: windows-11-arm
+    name: tui-start (${{ matrix.host }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: |
+            .node-version
+            packages/tui/scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tui
+          path: npm-tui
+      - name: The app starts with this computer's host and makes its device's key
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          mkdir -p unpacked/tui "unpacked/hosts/$HOST"
+          tar -xzf npm-tui/pikibun-tui-[0-9]*.tgz -C unpacked/tui --strip-components=1
+          tar -xzf npm-tui/pikibun-tui-"$HOST"-[0-9]*.tgz -C "unpacked/hosts/$HOST" --strip-components=1
+          node packages/tui/scripts/start.mjs --packages unpacked --host "$HOST"
+
+  # The hosts first, then @pikibun/tui, which names them: an install never finds its host missing from the registry.
+  # A re-run skips what the registry already has. npm auth: a trusted publisher on npmjs.com for this workflow file
+  # (release-app.yml) and environment `release` for each of the seven packages, or the NPM_TOKEN secret.
+  npm-tui:
+    if: github.ref_type == 'tag' && needs.check.outputs.released != 'true'
+    needs: [check, tui, tui-start]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      # Only for .node-version: the tarballs come from the tui job's artifact.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .node-version
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tui
+          path: npm-tui
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ needs.check.outputs.prerelease == 'true' && 'next' || 'latest' }}
+        run: |
+          shopt -s nullglob
+          # ./ keeps npm from reading npm-tui/<file> as a GitHub owner/repo shorthand.
+          main=(./npm-tui/pikibun-tui-[0-9]*.tgz)
+          [ ${#main[@]} -eq 1 ] || { echo "::error::Expected one @pikibun/tui tarball, found ${#main[@]}."; exit 1; }
+          hosts=()
+          for file in ./npm-tui/pikibun-tui-*.tgz; do [ "$file" = "${main[0]}" ] || hosts+=("$file"); done
+          for file in "${hosts[@]}" "${main[0]}"; do
+            id=$(tar -xzOf "$file" package/package.json | node -p 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); `${m.name}@${m.version}`')
+            if npm view "$id" version > /dev/null 2>&1; then
+              echo "$id is on npm already."
+              continue
+            fi
+            npm publish "$file" --provenance --access public --tag "$DIST_TAG"
+          done
 
   # One release for every platform's files; a re-run replaces them.
   github-release:
     if: github.ref_type == 'tag' && needs.check.outputs.released != 'true'
-    needs: [check, windows, macos] # linux, android: paused for now
+    needs: [check, windows, macos, linux] # android: paused for now
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -1156,7 +1155,7 @@ jobs:
         run: |
           shopt -s nullglob
           files=()
-          for suffix in macos-arm64.dmg windows-x64-setup.exe; do # linux-x86_64.tar.gz: paused for now
+          for suffix in macos-arm64.dmg windows-x64-setup.exe linux-x86_64.tar.gz; do
             found=(assets/*-"$suffix")
             [ ${#found[@]} -eq 1 ] || { echo "::error::Expected one *-$suffix to sign, found ${#found[@]}."; exit 1; }
             files+=("${found[0]}")

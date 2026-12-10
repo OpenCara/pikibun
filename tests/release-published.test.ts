@@ -77,7 +77,7 @@ test("the app line is released only when its GitHub release has every platform's
     } });
     return releaseState({ prefix: "app-", version: "1.2.3", repository, token: "the-token", fetcher });
   };
-  assert.deepEqual(appAssets("1.2.3"), ["Pikibun-1.2.3-macos-arm64.dmg", "Pikibun-1.2.3-macos-arm64.dmg.sig", "Pikibun-1.2.3-windows-x64-setup.exe", "Pikibun-1.2.3-windows-x64-setup.exe.sig"]);
+  assert.deepEqual(appAssets("1.2.3"), ["Pikibun-1.2.3-macos-arm64.dmg", "Pikibun-1.2.3-macos-arm64.dmg.sig", "Pikibun-1.2.3-windows-x64-setup.exe", "Pikibun-1.2.3-windows-x64-setup.exe.sig", "Pikibun-1.2.3-linux-x86_64.tar.gz", "Pikibun-1.2.3-linux-x86_64.tar.gz.sig"]);
   assert.equal((await state(() => Response.json({ draft: false, assets: every }))).state, "released");
   assert.deepEqual(await state(() => new Response("", { status: 404 })), { state: "missing", detail: "GitHub has no release app-v1.2.3" });
   assert.equal((await state(() => Response.json({ draft: true, assets: every }))).state, "missing", "a draft isn't released");
@@ -120,7 +120,7 @@ function jobs(workflow: string): Map<string, string> {
 
 test("every release workflow skips all but its check when the version is released already", async () => {
   const lines = { "release.yml": ["ci", "npm"], "release-server.yml": ["ci", "docker", "deploy", "deploy-preview"],
-    "release-extensions.yml": ["ci", "npm"], "release-app.yml": ["ci", "windows", "macos", "ios", "github-release"] };
+    "release-extensions.yml": ["ci", "npm"], "release-app.yml": ["ci", "windows", "macos", "linux", "ios", "tui-host", "tui", "tui-start", "npm-tui", "github-release"] };
   for (const [file, gated] of Object.entries(lines)) {
     const workflow = await readFile(join(workflows, file), "utf8");
     const found = jobs(workflow);
