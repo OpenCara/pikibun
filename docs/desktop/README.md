@@ -25,16 +25,16 @@ Download the latest `app-v` release from [GitHub Releases](https://github.com/Op
 - **Windows** (x64): `Pikibun-<version>-windows-x64-setup.exe`. It installs Pikibun for your user only, with no administrator rights needed.
 - **Linux** (x86_64): `Pikibun-<version>-linux-x86_64.tar.gz`. Unpack it into a folder you can write to, and start `Pikibun/Pikibun` there.
 
-The app checks for new releases when it starts and every six hours, and offers a newer one on its main page: **Update and restart** downloads and installs it, through the proxy your computer's settings or your shell's `https_proxy` name, if any. You can also check under **Settings → Appearance → This app**, where **Update Pikibun automatically** (off by default) has the app download and install a new release as soon as it finds one, and restart, without asking. See **Updates** on [the apps page](../apps.md) for how an update installs. The first time an updated app starts, it also updates the `pikibun` command it installed for its [hosts](host.md), and starts again the hosts that were running when it quit.
+The app checks for new releases when it starts and every six hours, and offers a newer one on its main page: **Update and restart** downloads and installs it, through the proxy your computer's settings or your shell's `https_proxy` name, if any. You can also check under **Settings → Appearance → This app**, where **Update Pikibun automatically** (off by default) has the app download and install a new release as soon as it finds one, and restart, without asking. See **Updates** on [the apps page](../apps.md) for how an update installs. The first time an updated app starts, it also updates the `pikibun` command it installed for its [hosts](host.md), and restarts the hosts that were running when it quit.
 
 ## Settings
 
-Settings come in two sets. Yours are listed under your name: **Profile** (your name, the accounts your sessions use, your devices, your recovery code and backups), **Notifications**, **Hosts** (every host of yours, wherever it runs, and the hosts shared with you) and **Workspaces**. They are read from your logs and asked of your hosts, so they are the same on each of your devices. This computer's are listed under **This Mac** (**This Computer** on Windows and Linux): **Local hosts** and **Appearance**.
+Settings come in two sets. Yours are listed under your name: **Profile** (your name, the accounts your sessions use, your devices, your recovery code and backups), **Notifications**, **Hosts** (every host of yours, wherever it runs, and the hosts shared with you) and **Workspaces**. They are read from your logs and asked of your hosts, so they are the same on each of your devices. This computer's settings are listed under **This Mac** (**This Computer** on Windows and Linux): **Local hosts** and **Appearance**.
 
 Keep in mind:
 
 - **The app is one person's device.** It shows that person's workspaces, all at once: there is nothing to switch between. To use it as someone else, remove it from your devices first (see [Removing this device](client.md#removing-this-device)).
-- **This Mac can run several hosts at once**, each with its own sandbox and models (on Windows, one in Windows' own sandbox and one in WSL2, say). **Settings → This Mac → Local hosts** lists them, where you start, stop, add or remove each.
+- **This Mac can run several hosts at once**, each with its own sandbox and models (on Windows, one in Windows' own sandbox and one in WSL2, say). **Settings → This Mac → Local hosts** lists them and lets you start, stop, add or remove each.
 - **Hosting lasts while the app is open.** Quitting the app stops its hosts. Whatever was running when you quit starts again at the next launch.
 
 ## What is kept on this computer

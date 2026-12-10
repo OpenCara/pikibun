@@ -18,7 +18,7 @@ It needs Linux, macOS or Windows on x64 or arm64, and Node.js 18 or newer. npm i
 ## Making it one of your devices
 
 It signs in to nothing: Pikibun has no accounts ([You and your devices](accounts.md)). Its first screen asks whose device
-it is, as the desktop and phone apps' do, and takes a code from a device that is already yours: in another app, open
+it is, as the desktop and phone apps do, and takes a code from a device that is already yours: in another app, open
 **Settings → Profile → Devices** and choose **Enrol a device**, or run `pikibun mesh enrol` on a host, and paste the code
 into the terminal app ([More devices](accounts.md#more-devices)). On the same screen, **Start as a new person** founds an
 identity where this is your first device with Pikibun, and **Look for hosts** connects it to a host on the computer's

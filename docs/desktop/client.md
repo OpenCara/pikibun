@@ -21,14 +21,14 @@ The app has no GitHub or password sign-in, and nothing of Pikibun needs one ([Si
 
 ### Joining a workspace
 
-A workspace is joined by a code that one of its owners or admins shows (**Settings → Workspaces →** the workspace **→ Members → Invite**, or `pikibun mesh invite` on a host). Paste it under **Settings → Workspaces → Join by a code**, or open its link. It admits one person, once, within fifteen minutes, and it isn't a code that enrols a device: the first screen refuses it, so make the app one of your devices first. **New workspace** on the same page founds one with you as its first owner. See [Quick start](../quick-start.md).
+Join a workspace with a code that one of its owners or admins shows (**Settings → Workspaces →** the workspace **→ Members → Invite**, or `pikibun mesh invite` on a host). Paste it under **Settings → Workspaces → Join by a code**, or open its link. It admits one person, once, within fifteen minutes. It isn't a code that enrols a device: the first screen refuses it, so make the app one of your devices first. **New workspace** on the same page founds one with you as its first owner. See [Quick start](../quick-start.md).
 
 ## 2. Find a host for your sessions
 
 Sessions need a host that is running. **Settings → Hosts** lists:
 
 - **Hosts**: your own, which are the hosts among your devices, each with how this device reaches it (on this computer, a LAN, Tailscale, ZeroTier or the internet; directly or through a relay). Your hosts run your sessions in every workspace you belong to.
-- **On this network**: **Look for hosts** finds the hosts that answer on this computer's networks. One of another identity, such as a computer just started with `pikibun connect`, becomes one of your hosts with its token ([how, and when it may](../hosts.md#finding-a-host-on-your-network-and-its-token)).
+- **On this network**: **Look for hosts** finds the hosts that answer on this computer's networks. A host belonging to another identity, such as a computer just started with `pikibun connect`, becomes one of your hosts with its token ([how, and when it may](../hosts.md#finding-a-host-on-your-network-and-its-token)).
 - **Shared with you**: the hosts other members offered your workspaces. Pick one of them, under **Host**, when you start a session in that workspace.
 
 To make another machine one of your hosts (a Linux server, or WSL2), run `npx pikibun@latest connect` there, show a code here under **Settings → Profile → Devices → Enrol a device**, and run `pikibun mesh join CODE` on it (see [Hosts](../hosts.md#starting-one-and-whose-it-is)). Or make this computer a host: see [Hosts on this computer](host.md).
@@ -39,7 +39,7 @@ To make another machine one of your hosts (a Linux server, or WSL2), run `npx pi
 - **Follow and collaborate:** a session's panel holds its details, files, changes, artifacts, browser, schedules and activity. What each member of its workspace may do in it follows from their role there and from the session roles its owner gives (see [Collaborating on a session](../collaboration.md)).
 - **Attach files:** drop a file on the chat box, or paste one copied in your file manager.
 
-What you ask of a session goes to the host that runs it, which decides from its own copy of the logs whether your device may. A change you make to a workspace or to your profile is signed by this device and reaches the hosts that are running at once, and the others when they next sync.
+What you ask of a session goes to the host that runs it, which decides from its own copy of the logs whether your device may. A change you make to a workspace or to your profile is signed by this device and reaches running hosts at once, and the others when they next sync.
 
 The app shows [notifications](../notifications.md) while it's open, once you turn them on under **Settings → Notifications**: it reads them from the hosts that run your sessions.
 
@@ -47,10 +47,10 @@ The app shows [notifications](../notifications.md) while it's open, once you tur
 
 Nothing stands in for a host that isn't running. Its sessions can't be read from it, messages can't be sent to them, and no work runs on them; sessions that were working carry on when it starts again.
 
-- The session list holds what the hosts that answer keep, so a host's sessions leave it while the host doesn't answer, and come back with it. **Settings → Hosts** shows that host as **Offline**.
+- The session list holds what the answering hosts keep, so a host's sessions drop out of it while the host doesn't answer, and come back when it does. **Settings → Hosts** shows that host as **Offline**.
 - A session that is open on this device stays on screen, under **Showing the copy kept on this device**, as it was when its host last confirmed it. The device keeps such a copy of a session it opened for an hour. **Reconnect** asks the host again.
 - A **Personal** session whose host is off says so at the top. Where that host is one of this computer's, **Start host** starts it; otherwise start it on its own computer (see [Hosts on this computer](host.md#good-to-know)).
-- Your workspaces, their members and their settings still show, since this device keeps their logs. What you change is told to each host when it is next up.
+- Your workspaces, their members and their settings still show, since this device keeps their logs. What you change reaches each host when it is next up.
 
 ## Removing this device
 
