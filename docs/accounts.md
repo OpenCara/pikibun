@@ -33,10 +33,11 @@ An [account service](self-hosting.md) can keep the file for you instead: `pikibu
 
 - **Identity**: your **Display name**, and the **Git author name** and **Git author email** that commits in sessions you own are made with. All three are settings of your log, which everyone you share a workspace with reads. Without the last two you commit by your name, at an address that leads nowhere. New sessions pick up a change.
 - **Git accounts**: the tokens your hosts keep for Git hosts, added and forgotten from any of your devices ([Hosts](hosts.md#tokens-for-git-hosts)). They are in no log.
+- **Documents** and **Remote MCP servers**: the document accounts and the MCP servers you sign in to, which one of your hosts keeps the same way and makes each call with itself ([Hosts](hosts.md#mcp-servers-and-documents)).
 - **Devices** and the **Recovery code**, as above.
 - Your **ID**, which names you where your name doesn't.
 
-Environment variables for your sessions, document accounts and MCP connections [aren't built](design/mesh.md#what-went-with-the-pikibun-server).
+Environment variables for your sessions [aren't built](design/mesh.md#what-went-with-the-pikibun-server).
 
 **Settings → Appearance** switches between the Light, Dark, Pikibun and System themes, and chooses the language. Those two, the order of your workspaces and the ones you hide are your **private preferences**: your own hosts pass them between your devices, so a theme chosen on your phone shows on your computer, and they go into your backup. Nobody else sees them, and they are in no log. A device with none of your hosts up keeps them until one is ([how](design/mesh-preferences.md#a-persons-private-preferences)).
 
