@@ -5,12 +5,14 @@ import { segment, type ConnectorInfo } from "../shared";
 import { session } from "./auth";
 import { onClearDrafts } from "./drafts";
 import { readLocalFiles, typeOfName } from "./local-files";
+import { scaleImageNatively } from "./image-scaling";
 import { encodeImageInPage, pageAvailable, pickFilesInPage } from "./page";
 import { createResource } from "./resource";
 
 const MODEL_IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_EDGE = 1568;
 const MAX_PASTE_BYTES = 32 * 1024 * 1024;
+const PICKED_QUALITY = 0.7;
 
 export interface PendingImage {
   id: string;
@@ -164,12 +166,19 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
     }
   }
 
-  function attachFound(found: readonly File[], maxBytes: number, anyFile: boolean, problem = "") {
+  async function attachFound(found: readonly File[], maxBytes: number, anyFile: boolean, problem = "") {
     const fitting = found.filter(file => file.size <= maxBytes);
-    const chosen = fitting.flatMap(file => {
-      if (!MODEL_IMAGE_TYPES.includes(file.type) || base64Length(file.size) <= chatImageLimits.imageBase64) return [file];
-      return anyFile ? [new File([file], file.name)] : [];
-    });
+    const chosen: Blob[] = [];
+    for (const file of fitting) {
+      if (!MODEL_IMAGE_TYPES.includes(file.type) || base64Length(file.size) <= chatImageLimits.imageBase64) chosen.push(file);
+      else if (untracked(options.imagesUnavailable)) chosen.push(anyFile ? new File([file], file.name) : file);
+      else if (file.size <= MAX_PASTE_BYTES && pageAvailable()) chosen.push(file);
+      else {
+        const scaled = file.size <= MAX_PASTE_BYTES ? await scaleImageNatively(file, { maxEdge: MAX_EDGE, budget: chatImageLimits.imageBase64 }) : undefined;
+        if (scaled) chosen.push(new File([scaled], scaledName(file.name), { type: "image/png" }));
+        else if (anyFile) chosen.push(new File([file], file.name));
+      }
+    }
     if (chosen.length) attach(chosen);
     const message = problem
       || (fitting.length < found.length ? (anyFile ? `A file larger than ${formatBytes(maxBytes)} can't be attached in this workspace.` : "An image larger than 32 MiB can't be attached.") : "")
@@ -195,14 +204,14 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
         const picked = await Picker.pickFiles({ multiple: true, limit: fileUploadLimits.count + chatImageLimits.count, maxSize: maxBytes });
         const found = picked.flatMap(({ file }) => (!file ? [] : [file.type ? file : new File([file], file.name, { type: typeOfName(file.name) })]));
         const unread = picked.filter(item => !item.file);
-        attachFound(found, maxBytes, true, unread.some(item => item.status === "tooLarge") ? `A file larger than ${formatBytes(maxBytes)} can't be attached in this workspace.`
+        await attachFound(found, maxBytes, true, unread.some(item => item.status === "tooLarge") ? `A file larger than ${formatBytes(maxBytes)} can't be attached in this workspace.`
           : unread.length ? `Couldn't read ${unread.map(item => item.name).join(", ")}.` : "");
         return;
       }
       const room = chatImageLimits.count - untracked(images).length;
       if (room <= 0) { notice.set(`A message can carry at most ${chatImageLimits.count} images.`); return; }
-      const picked = await Picker.pickImages({ multiple: room > 1, limit: room, maxDimension: MAX_EDGE, quality: 0.8, format: "compatible" });
-      if (picked.length) attach(picked.map(item => item.file));
+      const picked = await Picker.pickImages({ multiple: room > 1, limit: room, maxDimension: MAX_EDGE, quality: PICKED_QUALITY, format: "compatible" });
+      if (picked.length) await attachFound(picked.map(item => item.file), MAX_PASTE_BYTES, anyFile);
     } catch (reason) {
       notice.set(reason instanceof Error ? reason.message : "Couldn't attach that.");
     }
@@ -214,7 +223,7 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
     const anyFile = untracked(takesFiles);
     const maxBytes = anyFile ? untracked(options.fileOptions!).maxBytes : MAX_PASTE_BYTES;
     const read = await readLocalFiles(uris, maxBytes);
-    attachFound(read.files, maxBytes, anyFile, read.problem
+    await attachFound(read.files, maxBytes, anyFile, read.problem
       || (read.tooLarge ? (anyFile ? `A file larger than ${formatBytes(maxBytes)} can't be attached in this workspace.` : "An image larger than 32 MiB can't be attached.") : ""));
   }
 
@@ -225,17 +234,17 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
     const maxBytes = anyFile ? untracked(options.fileOptions!).maxBytes : MAX_PASTE_BYTES;
     const found = dropped.flatMap(({ file }) => (!file ? [] : [file.type ? file : new File([file], file.name, { type: typeOfName(file.name) })]));
     const unread = dropped.filter(item => !item.file);
-    attachFound(found, maxBytes, anyFile, unread.some(item => item.status === "tooLarge") ? tooLargeNotice(anyFile, maxBytes)
+    void attachFound(found, maxBytes, anyFile, unread.some(item => item.status === "tooLarge") ? tooLargeNotice(anyFile, maxBytes)
       : unread.length ? `Couldn't read ${unread.map(item => item.name).join(", ")}.` : "");
   }
 
   const pasteLimit = () => (takesFiles() ? Math.max(MAX_PASTE_BYTES, options.fileOptions!().maxBytes) : MAX_PASTE_BYTES);
 
   function attachPasted(pasted: readonly File[], tooLarge: readonly unknown[]) {
-    if (pasted.length) attach(pasted);
-    if (!tooLarge.length) return;
     const anyFile = untracked(takesFiles);
-    notice.set(tooLargeNotice(anyFile, anyFile ? untracked(options.fileOptions!).maxBytes : MAX_PASTE_BYTES));
+    const problem = tooLarge.length ? tooLargeNotice(anyFile, anyFile ? untracked(options.fileOptions!).maxBytes : MAX_PASTE_BYTES) : "";
+    if (pasted.length) void attachFound(pasted, untracked(pasteLimit), anyFile, problem);
+    else if (problem) notice.set(problem);
   }
 
   function remove(id: string) {
@@ -285,6 +294,11 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
   };
 }
 
+function scaledName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return `${dot > 0 ? name.slice(0, dot) : name || "image"}.png`;
+}
+
 function tooLargeNotice(anyFile: boolean, maxBytes: number): string {
   return anyFile ? `A file larger than ${formatBytes(maxBytes)} can't be attached in this workspace.` : "An image larger than 32 MiB can't be attached.";
 }
@@ -309,6 +323,8 @@ async function encodeImage(file: Blob, budget: number): Promise<ChatImage> {
   if (type && (type !== "image/webp" || !pageAvailable()) && base64Length(bytes.length) <= budget) return { mimeType: type, data: encodeBase64(bytes) };
   if (pageAvailable()) return encodeImageInPage({ data: encodeBase64(bytes), maxEdge: MAX_EDGE, budget });
   if (!type) throw new Error("An attached image can't be read. Attach a PNG, JPEG, GIF or WebP.");
+  const scaled = await scaleImageNatively(new Blob([bytes], { type }), { maxEdge: MAX_EDGE, budget });
+  if (scaled) return { mimeType: "image/png", data: encodeBase64(scaled) };
   throw new Error("An attached image is too large to send. Send fewer images at once, or attach a smaller one.");
 }
 
