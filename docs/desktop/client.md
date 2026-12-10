@@ -47,7 +47,8 @@ The app shows [notifications](../notifications.md) while it's open, once you tur
 
 Nothing stands in for a host that isn't running. Its sessions can't be read from it, messages can't be sent to them, and no work runs on them; sessions that were working carry on when it starts again.
 
-- A session you opened on this device in the last hour still shows, under **Showing the copy kept on this device**, as it was when its host last confirmed it. **Reconnect** asks the host again.
+- The session list holds what the hosts that answer keep, so a host's sessions leave it while the host doesn't answer, and come back with it. **Settings → Hosts** shows that host as **Offline**.
+- A session that is open on this device stays on screen, under **Showing the copy kept on this device**, as it was when its host last confirmed it. The device keeps such a copy of a session it opened for an hour. **Reconnect** asks the host again.
 - A **Personal** session whose host is off says so at the top. Where that host is one of this computer's, **Start host** starts it; otherwise start it on its own computer (see [Hosts on this computer](host.md#good-to-know)).
 - Your workspaces, their members and their settings still show, since this device keeps their logs. What you change is told to each host when it is next up.
 
