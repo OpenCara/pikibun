@@ -101,7 +101,7 @@ export interface VouchTarget {
 export async function vouchTargets(logs: RelayLogs): Promise<VouchTarget[]> {
   const { person, state } = await logs.me();
   const relays = new Set<string>();
-  const people = new Set<string>([person]);
+  const devices = [...state.devices];
   await walk(logs, async workspace => {
     const named = workspaceRelaysOf(workspace.settings[WORKSPACE_RELAYS_SETTING]);
     if (!named.chosen) return;
@@ -109,17 +109,17 @@ export async function vouchTargets(logs: RelayLogs): Promise<VouchTarget[]> {
       const relay = normalRelay(url);
       if (relay) relays.add(relay);
     }
-    for (const member of Object.keys(workspace.roles)) people.add(member);
+    for (const member of Object.keys(workspace.roles)) {
+      if (member === person) continue;
+      for (const device of (await logs.store.user(member).catch(() => undefined))?.devices ?? []) if (!peerTurnedOff(workspace, member, device.key)) devices.push(device);
+    }
   });
   if (!relays.size) return [];
   const targets = new Map<string, VouchTarget>();
-  for (const member of people) {
-    const devices = member === person ? state.devices : (await logs.store.user(member).catch(() => undefined))?.devices ?? [];
-    for (const device of devices) {
-      const relay = device.address?.relay === undefined ? undefined : normalRelay(device.address.relay);
-      if (device.kind !== "host" || device.key === logs.device || !relay || !relays.has(relay) || targets.has(device.key)) continue;
-      targets.set(device.key, { device: device.key, relay, address: { ...device.address!, device: device.key } });
-    }
+  for (const device of devices) {
+    const relay = device.address?.relay === undefined ? undefined : normalRelay(device.address.relay);
+    if (device.kind !== "host" || device.key === logs.device || !relay || !relays.has(relay) || targets.has(device.key)) continue;
+    targets.set(device.key, { device: device.key, relay, address: { ...device.address!, device: device.key } });
   }
   return [...targets.values()];
 }
