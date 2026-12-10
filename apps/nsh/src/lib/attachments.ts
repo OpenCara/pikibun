@@ -168,6 +168,7 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
     const fitting = found.filter(file => file.size <= maxBytes);
     const chosen = fitting.flatMap(file => {
       if (!MODEL_IMAGE_TYPES.includes(file.type) || base64Length(file.size) <= chatImageLimits.imageBase64) return [file];
+      if (pageAvailable() && file.size <= MAX_PASTE_BYTES) return [file];
       return anyFile ? [new File([file], file.name)] : [];
     });
     if (chosen.length) attach(chosen);
