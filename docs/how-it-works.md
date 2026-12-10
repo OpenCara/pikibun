@@ -1,6 +1,6 @@
 # How it works
 
-Pikibun is peer to peer. There is **no Pikibun server**: every host that runs agents, every app and every browser is a peer on one network, and sessions, their files, model logins and Git tokens stay on the machines of the people they belong to. A team needs its members' machines and a [relay](relays.md) they can all reach, which holds nothing.
+Pikibun is peer to peer. There is **no Pikibun server**. Every host that runs agents, every app and every browser is a peer on one network. Sessions, their files, model logins and Git tokens stay on the machines of the people they belong to. A team needs its members' machines and a [relay](relays.md) they can all reach, which holds nothing.
 
 ```text
  an app or a browser ──iroh──▶ a member's host ◀──iroh──▶ another member's host
@@ -9,9 +9,9 @@ Pikibun is peer to peer. There is **no Pikibun server**: every host that runs ag
 
 ## The network
 
-- **Every peer has a key.** Hosts, apps and browsers are peers of one network, carried by [iroh](https://www.iroh.computer). Each has a device key of its own, proves it on every connection, and is reached by it. No account on a server and no certificate authority says who a peer is: the logs below do.
+- **Every peer has a key.** Hosts, apps and browsers are peers of one network, carried by [iroh](https://www.iroh.computer). Each has a device key of its own, proves it on every connection, and is reached by it. No account on a Pikibun server and no certificate authority says who a peer is: the logs below do.
 - **Direct where networks allow, through a relay otherwise.** A host opens an [endpoint](hosts.md#the-hosts-endpoint) with nothing to open in a firewall and no tunnel. Between hosts and installed apps, a connection starts on a relay and moves to a direct path where the two networks allow one, usually within a few seconds; a browser always connects through a relay. An installed app also [finds the hosts](hosts.md#finding-a-host-on-your-network-and-its-token) on its LAN, tailnet or ZeroTier network.
-- **A relay carries, and reads nothing.** Everything is encrypted between the two ends, so a relay sees who talks to whom, never what ([what is end to end, and what isn't](design/mesh-e2ee.md)). A workspace's owners and admins choose its [relays](relays.md): Pikibun's public one, `relay.pikibun.com`, until they name others, and any host with a public address can serve one.
+- **A relay carries, and reads nothing.** Everything is encrypted between the two ends, so a relay sees who talks to whom, never what ([what is end to end, and what isn't](design/mesh-e2ee.md)). A workspace's owners and admins choose its [relays](relays.md): Pikibun's public one, `relay.pikibun.com`, until they name others. Any host with a public address can serve one.
 
 ## Who decides, and where things are kept
 
