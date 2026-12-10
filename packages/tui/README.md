@@ -1,9 +1,9 @@
 # @pikibun/tui
 
-[Pikibun](https://pikibun.com) in your terminal: sign in, start sessions, follow and answer their chats, review their
+[Pikibun](https://pikibun.com) in your terminal: enrol it as one of your devices, start sessions, follow and answer their chats, review their
 changes and manage your workspaces, as in the Pikibun app, drawn in the terminal by
-[Native Shell](https://github.com/longbridge/nsh)'s terminal backend. It runs where the terminal does: over SSH on a
-server, in tmux, in a container.
+[Native Shell](https://github.com/longbridge/nsh)'s terminal backend. It runs where the terminal does: over SSH on
+another computer, in tmux, in a container.
 
 ```sh
 npm install -g @pikibun/tui
@@ -12,9 +12,12 @@ pikibun-tui
 
 or, with the connector installed, `pikibun tui`, which starts it (and runs it from npm when it isn't installed).
 
-It signs in with a code, as the desktop and phone apps do: under **Settings → Profile → Signed-in apps** on the web
-or in another app, choose **Sign in an app**, and paste its link. Its sign-ins and settings are its own, apart from the
-desktop app's.
+There is no Pikibun server to sign in to. The terminal app becomes one of your devices with a code, as the desktop and phone
+apps do: on a device you have, **Settings → Profile → Devices → Enrol a device** shows one, and so does
+`pikibun mesh enrol` on a host; paste it on the terminal app's first screen. With no other device, **Start as a new
+person** there makes it your first. See
+[You and your devices](https://github.com/OpenCara/pikibun/blob/main/docs/accounts.md#more-devices). Its device key and
+settings are its own, apart from the desktop app's.
 
 | Keys | Do |
 |---|---|
