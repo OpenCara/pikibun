@@ -1,4 +1,4 @@
-import { effect, Image, signal, Text, untracked, View } from "nsh";
+import { effect, Image, Scroll, signal, Text, untracked, View } from "nsh";
 import { Editor } from "nsh/base";
 import { fileBrowserLimits, type FileEntry, type SessionFiles, type SessionRecord } from "../../../../packages/shared/src/types";
 import { mediaType } from "../../../../packages/shared/src/media";
@@ -252,13 +252,18 @@ export function ImageView(props: { src: string; path: string }) {
   const actual = signal(false);
   const size = signal<{ width: number; height: number } | null>(null);
   const failed = signal(false);
+  const image = () => (
+    <Image src={props.src} accessibilityLabel={props.path} onLoad={event => size.set(event.size)} onError={() => failed.set(true)}
+      style={actual() && size() ? { width: size()!.width, height: size()!.height } : { width: "100%", aspectRatio: size() ? size()!.width / Math.max(1, size()!.height) : 16 / 10, objectFit: "contain" }} />
+  );
   return (
     <If when={!failed()} else={<EmptyState title="Can't show this image">This image couldn't be decoded.</EmptyState>}>
       <View style={{ gap: 6 }}>
         <View onPress={() => actual.update(value => !value)} accessibilityLabel={actual() ? "Fit image to panel" : "Show image at actual size"}
           style={{ borderRadius: radius.medium, borderWidth: 1, borderColor: palette().border, overflow: "hidden", backgroundColor: palette().surfaceRaised }}>
-          <Image src={props.src} accessibilityLabel={props.path} onLoad={event => size.set(event.size)} onError={() => failed.set(true)}
-            style={actual() && size() ? { width: size()!.width, height: size()!.height } : { width: "100%", aspectRatio: size() ? size()!.width / Math.max(1, size()!.height) : 16 / 10, objectFit: "contain" }} />
+          <If when={actual() && size() !== null} else={image()}>
+            <Scroll horizontal testID="image-actual-size" style={{ width: "100%" }}>{image()}</Scroll>
+          </If>
         </View>
         <Small>{`${size() ? `${size()!.width} × ${size()!.height} px · ` : ""}${actual() ? "actual size · press to fit" : "fit to panel · press for actual size"}`}</Small>
       </View>
