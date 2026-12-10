@@ -1,16 +1,28 @@
 # How it works
 
+Pikibun is peer to peer. There is **no Pikibun server**: every host that runs agents, every app and every browser is a peer on one network, and sessions, their files, model logins and Git tokens stay on the machines of the people they belong to. A team needs its members' machines and a [relay](relays.md) they can all reach, which holds nothing.
+
 ```text
  an app or a browser ──iroh──▶ a member's host ◀──iroh──▶ another member's host
- (one of your devices)         (pikibun connect + Pi)      (keeps the same logs)
+ (one of your devices)         (pikibun connect + Pi)     (keeps the same logs)
 ```
 
-- There is **no server**. Hosts, apps and browsers are peers of one network, carried by [iroh](https://www.iroh.computer): each has a key, and reaches the others by it, directly where their networks allow and through a relay otherwise. A relay sees who talks to whom, never what ([what is end to end, and what isn't](design/mesh-e2ee.md)).
+## The network
+
+- **Every peer has a key.** Hosts, apps and browsers are peers of one network, carried by [iroh](https://www.iroh.computer). Each has a device key of its own, proves it on every connection, and is reached by it. No account on a server and no certificate authority says who a peer is: the logs below do.
+- **Direct where networks allow, through a relay otherwise.** A host opens an [endpoint](hosts.md#the-hosts-endpoint) with nothing to open in a firewall and no tunnel. Between hosts and installed apps, a connection starts on a relay and moves to a direct path where the two networks allow one, usually within a few seconds; a browser always connects through a relay. An installed app also [finds the hosts](hosts.md#finding-a-host-on-your-network-and-its-token) on its LAN, tailnet or ZeroTier network.
+- **A relay carries, and reads nothing.** Everything is encrypted between the two ends, so a relay sees who talks to whom, never what ([what is end to end, and what isn't](design/mesh-e2ee.md)). A workspace's owners and admins choose its [relays](relays.md): Pikibun's public one, `relay.pikibun.com`, until they name others, and any host with a public address can serve one.
+
+## Who decides, and where things are kept
+
 - **You are your devices.** A log that your devices sign says which keys are yours, your name, and where your hosts are reached. A device joins by a code from one that is already yours; a recovery code, made once, outranks them all.
 - **A workspace is a log too**, which its members' devices sign: its members and their roles, its repositories and network policy, its tool groups, and what members offer it (a host to run sessions on, a credential, an extension) with what its owners and admins answered. Every member's host keeps a copy.
-- A **host** runs the agents and decides everything about its sessions from its own copy of the logs, at each request and each tool call: which device asks, whose it is, and what that person's role allows. Pi's configuration and model credentials, each session's files and its conversation stay there. While a host is off, its sessions can't be read and no work runs on them.
-- A change reaches the hosts that are up at once, and a host that was off when it next syncs. Until then it decides from what it knew: a removed member keeps what they had on a host that hasn't heard ([what that means](design/mesh.md#what-it-doesnt-protect-against)).
-- One app, written on Native Shell, runs on the web and as the desktop and phone apps (see [the apps](apps.md)). It keeps your logs, and asks hosts for sessions.
+- **A host decides for itself.** It runs the agents and decides everything about its sessions from its own copy of the logs, at each request and each tool call: which device asks, whose it is, and what that person's role allows. Pi's configuration and model credentials, each session's files and its conversation stay there. Whoever operates a host can read every session on it.
+- **Credentials stay with their owner.** Model credentials never leave the host where Pi is signed in. A token for a Git host is kept by its owner's hosts, in no log and no sandbox; lent to a workspace, it is used through the lender's own host ([Hosts](hosts.md#tokens-for-git-hosts)).
+- **What that costs.** Each session lives on one host: while that host is off, its sessions can't be read and no work runs on them. A change reaches the hosts that are up at once, and a host that was off when it next syncs. Until then it decides from what it knew: a removed member keeps what they had on a host that hasn't heard ([what that means](design/mesh.md#what-it-doesnt-protect-against)).
+- **One app.** Written on Native Shell, it runs on the web, as the desktop and phone apps and in a terminal (see [the apps](apps.md)). It keeps your logs, and asks hosts for sessions.
+
+## The main concepts
 
 | Concept | What it is |
 |---|---|
