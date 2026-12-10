@@ -59,6 +59,22 @@ connector's, so it reaches hosts with a `cli-v` release.
   issue with the same title in that repository in the last 15 minutes, naming it. Together they make a retry after an
   unclear answer safe, which the lesson "search again before retrying" asked agents to do by hand. An exact title and a
   short window keep it from refusing a different issue.
+- **An unclear comment settles itself.** When GitHub doesn't confirm a comment (no answer, a 5xx, an answer without its
+  id or URL), the host lists the issue's or pull request's comments since a minute before the attempt and looks for one
+  by the same account with exactly this body. One created since the attempt (less 5 seconds for clocks) is the answer,
+  with its URL; one only from before it, such as an earlier "LGTM", is not, and leaves the outcome unknown. None found
+  is a definite refusal (422) saying nothing was posted, so commenting again is safe, except after GitHub answered 201
+  without a usable id or URL, which stays unknown. A read that fails too (or a listing longer than a page, or an
+  account the host can't name) leaves the outcome unknown as well. Sessions had to list the comments by hand, and one
+  that skipped it could post the same answer twice (#578).
+- **git_push keeps a branch's open pull request.** `git_push` with `pull_request` first lists the open pull requests
+  from its branch, by head alone. With `base` left out it uses the branch's open one, whatever its base, marking a
+  draft ready and setting its title and body when `draft: false`; only a branch with none gets a new one against the
+  default branch. With `base` given, it uses the open one against that base, and refuses (409) when the branch's open
+  pull request is against another base, naming it and its base, rather than open a second one. Several open with
+  different bases and no `base` is refused too, naming each. A draft against a long-lived feature branch, marked ready
+  without `base`, had opened a second, ready pull request against `main` that the review flow could have merged
+  (#615, #622). Other forges still look an open pull request up by head and base.
 - **The runner keeps the broker's words.** A GitHub effect the broker refused before reaching GitHub (4xx but 409) is
   `failed` with the broker's reason, such as the rate limit, rather than "outcome is ambiguous", which sent agents
   inspecting GitHub for an effect that never left Pikibun. A 409 (already attempted) and a 5xx stay `interrupted`, now
