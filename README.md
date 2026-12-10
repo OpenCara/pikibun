@@ -82,7 +82,7 @@ Open the app, paste the code, and start a session on your host. The [quick start
   - [Backups, restores and moving sessions](docs/backups.md)
   - [iPhone, iPad, Mac and Windows apps](docs/apps.md)
   - [Pikibun in a terminal](docs/tui.md): `npm install -g @pikibun/tui`, or `pikibun tui`
-  - [Desktop app user guide](docs/desktop/README.md): choose a mode for the Mac, Windows or Linux app: [client](docs/desktop/client.md), [host](docs/desktop/host.md) or [self host](docs/desktop/self-host.md)
+  - [Desktop app user guide](docs/desktop/README.md): the Mac, Windows or Linux app as [one of your devices](docs/desktop/client.md), and [hosts on this computer](docs/desktop/host.md)
 - [Moving from a Pikibun server](docs/local.md): exporting its workspaces, importing them, and giving their sessions
 - [The account service](docs/self-hosting.md): what is left of the server, which nothing needs
 - [Development](docs/development.md): building, testing, releasing and the repository layout
