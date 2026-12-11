@@ -38,6 +38,7 @@ export interface MeshTransportEndpoint {
   address(): MeshReach;
   watchAddress(changed: () => void): MeshWatch;
   online?(timeoutMs: number): Promise<boolean>;
+  networkChanged?(): Promise<void>;
   connect(to: MeshPeer): Promise<MeshConnection>;
   accept(): Promise<MeshIncoming | undefined>;
   close(): Promise<void>;

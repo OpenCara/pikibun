@@ -868,6 +868,65 @@ test("an app that restarts lists the sessions and shows the connection of the ho
   assert.deepEqual((await another.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [], "and what another person's device kept isn't shown");
 });
 
+test("after a change of network, the session list keeps what a host last listed while its paths are found again, and asks it again at once", bounded, async t => {
+  const shared = await host(t, "Shared host");
+  const phone = await app(t, "Ana's phone");
+  await phone.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await phone.client.sync(); return phone.client.hosts(ws); }, found => found.some(item => item.device === shared.device && item.address), "the phone knowing the host");
+  const { person } = (await phone.client.identity())!;
+  const summary = { id: "s-before", workspace: ws, owner: person, title: "Listed before the change", createdAt: new Date().toISOString(), model: faux };
+
+  const endpoint = phone.client.endpoint;
+  const ask = endpoint.ask.bind(endpoint);
+  let broken = false;
+  let listings = 0;
+  let held: (() => void) | undefined;
+  t.mock.method(endpoint, "ask", (async (to, request, expected, options) => {
+    if (to.device !== shared.device || request.type !== "sessions") return ask(to, request, expected, options);
+    listings++;
+    if (held) {
+      await new Promise<void>(resolve => { const release = held!; held = () => { release(); resolve(); }; });
+      throw new MeshError(504, "The peer couldn't be reached in time");
+    }
+    if (broken) throw new MeshError(504, "The peer couldn't be reached in time");
+    return { type: "sessions", workspace: request.workspace, sessions: request.workspace === ws ? [summary] : [], creates: false, models: [fauxModel] };
+  }) as typeof endpoint.ask);
+  let told = 0;
+  t.mock.method(endpoint, "networkChanged", async () => { told++; });
+  let clock = Date.now();
+  const door = createMeshDoor({ client: phone.client, askMs: 1_500, quickMs: 300, now: () => clock });
+  let changed = 0;
+  door.onSessions(() => { changed++; });
+  const titles = async () => (await door.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.map(item => item.title);
+  assert.deepEqual(await titles(), ["Listed before the change"]);
+
+  clock += 5_000;
+  held = () => {};
+  assert.deepEqual(await titles(), ["Listed before the change"], "an ask still out when the network changes is listed as the host last answered");
+  const before = held;
+  held = undefined;
+  broken = true;
+  await door.networkChanged();
+  assert.equal(told, 1, "the endpoint is told, so iroh looks for its paths again");
+  await until(() => Promise.resolve(changed), count => count > 0, "the session list being told to ask again");
+  before();
+  const asked = listings;
+  assert.deepEqual(await titles(), ["Listed before the change"], "an ask that fails on a path the change broke doesn't replace what the host last listed");
+  assert.ok(listings > asked, "and the host is asked again at once, rather than waiting on the ask from before the change");
+
+  clock += 5_000;
+  const again = listings;
+  assert.deepEqual(await titles(), ["Listed before the change"]);
+  assert.ok(listings > again, "a host that didn't answer just after the change isn't held as away: the next list asks it again");
+
+  clock += 30_000;
+  assert.deepEqual(await titles(), [], "once the network had time to settle, a host that still doesn't answer is unreachable, as before");
+  broken = false;
+  clock += 30_000;
+  assert.deepEqual(await titles(), ["Listed before the change"]);
+});
+
 test("a host stops telling a connection of a workspace's sessions only where it refused being told, never because it was slow", async t => {
   const asked: string[] = [];
   let answer: () => Promise<{ type: "ok" }> = () => Promise.resolve({ type: "ok" });
