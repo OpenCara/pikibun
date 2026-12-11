@@ -224,7 +224,7 @@ interface Link {
   proven?: { device: string; until: number };
   proof?: { at: number; timer?: ReturnType<typeof setTimeout> };
   renewing?: Promise<void>;
-  suspect?: boolean;
+  suspect?: number;
   checking?: Promise<boolean>;
 }
 
@@ -257,6 +257,7 @@ export class MeshEndpoint {
   #relays: MeshRelays;
   #reopening?: Promise<boolean>;
   #swapping?: Promise<void>;
+  #networkChanges = 0;
   #shut = false;
 
   private constructor(private endpoint: MeshTransportEndpoint, private readonly options: MeshEndpointOptions, relays: MeshRelays) {
@@ -331,7 +332,12 @@ export class MeshEndpoint {
 
   async networkChanged(): Promise<void> {
     if (this.#closing) return;
-    for (const link of this.#links.values()) if (!link.loopback) link.suspect = true;
+    const change = ++this.#networkChanges;
+    for (const link of this.#links.values()) {
+      if (link.loopback) continue;
+      link.suspect = change;
+      link.checking = undefined;
+    }
     if (this.#swapping) await within(this.#swapping, CLOSE_TIMEOUT).catch(() => {});
     const endpoint = this.endpoint;
     if (!endpoint.networkChanged) return;
@@ -851,7 +857,8 @@ export class MeshEndpoint {
   }
 
   #alive(link: Link): Promise<boolean> {
-    link.checking ??= (async () => {
+    const change = link.suspect;
+    const checking = link.checking ?? (async () => {
       const deadline = clock() + CHECK_TIMEOUT;
       const left = () => deadline - clock();
       const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
@@ -867,17 +874,18 @@ export class MeshEndpoint {
         done();
       }
     })().then(alive => {
-      link.checking = undefined;
-      if (alive) link.suspect = false;
-      else this.#drop(link);
+      if (link.checking === checking) link.checking = undefined;
+      if (!alive) this.#drop(link);
+      else if (link.suspect === change) link.suspect = undefined;
       return alive;
     });
-    return link.checking;
+    link.checking = checking;
+    return checking;
   }
 
   async #stream(address: MeshAddress, left: () => number): Promise<{ link: Link; stream: MeshStream; done: () => void }> {
     let reached = await this.#connect(address, left);
-    for (let checks = 0; reached.reused && reached.link.suspect && checks <= PEER_CONNECTIONS; checks++) {
+    for (let checks = 0; reached.reused && reached.link.suspect !== undefined && checks <= PEER_CONNECTIONS; checks++) {
       if (await within(this.#alive(reached.link), left())) break;
       if (reached.dialing) this.#forget(address.device, reached.dialing);
       reached = await this.#connect(address, left);

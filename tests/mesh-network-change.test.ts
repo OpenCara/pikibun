@@ -24,6 +24,8 @@ class Unplugging implements MeshTransport {
   readonly #live = new Set<MeshConnection>();
   dials = 0;
   changes = 0;
+  opens = 0;
+  slowMs = 0;
 
   unplug(): void {
     for (const connection of this.#live) this.#dead.add(connection);
@@ -33,7 +35,11 @@ class Unplugging implements MeshTransport {
   #connection(inner: MeshConnection): MeshConnection {
     const wrapped: MeshConnection = {
       peer: inner.peer, limitStreams: most => inner.limitStreams(most), accept: () => inner.accept(), path: () => inner.path(), closed: () => inner.closed(), close: () => inner.close(),
-      open: async () => (this.#dead.has(wrapped) ? silent() : inner.open()),
+      open: async () => {
+        this.opens++;
+        if (this.slowMs) await new Promise(resolve => { setTimeout(resolve, this.slowMs); });
+        return this.#dead.has(wrapped) ? silent() : inner.open();
+      },
     };
     this.#live.add(wrapped);
     return wrapped;
@@ -89,6 +95,29 @@ test("after a network change, a connection that still answers its check is kept,
   assert.ok(answered.every(item => item.path.kind === "direct"));
   assert.equal(transport.dials, 1, "the connection that answered its check carries on");
   await app.ping(host.address());
+  assert.equal(transport.dials, 1);
+});
+
+test("a check that answers after a newer network change leaves the connection to be checked again for that one", bounded, async t => {
+  const host = await opened(t);
+  const transport = new Unplugging();
+  const app = await opened(t, transport);
+  await app.ping(host.address());
+  assert.equal(transport.opens, 1);
+
+  transport.slowMs = 300;
+  await app.networkChanged();
+  const first = app.ping(host.address());
+  await new Promise(resolve => { setTimeout(resolve, 100); });
+  await app.networkChanged();
+  await first;
+  assert.equal(transport.opens, 3, "the first change's check, then the ping");
+
+  transport.slowMs = 0;
+  await app.ping(host.address());
+  assert.equal(transport.opens, 5, "the second change still has the connection checked before its next use");
+  await app.ping(host.address());
+  assert.equal(transport.opens, 6, "and then no more");
   assert.equal(transport.dials, 1);
 });
 

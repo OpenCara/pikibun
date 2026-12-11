@@ -29,6 +29,7 @@ import { parseKeptPreferences, preferenceValues, type Preferences } from "../../
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
 import { plainRelays, RelayFollower, relayAnswers } from "../../shared/src/mesh-relay-policy";
+import { PIKIBUN_RELAY_TOKEN } from "../../shared/src/relay-token";
 import { followsPolicy, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, type RelayPlace, type RelayPolicy } from "../../shared/src/mesh-relays";
 import type { SessionView, WorkspaceRole } from "../../shared/src/types";
 import type { DeviceKind } from "../../shared/src/user-log";
@@ -187,7 +188,8 @@ export class MeshClient {
     const browser = options.kind === "browser";
     return {
       own, place: options.relayPlace ?? (browser ? { browser: true } : {}),
-      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(browser ? {} : { probe: (url: string) => relayAnswers(url), keep: options.storage.keep }),
+      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(browser ? {} : { probe: (url: string) => relayAnswers(url) }),
+      ...(browser || PIKIBUN_RELAY_TOKEN ? {} : { keep: options.storage.keep }),
       report,
     };
   }
