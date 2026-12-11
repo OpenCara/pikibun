@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { RELEASE_VERSION } from "./release-versions.mjs";
 
 export const APP_ASSET_SUFFIXES = ["macos-arm64.dmg", "windows-x64-setup.exe", "linux-x86_64.tar.gz"];
+export const APP_NPM_PACKAGE = "@pikibun/tui";
 
 const TIMEOUT_MS = 20_000;
 const MANIFEST_TYPES = [
@@ -75,7 +76,10 @@ async function appPublished(fetcher, repository, tag, version, token) {
   const names = new Set(Array.isArray(release?.assets) ? release.assets.filter(asset => asset?.state === "uploaded").map(asset => asset.name) : []);
   const lacking = appAssets(version).filter(name => !names.has(name));
   if (lacking.length > 0) return { state: "missing", detail: `GitHub's release ${tag} lacks ${lacking.join(", ")}` };
-  return { state: "released", detail: `GitHub's release ${tag} has every platform's package and signature` };
+  const terminal = await npmPublished(fetcher, APP_NPM_PACKAGE, version);
+  if (terminal.state === "missing") return { state: "missing", detail: `GitHub's release ${tag} is complete, but ${terminal.detail} (the terminal app)` };
+  if (terminal.state === "unknown") return terminal;
+  return { state: "released", detail: `GitHub's release ${tag} has every platform's package and signature, and ${terminal.detail}` };
 }
 
 export async function releaseState(options) {

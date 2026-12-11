@@ -43,9 +43,10 @@ released again. Three things now stop that:
 - **A second run is a no-op.** The release workflows already queued a tag's second run behind its first. The check now
   looks where the line publishes: npm for `cli-v` and `ext-<name>-v`, GHCR's image tag for `server-v` (asked
   anonymously, so that no workflow needs `packages: read` for it; a private image isn't seen, and is released as before), and for `app-v` the tag's GitHub release with every platform's package and
-  its `.sig`. Released, every later job skips, with a notice that says why, and the run passes. The app counts as
-  released only with every package, not the release alone, because a release fails part way (a platform's job, an
-  approval that timed out): a run on its tag then builds and releases it, and "Re-run failed jobs" keeps the check's
+  its `.sig`, and npm's `@pikibun/tui` at that version (the terminal app, published after its six hosts). Released,
+  every later job skips, with a notice that says why, and the run passes. The app counts as released only with every
+  package, not the release alone, because a release fails part way (a platform's job, an approval that timed out, the
+  terminal app's npm publish, #725): a run on its tag then builds and releases it, and "Re-run failed jobs" keeps the check's
   first answer. What the check can't see (TestFlight) or where a person means to publish again, the server's and the
   app's workflows take `force` when started by hand. The npm lines take none, as npm never takes a version twice, and
   their publish step looks again just before publishing, since npm shows a new version a little late. Where the check

@@ -19,9 +19,11 @@ name: Release check
 #   cli-, ext-<name>-   npm has the package at that version
 #   server-             GHCR has the image tagged with that version
 #   app-                the tag's GitHub release has every platform's package and its .sig, which only a release
-#                       whose every platform job passed has. A release that failed part way (a platform job, the
-#                       upload) is not released, so a run on its tag releases it; TestFlight, which this can't see,
-#                       is what force (below) or "Re-run failed jobs" is for.
+#                       whose every platform job passed has, and npm has the terminal app, @pikibun/tui, at that
+#                       version, which npm-tui publishes after its six hosts. A release that failed part way (a
+#                       platform job, the upload, the terminal app's jobs) is not released, so a run on its tag
+#                       releases it; TestFlight, which this can't see, is what force (below) or "Re-run failed
+#                       jobs" is for.
 # Where it can't tell (the registry didn't answer, a private image), it warns and releases, as before this check.
 # "Re-run failed jobs" keeps this job's first answer, so a partly failed run is finished that way whatever is published
 # since. Starting the server's or the app's workflow by hand with force set skips the lookup, to publish again what
