@@ -19,7 +19,10 @@ type Row =
   | { kind: "workspace"; key: string; id: string; title: string; count: number; archived: number; showArchived: boolean; canCreate: boolean; hideable: boolean; hidden: boolean }
   | { kind: "session"; key: string; session: SessionRecord; depth: number }
   | { kind: "ask"; key: string; session: SessionRecord; ask: SideAskSummary; depth: number }
-  | { kind: "start"; key: string; workspaceId: string };
+  | { kind: "start"; key: string; workspaceId: string }
+  | { kind: "hidden"; key: string; count: number; open: boolean };
+
+const HIDDEN_ROW = "hidden-workspaces";
 
 export function sessionRows(sessions: readonly SessionRecord[]): Extract<Row, { kind: "session" | "ask" }>[] {
   return nestSessions(sessions).flatMap(({ session: item, depth }) => [
@@ -93,7 +96,8 @@ export function SessionList(props: {
     const rank = (id: string) => { const index = order.indexOf(id); return index < 0 ? order.length : index; };
     const hidden = hiddenIds();
     const listed = (id: string) => !hidden.has(id) || Boolean(needle) || showHidden() || id === selectedWorkspace();
-    return [...byWorkspace.entries()].filter(([id]) => listed(id)).sort(([a], [b]) => rank(a) - rank(b)).flatMap(([id, sessions]): Row[] => {
+    const entries = [...byWorkspace.entries()].filter(([id]) => listed(id)).sort(([a], [b]) => rank(a) - rank(b));
+    const groups = (list: [string, SessionRecord[]][]) => list.flatMap(([id, sessions]): Row[] => {
       const workspace = data.workspaces().find(item => item.id === id);
       const canCreate = Boolean(workspace && canCreateSessions(workspace.role));
       const folded = collapsed().includes(id) && !needle;
@@ -104,10 +108,19 @@ export function SessionList(props: {
         ...(!folded && !needle && !sessions.length && canCreate && props.onNewIn ? [{ kind: "start" as const, key: `start:${id}`, workspaceId: id }] : []),
       ];
     });
+    if (needle || !hidden.size) return groups(entries);
+    return [
+      ...groups(entries.filter(([id]) => !hidden.has(id))),
+      { kind: "hidden", key: HIDDEN_ROW, count: hidden.size, open: showHidden() },
+      ...groups(entries.filter(([id]) => hidden.has(id))),
+    ];
   });
   const keep = stableRows<Row>();
   const rows = computed<Row[]>(() => keep(groupedRows()));
-  const order = computed(() => (query().trim() ? [] : movableIds(data.workspaces().filter(item => showHidden() || !hiddenIds().has(item.id)))));
+  const hiddenRow = computed(() => !query().trim() && hiddenIds().size > 0);
+  const shownOrder = computed(() => (query().trim() ? [] : movableIds(data.workspaces().filter(item => !hiddenIds().has(item.id)))));
+  const hiddenOrder = computed(() => (query().trim() || !showHidden() ? [] : movableIds(data.workspaces().filter(item => hiddenIds().has(item.id)))));
+  const orderOf = (id: string) => (hiddenIds().has(id) ? hiddenOrder() : shownOrder());
   const headers = new Map<ViewRef, string>();
   const dragging = signal<string | null>(null);
   const landing = signal<number | null>(null);
@@ -142,7 +155,7 @@ export function SessionList(props: {
       clearInterval(watch);
       watch = setInterval(() => {
         void Promise.all([places, value.getValue()]).then(([found, moved]) => {
-          if (untracked(dragging) === id) landing.set(dropIndex(untracked(order), id, found, event.origin.y + moved));
+          if (untracked(dragging) === id) landing.set(dropIndex(untracked(() => orderOf(id)), id, found, event.origin.y + moved));
         }, () => undefined);
       }, 80);
     },
@@ -152,17 +165,18 @@ export function SessionList(props: {
       dragging.set(null);
       landing.set(null);
       if (event.cancelled) return;
-      const ids = untracked(order);
+      const ids = untracked(() => orderOf(id));
       reorder(dropAt(ids, id, dropIndex(ids, id, found, event.origin.y + event.translation.y)));
     },
   };
   const dropLine = computed(() => {
     const dragged = dragging();
     const at = landing();
-    if (!dragged || at === null || !dropAt(order(), dragged, at)) return null;
-    return order().filter(id => id !== dragged)[at] ?? "end";
+    const ids = dragged ? orderOf(dragged) : [];
+    if (!dragged || at === null || !dropAt(ids, dragged, at)) return null;
+    return ids.filter(id => id !== dragged)[at] ?? (hiddenRow() && !hiddenIds().has(dragged) ? HIDDEN_ROW : "end");
   });
-  const move = (id: string, step: number) => reorder(moveBy(untracked(order), id, step));
+  const move = (id: string, step: number) => reorder(moveBy(untracked(() => orderOf(id)), id, step));
   const flip = (id: string) => (current: readonly string[]) => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   const toggle = (id: string) => collapsed.update(flip(id));
   const toggleArchived = (id: string) => {
@@ -203,17 +217,6 @@ export function SessionList(props: {
             <If when={dropLine() === "end"}>
               <View testID="workspace-drop-line" style={{ height: 2, borderRadius: 1, marginTop: -8, marginBottom: 6, backgroundColor: palette().tones.info.text }} />
             </If>
-            <If when={!query().trim() && hiddenIds().size > 0}>
-              <BaseButton testID="sidebar-hidden-workspaces" accessibilityLabel="Hidden workspaces" selected={showHidden()}
-                onPress={() => showHidden.update(current => !current)}
-                style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, minHeight: 34, borderRadius: radius.medium }}
-                hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
-                <Icon name="eye-off" size={14} color={palette().muted} />
-                <Text style={{ flex: 1, fontSize: text.body, color: palette().muted }}>Hidden workspaces</Text>
-                <Text testID="sidebar-hidden-count" style={{ fontSize: text.caption, color: palette().muted }}>{String(hiddenIds().size)}</Text>
-                <Icon name={showHidden() ? "chevron-up" : "chevron-down"} size={14} color={palette().muted} />
-              </BaseButton>
-            </If>
             <If when={props.onNewWorkspace && data.workspaces().length > 0}>
               <BaseButton testID="sidebar-new-workspace" accessibilityLabel="New workspace" onPress={() => props.onNewWorkspace?.()}
                 style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, minHeight: 34, borderRadius: radius.medium }}
@@ -247,10 +250,18 @@ export function SessionList(props: {
                   else={
                 <If when={row().kind === "start" ? row() as Extract<Row, { kind: "start" }> : null}
                   else={
-                    <WorkspaceRow row={row() as Extract<Row, { kind: "workspace" }>} collapsed={collapsed().includes((row() as Extract<Row, { kind: "workspace" }>).id)}
-                      onToggle={toggle} onToggleArchived={toggleArchived} onHide={hide} compact={props.compact} onNewIn={props.onNewIn} onSettings={props.onWorkspaceSettings} action={menu.action}
-                      order={order()} dragging={dragging() === (row() as Extract<Row, { kind: "workspace" }>).id}
-                      dropLine={dropLine() === (row() as Extract<Row, { kind: "workspace" }>).id} drag={drag} onHeader={header} onMove={move} />
+                    <If when={row().kind === "hidden" ? row() as Extract<Row, { kind: "hidden" }> : null}
+                      else={
+                        <WorkspaceRow row={row() as Extract<Row, { kind: "workspace" }>} collapsed={collapsed().includes((row() as Extract<Row, { kind: "workspace" }>).id)}
+                          onToggle={toggle} onToggleArchived={toggleArchived} onHide={hide} compact={props.compact} onNewIn={props.onNewIn} onSettings={props.onWorkspaceSettings} action={menu.action}
+                          order={orderOf((row() as Extract<Row, { kind: "workspace" }>).id)} dragging={dragging() === (row() as Extract<Row, { kind: "workspace" }>).id}
+                          dropLine={dropLine() === (row() as Extract<Row, { kind: "workspace" }>).id} drag={drag} onHeader={header} onMove={move} />
+                      }>
+                      {category => (
+                        <HiddenWorkspacesRow count={category().count} open={category().open} compact={props.compact} dropLine={dropLine() === HIDDEN_ROW}
+                          onToggle={() => showHidden.update(current => !current)} />
+                      )}
+                    </If>
                   }>
                   {start => (
                     <BaseButton testID={`workspace-start-${start().workspaceId}`} accessibilityLabel="Start a session" onPress={() => props.onNewIn?.(start().workspaceId)}
@@ -279,6 +290,27 @@ export function SessionList(props: {
       <RenameSheet open={menu.renaming() !== null} title={menu.renaming()?.title ?? ""} busy={menu.action.busy()} error={menu.action.error()}
         onClose={menu.closeRename} onSave={menu.rename} />
     </If>
+  );
+}
+
+function HiddenWorkspacesRow(props: { count: number; open: boolean; compact?: boolean; dropLine: boolean; onToggle: () => void }) {
+  return (
+    <View style={{ marginTop: 12 }}>
+      <If when={props.dropLine}>
+        <View testID="workspace-drop-line" style={{ position: "absolute", top: -5, left: 0, right: 0, height: 2, borderRadius: 1, backgroundColor: palette().tones.info.text }} />
+      </If>
+      <BaseButton testID="sidebar-hidden-workspaces" accessibilityLabel="Hidden workspaces" selected={props.open} onPress={props.onToggle}
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, minHeight: props.compact ? 34 : 40, borderRadius: radius.medium }}
+        hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
+        <Icon name="eye-off" size={14} color={palette().muted} />
+        <Text style={{ flex: 1, fontSize: text.body, color: palette().muted }}>Hidden workspaces</Text>
+        <Text testID="sidebar-hidden-count" style={{ fontSize: text.caption, color: palette().muted }}>{String(props.count)}</Text>
+        <Icon name={props.open ? "chevron-up" : "chevron-down"} size={14} color={palette().muted} />
+      </BaseButton>
+      <If when={props.open}>
+        <View style={{ height: 1, marginHorizontal: 8, backgroundColor: palette().border }} />
+      </If>
+    </View>
   );
 }
 
