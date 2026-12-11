@@ -191,6 +191,29 @@ describe("hiding workspaces", () => {
     expect(app.shows("id:workspace-row-w3")).toBe(true);
   });
 
+  test("expanded hidden workspaces are listed under the hidden row, and move only among themselves", async () => {
+    const app = await open("../TestApp.tsx", { network: hiding(["w1", "w2"]), ...desktop });
+    await app.waitFor("id:sidebar-hidden-workspaces");
+    await app.press("id:sidebar-hidden-workspaces");
+    await app.waitFor("id:workspace-row-w1");
+    const placed = () => app.texts().filter(item => item === "Hidden workspaces" || listed.some(entry => entry.name === item));
+    expect(placed().slice(0, 5)).toEqual(["Private", "Jacquard Loom", "Hidden workspaces", "Analytical Engine", "Difference Engine"]);
+
+    await app.press("id:workspace-options-w3");
+    await app.waitFor("id:workspace-copy-id-w3");
+    expect(app.shows("id:workspace-move-down-w3")).toBe(false);
+    await app.press("id:workspace-options-w3");
+
+    await app.press("id:workspace-options-w2");
+    await app.waitFor("id:workspace-move-up-w2");
+    expect(app.shows("id:workspace-move-down-w2")).toBe(false);
+    await app.press("id:workspace-move-up-w2");
+    await app.waitUntil(() => orders(app).length === 1);
+    expect(orders(app)[0]).toEqual(["w2", "w1", "w3"]);
+    await app.waitUntil(() => placed()[3] === "Difference Engine");
+    expect(placed().slice(0, 5)).toEqual(["Private", "Jacquard Loom", "Hidden workspaces", "Difference Engine", "Analytical Engine"]);
+  });
+
   test("the private workspace can't be hidden, and search still finds a hidden workspace's sessions", async () => {
     const app = await open("../TestApp.tsx", { network: hiding(["w3"]), ...desktop });
     await app.waitFor("id:sidebar-hidden-workspaces");
