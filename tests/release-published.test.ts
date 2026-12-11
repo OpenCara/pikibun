@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { APP_ASSET_SUFFIXES, appAssets, main, releaseLine, releaseState } from "../scripts/release-published.mjs";
+import { APP_ASSET_SUFFIXES, APP_NPM_PACKAGE, appAssets, main, releaseLine, releaseState } from "../scripts/release-published.mjs";
 
 const root = join(import.meta.dirname, "..");
 const workflows = join(root, ".github", "workflows");
@@ -69,12 +69,13 @@ test("the server line is released when GHCR has the version's image, asked anony
 
 test("the app line is released only when its GitHub release has every platform's package and signature", async () => {
   const url = "GET https://api.github.com/repos/OpenCara/pikibun/releases/tags/app-v1.2.3";
+  const npm = "GET https://registry.npmjs.org/@pikibun%2ftui/1.2.3";
   const every = appAssets("1.2.3").map(name => ({ name, state: "uploaded" }));
   const state = async (answer: Route) => {
     const { fetcher } = registry({ [url]: init => {
       assert.equal(new Headers(init?.headers).get("authorization"), "Bearer the-token");
       return answer(init);
-    } });
+    }, [npm]: () => new Response("{}", { status: 200 }) });
     return releaseState({ prefix: "app-", version: "1.2.3", repository, token: "the-token", fetcher });
   };
   assert.deepEqual(appAssets("1.2.3"), ["Pikibun-1.2.3-macos-arm64.dmg", "Pikibun-1.2.3-macos-arm64.dmg.sig", "Pikibun-1.2.3-windows-x64-setup.exe", "Pikibun-1.2.3-windows-x64-setup.exe.sig", "Pikibun-1.2.3-linux-x86_64.tar.gz", "Pikibun-1.2.3-linux-x86_64.tar.gz.sig"]);
@@ -86,6 +87,33 @@ test("the app line is released only when its GitHub release has every platform's
   assert.match(partial.detail, /lacks Pikibun-1\.2\.3-windows-x64-setup\.exe, Pikibun-1\.2\.3-windows-x64-setup\.exe\.sig/);
   assert.equal((await state(() => Response.json({ draft: false, assets: every.map((asset, index) => index === 0 ? { ...asset, state: "starter" } : asset) }))).state, "missing", "an upload that didn't finish isn't there");
   assert.equal((await state(() => new Response("", { status: 502 }))).state, "unknown");
+});
+
+test("the app line is released only when npm has the terminal app too, which npm-tui publishes after its hosts", async () => {
+  const url = "GET https://api.github.com/repos/OpenCara/pikibun/releases/tags/app-v1.2.3-beta.1";
+  const npm = "GET https://registry.npmjs.org/@pikibun%2ftui/1.2.3-beta.1";
+  const every = appAssets("1.2.3-beta.1").map(name => ({ name, state: "uploaded" }));
+  const state = async (release: Route, status: number) => {
+    const { fetcher, calls } = registry({ [url]: release, [npm]: () => new Response("{}", { status }) });
+    return { ...await releaseState({ prefix: "app-", version: "1.2.3-beta.1", repository, fetcher }), calls };
+  };
+  const complete = () => Response.json({ draft: false, assets: every });
+  const released = await state(complete, 200);
+  assert.equal(released.state, "released");
+  assert.match(released.detail, /every platform's package and signature/);
+  assert.match(released.detail, /npm has @pikibun\/tui@1\.2\.3-beta\.1/);
+  assert.deepEqual(await state(complete, 404), { state: "missing", detail: "GitHub's release app-v1.2.3-beta.1 is complete, but npm has no @pikibun/tui@1.2.3-beta.1 (the terminal app)", calls: [url, npm] }, "a release whose terminal app never reached npm is released again");
+  assert.equal((await state(complete, 503)).state, "unknown");
+  const missing = await state(() => new Response("", { status: 404 }), 200);
+  assert.equal(missing.state, "missing");
+  assert.deepEqual(missing.calls, [url], "npm isn't asked while the release is missing");
+});
+
+test("the terminal app looked for on npm is the package npm-tui publishes last", async () => {
+  const manifest = JSON.parse(await readFile(join(root, "packages", "tui", "package.json"), "utf8")) as { name: string };
+  assert.equal(APP_NPM_PACKAGE, manifest.name);
+  const publish = jobs(await readFile(join(workflows, "release-app.yml"), "utf8")).get("npm-tui") ?? "";
+  assert.match(publish, /for file in "\$\{hosts\[@\]\}" "\$\{main\[0\]\}"; do/, "npm-tui publishes @pikibun/tui after its hosts, so it being on npm means they are");
 });
 
 test("the app's packages looked for are the ones its release signs", async () => {
