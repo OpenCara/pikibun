@@ -599,6 +599,9 @@ measurements above are what is known about that.
 - **How the logs stay small.** A founder hands the workspace to a successor log that starts from its members and
   their roles, and hosts follow it ([Handing a workspace over](mesh-hosts.md#handing-a-workspace-over)). Nothing does
   that by itself as a log nears its limit, and a person's log has no successor.
+- **One always-on peer for all of the above.** [The hub](mesh-hub.md) proposes a server that is a peer and not an
+  authority: an edge that forwards pushes, webhooks and OAuth redirects, a gateway that serves the app's API over
+  HTTPS for the people who enrol it, and an optional host beside them.
 - **What the branch merges without.** The services above have no answer, and with them
   [what went with the Pikibun server](#what-went-with-the-pikibun-server): all of it is gone from Pikibun when
   the branch merges.
