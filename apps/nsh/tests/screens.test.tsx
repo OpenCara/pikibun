@@ -313,4 +313,34 @@ describe("every session", () => {
     expect(posted(app, "s3").length).toBe(0);
     expect(app.shows("id:sessions-selection")).toBe(false);
   });
+
+  test("a selected child its parent's archive didn't reach, or whose parent failed, is archived on its own, and what stays open is said", async () => {
+    const child = { ...sessionRecord, id: "s3", title: "Side task", parentSessionId: "s1" };
+    const other = { ...sessionRecord, id: "s4", title: "Other side task", parentSessionId: "s1" };
+    const both = async (parent: unknown) => {
+      const app = await allSessions({
+        [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, child, other] } },
+        [`POST ${ORIGIN}/api/sessions/s1/archive`]: parent,
+        [`POST ${ORIGIN}/api/sessions/s3/archive`]: { body: { session: child, children: { archived: [], skipped: 0 } } },
+      });
+      await app.press("id:sessions-select");
+      await app.press("id:sessions-check-s1");
+      await app.press("id:sessions-check-s3");
+      app.onDialog(dialog => (dialog.title === "Archive 2 sessions?" ? "Archive all" : null));
+      await app.press("id:sessions-archive-selected");
+      return app;
+    };
+
+    const unreached = await both({ body: { session: sessionRecord, children: { archived: [], skipped: 1, unreached: 1 } } });
+    await unreached.waitFor("text:2 sessions archived. 1 you don't manage stays open. 1 host wasn't reached: the sessions they started there stay open");
+    expect(posted(unreached, "s3").length).toBe(1);
+    expect(posted(unreached, "s1").length).toBe(1);
+    unreached.dispose();
+
+    const failed = await both({ status: 409, body: { error: { code: "busy", message: "The session is busy" } } });
+    await failed.waitFor("text:1 session archived. 1 session wasn't archived: The session is busy");
+    expect(posted(failed, "s3").length).toBe(1);
+    expect(failed.texts()).toContain("1 selected");
+    expect(failed.shows("id:sessions-selection")).toBe(true);
+  });
 });

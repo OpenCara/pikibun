@@ -96,38 +96,60 @@ export async function confirmArchiveMany(count: number, children = 0): Promise<A
   return choice ? { children: choice === "children" } : null;
 }
 
-export type ArchiveManyResult = { archived: string[]; failed: { id: string; message: string }[]; started: number };
+export type ArchiveManyResult = { archived: string[]; failed: { id: string; message: string }[]; started: number; skipped: number; truncated: boolean; unreached: number };
+
+type ArchiveResponse = { children?: { archived: string[]; skipped: number; truncated?: boolean; unreached?: number } };
 
 export async function archiveMany(sessions: readonly SessionRecord[], ids: readonly string[], choice: ArchiveChoice): Promise<ArchiveManyResult> {
   const chosen = new Set(ids);
   const parents = new Map(sessions.map(item => [item.id, item.parentSessionId]));
-  const coveredByAncestor = (id: string) => {
-    const seen = new Set([id]);
-    for (let parent = parents.get(id); parent && !seen.has(parent); parent = parents.get(parent)) {
-      if (chosen.has(parent)) return true;
-      seen.add(parent);
-    }
-    return false;
-  };
-  const targets = choice.children ? ids.filter(id => !coveredByAncestor(id)) : [...ids];
-  const result: ArchiveManyResult = { archived: ids.filter(id => !targets.includes(id)), failed: [], started: 0 };
-  const queue = [...targets];
-  const worker = async () => {
-    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-      const path = `/api/sessions/${segment(id)}/archive`;
-      try {
-        if (!choice.children) await session().api(path, { method: "POST" });
-        else {
-          const response = await session().api<{ children?: { archived: string[] } }>(path, { method: "POST", body: { children: true } });
-          for (const child of response.children?.archived ?? []) if (!chosen.has(child)) result.started++;
+  const result: ArchiveManyResult = { archived: [], failed: [], started: 0, skipped: 0, truncated: false, unreached: 0 };
+  const cascaded = new Set<string>();
+  const send = async (id: string) => {
+    const path = `/api/sessions/${segment(id)}/archive`;
+    try {
+      if (!choice.children) await session().api(path, { method: "POST" });
+      else {
+        const children = (await session().api<ArchiveResponse>(path, { method: "POST", body: { children: true } })).children;
+        for (const child of children?.archived ?? []) {
+          if (chosen.has(child)) cascaded.add(child); else result.started++;
         }
-        result.archived.push(id);
-      } catch (error) {
-        result.failed.push({ id, message: error instanceof Error ? error.message : String(error) });
+        result.skipped += children?.skipped ?? 0;
+        result.unreached += children?.unreached ?? 0;
+        if (children?.truncated) result.truncated = true;
       }
+      result.archived.push(id);
+    } catch (error) {
+      result.failed.push({ id, message: error instanceof Error ? error.message : String(error) });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
+  const run = async (targets: readonly string[]) => {
+    const queue = [...targets];
+    const worker = async () => { for (let id = queue.shift(); id !== undefined; id = queue.shift()) await send(id); };
+    await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
+  };
+  if (!choice.children) {
+    await run(ids);
+    return result;
+  }
+  let pending = [...ids];
+  while (pending.length) {
+    const waiting = new Set(pending);
+    const coveredByAncestor = (id: string) => {
+      const seen = new Set([id]);
+      for (let parent = parents.get(id); parent && !seen.has(parent); parent = parents.get(parent)) {
+        if (waiting.has(parent)) return true;
+        seen.add(parent);
+      }
+      return false;
+    };
+    const roots = pending.filter(id => !coveredByAncestor(id));
+    const targets = roots.length ? roots : pending;
+    await run(targets);
+    const sent = new Set(targets);
+    for (const id of pending) if (!sent.has(id) && cascaded.has(id)) result.archived.push(id);
+    pending = pending.filter(id => !sent.has(id) && !cascaded.has(id));
+  }
   return result;
 }
 
@@ -135,14 +157,18 @@ export function archiveManyNotice(result: ArchiveManyResult): string {
   const count = result.archived.length;
   const done = count === 1 ? "1 session archived" : `${count} sessions archived`;
   const also = result.started === 0 ? "" : result.started === 1 ? " with 1 session they started" : ` with ${result.started} sessions they started`;
-  return `${done}${also}`;
+  const left = result.skipped === 0 ? "" : result.skipped === 1 ? ". 1 you don't manage stays open" : `. ${result.skipped} you don't manage stay open`;
+  const more = result.truncated ? ". They started too many to archive at once: archive the rest from the list" : "";
+  const away = result.unreached === 0 ? "" : result.unreached === 1 ? ". 1 host wasn't reached: the sessions they started there stay open"
+    : `. ${result.unreached} hosts weren't reached: the sessions they started there stay open`;
+  return `${done}${also}${left}${more}${away}`;
 }
 
 export function archiveManyError(result: ArchiveManyResult): string | null {
   if (!result.failed.length) return null;
   const count = result.failed.length;
   const archived = result.archived.length;
-  const head = archived === 0 ? "" : `${archived === 1 ? "1 session archived" : `${archived} sessions archived`}. `;
+  const head = archived === 0 ? "" : `${archiveManyNotice(result)}. `;
   return `${head}${count === 1 ? "1 session wasn't archived" : `${count} sessions weren't archived`}: ${result.failed[0]!.message}`;
 }
 
