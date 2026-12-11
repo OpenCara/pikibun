@@ -28,7 +28,8 @@ import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
-import { RelayFollower, relayAnswers } from "../../shared/src/mesh-relay-policy";
+import { plainRelays, RelayFollower, relayAnswers } from "../../shared/src/mesh-relay-policy";
+import { PIKIBUN_RELAY_TOKEN } from "../../shared/src/relay-token";
 import { followsPolicy, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, type RelayPlace, type RelayPolicy } from "../../shared/src/mesh-relays";
 import type { SessionView, WorkspaceRole } from "../../shared/src/types";
 import type { DeviceKind } from "../../shared/src/user-log";
@@ -133,6 +134,12 @@ export interface FollowedView {
   revision: string;
 }
 
+function requestedRelays(relays: MeshRelays | undefined): MeshRelays {
+  if (relays === undefined) return "default";
+  if (typeof relays === "string") return relays;
+  return relays.length ? [...relays] : "none";
+}
+
 async function deviceKey(keep: MeshKeep): Promise<{ secret: Uint8Array; publicKey: string }> {
   for (let attempt = 0; attempt < KEY_ATTEMPTS; attempt++) {
     const text = await keep.read(DEVICE_FILE);
@@ -170,15 +177,34 @@ export class MeshClient {
   readonly #own: MeshRelays;
   readonly #relays: RelayFollower;
 
-  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, private readonly options: MeshClientOptions) {
+  private constructor(readonly endpoint: MeshEndpoint, readonly logs: MeshLogs, private readonly options: MeshClientOptions, own: MeshRelays) {
     this.#report = options.report ?? (() => {});
-    this.#own = endpoint.relays();
-    this.#relays = new RelayFollower(endpoint, logs, {
-      own: () => this.#own, place: options.relayPlace ?? (options.kind === "browser" ? { browser: true } : {}),
-      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(options.kind === "browser" ? {} : { probe: url => relayAnswers(url) }),
-      report: (context, error) => this.#report(context, error),
-    });
+    this.#own = own;
+    this.#relays = new RelayFollower(endpoint, logs, MeshClient.#following(options, () => this.#own, (context, error) => this.#report(context, error)));
     if (options.fixedRelays) this.#relays.stop();
+  }
+
+  static #following(options: MeshClientOptions, own: () => MeshRelays, report: MeshReport): ConstructorParameters<typeof RelayFollower>[2] {
+    const browser = options.kind === "browser";
+    return {
+      own, place: options.relayPlace ?? (browser ? { browser: true } : {}),
+      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(browser ? {} : { probe: (url: string) => relayAnswers(url) }),
+      ...(browser || PIKIBUN_RELAY_TOKEN ? {} : { keep: options.storage.keep }),
+      report,
+    };
+  }
+
+  static async #starting(options: MeshClientOptions, own: MeshRelays, kept: { publicKey: string; secret: Uint8Array } | undefined, store: LogStore): Promise<MeshRelays> {
+    if (!kept || options.kind === "browser" || options.fixedRelays || !plainRelays(own)) return own;
+    try {
+      const signer = keySigner(kept.publicKey, await signingKey(kept.secret));
+      const logs = new MeshLogs(options.storage.keep, store, signer, undefined, {
+        kind: options.kind ?? "app", name: options.name, ...(options.keys ? { keys: options.keys } : {}), ...(options.now ? { now: options.now } : {}),
+      });
+      return await RelayFollower.starting(logs, MeshClient.#following(options, () => own, () => {}));
+    } catch {
+      return own;
+    }
   }
 
   static async open(options: MeshClientOptions): Promise<MeshClient> {
@@ -187,10 +213,13 @@ export class MeshClient {
     if (options.device && (!browser || options.secret)) throw new Error("Only a browser connects with a key it proves, and its endpoint's key is made for each time it is opened");
     const kept = options.secret || options.device ? undefined : await deviceKey(options.storage.keep);
     const secret = options.device ? randomBytes(32) : options.secret ?? kept!.secret;
+    const own = requestedRelays(options.relays);
+    const store = new LogStore(options.storage.logs);
+    const starting = await MeshClient.#starting(options, own, kept, store);
     let started: MeshClient | undefined;
     let logs: MeshLogs | undefined;
-    const endpoint = await MeshEndpoint.open({
-      transport: options.transport, secret, ...(options.relays !== undefined ? { relays: options.relays } : {}), ...(options.bind ? { bind: options.bind } : {}),
+    const opening = (relays: MeshRelays) => MeshEndpoint.open({
+      transport: options.transport, secret, relays, ...(options.bind ? { bind: options.bind } : {}),
       ...(options.report ? { report: options.report } : {}), ...(options.device ? { prover: options.device } : {}), called: "device",
       onAddress: () => { if (started) started.#soon(); },
       handle: (request, peer, asked) => {
@@ -208,16 +237,17 @@ export class MeshClient {
         return logs.answer(request, peer, asked);
       },
     });
+    const endpoint = starting === own ? await opening(own) : await opening(starting).catch(() => opening(own));
     try {
       if (kept && kept.publicKey !== endpoint.device) throw new Error("This device's private key doesn't match its public key");
       const signer: DeviceSigner = options.device ?? keySigner(endpoint.device, await signingKey(secret));
       if (!await signsAsItsDevice(signer)) throw new Error("This device's key doesn't sign for the key it names");
-      logs = new MeshLogs(options.storage.keep, new LogStore(options.storage.logs), signer, endpoint, {
+      logs = new MeshLogs(options.storage.keep, store, signer, endpoint, {
         kind: options.kind ?? "app", name: options.name, ...(options.keys ? { keys: options.keys } : {}),
         ...(options.report ? { report: options.report } : {}), ...(options.now ? { now: options.now } : {}),
         pulled: () => { if (started) started.#changed(); },
       });
-      const opened = new MeshClient(endpoint, logs, options);
+      const opened = new MeshClient(endpoint, logs, options, own);
       started = opened;
       opened.#version = logs.store.version;
       if (options.background !== false) {
@@ -244,6 +274,7 @@ export class MeshClient {
   followRelays(): ReturnType<RelayFollower["check"]> {
     return this.#relays.check();
   }
+
 
   async workspaceRelays(workspace: string): Promise<{ relays: string[]; chosen: boolean; manages: boolean; hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] }> {
     const id = await this.logs.current(workspace);

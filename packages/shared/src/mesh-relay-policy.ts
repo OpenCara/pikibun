@@ -1,5 +1,6 @@
 import type { MeshEndpoint } from "./mesh-endpoint.js";
 import type { MeshLogs } from "./mesh-logs.js";
+import type { MeshKeep } from "./mesh-storage.js";
 import { validRelayUrl } from "./mesh.js";
 import { IROH_RELAYS, normalRelay, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, type RelayPlace, type RelayPolicy, type WorkspaceRelays } from "./mesh-relays.js";
 import type { MeshRelays } from "./mesh-transport.js";
@@ -11,6 +12,7 @@ const PROBE_TIMEOUT_MS = 3_000;
 const ONLINE_MS = 15_000;
 const REFUSED_MS = 30 * 60_000;
 const FAILED_MS = 60_000;
+const REFUSED_FILE = "relays-refused.json";
 
 export async function relayAnswers(url: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<boolean> {
   const fetching = (globalThis as { fetch?: typeof fetch }).fetch;
@@ -67,7 +69,13 @@ export interface RelayFollowerOptions {
   probe?(url: string): Promise<boolean>;
   onlineMs?: number;
   now?(): number;
+  keep?: Pick<MeshKeep, "read" | "write" | "remove">;
 }
+
+const NO_ENDPOINT: Pick<MeshEndpoint, "relays" | "reopen"> = {
+  relays: () => { throw new Error("No endpoint is open yet"); },
+  reopen: () => Promise.reject(new Error("No endpoint is open yet")),
+};
 
 export class RelayFollower {
   #timer?: ReturnType<typeof setTimeout>;
@@ -80,6 +88,7 @@ export class RelayFollower {
   #provisional?: string[];
   #probed?: { at: number; up: boolean };
   #refusedUntil?: number;
+  #refusalRead = false;
   #verified = false;
   #failed?: { relays: string; until: number; waitMs: number };
 
@@ -87,6 +96,11 @@ export class RelayFollower {
     private readonly options: RelayFollowerOptions) {}
 
   get policy(): RelayPolicy | undefined { return this.#policy; }
+
+  static async starting(logs: Pick<MeshLogs, "workspaces" | "store">, options: RelayFollowerOptions): Promise<MeshRelays> {
+    try { return (await new RelayFollower(NO_ENDPOINT, logs, options).wanted({ probe: false })).relays; }
+    catch { return options.own(); }
+  }
 
   start(): void {
     if (this.#stopped || this.#timer) return;
@@ -115,7 +129,7 @@ export class RelayFollower {
     await this.check();
   }
 
-  async wanted(): Promise<WantedRelays> {
+  async wanted({ probe = true }: { probe?: boolean } = {}): Promise<WantedRelays> {
     const own = this.options.own();
     const plain = plainRelays(own) && !this.options.place?.browser;
     const set = await workspacesRelays(this.logs);
@@ -124,19 +138,45 @@ export class RelayFollower {
     if (policy?.relays.length) {
       this.#provisional = undefined;
       const relays = this.options.arrange ? this.options.arrange(policy.relays) : [...policy.relays];
-      return plain && policy.from.every(item => item.chosen === false) ? { policy, ...await this.#answered(relays) } : { policy, relays };
+      return plain && policy.from.every(item => item.chosen === false) ? { policy, ...await this.#answered(relays, probe) } : { policy, relays };
     }
     const kept = policy ? { policy } : {};
     if (!plain) return { ...kept, relays: own };
     if (set.length && set.every(item => item.chosen && !item.relays.length)) return { ...kept, relays: [...IROH_RELAYS], fallback: "none-named" };
     if (this.#provisional) return { ...kept, relays: [...this.#provisional] };
-    return { ...kept, ...await this.#answered(own === "default" ? own : [...PUBLIC_RELAYS]) };
+    return { ...kept, ...await this.#answered(own === "default" ? own : [...PUBLIC_RELAYS], probe) };
   }
 
-  async #answered(relays: MeshRelays): Promise<{ relays: MeshRelays; fallback?: Fallback; verify?: boolean }> {
+  async #refusal(): Promise<number | undefined> {
+    if (this.#refusalRead || !this.options.keep) return this.#refusedUntil;
+    this.#refusalRead = true;
+    try {
+      const kept = JSON.parse(await this.options.keep.read(REFUSED_FILE) ?? "null") as { version?: unknown; until?: unknown } | null;
+      if (kept?.version === 1 && typeof kept.until === "number" && Number.isFinite(kept.until) && this.#refusedUntil === undefined) {
+        this.#refusedUntil = Math.min(kept.until, this.#now() + REFUSED_MS);
+      }
+    } catch { }
+    return this.#refusedUntil;
+  }
+
+  #refused(until: number): void {
+    this.#refusedUntil = until;
+    this.#refusalRead = true;
+    void this.options.keep?.write(REFUSED_FILE, JSON.stringify({ version: 1, until })).catch(error => this.options.report?.("Keeping that relay.pikibun.com refused this device failed", error));
+  }
+
+  #admitted(): void {
+    if (this.#refusedUntil === undefined) return;
+    this.#refusedUntil = undefined;
+    void this.options.keep?.remove(REFUSED_FILE).catch(() => false);
+  }
+
+  async #answered(relays: MeshRelays, probe: boolean): Promise<{ relays: MeshRelays; fallback?: Fallback; verify?: boolean }> {
     if (!this.options.probe || !onlyPikibun(relays)) return { relays };
     const now = this.#now();
-    if (this.#refusedUntil !== undefined && now < this.#refusedUntil) return { relays: [...IROH_RELAYS], fallback: "refused" };
+    const refusedUntil = await this.#refusal();
+    if (refusedUntil !== undefined && now < refusedUntil) return { relays: [...IROH_RELAYS], fallback: "refused" };
+    if (!probe) return { relays, verify: true };
     if (!this.#probed || now - this.#probed.at >= PROBED_MS) this.#probed = { at: now, up: await this.options.probe(PIKIBUN_RELAY).catch(() => false) };
     return this.#probed.up ? { relays, verify: true } : { relays: [...IROH_RELAYS], fallback: "unanswered" };
   }
@@ -185,9 +225,11 @@ export class RelayFollower {
           if (!reopened) return { ...kept, relays, reopened };
         }
         if (verify && !this.#verified && pass === 0) {
-          if (await this.#online()) this.#verified = true;
-          else {
-            this.#refusedUntil = this.#now() + REFUSED_MS;
+          if (await this.#online()) {
+            this.#verified = true;
+            this.#admitted();
+          } else {
+            this.#refused(this.#now() + REFUSED_MS);
             continue;
           }
         }

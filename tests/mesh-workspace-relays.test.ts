@@ -14,6 +14,7 @@ import { decodeMeshCode } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { DEFAULT_WORKSPACE_RELAYS, followsPolicy, IROH_RELAYS, parseWorkspaceRelays, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, relayProblem, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
+import type { MeshRelays, MeshTransport } from "../packages/shared/src/mesh-transport.js";
 import { plainRelays, RelayFollower } from "../packages/shared/src/mesh-relay-policy.js";
 import { pageAllowed } from "../packages/mesh-wasm/src/browser-peer.js";
 
@@ -171,6 +172,47 @@ test("where relay.pikibun.com doesn't answer, a device that uses it by default f
   setting = { relays: [RELAY] };
   assert.deepEqual((await follower.wanted()).relays, [RELAY]);
   assert.equal(asked.length, 3, "and nothing is asked of a relay nobody uses by default");
+});
+
+test("a device starts with the relays its workspaces name, from the logs it keeps, asking no relay first", async () => {
+  let setting: unknown = { relays: [RELAY] };
+  let held = true;
+  const asked: string[] = [];
+  const logs = {
+    workspaces: async () => { if (!held) throw new MeshError(409, "This device is nobody's yet"); return [{ id: "w1", name: "Team", role: "member" }]; },
+    store: { workspace: async () => ({ settings: setting === undefined ? {} : { [WORKSPACE_RELAYS_SETTING]: setting } }) },
+  };
+  const options = { own: () => [...PUBLIC_RELAYS], place: { local: true }, probe: async (url: string) => { asked.push(url); return true; } };
+  assert.deepEqual(await RelayFollower.starting(logs as never, options), [RELAY]);
+  setting = undefined;
+  assert.deepEqual(await RelayFollower.starting(logs as never, options), [PIKIBUN_RELAY], "relay.pikibun.com where the workspace keeps the default");
+  setting = { relays: [] };
+  assert.deepEqual(await RelayFollower.starting(logs as never, options), [...IROH_RELAYS], "iroh's where it named none");
+  held = false;
+  assert.deepEqual(await RelayFollower.starting(logs as never, options), [...PUBLIC_RELAYS], "and its own where it holds no workspace yet");
+  assert.deepEqual(asked, [], "none of which waits for a relay to answer: the follower checks that once the endpoint is open");
+});
+
+test("an app opens with the relays its workspaces name, rather than with the default and then again", { timeout: 120_000 }, async t => {
+  const a = await host(t, "Owner's host");
+  const ws = await a.logs.foundWorkspace("Team");
+  await a.logs.setWorkspace(ws, WORKSPACE_RELAYS_SETTING, { relays: [RELAY] });
+  const storage = memoryStorage();
+  const first = await MeshClient.open({ transport: irohTransport(), storage, name: "Phone", relays: "none", bind: "127.0.0.1:0", background: false });
+  assert.equal(await first.enrol(await a.logs.enrolCode()), a.person);
+  await until(async () => { await first.sync(); return first.logs.store.workspace(ws); }, state => state?.settings[WORKSPACE_RELAYS_SETTING] !== undefined, "the app holding the workspace's relays");
+  await first.close();
+
+  const real = irohTransport();
+  const opened: MeshRelays[] = [];
+  const transport: MeshTransport = { open: options => { opened.push(options.relays); return real.open(options); } };
+  const again = await MeshClient.open({ transport, storage, name: "Phone", relays: [...PUBLIC_RELAYS], relayPlace: { local: true }, bind: "127.0.0.1:0", background: false });
+  t.after(() => again.close());
+  assert.deepEqual(opened, [[RELAY]], "its endpoint is opened once, with the workspace's relays");
+  assert.deepEqual(again.relays(), [RELAY]);
+  assert.deepEqual((await again.followRelays()).relays, [RELAY]);
+  assert.deepEqual(opened, [[RELAY]], "which the follower finds in use, and doesn't open again");
+  assert.equal(again.device, first.device);
 });
 
 test("a device takes the relay a code names until it holds a workspace that names relays", async () => {

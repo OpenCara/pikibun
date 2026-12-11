@@ -439,6 +439,14 @@ A screen learns of any of it through `onChange`, as before.
   changed, a host that can't be reached is listed as it last answered rather than as `unreachable`, and isn't held
   away, so the next list asks it again; a host that still doesn't answer after that is `unreachable`, as before.
   A browser reads no networks, so nothing changes there.
+- **Coming back from the background is a change of network too.** A phone that slept may hold connections that no
+  longer carry anything though its networks read the same, so the app tells the door the same way whenever
+  `lifecycle()` leaves `background`, at once rather than at the next read of its networks.
+- **A connection held across a change of network is checked before it is used.** Opening a stream on a QUIC
+  connection that died silently succeeds, so a request on it waited out its whole time before the next one dialled
+  again. `MeshEndpoint.networkChanged()` marks every connection it holds (but loopback ones); before its next use
+  each is asked a `ping`, once for however many requests wait on it, and one that doesn't answer within 4 seconds is
+  dropped and the peer dialled again within the same request.
 - **The session list asks for active sessions only.** Its request names `active`, and a host answers with the
   sessions that aren't archived, their titles and status, and only a count of the archived ones it left out
   (`archived`). The app asks for a workspace's archived sessions once Show archived is on for it, or for every

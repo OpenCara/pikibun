@@ -8,6 +8,7 @@ import { AppDataContext, createAppData, useAppData } from "./lib/app-data";
 import { startUpdateChecks } from "./lib/app-update";
 import { CommandsContext, createCommandRegistry, type AppCommand, type CommandRegistry } from "./lib/commands";
 import { auth, restore, session } from "./lib/auth";
+import { followNetwork } from "./lib/mesh";
 import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
 import { firstTab, isTabOf, shownTab, showTab } from "./lib/settings-tabs";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
@@ -50,6 +51,7 @@ export function Root() {
   void applyStoredAppearance();
   void applyStoredLanguage();
   void restore();
+  followNetwork();
   startUpdateChecks();
   const signedIn = () => auth().status === "signedIn";
   const shared = () => pageRoute().name === "shared";

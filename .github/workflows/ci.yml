@@ -309,6 +309,7 @@ jobs:
           tests/mesh-media.test.ts
           tests/mesh-moves.test.ts
           tests/mesh-nearby.test.ts
+          tests/mesh-network-change.test.ts
           tests/mesh-network.test.ts
           tests/mesh-networks.test.ts
           tests/mesh-notifications.test.ts

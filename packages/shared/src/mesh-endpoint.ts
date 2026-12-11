@@ -21,6 +21,7 @@ const SERVE_TIMEOUT = 30_000;
 const SLOW_SERVE_TIMEOUT = 5 * 60_000;
 const CLOSE_TIMEOUT = 10_000;
 const PATH_TIMEOUT = 2_000;
+const CHECK_TIMEOUT = 4_000;
 const WATCH_IDLE_TIMEOUT = 45_000;
 const PIPE_IDLE_TIMEOUT = 120_000;
 const ACCEPT_RETRY_MS = 1_000;
@@ -223,6 +224,8 @@ interface Link {
   proven?: { device: string; until: number };
   proof?: { at: number; timer?: ReturnType<typeof setTimeout> };
   renewing?: Promise<void>;
+  suspect?: number;
+  checking?: Promise<boolean>;
 }
 
 interface Reached {
@@ -254,6 +257,7 @@ export class MeshEndpoint {
   #relays: MeshRelays;
   #reopening?: Promise<boolean>;
   #swapping?: Promise<void>;
+  #networkChanges = 0;
   #shut = false;
 
   private constructor(private endpoint: MeshTransportEndpoint, private readonly options: MeshEndpointOptions, relays: MeshRelays) {
@@ -328,6 +332,12 @@ export class MeshEndpoint {
 
   async networkChanged(): Promise<void> {
     if (this.#closing) return;
+    const change = ++this.#networkChanges;
+    for (const link of this.#links.values()) {
+      if (link.loopback) continue;
+      link.suspect = change;
+      link.checking = undefined;
+    }
     if (this.#swapping) await within(this.#swapping, CLOSE_TIMEOUT).catch(() => {});
     const endpoint = this.endpoint;
     if (!endpoint.networkChanged) return;
@@ -846,8 +856,40 @@ export class MeshEndpoint {
     };
   }
 
+  #alive(link: Link): Promise<boolean> {
+    const change = link.suspect;
+    const checking = link.checking ?? (async () => {
+      const deadline = clock() + CHECK_TIMEOUT;
+      const left = () => deadline - clock();
+      const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
+      const request: MeshRequest = { type: "ping", nonce };
+      const done = this.#using(link);
+      try {
+        const stream = await within(link.connection.open(), left());
+        const response = await this.#converse(stream, this.#payload(request, undefined), request, left, false);
+        return response.type === "pong" && response.nonce === nonce;
+      } catch {
+        return false;
+      } finally {
+        done();
+      }
+    })().then(alive => {
+      if (link.checking === checking) link.checking = undefined;
+      if (!alive) this.#drop(link);
+      else if (link.suspect === change) link.suspect = undefined;
+      return alive;
+    });
+    link.checking = checking;
+    return checking;
+  }
+
   async #stream(address: MeshAddress, left: () => number): Promise<{ link: Link; stream: MeshStream; done: () => void }> {
     let reached = await this.#connect(address, left);
+    for (let checks = 0; reached.reused && reached.link.suspect !== undefined && checks <= PEER_CONNECTIONS; checks++) {
+      if (await within(this.#alive(reached.link), left())) break;
+      if (reached.dialing) this.#forget(address.device, reached.dialing);
+      reached = await this.#connect(address, left);
+    }
     for (let attempt = 0; ; attempt++) {
       const done = this.#using(reached.link);
       try {

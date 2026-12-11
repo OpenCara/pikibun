@@ -1,4 +1,4 @@
-import { host, platform } from "nsh";
+import { effect, host, lifecycle, platform, untracked } from "nsh";
 import type { FollowedView, MeshIdentity, NearbyListing } from "../../../../packages/client/src/mesh-client";
 import { decodeMeshCode, type MeshAddress } from "../../../../packages/shared/src/mesh";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-transport";
@@ -23,6 +23,7 @@ export interface AppMesh {
   enrolByToken?(address: MeshAddress, token: string): Promise<string>;
   addHost?(address: MeshAddress, token: string): Promise<string>;
   relays?(): MeshRelays;
+  networkChanged?(): Promise<void>;
   follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
   onChange(listener: () => void): () => void;
   onSessions?(listener: () => void): () => void;
@@ -87,10 +88,12 @@ async function pageMesh(name: string): Promise<AppMesh> {
 
 let provided: MeshOpener | undefined;
 let opening: Promise<AppMesh> | undefined;
+let opened: AppMesh | undefined;
 
 export function provideMesh(open: MeshOpener | undefined): void {
   provided = open;
   opening = undefined;
+  opened = undefined;
 }
 
 export function openMesh(): Promise<AppMesh> {
@@ -98,9 +101,22 @@ export function openMesh(): Promise<AppMesh> {
     forgetRetiredRelays();
     const started = (provided ?? (platform.os === "web" ? pageMesh : engineMesh))(deviceName());
     opening = started;
-    started.catch(() => { if (opening === started) opening = undefined; });
+    started.then(mesh => { if (opening === started) opened = mesh; }, () => { if (opening === started) opening = undefined; });
   }
   return opening;
+}
+
+export function followNetwork(): void {
+  let away = untracked(lifecycle) === "background";
+  effect(() => {
+    if (lifecycle() === "background") {
+      away = true;
+      return;
+    }
+    if (!away) return;
+    away = false;
+    void opened?.networkChanged?.().catch(() => undefined);
+  });
 }
 
 export const MESH_SCHEME = "pikibun";
