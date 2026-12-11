@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 43 are new: 37 the logs', 4 asked of a host, and 2 the device's.
+The table has 271 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 45 are new: 39 the logs', 4 asked of a host, and 2 the device's.
 
-### Asked of the logs this device keeps (92)
+### Asked of the logs this device keeps (94)
 
 | The app asks | What it is |
 |---|---|
@@ -79,7 +79,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET, PUT /api/workspaces/:workspace/child-sessions` | Whether the sessions that sessions start choose their models, a setting in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/cache-warming` | How a workspace's sessions keep their models' prompt caches warm, a setting in its log |
 | `GET, PUT /api/workspaces/:workspace/packing` | Whether a workspace's archived sessions are packed by their hosts after a week, a setting in its log |
-| `GET, PUT /api/workspaces/:workspace/memory-store` | Where a workspace keeps its memory: its database, or a branch and folder of one of its repositories ([memory kept in a repository](workspace-memory-repository.md)), a setting in its log |
+| `GET, PUT /api/workspaces/:workspace/memory-store` | Where a workspace keeps its memory: its database, or a branch and folder of one of its repositories ([memory kept in a repository](workspace-memory-repository.md)), a setting in its log (new) |
 | `GET, PUT /api/workspaces/:workspace/attachments` | How large a file attached in a workspace may be, a setting in its log |
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
