@@ -3,6 +3,7 @@ import { fileUploadLimits } from "./file-uploads.js";
 import type { Json } from "./log-rules.js";
 import { defaultNetworkPolicy, parseNetworkPolicy, type EgressRepository, type NetworkPolicy } from "./network.js";
 import { bindingRemote, gitProviderHosts, gitProviders, repositoryFullName, repositoryUrlHost, validGitHost, validRepositoryName, type GitProvider } from "./repositories.js";
+import { DEFAULT_MEMORY_FOLDER, memoryFilePath, repositoryMemoryFiles, validMemoryFolder, type RepositoryMemoryPlace } from "./workspace-memory.js";
 
 export const NETWORK_SETTING = "network";
 export const REPOSITORY_SETTING = "repository.";
@@ -11,7 +12,7 @@ export const SESSION_SETTING = "sessions.";
 
 export const meshWorkspaceLimits = { repositories: 100, ref: 255 } as const;
 
-export const sessionSettingNames = ["transcripts", "child-sessions", "cache-warming", "packing", "attachments"] as const;
+export const sessionSettingNames = ["transcripts", "child-sessions", "cache-warming", "packing", "attachments", "memory-store"] as const;
 export type SessionSettingName = (typeof sessionSettingNames)[number];
 
 export interface SessionSettings {
@@ -20,7 +21,16 @@ export interface SessionSettings {
   "cache-warming": { mode: CacheWarmingMode };
   packing: { automatic: boolean };
   attachments: { maxFileBytes: number };
+  "memory-store": MemoryStoreSetting;
 }
+
+export interface MemoryStoreSetting {
+  repository: string | null;
+  branch: string | null;
+  folder: string;
+}
+
+const memoryStoreDefault = (): MemoryStoreSetting => ({ repository: null, branch: null, folder: DEFAULT_MEMORY_FOLDER });
 
 export const sessionSettingKey = (name: SessionSettingName): string => `${SESSION_SETTING}${name}`;
 
@@ -44,6 +54,11 @@ export function workspaceSessionSetting(settings: Readonly<Record<string, Json>>
     return { mode: isCacheWarmingMode(mode) ? mode : defaultCacheWarmingMode };
   }
   if (name === "packing") return { automatic: fields(set, ["automatic"])?.automatic !== false };
+  if (name === "memory-store") {
+    const input = fields(set, ["repository", "branch", "folder"]);
+    if (!input || !validRepositoryId(input.repository)) return memoryStoreDefault();
+    return { repository: input.repository, branch: validRepositoryRef(input.branch) ? input.branch : null, folder: validMemoryFolder(input.folder) ? input.folder : DEFAULT_MEMORY_FOLDER };
+  }
   return { maxFileBytes: uploadBytes(fields(set, ["maxFileBytes"])?.maxFileBytes) ?? fileUploadLimits.defaultBytes };
 }
 
@@ -70,6 +85,20 @@ export function sessionSettingChange(settings: Readonly<Record<string, Json>>, n
   if (name === "packing") {
     if (!only("automatic") || typeof input.automatic !== "boolean") throw new Error("Set automatic to true or false.");
     return { value: { automatic: input.automatic }, settings: { automatic: input.automatic } };
+  }
+  if (name === "memory-store") {
+    if (!only("repository", "branch", "folder") || !("repository" in input)) {
+      throw new Error("Set repository to the id of one of the workspace's repositories, with a branch and a folder if you like, or to null for the workspace's database.");
+    }
+    if (input.repository === null) return { value: { repository: null }, settings: memoryStoreDefault() };
+    if (!validRepositoryId(input.repository) || !workspaceRepositories(settings).some(item => item.id === input.repository)) {
+      throw new Error("Set repository to the id of one of this workspace's repositories, or to null for the workspace's database.");
+    }
+    if (input.branch !== undefined && input.branch !== null && input.branch !== "" && !validRepositoryRef(input.branch)) throw new Error("Set branch to a branch or tag, or to null for the repository's own.");
+    if (input.folder !== undefined && !validMemoryFolder(input.folder)) throw new Error("Set folder to a folder of the repository, such as .pikibun, or to an empty one for its top.");
+    const branch = typeof input.branch === "string" && input.branch ? input.branch : null;
+    const folder = (input.folder as string | undefined) ?? DEFAULT_MEMORY_FOLDER;
+    return { value: { repository: input.repository, ...(branch ? { branch } : {}), folder }, settings: { repository: input.repository, branch, folder } };
   }
   const maxFileBytes = only("maxFileBytes") ? uploadBytes(input.maxFileBytes) : undefined;
   if (maxFileBytes === undefined) throw new Error(`Set maxFileBytes to a whole number of bytes from ${fileUploadLimits.minBytes} to ${fileUploadLimits.maxBytes}.`);
@@ -146,6 +175,35 @@ export function egressRepositories(repositories: readonly MeshRepository[]): Egr
 }
 
 export const meshRepositoryRemote = (repository: Pick<MeshRepository, "provider" | "host" | "fullName">): string => bindingRemote(repository);
+
+export type WorkspaceMemoryStore =
+  | { kind: "database" }
+  | { kind: "repository"; repository: MeshRepository; ref: string | null; folder: string }
+  | { kind: "removed"; folder: string; ref: string | null };
+
+export function workspaceMemoryStore(settings: Readonly<Record<string, Json>>): WorkspaceMemoryStore {
+  const set = workspaceSessionSetting(settings, "memory-store");
+  if (!set.repository) return { kind: "database" };
+  const repository = workspaceRepositories(settings).find(item => item.id === set.repository);
+  if (!repository) return { kind: "removed", folder: set.folder, ref: set.branch };
+  return { kind: "repository", repository, ref: set.branch ?? repository.ref ?? null, folder: set.folder };
+}
+
+export const memoryRepositoryName = (repository: Pick<MeshRepository, "host" | "fullName">): string => `${repository.host}/${repository.fullName}`;
+
+export function memoryPlace(store: Exclude<WorkspaceMemoryStore, { kind: "database" }>): RepositoryMemoryPlace {
+  return { name: store.kind === "repository" ? memoryRepositoryName(store.repository) : null, ref: store.ref, folder: store.folder };
+}
+
+export function keptElsewhere(store: Exclude<WorkspaceMemoryStore, { kind: "database" }>): string {
+  if (store.kind === "removed") {
+    return "This workspace keeps its memory in a repository it no longer has, so it has none: its owners and admins choose where it is kept under Settings → Workspaces → Agents → Workspace memory. Nothing changed.";
+  }
+  const name = memoryRepositoryName(store.repository);
+  const file = memoryFilePath(store.folder, repositoryMemoryFiles.memory);
+  return `This workspace keeps its memory in ${name} (${store.ref ? `branch ${store.ref}` : "its default branch"}), in ${file} and ${memoryFilePath(store.folder, repositoryMemoryFiles.instructions)}, `
+    + `not in Pikibun, so there are no notes to propose or keep: change it with a pull request that edits ${file}, and leave its merge to the people who review that repository. Nothing changed.`;
+}
 
 const FORGES: Readonly<Record<string, GitProvider>> = { "github.com": "github", "gitlab.com": "gitlab", "bitbucket.org": "bitbucket", "dev.azure.com": "azure-devops" };
 

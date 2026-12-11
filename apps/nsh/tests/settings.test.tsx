@@ -1596,6 +1596,53 @@ describe("settings", () => {
       memory: "- The login test races the cookie.\n- Retry the login test once before failing it.\n", accept: ["n1"] });
   });
 
+  test("Workspaces lets an admin keep the memory in one of the workspace's repositories, with a branch and a folder", async () => {
+    const app = await openSettings("workspaces", {
+      [`PUT ${ORIGIN}/api/workspaces/w1/memory-store`]: { body: { settings: { repository: "r1", branch: "memory", folder: "docs/agents" } } },
+    });
+    await openWorkspace(app, "agents");
+    await app.waitFor("id:workspace-memory-text");
+    await app.waitFor("id:workspace-memory-store-choice");
+    expect(app.texts().join(" ")).toContain("The workspace's database");
+    expect(app.shows("id:workspace-memory-store-save")).toBe(false);
+    await app.press("id:workspace-memory-store-choice");
+    await app.press("text:OpenCara/pikibun");
+    await app.waitFor("id:workspace-memory-store-folder");
+    expect(app.value("id:workspace-memory-store-folder")).toBe(".pikibun");
+    await app.type("id:workspace-memory-store-branch", "memory");
+    await app.clear("id:workspace-memory-store-folder");
+    await app.type("id:workspace-memory-store-folder", "../up");
+    await app.waitUntil(() => app.texts().some(text => text.includes("A folder is names of letters")));
+    expect(app.enabled("id:workspace-memory-store-save")).toBe(false);
+    await app.clear("id:workspace-memory-store-folder");
+    await app.type("id:workspace-memory-store-folder", "docs/agents");
+    await app.waitUntil(() => app.enabled("id:workspace-memory-store-save"));
+    await app.press("id:workspace-memory-store-save");
+    await app.waitUntil(() => bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/memory-store`) !== undefined);
+    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/memory-store`)).toEqual({ repository: "r1", branch: "memory", folder: "docs/agents" });
+  });
+
+  test("Workspaces shows where a repository keeps the memory instead of an editor and notes, and an admin moves it back to the database", async () => {
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/memory`]: { body: { memory: { instructions: "", memory: "", revision: 0, updatedBy: null, updatedAt: null }, notes: [], pendingNotes: 0, enabled: true, admin: true,
+        repository: { name: "github.com/OpenCara/pikibun", ref: null, folder: ".pikibun" } } },
+      [`GET ${ORIGIN}/api/workspaces/w1/memory-store`]: { body: { settings: { repository: "r1", branch: null, folder: ".pikibun" } } },
+      [`PUT ${ORIGIN}/api/workspaces/w1/memory-store`]: { body: { settings: { repository: null, branch: null, folder: ".pikibun" } } },
+    });
+    await openWorkspace(app, "agents");
+    await app.waitUntil(() => app.texts().some(text => text.includes("reads .pikibun/instructions.md and .pikibun/memory.md from github.com/OpenCara/pikibun, on its default branch")));
+    expect(app.shows("id:workspace-memory-text")).toBe(false);
+    expect(app.shows("text:Proposed notes")).toBe(false);
+    expect(app.value("id:workspace-memory-store-folder")).toBe(".pikibun");
+    await app.press("id:workspace-memory-store-choice");
+    await app.press("text:The workspace's database");
+    await app.waitFor("id:workspace-memory-store-save");
+    expect(app.shows("id:workspace-memory-store-folder")).toBe(false);
+    await app.press("id:workspace-memory-store-save");
+    await app.waitUntil(() => bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/memory-store`) !== undefined);
+    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/memory-store`)).toEqual({ repository: null });
+  });
+
   test("Workspaces shows each role's tools and creates a tool group with the tools an admin picks", async () => {
     const app = await openSettings("workspaces");
     await openWorkspace(app, "tools");

@@ -53,7 +53,8 @@ import { extensionSwitchOn } from "../../../../packages/shared/src/piki-extensio
 import {
   addNote, databaseHome, DatabaseRefusal, memoryView, nextScheduleRun, parseDatabase, putSchedule, type ScheduleChange, type WorkspaceScheduleRow, noteIds, resolveNotes, saveMemory, type MeshDatabaseAction, type WorkspaceDatabaseDocument,
 } from "../../../../packages/shared/src/workspace-database.js";
-import { memoryNoteResolutions, memoryToolActions, type WorkspaceMemoryPrompt } from "../../../../packages/shared/src/workspace-memory.js";
+import { memoryFilePath, memoryNoteResolutions, memoryToolActions, repositoryMemoryFiles, type WorkspaceMemoryPrompt } from "../../../../packages/shared/src/workspace-memory.js";
+import { RepositoryMemoryReader } from "./repository-memory.js";
 import { HostSchedules, type ScheduleFields } from "./schedules.js";
 import { writePrivate } from "../private-file.js";
 import { importOrigin } from "../imported-members.js";
@@ -67,7 +68,9 @@ import {
   hostShared, lentBy, mcpOfferName, mcpPrefix, namesBundle, sourceOfferId, sourceOffers, workspaceBundles, workspaceExtensions, workspaceMcp, workspaceSources,
   type BundleOffer, type LentSource, type McpOffer, type OfferedBundle,
 } from "../../../../packages/shared/src/mesh-offers.js";
-import { egressRepositories, meshRepositoryRemote, workspaceNetwork, workspaceRepositories, workspaceSessionSetting, type MeshRepository } from "../../../../packages/shared/src/mesh-workspace.js";
+import {
+  egressRepositories, keptElsewhere, memoryPlace, memoryRepositoryName, meshRepositoryRemote, workspaceMemoryStore, workspaceNetwork, workspaceRepositories, workspaceSessionSetting, type MeshRepository, type WorkspaceMemoryStore,
+} from "../../../../packages/shared/src/mesh-workspace.js";
 import type { SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
 import { formatBytes } from "../../../../packages/shared/src/file-uploads.js";
 import { automaticPackingDays } from "../../../../packages/shared/src/packing.js";
@@ -392,6 +395,7 @@ export class MeshSessions {
   readonly mcp: HostMcp;
   readonly databases: HostDatabase;
   readonly #memories = new Map<string, { at: number; prompt?: WorkspaceMemoryPrompt }>();
+  memoryReader = new RepositoryMemoryReader();
   readonly #copied = new Map<string, number>();
   readonly sources: HostSources;
   readonly #lentTools = new Map<string, { at: number; listed?: Pick<RemoteMcpSessionServer, "tools" | "readOnlyTools"> }>();
@@ -591,7 +595,12 @@ export class MeshSessions {
     const at = new Date(this.#now()).toISOString();
     const enabled = extensionSwitchOn("piki:memory", workspaceExtensions(followed.state));
     const admin = this.#admin(followed.state, person);
-    if (action === "memory") return memoryView(await this.databases.read(followed.id), enabled, admin);
+    const store = workspaceMemoryStore(followed.state.settings);
+    if (store.kind !== "database" && (action === "memory-note" || action === "memory-update" || action === "memory-resolve")) throw new DatabaseRefusal(409, keptElsewhere(store));
+    if (action === "memory") {
+      const view = memoryView(await this.databases.read(followed.id), enabled, admin);
+      return store.kind === "database" ? view : { ...view, notes: [], pendingNotes: 0, repository: memoryPlace(store) };
+    }
     if (action === "memory-note") {
       if (!startsSessions(followed.state, person)) throw new DatabaseRefusal(403, "A viewer proposes no notes for the workspace's memory");
       const session = typeof input.session === "string" && input.session.length <= 200 ? input.session : null;
@@ -752,19 +761,39 @@ export class MeshSessions {
     return answer.body;
   }
 
+  #memoryKey(followed: Followed, store: WorkspaceMemoryStore): string {
+    return store.kind === "repository" ? `${followed.id}\0${store.repository.id}\0${store.ref ?? ""}\0${store.folder}` : followed.id;
+  }
+
+  async #repositoryMemory(store: Extract<WorkspaceMemoryStore, { kind: "repository" }>, credential: HostCredential | undefined): Promise<WorkspaceMemoryPrompt> {
+    const read = await this.memoryReader.read({
+      remote: meshRepositoryRemote(store.repository), ...(credential ? { authorization: gitAuthorization(credential) } : {}), ref: store.ref, folder: store.folder,
+    });
+    return { instructions: read.instructions, memory: read.memory, revision: 0, pendingNotes: 0,
+      repository: { name: memoryRepositoryName(store.repository), ref: store.ref, folder: store.folder, commit: read.commit } };
+  }
+
   async #memoryAnswer(followed: Followed): Promise<{ memory?: WorkspaceMemoryPrompt }> {
-    if (!extensionSwitchOn("piki:memory", workspaceExtensions(followed.state)) || !databaseHome(followed.state)) return {};
-    const held = this.#memories.get(followed.id);
+    if (!extensionSwitchOn("piki:memory", workspaceExtensions(followed.state))) return {};
+    const store = workspaceMemoryStore(followed.state.settings);
+    if (store.kind === "removed" || (store.kind === "database" && !databaseHome(followed.state))) return {};
+    const key = this.#memoryKey(followed, store);
+    const held = this.#memories.get(key);
     if (held && this.#now() - held.at < MEMORY_MS) return held.prompt ? { memory: held.prompt } : {};
-    const me = await this.logs.me();
     let prompt = held?.prompt;
     try {
-      const view = await this.#databaseCall(followed, me.person, "memory", {}) as { memory?: { instructions: string; memory: string; revision: number }; pendingNotes?: number };
-      if (view.memory) prompt = { instructions: view.memory.instructions, memory: view.memory.memory, revision: view.memory.revision, pendingNotes: view.pendingNotes ?? 0 };
+      if (store.kind === "repository") prompt = await this.#repositoryMemory(store, await this.credentials.for(store.repository) ?? await this.#hostGitCredential(store.repository));
+      else {
+        const me = await this.logs.me();
+        const view = await this.#databaseCall(followed, me.person, "memory", {}) as { memory?: { instructions: string; memory: string; revision: number }; pendingNotes?: number };
+        if (view.memory) prompt = { instructions: view.memory.instructions, memory: view.memory.memory, revision: view.memory.revision, pendingNotes: view.pendingNotes ?? 0 };
+      }
     } catch (error) {
-      this.#failures.report("Reading the workspace's memory from the host that keeps it failed; sessions use what was read last", error);
+      this.#failures.report(store.kind === "repository" ? "Reading the workspace's memory from the repository that keeps it failed; sessions use what was read last"
+        : "Reading the workspace's memory from the host that keeps it failed; sessions use what was read last", error);
     }
-    this.#memories.set(followed.id, { at: this.#now(), ...(prompt ? { prompt } : {}) });
+    if (this.#memories.size > 1000) this.#memories.clear();
+    this.#memories.set(key, { at: this.#now(), ...(prompt ? { prompt } : {}) });
     return prompt ? { memory: prompt } : {};
   }
 
@@ -775,7 +804,15 @@ export class MeshSessions {
     const action = request.action as (typeof memoryToolActions)[number];
     const actor = typeof request.actorId === "string" ? request.actorId : "";
     if (!memoryToolActions.includes(action) || !actor) throw new RunnerError(400, `action is one of ${memoryToolActions.join(", ")}`);
-    this.#memories.delete(followed.id);
+    const store = workspaceMemoryStore(followed.state.settings);
+    this.#memories.delete(this.#memoryKey(followed, store));
+    if (store.kind !== "database") {
+      if (store.kind === "removed" || action !== "read") throw new RunnerError(409, keptElsewhere(store));
+      const read = await this.#repositoryMemory(store, await this.#credentialFor(session, followed.state, store.repository, false));
+      const source = read.repository!;
+      return { action, memory: { instructions: read.instructions, memory: read.memory, repository: source.name, ref: source.ref, commit: source.commit,
+        files: { instructions: memoryFilePath(source.folder, repositoryMemoryFiles.instructions), memory: memoryFilePath(source.folder, repositoryMemoryFiles.memory) } }, pendingNotes: 0 };
+    }
     const kept = await this.#record(session.id);
     if (action === "read" || action === "notes") {
       const view = await this.#databaseCall(followed, actor, "memory", {}) as { memory: unknown; notes: unknown; pendingNotes: number };

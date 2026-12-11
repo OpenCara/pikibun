@@ -1,7 +1,9 @@
 import { parseApiCredentialGrant } from "../apps/runner/src/api-access.js";
 import { CredentialRefused, credentialSummary } from "../apps/runner/src/mesh/credentials.js";
 import type { HostedSession } from "../apps/runner/src/mesh/runtime.js";
-import { meshRepositoryValue, NETWORK_SETTING, repositorySettingKey, sessionSettingChange, sessionSettingKey, sessionSettingNames, workspaceSessionSetting } from "../packages/shared/src/mesh-workspace.js";
+import {
+  meshRepositoryValue, NETWORK_SETTING, repositorySettingKey, sessionSettingChange, sessionSettingKey, sessionSettingNames, workspaceMemoryStore, workspaceSessionSetting,
+} from "../packages/shared/src/mesh-workspace.js";
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
@@ -234,6 +236,7 @@ test("tool groups come from the log: by role, or by a group an owner or admin ma
 test("a workspace's settings for its sessions are read from its log with a default for each, and an unreadable one is the default", () => {
   const defaults = {
     transcripts: { paging: true, toolOutput: "full" }, "child-sessions": { childModels: true }, "cache-warming": { mode: "idle" }, packing: { automatic: true }, attachments: { maxFileBytes: 10 * 1024 * 1024 },
+    "memory-store": { repository: null, branch: null, folder: ".pikibun" },
   };
   for (const name of sessionSettingNames) {
     assert.deepEqual(workspaceSessionSetting({}, name), defaults[name], name);
@@ -258,6 +261,24 @@ test("a workspace's settings for its sessions are read from its log with a defau
   assert.deepEqual(set("packing", { automatic: false }), { automatic: false });
   assert.deepEqual(set("attachments", { maxFileBytes: 2 * 1024 * 1024 }), { maxFileBytes: 2 * 1024 * 1024 });
   for (const size of [1024, 51 * 1024 * 1024, 1.5 * 1024 * 1024 + 0.5, "2000000"]) assert.throws(() => sessionSettingChange({}, "attachments", { maxFileBytes: size }), /whole number of bytes from 1048576 to 52428800/);
+
+  const repositories = { [repositorySettingKey("00000000000000aa")]: meshRepositoryValue({ provider: "github", host: "github.com", fullName: "acme/app", ref: "main" }) };
+  assert.deepEqual(set("memory-store", { repository: "00000000000000aa" }, repositories), { repository: "00000000000000aa", branch: null, folder: ".pikibun" });
+  assert.deepEqual(set("memory-store", { repository: "00000000000000aa", branch: "memory", folder: "docs/agents" }, repositories), { repository: "00000000000000aa", branch: "memory", folder: "docs/agents" });
+  assert.deepEqual(set("memory-store", { repository: "00000000000000aa", branch: null, folder: "" }, repositories), { repository: "00000000000000aa", branch: null, folder: "" }, "an empty folder is the repository's top");
+  assert.deepEqual(set("memory-store", { repository: null }, repositories), { repository: null, branch: null, folder: ".pikibun" }, "null goes back to the database");
+  assert.throws(() => sessionSettingChange(repositories, "memory-store", { repository: "00000000000000bb" }), /one of this workspace's repositories/, "a repository the workspace doesn't have");
+  assert.throws(() => sessionSettingChange(repositories, "memory-store", { branch: "main" }), /^Error: Set repository/, "the repository is always named");
+  for (const folder of ["../up", "/abs", "a//b", "a/./b", "a/", "with space", "x".repeat(201)]) {
+    assert.throws(() => sessionSettingChange(repositories, "memory-store", { repository: "00000000000000aa", folder }), /Set folder/, folder);
+  }
+  assert.throws(() => sessionSettingChange(repositories, "memory-store", { repository: "00000000000000aa", branch: "-bad" }), /Set branch/);
+  assert.deepEqual(workspaceMemoryStore({}), { kind: "database" });
+  const chosen = { ...repositories, [sessionSettingKey("memory-store")]: { repository: "00000000000000aa", folder: ".pikibun" } };
+  const store = workspaceMemoryStore(chosen);
+  assert.deepEqual(store.kind === "repository" ? [store.repository.fullName, store.ref, store.folder] : store, ["acme/app", "main", ".pikibun"], "the branch defaults to the repository's own");
+  assert.deepEqual(workspaceMemoryStore({ [sessionSettingKey("memory-store")]: { repository: "00000000000000aa", branch: "memory", folder: "m" } }), { kind: "removed", folder: "m", ref: "memory" },
+    "a repository the workspace no longer has keeps no memory, rather than the database's");
 });
 
 test("a workspace's extensions are what its members offer and its owners and admins accepted, and a new workspace starts with Pikibun's set", () => {

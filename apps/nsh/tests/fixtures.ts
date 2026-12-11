@@ -123,6 +123,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/served-hosts`]: { body: { hosts: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/attachments`]: { body: { settings: { maxFileBytes: 10485760 } } },
     [`GET ${ORIGIN}/api/workspaces/w1/packing`]: { body: { settings: { automatic: true } } },
+    [`GET ${ORIGIN}/api/workspaces/w1/memory-store`]: { body: { settings: { repository: null, branch: null, folder: ".pikibun" } } },
     [`GET ${ORIGIN}/api/workspaces/w1/database-home`]: { body: { home: null, offered: [], mine: [], admin: true } },
     [`GET ${ORIGIN}/api/workspaces/w1/invite-link`]: { body: { link: null } },
     [`GET ${ORIGIN}/api/workspaces/w1/join-requests`]: { body: { requests: [] } },

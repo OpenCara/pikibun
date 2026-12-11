@@ -69,6 +69,7 @@ logs("GET PUT", `${W}/transcripts`, "Whether a workspace's new sessions show bri
 logs("GET PUT", `${W}/child-sessions`, "Whether the sessions that sessions start choose their models, a setting in the workspace's log");
 logs("GET PUT", `${W}/cache-warming`, "How a workspace's sessions keep their models' prompt caches warm, a setting in its log");
 logs("GET PUT", `${W}/packing`, "Whether a workspace's archived sessions are packed by their hosts after a week, a setting in its log");
+logs("GET PUT", `${W}/memory-store`, "Where a workspace keeps its memory: its database, or a branch and folder of one of its repositories ([memory kept in a repository](workspace-memory-repository.md)), a setting in its log", true);
 logs("GET PUT", `${W}/attachments`, "How large a file attached in a workspace may be, a setting in its log");
 logs("GET", "/api/connectors", "The hosts of this person and of their workspaces' members: the devices of kind host in their logs");
 logs("DELETE", C, "Removing a host of one's own: a device removed in its person's log");
@@ -205,7 +206,7 @@ waits("later", "PUT", `${W}/database/automatic-backups`, database);
 waits("later", "PUT DELETE", `${W}/database/consent`, database);
 waits("later", "GET", `${W}/build-caches`, "A workspace's build caches");
 waits("later", "PUT DELETE", `${W}/build-caches/:cache`, "A workspace's build caches");
-host("GET PUT", `${W}/memory`, "A workspace's memory: its instructions and what its sessions learned, kept in the workspace's database by the host that keeps it");
+host("GET PUT", `${W}/memory`, "A workspace's memory: its instructions and what its sessions learned, kept in the workspace's database by the host that keeps it; where one of its repositories keeps it instead, the `GET` says where, and the `PUT` is refused");
 host("POST", `${W}/memory/notes`, "Accepting or dismissing the notes agents proposed for a workspace's memory, on the host that keeps its database");
 logs("GET PUT", `${W}/database-home`, "Which host keeps a workspace's database: the hosts its members offered, and the one an owner or admin chose, settings and offers in its log", true);
 const schedules = "A workspace's schedules that belong to no session, kept in its database by the host that keeps it, which starts each run on the host the schedule names";
