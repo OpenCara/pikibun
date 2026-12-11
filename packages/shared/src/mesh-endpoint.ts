@@ -328,9 +328,11 @@ export class MeshEndpoint {
 
   async networkChanged(): Promise<void> {
     if (this.#closing) return;
-    if (this.#swapping) await this.#swapping;
-    const told = this.endpoint.networkChanged?.();
-    if (told) await within(told, CLOSE_TIMEOUT).catch((error: unknown) => this.#report("Telling the mesh endpoint that the network changed failed", error));
+    if (this.#swapping) await within(this.#swapping, CLOSE_TIMEOUT).catch(() => {});
+    const endpoint = this.endpoint;
+    if (!endpoint.networkChanged) return;
+    await within(Promise.resolve().then(() => endpoint.networkChanged!()), CLOSE_TIMEOUT)
+      .catch((error: unknown) => this.#report("Telling the mesh endpoint that the network changed failed", error));
   }
 
   reopen(relays: MeshRelays, { waitMs = REOPEN_WAIT }: { waitMs?: number } = {}): Promise<boolean> {

@@ -2440,11 +2440,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     async networkChanged() {
       networkAt = now();
-      await client.endpoint.networkChanged();
-      networkAt = now();
-      networkAsks = asks;
-      answers.clear();
-      sessionsChanged();
+      try { await client.endpoint.networkChanged(); }
+      finally {
+        networkAt = now();
+        networkAsks = asks;
+        answers.clear();
+        sessionsChanged();
+      }
     },
     async follow(session, shown, followOptions = {}) {
       let at: Located;
