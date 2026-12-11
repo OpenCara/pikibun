@@ -79,6 +79,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET, PUT /api/workspaces/:workspace/child-sessions` | Whether the sessions that sessions start choose their models, a setting in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/cache-warming` | How a workspace's sessions keep their models' prompt caches warm, a setting in its log |
 | `GET, PUT /api/workspaces/:workspace/packing` | Whether a workspace's archived sessions are packed by their hosts after a week, a setting in its log |
+| `GET, PUT /api/workspaces/:workspace/memory-store` | Where a workspace keeps its memory: its database, or a branch and folder of one of its repositories ([memory kept in a repository](workspace-memory-repository.md)), a setting in its log |
 | `GET, PUT /api/workspaces/:workspace/attachments` | How large a file attached in a workspace may be, a setting in its log |
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
@@ -154,7 +155,7 @@ The table has 269 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `PUT /api/mcp-connections/:connection/read-only` | Which of an MCP server's tools only read, kept by the host that keeps it |
 | `POST /api/mcp-connections/:connection/sign-in` | Signing in to an MCP server with OAuth: the host that keeps it gives the address to open, and waits for that page to come back to it |
 | `POST /api/mcp-connections/:connection/sign-in/finish` | Ending an OAuth sign-in with the address its page went to, where the browser isn't on the host's computer |
-| `GET, PUT /api/workspaces/:workspace/memory` | A workspace's memory: its instructions and what its sessions learned, kept in the workspace's database by the host that keeps it |
+| `GET, PUT /api/workspaces/:workspace/memory` | A workspace's memory: its instructions and what its sessions learned, kept in the workspace's database by the host that keeps it; where one of its repositories keeps it instead, the `GET` says where, and the `PUT` is refused |
 | `POST /api/workspaces/:workspace/memory/notes` | Accepting or dismissing the notes agents proposed for a workspace's memory, on the host that keeps its database |
 | `GET, POST /api/workspaces/:workspace/schedules`<br>`PATCH, DELETE /api/workspaces/:workspace/schedules/:schedule`<br>`POST /api/workspaces/:workspace/schedules/:schedule/run` | A workspace's schedules that belong to no session, kept in its database by the host that keeps it, which starts each run on the host the schedule names |
 | `PATCH /api/connectors/:host/config` | A host's own settings, which the host keeps and changes for its own person's devices |

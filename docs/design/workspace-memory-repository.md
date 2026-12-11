@@ -81,6 +81,20 @@ every session's host reads.
 - **The token** stays on the host: in the environment of the `git` it runs, never in a file, the temporary
   repository is removed after each read, and an error the forge sends back has any `Authorization` text taken out.
 
+## What was checked
+
+- `tests/repository-memory.test.ts`, against a repository served over `file://`: the two files at the branch's
+  commit, a branch and a tag named, the repository's top, missing files, a file cut at its limit, a link, a folder
+  and a file over a megabyte read as empty, an unchanged commit not fetched again and a moved one fetched; the
+  prompt's text and its parsing; and a host that gives its sessions the files once the workspace names the
+  repository, answers the memory tool's `read` with them, refuses the other actions, and has no memory once the
+  repository is no longer the workspace's.
+- `tests/mesh-sessions.test.ts`: the setting's default, what it refuses and what it reads back.
+- `apps/nsh/tests/settings.test.tsx`: choosing a repository, a branch and a folder, a folder refused, and going
+  back to the database; the page showing where the files are instead of the editor and the notes.
+- **Not run**: a read from a real forge with a token. The token reaches `git` as `remote-refs.ts` gives it, which
+  is how the host already checks a session's starting branch.
+
 ## Not built
 
 - Showing the files' text on the settings page, and editing them there through a pull request.

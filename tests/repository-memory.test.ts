@@ -8,7 +8,7 @@ import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { headLine, RepositoryMemoryReader } from "../apps/runner/src/mesh/repository-memory.js";
 import type { HostedSession } from "../apps/runner/src/mesh/runtime.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
-import { meshRepositoryValue, repositorySettingKey, sessionSettingKey } from "../packages/shared/src/mesh-workspace.js";
+import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import { parseWorkspaceMemoryPrompt, workspaceMemoryLimits, workspaceMemoryPrompt, type WorkspaceMemoryPrompt } from "../packages/shared/src/workspace-memory.js";
 import { git as hasGit } from "./helpers/workspaces.js";
 
