@@ -273,9 +273,6 @@ export class MeshClient {
     return this.#relays.check();
   }
 
-  networkChanged(): Promise<void> {
-    return this.#closed ? Promise.resolve() : this.endpoint.networkChanged();
-  }
 
   async workspaceRelays(workspace: string): Promise<{ relays: string[]; chosen: boolean; manages: boolean; hosts: { device: string; name: string; person: string; relay?: string; follows: boolean }[] }> {
     const id = await this.logs.current(workspace);

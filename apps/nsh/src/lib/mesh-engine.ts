@@ -1,6 +1,6 @@
 import { exists, mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from "fs/promises";
 import nshProcess from "process";
-import { platform, Storage } from "nsh";
+import { lifecycle, platform, Storage, untracked } from "nsh";
 import { createMeshDoor } from "../../../../packages/client/src/mesh-api";
 import { MeshClient } from "../../../../packages/client/src/mesh-client";
 import { base64url } from "../../../../packages/shared/src/identity";
@@ -48,6 +48,8 @@ export interface NativeMesh {
   networks?(): { name: string; kind: string; address: string; prefix: number }[];
   open(options: { secret: Uint8Array; alpn: string; relays?: string[] | null; relayTokens?: string[] | null; bind?: string | null; streams?: number | null }): Promise<NativeEndpoint>;
 }
+
+const NETWORK_POLL_MS = 2_000;
 
 export const NOT_LINKED = "This build of Pikibun carries no way onto the mesh: it was built without the module that holds iroh. Open Pikibun in a browser, or build it with the module.";
 
@@ -365,6 +367,23 @@ export function ownNetworks(native: Pick<NativeMesh, "networks">): { name: strin
   }
 }
 
+export function networkSignature(native: Pick<NativeMesh, "networks">): string | undefined {
+  return ownNetworks(native)?.map(item => `${item.name} ${item.address}/${item.prefix}`).sort().join(",");
+}
+
+export function watchNetworks(read: () => string | undefined, changed: () => void, options: { everyMs?: number; paused?: () => boolean } = {}): () => void {
+  let last = read();
+  if (last === undefined) return () => undefined;
+  const timer = setInterval(() => {
+    if (options.paused?.()) return;
+    const next = read();
+    if (next === undefined || next === last) return;
+    last = next;
+    changed();
+  }, options.everyMs ?? NETWORK_POLL_MS);
+  return () => clearInterval(timer);
+}
+
 export async function engineMesh(name: string): Promise<AppMesh> {
   const native = await nativeMesh();
   const storage = await engineStorage();
@@ -372,6 +391,7 @@ export async function engineMesh(name: string): Promise<AppMesh> {
     transport: nativeTransport(native), storage, name, kind: "app", keys: { publicKey: secret => Promise.resolve(base64url(native.publicKey(secret))) }, relays: publicRelays(),
   });
   const door = createMeshDoor({ client });
+  watchNetworks(() => networkSignature(native), () => { void door.networkChanged().catch(() => undefined); }, { paused: () => untracked(lifecycle) === "background" });
   let searched: string[] = [];
   let looks = 0;
   return {
@@ -390,7 +410,7 @@ export async function engineMesh(name: string): Promise<AppMesh> {
     enrolByToken: (address, token) => client.enrolByToken(address, token),
     addHost: (address, token) => client.addHost(address, token),
     relays: () => client.relays(),
-    networkChanged: () => client.networkChanged(),
+    networkChanged: () => door.networkChanged(),
     async follow(session, shown, options) {
       const end = await door.follow(session, shown, { signal: options.signal, ...(options.from ? { from: options.from } : {}) });
       return { status: end.status, reason: end.reason };

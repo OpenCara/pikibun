@@ -91,7 +91,7 @@ lines (`apps/nsh-mesh/src/transport.tsx`) turns it into the `MeshTransport` the 
 | A peer's streams | `setMaxConcurrentBiStreams` once a connection is accepted | The same call, and `streams` when the endpoint is opened, which holds from a connection's first stream ([below](#a-peers-streams)) |
 | The path in use | Read from the connection, at once | The same; the adapter wraps it in a promise |
 | An address watch | A callback | A promise that the adapter asks again |
-| A change of network | Nothing to call | `networkChanged()`, which the app calls when it comes back from the background ([below](#the-app-itself)) |
+| A change of network | Nothing to call | `networkChanged()`, which the app calls when its own networks change ([mesh-apps](mesh-apps.md#what-it-asks)) and when it comes back from the background ([below](#the-app-itself)) |
 | Lookup service | `presetMinimal`: none | `presets::Minimal`: none |
 
 ### A peer's streams
@@ -589,9 +589,10 @@ library of GitHub's Ubuntu runner or a newer one.
   files leaves.
 - **A long life.** No endpoint stayed open for hours, went to sleep with a laptop or changed networks. iroh wants to
   be told of a network change where the system doesn't tell it (`Endpoint::network_change`); the module passes that
-  on as `networkChanged()`, which the app calls only when it comes back from the background, not on a change of
-  network while it is in front. That it helps on a phone is reasoned, not measured: the tests drive it with a
-  connection made to go silent, on one computer.
+  on as `networkChanged()`, which the app calls when the IPv4 networks the module lists change, and when it comes
+  back from the background. That the module lists them on a phone, and that iroh finds its paths again sooner for
+  being told, wasn't tried on one; the check of connections that follows is driven in the tests with a connection
+  made to go silent, on one computer.
 - **Bulk transfer.** The largest thing sent was 200 KiB.
 - **A release.** `release-app.yml` builds every package with the module on a pull request, unsigned. No tag was
   pushed with it: signing, notarizing, TestFlight, npm and the app's own update from an older version weren't run.
