@@ -19,10 +19,11 @@ name: Release app
 # A release is a run on its tag: pushed, or started by hand on the tag (Actions → Release app → Run workflow, "Use
 # workflow from" the tag), for a tag whose push started nothing. A run by hand on a branch releases nothing.
 #
-# A run on a tag whose GitHub release has every platform's package and signature already (a second run of the tag,
-# queued behind the first) builds and releases nothing and passes (release-check.yml). Released means all of them, not
-# the release alone: a release that failed part way is finished by a run on its tag, or by "Re-run failed jobs", which
-# keeps the first answer. iOS, which only TestFlight shows, is released again by starting this by hand on the tag with
+# A run on a tag whose GitHub release has every platform's package and signature already, and whose terminal app,
+# @pikibun/tui, npm has at the tag's version (a second run of the tag, queued behind the first), builds and releases
+# nothing and passes (release-check.yml). Released means all of them, not the release alone: a release that failed part
+# way (a platform's job, the upload, or the terminal app's tui-host, tui, tui-start or npm-tui) is finished by a run on
+# its tag, whose npm-tui skips what npm has already, or by "Re-run failed jobs", which keeps the first answer. iOS, which only TestFlight shows, is released again by starting this by hand on the tag with
 # force, which builds every platform and replaces the release's packages.
 #
 # Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
