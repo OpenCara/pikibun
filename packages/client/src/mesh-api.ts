@@ -58,6 +58,7 @@ const ASK_MS = 8_000;
 const QUICK_MS = 2_000;
 const TOLD_AFTER_MS = 100;
 const AWAY_MS = 20_000;
+const NETWORK_SETTLE_MS = 30_000;
 const DESCRIBED_MS = 5_000;
 const DESCRIBE_MS = 4_000;
 const GITHUB_SIGN_IN_MS = 40_000;
@@ -93,6 +94,7 @@ export interface MeshDoorOptions {
 export interface MeshDoor {
   api: Api;
   onSessions(listener: () => void): () => void;
+  networkChanged(): Promise<void>;
   follow(session: string, shown: (followed: FollowedView) => void, options?: { from?: FollowedView; brief?: boolean; signal?: AbortSignal }): Promise<MeshEnd>;
 }
 
@@ -241,6 +243,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const sessionListeners = new Set<() => void>();
   let telling: ReturnType<typeof setTimeout> | undefined;
   let asks = 0;
+  let networkAt = -Infinity;
+  let networkAsks = 0;
   let restoring: Promise<void> | undefined;
   let keeping: ReturnType<typeof setTimeout> | undefined;
   let kept: string | undefined;
@@ -483,6 +487,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const held = answers.get(name);
     if (held && (held.pending || now() - held.at < (held.away && !reachedSince(held, host.device) ? AWAY_MS : LISTED_MS))) return held;
     const none = { host, sessions: [], creates: false, models: [] };
+    const asking = ++asks;
+    let shaken = false;
     const found = (async (): Promise<HostSessions> => {
       if (!host.address) return { ...none, state: "unaddressed" };
       try {
@@ -492,17 +498,23 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           ...(answer.archived === undefined ? {} : { archived: answer.archived }) };
       } catch (error) {
         if (!(error instanceof MeshError)) throw error;
-        return { ...none, state: error.status === 502 || error.status === 504 ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
+        const unreachable = error.status === 502 || error.status === 504;
+        const last = settled.get(name);
+        if (unreachable && last?.answer.state === "listed" && (asking <= networkAsks || now() - networkAt < NETWORK_SETTLE_MS)) {
+          shaken = true;
+          return { ...last.answer, host };
+        }
+        return { ...none, state: unreachable ? "unreachable" : "refused", error: { status: error.status, message: error.message } };
       }
     })();
-    const entry: HeldAnswer = { asked: ++asks, at: now(), pending: true, away: false, reached: client.endpoint.reaches(host.device), late: false, found };
+    const entry: HeldAnswer = { asked: asking, at: now(), pending: true, away: false, reached: client.endpoint.reaches(host.device), late: false, found };
     answers.set(name, entry);
     void found.then(answer => {
       entry.at = now();
       entry.pending = false;
       entry.away = answer.state === "unreachable";
       const last = settled.get(name);
-      if (!last || last.asked < entry.asked) {
+      if (!shaken && (!last || last.asked < entry.asked)) {
         settled.set(name, { asked: entry.asked, at: now(), answer });
         if (active) keepSeen();
       }
@@ -2425,6 +2437,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     onSessions(listener) {
       sessionListeners.add(listener);
       return () => { sessionListeners.delete(listener); };
+    },
+    async networkChanged() {
+      networkAt = now();
+      await client.endpoint.networkChanged();
+      networkAt = now();
+      networkAsks = asks;
+      answers.clear();
+      sessionsChanged();
     },
     async follow(session, shown, followOptions = {}) {
       let at: Located;

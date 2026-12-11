@@ -84,6 +84,7 @@ only by an address that carries its key with its relay or its own addresses
 | `key` | The endpoint's public key, 32 bytes |
 | `address()` | Where it is reached now: its relay's address if it has one, and its own addresses as `ip:port`. Not a promise, since it is asked often: a backing whose calls are all asynchronous keeps the last address it was told. The endpoint above drops unspecified addresses (`0.0.0.0`, `[::]`) and anything malformed |
 | `watchAddress(changed)` | Calls `changed`, with nothing, each time the address may have changed. `stop()` ends that and resolves once no more calls come |
+| `networkChanged()` | Optional. Tells iroh that the device's network changed (another Wi-Fi, mobile data), so that it looks for its relay and its paths again at once rather than when they time out. The app's native module has it; iroh's Node.js binding and a browser don't |
 | `connect(to)` | Dials the peer with that key, at that relay and those addresses, with the endpoint's protocol, and resolves with the connection once it is established. It may take long: iroh's Node.js binding gives up on a dead address only after about 30 seconds. The caller sets the time limit and closes a connection that arrives after it |
 | `accept()` | The next connection someone is opening, or `undefined` once the endpoint is closed. Any other failure rejects, and the caller asks again a second later |
 | `close()` | Closes every connection and the endpoint, and resolves when that is done |
@@ -428,6 +429,16 @@ A screen learns of any of it through `onChange`, as before.
   is marked late on the ask itself, so one that a write's `forget` dropped from the door still tells the list; an
   older answer never replaces a newer one; and a host whose ask fails outright is shown as it last answered rather than
   emptying its workspace's list.
+- **A change of network is told, and doesn't empty the list.** Once a phone moved from Wi-Fi to mobile data, nothing
+  told iroh, so asks went out on paths that no longer existed: each waited its eight seconds, the host's answer
+  became `unreachable`, which replaced the sessions the app last saw it list, and it wasn't asked again for 20
+  seconds. The app now reads its own IPv4 networks (`networks()` of the native module) every two seconds while it
+  is in the foreground, and when they change it tells the door (`networkChanged`), which tells the endpoint, so iroh
+  looks for its paths again at once, drops every answer it held, so each host is asked again rather than waited on,
+  and tells the session list to ask. For 30 seconds after that, and for any ask that was out when the network
+  changed, a host that can't be reached is listed as it last answered rather than as `unreachable`, and isn't held
+  away, so the next list asks it again; a host that still doesn't answer after that is `unreachable`, as before.
+  A browser reads no networks, so nothing changes there.
 - **The session list asks for active sessions only.** Its request names `active`, and a host answers with the
   sessions that aren't archived, their titles and status, and only a count of the archived ones it left out
   (`archived`). The app asks for a workspace's archived sessions once Show archived is on for it, or for every
