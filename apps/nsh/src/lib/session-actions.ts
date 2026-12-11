@@ -77,6 +77,75 @@ export async function archiveRequest(path: string, choice: ArchiveChoice): Promi
   return `Session archived${also}${left}${more}${away}`;
 }
 
+const archiveManyMessage = "These sessions become read-only for everyone and are hidden from the sidebar. Their history stays viewable, and nothing is deleted. You can unarchive them later.";
+
+export function openDescendantsOfMany(sessions: readonly SessionRecord[], ids: readonly string[]): SessionRecord[] {
+  const chosen = new Set(ids);
+  const found = new Map<string, SessionRecord>();
+  for (const id of ids) for (const child of openDescendants(sessions, id)) if (!chosen.has(child.id)) found.set(child.id, child);
+  return [...found.values()];
+}
+
+export async function confirmArchiveMany(count: number, children = 0): Promise<ArchiveChoice | null> {
+  if (count === 1) return await confirmArchive(children);
+  const title = `Archive ${count} sessions?`;
+  if (children === 0) return await confirm({ title, confirmLabel: "Archive", message: archiveManyMessage }) ? { children: false } : null;
+  const started = children === 1 ? "1 other open session" : `${children} other open sessions`;
+  const choice = await choose({ title, message: `${archiveManyMessage}\n\nThey started ${started}, directly or through them. Archive ${children === 1 ? "it" : "them"} too, or leave ${children === 1 ? "it" : "them"} open?`,
+    choices: [{ id: "only", label: "Archive selected only" }, { id: "children", label: "Archive all" }] });
+  return choice ? { children: choice === "children" } : null;
+}
+
+export type ArchiveManyResult = { archived: string[]; failed: { id: string; message: string }[]; started: number };
+
+export async function archiveMany(sessions: readonly SessionRecord[], ids: readonly string[], choice: ArchiveChoice): Promise<ArchiveManyResult> {
+  const chosen = new Set(ids);
+  const parents = new Map(sessions.map(item => [item.id, item.parentSessionId]));
+  const coveredByAncestor = (id: string) => {
+    const seen = new Set([id]);
+    for (let parent = parents.get(id); parent && !seen.has(parent); parent = parents.get(parent)) {
+      if (chosen.has(parent)) return true;
+      seen.add(parent);
+    }
+    return false;
+  };
+  const targets = choice.children ? ids.filter(id => !coveredByAncestor(id)) : [...ids];
+  const result: ArchiveManyResult = { archived: ids.filter(id => !targets.includes(id)), failed: [], started: 0 };
+  const queue = [...targets];
+  const worker = async () => {
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      const path = `/api/sessions/${segment(id)}/archive`;
+      try {
+        if (!choice.children) await session().api(path, { method: "POST" });
+        else {
+          const response = await session().api<{ children?: { archived: string[] } }>(path, { method: "POST", body: { children: true } });
+          for (const child of response.children?.archived ?? []) if (!chosen.has(child)) result.started++;
+        }
+        result.archived.push(id);
+      } catch (error) {
+        result.failed.push({ id, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
+  return result;
+}
+
+export function archiveManyNotice(result: ArchiveManyResult): string {
+  const count = result.archived.length;
+  const done = count === 1 ? "1 session archived" : `${count} sessions archived`;
+  const also = result.started === 0 ? "" : result.started === 1 ? " with 1 session they started" : ` with ${result.started} sessions they started`;
+  return `${done}${also}`;
+}
+
+export function archiveManyError(result: ArchiveManyResult): string | null {
+  if (!result.failed.length) return null;
+  const count = result.failed.length;
+  const archived = result.archived.length;
+  const head = archived === 0 ? "" : `${archived === 1 ? "1 session archived" : `${archived} sessions archived`}. `;
+  return `${head}${count === 1 ? "1 session wasn't archived" : `${count} sessions weren't archived`}: ${result.failed[0]!.message}`;
+}
+
 export const unarchiveNotice = (current: SessionRecord): string => (current.packed ? "Session unarchived, its files unpacked" : "Session unarchived");
 
 export function createSessionActions(options: { session: Accessor<SessionRecord | null>; manages: Accessor<boolean>; backupBlocked: Accessor<boolean>; onChange: () => void;
