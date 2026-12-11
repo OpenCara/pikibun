@@ -31,7 +31,7 @@ import {
 } from "../../shared/src/mesh-offers";
 import { documentKind } from "../../shared/src/sources";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
-import { repositoryFromAddress, sessionSettingNames, type MeshRepository } from "../../shared/src/mesh-workspace";
+import { keptElsewhere, memoryPlace, repositoryFromAddress, sessionSettingNames, workspaceMemoryStore, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
 import { gitProviderHosts, gitProviders, repositoryFullName, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
 import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
@@ -1980,6 +1980,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/shared/view": async ({ query }) => shareAsk(query.get("token"), "view"),
     "GET /api/workspaces/:workspace/memory": async ({ params }) => {
       const held = await state(params.workspace!);
+      const store = workspaceMemoryStore(held.state.settings);
+      if (store.kind !== "database") {
+        return { memory: { instructions: "", memory: "", revision: 0, updatedBy: null, updatedAt: null }, notes: [], pendingNotes: 0,
+          enabled: extensionSwitchOn("piki:memory", workspaceExtensions(held.state)), admin: await manages(held.state), repository: memoryPlace(store) };
+      }
       if (!await client.databaseHome(held.id)) {
         return { memory: { instructions: "", memory: "", revision: 0, updatedBy: null, updatedAt: null }, notes: [], pendingNotes: 0, enabled: false,
           admin: await manages(held.state), database: false };
@@ -1988,10 +1993,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "PUT /api/workspaces/:workspace/memory": async ({ params, body }) => {
       const held = await state(params.workspace!);
+      const store = workspaceMemoryStore(held.state.settings);
+      if (store.kind !== "database") throw new ApiError(409, "refused", keptElsewhere(store));
       return (await databaseAsk(held.id, "memory-update", body)).view;
     },
     "POST /api/workspaces/:workspace/memory/notes": async ({ params, body }) => {
       const held = await state(params.workspace!);
+      const store = workspaceMemoryStore(held.state.settings);
+      if (store.kind !== "database") throw new ApiError(409, "refused", keptElsewhere(store));
       return (await databaseAsk(held.id, "memory-resolve", body)).view;
     },
     "GET /api/workspaces/:workspace/auto-mode": async ({ params }) => {
