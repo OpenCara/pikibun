@@ -13,6 +13,7 @@ import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { MeshEndpoint } from "../packages/shared/src/mesh-endpoint.js";
 import { IROH_RELAYS, PIKIBUN_RELAY, PUBLIC_RELAYS, relayTokens } from "../packages/shared/src/mesh-relays.js";
 import { RelayFollower } from "../packages/shared/src/mesh-relay-policy.js";
+import { MemoryKeep } from "../packages/shared/src/mesh-storage.js";
 import { PIKIBUN_RELAY_TOKEN } from "../packages/shared/src/relay-token.js";
 
 const run = promisify(execFile);
@@ -74,8 +75,8 @@ test("a release writes the token from its secret, and refuses to build without o
   assert.equal(await readFile(out, "utf8"), "kept");
 });
 
-function follower(online: () => boolean, now: () => number) {
-  let opened: "none" | string[] = [...PUBLIC_RELAYS];
+function follower(online: () => boolean, now: () => number, keep?: MemoryKeep, start: "none" | string[] = [...PUBLIC_RELAYS]) {
+  let opened: "none" | string[] = start;
   const reopens: ("none" | string[])[] = [];
   const told: string[] = [];
   const asked: number[] = [];
@@ -85,9 +86,43 @@ function follower(online: () => boolean, now: () => number) {
     online: async (timeoutMs: number) => { asked.push(timeoutMs); return online(); },
   };
   const logs = { workspaces: async () => [{ id: "w1", name: "Team", role: "member" }], store: { workspace: async () => ({ settings: {} }) } };
-  const following = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS], now, probe: async () => true, onlineMs: 25, log: line => { told.push(line); } });
-  return { following, reopens, told, asked, relays: () => opened };
+  const options = { own: () => [...PUBLIC_RELAYS], now, probe: async () => true, onlineMs: 25, log: (line: string) => { told.push(line); }, ...(keep ? { keep } : {}) };
+  const following = new RelayFollower(endpoint as never, logs as never, options);
+  return { following, reopens, told, asked, relays: () => opened, starting: () => RelayFollower.starting(logs as never, options) };
 }
+
+test("a device keeps that relay.pikibun.com didn't let it on, and starts on iroh's next time, until the half hour is up", async () => {
+  let now = 1_000_000;
+  let admitted = false;
+  const keep = new MemoryKeep();
+  const first = follower(() => admitted, () => now, keep);
+  assert.deepEqual(await first.starting(), [PIKIBUN_RELAY], "a device that was never refused starts on relay.pikibun.com");
+  await first.following.check();
+  assert.deepEqual(first.relays(), [...IROH_RELAYS]);
+  assert.match(await keep.read("relays-refused.json") ?? "", /"until":2800000/);
+
+  now += 60_000;
+  const second = follower(() => admitted, () => now, keep, [...IROH_RELAYS]);
+  assert.deepEqual(await second.starting(), [...IROH_RELAYS], "started again, it opens on iroh's at once, not on relay.pikibun.com and then again");
+  await second.following.check();
+  assert.deepEqual([second.relays(), second.reopens, second.asked], [[...IROH_RELAYS], [], []], "and its first check leaves it there, waiting for nothing");
+
+  now += 30 * 60_000;
+  admitted = true;
+  const third = follower(() => admitted, () => now, keep, [...IROH_RELAYS]);
+  assert.deepEqual(await third.starting(), [PIKIBUN_RELAY], "half an hour later it tries relay.pikibun.com again");
+  await third.following.check();
+  assert.deepEqual(third.relays(), [PIKIBUN_RELAY]);
+  assert.equal(await keep.read("relays-refused.json"), undefined, "and forgets the refusal once let on");
+  await keep.write("relays-refused.json", JSON.stringify({ version: 1, until: now + 365 * 24 * 60 * 60_000 }));
+  let later = now;
+  const capped = follower(() => true, () => later, keep);
+  assert.deepEqual((await capped.following.wanted({ probe: false })).relays, [...IROH_RELAYS]);
+  later += 30 * 60_000 + 1;
+  assert.deepEqual((await capped.following.wanted({ probe: false })).relays, [PIKIBUN_RELAY], "a refusal kept for longer than half an hour lasts half an hour from when it is read");
+  await keep.write("relays-refused.json", "not json");
+  assert.deepEqual(await follower(() => true, () => now, keep).starting(), [PIKIBUN_RELAY], "nor does one it can't read");
+});
 
 test("a device relay.pikibun.com doesn't let on falls back to iroh's, says why, and tries relay.pikibun.com again half an hour later", async () => {
   let now = 0;
