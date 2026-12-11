@@ -246,4 +246,101 @@ describe("every session", () => {
     await app.press("id:sessions-row-s1");
     await app.waitFor("id:composer-input");
   });
+
+  const posted = (app: { requests(): { method: string; url: string; body?: string | null }[] }, id: string) =>
+    app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/${id}/archive`);
+  const allSessions = async (network: Record<string, unknown>) => {
+    const app = await open("../TestApp.tsx", { network: server(network), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+    await app.waitFor("id:all-sessions");
+    await app.press("id:all-sessions");
+    await app.waitFor("id:sessions-row-s1");
+    return app;
+  };
+
+  test("selects several sessions the person manages and archives them at once, keeping the ones that failed selected", async () => {
+    const mine = { ...sessionRecord, id: "s3", title: "Tidy the docs" };
+    const theirs = { ...sessionRecord, id: "s5", ownerId: "u2", ownerName: "Grace Hopper", title: "Babbage's notes", permissions: ["read"] };
+    const app = await allSessions({
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, ownerId: "u2", role: "member" }] } },
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, mine, theirs] } },
+      [`POST ${ORIGIN}/api/sessions/s1/archive`]: { body: { ok: true } },
+      [`POST ${ORIGIN}/api/sessions/s3/archive`]: { status: 409, body: { error: { code: "busy", message: "The session is busy" } } },
+    });
+    await app.press("id:sessions-select");
+    await app.waitFor("id:sessions-selection");
+    expect(app.shows("id:sessions-check-s1")).toBe(true);
+    expect(app.shows("id:sessions-check-s5")).toBe(false);
+    await app.press("id:sessions-row-s5");
+    expect(app.shows("id:composer-input")).toBe(false);
+    await app.press("id:sessions-row-s1");
+    await app.press("id:sessions-check-s3");
+    await app.waitFor("text:2 selected");
+
+    app.onDialog(() => "Cancel");
+    await app.press("id:sessions-archive-selected");
+    expect(posted(app, "s1").length + posted(app, "s3").length).toBe(0);
+
+    app.onDialog(dialog => (dialog.title === "Archive 2 sessions?" ? "Archive" : null));
+    await app.press("id:sessions-archive-selected");
+    await app.waitFor("text:1 session archived. 1 session wasn't archived: The session is busy");
+    expect(posted(app, "s1").length).toBe(1);
+    expect(posted(app, "s5").length).toBe(0);
+    expect(app.shows("id:sessions-selection")).toBe(true);
+    expect(app.texts()).toContain("1 selected");
+    await app.press("id:sessions-select-cancel");
+    await app.waitUntil(() => !app.shows("id:sessions-selection"));
+    expect(app.shows("id:sessions-check-s1")).toBe(false);
+  });
+
+  test("asks about the open sessions the selected ones started, and archives a selected child through its selected parent", async () => {
+    const child = { ...sessionRecord, id: "s3", title: "Side task", parentSessionId: "s1" };
+    const other = { ...sessionRecord, id: "s4", title: "Other side task", parentSessionId: "s1" };
+    const app = await allSessions({
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, child, other] } },
+      [`POST ${ORIGIN}/api/sessions/s1/archive`]: { body: { session: sessionRecord, children: { archived: ["s3", "s4"], skipped: 0 } } },
+    });
+    await app.press("id:sessions-select");
+    await app.press("id:sessions-select-all");
+    await app.waitFor("text:3 selected");
+    await app.press("id:sessions-check-s4");
+    await app.waitFor("text:2 selected");
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(`${dialog.title}`); return dialog.title === "Archive 2 sessions?" ? "Archive all" : null; });
+    await app.press("id:sessions-archive-selected");
+    await app.waitFor("text:2 sessions archived with 1 session they started");
+    expect(asked).toEqual(["Archive 2 sessions?"]);
+    expect(posted(app, "s1").map(item => JSON.parse(item.body ?? "{}"))).toEqual([{ children: true }]);
+    expect(posted(app, "s3").length).toBe(0);
+    expect(app.shows("id:sessions-selection")).toBe(false);
+  });
+
+  test("a selected child its parent's archive didn't reach, or whose parent failed, is archived on its own, and what stays open is said", async () => {
+    const child = { ...sessionRecord, id: "s3", title: "Side task", parentSessionId: "s1" };
+    const other = { ...sessionRecord, id: "s4", title: "Other side task", parentSessionId: "s1" };
+    const both = async (parent: unknown) => {
+      const app = await allSessions({
+        [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, child, other] } },
+        [`POST ${ORIGIN}/api/sessions/s1/archive`]: parent,
+        [`POST ${ORIGIN}/api/sessions/s3/archive`]: { body: { session: child, children: { archived: [], skipped: 0 } } },
+      });
+      await app.press("id:sessions-select");
+      await app.press("id:sessions-check-s1");
+      await app.press("id:sessions-check-s3");
+      app.onDialog(dialog => (dialog.title === "Archive 2 sessions?" ? "Archive all" : null));
+      await app.press("id:sessions-archive-selected");
+      return app;
+    };
+
+    const unreached = await both({ body: { session: sessionRecord, children: { archived: [], skipped: 1, unreached: 1 } } });
+    await unreached.waitFor("text:2 sessions archived. 1 you don't manage stays open. 1 host wasn't reached: the sessions they started there stay open");
+    expect(posted(unreached, "s3").length).toBe(1);
+    expect(posted(unreached, "s1").length).toBe(1);
+    unreached.dispose();
+
+    const failed = await both({ status: 409, body: { error: { code: "busy", message: "The session is busy" } } });
+    await failed.waitFor("text:1 session archived. 1 session wasn't archived: The session is busy");
+    expect(posted(failed, "s3").length).toBe(1);
+    expect(failed.texts()).toContain("1 selected");
+    expect(failed.shows("id:sessions-selection")).toBe(true);
+  });
 });
