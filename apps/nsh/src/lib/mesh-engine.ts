@@ -98,6 +98,7 @@ function endpoint(native: NativeEndpoint): MeshTransportEndpoint {
       return { stop: async () => { watching = false; } };
     },
     ...(native.online ? { online: (timeoutMs: number) => native.online!(timeoutMs) } : {}),
+    networkChanged: () => native.networkChanged(),
     connect: async to => connection(await native.connect({ key: to.key, relay: to.relay ?? null, direct: [...to.direct] })),
     async accept() {
       const incoming = await native.accept();
