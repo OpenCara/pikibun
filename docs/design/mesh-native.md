@@ -91,7 +91,7 @@ lines (`apps/nsh-mesh/src/transport.tsx`) turns it into the `MeshTransport` the 
 | A peer's streams | `setMaxConcurrentBiStreams` once a connection is accepted | The same call, and `streams` when the endpoint is opened, which holds from a connection's first stream ([below](#a-peers-streams)) |
 | The path in use | Read from the connection, at once | The same; the adapter wraps it in a promise |
 | An address watch | A callback | A promise that the adapter asks again |
-| A change of network | Nothing to call | `networkChanged()`, which nothing calls yet |
+| A change of network | Nothing to call | `networkChanged()`, which the app calls when it comes back from the background ([below](#the-app-itself)) |
 | Lookup service | `presetMinimal`: none | `presets::Minimal`: none |
 
 ### A peer's streams
@@ -515,7 +515,15 @@ transport the shared endpoint is written to, the mesh's own client, and the door
   stands, unbuilt.
 - **A name is made and taken once within the app's process.** Two copies of the app over one data folder aren't
   held apart.
-- **Its relays are iroh's public ones.** Nothing in the app names others yet.
+- **Its relays are its workspaces'.** It opens its endpoint with the relays its workspaces name, worked out from
+  the logs it keeps before the endpoint opens, so it doesn't open on `relay.pikibun.com` and then again
+  ([relays](../relays.md#a-workspaces-relays)).
+- **It tells iroh when it comes back from the background** (Native Shell's `lifecycle()` leaving `background`):
+  iOS and Android don't tell iroh that the network changed, and a phone that slept, or moved from Wi-Fi to mobile
+  data, may hold connections that no longer carry anything. `MeshEndpoint.networkChanged()` passes that on to the
+  module and marks every connection it holds: before its next use, each is asked a `ping`, and one that doesn't
+  answer within 4 seconds is dropped and the peer dialled again. Without that, a request on such a connection
+  waited out its whole time (15 seconds, 8 for a list of sessions) before the next one dialled again.
 
 Run, on Linux: `pnpm test:mesh-native --app` starts a host with a workspace and a model that needs no key, builds
 the app with the module by opening it once on its first screen, and only then asks the host for a code and drives
@@ -581,7 +589,9 @@ library of GitHub's Ubuntu runner or a newer one.
   files leaves.
 - **A long life.** No endpoint stayed open for hours, went to sleep with a laptop or changed networks. iroh wants to
   be told of a network change where the system doesn't tell it (`Endpoint::network_change`); the module passes that
-  on as `networkChanged()`, and nothing calls it.
+  on as `networkChanged()`, which the app calls only when it comes back from the background, not on a change of
+  network while it is in front. That it helps on a phone is reasoned, not measured: the tests drive it with a
+  connection made to go silent, on one computer.
 - **Bulk transfer.** The largest thing sent was 200 KiB.
 - **A release.** `release-app.yml` builds every package with the module on a pull request, unsigned. No tag was
   pushed with it: signing, notarizing, TestFlight, npm and the app's own update from an older version weren't run.
