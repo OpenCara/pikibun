@@ -29,8 +29,10 @@ name: Release app
 # Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
 # for review (a draft's pushes would each start every platform's build; run it by hand on a draft's branch); so does a
 # run by hand. Each job builds its Rust with huacnlee/cargo, from the crates the last release's run kept in the
-# repository's R2 bucket (.github/actions/cargo): only a run on a tag or on main saves them, so nothing a pull request
-# built reaches a release. They have no release secrets: Android is signed with a throwaway key
+# repository's R2 bucket (.github/actions/cargo): only a run on a tag or on main saves them, and only those have the
+# bucket's write keys (the secrets R2_WRITE_ACCESS_KEY_ID and R2_WRITE_SECRET_ACCESS_KEY of the `rust-cache-write`
+# environment, limited to main and the release tags, and of `release`); a pull request restores with a read-only key
+# (R2_READ_ACCESS_KEY_ID and R2_READ_SECRET_ACCESS_KEY), so nothing it built reaches a release. They have no release secrets: Android is signed with a throwaway key
 # made for the run, so its signing runs as a release's does, macOS is ad hoc signed, and Windows is unsigned.
 #
 # Signing, in the `release` environment, each platform's all or nothing. A tag's run fails for macOS or Android while
@@ -108,7 +110,8 @@ jobs:
     runs-on: windows-latest
     # Long enough for a release's signing request to wait for its approval in SignPath.
     timeout-minutes: 270
-    # The release's secrets only for a release: a pull request's build is unsigned.
+    # The release's secrets only for a release: a pull request's build is unsigned. A job has one environment, so a
+    # tag's run reads the Rust cache's write keys from `release` too, and a run on main from `rust-cache-write`.
     environment: ${{ github.ref_type == 'tag' && 'release' || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'rust-cache-write' || '' }}
     # SignPath downloads the unsigned installer's artifact with this job's GITHUB_TOKEN.
     permissions:

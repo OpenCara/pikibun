@@ -4,7 +4,8 @@ description: >
   repository's R2 bucket, unless that object was restored as it is and the job's builds compiled nothing into it, or
   there are no keys. Only a run on main or on a tag saves: a pull request's run, or one by hand on another branch,
   reads the cache and writes nothing, so what its code built never reaches a release's build. Lists the crates the
-  builds compiled. Runs after the job's builds, with the same R2 inputs.
+  builds compiled. Runs after the job's builds, with the write keys, which only a run on main or a tag has: they are
+  secrets of the rust-cache-write environment.
 
 inputs:
   r2-endpoint:
@@ -14,10 +15,10 @@ inputs:
     description: The bucket (the variable R2_BUCKET).
     required: false
   r2-access-key-id:
-    description: The bucket's S3 access key (the secret R2_ACCESS_KEY_ID).
+    description: The bucket's S3 write access key (the rust-cache-write environment's secret R2_WRITE_ACCESS_KEY_ID).
     required: false
   r2-secret-access-key:
-    description: The bucket's S3 secret key (the secret R2_SECRET_ACCESS_KEY).
+    description: The bucket's S3 write secret key (the rust-cache-write environment's secret R2_WRITE_SECRET_ACCESS_KEY).
     required: false
 
 runs:

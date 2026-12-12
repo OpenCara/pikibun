@@ -28,12 +28,14 @@ inputs:
     required: false
   r2-access-key-id:
     description: >
-      The bucket's S3 access key (the secret R2_ACCESS_KEY_ID). Without it, as in a fork's pull request, which gets no
-      secrets, the job builds with nothing cached. A pull request from a branch of this repository restores with it
-      and saves nothing.
+      The bucket's S3 access key: the secret R2_WRITE_ACCESS_KEY_ID of the rust-cache-write environment where the job
+      has it (a run on main or a tag), otherwise the read-only R2_READ_ACCESS_KEY_ID. Without either, as in a fork's
+      pull request, which gets no secrets, the job builds with nothing cached. A pull request from a branch of this
+      repository restores with the read-only key and can't write the bucket.
     required: false
   r2-secret-access-key:
-    description: The bucket's S3 secret key (the secret R2_SECRET_ACCESS_KEY).
+    description: >
+      The bucket's S3 secret key: R2_WRITE_SECRET_ACCESS_KEY where the job has it, otherwise R2_READ_SECRET_ACCESS_KEY.
     required: false
 
 runs:
@@ -149,7 +151,9 @@ runs:
     # The registry's index and the fork's builds of the dependencies, one zstd tarball an object, cargo/<key>.tar.zst:
     # the job's own key, or else the newest of the job's name. The keys reach this step and the save alone, never the
     # build's steps, whose build scripts could read them. Only runs on main or a tag save (.github/actions/cargo/save),
-    # so a pull request's run restores what those built and writes nothing a release could restore. The bucket deletes an object 14 days after it was
+    # and only those have the write keys, which are secrets of the rust-cache-write environment (its deployment
+    # branches are main and the release tags): a pull request's run restores with a read-only key what those built and
+    # can't write anything a release could restore. The bucket deletes an object 14 days after it was
     # written; restoring a job's own key copies the object onto itself, which counts as writing it, so only a cache no
     # job used for 14 days goes. The save stores the job's key again when its builds compiled crates into shared-deps
     # all the same, and lists them in the job's log and summary.
