@@ -17,12 +17,18 @@ export const backupLimits = {
   iterations: { made: 600_000, fewest: 100_000, most: 10_000_000 },
   saltBytes: { made: 16, fewest: 16, most: 64 },
   ivBytes: 12,
+  keys: 64,
 } as const;
 
 export interface BackupLog {
   log: string;
   kind: LogKindName;
   entries: unknown[];
+}
+
+export interface BackupKey {
+  key: string;
+  madeAt: string;
 }
 
 export interface PersonBackup {
@@ -32,6 +38,7 @@ export interface PersonBackup {
   madeBy: string;
   logs: BackupLog[];
   preferences?: KeptPreferences;
+  backupKeys?: BackupKey[];
 }
 
 export interface KeptBackup {
@@ -51,7 +58,8 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const SEALED_KEYS = ["cipher", "format", "kdf", "sealed", "version"];
 const CONTENT_KEYS = ["logs", "madeAt", "madeBy", "person", "recoveryCode", "version"];
-const WITH_PREFERENCES = ["logs", "madeAt", "madeBy", "person", "preferences", "recoveryCode", "version"];
+const OPTIONAL_KEYS = ["backupKeys", "preferences"];
+const BACKUP_KEY = /^[A-Za-z0-9_-]{43}$/;
 
 function owned(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const copy = new Uint8Array(new ArrayBuffer(bytes.length));
@@ -70,6 +78,21 @@ function exactly(value: Record<string, unknown>, keys: readonly string[]): boole
 
 function notBackup(): never {
   throw new MeshError(400, "That isn't a Pikibun backup, or it was cut short");
+}
+
+export function parseBackupKeys(value: unknown): BackupKey[] | undefined {
+  if (!Array.isArray(value) || value.length > backupLimits.keys) return undefined;
+  const seen = new Set<string>();
+  const keys: BackupKey[] = [];
+  for (const item of value) {
+    const input = record(item);
+    if (!input || !exactly(input, ["key", "madeAt"]) || typeof input.key !== "string" || !BACKUP_KEY.test(input.key) || fromBase64url(input.key).length !== 32
+      || typeof input.madeAt !== "string" || !ISO_TIME.test(input.madeAt)) return undefined;
+    if (seen.has(input.key)) continue;
+    seen.add(input.key);
+    keys.push({ key: input.key, madeAt: input.madeAt });
+  }
+  return keys;
 }
 
 export function backupPassphrase(passphrase: string): string {
@@ -146,10 +169,12 @@ export function parsePersonBackup(value: unknown): PersonBackup {
   const input = record(value);
   const invalid = (): never => { throw new MeshError(400, "That backup's contents aren't what a backup holds"); };
   const given = input ? Object.fromEntries(Object.entries(input).filter(([, item]) => item !== undefined)) : undefined;
-  if (!given || !(exactly(given, CONTENT_KEYS) || exactly(given, WITH_PREFERENCES)) || given.version !== BACKUP_VERSION) invalid();
+  if (!given || !CONTENT_KEYS.every(key => key in given) || Object.keys(given).some(key => !CONTENT_KEYS.includes(key) && !OPTIONAL_KEYS.includes(key)) || given.version !== BACKUP_VERSION) invalid();
   const { person, recoveryCode, madeAt, madeBy, logs } = given!;
   const preferences = given!.preferences === undefined ? undefined : parseKeptPreferences(given!.preferences);
   if (given!.preferences !== undefined && !preferences) invalid();
+  const backupKeys = given!.backupKeys === undefined ? undefined : parseBackupKeys(given!.backupKeys);
+  if (given!.backupKeys !== undefined && !backupKeys) invalid();
   if (typeof person !== "string" || !OPERATION_ID.test(person) || typeof recoveryCode !== "string" || !normalRecoveryCode(recoveryCode)) invalid();
   if (typeof madeAt !== "string" || !ISO_TIME.test(madeAt) || typeof madeBy !== "string" || !IDENTITY_KEY.test(madeBy)) invalid();
   if (!Array.isArray(logs) || !logs.length || logs.length > backupLimits.logs) invalid();
@@ -164,7 +189,7 @@ export function parsePersonBackup(value: unknown): PersonBackup {
   if (!parsed.some(item => item.log === person && item.kind === "user")) invalid();
   return {
     person: person as string, recoveryCode: groupedRecoveryCode(recoveryCode as string), madeAt: madeAt as string, madeBy: madeBy as string, logs: parsed,
-    ...(preferences && Object.keys(preferences).length ? { preferences } : {}),
+    ...(preferences && Object.keys(preferences).length ? { preferences } : {}), ...(backupKeys?.length ? { backupKeys } : {}),
   };
 }
 

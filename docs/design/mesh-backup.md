@@ -26,6 +26,11 @@ backup is one file that holds all of it, and a passphrase that keeps it from who
   log, and a host keeps nothing it can't judge.
 - **Their private preferences**, as the device that makes it keeps them, where it keeps any: an optional field,
   added by [7c](mesh-preferences.md#in-the-backup), in a file that is still version 1.
+- **The backup keys of their hosts** (`backupKeys`, at most 64, each 32 bytes and when it was made), which open the
+  session backups those hosts saved in a folder or a bucket: the making host's own and those it was restored with on
+  the command line, and those of the person's hosts that are up in the app. Another optional field of version 1
+  (#752, [why](mesh-e2ee.md#where-it-isnt-worst-first)); a host restored from the backup keeps them, and brings those
+  backups in with `pikibun mesh backups bring`.
 - **Nothing else.** No device key: restoring enrols a new device rather than copying one. No credential, session or
   a host's settings.
 

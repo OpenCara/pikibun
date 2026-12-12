@@ -433,7 +433,10 @@ person's own hosts, the owner decided (#750, from finding 108 of the architectur
   `credentials-sync`, `github-device*`), MCP servers and document accounts, which keep what they signed in with
   (`mcp*`, `source*`), claims (`claim-github`, `claims-check`), bundles (`bundle-put`), the host's settings
   (`host-config`, `host-model`, `host-grant`, `host-grant-remove`, `host-extension`, `host-storage`), accounts
-  (`account`, `account-backup`) and former sessions (`former-sessions`, `former-bring`). The web app still shows
+  (`account`, `account-backup`), former sessions (`former-sessions`, `former-bring`), and the backup keys that open
+  the session backups a host saved in a folder or a bucket (`backup-keys`): a script in the page that had one would
+  read those backups straight from the folder or the bucket, with no host asked again ([why they go into a person's
+  backup](mesh-e2ee.md#where-it-isnt-worst-first)); a backup of the person made in a browser holds none. The web app still shows
   those screens and says what the host answered: Git accounts show the refusal rather than call the hosts
   unreachable; other lists come out empty, such as no verified GitHub names among a workspace's members, since
   `claims-check` is refused too. The decision lets the person allow a

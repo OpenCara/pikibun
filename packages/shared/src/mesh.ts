@@ -96,7 +96,7 @@ export interface MeshBody {
 }
 
 export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "host-extension", "bundle-put",
-  "backups", "backup-take", "backup-hand", "backup-remove", "host-storage", "claim-github", "claims-check", "github-device", "github-device-check",
+  "backups", "backup-take", "backup-hand", "backup-remove", "backup-keys", "host-storage", "claim-github", "claims-check", "github-device", "github-device-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
   "sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish",
   "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup", "former-sessions", "former-bring"] as const;
@@ -105,7 +105,7 @@ export type MeshOwnAction = (typeof meshOwnActions)[number];
 export const browserOwnActions: Readonly<Record<MeshOwnAction, boolean>> = Object.freeze({
   "credentials": false, "credential-add": false, "credential-remove": false, "credential-repositories": false, "credentials-sync": false,
   "host": true, "host-config": false, "host-model": false, "host-directories": true, "host-grant": false, "host-grant-remove": false, "host-extension": false, "bundle-put": false,
-  "backups": true, "backup-take": true, "backup-hand": true, "backup-remove": true, "host-storage": false, "claim-github": false, "claims-check": false, "github-device": false, "github-device-check": false,
+  "backups": true, "backup-take": true, "backup-hand": true, "backup-remove": true, "backup-keys": false, "host-storage": false, "claim-github": false, "claims-check": false, "github-device": false, "github-device-check": false,
   "mcp": false, "mcp-add": false, "mcp-remove": false, "mcp-discover": false, "mcp-read-only": false, "mcp-sign-in": false, "mcp-sign-in-finish": false,
   "sources": false, "source-connect": false, "source-remove": false, "source-resolve": false, "source-sign-in": false, "source-sign-in-finish": false,
   "notify-config": true, "notify-preferences": true, "notify-subscribe": true, "notify-unsubscribe": true, "notify-test": true, "preferences": true,

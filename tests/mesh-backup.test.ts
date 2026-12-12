@@ -4,6 +4,7 @@ import { chmod, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { HostBackups } from "../apps/runner/src/mesh/backups.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
@@ -108,6 +109,16 @@ test("a backup is sealed with a passphrase: nothing of it shows, and any change 
   await assert.rejects(sealBackup({ ...made, logs: [] }, PASSPHRASE, { iterations: FEWEST }), refused(400));
   await assert.rejects(sealBackup({ ...made, logs: [{ log: "W".repeat(43), kind: "workspace", entries: [{}] }] }, PASSPHRASE, { iterations: FEWEST }), refused(400), "a backup holds its person's log");
   assert.throws(() => parsePersonBackup({ ...made, version: 1, extra: true }), refused(400));
+  const backupKeys = [{ key: Buffer.alloc(32, 1).toString("base64url"), madeAt: "2026-12-01T10:00:00.000Z" }, { key: Buffer.alloc(32, 2).toString("base64url"), madeAt: "2026-12-02T10:00:00.000Z" }];
+  const withKeys = await sealBackup({ ...made, backupKeys }, PASSPHRASE, { iterations: FEWEST });
+  assert.ok(!withKeys.includes(backupKeys[0]!.key), "the backup keys of a person's hosts are sealed with the rest");
+  assert.deepEqual((await openBackup(withKeys, PASSPHRASE)).backupKeys, backupKeys);
+  assert.deepEqual(parsePersonBackup({ ...made, version: 1, backupKeys: [...backupKeys, backupKeys[0]] }).backupKeys, backupKeys, "each key once");
+  assert.equal(parsePersonBackup({ ...made, version: 1, backupKeys: [] }).backupKeys, undefined);
+  for (const invalid of [[{ key: "short", madeAt: backupKeys[0]!.madeAt }], [{ ...backupKeys[0], more: 1 }], [{ key: backupKeys[0]!.key, madeAt: "yesterday" }], "keys",
+    Array.from({ length: backupLimits.keys + 1 }, (_, index) => ({ key: Buffer.alloc(32, index).toString("base64url"), madeAt: backupKeys[0]!.madeAt }))]) {
+    assert.throws(() => parsePersonBackup({ ...made, version: 1, backupKeys: invalid }), refused(400), JSON.stringify(invalid).slice(0, 80));
+  }
   assert.equal(parsePersonBackup({ ...made, version: 1, recoveryCode: made.recoveryCode.toLowerCase().replaceAll("-", " ") }).recoveryCode, made.recoveryCode);
 });
 
@@ -233,6 +244,35 @@ test("the command line writes a backup and restores it, onto a host that isn't r
   assert.equal(running.logs.device, (await running.logs.me()).state.devices.at(-1)!.key, "the running host made itself the device");
   assert.equal((await running.logs.me()).person, laptop.person);
   assert.deepEqual((await running.logs.workspaces()).map(item => item.id), [ws]);
+});
+
+test("a person's backup holds their host's backup key, and a host restored from it brings in the session backups that host saved in a folder", bounded, async t => {
+  const [first, fresh, files] = await Promise.all([temporary(t), temporary(t), temporary(t)]);
+  const folder = join(files, "shared");
+  const file = join(files, "ana.pikibun-backup");
+  const run = async (directory: string, ...args: string[]) => {
+    let output = "";
+    await meshMain([...args, "--state-dir", directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => { output += text; }, 20_000, () => Promise.resolve(`${PASSPHRASE}\n`));
+    return output;
+  };
+  await run(first, "create", "Team");
+  assert.doesNotMatch(await run(first, "backup", file), /backup key/, "a host that sealed no session backup has no key to give");
+  await run(first, "storage", "folder", folder);
+  const kept = await new HostBackups(join(first, "mesh")).put({ sessionId: "s1", workspace: "W".repeat(43), owner: "P".repeat(43), title: "Fix the parser", createdAt: "2026-12-01T10:00:00.000Z",
+    from: "D".repeat(43) }, Buffer.from("the session"));
+  assert.match(await run(first, "backup", file), /It holds the backup key this host keeps, which opens? the session backups sealed with them/);
+  const opened = await openBackup(await readFile(file, "utf8"), PASSPHRASE);
+  assert.deepEqual(opened.backupKeys, await new HostBackups(join(first, "mesh")).keys());
+  const codeFile = join(files, "recovery.txt");
+  await writeFile(codeFile, `${opened.recoveryCode}\n`, { mode: 0o600 });
+
+  assert.match(await run(fresh, "restore", file), /It holds 1 backup key of your hosts, which this host keeps now: set the folder or the S3 bucket/);
+  await assert.rejects(run(fresh, "backups", "bring"), /own state/);
+  await run(fresh, "storage", "folder", folder);
+  assert.match(await run(fresh, "backups", "bring"), /with 1 backup key: 1 backup listed there, 1 of them new to this host\.\n"pikibun mesh backups" lists them/);
+  assert.match(await run(fresh, "backups"), /^Fix the parser\n/);
+  assert.equal(Buffer.from((await new HostBackups(join(fresh, "mesh")).read(kept.id))!.bytes).toString(), "the session");
+  assert.match(await run(fresh, "backup", join(files, "again.pikibun-backup"), "--recovery-code-file", codeFile), /It holds the backup key this host keeps/, "and a backup made on the restored host carries it on");
 });
 
 test("an app makes a backup with the recovery code it keeps, and another app restores it", bounded, async t => {
