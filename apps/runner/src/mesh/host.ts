@@ -45,6 +45,7 @@ export function localRelaysAllowed(env: string | undefined = process.env[LOCAL_R
 export interface HostMeshOptions {
   relays?: MeshRelays;
   localRelays?: boolean;
+  relayChangeMs?: number;
   bind?: string;
   iroh?: Iroh;
   name?: string;
@@ -232,6 +233,7 @@ export class HostMesh {
       mesh.#relays = new RelayFollower(endpoint, logs, {
         own: () => own,
         place: { local: options.localRelays ?? localRelaysAllowed(), ...(served ? { trusted: [served.url] } : {}) },
+        ...(options.relayChangeMs === undefined ? {} : { changeMs: options.relayChangeMs }),
         arrange: chosen => (served && chosen.includes(served.url) ? ownRelayFirst(served.url, chosen) : chosen),
         log: hooks.log ?? stderrLine, probe: url => relayAnswers(url),
         report: (context, error) => mesh.#failures.report(context, error),

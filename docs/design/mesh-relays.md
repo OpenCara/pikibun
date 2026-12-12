@@ -330,10 +330,19 @@ whole workspace is what keeps its members reaching each other through the same r
 - **Every device follows it** (`RelayFollower`, `packages/shared/src/mesh-relay-policy.ts`): a host (`HostMesh`),
   an app or a browser (`MeshClient`), but not the console, read the relays named by every workspace in which their
   person has a role, at start, whenever a pull brings a change, and every 30 seconds, and open their endpoint again
-  with them where they differ from what it has. Where the endpoint is busy it tries again five seconds later. Where
-  iroh can't open with them, it keeps the relays it has and tries that list again a minute later, then two, four, up
-  to half an hour, not at every pass: each try drops every connection (finding 144 of
-  [#654](https://github.com/OpenCara/pikibun/issues/654)); another list is tried at once. A check
+  with them where they differ from what it has. Where the endpoint is busy it tries again five seconds later.
+  **A change is followed at most once every five minutes** (`CHANGE_MS`; finding 142, part 4, of
+  [#654](https://github.com/OpenCara/pikibun/issues/654)): opening the endpoint again drops every connection, and
+  nothing limits how often an owner or admin changes the list. A change seen within five minutes of the last one the
+  endpoint made is held, the device says so once, and it is followed when the five minutes are up, with the list the
+  workspaces name then, so the latest wins; the follower's timer comes back at that moment rather than at its next
+  30 seconds. These aren't held: the first follow after the device starts, one away from relays the endpoint isn't
+  connected to (`MeshEndpoint.online`, asked for a second), one to iroh's relays where `relay.pikibun.com` doesn't
+  answer or didn't let the device on. Taking the relay a code names, until the device holds a workspace, doesn't start the
+  five minutes.
+  Where iroh can't open with them, it keeps the relays it has and tries that list again five minutes later, then ten,
+  twenty, up to half an hour, not at every pass: each try drops every connection (finding 144), and counts as a
+  change, so another list waits for the five minutes after it too. A check
   asked for while another runs runs once more after it, so a change that pass read too early for isn't left for the
   next tick.
 - **Several workspaces, several lists. Proposed**: a device uses every relay
