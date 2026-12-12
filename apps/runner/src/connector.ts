@@ -262,6 +262,7 @@ export class LocalConnector {
           platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(gpu ? { gpu } : {}), ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
           grants: await settings.grants(), ...(extensions ? { extensions: extensions.describedReport() } : {}),
           ...(this.takesExtensionModels() ? { extensionModels: true as const } : {}), ...(this.takesModelCalls() ? { modelCalls: true as const } : {}),
+          extensionFileWorkspaces: true,
         };
       },
       config: () => settings.config(),
@@ -304,7 +305,7 @@ export class LocalConnector {
       ...(this.settings ? { host: { config: () => this.settings!.config(), disabled: () => this.settings!.disabled() } } : {}),
       ...(cache ? { repositoryCache: cache } : {}),
       ...(this.hostExtensions ? { extensions: this.meshExtensions(this.hostExtensions) } : {}),
-      ...(this.tunnels && this.tunnel ? { tunnels: { open: (socket, signal, access) => this.tunnels!.open(socket, signal, access), status: () => this.tunnel?.status() } } : {}),
+      ...(this.tunnels && this.tunnel ? { tunnels: { open: (socket, signal, access, desktop) => this.tunnels!.open(socket, signal, access, desktop), status: () => this.tunnel?.status() } } : {}),
     }, authority));
     try {
       return await HostMesh.start(this.directory, { served, ...(this.settings && !options.sessions ? { host: this.hostFacet(this.settings, sandboxed) } : {}), ...options, sessions },

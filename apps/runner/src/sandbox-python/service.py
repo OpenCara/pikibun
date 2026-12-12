@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 import json
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -15,6 +16,7 @@ PYTHON_PROGRAMS = ('python3', 'pip', 'pip3', 'uv', 'uvx', 'poetry', 'pytest')
 PYTHON_ENVIRONMENT = 'NO_COLOR=1 PIP_NO_INPUT=1 PIP_DISABLE_PIP_VERSION_CHECK=1 POETRY_NO_INTERACTION=1 UV_NO_PROGRESS=1'
 MARK = '\x1epikibun-service '
 DESKTOP = '/opt/pikibun/desktop/pikibun-desktop'
+SECRET_VARIABLE = 'PIKIBUN_DESKTOP_SECRET'
 MAX_CONNECTIONS = 256
 RELAY_DRAIN_SECONDS = 60
 REAPER_SOURCE = r'''
@@ -51,6 +53,7 @@ def launch(spec: Dict[str, Any], node_bin: Optional[str], desktop_driver: str = 
     program = spec.get('program')
     directory = os.path.abspath(spec.get('directory') or '.')
     env = dict(os.environ)
+    env.pop(SECRET_VARIABLE, None)
     first: List[str] = []
     if program in NODE_PROGRAMS:
         fixed = NODE_ENVIRONMENT
@@ -68,7 +71,10 @@ def launch(spec: Dict[str, Any], node_bin: Optional[str], desktop_driver: str = 
         name, value = item.split('=', 1)
         env[name] = value
     env['PATH'] = ':'.join(first + [os.environ.get('PATH') or '/usr/bin:/bin', '/usr/local/bin'])
-    return desktop(spec, [str(program)] + [str(arg) for arg in spec.get('args') or []], desktop_driver), directory, env
+    argv = desktop(spec, [str(program)] + [str(arg) for arg in spec.get('args') or []], desktop_driver)
+    if spec.get('desktop') is not None:
+        env[SECRET_VARIABLE] = secrets.token_urlsafe(32)
+    return argv, directory, env
 
 
 def desktop(spec: Dict[str, Any], argv: List[str], driver: str = DESKTOP) -> List[str]:
@@ -300,7 +306,10 @@ def supervise(argv: List[str], directory: str, env: Dict[str, str], spec: Dict[s
         stop_group(process)
         notice('error', message='could not listen for the tunnel: %s' % (error.strerror or error))
         return 1
-    notice('ready', port=port)
+    if SECRET_VARIABLE in env:
+        notice('ready', port=port, desktop=env[SECRET_VARIABLE])
+    else:
+        notice('ready', port=port)
     while process.poll() is None:
         if stopping:
             stop_group(process)

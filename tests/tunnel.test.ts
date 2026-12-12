@@ -10,7 +10,7 @@ import { join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseHostTunnelConfig, parseHostTunnelStatus, quickTunnelUrl, serviceOutputLimits, tunnelUnavailableReason,
   tunnelUnavailableText, validTunnelUrl, tunnelAddress, tunnelLinkHeld, withoutTunnelSecret, withoutTunnelSecrets, type SessionTunnelReport } from "../packages/shared/src/tunnel.js";
-import { gatedLink, TUNNEL_FRAME_COOKIE, tunnelGateToken } from "../apps/runner/src/tunnel-gate.js";
+import { createTunnelGate, gatedLink, TUNNEL_DESKTOP_COOKIE, TUNNEL_FRAME_COOKIE, tunnelGateToken } from "../apps/runner/src/tunnel-gate.js";
 import { serveCommand, tunnelRequest } from "../apps/runner/src/tunnel-command.js";
 import { pinServiceSocket, SERVICE_MARK, SessionService, serviceLimits, serviceShellCommand, type ServiceExit, type ServiceProcess } from "../apps/runner/src/session-service.js";
 import { SessionTunnel } from "../apps/runner/src/session/tunnel.js";
@@ -183,6 +183,103 @@ test("a session service keeps its last lines, says when its port answers, and st
   assert.equal(chatty.lines()[0], `line ${100 - serviceOutputLimits.lines + 1}`);
   await chatty.stop("closed");
   await assert.rejects(SessionService.start({ start: async () => { throw new Error("Sandbox is closed"); }, lifetimeMs: 60_000 }), /Sandbox is closed/);
+});
+
+test("a desktop's secret comes from its service's ready notice, never from the program's output, and goes to the tunnel opened for it", async () => {
+  const secret = "Abc_def-0123456789abcdefghijklmnopqrstuvwxy";
+  const desktop = fakeProcess();
+  const service = await SessionService.start({ start: desktop.start, lifetimeMs: 60_000 });
+  desktop.print(`pikibun-service {"kind":"ready","port":6080,"desktop":"forged-by-the-program-0000000"}\n`);
+  desktop.print(`${SERVICE_MARK}{"port":6080,"desktop":"${secret}","kind":"ready"}\n`);
+  await service.ready;
+  assert.equal(service.desktopSecret, secret);
+  assert.deepEqual(service.lines(), ['pikibun-service {"kind":"ready","port":6080,"desktop":"forged-by-the-program-0000000"}'], "the notice itself is never shown");
+  await service.stop("stop");
+  for (const value of ["short", 5, "has spaces in it, which no token has", "x".repeat(300)]) {
+    const odd = fakeProcess();
+    const started = await SessionService.start({ start: odd.start, lifetimeMs: 60_000 });
+    odd.print(`${SERVICE_MARK}${JSON.stringify({ kind: "ready", port: 6080, desktop: value })}\n`);
+    await started.ready;
+    assert.equal(started.desktopSecret, undefined, String(value));
+    await started.stop("stop");
+  }
+
+  const opened: (string | undefined)[] = [];
+  const sessionTunnel = new SessionTunnel({
+    startService: async (serve, onOutput) => {
+      const process = fakeProcess();
+      const started = await process.start(onOutput);
+      setTimeout(() => process.print(`${SERVICE_MARK}${JSON.stringify({ port: serve.port, ...(serve.desktop ? { desktop: secret } : {}), kind: "ready" })}\n`), 5);
+      return started;
+    },
+    openTunnel: async (_signal, _access, given) => { opened.push(given); return fakeTunnel().tunnel; },
+    lifetimeMs: async () => 60_000,
+    report: async () => {},
+    recheck: async () => {},
+  });
+  await sessionTunnel.start({ program: "python3", args: ["gui.py"], port: 6080, desktop: { width: 1280, height: 800 } }, "test:alice");
+  await sessionTunnel.start({ program: "node", args: ["server.js"], port: 4173 }, "test:alice");
+  await sessionTunnel.close();
+  assert.deepEqual(opened, [secret, undefined], "only a desktop's tunnel learns a secret");
+  assert.ok(!JSON.stringify(sessionTunnel.status()).includes(secret));
+});
+
+test("a desktop's tunnel hands the desktop its secret as a cookie of the request, gated or public, which no browser ever holds or can forge", async t => {
+  const root = await directory(t, "desktop-gate");
+  const socket = shortSocket(join(root, "desktop.sock"));
+  const service: Server = createServer((request, response) => response.end(`cookie=${request.headers.cookie ?? ""}`));
+  service.on("upgrade", (request, upgraded) => {
+    upgraded.end(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Seen-Cookie: ${request.headers.cookie ?? ""}\r\n\r\n`);
+  });
+  await new Promise<void>(resolve => service.listen(socket, resolve));
+  t.after(() => new Promise<void>(resolve => service.close(() => resolve())));
+  const secret = "Abc_def-0123456789abcdefghijklmnopqrstuvwxy";
+  let gates = 0;
+  const gate = async (token: string | undefined) => {
+    const server = createTunnelGate(socket, token, () => {}, secret);
+    const path = shortSocket(join(root, `gate-${gates++}.sock`));
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, resolve); });
+    t.after(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
+    return path;
+  };
+  const get = (gatePath: string, path: string, cookie?: string) => new Promise<{ status: number; body: string; cookies: string[] }>((resolve, reject) => {
+    const request = httpRequest({ socketPath: gatePath, path, headers: cookie ? { Cookie: cookie } : {} }, response => {
+      let body = "";
+      response.on("data", chunk => { body += chunk; });
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, body, cookies: response.headers["set-cookie"] ?? [] }));
+    });
+    request.on("error", reject);
+    request.end();
+  });
+  const upgrade = async (gatePath: string, path: string, cookie: string) => {
+    const { connect } = await import("node:net");
+    const client = connect({ path: gatePath });
+    let answer = "";
+    client.on("data", chunk => { answer += chunk; });
+    client.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${cookie ? `Cookie: ${cookie}\r\n` : ""}\r\n`);
+    await new Promise(resolve => client.once("close", resolve));
+    return answer;
+  };
+  const desktopCookie = `${TUNNEL_DESKTOP_COOKIE}=${secret}`;
+  const seen = (cookie: string) => new RegExp(`^HTTP/1\\.1 101[^]*\r\nX-Seen-Cookie: ${cookie}\r\n`);
+
+  const token = tunnelGateToken();
+  const gated = await gate(token);
+  assert.equal((await get(gated, "/vnc.html")).status, 401, "the gate still admits only the link's holders");
+  const page = await get(gated, "/vnc.html", `theme=dark; pikibun_tunnel=${token}; ${TUNNEL_DESKTOP_COOKIE}=forged`);
+  assert.equal(page.body, `cookie=theme=dark; ${desktopCookie}`, "the desktop gets the secret, and never a browser's own pikibun_desktop");
+  const opened = await get(gated, `/?pikibun_tunnel=${token}`);
+  assert.equal(opened.status, 303);
+  assert.ok(!opened.cookies.some(cookie => cookie.includes(secret)), "the browser is never given it");
+  assert.match(await upgrade(gated, "/websockify", `${TUNNEL_DESKTOP_COOKIE}=${secret}`), /^HTTP\/1\.1 401 /, "nor does holding it get anyone past the gate");
+  assert.match(await upgrade(gated, "/websockify", `pikibun_tunnel=${token}`), seen(desktopCookie));
+  assert.match(await upgrade(gated, `/websockify?pikibun_tunnel=${token}`, `${TUNNEL_DESKTOP_COOKIE}=forged; a=1`), seen(`a=1; ${desktopCookie}`));
+
+  const open = await gate(undefined);
+  assert.equal((await get(open, "/vnc.html")).body, `cookie=${desktopCookie}`, "a public desktop's tunnel lets anyone in, and passes the secret too");
+  const kept = await get(open, "/?pikibun_tunnel=anything");
+  assert.equal(kept.status, 200, "with no link, the gate's own parameter means nothing");
+  assert.match(await upgrade(open, "/websockify", `${TUNNEL_DESKTOP_COOKIE}=forged`), seen(desktopCookie));
 });
 
 function fakeTunnel(url = "https://test-tunnel.trycloudflare.com") {

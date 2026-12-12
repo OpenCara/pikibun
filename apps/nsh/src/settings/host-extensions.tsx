@@ -170,7 +170,7 @@ const info = (
     <Note>Where an extension runs in the session's sandbox, its tool calls run for anyone who may send the session messages. Elsewhere they run for you and members granted host commands; for everyone else only if you let every session run them here. Nobody approves each call.</Note>
     <Note>Require an extension of every session to run it on this host whatever each workspace chose, yours included, with the settings you give it here. While this host can't run one you require, its sessions take no messages.</Note>
     <Note>An extension that registers model providers offers its models here only once you tick Provide models on it. Its code then runs in this host's connector, as your OS user and outside any sandbox, and its models join this host's list, where you turn them on or off like the others. Sign in to such a provider with Pi on the host first.</Note>
-    <Note>An extension that reads a file of its own, such as pi-web-access's web-search.json, finds none of yours in the sandbox. Share it under Files shared with extensions: in sandboxed Linux sessions its process reads it, read-only, and the agent's commands don't. Every such session on this host gets it, members' sessions in every workspace it serves included, so their messages use the keys in it. Only the path leaves this host.</Note>
+    <Note>An extension that reads a file of its own, such as pi-web-access's web-search.json, finds none of yours in the sandbox. Share it under Files shared with extensions: in sandboxed Linux sessions its process reads it, read-only, and the agent's commands don't. Your own sessions on this host get it, or, where you name workspaces, every session of those, members' included, so their messages use the keys in it. Only the path leaves this host.</Note>
   </View>
 );
 
@@ -285,10 +285,17 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
   }
   const sharedFiles = () => config()?.extensionFiles;
   const sharing = signal(false);
+  const scopesFiles = () => props.connector.capabilities.extensionFileWorkspaces === true;
+  const workspaceNames = (ids: readonly string[]) => ids.map(id => data()?.workspaces.find(workspace => workspace.id === id)?.name ?? `workspace ${id.slice(0, 8)}`).join(", ");
+  const fileScope = (file: ExtensionFile) => (!scopesFiles() ? "every sandboxed session on this host, in every workspace, until its connector is updated (npx pikibun@latest connect)"
+    : file.workspaces?.length ? `every session of ${workspaceNames(file.workspaces)}, members' included` : "your own sessions only");
   const saveSharedFiles = (next: ExtensionFile[], message: string) => action.run(async () => { await patchConfig({ extensionFiles: next }); props.refresh(); }, message);
   async function shareFile(file: ExtensionFile) {
+    const who = !scopesFiles() ? `In sandboxed sessions on ${props.connector.name}, in every workspace, as its connector predates choosing them,`
+      : file.workspaces?.length ? `In sandboxed sessions on ${props.connector.name} of ${workspaceNames(file.workspaces)}, members' included, so their messages use what it holds,`
+      : `In your own sandboxed sessions on ${props.connector.name}, not other members',`;
     if (!await confirm({ title: `Share ${file.path} with ${file.extension}?`, confirmLabel: "Share",
-      message: `In sandboxed sessions on ${props.connector.name}, in every workspace, ${file.extension}'s process can read this file, read-only, at ~/${file.target}, and so can the session's other installed extensions. The agent's own commands can't. Its contents stay on the host. Share only what that extension needs, never Pi's auth.json.` })) return;
+      message: `${who} ${file.extension}'s process can read this file, read-only, at ~/${file.target}, and so can the session's other installed extensions. The agent's own commands can't. Its contents stay on the host. Share only what that extension needs, never Pi's auth.json.` })) return;
     if (await saveSharedFiles([...(sharedFiles() ?? []), file], `Shared: sandboxed sessions on this host give it to ${file.extension} from its next start, within a minute.`)) sharing.set(false);
   }
   const installedSources = () => new Set(report()?.installed.map(item => item.source) ?? []);
@@ -386,13 +393,13 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
         </Each>
         <If when={owner() && sharedFiles() !== undefined}>
           <Row testID="host-extension-files" leading={<Icon name="file" size={16} color={palette().muted} />} title="Files shared with extensions"
-            hint={sharedFiles()!.length ? "Each one, read-only, in that extension's process in every sandboxed session on this host, whichever workspace or member it is for; never in the agent's commands"
+            hint={sharedFiles()!.length ? `Each one, read-only, in that extension's process in the sandboxed sessions it names; never in the agent's commands${scopesFiles() ? "" : ". This host's connector predates choosing them: it gives each to every sandboxed session, in every workspace, until it is updated (npx pikibun@latest connect)"}`
               : "An extension that reads its settings from a file, such as pi-web-access's web-search.json, gets it in sandboxed sessions only once you share it here"}
             trailing={<Button small variant="outline" icon="plus" label="Share a file" testID="share-extension-file"
               disabled={action.busy() || revoked() || sharedFiles()!.length >= hostConfigLimits.extensionFiles} onPress={() => sharing.set(true)} />} />
           <Each of={sharedFiles() ?? []} key={file => `${file.extension} ${file.target}`}>
             {file => (
-              <Row leading={<Icon name="file" size={16} color={palette().muted} />} title={file().path} hint={`To ${file().extension}, at ~/${file().target} in its sandbox`}
+              <Row leading={<Icon name="file" size={16} color={palette().muted} />} title={file().path} hint={`To ${file().extension}, at ~/${file().target} in its sandbox, in ${fileScope(file())}`}
                 trailing={<Button small variant="ghost" label="Stop sharing" disabled={action.busy()}
                   onPress={() => void saveSharedFiles((sharedFiles() ?? []).filter(other => other !== file()), `No longer shared: sandboxed sessions stop giving it to ${file().extension} as their extensions next start.`)} />} />
             )}
@@ -469,6 +476,7 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
       <If when={chat.error()}><CardBody><Feedback error={chat.error()} /></CardBody></If>
       <If when={sharing()}>
         <ShareFileSheet busy={action.busy()} error={action.error()} close={() => sharing.set(false)} taken={(sharedFiles() ?? []).map(file => file.target)}
+          workspaces={scopesFiles() ? (data()?.workspaces ?? []).map(({ id, name }) => ({ id, name })) : undefined}
           suggest={[...(report()?.installed.map(item => item.source) ?? []), ...fetched().map(item => item.source)]} share={file => shareFile(file)} />
       </If>
       <InstallSheet open={installing()} close={() => installing.set(false)} busy={action.busy()} error={action.error()}
@@ -506,11 +514,14 @@ function RequiredSettingsSheet(props: { extension: RequiredExtension; flags: Ins
 
 const WEB_ACCESS_FILE = { path: "~/.pi/agent/web-search.json", target: ".config/pi/web-search.json" };
 
-function ShareFileSheet(props: { close: () => void; share: (file: ExtensionFile) => Promise<void>; busy: boolean; error: string; taken: string[]; suggest: string[] }) {
+function ShareFileSheet(props: { close: () => void; share: (file: ExtensionFile) => Promise<void>; busy: boolean; error: string; taken: string[]; suggest: string[];
+  workspaces?: { id: string; name: string }[] }) {
   const suggested = untracked(() => props.suggest.find(source => !isPikiExtensionSource(source) && source.startsWith("npm:pi-web-access@")));
   const extension = signal(suggested ? suggested.slice(0, suggested.lastIndexOf("@")) : "");
   const path = signal(suggested ? WEB_ACCESS_FILE.path : "");
   const target = signal(suggested ? WEB_ACCESS_FILE.target : "");
+  const chosen = signal<string[]>([]);
+  const choose = (id: string, on: boolean) => chosen.set(on ? [...chosen().filter(other => other !== id), id] : chosen().filter(other => other !== id));
   const key = () => {
     try { return { value: extension().trim() ? extensionFilePackage(extension()) : undefined, invalid: "" }; }
     catch (reason) { return { value: undefined, invalid: reason instanceof Error ? reason.message : "Invalid extension" }; }
@@ -524,7 +535,11 @@ function ShareFileSheet(props: { close: () => void; share: (file: ExtensionFile)
       footer={<>
         <Button label="Cancel" disabled={props.busy} onPress={props.close} />
         <Button variant="primary" label={props.busy ? "Sharing…" : "Share"} disabled={props.busy || !ready()}
-          onPress={() => { const value = key().value; if (value && ready()) void props.share({ extension: value, path: path().trim(), target: target().trim() }); }} />
+          onPress={() => {
+            const value = key().value;
+            const workspaces = props.workspaces ? chosen().filter(id => props.workspaces!.some(workspace => workspace.id === id)) : [];
+            if (value && ready()) void props.share({ extension: value, path: path().trim(), target: target().trim(), ...(workspaces.length ? { workspaces } : {}) });
+          }} />
       </>}>
       <Note>In a sandboxed session on Linux, the extension's process sees the host's file, read-only, at that place in the session's home: the agent's own commands don't. Elsewhere extensions run as you, outside the sandbox, and read your files themselves.</Note>
       <Field label="Extension" hint="The npm: or Git package, any version: npm:pi-web-access" error={key().invalid}>
@@ -536,6 +551,16 @@ function ShareFileSheet(props: { close: () => void; share: (file: ExtensionFile)
       <Field label="Place in the session's home" hint={`Where the extension looks for it there. pi-web-access reads ${WEB_ACCESS_FILE.target}, as sessions set XDG_CONFIG_HOME`} error={targetError()}>
         <TextField testID="extension-file-target" monospace value={target()} onChange={value => target.set(value)} disabled={props.busy} maxLength={hostConfigLimits.extensionFileTarget} placeholder={WEB_ACCESS_FILE.target} />
       </Field>
+      <If when={props.workspaces} else={<Note>This host's connector predates choosing who gets the file: it gives it to every sandboxed session on the host, in every workspace, members' included. Update it (npx pikibun@latest connect) to keep it to your own sessions or to the workspaces you name.</Note>}>
+        <Field label="Workspaces" hint={chosen().length ? "Every sandboxed session of these workspaces gets it, members' included, so their messages use what it holds" : "None ticked: only your own sessions on this host get it, in any workspace"}>
+          <Each of={props.workspaces ?? []} key={workspace => workspace.id}>
+            {workspace => (
+              <Checkbox testID={`extension-file-workspace-${workspace().id}`} label={workspace().name} checked={chosen().includes(workspace().id)} disabled={props.busy}
+                onChange={on => choose(workspace().id, on)} />
+            )}
+          </Each>
+        </Field>
+      </If>
       <Feedback error={props.error} />
     </FormSheet>
   );

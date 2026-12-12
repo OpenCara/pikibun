@@ -412,6 +412,7 @@ export interface WorkspaceExtensionsAnswer {
   remoteTools?: BrokeredToolDefinition[];
   remoteServers?: RemoteMcpServerSummary[];
   memory?: WorkspaceMemoryPrompt;
+  membersMemory?: WorkspaceMemoryPrompt;
 }
 
 function parseRemoteTools(value: unknown): BrokeredToolDefinition[] {
@@ -442,11 +443,12 @@ export function parseWorkspaceExtensionsAnswer(value: unknown): WorkspaceExtensi
   if (value.autoCache !== undefined && typeof value.autoCache !== "boolean") throw new Error("Invalid workspace extensions");
   const toolGroups = parseMemberToolGroups(value.toolGroups);
   const memory = parseWorkspaceMemoryPrompt(value.memory);
+  const membersMemory = parseWorkspaceMemoryPrompt(value.membersMemory);
   return { extensions: parseWorkspaceExtensions(value.extensions), automaticTools: value.automaticTools,
     ...(typeof value.autoCache === "boolean" ? { autoCache: value.autoCache } : {}), ...(Object.keys(toolGroups).length ? { toolGroups } : {}),
     ...(value.ownerPrivate === true ? { ownerPrivate: true as const } : {}),
     ...(value.skills !== undefined ? { skills: parseWorkspaceSkills(value.skills) } : {}),
     ...(value.remoteTools !== undefined ? { remoteTools: parseRemoteTools(value.remoteTools) } : {}),
     ...(value.remoteServers !== undefined ? { remoteServers: parseRemoteMcpServers(value.remoteServers) } : {}),
-    ...(memory ? { memory } : {}) };
+    ...(memory ? { memory } : {}), ...(membersMemory ? { membersMemory } : {}) };
 }

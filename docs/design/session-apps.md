@@ -59,11 +59,10 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
    launcher), and the tunnel's gate, link and lifetime are unchanged.
 7. **The desktop's parts, in the sandbox.** `sandbox-python/desktop.py`, standard-library Python embedded like the
    other drivers and written afresh at each sandbox open, runs between the driver and the program: it starts TigerVNC's
-   `Xvnc` on a free display (`-localhost`, `-nolisten tcp`, no VNC password: its RFB port is on the sandbox's own
-   loopback, which nothing outside the sandbox reaches but through the gate), runs the program with `DISPLAY` set, a
-   fontconfig file of its own (the sandbox has no `/etc/fonts`, as the browser found) and its output passed on, and
+   `Xvnc` on a free display (`-nolisten tcp`, no VNC password, and its RFB server on a Unix socket only: decision 10),
+   runs the program with `DISPLAY` set, a fontconfig file of its own (the sandbox has no `/etc/fonts`, as the browser found) and its output passed on, and
    serves the viewer's files and the WebSocket bridge on the declared port, on loopback. The bridge relays binary
-   WebSocket frames to the display's RFB port and back (RFC 6455: masked client frames, ping, close; at most 16 viewers,
+   WebSocket frames to the display's RFB socket and back (RFC 6455: masked client frames, ping, close; at most 16 viewers,
    frames up to 16 MiB). It pings each viewer every 30 seconds and lets go of one it hasn't heard from in 90 (a laptop
    that slept, a dropped network), so dead viewers don't hold the 16 places. Two desktops of one session (the tunnel's
    and a browser call's) share its `/tmp`, so both can pick the same free display: an `Xvnc` that exits before its
@@ -81,9 +80,8 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
    `*.localhost`, `127.x.x.x`, `[::1]`) or a quick tunnel's (`<name>.trycloudflare.com`, which cloudflared passes on
    and no page can point at loopback), and opens the WebSocket only where its `Origin` is that same address, or where
    there is no `Origin` (a program, not a page). The browser tool's Chromium and the App tab load the viewer at one of
-   those addresses, so both work as before. Still open: a program of another local user on that host reaches the
-   bridge, and `Xvnc`'s own port, which takes no password; closing that needs a secret made at each start that the
-   tunnel's gate and the browser tool both learn, or `Xvnc` on a Unix socket, which no test here runs with a real `Xvnc`.
+   those addresses, so both work as before. That leaves a program of another local user on that host, which sends
+   whatever `Host` and `Origin` it likes: decision 10 closes that.
 8. **The host's programs.** Nothing is downloaded: `Xvnc` (TigerVNC: `tigervnc-standalone-server` on Debian and Ubuntu,
    `tigervnc-server-minimal` on Fedora, `tigervnc` on Arch) and noVNC's files (`novnc`, found under `/usr/share/novnc`
    or `/usr/share/webapps/novnc`) come from the host's packages, which the sandbox sees in its read-only `/usr`. Where
@@ -97,6 +95,43 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
    and `nvidia-smi` are in the host's `/usr`, which the sandbox already sees. The kind the connector reports stays
    `render` (or `dxg`): a new kind would make older Pikibun servers refuse the connector's manifest. A host with
    NVIDIA's devices and no render node lends them as `render` too.
+10. **No RFB port, and a secret for the bridge** (finding 93 of #654, issue 747). On a host that runs sessions on itself,
+    the bridge's port and `Xvnc`'s RFB port were on the host's loopback, which every local user reaches, and `Xvnc`
+    takes no password: another user's program could drive the desktop. Now:
+    - **`Xvnc` listens on a Unix socket only**: `-rfbport -1 -rfbunixpath <dir>/rfb-<display> -rfbunixmode 0600`, in a
+      directory the helper makes for each start with `mkdtemp` (mode 0700) in the session's `TMPDIR`, or in `/tmp` where
+      that path is too long for a socket's (a Unix socket's path is at most 104 bytes on macOS, 108 on Linux). The
+      bridge connects to that socket; the directory goes when the desktop ends. TigerVNC has `-rfbunixpath` since 1.9
+      (2018), which opened no TCP port beside it until 1.12; from 1.12 `-rfbport -1` turns TCP off. Every distribution
+      the hosts' guide names ships a later one. Before starting anything the helper asks `Xvnc -help` for its options,
+      and an `Xvnc` without `-rfbunixpath` (an older TigerVNC, or another VNC's `Xvnc`) is refused, saying that the host
+      needs TigerVNC 1.9 or later, rather than started on a TCP port.
+    - **The bridge takes a secret made at each start.** Whoever starts the helper makes it, `secrets.token_urlsafe(32)`
+      (256 bits): the service's driver for the tunnel, the browser's driver for its own `serve`. The helper takes it in
+      `PIKIBUN_DESKTOP_SECRET`, which another user can't read (a process's environment is its own user's), refuses to
+      start without one of at least 22 URL-safe characters, and takes it out of the environment before the program
+      starts. It upgrades a WebSocket only when the request's cookie `pikibun_desktop` is that secret, compared with
+      `hmac.compare_digest`, after the `Host` and `Origin` checks and before anything is bridged; anything else gets 403.
+      The viewer's files stay open to any loopback request: they are the host's noVNC package and drive nothing.
+    - **The tunnel's gate passes it.** The service's driver tells the connector the secret in its `ready` notice, which
+      the connector reads and never shows (a program's own output can't make one: the driver replaces the notices'
+      mark in it). `SessionTunnel` gives it to `HostTunnels.open`, and the gate adds `pikibun_desktop=<secret>` to the
+      cookies of every request and WebSocket it passes on, after taking out any `pikibun_desktop` a browser sent. The
+      browser never holds the secret, so the link, the App tab and the views are as they were, and nothing new needs
+      redacting. A public desktop's tunnel, which had no gate, now gets one that admits everyone and only adds the
+      cookie, so it stays open to anyone at its address.
+    - **The browser tool sets it in Chromium.** The browser's driver, which made the secret, sets it with CDP
+      (`Network.setCookie`, `HttpOnly`, `SameSite=Strict`) for `http://localhost:<port>/` and
+      `http://127.0.0.1:<port>/` before it opens the page, so the agent opens the desktop at the address it was given.
+      The secret is never in a URL, a report or the transcript.
+    - **What a cookie means here.** Cookies aren't kept apart by port, so another page on `localhost` in that
+      Chromium, during that call, would be sent it; the browser's pages are the session's own, and the desktop ends with
+      the call. A person's own browser on the host gets no cookie and so can't drive the desktop at its loopback port
+      any more: the App tab and the tunnel's link are the way in.
+    - **Still open.** `Xvnc`'s X display itself (`/tmp/.X11-unix/X<n>`, `-nolisten tcp`) is started without `-auth`,
+      and X then admits local clients by its host list, so on a session that runs on its host, without the sandbox's
+      own `/tmp` and network namespace, another local user's X client may reach the display. That is X's access control, not the RFB server's, and needs an Xauthority cookie the
+      program is given; it is not part of issue 747.
 
 ## Where things are
 
@@ -104,11 +139,11 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
 |---|---|
 | The App tab | `apps/nsh/src/session-panel/App.tsx` (`appUnavailable`); `index.tsx` (the tab, its width) |
 | The page's policy | `packages/shared/src/page-policy.ts` (`pageContentSecurityPolicy`), sent by `apps/server/src/static.ts` and signed into the web build; `tests/static.test.ts` |
-| The gate's cookies | `apps/runner/src/tunnel-gate.ts`; `tests/tunnel.test.ts` |
+| The gate's cookies | `apps/runner/src/tunnel-gate.ts` (`TUNNEL_DESKTOP_COOKIE` for a desktop's secret); `tests/tunnel.test.ts` |
 | `serve.desktop` | `packages/shared/src/browser.ts` (`BrowserServe`, `desktopLimits`); `apps/runner/src/browser-command.ts` (`serveRequest`); `session/tools/browser.ts` |
 | The desktop helper | `apps/runner/src/sandbox-python/desktop.py` (`DESKTOP_DRIVER`), started by `service.py` and `browser.py`; `sandbox.ts` mounts it at `/opt/pikibun/desktop/pikibun-desktop` |
 | NVIDIA's devices | `apps/runner/src/host-config.ts` (`gpuMounts`); `tests/host-config.test.ts` |
-| Tests | `apps/nsh/tests/panel.test.tsx` (the App tab), `tests/desktop-driver.test.ts` (the helper, with a stand-in `Xvnc`, and the `Host` and `Origin` it refuses), `tests/tunnel.test.ts`, `tests/static.test.ts`, `tests/sandbox-python.test.ts` |
+| Tests | `apps/nsh/tests/panel.test.tsx` (the App tab), `tests/desktop-driver.test.ts` (the helper, with a stand-in `Xvnc` on a Unix socket, the `Host`, `Origin` and secrets it refuses, an `Xvnc` without `-rfbunixpath`, and the service's secret), `tests/tunnel.test.ts` (the secret from the `ready` notice to the gate's cookie), `tests/browser-command.test.ts` (Chromium's cookie), `tests/static.test.ts`, `tests/sandbox-python.test.ts` |
 
 ## Later
 

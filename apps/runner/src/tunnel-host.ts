@@ -171,7 +171,7 @@ export class HostTunnels {
     }
   }
 
-  async open(socket: string, signal?: AbortSignal, access: TunnelAccess = "link"): Promise<QuickTunnel> {
+  async open(socket: string, signal?: AbortSignal, access: TunnelAccess = "link", desktop?: string): Promise<QuickTunnel> {
     const cloudflared = this.options.cloudflared();
     if (!cloudflared) throw new Error("This host has no cloudflared for the tunnel");
     const connections = new Set<Socket | NodeJS.ReadWriteStream & { destroy(): void }>();
@@ -180,7 +180,7 @@ export class HostTunnels {
       connections.add(connection);
       connection.once("close", () => connections.delete(connection));
     };
-    const forward: Server = token ? createTunnelGate(socket, token, track) : createServer({ allowHalfOpen: true }, client => {
+    const forward: Server = token || desktop ? createTunnelGate(socket, token, track, desktop) : createServer({ allowHalfOpen: true }, client => {
       const upstream = connect({ path: socket, allowHalfOpen: true });
       connections.add(client);
       connections.add(upstream);
