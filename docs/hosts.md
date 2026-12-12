@@ -129,7 +129,7 @@ How a host runs its sessions is the host's own: a file in its state directory, w
 | `previewMiB` | The largest file of a session's worktree the app shows or plays from the host, from 1 to 256 MB, 10 MB by default: images, videos, sounds and 3D models in the **Files** tab and the chat. The host refuses a larger one. Only you change it |
 | `serviceLifetimeSeconds` | The longest a session service runs, from 5 minutes to a day, 4 hours by default: a server a session keeps running after the call that started it, such as the one the tunnel tool puts online |
 | `browser`, `tunnel`, `fakeIpTunnels` | Where the [browser](#a-browser-for-sessions) and [cloudflared](#tunnels-for-sessions) come from, and how tunnels are reached |
-| `builtinExtensions`, `requiredExtensions`, `extensionFiles`, `modelExtensions` | Pi's own extensions, the ones every session on the host runs, the files of the host shared with an extension, and the extensions whose model providers the host loads |
+| `builtinExtensions`, `requiredExtensions`, `extensionFiles`, `modelExtensions` | Pi's own extensions, the ones every session on the host runs, the files of the host shared with an extension, and the extensions whose model providers the host loads. A [shared file](extensions.md) goes to your own sessions alone, or, where its entry names workspaces (`workspaces`, their IDs), to every sandboxed session of those, members' included; a connector from before that gives each to every sandboxed session on the host |
 | `compaction` | Token counts that replace Pi's, for all models or one |
 
 Sessions pick up a change within a minute. [What a host keeps, and who changes it](design/mesh-host-settings.md).
