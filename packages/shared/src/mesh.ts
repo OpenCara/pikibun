@@ -105,7 +105,7 @@ export type MeshOwnAction = (typeof meshOwnActions)[number];
 export const browserOwnActions: Readonly<Record<MeshOwnAction, boolean>> = Object.freeze({
   "credentials": false, "credential-add": false, "credential-remove": false, "credential-repositories": false, "credentials-sync": false,
   "host": true, "host-config": false, "host-model": false, "host-directories": true, "host-grant": false, "host-grant-remove": false, "host-extension": false, "bundle-put": false,
-  "backups": true, "backup-take": true, "backup-hand": true, "backup-remove": true, "host-storage": false, "claim-github": false, "claims-check": false, "github-device": false, "github-device-check": false,
+  "backups": true, "backup-take": true, "backup-hand": true, "backup-remove": true, "backup-keys": false, "host-storage": false, "claim-github": false, "claims-check": false, "github-device": false, "github-device-check": false,
   "mcp": false, "mcp-add": false, "mcp-remove": false, "mcp-discover": false, "mcp-read-only": false, "mcp-sign-in": false, "mcp-sign-in-finish": false,
   "sources": false, "source-connect": false, "source-remove": false, "source-resolve": false, "source-sign-in": false, "source-sign-in-finish": false,
   "notify-config": true, "notify-preferences": true, "notify-subscribe": true, "notify-unsubscribe": true, "notify-test": true, "preferences": true,

@@ -70,7 +70,8 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
      optional `backupKeys`: at most 64, each 32 bytes and when it was made, so it stays a few kilobytes at most.
      `pikibun mesh backup` and `pikibun mesh account backup` put in the keys of the host that makes it; the app asks
      each of the person's hosts that is up for its keys (`own`, action `backup-keys`, which a host answers for its
-     own person's devices only, like the backups themselves). A host gives its own key and the ones it was given.
+     own person's devices only, and never for a browser's key: [why](mesh-browser.md)), so a backup made in a
+     browser holds none. A host gives its own key and the ones it was given.
    - **Another host brings them in.** `pikibun mesh restore` and `account restore` keep the backup's keys on the
      restored host (`backups/other-keys.json`, sealed by the keychain like `key.json`); once the same folder or
      bucket is set on it (`pikibun mesh storage`, the bucket with the same prefix; the folder may be mounted at
@@ -85,8 +86,8 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
      backup of the person made since holds the key; and, until its next backup or removal there, the list of what it
      saved in a folder or a bucket before this change, which it writes there only then. `pikibun mesh storage` says so.
    - **Who learns the key:** whoever opens the person's backup reads those session backups too, as whoever opens it
-     can already act as the person; and the person's devices, browsers included, can ask a host for it, as they can
-     already ask it to hand any of those backups to a host of theirs.
+     can already act as the person; and the person's devices but browsers can ask a host for it, as they can already
+     ask it to hand any of those backups to a host of theirs.
    With the keychain (gap 6) the backup keys are sealed too. Sessions moved host to host need nothing: their parcel
    travels over iroh. Checked by `tests/mesh-moves.test.ts`: what a host and a folder keep shows nothing of the
    backup, a backup sealed by another key and another backup's file in its place are refused, and moves, backups and

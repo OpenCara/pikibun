@@ -858,7 +858,8 @@ isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps t
   saved there is beside it, sealed with the same key under its own name, so the folder learns no title and a list put
   in its place doesn't open. The key itself leaves the host only for its own person: into their sealed backup, made
   on the host or by one of their devices that asks for it (`backup-keys`, answered for the host's own person's
-  devices alone). Whoever opens that backup reads those session backups, as they can already act as the person;
+  devices alone, and never for a browser's key, which a script in the page could carry off and use with no host
+  asked again). Whoever opens that backup reads those session backups, as they can already act as the person;
   a device of the person can already have any of them handed to a host of theirs. A host restored from it keeps
   the keys sealed by the keychain like its own (`other-keys.json`), and brings the backups in only from the list
   each key opens ([design](mesh-e2ee.md#where-it-isnt-worst-first)).
