@@ -262,6 +262,7 @@ export class LocalConnector {
           platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(gpu ? { gpu } : {}), ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
           grants: await settings.grants(), ...(extensions ? { extensions: extensions.describedReport() } : {}),
           ...(this.takesExtensionModels() ? { extensionModels: true as const } : {}), ...(this.takesModelCalls() ? { modelCalls: true as const } : {}),
+          extensionFileWorkspaces: true,
         };
       },
       config: () => settings.config(),
