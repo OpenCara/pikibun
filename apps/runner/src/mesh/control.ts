@@ -74,7 +74,6 @@ export type MeshCommand =
   | { type: "storage"; storage?: Json }
   | { type: "backups" }
   | { type: "backups-bring" }
-  | { type: "backup-keys"; keep?: Json }
   | { type: "trust"; device?: string; trusted: boolean }
   | { type: "serve"; device: string; served: boolean }
   | { type: "forget"; credential: string }
@@ -233,12 +232,11 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
       throw error;
     }
   }
-  if (command.type === "storage" || command.type === "backups" || command.type === "backups-bring" || command.type === "backup-keys") {
+  if (command.type === "storage" || command.type === "backups" || command.type === "backups-bring") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "backups") return { backups: await sessions.backups.list(), storage: await sessions.backups.storage() };
     try {
       if (command.type === "backups-bring") return { ...await sessions.backups.bring(), storage: await sessions.backups.storage() };
-      if (command.type === "backup-keys") return { keys: command.keep === undefined ? await sessions.backups.keys() : await sessions.backups.keep(command.keep) };
       return { storage: command.storage === undefined ? await sessions.backups.storage() : await sessions.backups.setStorage(command.storage) };
     }
     catch (error) {

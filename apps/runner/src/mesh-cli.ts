@@ -16,7 +16,8 @@ import { recoveryFile, type Announced, type AskedToJoin, type Restored } from ".
 import { ACCOUNT_FILE, accountCodeLink, AccountBackups, accountOrigin, accountSessionText, parseAccountSession, codeSignIn, githubSignInFinish, githubSignInStart, passwordSignIn, type AccountFetch, type AccountSession } from "../../../packages/shared/src/mesh-account.js";
 import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
-import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type BackupKey, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
+import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
+import { HostBackups } from "./mesh/backups.js";
 import { extensionOfferName, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
@@ -922,7 +923,7 @@ const storageLost = (storage: StorageShown): string => (storage.kind === "host"
     + "and so are the ones it kept in its own state.\n");
 
 async function withBackupKeys(context: Context, made: PersonBackup): Promise<PersonBackup> {
-  const { keys } = await act<{ keys: BackupKey[] }>(context, { type: "backup-keys" }, "none");
+  const keys = await new HostBackups(meshDirectory(context.directory)).keys();
   return keys.length ? { ...made, backupKeys: keys } : made;
 }
 
@@ -933,7 +934,7 @@ const heldKeys = (made: PersonBackup): string => (made.backupKeys?.length
 
 async function keptKeys(context: Context, backup: PersonBackup): Promise<string> {
   if (!backup.backupKeys?.length) return "";
-  await act(context, { type: "backup-keys", keep: backup.backupKeys as unknown as Json }, "none");
+  await new HostBackups(meshDirectory(context.directory)).keep(backup.backupKeys);
   return `It holds ${counted(backup.backupKeys.length, "backup key")} of your hosts, which this host keeps now: set the folder or the S3 bucket they saved session backups in ("pikibun mesh storage"), then "pikibun mesh backups bring" lists those backups here.\n`;
 }
 

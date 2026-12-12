@@ -261,7 +261,10 @@ test("a person's backup holds their host's backup key, and a host restored from 
   const kept = await new HostBackups(join(first, "mesh")).put({ sessionId: "s1", workspace: "W".repeat(43), owner: "P".repeat(43), title: "Fix the parser", createdAt: "2026-12-01T10:00:00.000Z",
     from: "D".repeat(43) }, Buffer.from("the session"));
   assert.match(await run(first, "backup", file), /It holds the backup key this host keeps, which opens? the session backups sealed with them/);
-  assert.deepEqual((await openBackup(await readFile(file, "utf8"), PASSPHRASE)).backupKeys, await new HostBackups(join(first, "mesh")).keys());
+  const opened = await openBackup(await readFile(file, "utf8"), PASSPHRASE);
+  assert.deepEqual(opened.backupKeys, await new HostBackups(join(first, "mesh")).keys());
+  const codeFile = join(files, "recovery.txt");
+  await writeFile(codeFile, `${opened.recoveryCode}\n`, { mode: 0o600 });
 
   assert.match(await run(fresh, "restore", file), /It holds 1 backup key of your hosts, which this host keeps now: set the folder or the S3 bucket/);
   await assert.rejects(run(fresh, "backups", "bring"), /own state/);
@@ -269,7 +272,7 @@ test("a person's backup holds their host's backup key, and a host restored from 
   assert.match(await run(fresh, "backups", "bring"), /with 1 backup key: 1 backup listed there, 1 of them new to this host\.\n"pikibun mesh backups" lists them/);
   assert.match(await run(fresh, "backups"), /^Fix the parser\n/);
   assert.equal(Buffer.from((await new HostBackups(join(fresh, "mesh")).read(kept.id))!.bytes).toString(), "the session");
-  assert.match(await run(fresh, "backup", join(files, "again.pikibun-backup")), /It holds the backup key this host keeps/, "and a backup made on the restored host carries it on");
+  assert.match(await run(fresh, "backup", join(files, "again.pikibun-backup"), "--recovery-code-file", codeFile), /It holds the backup key this host keeps/, "and a backup made on the restored host carries it on");
 });
 
 test("an app makes a backup with the recovery code it keeps, and another app restores it", bounded, async t => {

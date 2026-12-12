@@ -1685,7 +1685,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const people = backup.logs.filter(log => log.kind === "user").length - 1;
       return {
         backup: sealed, name: `pikibun-backup-${backup.madeAt.slice(0, 10)}.json`, madeAt: backup.madeAt, bytes: new TextEncoder().encode(sealed).length,
-        holds: { workspaces, people, preferences: backup.preferences !== undefined, backupKeys: backup.backupKeys?.length ?? 0 },
+        holds: { workspaces, people, preferences: backup.preferences !== undefined, ...(backup.backupKeys ? { backupKeys: backup.backupKeys.length } : {}) },
       };
     },
     "GET /api/me/backup/account": async () => {
