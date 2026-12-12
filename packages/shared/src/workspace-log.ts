@@ -9,6 +9,9 @@ export type { Refusal };
 import type { WorkspaceRole } from "./types.js";
 
 export const WORKSPACE_RULES = 1;
+export const KNOWN_WORKSPACE_RULES: readonly number[] = [1, 2];
+
+export const workspaceQuota = { offers: 512, ownRoles: 32 } as const;
 
 export const PEER_SETTING = "peers.";
 
@@ -208,7 +211,7 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
   const actions = graph.entries.map(entry => entry.operation.action);
   const founding = actions[0]!;
   if (founding.type !== "found") throw new Error("The log's founding operation is missing");
-  if (founding.rules !== WORKSPACE_RULES) throw new UnknownRules(founding.rules);
+  if (!KNOWN_WORKSPACE_RULES.includes(founding.rules)) throw new UnknownRules(founding.rules);
   const founder = founding.founder;
 
   const start = new Map<string, { role: string; level: Level }>([[founder, { role: "owner", level: foundingSlot(0) }]]);
@@ -225,12 +228,14 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
     });
   };
   const limited = vouches.map(answer => answer === "browser" || (typeof answer === "object" && answer.browser === true));
+  const upfront = actions.map((action, node): Refusal | undefined => node === 0 ? undefined : action.type === "found" ? "malformed" : !vouched(node) ? "device"
+    : limited[node] && action.type === "succeed" ? "browser" : undefined);
+  if (founding.rules >= 2) for (const node of overQuota(actors, actions, upfront)) upfront[node] = "quota";
 
   const judged = judgeRanks(graph, {
     founder, start, actors, out: "none", tiers: TIER, ranks: RANK,
     changes: actions.map(action => action.type === "role" ? { subject: action.member, role: action.role } : undefined),
-    refused: actions.map((action, node) => node === 0 ? undefined : action.type === "found" ? "malformed" : !vouched(node) ? "device"
-      : limited[node] && action.type === "succeed" ? "browser" : undefined),
+    refused: upfront,
     limited,
     permits: (node, level) => {
       const action = actions[node]!;
@@ -318,6 +323,22 @@ export function judgeWorkspace(log: string, given: Iterable<LogEntry<WorkspaceAc
     revisions: judged.revisions,
     revised: judged.revised.map(node => ids[node]!),
   };
+}
+
+function overQuota(actors: readonly string[], actions: readonly WorkspaceAction[], upfront: readonly (Refusal | undefined)[]): number[] {
+  const used = new Map<string, { offers: number; ownRoles: number }>();
+  const over: number[] = [];
+  actions.forEach((action, node) => {
+    if (node === 0 || upfront[node]) return;
+    const actor = actors[node]!;
+    const kind = action.type === "offer" ? "offers" : action.type === "role" && action.member === actor ? "ownRoles" : undefined;
+    if (!kind) return;
+    const counts = used.get(actor) ?? { offers: 0, ownRoles: 0 };
+    used.set(actor, counts);
+    counts[kind]++;
+    if (counts[kind] > workspaceQuota[kind]) over.push(node);
+  });
+  return over;
 }
 
 export function resolveWorkspace(log: string, entries: Iterable<LogEntry<WorkspaceAction>>, vouch: Vouching): WorkspaceLogState {

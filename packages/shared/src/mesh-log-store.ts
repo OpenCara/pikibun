@@ -43,7 +43,9 @@ export class RefusedOperation extends Error {
   constructor(readonly reason: Refusal | "invalid" | "waiting") {
     super(reason === "unauthorised" || reason === "founder" || reason === "overridden" ? "This device, or the person it acts for, may not make that change"
       : reason === "device" ? "This device isn't one its person's log vouches for"
-        : reason === "browser" ? "A browser's key doesn't make that change: use one of your other devices" : "That change can't be made");
+        : reason === "browser" ? "A browser's key doesn't make that change: use one of your other devices"
+          : reason === "quota" ? "This person has made as many offers, or changes to their own role, as this workspace takes from one member: an owner hands the workspace over to start a new log"
+            : "That change can't be made");
   }
 }
 

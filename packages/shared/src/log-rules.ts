@@ -3,7 +3,7 @@ import type { LogGraph } from "./mesh-log.js";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-export type Refusal = "unauthorised" | "overridden" | "founder" | "malformed" | "unsettled" | "device" | "browser";
+export type Refusal = "unauthorised" | "overridden" | "founder" | "malformed" | "unsettled" | "device" | "browser" | "quota";
 
 export type Vouch = "device" | "browser" | "unknown" | { kept: readonly string[]; browser?: boolean };
 export type Vouching = (person: string, device: string) => Vouch;

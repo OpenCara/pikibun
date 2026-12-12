@@ -280,6 +280,31 @@ What follows from it:
   a successor before then. Measured once: 8,000 operations of a team took 0.1 seconds, and 8,000 changes to one
   member 0.7.
 
+## Rules 2: a limit per member
+
+Under rules 1 any member with a role, a viewer too, can sign counted operations until the workspace's log reaches
+8,192 and has to be handed over (#754). Rules 2 add one rule to rules 1 and change nothing else:
+
+- **Each member signs at most 512 offers and 32 changes to their own role in one log.** These are the counted
+  operations a member below admin can sign (stepping down and leaving are changes to one's own role). The 513th offer
+  or the 33rd such change of the same person is refused as `quota`, as is each after it.
+- **What counts is decided before roles are judged**, by walking the log's operations in its fixed order (height,
+  then ID) and counting each person's offers and changes to their own role. Every host with the same operations counts
+  the same, so the rule can't make two hosts disagree. An operation already refused for its device (a key the
+  person's log doesn't vouch for) or as malformed isn't counted, so nobody uses up another person's share by signing
+  in their name with a key of their own.
+- **Owners and admins keep their room.** Their management (roles of others, settings, the name, answers to offers,
+  the hand-over) has no limit, so they can always remove the member who used their share, and hand the workspace
+  over. 512 offers is far more than a member makes by offering extensions, skills or a database host, and one member
+  can fill at most about a sixteenth of a log.
+- **Viewers get the same limit as members.** Roles below admin share one tier in these rules, and a viewer's only
+  counted operations are offers and leaving, so a lower limit would have to be judged after roles, which is where
+  hosts could disagree.
+- **Rollout.** A host that doesn't know a log's rules version computes nothing from it. So this release only teaches
+  hosts and apps rules 2: workspaces and successors are still founded with rules 1 (`WORKSPACE_RULES`). Founding with
+  rules 2 comes in a later release, once the hosts in the field know it; an existing workspace gets it when it is
+  handed to a successor then.
+
 ## What it doesn't protect against
 
 - **Someone who stepped down can still act at their old role**, by signing operations as if made before, until someone
@@ -301,8 +326,9 @@ What follows from it:
 - **Anyone can sign an operation for any log, and a log stops at 8,192 operations.** One by a stranger changes nothing,
   but hosts that kept and named every operation they were sent would let a stranger fill a log. So a host keeps
   only operations that count when it gets them, and the ones those name ([What a host keeps](mesh-hosts.md#what-a-host-keeps)).
-  A member with a role can still fill a workspace's log, and then its founder hands it to a successor. A person's
-  log has no successor.
+  Under rules 1, a member with a role can still fill a workspace's log, and then its founder hands it to a
+  successor; under [rules 2](#rules-2-a-limit-per-member) one member fills at most a sixteenth of it. A person's
+  log has no successor (#757).
 
 ## Left to later steps
 
