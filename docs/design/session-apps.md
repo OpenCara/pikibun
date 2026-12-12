@@ -138,7 +138,7 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
 | Part | Where |
 |---|---|
 | The App tab | `apps/nsh/src/session-panel/App.tsx` (`appUnavailable`); `index.tsx` (the tab, its width) |
-| The page's policy | `apps/server/src/static.ts` (`pageContentSecurityPolicy`); `tests/static.test.ts` |
+| The page's policy | `packages/shared/src/page-policy.ts` (`pageContentSecurityPolicy`), sent by `apps/server/src/static.ts` and signed into the web build; `tests/static.test.ts` |
 | The gate's cookies | `apps/runner/src/tunnel-gate.ts` (`TUNNEL_DESKTOP_COOKIE` for a desktop's secret); `tests/tunnel.test.ts` |
 | `serve.desktop` | `packages/shared/src/browser.ts` (`BrowserServe`, `desktopLimits`); `apps/runner/src/browser-command.ts` (`serveRequest`); `session/tools/browser.ts` |
 | The desktop helper | `apps/runner/src/sandbox-python/desktop.py` (`DESKTOP_DRIVER`), started by `service.py` and `browser.py`; `sandbox.ts` mounts it at `/opt/pikibun/desktop/pikibun-desktop` |

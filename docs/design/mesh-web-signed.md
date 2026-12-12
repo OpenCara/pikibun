@@ -26,6 +26,16 @@ installed app's, and their updates are signed ([Updates of the desktop app](secu
   SHA-256, in order of path. It has one written form (`webBuildText`, `scripts/web-build.mjs`), and a manifest in any
   other form, with a path that isn't plain names (no `..`, no name starting with a dot, no empty segment), a file
   listed twice or a link in the directory, is refused, by the build and by every reader.
+- **The page's policy, `web-policy.json`**, beside the page and listed in the manifest as any file of the build, so
+  the manifest's signature covers it. The build writes it (`writePagePolicy`, `scripts/nsh.mjs`) from what the Pikibun
+  server sends with its page (`pagePolicy`, `packages/shared/src/page-policy.ts`): the page's
+  `Content-Security-Policy` with `relay.pikibun.com` and no relay of a `mesh.json`, and `Referrer-Policy`,
+  `Permissions-Policy`, `X-Frame-Options` and `X-Content-Type-Options`. It has one written form (`webPolicyText`,
+  `parseWebPolicy`, `scripts/web-build.mjs`): the format (`pikibun web policy v1`) and those headers only, each one line
+  of text, the `Content-Security-Policy` always. It is a file of the build rather than a field of the manifest so that
+  the manifest keeps its form: a worker or a page of an earlier release, which refuses a manifest of any other form,
+  reads a build with a policy as any other build, and doesn't block on the release that brings it (architecture review
+  #654, finding 147, decided in #753).
 - **The version** is the release's, `PIKIBUN_VERSION` (`1.2.3` or `1.2.3-beta.1`), which the image's build already
   had. A build without it, anyone's own, has none, and is a development build. Versions are ordered as semantic
   versions, a prerelease before its release (`compareVersions`).
@@ -59,9 +69,11 @@ opens their page, as it did. What it keeps is in the browser's Cache Storage of 
   notifications on registers it, as before.
 - **Installing.** The worker reads the site's manifest and signature. A build signed by the key it carries is taken:
   each file but `sw.js` and the compressed copies is fetched, checked against its size and SHA-256 and kept; a file a
-  kept build already has with the same SHA-256 is copied rather than fetched. The page is kept with the
-  policies the site sent with it (`Content-Security-Policy`, `Referrer-Policy`, `Permissions-Policy`,
-  `X-Frame-Options`, `X-Content-Type-Options`), and nothing else of the site's answer. One file that differs fails the whole build, and nothing kept
+  kept build already has with the same SHA-256 is copied rather than fetched. A build that lists `web-policy.json` is
+  kept with that policy, and one whose policy isn't one in its written form is refused whole, as a file that differs is.
+  A build that lists none (one built before it) keeps the page with the policies the site sent with it, as before
+  (`Content-Security-Policy`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`, `X-Content-Type-Options`),
+  and nothing else of the site's answer. One file that differs fails the whole build, and nothing kept
   changes. Where the browser already keeps a build and the site now serves one that is older, unsigned, signed by
   another key, or no manifest at all, the worker refuses to install, so the browser keeps the worker it had. Where the
   browser keeps nothing and the site doesn't answer, or answers 5xx, the worker doesn't install either: it can't tell
@@ -73,8 +85,21 @@ opens their page, as it did. What it keeps is in the browser's Cache Storage of 
   whether it kept a build then or not, as the script the browser runs, which a build taken later carries over: a
   fetch at that later time would be the site's next script, not the one running. A site that can't be reached, or answers 5xx, changes nothing:
   offline, the kept build is served.
+- **The relays, the one thing read from the site.** At each check (as it installs, and on a navigation at most once a
+  minute) the worker reads the site's `mesh.json` too, and keeps the relays it names by the rules the Pikibun server
+  reads them by (`pageRelaysOf`): each an address the page itself would take as a relay's (`validRelayUrl`: `https://`,
+  or `http://` for one without a certificate, no user, query or fragment, no space), at most eight. A site that doesn't
+  answer, or answers with an error but 404 or 410 (a 5xx, a rate limit, an edge's refusal), leaves them as they were;
+  one whose `mesh.json` isn't there (404, 410, or the page in its place), or isn't JSON, names none.
+  The record's relays are checked again as it is read.
 - **What it answers.** Every navigation in its scope with the kept page (the app's routes are in the address's
-  fragment), a file of the build with the kept file, and passes on to the site `sw.js`, the manifest and its
+  fragment), with the build's signed policy where it has one, read from the kept `web-policy.json` and checked against
+  the manifest each time, and the relays it keeps added to that policy's `connect-src` as origins (`https://` and
+  `wss://`, or `http://` and `ws://`; `withPageRelays`), which is all the site changes in it. A policy without a
+  `connect-src` is given none, which would loosen what `default-src` allows. A build that a worker of an earlier
+  release took, and kept with the site's policy, is served with the policy it signed all the same. A build without a
+  signed policy is served with the policy it was kept with, and no relay added, as before. It answers a file of the
+  build with the kept file, and passes on to the site `sw.js`, the manifest and its
   signature, the compressed copies, `mesh.json`, `/api/` and whatever else no build lists. A navigation to `/api/…` or `/console` goes to
   the site with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-downloads` added, so
   that page runs in an origin of its own, without the origin's storage, and the device key in it. **Proposed**: the
@@ -153,20 +178,22 @@ picks, drops and attaches files, passes with it.
 |---|---|
 | **The first visit** in a browser (or after its site data was cleared, or the browser dropped what the origin kept) | Everything, as before: the page and the first worker are trusted as served. A site that serves an unsigned build there, or a signed build with other code beside it, isn't caught. |
 | **Later, with a signed build kept**, the site serving other files, an older signed build, an unsigned build, a build signed by another key, or a manifest that lists files it doesn't serve | Nothing: none of it is loaded. The kept build is served, the refusal recorded and said. Checked for each. |
-| **The site injecting script into the page** (a cross-site script in what it serves, a changed `index.html`) | Nothing from the site's files: the page and its scripts are the kept ones. The page's Content-Security-Policy and the other policies are the ones the site sent when the build was taken, and aren't signed, so a site that then sent a weaker policy weakens what limits a bug in the signed code. |
+| **The site injecting script into the page** (a cross-site script in what it serves, a changed `index.html`) | Nothing from the site's files: the page and its scripts are the kept ones. The page's Content-Security-Policy and the other policies are the build's signed ones, whatever the site sends with its page; the site can add relay origins to `connect-src`, and nothing else. A build signed before `web-policy.json` keeps the policies the site sent when it was taken, which a site that then sent a weaker one weakened. |
 | **Pages of the origin outside the build** (`/api/…`, `/console`) | Their script runs sandboxed in an origin of its own, without the device key. Measured: `self.origin` there is `null`. |
 | **The site serving another `sw.js`** | The browser fetches `sw.js` itself, past the kept worker, on the next navigation, and installs and runs it; nothing a worker or a page does stops it. The new worker's code then has the key at once: the proof's read it, signed with it and copied it 15 to 23 ms after the browser fetched it, even where it then failed its own install. The page the kept worker served blocks a few milliseconds later and says so; it can't undo what was signed, and from the next load the site's worker serves the site's page, which says nothing. What protects the person from then on is the warning, and their removing the browser. |
 | **The site serving the browser's update one `sw.js` and the page's check another** | Caught, where the page is given the script the browser had: the page blocks. Not caught where the site gives the page the `sw.js` of a newer signed release that changed it, which a site can do only once such a release exists. |
 | **A reload that ignores the cache** (Shift-reload, Ctrl-F5) | Everything: it bypasses the worker (measured), and the page is whatever the site serves. |
 | **The worker replaced with no page of the origin open** (an update after a push, after 24 hours) | Not detected by a page. The kept worker hears `updatefound` while it runs, and tells only pages; nothing else is built. |
-| **`mesh.json`** | It names the page's relays and isn't signed. A relay reads nothing ([relays](../relays.md)); it learns who talks to whom. The account service's page names those relays in its `connect-src`, read as each page is served; a browser that keeps a build has the policy of the page it kept, so a relay added to `mesh.json` later reaches it with the next build (see below). |
+| **`mesh.json`** | It names the page's relays and isn't signed. A relay reads nothing ([relays](../relays.md)); it learns who talks to whom. The account service's page names those relays in its `connect-src`, read as each page is served, and a browser that keeps a build reads them at each check and adds them to the signed policy's `connect-src` (see below). A site can so let the page connect to up to eight origins of its choosing, which is what a relay is; it can't add a source of script, a frame, or anything else. |
 
-The kept policy is the price of the kept page: the site can't weaken it once a build is kept, nor widen it. So a
-relay the site's `mesh.json` names after a browser kept its build isn't in that browser's `connect-src` until it
-takes the next signed build. Such a browser leaves out the relays its page's policy doesn't name, rather than open
-its endpoint on one it can't reach, and the Relays page says which (`allowed` in `RelayPlace`, from the page's
-`mesh.json` and `relay.pikibun.com`). Reading the policy again at each check, or signing it in the manifest, would
-change that; neither is built, and choosing between them is the owner's (architecture review #654, finding 147).
+The policy is part of the signed build, so the site can't weaken it, and the one thing it can widen is the relays
+(architecture review #654, finding 147, decided in #753). Before, the page was kept with the policy the site sent as
+the build was taken, which froze it: a relay the site's `mesh.json` named after a browser kept its build wasn't in
+that browser's `connect-src` until it took the next signed build. Now it is from the load after the next check, as
+on a page the Pikibun server serves, so what the Relays page counts as allowed (`allowed` in `RelayPlace`, from the
+page's `mesh.json` and `relay.pikibun.com`) is what the page's policy allows. A browser still leaves out the relays
+its page's policy doesn't name, rather than open its endpoint on one it can't reach. A build signed before
+`web-policy.json` still freezes its policy, until the browser takes a build that has one.
 
 So the kept build makes a site that turns hostile, or is broken into, unable to change the page's code quietly: what
 it can do is replace the worker, which the person is told of on the load it happens, and which still gives the
@@ -221,11 +248,15 @@ measured the same), by `scripts/web-worker-proof.ts`, against the account servic
   it; its form before the last two checks passed three times there and once in CI. Earlier forms passed five times more and failed three times, each for a
   cause found and fixed: the app's realm out of the worker's reach (above), an empty cache the page's reading made,
   and the proof's own wait for a load that a change of the address's fragment doesn't fire.
-- **In Node.js**: `tests/web-build.test.ts` (the manifest's form and every refusal, signing and its refusals, the
+- **In Node.js**: `tests/web-build.test.ts` (the manifest's form and every refusal, the page's policy the build writes, which is
+  the one the server sends with its page, and every refusal of its form, signing and its refusals, the
   heading that keeps an update's signature from being a web build's, versions, the page's base, the worker built with
   its key, `verify-web` against the account service's static handler) and `tests/web-worker.test.ts` (the worker's
   logic over a Cache Storage in memory: what it takes, answers, refuses, copies and keeps, a record that no longer
-  verifies, the sandbox, a worker that can't tell what the site serves not installing, and one keeping nothing taking a
+  verifies, the sandbox, a signed policy served whatever the site sends and whichever worker took the build, one lost
+  and fetched again only as signed, one that isn't a policy refusing its build, the relays of `mesh.json` (taken at each
+  check and as it installs, only as relays' origins, at most eight, kept where the site doesn't answer, none where it
+  names none, checked as the record is read) and a build without a signed policy keeping the site's, a worker that can't tell what the site serves not installing, and one keeping nothing taking a
   signed build later; and the guard: a first visit's page watching once its worker kept the build, a controller
   changed under a page to the old script, first visit, unsigned, an unsigned worker, a signed update of the worker,
   an older one, the same old script, a site that doesn't answer, another script, signing that waits, a lost worker

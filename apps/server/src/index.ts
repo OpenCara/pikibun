@@ -10,16 +10,14 @@ import { registerMeshConsole, registerRelayAccess } from './mesh/routes.js';
 import { registerConsolePage } from './mesh/page.js';
 import { registerPushGateway } from './push/gateway.js';
 import { MCP_HOST_CLIENT_PATH, mcpHostClientDocument } from '../../../packages/shared/src/remote-mcp.js';
+import { SITE_HEADERS } from '../../../packages/shared/src/page-policy.js';
 
 export const app = new Hono<AppEnv>();
 
 app.use('*', compression);
 app.use('*', failedRequests);
 app.use('*', async (c, next) => {
-  c.header('X-Content-Type-Options', 'nosniff');
-  c.header('Referrer-Policy', 'no-referrer');
-  c.header('X-Frame-Options', 'DENY');
-  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  for (const [name, value] of Object.entries(SITE_HEADERS)) c.header(name, value);
   c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://avatars.githubusercontent.com; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
   if (new URL(c.req.url).protocol === 'https:') c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'private, no-store');
