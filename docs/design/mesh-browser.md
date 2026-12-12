@@ -392,7 +392,8 @@ is what a browser doesn't let a worker stop:
 
 Decision 10 limits a browser's key in what it may do, and until this part only its time did
 ([what the owner confirmed](mesh-sessions.md#what-the-owner-confirmed), 6). What the page's script can sign says
-where the limits belong. Both of these are built, in the rules of the logs, and both are **proposed**:
+where the limits belong. The first two are built, in the rules of the logs, and are **proposed**; the third, on the
+person's own hosts, the owner decided (#750, from finding 108 of the architecture review #654):
 
 - **In a workspace's log, a browser's signature counts for less than its person's role.** Before, it counted for
   all of it: a script in an owner's page could remove every admin, or hand the workspace over, in operations that
@@ -412,6 +413,32 @@ where the limits belong. Both of these are built, in the rules of the logs, and 
   time and its removal, what the browser signs still counts; a person none of whose devices runs has nobody to
   remove it; and the rules can't tell a removal that was due from any other, which changes nothing, since a full
   device removes a browser whenever it likes.
+- **Of its person's own hosts, a browser asks only for what the web app needs to read and use them and their
+  sessions.** Before, a host checked that the key was enrolled, within its time and proven on the connection, and
+  then answered every `own` request ([From a person's devices](mesh-credentials.md#from-a-persons-devices)): a
+  script in the page could list and add credentials, bring in former sessions, sign the host in to an account or
+  change its settings, though a browser is the least protected of a person's devices. Now each action is said to be
+  a browser's or not in one place, `browserOwnActions` in `packages/shared/src/mesh.ts`, and a host refuses a
+  browser's key any other with a 403 that names the action and says to use the app or one of the person's hosts,
+  before it reads the request's body (`apps/runner/src/mesh/own.ts`). A test fails when an action is added there
+  without being said to be one or the other.
+
+  | A browser asks for | Actions |
+  |---|---|
+  | Its person's hosts, to start sessions on them | `host`, `host-directories` |
+  | Its sessions' backups, kept on its person's hosts and handed between them | `backups`, `backup-take`, `backup-hand`, `backup-remove` |
+  | Its notifications and its person's private preferences | `notify-config`, `notify-preferences`, `notify-subscribe`, `notify-unsubscribe`, `notify-test`, `preferences` |
+
+  Everything else is refused: credentials and signing in to GitHub (`credentials`, `credential-*`,
+  `credentials-sync`, `github-device*`), MCP servers and document accounts, which keep what they signed in with
+  (`mcp*`, `source*`), claims (`claim-github`, `claims-check`), bundles (`bundle-put`), the host's settings
+  (`host-config`, `host-model`, `host-grant`, `host-grant-remove`, `host-extension`, `host-storage`), accounts
+  (`account`, `account-backup`) and former sessions (`former-sessions`, `former-bring`). The web app still shows
+  those screens and says what the host answered; an empty list where the host refused, such as no verified GitHub
+  names among a workspace's members, since `claims-check` is refused too. The decision lets the person allow a
+  browser more by a setting of their log, and leaves it for later where there is none: there is none yet. It would
+  be a reserved key of the person's log (`reserved.`), which only a full device signs, read by the host beside the
+  list. In a session a browser still does whatever its person may.
 
 A workspace's judgement learns what a device is from its person's log: an enrolled key is what its enrolment says,
 and a removed one what its last enrolment that stands said. So a browser's key that is removed and then enrolled

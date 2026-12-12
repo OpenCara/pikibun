@@ -68,7 +68,8 @@ but the host can use, so a member who wants their own account on a host uses a h
 
 A host answers one more kind of request, `own`, for the devices of its own person and for nobody else: it reads
 its copy of that person's log, as for a session's request, and a browser's key counts only on a connection that
-proved it.
+proved it, and only for the actions a browser may ask for, none of those below among them
+([what else limits a browser's key](mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
 
 | Action | What |
 |---|---|
@@ -84,7 +85,8 @@ The app's Git accounts (Settings › Profile) ask every host of the person that 
 each credential once with the hosts that keep it. A token typed there goes to the first host the person trusts,
 or the first that is up, or the one the request names.
 
-**Proposed**: any of a person's devices adds and forgets a credential on their hosts, a browser included.
+Any of a person's hosts and apps adds and forgets a credential on their hosts; a browser doesn't (#750), and is
+told to use the app or one of its person's hosts.
 
 ### Signing in to GitHub by a code
 

@@ -12,7 +12,13 @@ import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { MeshClient, type MeshClientOptions } from "../packages/client/src/mesh-client.js";
 import { fromBase64url } from "../packages/shared/src/identity.js";
-import { decodeMeshCode, parseMeshRequest, parseMeshResponse, type MeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
+import { browserMayAsk, browserOwnActions, decodeMeshCode, meshOwnActions, parseMeshRequest, parseMeshResponse, type MeshCode, type MeshModel, type MeshOwnAction } from "../packages/shared/src/mesh.js";
+import { askOwn } from "../packages/shared/src/mesh-asks.js";
+import type { MeshAsked } from "../packages/shared/src/mesh-endpoint.js";
+import type { MeshLogs } from "../packages/shared/src/mesh-logs.js";
+import { OwnRequests } from "../apps/runner/src/mesh/own.js";
+import type { HostCredentials } from "../apps/runner/src/mesh/credentials.js";
+import type { FailureLog } from "../apps/runner/src/failure-log.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { keyProver, keySigner, newBrowserKey, publicKeyOfSecret, signingKey, type DeviceProver } from "../packages/shared/src/mesh-keys.js";
 import { LogStore } from "../packages/shared/src/mesh-log-store.js";
@@ -310,6 +316,59 @@ test("a browser starts a session and follows its view across a proof that ran ou
   const proving = await endpoint(t, { prover: keyProver(phone.device, await signingKey(secret)) });
   await assert.rejects(proving.ask(to, { type: "sessions", person: shared.person, workspace: ws }, "sessions"), refused(403, /isn't a browser's/), "and only a browser connects with a key it proves");
   await assert.rejects(proving.ask(to, { type: "log-ids", log: ws }, "log-ids"), refused(404));
+});
+
+test("every own action is classified for a browser's key, and a browser is refused credentials, claims, bundles, settings, accounts and former sessions", () => {
+  assert.deepEqual(Object.keys(browserOwnActions).sort(), [...meshOwnActions].sort(), "a new own action is said to be a browser's or not, here and nowhere else");
+  assert.ok(Object.values(browserOwnActions).every(value => typeof value === "boolean"));
+  const refusedActions = meshOwnActions.filter(action => /^(credential|github-device|claim|bundle|account|former|mcp|source|host-(config|model|grant|extension|storage))/.test(action));
+  assert.deepEqual(refusedActions.filter(browserMayAsk), [], "none of these is a browser's");
+  assert.deepEqual(meshOwnActions.filter(browserMayAsk).sort(),
+    ["backup-hand", "backup-remove", "backup-take", "backups", "host", "host-directories", "notify-config", "notify-preferences", "notify-subscribe", "notify-test", "notify-unsubscribe", "preferences"],
+    "what the web app asks its person's hosts to read and use them and their sessions");
+});
+
+test("a host refuses a browser's key each own action that isn't a browser's before it reads the request's body, and answers a full device of the person", async () => {
+  const person = "P".repeat(43);
+  const [browserKey, phoneKey, hostKey] = ["B", "C", "H"].map(letter => `${letter.repeat(42)}A`) as [string, string, string];
+  const state = { devices: [{ key: hostKey, kind: "host" }, { key: phoneKey, kind: "app" }, { key: browserKey, kind: "browser", until: new Date(Date.now() + 3_600_000).toISOString() }], settings: {} };
+  const logs = { device: hostKey, me: () => Promise.resolve({ person, state }) } as unknown as MeshLogs;
+  const credentials = { list: () => Promise.resolve([]) } as unknown as HostCredentials;
+  const failures = { report: () => {} } as unknown as FailureLog;
+  const own = new OwnRequests(logs, undefined, credentials, Date.now, failures);
+  let read = 0;
+  const asked = (proven: boolean) => ({ proven: () => proven, body: () => { read++; return Promise.resolve({}); } }) as unknown as MeshAsked;
+  for (const action of meshOwnActions.filter(item => !browserMayAsk(item))) {
+    await assert.rejects(own.answer({ type: "own", person, action, body: true }, browserKey, asked(true)),
+      refused(403, new RegExp(`^A browser's key doesn't ask its person's hosts for "${action}": use the app or one of your hosts$`)), action);
+  }
+  assert.equal(read, 0, "a refused request's body is never read");
+  assert.deepEqual(await own.answer({ type: "own", person, action: "host" }, browserKey, asked(true)), { type: "session", status: 501, body: { error: "This host runs no sessions, so it has no settings of its own" } },
+    "an action a browser may ask for goes on to what the host does");
+  assert.deepEqual(await own.answer({ type: "own", person, action: "credentials" }, phoneKey, asked(false)), { type: "session", status: 200, body: { credentials: [], trusted: false } });
+});
+
+test("a browser's key asks its person's hosts only for the own actions a browser may, and is told which action it was refused and where to go instead", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const key = await newBrowserKey();
+  const tab = await app(t, "Browser", memoryStorage(), { kind: "browser", device: key });
+  await tab.enrol(await laptop.logs.enrolCode("browser"));
+  const phone = await app(t, "Phone");
+  await phone.enrol(await laptop.logs.enrolCode());
+  const asked = (from: MeshClient, action: MeshOwnAction, body?: unknown) => askOwn(from.endpoint, laptop.person, laptop.address(), action, body, { timeoutMs: 60_000 });
+
+  for (const action of meshOwnActions.filter(item => !browserMayAsk(item))) {
+    await assert.rejects(asked(tab, action, { id: "0".repeat(16) }), refused(403, new RegExp(`for "${action}": use the app or one of your hosts$`)), action);
+  }
+  const fromBrowser = await asked(tab, "preferences", { preferences: { theme: "dark" } });
+  assert.equal(fromBrowser.status, 200, JSON.stringify(fromBrowser.body));
+  for (const action of ["host", "backups", "notify-config"] as const) {
+    const answer = await asked(tab, action).then(said => JSON.stringify(said), (error: unknown) => (error instanceof Error ? error.message : String(error)));
+    assert.doesNotMatch(answer, /doesn't ask its person's hosts/, action);
+  }
+  const fromPhone = await asked(phone, "credentials");
+  assert.equal(fromPhone.status, 200, "a full device of the person is answered what a browser is refused");
+  assert.deepEqual((fromPhone.body as { credentials: unknown[] }).credentials, []);
 });
 
 test("a host passes on to the devices connected to it what it fetched from another, and an app tells a host what it signed with no host in reach", bounded, async t => {
