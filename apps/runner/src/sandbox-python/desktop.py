@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 import base64
 import hashlib
+import hmac
 import http.server
 import os
 import posixpath
@@ -11,10 +12,11 @@ import socketserver
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, MutableMapping, Optional, Tuple
 
 VIEWER_DIRECTORIES = ('/usr/share/novnc', '/usr/share/webapps/novnc', '/usr/share/noVNC', '/usr/local/share/novnc')
 VIEWER_PAGE = 'vnc.html?autoconnect=true&resize=scale&reconnect=true&reconnect_delay=1000&path=websockify'
@@ -46,6 +48,12 @@ XVNC_PACKAGES = ('TigerVNC\'s Xvnc: tigervnc-standalone-server on Debian and Ubu
                  'tigervnc on Arch')
 VIEWER_PACKAGES = 'noVNC\'s files: the novnc package (Debian, Ubuntu, Fedora, Arch)'
 TUNNEL_SUFFIX = '.trycloudflare.com'
+SECRET_VARIABLE = 'PIKIBUN_DESKTOP_SECRET'
+SECRET_COOKIE = 'pikibun_desktop'
+SECRET_LENGTH = 22
+SECRET_CHARACTERS = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_')
+SOCKET_BASE_LIMIT = 64
+XVNC_HELP_SECONDS = 10
 DEFAULT_PORTS = {'http': '80', 'https': '443', 'ws': '80', 'wss': '443'}
 
 
@@ -107,6 +115,35 @@ def find_xvnc(env: Dict[str, str]) -> str:
     return found
 
 
+def check_xvnc(xvnc: str, env: Dict[str, str]) -> None:
+    try:
+        probe = subprocess.run([xvnc, '-help'], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               timeout=XVNC_HELP_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise DesktopError('could not ask Xvnc which options it takes: %s' % (getattr(error, 'strerror', None) or error)) from error
+    if b'rfbunixpath' not in probe.stdout.lower():
+        raise DesktopError('this host\'s Xvnc has no -rfbunixpath, so its display would answer on a TCP port any local user reaches: '
+                           'a desktop needs TigerVNC 1.9 or later (' + XVNC_PACKAGES + '), which the host\'s owner installs')
+
+
+def secret_from(env: MutableMapping[str, str]) -> str:
+    secret = env.pop(SECRET_VARIABLE, '')
+    if len(secret) < SECRET_LENGTH or not set(secret) <= SECRET_CHARACTERS:
+        raise DesktopError('a desktop takes a secret of at least %d URL-safe characters from its starter, in %s' % (SECRET_LENGTH, SECRET_VARIABLE))
+    return secret
+
+
+def presented(cookies: List[str], secret: str) -> bool:
+    expected = secret.encode('ascii')
+    found = False
+    for header in cookies:
+        for part in header.split(';'):
+            name, equals, value = part.strip().partition('=')
+            if equals and name.strip() == SECRET_COOKIE and hmac.compare_digest(value.strip().encode('latin-1', 'replace'), expected):
+                found = True
+    return found
+
+
 def free_display(first: int) -> int:
     for number in range(first, 200):
         if not os.path.exists('/tmp/.X11-unix/X%d' % number) and not os.path.exists('/tmp/.X%d-lock' % number):
@@ -114,18 +151,31 @@ def free_display(first: int) -> int:
     raise DesktopError('no free display number')
 
 
-def free_port() -> int:
-    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        probe.bind(('127.0.0.1', 0))
-        return int(probe.getsockname()[1])
-    finally:
-        probe.close()
+def socket_directory() -> str:
+    for base in (os.environ.get('TMPDIR') or '/tmp', '/tmp'):
+        if len(base) > SOCKET_BASE_LIMIT:
+            continue
+        try:
+            return tempfile.mkdtemp(prefix='pikibun-vnc-', dir=base)
+        except OSError:
+            continue
+    raise DesktopError('no directory for the display\'s socket: TMPDIR is too long for a Unix socket\'s path, and /tmp can\'t be written')
 
 
-def answers(port: int) -> bool:
+def rfb_connection(path: str, timeout: float) -> socket.socket:
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        connection = socket.create_connection(('127.0.0.1', port), 0.5)
+        connection.settimeout(timeout)
+        connection.connect(path)
+    except OSError:
+        connection.close()
+        raise
+    return connection
+
+
+def answers(path: str) -> bool:
+    try:
+        connection = rfb_connection(path, 0.5)
     except OSError:
         return False
     connection.close()
@@ -256,9 +306,9 @@ def read_frame(stream: Any) -> Tuple[int, bytes]:
 
 
 class Bridge:
-    def __init__(self, handler: http.server.BaseHTTPRequestHandler, rfb_port: int, idle: float):
+    def __init__(self, handler: http.server.BaseHTTPRequestHandler, rfb: str, idle: float):
         self.handler = handler
-        self.rfb_port = rfb_port
+        self.rfb = rfb
         self.idle = idle
         self.heard = time.monotonic()
         self.lock = threading.Lock()
@@ -307,7 +357,7 @@ class Bridge:
 
     def run(self) -> None:
         try:
-            display = socket.create_connection(('127.0.0.1', self.rfb_port), 10)
+            display = rfb_connection(self.rfb, 10)
         except OSError:
             self.send(0x8, struct.pack('!H', 1011))
             return
@@ -331,7 +381,7 @@ class Bridge:
             display.close()
 
 
-def handler_for(root: str, rfb_port: int, viewers: threading.Semaphore, idle: float) -> Any:
+def handler_for(root: str, rfb: str, secret: str, viewers: threading.Semaphore, idle: float) -> Any:
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
         server_version = 'pikibun-desktop'
@@ -369,7 +419,7 @@ def handler_for(root: str, rfb_port: int, viewers: threading.Semaphore, idle: fl
                     self.send_header('Sec-WebSocket-Protocol', 'binary')
                 self.end_headers()
                 self.wfile.flush()
-                Bridge(self, rfb_port, idle).run()
+                Bridge(self, rfb, idle).run()
             finally:
                 viewers.release()
                 self.close_connection = True
@@ -388,6 +438,11 @@ def handler_for(root: str, rfb_port: int, viewers: threading.Semaphore, idle: fl
             if path.rstrip('/') == '/websockify' and 'websocket' in self.headers.get('Upgrade', '').lower() and not head:
                 if not same_origin(self.headers.get('Origin'), host):
                     self.answer(403, b'This desktop is driven from its own page only\n', {'Content-Type': 'text/plain; charset=utf-8'})
+                    self.close_connection = True
+                    return
+                if not presented(self.headers.get_all('Cookie') or [], secret):
+                    self.answer(403, b'This desktop is driven through its session only: its tunnel, or the session\'s browser\n',
+                                {'Content-Type': 'text/plain; charset=utf-8'})
                     self.close_connection = True
                     return
                 self.upgrade()
@@ -429,9 +484,9 @@ class Server6(Server):
     address_family = socket.AF_INET6
 
 
-def serve(port: int, root: str, rfb_port: int, idle: float) -> List[http.server.HTTPServer]:
+def serve(port: int, root: str, rfb: str, secret: str, idle: float) -> List[http.server.HTTPServer]:
     viewers = threading.Semaphore(MAX_VIEWERS)
-    handler = handler_for(root, rfb_port, viewers, idle)
+    handler = handler_for(root, rfb, secret, viewers, idle)
     servers: List[http.server.HTTPServer] = [Server(('127.0.0.1', port), handler)]
     try:
         servers.append(Server6(('::1', port), handler))
@@ -457,19 +512,19 @@ def stop(process: Optional['subprocess.Popen[bytes]']) -> None:
             continue
 
 
-def start_display(xvnc: str, size: Tuple[int, int], stopping: List[bool]) -> Tuple['subprocess.Popen[bytes]', int, int]:
+def start_display(xvnc: str, size: Tuple[int, int], stopping: List[bool], sockets: str) -> Tuple['subprocess.Popen[bytes]', int, str]:
     first = 1
     for _attempt in range(DISPLAY_ATTEMPTS):
         display = free_display(first)
-        rfb_port = free_port()
-        server_args = [xvnc, ':%d' % display, '-geometry', '%dx%d' % size, '-depth', '24', '-rfbport', str(rfb_port), '-localhost',
-                       '-SecurityTypes', 'None', '-AlwaysShared', '-nolisten', 'tcp', '-desktop', 'Pikibun']
+        rfb = os.path.join(sockets, 'rfb-%d' % display)
+        server_args = [xvnc, ':%d' % display, '-geometry', '%dx%d' % size, '-depth', '24', '-rfbport', '-1', '-rfbunixpath', rfb,
+                       '-rfbunixmode', '0600', '-localhost', '-SecurityTypes', 'None', '-AlwaysShared', '-nolisten', 'tcp', '-desktop', 'Pikibun']
         try:
             server_process = subprocess.Popen(server_args, stdin=subprocess.DEVNULL)
         except OSError as error:
             raise DesktopError('could not start Xvnc: %s' % (error.strerror or error)) from error
         until = time.monotonic() + DISPLAY_WAIT_SECONDS
-        while not answers(rfb_port):
+        while not answers(rfb):
             if server_process.poll() is not None:
                 break
             if stopping or time.monotonic() >= until:
@@ -477,7 +532,7 @@ def start_display(xvnc: str, size: Tuple[int, int], stopping: List[bool]) -> Tup
                 raise DesktopError('Xvnc\'s display was not ready within %d seconds' % DISPLAY_WAIT_SECONDS)
             time.sleep(0.1)
         else:
-            return server_process, display, rfb_port
+            return server_process, display, rfb
         say('Xvnc exited (%s) before display :%d was ready: another desktop may have taken it; trying the next display'
             % (server_process.returncode, display))
         first = display + 1
@@ -487,9 +542,11 @@ def start_display(xvnc: str, size: Tuple[int, int], stopping: List[bool]) -> Tup
 def main() -> int:
     try:
         port, size, web, idle, argv = parse(sys.argv[1:])
+        secret = secret_from(os.environ)
         root = viewer_directory(web)
         env = dict(os.environ)
         xvnc = find_xvnc(env)
+        check_xvnc(xvnc, env)
     except DesktopError as error:
         say(str(error))
         return 2
@@ -501,8 +558,14 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stopped)
     signal.signal(signal.SIGINT, stopped)
     try:
-        server_process, display, rfb_port = start_display(xvnc, size, stopping)
+        sockets = socket_directory()
     except DesktopError as error:
+        say(str(error))
+        return 1
+    try:
+        server_process, display, rfb = start_display(xvnc, size, stopping, sockets)
+    except DesktopError as error:
+        shutil.rmtree(sockets, ignore_errors=True)
         say(str(error))
         return 1
     program: Optional['subprocess.Popen[bytes]'] = None
@@ -514,7 +577,7 @@ def main() -> int:
             say('could not start %s: %s' % (argv[0], error.strerror or error))
             return 1
         try:
-            servers = serve(port, root, rfb_port, idle)
+            servers = serve(port, root, rfb, secret, idle)
         except OSError as error:
             say('could not listen on port %d: %s' % (port, error.strerror or error))
             return 1
@@ -534,6 +597,7 @@ def main() -> int:
             server.server_close()
         stop(program)
         stop(server_process)
+        shutil.rmtree(sockets, ignore_errors=True)
 
 
 if __name__ == '__main__':
