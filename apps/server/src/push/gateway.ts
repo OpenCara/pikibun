@@ -21,13 +21,14 @@ export const pushLimits = {
   pruneEveryMs: 60 * 60_000,
 } as const;
 
-interface Window { start: number; count: number }
+export interface Window { start: number; count: number }
 
-function counted(windows: Map<string, Window>, key: string, at: number, windowMs: number, most: number): boolean {
-  if (windows.size >= pushLimits.tracked) {
-    for (const [kept, window] of windows) if (at - window.start >= windowMs) windows.delete(kept);
-  }
+export function counted(windows: Map<string, Window>, key: string, at: number, windowMs: number, most: number): boolean {
   const window = windows.get(key);
+  if (!window && windows.size >= pushLimits.tracked) {
+    for (const [kept, old] of windows) if (at - old.start >= windowMs) windows.delete(kept);
+    while (windows.size >= pushLimits.tracked) windows.delete(windows.keys().next().value!);
+  }
   if (!window || at - window.start >= windowMs) {
     windows.set(key, { start: at, count: 1 });
     return true;
