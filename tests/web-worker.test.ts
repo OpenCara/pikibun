@@ -379,8 +379,14 @@ test("the only thing a site changes in a signed policy is the relays its mesh.js
   served.down = true;
   assert.equal((await refresh(env, kept)).kept, kept, "a site that can't be reached leaves its relays as they were");
   served.down = false;
-  served.overrides.set("/mesh.json", async () => new Response("busy", { status: 503 }));
-  assert.equal((await refresh(env, kept)).kept, kept);
+  for (const status of [503, 429, 408, 403, 401]) {
+    served.overrides.set("/mesh.json", async () => new Response("no", { status }));
+    assert.equal((await refresh(env, kept)).kept, kept, `an answer of ${status} is no word on the relays, and leaves them as they were`);
+  }
+  served.overrides.set("/mesh.json", async () => new Response("gone", { status: 404 }));
+  assert.deepEqual((await refresh(env, kept)).kept?.relays, [], "a mesh.json that isn't there names none");
+  served.overrides.set("/mesh.json", relaysOf(["https://relay.example.com/"]));
+  kept = (await refresh(env, kept)).kept!;
   served.overrides.delete("/mesh.json");
   kept = (await refresh(env, kept)).kept!;
   assert.deepEqual(kept.relays, [], "a site that names none any more: none");

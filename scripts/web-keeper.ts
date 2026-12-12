@@ -127,8 +127,8 @@ export async function offerOf(env: Pick<KeeperEnvironment, "origin" | "publicKey
 export async function siteRelays(env: Pick<KeeperEnvironment, "origin" | "fetch">): Promise<string[] | null> {
   let response: Response;
   try { response = await env.fetch(fileUrl(env.origin, PAGE_RELAYS_FILE), { cache: "no-store", redirect: "error" }); } catch { return null; }
-  if (response.status >= 500) return null;
-  if (!response.ok) return [];
+  if (response.status === 404 || response.status === 410) return [];
+  if (!response.ok) return null;
   try { return pageRelaysOf(await text(response)); } catch { return []; }
 }
 

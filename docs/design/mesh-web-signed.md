@@ -89,7 +89,8 @@ opens their page, as it did. What it keeps is in the browser's Cache Storage of 
   minute) the worker reads the site's `mesh.json` too, and keeps the relays it names by the rules the Pikibun server
   reads them by (`pageRelaysOf`): each an address the page itself would take as a relay's (`validRelayUrl`: `https://`,
   or `http://` for one without a certificate, no user, query or fragment, no space), at most eight. A site that doesn't
-  answer, or answers 5xx, leaves them as they were; one that serves no `mesh.json`, or one that isn't JSON, names none.
+  answer, or answers with an error but 404 or 410 (a 5xx, a rate limit, an edge's refusal), leaves them as they were;
+  one whose `mesh.json` isn't there (404, 410, or the page in its place), or isn't JSON, names none.
   The record's relays are checked again as it is read.
 - **What it answers.** Every navigation in its scope with the kept page (the app's routes are in the address's
   fragment), with the build's signed policy where it has one, read from the kept `web-policy.json` and checked against
