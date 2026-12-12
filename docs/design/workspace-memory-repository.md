@@ -38,7 +38,9 @@ every session's host reads.
    message, and keeps what it read for 30 seconds, as it keeps the database's answer
    (`#memoryAnswer` in `apps/runner/src/mesh/sessions.ts`). It asks the forge for the branch's commit
    (`git ls-remote`) and reads the files again only when the commit moved: a shallow, blob-less fetch of that one
-   commit into a temporary repository, then the two blobs (`apps/runner/src/mesh/repository-memory.ts`). The token
+   commit into a temporary repository, then the two blobs (`apps/runner/src/mesh/repository-memory.ts`). A name
+   is a branch first, and a tag only where no branch has it, so a tag named like the branch can't stand in for it;
+   the fetch names that full ref (`refs/heads/<branch>`), and what was read is held under the commit fetched. The token
    reaches Git as a header in its environment, as the host's other reads of a repository do
    ([`remote-refs.ts`](../../apps/runner/src/mesh/remote-refs.ts)), and never a file. While a read fails, sessions use
    what their host read last and the host reports the failure, as with a database that is off.
@@ -84,7 +86,7 @@ every session's host reads.
 ## What was checked
 
 - `tests/repository-memory.test.ts`, against a repository served over `file://`: the two files at the branch's
-  commit, a branch and a tag named, the repository's top, missing files, a file cut at its limit, a link, a folder
+  commit, a branch and a tag named, a branch read rather than a tag of its name, the repository's top, missing files, a file cut at its limit, a link, a folder
   and a file over a megabyte read as empty, an unchanged commit not fetched again and a moved one fetched; the
   prompt's text and its parsing; and a host that gives its sessions the files once the workspace names the
   repository, answers the memory tool's `read` with them, refuses the other actions, and has no memory once the

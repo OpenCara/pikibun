@@ -56,11 +56,17 @@ function fit(text: string, limit: number, path: string): string {
   return `${clean.slice(0, limit - note.length).replace(/[\uD800-\uDBFF]$/, "")}${note}`;
 }
 
-export function headLine(listing: string, ref: string | null): string | undefined {
+export interface ListedRef {
+  commit: string;
+  name: string;
+}
+
+export function headLine(listing: string, ref: string | null): ListedRef | undefined {
   const lines = listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length === 2 && COMMIT.test(parts[0]!));
   const named = (name: string) => lines.find(parts => parts[1] === name)?.[0];
-  if (ref === null) return named("HEAD");
-  return named(`refs/tags/${ref}^{}`) ?? named(`refs/heads/${ref}`) ?? named(`refs/tags/${ref}`);
+  const found = (name: string, commit: string | undefined): ListedRef | undefined => commit ? { commit, name } : undefined;
+  if (ref === null) return found("HEAD", named("HEAD"));
+  return found(`refs/heads/${ref}`, named(`refs/heads/${ref}`)) ?? found(`refs/tags/${ref}`, named(`refs/tags/${ref}^{}`) ?? named(`refs/tags/${ref}`));
 }
 
 export class RepositoryMemoryReader {
@@ -94,17 +100,17 @@ export class RepositoryMemoryReader {
       if (error instanceof GitFailed) throw new RunnerError(502, `${host} didn't answer for the repository that keeps the workspace's memory (${error.message})`);
       throw error;
     }
-    const commit = headLine(listing, ask.ref) ?? (ask.ref !== null && COMMIT.test(ask.ref) ? ask.ref : undefined);
-    if (!commit) throw new RunnerError(404, `The repository that keeps the workspace's memory has no ${ask.ref === null ? "default branch" : `branch or tag ${ask.ref}`}`);
+    const listed = headLine(listing, ask.ref) ?? (ask.ref !== null && COMMIT.test(ask.ref) ? { commit: ask.ref, name: ask.ref } : undefined);
+    if (!listed) throw new RunnerError(404, `The repository that keeps the workspace's memory has no ${ask.ref === null ? "default branch" : `branch or tag ${ask.ref}`}`);
     const held = this.#held.get(key);
-    if (held?.commit === commit) return held.read;
-    const read = await this.#fetch(remote, env, commit, ask, host);
+    if (held?.commit === listed.commit) return held.read;
+    const read = await this.#fetch(remote, env, listed, ask, host);
     if (this.#held.size >= HELD) this.#held.clear();
-    this.#held.set(key, { commit, read });
+    this.#held.set(key, { commit: read.commit, read });
     return read;
   }
 
-  async #fetch(remote: string, env: NodeJS.ProcessEnv, commit: string, ask: RepositoryMemoryAsk, host: string): Promise<RepositoryMemoryRead> {
+  async #fetch(remote: string, env: NodeJS.ProcessEnv, target: ListedRef, ask: RepositoryMemoryAsk, host: string): Promise<RepositoryMemoryRead> {
     const directory = await mkdtemp(join(tmpdir(), "pikibun-memory-"));
     try {
       const inside = (args: readonly string[], maxBuffer?: number) => git(["-C", directory, ...args], env, this.#timeoutMs, maxBuffer);
@@ -113,7 +119,7 @@ export class RepositoryMemoryReader {
       for (const [name, value] of [["core.repositoryformatversion", "1"], ["remote.origin.promisor", "true"], ["remote.origin.partialclonefilter", "blob:none"], ["extensions.partialClone", "origin"]] as const) {
         await inside(["config", name, value]);
       }
-      const wanted = ask.ref === null ? "HEAD" : ask.ref;
+      const wanted = target.name;
       try { await inside(["fetch", "-q", "--depth=1", "--no-tags", "--filter=blob:none", "origin", wanted]); }
       catch (error) {
         if (!(error instanceof GitFailed)) throw error;
@@ -143,7 +149,7 @@ export class RepositoryMemoryReader {
       };
       return {
         instructions: await text(paths.instructions, workspaceMemoryLimits.instructionsChars), memory: await text(paths.memory, workspaceMemoryLimits.memoryChars),
-        commit: COMMIT.test(fetched) ? fetched : commit,
+        commit: COMMIT.test(fetched) ? fetched : target.commit,
       };
     } finally {
       await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});

@@ -50,15 +50,36 @@ async function upstream(t: TestContext): Promise<{ work: string; bare: string; u
   return { work, bare, url: new URL(`file://${bare.replaceAll("\\", "/").replace(/^(?=[A-Za-z]:)/, "/")}`).href, commit };
 }
 
-test("the branch's commit is read from what the forge lists, a tag's peeled commit first", () => {
+test("the branch's commit is read from what the forge lists, a branch before a tag of its name and a tag's peeled commit first", () => {
   const a = "a".repeat(40);
   const b = "b".repeat(40);
-  assert.equal(headLine(`${a}\tHEAD\n${b}\trefs/heads/main\n`, null), a);
-  assert.equal(headLine(`${a}\trefs/tags/v1\n${b}\trefs/tags/v1^{}\n`, "v1"), b);
-  assert.equal(headLine(`${a}\trefs/heads/v1\n`, "v1"), a);
+  const c = "c".repeat(40);
+  assert.deepEqual(headLine(`${a}\tHEAD\n${b}\trefs/heads/main\n`, null), { commit: a, name: "HEAD" });
+  assert.deepEqual(headLine(`${a}\trefs/tags/v1\n${b}\trefs/tags/v1^{}\n`, "v1"), { commit: b, name: "refs/tags/v1" });
+  assert.deepEqual(headLine(`${a}\trefs/tags/v1\n`, "v1"), { commit: a, name: "refs/tags/v1" });
+  assert.deepEqual(headLine(`${a}\trefs/heads/v1\n`, "v1"), { commit: a, name: "refs/heads/v1" });
+  assert.deepEqual(headLine(`${a}\trefs/heads/main\n${b}\trefs/tags/main\n${c}\trefs/tags/main^{}\n`, "main"), { commit: a, name: "refs/heads/main" });
   assert.equal(headLine("", "main"), undefined);
   assert.equal(headLine(`not a commit\trefs/heads/main\n`, "main"), undefined);
 });
+
+for (const annotated of [false, true]) {
+  test(`a branch named is read at the branch, not at ${annotated ? "an annotated" : "a lightweight"} tag of the same name, and not held under the wrong commit`, withGit, async t => {
+    const repo = await upstream(t);
+    const reviewed = await repo.commit({ ".pikibun/memory.md": "- Reviewed.\n" });
+    git(repo.work, "switch", "-q", "-c", "side");
+    await writeFile(join(repo.work, ".pikibun/memory.md"), "- Unreviewed.\n");
+    git(repo.work, "commit", "-q", "-am", "Unreviewed");
+    git(repo.work, "push", "-q", "origin", "side");
+    git(repo.work, "tag", ...(annotated ? ["-a", "-m", "Tag"] : []), "main", "side");
+    git(repo.work, "push", "-q", "origin", "refs/tags/main");
+
+    const reader = new RepositoryMemoryReader();
+    assert.deepEqual(await reader.read({ remote: repo.url, ref: "main", folder: ".pikibun" }), { instructions: "", memory: "- Reviewed.\n", commit: reviewed });
+    git(repo.work, "push", "-q", "origin", ":refs/tags/main");
+    assert.deepEqual(await reader.read({ remote: repo.url, ref: "main", folder: ".pikibun" }), { instructions: "", memory: "- Reviewed.\n", commit: reviewed }, "once the tag is gone");
+  });
+}
 
 test("a repository's memory is its folder's instructions.md and memory.md at the branch's commit, read again only once the commit moves", withGit, async t => {
   const repo = await upstream(t);
