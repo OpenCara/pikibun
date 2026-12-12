@@ -3,6 +3,8 @@ export const NSH_VERSION: string;
 export const NSH_COMMIT: string;
 export const NSH_ASSET_SHA256: Readonly<Record<string, string>>;
 export const NSH_TUI_HOSTS: Readonly<Record<string, string>>;
+export const NSH_CLI_HOSTS: Readonly<Record<string, string>>;
+export function release(host?: string): string | null;
 export const NSH_COMPONENTS: Readonly<Record<string, NshComponent>>;
 export function componentAsset(component: NshComponent, host?: string): string | null;
 export function nshBinary(): Promise<string>;

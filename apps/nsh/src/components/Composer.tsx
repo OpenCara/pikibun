@@ -10,6 +10,13 @@ import { AttachButton, AttachmentStrip } from "./Attachments";
 const MAX_TEXT_HEIGHT = 220;
 const MAX_SUGGESTIONS = 8;
 
+export function withLinks(draft: string, links: readonly string[]): string {
+  const web = links.filter(link => /^https?:\/\/\S+$/i.test(link));
+  if (!web.length) return draft;
+  const kept = draft.replace(/[ \t]+$/, "");
+  return `${kept}${kept && !kept.endsWith("\n") ? " " : ""}${web.join(" ")}`;
+}
+
 export function Composer(props: {
   value: string; onChange: (value: string) => void; onSubmit: () => void; onStop?: () => void; stopping?: boolean; busy: boolean; disabled?: boolean;
   placeholder: string; sendLabel: string; hint: string; tools?: JSX.Element; minHeight?: number; testID?: string; sendTestID?: string;
@@ -25,6 +32,14 @@ export function Composer(props: {
   const focused = signal(false);
   const dragging = signal(false);
   const accepting = () => Boolean(props.attachments && !props.disabled && !props.busy);
+  const writable = () => !props.disabled && !props.busy;
+  const dropLinks = (links: readonly string[] | undefined) => {
+    const next = withLinks(untracked(() => props.value), links ?? []);
+    if (!writable() || next === untracked(() => props.value)) return;
+    caret = next.length;
+    props.onChange(next);
+    input?.focus();
+  };
   const attachLocal = (uris: readonly string[]) => { if (accepting() && uris.length) void props.attachments!.attachLocal(uris); };
   const canSend = () => !props.disabled && !props.busy && (props.ready ?? (props.value.trim() !== "" || (props.attachments?.count() ?? 0) > 0));
   const suggestions = computed(() => (props.suggestions && !props.disabled && !props.busy ? props.suggestions(props.value) : []));
@@ -98,11 +113,12 @@ export function Composer(props: {
   return (
     <View testID="composer" style={{ gap: narrow() ? 6 : 8, padding: narrow() ? 8 : 12, paddingLeft: narrow() ? 10 : 12, borderWidth: 1, borderRadius: radius.large,
       borderColor: dragging() ? palette().accent : focused() ? palette().borderStrong : palette().border, backgroundColor: palette().surface }}
-      onFileDragEnter={() => dragging.set(accepting())} onFileDragLeave={() => dragging.set(false)}
+      onFileDragEnter={event => dragging.set(accepting() || (writable() && (event.links?.length ?? 0) > 0))} onFileDragLeave={() => dragging.set(false)}
       onFileDrop={event => {
         dragging.set(false);
         if (event.uris.length) attachLocal(event.uris);
         else if (accepting() && event.files.length) props.attachments!.attachDropped(event.files);
+        dropLinks(event.links);
       }}>
       <If when={props.attachments}>{attachments => <AttachmentStrip attachments={attachments()} disabled={props.busy || props.disabled} />}</If>
       <If when={suggesting()}>

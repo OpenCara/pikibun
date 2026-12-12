@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import {
-  checkAsset, commandTarget, componentAsset, linksMesh, MESH_SHIM, meshCargoLock, NSH_ASSET_SHA256, NSH_COMPONENTS, NSH_MESH_MODULE, NSH_TARGET_MODULES, NSH_TUI_HOST, NSH_TUI_HOSTS, NSH_VERSION,
-  nshComponent, releaseAsset, targetComponent, targetLock, targetManifest, tuiHostAsKept,
+  checkAsset, commandTarget, componentAsset, linksMesh, MESH_SHIM, meshCargoLock, NSH_ASSET_SHA256, NSH_CLI_HOSTS, NSH_COMPONENTS, NSH_MESH_MODULE, NSH_TARGET_MODULES, NSH_TUI_HOST, NSH_TUI_HOSTS, NSH_VERSION,
+  nshComponent, release, releaseAsset, targetComponent, targetLock, targetManifest, tuiHostAsKept,
 } from "../scripts/nsh.mjs";
 
 const url = `https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz`;
@@ -40,17 +40,26 @@ test("failed release responses exhaust bounded retries", async t => {
 });
 
 test("each platform's Native Shell download is checked against the SHA-256 pinned beside its version, never the release's own", () => {
-  assert.equal(NSH_VERSION, "v0.8.1", "a new version pins new digests: update NSH_ASSET_SHA256 with it");
+  assert.equal(NSH_VERSION, "v0.9.0", "a new version pins new digests: update NSH_ASSET_SHA256 with it");
   assert.deepEqual(Object.keys(NSH_ASSET_SHA256).sort(), [
-    "nsh-android.tar.gz", "nsh-ios-macos-arm64.tar.gz", "nsh-linux-x86_64.tar.gz", "nsh-macos-arm64.tar.gz",
+    "nsh-android.tar.gz", "nsh-ios-macos-arm64.tar.gz", "nsh-linux-arm64.tar.gz", "nsh-linux-x86_64.tar.gz", "nsh-macos-arm64.tar.gz", "nsh-macos-x86_64.tar.gz",
     "nsh-tui-linux-arm64.tar.gz", "nsh-tui-linux-x86_64.tar.gz", "nsh-tui-macos-arm64.tar.gz", "nsh-tui-macos-x86_64.tar.gz",
     "nsh-tui-windows-arm64.tar.gz", "nsh-tui-windows-x86_64.tar.gz",
-    "nsh-web.tar.gz", "nsh-windows-x86_64.zip",
+    "nsh-web.tar.gz", "nsh-windows-arm64.zip", "nsh-windows-x86_64.zip",
   ]);
   for (const digest of Object.values(NSH_ASSET_SHA256)) assert.match(digest, /^[0-9a-f]{64}$/);
   const bytes = Buffer.from("not Native Shell");
   assert.throws(() => checkAsset("nsh-linux-x86_64.tar.gz", bytes), /does not match the SHA-256 pinned/);
   assert.throws(() => checkAsset("nsh-freebsd.tar.gz", bytes), /No SHA-256 is pinned/);
+});
+
+test("the CLI is pinned for every platform the terminal app ships a host for, as Native Shell 0.9 publishes it for each", () => {
+  assert.deepEqual(Object.keys(NSH_CLI_HOSTS).sort(), Object.keys(NSH_TUI_HOSTS).sort());
+  for (const asset of Object.values(NSH_CLI_HOSTS)) assert.ok(NSH_ASSET_SHA256[asset], `${asset} is pinned`);
+  assert.equal(release("linux-x64"), "nsh-linux-x86_64.tar.gz");
+  assert.equal(release("darwin-x64"), "nsh-macos-x86_64.tar.gz");
+  assert.equal(release("win32-arm64"), "nsh-windows-arm64.zip");
+  assert.equal(release("freebsd-x64"), null, "elsewhere an nsh on the PATH, or NSH_BIN");
 });
 
 test("every pinned component's archive has a pinned SHA-256, and a command's --target adds the one it needs", () => {

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { FACADE_HOST, facade } from '../scripts/nsh-web-fixes.mjs';
+import { CONTROLLED_REALM_FRAME } from '../scripts/nsh-web-fixes.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const shipped = ['apps/nsh/App.tsx', 'apps/nsh/src', 'apps/nsh/web', 'packages/client/src', 'packages/shared/src'];
@@ -53,9 +53,9 @@ test('the 3D viewer, whose three.js parses XML models with DOMParser, runs only 
   for (const [pattern, sink] of sinks) assert.equal(pattern.test(own), false, `the viewer's own code uses ${sink}`);
 });
 
-test('the code the build adds to Native Shell\'s web runtime writes only text and attributes into the page', () => {
-  for (const code of [facade('nsh', ['mount', 'platform']), facade('process', ['default']), facade('nsh:rt', ['setup', 'target'])]) {
-    for (const [pattern, sink] of sinks) assert.equal(pattern.test(code), false, `a facade uses ${sink}`);
-    assert.ok(code.startsWith(FACADE_HOST), 'a facade only reads what the realm\'s modules export');
-  }
+test('the code the build adds to Native Shell\'s web runtime writes no text into the page: the realm\'s frame gets a fixed, empty document', () => {
+  const srcdoc = [...CONTROLLED_REALM_FRAME.matchAll(/\bsrcdoc=`([^`]*)`/g)].map(found => found[1]);
+  assert.deepEqual(srcdoc, ['<!doctype html><title></title>'], 'one srcdoc, a constant with nothing put in it');
+  const rest = CONTROLLED_REALM_FRAME.replace(/\bsrcdoc=`[^`]*`/, '');
+  for (const [pattern, sink] of sinks) assert.equal(pattern.test(rest), false, `the realm patch uses ${sink}`);
 });

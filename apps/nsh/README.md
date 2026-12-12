@@ -379,14 +379,13 @@ as an update, as one without `host` is.
 
 Each workaround below is on the [list of upstream workarounds](../../docs/design/upstream-workarounds.md), with what tracks it upstream and when to remove it.
 
-- **Text widths on the web**: NSH (0.4 to 0.7) lays text out with widths the browser's canvas measures and draws it as page
-  text, so where a browser's canvas measures a font otherwise (another face for the system font, a minimum font size,
-  text-only zoom) each run overlaps the next: inline code over the words before it. `scripts/nsh-web-fixes.mjs` patches
-  the built runtime to measure such a font as the page draws it; drop the patch once NSH measures so itself.
+- **The web app's realm**: NSH's web runtime (0.7.2 to 0.9.0) runs the app in a frame with no `src`, which no service
+  worker controls, so its code would go past the worker that keeps the page to a signed build.
+  `scripts/nsh-web-fixes.mjs` gives that frame an empty document of its own; drop the patch once NSH's realm is one.
 - **Secure storage**: the device's key and its logs are plain files in the app's data (`mesh`, or NSH's `Storage` where
   that folder can't be written), not in the Keychain or
   Keystore ([nsh#1061](https://github.com/longbridge/nsh/issues/1061)).
-- **Types**: NSH (0.4 to 0.7) declares `CryptoKey` only as a value; `src/globals.d.ts` declares the type the shared
+- **Types**: NSH (0.4 to 0.9.0) declares `CryptoKey` only as a value; `src/globals.d.ts` declares the type the shared
   code names.
 - **Tests**: screenshots need `--target`. Since NSH 0.5 an app imports only files inside its directory, the nearest one
   up with an `nsh.json`: the harnesses in `tests/harness` build with the app's, but the attach test's, which writes

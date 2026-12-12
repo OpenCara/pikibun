@@ -3,7 +3,7 @@
   "id": "com.pikibun.mesh.proof",
   "version": "0.1.0",
   "build": 1,
-  "nsh": ">=0.8.1",
+  "nsh": ">=0.9.0",
   "dependencies": {
     "pikibun-mesh": { "path": "../nsh/ext/pikibun-mesh" }
   },

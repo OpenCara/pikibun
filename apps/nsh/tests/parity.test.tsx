@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { homedir } from "os";
 import { host, ORIGIN, server, sessionRecord, signedIn, view, workspace } from "./fixtures";
+import { withLinks } from "../src/components/Composer";
 
 type Recorded = { requests(): { method: string; url: string; body?: string | null }[] };
 const bodyOf = (app: Recorded, method: string, url: string) => {
@@ -592,6 +593,20 @@ describe("a file attached to a message", () => {
     expect(app.shows("id:composer-notice")).toBe(false);
   });
 
+  test("a link dragged out of a browser onto the chat box goes into the message after what was typed, and attaches nothing", async () => {
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
+    }) });
+    await app.press("id:session-row-s1");
+    await app.waitFor("label:Attach files");
+    await app.type("id:composer-input", "Read this");
+    await app.dropFiles("id:composer", ["https://example.com/notes?page=2"]);
+    await app.waitUntil(() => app.value("id:composer-input") === "Read this https://example.com/notes?page=2");
+    expect(app.shows("id:attachment-file")).toBe(false);
+    await app.dropFiles("id:composer", ["https://example.org/a", "https://example.org/b"]);
+    await app.waitUntil(() => app.value("id:composer-input") === "Read this https://example.com/notes?page=2 https://example.org/a https://example.org/b");
+  });
+
   test("on a phone, Files opens the document picker", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [capableHost] } },
@@ -642,4 +657,13 @@ describe("local files a desktop hands over", () => {
     await app.waitUntil(() => !app.shows("id:clean-up"));
   });
 
+});
+
+test("links dropped on the chat box are put after the draft, a space apart, and only web links", () => {
+  expect(withLinks("", ["https://example.com/"])).toBe("https://example.com/");
+  expect(withLinks("See ", ["https://example.com/"])).toBe("See https://example.com/");
+  expect(withLinks("See", ["https://a.example/", "http://b.example/x"])).toBe("See https://a.example/ http://b.example/x");
+  expect(withLinks("First line\n", ["https://example.com/"])).toBe("First line\nhttps://example.com/");
+  expect(withLinks("Kept", ["javascript:alert(1)", "file:///etc/passwd", "https://bad example/"])).toBe("Kept");
+  expect(withLinks("Kept", [])).toBe("Kept");
 });

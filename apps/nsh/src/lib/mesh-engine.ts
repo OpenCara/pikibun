@@ -51,6 +51,8 @@ export interface NativeMesh {
 
 const NETWORK_POLL_MS = 2_000;
 
+export const PRIVATE_FOLDER = { recursive: true, mode: 0o700 } as const;
+
 export const NOT_LINKED = "This build of Pikibun carries no way onto the mesh: it was built without the module that holds iroh. Open Pikibun in a browser, or build it with the module.";
 
 export async function nativeMesh(): Promise<NativeMesh> {
@@ -177,7 +179,7 @@ class FileLogs implements LogStorage {
     const directory = this.#directory(log);
     const path = joined(directory, `${id}.json`);
     if (await exists(path)) return;
-    await mkdir(directory, { recursive: true });
+    await mkdir(directory, PRIVATE_FOLDER);
     await written(path, text);
     this.#stamps.set(log, ++this.#writes);
   }
@@ -222,7 +224,7 @@ class FileKeep implements MeshKeep {
 
   async #put(name: string, text: string): Promise<void> {
     const path = this.#path(name);
-    await mkdir(name.includes("/") ? joined(this.root, name.split("/")[0]!) : this.root, { recursive: true });
+    await mkdir(name.includes("/") ? joined(this.root, name.split("/")[0]!) : this.root, PRIVATE_FOLDER);
     await written(path, text);
   }
 
@@ -346,8 +348,9 @@ export async function engineStorage(dataDir: string | null | undefined = nshProc
   const root = meshFolder(dataDir);
   if (root) {
     try {
-      await mkdir(joined(root, "logs"), { recursive: true });
-      await mkdir(joined(root, "keep"), { recursive: true });
+      await mkdir(root, PRIVATE_FOLDER);
+      await mkdir(joined(root, "logs"), PRIVATE_FOLDER);
+      await mkdir(joined(root, "keep"), PRIVATE_FOLDER);
       const probe = joined(root, "keep", ".probe");
       await writeFile(probe, "1");
       await unlink(probe);
