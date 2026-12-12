@@ -246,12 +246,12 @@ test("backups in a folder outlive their host: another host given its backup key 
   const second = new HostBackups(join(directory, "second"));
   await assert.rejects(second.bring(), /own state/);
   await second.setStorage({ kind: "filesystem", directory: folder });
-  assert.deepEqual(await second.bring(), { keys: 0, found: 0, added: 0 }, "without the key, a host finds nothing it can read");
+  assert.deepEqual(await second.bring(), { keys: 0, found: 0, added: 0, refused: 0 }, "without the key, a host finds nothing it can read");
   await assert.rejects(second.keep([{ key: "short", madeAt: keys[0]!.madeAt }]), (error: unknown) => error instanceof RunnerError && error.status === 400);
   assert.deepEqual(await second.keep(keys), keys);
   assert.deepEqual(await second.keep(keys), keys, "a key is kept once");
-  assert.deepEqual(await second.bring(), { keys: 1, found: 2, added: 2 });
-  assert.deepEqual(await second.bring(), { keys: 1, found: 2, added: 0 }, "bringing them in again adds nothing");
+  assert.deepEqual(await second.bring(), { keys: 1, found: 2, added: 2, refused: 0 });
+  assert.deepEqual(await second.bring(), { keys: 1, found: 2, added: 0, refused: 0 }, "bringing them in again adds nothing");
   assert.deepEqual((await second.list()).map(item => item.sessionId), ["s3", "s2"], "the one its first host kept in its own state stays lost with it");
   assert.deepEqual(Buffer.from((await second.read(one.id))!.bytes), bytes);
   assert.equal(await second.read(inState.id), undefined);
@@ -265,16 +265,28 @@ test("backups in a folder outlive their host: another host given its backup key 
   const third = new HostBackups(join(directory, "third"));
   await third.setStorage({ kind: "filesystem", directory: folder });
   await third.keep(both);
-  assert.deepEqual(await third.bring(), { keys: 2, found: 2, added: 2 }, "and from the list it was in, so a host brought in later doesn't list it");
+  assert.deepEqual(await third.bring(), { keys: 2, found: 2, added: 2, refused: 0 }, "and from the list it was in, so a host brought in later doesn't list it");
   assert.deepEqual((await third.list()).map(item => item.sessionId).sort(), ["s2", "s4"]);
 
   await first.setStorage({ kind: "filesystem", directory: join(directory, "elsewhere") });
-  await assert.rejects(first.read(one.id), /storage provider isn't the one/, "a backup is read from the folder it was saved in, not from another one set since");
+  await assert.rejects(first.read(one.id), /saved in another folder than the one set on this host now/, "a backup is read from the folder it was saved in, not from another one set since");
+  assert.equal(await first.remove(one.id), true, "and removed from the host's list all the same, leaving the file where it was");
+  assert.ok((await readdir(folder)).includes(`${one.id}.json`));
   await writeFile(join(folder, index), sealBackup(new Uint8Array(32), index, Buffer.from("{}")));
   const fourth = new HostBackups(join(directory, "fourth"));
   await fourth.setStorage({ kind: "filesystem", directory: folder });
-  await fourth.keep(keys);
-  await assert.rejects(fourth.bring(), /doesn't open with the key that sealed it/, "a list put in its place by anyone without the key is refused");
+  await fourth.keep(both);
+  assert.deepEqual(await fourth.bring(), { keys: 2, found: 1, added: 1, refused: 1 }, "a list put in its place by anyone without the key is refused, and the other keys' lists still brought in");
+  assert.deepEqual((await fourth.list()).map(item => item.sessionId), ["s4"]);
+
+  const many = new HostBackups(join(directory, "many"));
+  const others = Array.from({ length: backupLimits.keys }, (_, index) => ({ key: Buffer.alloc(32, index + 1).toString("base64url"), madeAt: "2026-12-01T10:00:00.000Z" }));
+  await many.keep(others.slice(0, 40));
+  await many.keep(others.slice(40));
+  await many.put({ ...meta, sessionId: "s6" }, bytes);
+  const given = await many.keys();
+  assert.equal(given.length, backupLimits.keys, "a person's backup holds at most so many keys");
+  assert.deepEqual([given.at(-1), given.some(item => item.key === others[0]!.key)], [others.at(-1), false], "the host's own and the newest it was given");
 
   const objects = new Map<string, Buffer>();
   const provider: typeof fetch = async (input, init) => {
@@ -293,7 +305,7 @@ test("backups in a folder outlive their host: another host given its backup key 
   const restored = new HostBackups(join(directory, "restored"), provider);
   await restored.setStorage({ ...bucket, accessKeyId: "AKIANEW", secretAccessKey: "new" });
   await restored.keep(lostKeys);
-  assert.deepEqual(await restored.bring(), { keys: 1, found: 1, added: 1 }, "and so does a bucket, reached with another access key");
+  assert.deepEqual(await restored.bring(), { keys: 1, found: 1, added: 1, refused: 0 }, "and so does a bucket, reached with another access key");
   assert.deepEqual(Buffer.from((await restored.read(inBucket.id))!.bytes), bytes);
 });
 

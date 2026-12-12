@@ -75,10 +75,12 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
      restored host (`backups/other-keys.json`, sealed by the keychain like `key.json`); once the same folder or
      bucket is set on it (`pikibun mesh storage`, the bucket with the same prefix; the folder may be mounted at
      another path, and the bucket reached with another access key), `pikibun mesh backups bring` opens the list each
-     key sealed there and adds the backups it doesn't list yet. Each brought-in backup records the ID of the key
+     key sealed there and adds the backups it doesn't list yet; a list that can't be read or doesn't open is skipped
+     and counted, and the other keys' lists are still brought in. Each brought-in backup records the ID of the key
      that opens it; removing one there rewrites that key's list too. A host's backups record the place they were saved
      (a digest of the folder, or of the bucket, its endpoint, region and prefix), so one isn't read from another folder
-     set since.
+     set since; removing one saved in another place drops it from the host's list and leaves its file there. A
+     person's backup takes the host's own key and the newest of those it was given, 64 in all.
    - **What is still lost with a host:** the backups it kept in its own state; those of a folder or a bucket where no
      backup of the person made since holds the key; and, until its next backup or removal there, the list of what it
      saved in a folder or a bucket before this change, which it writes there only then. `pikibun mesh storage` says so.

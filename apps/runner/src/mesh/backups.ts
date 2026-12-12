@@ -260,7 +260,8 @@ export class HostBackups {
 
   async keys(): Promise<BackupKey[]> {
     const own = await this.#ownKey();
-    return parseBackupKeys([...(own ? [own] : []), ...await this.#otherKeys()].slice(0, backupLimits.keys)) ?? [];
+    const others = (await this.#otherKeys()).filter(item => item.key !== own?.key);
+    return parseBackupKeys([...(own ? [own] : []), ...others.slice(Math.max(0, others.length - (backupLimits.keys - (own ? 1 : 0))))]) ?? [];
   }
 
   keep(value: unknown): Promise<BackupKey[]> {
@@ -362,8 +363,9 @@ export class HostBackups {
 
   #open(backup: Pick<KeptBackup, "storage" | "place">, setting: StorageSetting | undefined): ObjectStorage {
     if (backup.storage === "host") return new FilesystemStorage(join(this.#folder, "data"));
-    if (!setting || setting.kind !== backup.storage || (backup.place !== undefined && backup.place !== storagePlace(setting))) {
-      throw new RunnerError(409, "This host's storage provider isn't the one that backup was saved in");
+    if (!setting || setting.kind !== backup.storage) throw new RunnerError(409, "This host's storage provider isn't the one that backup was saved in");
+    if (backup.place !== undefined && backup.place !== storagePlace(setting)) {
+      throw new RunnerError(409, `That backup was saved in another ${setting.kind === "filesystem" ? "folder" : "S3 bucket"} than the one set on this host now: set that one again to read it`);
     }
     return setting.kind === "filesystem" ? new FilesystemStorage(setting.directory) : new S3Storage(setting, this.request);
   }
@@ -427,9 +429,13 @@ export class HostBackups {
       const backup = before.find(item => item.id === id);
       if (!backup) return false;
       const setting = await this.#setting();
+      const after = before.filter(item => item.id !== id);
+      if (setting && backup.storage === setting.kind && backup.place !== undefined && backup.place !== storagePlace(setting)) {
+        await this.#save(after);
+        return true;
+      }
       const storage = this.#open(backup, setting);
       await storage.delete(`${backup.id}.json`).catch(() => {});
-      const after = before.filter(item => item.id !== id);
       if (setting && backup.storage !== "host") {
         await (async () => {
           const key = await this.#keyFor(backup);
@@ -442,7 +448,7 @@ export class HostBackups {
     });
   }
 
-  bring(): Promise<{ keys: number; found: number; added: number }> {
+  bring(): Promise<{ keys: number; found: number; added: number; refused: number }> {
     return this.#serial(async () => {
       const setting = await this.#setting();
       if (!setting) throw new RunnerError(409, "This host saves backups in its own state: set the folder or the S3 bucket your other host saved them in first");
@@ -454,9 +460,16 @@ export class HostBackups {
       const known = new Set(before.map(item => item.id));
       const added: KeptBackup[] = [];
       let found = 0;
+      let refused = 0;
       for (const item of keys) {
         const bytes = keyBytes(item.key);
-        const listed = await this.#readIndex(storage, bytes);
+        let listed: KeptBackup[] | undefined;
+        try { listed = await this.#readIndex(storage, bytes); }
+        catch (error) {
+          if (!(error instanceof RunnerError) || error.status !== 502) throw error;
+          refused++;
+          continue;
+        }
         for (const backup of listed ?? []) {
           found++;
           if (known.has(backup.id) || backup.storage !== setting.kind || before.length + added.length >= backupLimits.kept) continue;
@@ -465,7 +478,7 @@ export class HostBackups {
         }
       }
       if (added.length) await this.#save([...added, ...before].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)));
-      return { keys: keys.length, found, added: added.length };
+      return { keys: keys.length, found, added: added.length, refused };
     });
   }
 }

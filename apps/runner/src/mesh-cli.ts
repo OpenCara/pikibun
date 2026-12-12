@@ -1863,8 +1863,9 @@ export async function meshMain(given: string[], write: Write = text => { process
   }
   if (command === "backups" && rest[0] === "bring" && takes(1)) {
     await mine(context);
-    const brought = await refusing(() => act<{ keys: number; found: number; added: number; storage: StorageShown }>(context, { type: "backups-bring" }, "none"));
+    const brought = await refusing(() => act<{ keys: number; found: number; added: number; refused: number; storage: StorageShown }>(context, { type: "backups-bring" }, "none"));
     write(`Looked ${storageSaid(brought.storage)} with ${counted(brought.keys, "backup key")}: ${counted(brought.found, "backup")} listed there, ${brought.added} of them new to this host.\n`
+      + (brought.refused ? `${brought.refused === 1 ? "One key's list" : `${brought.refused} keys' lists`} there couldn't be read or didn't open: changed where it was saved, or the folder or bucket didn't answer.\n` : "")
       + (brought.added ? "\"pikibun mesh backups\" lists them, and the app restores them.\n"
         : brought.keys < 2 ? "A backup of you made on the host that saved them holds its key: restore this host from it (\"pikibun mesh restore\" or \"pikibun mesh account restore\") to bring them in.\n" : ""));
     return;
