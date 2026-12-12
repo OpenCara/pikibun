@@ -127,8 +127,9 @@ scope.addEventListener("fetch", event => {
   if (request.mode === "navigate" && Date.now() - checkedAt > REFRESH_MS) event.waitUntil(check());
   if (known === null) return;
   event.respondWith((async () => {
-    const found = answer(await kept(), request, env.origin);
-    if (found.kind === "file") return fromBuild(env, found.build, found.file);
+    const held = await kept();
+    const found = answer(held, request, env.origin);
+    if (found.kind === "file") return fromBuild(env, found.build, found.file, held?.relays);
     if (found.kind === "sandboxed") return sandboxed(await fetch(request));
     return fetch(request);
   })());

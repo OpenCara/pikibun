@@ -5,11 +5,12 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStaticHandler, pageContentSecurityPolicy } from "../apps/server/src/static.ts";
+import { pagePolicy, withPageRelays } from "../packages/shared/src/page-policy.ts";
 import { guardedProver } from "../packages/mesh-wasm/src/browser-peer.ts";
 import type { DeviceProver } from "../packages/shared/src/mesh-keys.ts";
 import { withBase } from "../scripts/nsh.mjs";
 import { signWebBuild, writeWebBuild } from "../scripts/sign-web.mjs";
-import { sha256Hex, WEB_BUILD, WEB_BUILD_SIGNATURE } from "../scripts/web-build.mjs";
+import { sha256Hex, WEB_BUILD, WEB_BUILD_SIGNATURE, WEB_POLICY, webPolicyText } from "../scripts/web-build.mjs";
 import { SigningRefused, uncheckedText, WebGuard, type GuardContainer, type GuardRegistration, type GuardState, type GuardWorker } from "../scripts/web-guard.ts";
 import { answer, BUILD_CACHE_PREFIX, fromBuild, install, KEPT_CACHE, KEPT_KEY, noteWorker, readKept, refresh, sandboxed, SANDBOX, type KeeperEnvironment, type Kept, type KeptCache, type KeptCaches } from "../scripts/web-keeper.ts";
 
@@ -97,8 +98,30 @@ function environment(served: Site, caches = new Stores()): KeeperEnvironment & {
 }
 
 const changed = (name: string, text: string) => async (dir: string) => writeFile(join(dir, name), text);
+const signedPolicy = changed(WEB_POLICY, webPolicyText(pagePolicy()));
+const connectSrc = (policy: string | null | undefined) => policy?.split("; ").find(item => item.startsWith("connect-src "));
+const relaysOf = (relays: unknown) => async () => Response.json({ relays });
 
-test("a browser that keeps nothing takes a signed build: each file but the worker and the compressed copies, checked, and the page with the site's policy", async t => {
+function weakSite(served: Site): void {
+  const page = served.fetch;
+  served.fetch = async (url, init) => {
+    const response = await page(url, init);
+    if (new URL(url).pathname !== "/index.html") return response;
+    const headers = new Headers(response.headers);
+    headers.set("content-security-policy", "default-src * 'unsafe-inline' 'unsafe-eval'");
+    headers.set("referrer-policy", "unsafe-url");
+    return new Response(response.body, { status: response.status, headers });
+  };
+}
+
+async function servedPage(env: KeeperEnvironment, kept: Kept): Promise<Response> {
+  const found = answer(kept, { url: `${ORIGIN}/`, mode: "navigate", method: "GET" }, ORIGIN);
+  assert.equal(found.kind, "file");
+  if (found.kind !== "file") throw new Error("no page");
+  return fromBuild(env, found.build, found.file, kept.relays);
+}
+
+test("a browser that keeps nothing takes a signed build: each file but the worker and the compressed copies, checked, and, for a build that signs no policy, the page with the site's", async t => {
   const served = await site(t);
   await served.build("1.2.3");
   const env = environment(served);
@@ -179,7 +202,7 @@ test("a newer signed build is taken, with the files it shares with the kept one 
   assert.equal(next.outcome, "took");
   assert.equal(next.kept?.current.version, "1.2.4");
   assert.equal(next.kept?.previous?.version, "1.2.3", "the build before stays for pages still open");
-  assert.deepEqual(served.asked.sort(), ["/favicon.svg", "/index.html", `/${WEB_BUILD}`, `/${WEB_BUILD_SIGNATURE}`].sort());
+  assert.deepEqual(served.asked.sort(), ["/favicon.svg", "/index.html", "/mesh.json", `/${WEB_BUILD}`, `/${WEB_BUILD_SIGNATURE}`].sort(), "and the site's relays, the one thing read from it at each check");
   await served.build("1.2.5", changed("favicon.svg", "<svg>newer</svg>\n"));
   const third = await refresh(env, next.kept);
   assert.equal(third.kept?.previous?.version, "1.2.4");
@@ -304,6 +327,95 @@ test("a worker that keeps nothing takes a signed build once the site serves one,
   assert.equal(taken.kept?.worker, await sha256Hex(WORKER), "the script the browser runs, not the one the site serves now");
   assert.deepEqual(await readKept(env), taken.kept);
   assert.equal((await refresh(environment(served), null)).kept?.worker, null, "a worker that never noted its script notes none");
+});
+
+test("a build that signs its policy is served with that policy, whatever the site sends with its page", async t => {
+  const served = await site(t);
+  await served.build("1.2.3", signedPolicy);
+  weakSite(served);
+  const env = environment(served);
+  const kept = (await refresh(env, null)).kept!;
+  assert.deepEqual(kept.current.headers, pagePolicy(), "the signed policy is the one kept");
+  const page = await servedPage(env, kept);
+  for (const [name, value] of Object.entries(pagePolicy())) assert.equal(page.headers.get(name), value, name);
+  assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
+  assert.match(await page.text(), /<title>Pikibun<\/title>/);
+  const lost = { ...kept, current: { ...kept.current, headers: { "content-security-policy": "default-src *" } } };
+  assert.equal((await servedPage(env, lost)).headers.get("content-security-policy"), pagePolicy()["content-security-policy"],
+    "a build an older worker took with the site's policy is served with the one it signed");
+  env.caches.stores.get(kept.current.cache)!.entries.delete(`${ORIGIN}/${WEB_POLICY}`);
+  await writeFile(join(served.dir, WEB_POLICY), webPolicyText({ "content-security-policy": "default-src *" }));
+  const unsigned = await servedPage(env, kept);
+  assert.equal(unsigned.status, 502, "a policy the browser lost is fetched again only as it was signed");
+  assert.match(await unsigned.text(), /web-policy\.json isn't the file the signed build lists/);
+});
+
+test("the only thing a site changes in a signed policy is the relays its mesh.json names, each a relay's origin, at most 8, added to connect-src", async t => {
+  const served = await site(t);
+  await served.build("1.2.3", signedPolicy);
+  const env = environment(served);
+  const signed = connectSrc(pagePolicy()["content-security-policy"]);
+  let kept = (await refresh(env, null)).kept!;
+  assert.deepEqual(kept.relays, [], "no mesh.json: no relay of the site's");
+  assert.equal(connectSrc((await servedPage(env, kept)).headers.get("content-security-policy")), signed);
+  served.overrides.set("/mesh.json", relaysOf(["https://relay.example.com/", "http://10.0.0.2:3340/", "https://relay.pikibun.com/"]));
+  kept = (await refresh(env, kept)).kept!;
+  assert.deepEqual(kept.relays, ["https://relay.example.com/", "http://10.0.0.2:3340/", "https://relay.pikibun.com/"]);
+  assert.deepEqual(await readKept(env), kept, "kept for the next start");
+  const policy = (await servedPage(env, kept)).headers.get("content-security-policy")!;
+  assert.equal(connectSrc(policy), `${signed} https://relay.example.com wss://relay.example.com http://10.0.0.2:3340 ws://10.0.0.2:3340`, "taken at the next check, without a new build");
+  assert.equal(policy.split("; ").filter(item => !item.startsWith("connect-src ")).join("; "),
+    pagePolicy()["content-security-policy"]!.split("; ").filter(item => !item.startsWith("connect-src ")).join("; "), "and nothing else of the policy changes");
+  served.overrides.set("/mesh.json", relaysOf(["https://a.example/; script-src *", "https://b.example/path", "ftp://c.example", "https://user:pw@d.example/", 7, "'unsafe-eval'"]));
+  kept = (await refresh(env, kept)).kept!;
+  assert.deepEqual(kept.relays, ["https://b.example/path"]);
+  assert.equal(connectSrc((await servedPage(env, kept)).headers.get("content-security-policy")), `${signed} https://b.example wss://b.example`, "what isn't a relay adds nothing");
+  served.overrides.set("/mesh.json", relaysOf(Array.from({ length: 12 }, (_, index) => `https://r${index}.example/`)));
+  kept = (await refresh(env, kept)).kept!;
+  assert.equal(kept.relays.length, 8);
+  served.overrides.set("/mesh.json", relaysOf(["https://relay.example.com/"]));
+  assert.deepEqual((await install(env))?.relays, ["https://relay.example.com/"], "a worker that installs reads them too");
+  kept = (await readKept(env))!;
+  served.down = true;
+  assert.equal((await refresh(env, kept)).kept, kept, "a site that can't be reached leaves its relays as they were");
+  served.down = false;
+  served.overrides.set("/mesh.json", async () => new Response("busy", { status: 503 }));
+  assert.equal((await refresh(env, kept)).kept, kept);
+  served.overrides.delete("/mesh.json");
+  kept = (await refresh(env, kept)).kept!;
+  assert.deepEqual(kept.relays, [], "a site that names none any more: none");
+  const store = await env.caches.open(KEPT_CACHE);
+  await store.put(`${ORIGIN}${KEPT_KEY}`, new Response(JSON.stringify({ ...kept, relays: ["https://ok.example/", "https://x.example/ 'unsafe-eval'", "javascript:alert(1)"] })));
+  assert.deepEqual((await readKept(env))?.relays, ["https://ok.example/"], "a record's relays are checked as they are read");
+});
+
+test("a build that signs no policy keeps the site's as it was taken, relays or not, and relays never give a policy a connect-src it hadn't", async t => {
+  const served = await site(t);
+  await served.build("1.2.3");
+  const env = environment(served);
+  served.overrides.set("/mesh.json", relaysOf(["https://relay.example.com/"]));
+  const kept = (await refresh(env, null)).kept!;
+  assert.deepEqual(kept.relays, ["https://relay.example.com/"]);
+  assert.equal((await servedPage(env, kept)).headers.get("content-security-policy"), pageContentSecurityPolicy(), "the page's policy as the site sent it when the build was taken, as before");
+  assert.equal(withPageRelays("default-src 'self'", ["https://relay.example.com/"]), "default-src 'self'", "a policy with no connect-src isn't given one, which would loosen it");
+  assert.equal(withPageRelays("connect-src 'self' https://relay.example.com wss://relay.example.com", ["https://relay.example.com/"]),
+    "connect-src 'self' https://relay.example.com wss://relay.example.com", "an origin already there isn't named twice");
+});
+
+test("a build whose signed policy isn't one is refused whole, and nothing kept changes", async t => {
+  const served = await site(t);
+  await served.build("1.2.3", signedPolicy);
+  const env = environment(served);
+  const kept = (await refresh(env, null)).kept!;
+  for (const [what, text] of [
+    ["another header", `${JSON.stringify({ format: "pikibun web policy v1", headers: { "content-security-policy": "default-src 'self'", "set-cookie": "a=b" } }, null, 1)}\n`],
+    ["no content-security-policy", webPolicyText({ "referrer-policy": "no-referrer" })],
+    ["not JSON", "default-src *"],
+  ] as const) {
+    await served.build("1.2.4", changed(WEB_POLICY, text));
+    await assert.rejects(refresh(env, kept), /web-policy\.json/, what);
+    assert.deepEqual(await readKept(env), kept, what);
+  }
 });
 
 test("a page of the site outside the build opens sandboxed, in an origin of its own", async () => {
