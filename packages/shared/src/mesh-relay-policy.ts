@@ -12,6 +12,8 @@ const PROBE_TIMEOUT_MS = 3_000;
 const ONLINE_MS = 15_000;
 const REFUSED_MS = 30 * 60_000;
 const FAILED_MS = 60_000;
+const CHANGE_MS = 5 * 60_000;
+const UNREACHED_MS = 1_000;
 const REFUSED_FILE = "relays-refused.json";
 
 export async function relayAnswers(url: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<boolean> {
@@ -69,6 +71,7 @@ export interface RelayFollowerOptions {
   probe?(url: string): Promise<boolean>;
   onlineMs?: number;
   now?(): number;
+  changeMs?: number;
   keep?: Pick<MeshKeep, "read" | "write" | "remove">;
 }
 
@@ -91,6 +94,9 @@ export class RelayFollower {
   #refusalRead = false;
   #verified = false;
   #failed?: { relays: string; until: number; waitMs: number };
+  #changedAt?: number;
+  #held?: { until: number };
+  #heldTold?: string;
 
   constructor(private readonly endpoint: Pick<MeshEndpoint, "relays" | "reopen"> & Partial<Pick<MeshEndpoint, "online">>, private readonly logs: Pick<MeshLogs, "workspaces" | "store">,
     private readonly options: RelayFollowerOptions) {}
@@ -105,7 +111,9 @@ export class RelayFollower {
   start(): void {
     if (this.#stopped || this.#timer) return;
     const tick = () => {
-      this.#timer = setTimeout(() => { void this.#settled(this.check()).finally(() => { if (!this.#stopped) tick(); }); }, this.#again ? RETRY_MS : this.options.everyMs ?? FOLLOW_MS);
+      const wait = this.#again ? RETRY_MS : this.options.everyMs ?? FOLLOW_MS;
+      const held = this.#held ? Math.max(0, this.#held.until - this.#now()) : wait;
+      this.#timer = setTimeout(() => { void this.#settled(this.check()).finally(() => { if (!this.#stopped) tick(); }); }, Math.min(wait, held));
       (this.#timer as { unref?(): void }).unref?.();
     };
     void this.#settled(this.check()).finally(() => { if (!this.#stopped) tick(); });
@@ -183,8 +191,8 @@ export class RelayFollower {
 
   #now(): number { return this.options.now?.() ?? Date.now(); }
 
-  async #online(): Promise<boolean> {
-    return this.endpoint.online ? this.endpoint.online(this.options.onlineMs ?? ONLINE_MS) : true;
+  async #online(timeoutMs = this.options.onlineMs ?? ONLINE_MS): Promise<boolean> {
+    return this.endpoint.online ? this.endpoint.online(timeoutMs) : true;
   }
 
   check(): Promise<RelayFollowing> {
@@ -200,27 +208,36 @@ export class RelayFollower {
     try {
       for (let pass = 0; ; pass++) {
         const { policy, relays, fallback, verify } = await this.wanted();
+        this.#held = undefined;
         const kept = policy ? { policy } : {};
         let reopened: boolean | undefined;
         if (this.#stopped) {
           this.#again = false;
           return { ...kept, relays };
         }
-        if (named(relays) === named(this.endpoint.relays())) this.#again = false;
-        else if (this.#failed?.relays === named(relays) && this.#now() < this.#failed.until) {
+        if (named(relays) === named(this.endpoint.relays())) {
+          this.#again = false;
+        } else if (this.#failed?.relays === named(relays) && this.#now() < this.#failed.until) {
+          this.#again = false;
+          return { ...kept, relays: this.endpoint.relays(), reopened: false };
+        } else if (!fallback && await this.#holding(relays)) {
           this.#again = false;
           return { ...kept, relays: this.endpoint.relays(), reopened: false };
         } else {
           this.#verified = false;
           try { reopened = await this.endpoint.reopen(relays); }
           catch (error) {
-            const waitMs = this.#failed?.relays === named(relays) ? Math.min(this.#failed.waitMs * 2, REFUSED_MS) : FAILED_MS;
+            this.#changed();
+            const waitMs = this.#failed?.relays === named(relays) ? Math.min(this.#failed.waitMs * 2, REFUSED_MS) : Math.max(FAILED_MS, this.options.changeMs ?? CHANGE_MS);
             this.#failed = { relays: named(relays), until: this.#now() + waitMs, waitMs };
             this.#again = false;
-            this.options.report?.(`Opening this device's endpoint again with ${typeof relays === "string" ? relays : relays.join(", ")} failed: it keeps the relays it has, and tries those again in ${Math.round(waitMs / 60_000)} minute${waitMs === FAILED_MS ? "" : "s"}`, error);
+            this.options.report?.(`Opening this device's endpoint again with ${typeof relays === "string" ? relays : relays.join(", ")} failed: it keeps the relays it has, and tries those again in ${Math.round(waitMs / 60_000)} minute${waitMs === 60_000 ? "" : "s"}`, error);
             return { ...kept, relays: this.endpoint.relays(), reopened: false };
           }
-          if (reopened) this.#failed = undefined;
+          if (reopened) {
+            this.#failed = undefined;
+            this.#changed();
+          }
           this.#again = !reopened;
           if (!reopened) return { ...kept, relays, reopened };
         }
@@ -241,6 +258,24 @@ export class RelayFollower {
       this.options.report?.("Following the relays this device's workspaces name failed", error);
       return { relays: this.endpoint.relays() };
     }
+  }
+
+  #changed(): void {
+    if (!this.#provisional) this.#changedAt = this.#now();
+  }
+
+  async #holding(relays: MeshRelays): Promise<boolean> {
+    const changeMs = this.options.changeMs ?? CHANGE_MS;
+    if (this.#changedAt === undefined || this.#now() >= this.#changedAt + changeMs) return false;
+    if (!await this.#online(UNREACHED_MS)) return false;
+    const until = this.#changedAt + changeMs;
+    this.#held = { until };
+    const key = named(relays);
+    if (this.#heldTold !== key) {
+      this.#heldTold = key;
+      this.options.log?.(`The relays its workspaces name changed again within ${Math.round(changeMs / 60_000)} minutes of the last change: it keeps the relays it has until then, so that its connections aren't dropped at every change.`);
+    }
+    return true;
   }
 
   #tell(policy: RelayPolicy | undefined, relays: MeshRelays, fallback?: Fallback): void {

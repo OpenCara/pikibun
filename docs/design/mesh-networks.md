@@ -100,9 +100,12 @@ network.
   (which answer a turned-off device as one that reads nothing of the log), requests that name a person's log or a
   secret rather than a workspace, and those a device asks for its own person only, which refuse another's before
   any workspace is read. A request type added later fails that test until someone decides which it is.
-- **What turning off doesn't do yet**: the apps still list a turned-off host's sessions in the workspace, and a
-  person may still start one there or message one, from their own device; only the hosts leave it out. Whether the
-  apps should too, for its own person as well, is the owner's to decide.
+- **The apps leave it out too** (finding 133 of #654, the apps' half, #748): `MeshClient.hosts()` skips a host that
+  `peerTurnedOff` says is turned off or deleted in the workspace, its own person's included, and everything an app asks
+  of a workspace's hosts goes through it: the sessions listed, the models of the new-session host picker, and the
+  requests that start or message a session there. The apps list none of its sessions in that workspace and send it none
+  of that workspace's requests; in the workspaces where it is on, nothing changes. The **Network** section reads the
+  device from the workspace's state, not from `hosts()`, so the row stays to **Turn on** or **Allow again**.
 - **Delete** (`deleted`): the same today, kept as its own state so that the console can list the device as removed
   and the app can offer **Allow again** rather than **Turn on**. A device that comes back after being lost makes a
   new key, as [any removed device should](mesh-log.md#what-it-doesnt-protect-against).
@@ -261,6 +264,8 @@ with what it continues as; a host's networks as the core reads them, and the cha
 member's read-only; the server's console turning a device off, which its relay then refuses; the app's routes, on
 an app enrolled into the owner's person, answering a host's and an app's requests; and the command line's `peers`,
 `peer`, `requests`, `link`, `admit` and a `join` by link that waits for the answer.
+`tests/mesh-client.test.ts` has an app turn a member's host off, delete it from and turn it on in one workspace, and
+lists it among that workspace's hosts and sessions only while it is on, with the member's other workspace unchanged.
 `apps/nsh/tests/settings.test.tsx` shows the **Network** section, with a host that answers and one not reached,
 and sends its requests, says who lists a key more than one member lists, where it signed and whose it is taken as,
 with no actions on another member's row of it, and lists who asks to join by the start of their ID, with their name marked as not verified. By hand, in Chromium, before `pikibun console` was removed: its page, with the same core and

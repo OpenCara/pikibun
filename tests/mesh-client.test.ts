@@ -295,6 +295,36 @@ test("an app founds a person and a workspace, admits a host's person by a code i
   assert.deepEqual(await tablet.hosts(ws), [], "someone removed is no longer among the workspace's hosts");
 });
 
+test("an app leaves a host that is turned off in a workspace out of that workspace's hosts and sessions, and has it back when it is turned on again", bounded, async t => {
+  const [tablet, bo] = await Promise.all([app(t, "Tablet"), host(t, "Bo's host")]);
+  await tablet.found();
+  await tablet.setName("Ana");
+  const ws = await tablet.foundWorkspace("Studio");
+  const other = await tablet.foundWorkspace("Elsewhere");
+  for (const id of [ws, other]) {
+    const invitation = decodeMeshCode(await tablet.invite(id, "collaborator"));
+    assert.ok(invitation?.kind === "join");
+    assert.deepEqual(await bo.logs.join(invitation), { workspace: id, role: "collaborator" });
+  }
+  const listed = async (id: string) => (await tablet.hosts(id)).map(found => found.device);
+  await until(() => tablet.hosts(ws), found => found[0]?.address !== undefined, "the member's host signing where it is reached");
+  assert.deepEqual(await listed(ws), [bo.device]);
+  assert.deepEqual((await tablet.sessions(ws)).map(found => found.host.device), [bo.device]);
+
+  await tablet.setPeer(ws, bo.device, "inactive");
+  assert.deepEqual(await listed(ws), [], "a host turned off in the workspace is not among its hosts");
+  assert.deepEqual(await tablet.sessions(ws), [], "so the app asks it nothing there");
+  assert.deepEqual(await listed(other), [bo.device], "and in the workspaces where it is on, it is still there");
+  assert.deepEqual((await tablet.sessions(other)).map(found => found.host.device), [bo.device]);
+
+  await tablet.setPeer(ws, bo.device, "deleted");
+  assert.deepEqual(await listed(ws), [], "a host deleted from the workspace is left out as well");
+
+  await tablet.setPeer(ws, bo.device, null);
+  assert.deepEqual(await listed(ws), [bo.device], "and turned on again it is among them again");
+  assert.deepEqual((await tablet.sessions(ws)).map(found => found.host.device), [bo.device]);
+});
+
 test("a browser's key is enrolled for seven days, signs for its person and enrols nothing", bounded, async t => {
   const laptop = await host(t, "Laptop");
   const ws = await laptop.logs.foundWorkspace("Team");
