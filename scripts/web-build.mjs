@@ -2,6 +2,9 @@ export const WEB_BUILD = "web-build.json";
 export const WEB_BUILD_SIGNATURE = "web-build.json.sig";
 export const WEB_BUILD_FORMAT = "pikibun web build v1";
 export const WEB_WORKER = "sw.js";
+export const WEB_POLICY = "web-policy.json";
+export const WEB_POLICY_FORMAT = "pikibun web policy v1";
+export const POLICY_HEADERS = Object.freeze(["content-security-policy", "referrer-policy", "permissions-policy", "x-frame-options", "x-content-type-options"]);
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const SEGMENT = /^[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,199}$/;
@@ -47,6 +50,28 @@ export function parseWebBuild(text) {
   const build = { format: value.format, version: value.version, files: value.files };
   if (webBuildText(build) !== text) throw new Error("A web build's manifest is in its one written form");
   return build;
+}
+
+export function webPolicyText(headers) {
+  const ordered = Object.fromEntries(POLICY_HEADERS.filter(name => Object.hasOwn(headers, name)).map(name => [name, headers[name]]));
+  return `${JSON.stringify({ format: WEB_POLICY_FORMAT, headers: ordered }, null, 1)}\n`;
+}
+
+export function parseWebPolicy(text) {
+  if (typeof text !== "string" || text.length > 64_000) throw new Error(`A web build's ${WEB_POLICY} is text of at most 64 KB`);
+  let value;
+  try { value = JSON.parse(text); } catch { throw new Error(`A web build's ${WEB_POLICY} is JSON`); }
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).join(",") !== "format,headers") throw new Error(`A web build's ${WEB_POLICY} has format and headers, in that order, and nothing else`);
+  if (value.format !== WEB_POLICY_FORMAT) throw new Error(`A web build's ${WEB_POLICY} is of the format "${WEB_POLICY_FORMAT}"`);
+  const headers = value.headers;
+  if (!headers || typeof headers !== "object" || Array.isArray(headers)) throw new Error(`A web build's ${WEB_POLICY} has its headers as an object`);
+  for (const [name, header] of Object.entries(headers)) {
+    if (!POLICY_HEADERS.includes(name)) throw new Error(`A web build's ${WEB_POLICY} sets only ${POLICY_HEADERS.join(", ")}, not ${name.slice(0, 80)}`);
+    if (typeof header !== "string" || !header || header.length > 16_000 || /[\x00-\x1f\x7f]/.test(header)) throw new Error(`A web build's ${WEB_POLICY} has ${name} as one line of text`);
+  }
+  if (typeof headers["content-security-policy"] !== "string") throw new Error(`A web build's ${WEB_POLICY} sets content-security-policy`);
+  if (webPolicyText(headers) !== text) throw new Error(`A web build's ${WEB_POLICY} is in its one written form`);
+  return { ...headers };
 }
 
 export function webBuildMessage(sha256) {

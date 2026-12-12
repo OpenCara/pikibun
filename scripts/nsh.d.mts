@@ -27,6 +27,8 @@ export function releaseAsset(url: string, options?: { attempts?: number; delayMs
 export function checkAsset(asset: string, bytes: Uint8Array): void;
 export function unpackPinned(asset: string, partial: string, what: string): Promise<void>;
 export function buildWeb(out?: string, options?: { publicKey?: string; version?: string | null }): Promise<void>;
+export function pagePolicy(): Promise<Record<string, string>>;
+export function writePagePolicy(site: string): Promise<void>;
 export function buildServiceWorker(site: string, options?: { publicKey?: string }): Promise<void>;
 export function meshPage(site: string, options?: { publicKey?: string }): Promise<void>;
 export function withBase(site: string): void;

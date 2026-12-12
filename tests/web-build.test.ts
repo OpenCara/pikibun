@@ -8,11 +8,12 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { createStaticHandler } from "../apps/server/src/static.ts";
 import { UPDATE_SIGNING_KEY } from "../packages/shared/src/update-signature.ts";
-import { buildServiceWorker, releaseKey, webBuildVersion, withBase } from "../scripts/nsh.mjs";
+import { pagePolicy as sharedPagePolicy } from "../packages/shared/src/page-policy.ts";
+import { buildServiceWorker, pagePolicy, releaseKey, webBuildVersion, withBase, writePagePolicy } from "../scripts/nsh.mjs";
 import { releasePublicKey, updateMessage } from "../scripts/sign-update.mjs";
 import { siteFiles, signWebBuild, webBuildDifferences, writeWebBuild } from "../scripts/sign-web.mjs";
 import { describe, verifyOrigin } from "../scripts/verify-web.mjs";
-import { compareVersions, parseWebBuild, sha256Hex, verifyWebBuild, WEB_BUILD, WEB_BUILD_SIGNATURE, webBuildMessage, webBuildText } from "../scripts/web-build.mjs";
+import { compareVersions, parseWebBuild, parseWebPolicy, sha256Hex, verifyWebBuild, WEB_BUILD, WEB_BUILD_SIGNATURE, WEB_POLICY, webBuildMessage, webBuildText, webPolicyText } from "../scripts/web-build.mjs";
 
 async function directory(t: TestContext): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "web-build-"));
@@ -163,6 +164,37 @@ test("the service worker is built with the key it checks signatures with, the re
   const other = keys().spki;
   await buildServiceWorker(site, { publicKey: other });
   assert.ok((await readFile(join(site, "sw.js"), "utf8")).includes(other));
+});
+
+test("the build writes the page's policy beside it, the one the server sends with the page, so the signed manifest lists it", async t => {
+  const site = await fixtureSite(t);
+  assert.deepEqual(await pagePolicy(), sharedPagePolicy());
+  await writePagePolicy(site);
+  const text = await readFile(join(site, WEB_POLICY), "utf8");
+  assert.equal(text, webPolicyText(sharedPagePolicy()));
+  assert.deepEqual(parseWebPolicy(text), sharedPagePolicy());
+  const page = await createStaticHandler(site)(new Request("https://pikibun.example/"));
+  assert.equal(page.headers.get("content-security-policy"), parseWebPolicy(text)["content-security-policy"], "with no mesh.json, the policy the server sends with its page");
+  assert.ok(parseWebBuild(writeWebBuild(site, "1.2.3")).files.some(file => file.path === WEB_POLICY));
+});
+
+test("a page's policy is refused unless it is in its one written form, and sets only the page's policies", () => {
+  const good = webPolicyText({ "content-security-policy": "default-src 'self'", "referrer-policy": "no-referrer" });
+  assert.deepEqual(parseWebPolicy(good), { "content-security-policy": "default-src 'self'", "referrer-policy": "no-referrer" });
+  const policy = (headers: unknown, format = "pikibun web policy v1") => `${JSON.stringify({ format, headers }, null, 1)}\n`;
+  const refused: [string, string][] = [
+    ["no newline", good.trimEnd()],
+    ["headers out of order", policy({ "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'" })],
+    ["another format", policy({ "content-security-policy": "default-src 'self'" }, "pikibun web policy v2")],
+    ["another header", policy({ "content-security-policy": "default-src 'self'", "set-cookie": "a=b" })],
+    ["no content-security-policy", policy({ "referrer-policy": "no-referrer" })],
+    ["a header of two lines", policy({ "content-security-policy": "default-src 'self'\r\nset-cookie: a=b" })],
+    ["an empty header", policy({ "content-security-policy": "" })],
+    ["a header that isn't text", policy({ "content-security-policy": 1 })],
+    ["a field more", `${JSON.stringify({ format: "pikibun web policy v1", headers: { "content-security-policy": "default-src 'self'" }, relays: [] }, null, 1)}\n`],
+    ["not JSON", "{"],
+  ];
+  for (const [what, text] of refused) assert.throws(() => parseWebPolicy(text), Error, what);
 });
 
 function served(site: string): (url: string, init?: RequestInit) => Promise<Response> {

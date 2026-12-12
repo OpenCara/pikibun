@@ -4,10 +4,12 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, type TestContext } from "node:test";
+import { gitAuthorization } from "../apps/runner/src/mesh/credentials.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { headLine, RepositoryMemoryReader } from "../apps/runner/src/mesh/repository-memory.js";
 import type { HostedSession } from "../apps/runner/src/mesh/runtime.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
+import { parseWorkspaceExtensionsAnswer } from "../packages/shared/src/host-extensions.js";
 import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import { parseWorkspaceMemoryPrompt, workspaceMemoryLimits, workspaceMemoryPrompt, type WorkspaceMemoryPrompt } from "../packages/shared/src/workspace-memory.js";
 import { git as hasGit } from "./helpers/workspaces.js";
@@ -177,4 +179,58 @@ test("a host gives its sessions the memory a workspace keeps in a repository, an
   await mesh.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), null);
   assert.equal((await mesh.sessions.workspace(ws)).memory, undefined, "a repository the workspace no longer has keeps no memory");
   await assert.rejects(mesh.sessions.brokered(session, "memory", { action: "read", actorId: person }), (error: unknown) => error instanceof RunnerError && /a repository it no longer has/.test(error.message));
+});
+
+test("what a host's person's unlent credential reads from the memory's repository reaches their own sessions alone, and another member's session gets what a lent one reads", { timeout: 120_000, skip: process.platform === "win32" ? "a host's files on Windows" : false }, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "repository-memory-lent-")));
+  await chmod(directory, 0o700);
+  const logged: string[] = [];
+  const mesh = await HostMesh.start(directory, { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, name: "Host" }, { log: line => { logged.push(line); } });
+  t.after(async () => { await mesh.close(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  const credential = await mesh.sessions.credentials.add({ host: "github.com", token: `ghp_${"a".repeat(36)}`, account: "ada" });
+  const header = gitAuthorization(credential);
+  const asked: (string | undefined)[] = [];
+  mesh.sessions.memoryReader = { read: async (ask: { authorization?: string }) => {
+    asked.push(ask.authorization);
+    if (ask.authorization !== header) throw new RunnerError(502, "github.com didn't answer for the repository that keeps the workspace's memory (not found)");
+    return { instructions: "", memory: "- Private.\n", commit: "c".repeat(40) };
+  } } as unknown as RepositoryMemoryReader;
+
+  const ws = await mesh.logs.foundWorkspace("Team");
+  await mesh.logs.setWorkspace(ws, repositorySettingKey("00000000000000aa"), meshRepositoryValue({ provider: "github", host: "github.com", fullName: "acme/internal" }));
+  await mesh.logs.offerExtension(ws, { source: "piki:memory" });
+  await mesh.logs.setSessionSetting(ws, "memory-store", { repository: "00000000000000aa" });
+  const { person } = await mesh.logs.me();
+  const alone = await mesh.sessions.workspace(ws);
+  assert.equal(alone.memory?.memory, "- Private.\n", "the host's person's sessions read with their credential");
+  assert.equal(alone.membersMemory, undefined, "a host the workspace doesn't share runs no other member's sessions, so reads nothing for them");
+  assert.deepEqual(asked, [header]);
+
+  assert.equal((await mesh.sessions.share(ws, true)).accepted, true);
+  asked.length = 0;
+  const shared = await mesh.sessions.workspace(ws);
+  assert.equal(shared.memory?.memory, "- Private.\n");
+  assert.equal(shared.membersMemory, undefined, "another member's session gets no memory where only an unlent credential reads it");
+  assert.deepEqual(asked, [undefined], "it is read as anyone reads");
+  assert.ok(!logged.some(line => /workspace's memory/.test(line)), `and that isn't a failure of the host's: ${logged.join("\n")}`);
+
+  const session = (owner: string) => ({ id: `s-${owner}`, workspace: ws, owner, title: "Notes", createdAt: new Date().toISOString(), model: { provider: "faux", modelId: "faux-1" } }) as unknown as HostedSession;
+  const member = session("p-another-member");
+  await assert.rejects(mesh.sessions.brokered(member, "memory", { action: "read", actorId: member.owner }), (error: unknown) => error instanceof RunnerError && error.status === 502,
+    "its memory tool reads as its prompt does");
+  const own = await mesh.sessions.brokered(session(person), "memory", { action: "read", actorId: person }) as { memory: { memory: string } };
+  assert.equal(own.memory.memory, "- Private.\n");
+
+  assert.equal((await mesh.logs.lendCredential(ws, { id: credential.id, provider: credential.provider, host: credential.host, account: credential.account, writes: false }, true)).accepted, true);
+  const lent = await mesh.sessions.brokered(member, "memory", { action: "read", actorId: member.owner }) as { memory: { memory: string } };
+  assert.equal(lent.memory.memory, "- Private.\n", "lent to the workspace, the credential reads for another member's session");
+  asked.length = 0;
+  const answered = await mesh.sessions.workspace(ws);
+  assert.deepEqual([answered.memory?.memory, answered.membersMemory?.memory], ["- Private.\n", "- Private.\n"], "and its prompt gets the same");
+  assert.deepEqual(asked, [header, header]);
+  assert.deepEqual(parseWorkspaceExtensionsAnswer(JSON.parse(JSON.stringify(answered))).membersMemory, answered.membersMemory, "both cross from the host to its sessions");
+
+  await mesh.logs.lendCredential(ws, { id: credential.id }, false);
+  await mesh.sessions.brokered(session(person), "memory", { action: "read", actorId: person });
+  assert.equal((await mesh.sessions.workspace(ws)).membersMemory, undefined, "withdrawn, it reads for them no more");
 });

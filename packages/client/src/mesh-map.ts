@@ -41,7 +41,7 @@ logs("PUT DELETE", "/api/me/claims/github", "Which GitHub account a person says 
 logs("POST", "/api/me/devices/codes", "A code that enrols another device, which this device answers for", true);
 logs("POST", "/api/codes/open", "Whether a code this device showed is still unused", true);
 logs("GET DELETE", "/api/me/recovery", "The recovery code, on the device that made the person, until it is forgotten there", true);
-logs("GET POST", "/api/me/backup", "A person's backup: what one would hold, and making one on this device, sealed with a passphrase the device never keeps", true);
+logs("GET POST", "/api/me/backup", "A person's backup: what one would hold, and making one on this device, sealed with a passphrase the device never keeps, with the backup keys of the person's hosts that are up (`backup-keys`)", true);
 logs("PUT DELETE", `${C}/shares/:workspace`, "Offering one of the person's hosts to a workspace, and withdrawing that: an offer in the workspace's log, accepted with it where the person is an owner or admin");
 logs("GET", `${W}/offers`, "What a workspace's members offer it, and what its owners and admins answered", true);
 logs("PUT", `${W}/offers/:offer`, "An owner's or admin's answer to an offer: accepted, disabled or disallowed", true);

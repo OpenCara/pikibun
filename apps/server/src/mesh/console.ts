@@ -6,7 +6,7 @@ import { publicRelays } from '../../../../packages/shared/src/mesh-relays.js';
 import type { MeshTransport } from '../../../../packages/shared/src/mesh-transport.js';
 import { ConsoleCore } from '../../../../packages/shared/src/mesh-console-core.js';
 import type { ConsoleAction, ConsoleActionAnswer, ConsoleOverview } from '../../../../packages/shared/src/mesh-console.js';
-import { peerTurnedOff } from '../../../../packages/shared/src/mesh-peers.js';
+import { workspaceKeys } from '../../../../packages/shared/src/mesh-holders.js';
 import { FileKeep, FileLogStorage } from '../../../runner/src/mesh/storage.js';
 import { RelayShares } from './relay-share.js';
 
@@ -153,10 +153,12 @@ export class MeshConsole implements MeshConsoleLike {
       for (const workspace of await this.client.workspaces()) {
         if (!shared.has(workspace.id) || workspace.continued || !workspace.role) continue;
         const state = await this.client.logs.store.workspace(workspace.id);
+        if (state) {
+          for (const key of (await workspaceKeys(state, person => this.client.logs.store.user(person))).values()) if (!key.off) found.add(key.key);
+          continue;
+        }
         for (const member of await this.client.members(workspace.id)) {
-          for (const device of (await this.client.logs.store.user(member.person))?.devices ?? []) {
-            if (!peerTurnedOff(state, member.person, device.key)) found.add(device.key);
-          }
+          for (const device of (await this.client.logs.store.user(member.person))?.devices ?? []) found.add(device.key);
         }
       }
       return found;

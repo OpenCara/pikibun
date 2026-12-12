@@ -17,6 +17,7 @@ import { ACCOUNT_FILE, accountCodeLink, AccountBackups, accountOrigin, accountSe
 import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
 import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
+import { HostBackups } from "./mesh/backups.js";
 import { extensionOfferName, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
@@ -340,6 +341,9 @@ Extensions:
 Backups:
   backups                 The backups this host keeps of your sessions. A session is
                           backed up, moved to another host and restored from the app
+  backups bring           List here the backups your other hosts saved in the folder
+                          or the S3 bucket set on this one, whose keys came with the
+                          backup of you this host was restored from
   storage                 Where this host saves the backups it keeps
   storage folder PATH     Save them in a folder, named by its absolute path
   storage s3 BUCKET       Save them in an S3 bucket, with --access-key and the secret
@@ -906,6 +910,34 @@ async function readBackup(file: string): Promise<{ path: string; text: string }>
   return { path, text };
 }
 
+interface StorageShown { kind: string; directory?: string; bucket?: string; region?: string; endpoint?: string; prefix?: string }
+
+const storageSaid = (storage: StorageShown): string => (storage.kind === "filesystem" ? `in the folder ${storage.directory}`
+  : storage.kind === "s3" ? `in the S3 bucket ${storage.bucket}${storage.prefix ? `, under ${storage.prefix}` : ""}, ${storage.endpoint ? `at ${storage.endpoint}` : `in ${storage.region}`}` : "in its own state");
+
+const storageLost = (storage: StorageShown): string => (storage.kind === "host"
+  ? "They are lost with this host's state: a folder or an S3 bucket keeps them past it.\n"
+  : "Each is sealed with this host's backup key, and the list of them is saved beside them, sealed with it too. The key is in this host's state: "
+    + "a backup of you made on it (\"pikibun mesh backup\", \"pikibun mesh account backup\", or the app's while this host is up) holds it, "
+    + "and another host restored from that backup brings them in (\"pikibun mesh backups bring\"). Without such a backup they are lost with this host's state, "
+    + "and so are the ones it kept in its own state.\n");
+
+async function withBackupKeys(context: Context, made: PersonBackup): Promise<PersonBackup> {
+  const keys = await new HostBackups(meshDirectory(context.directory)).keys();
+  return keys.length ? { ...made, backupKeys: keys } : made;
+}
+
+const heldKeys = (made: PersonBackup): string => (made.backupKeys?.length
+  ? `It holds ${made.backupKeys.length === 1 ? "the backup key" : `the ${made.backupKeys.length} backup keys`} this host keeps, which open the session backups sealed with them in a folder or an S3 bucket: `
+    + "another host restored from it lists them with \"pikibun mesh backups bring\".\n"
+  : "");
+
+async function keptKeys(context: Context, backup: PersonBackup): Promise<string> {
+  if (!backup.backupKeys?.length) return "";
+  await new HostBackups(meshDirectory(context.directory)).keep(backup.backupKeys);
+  return `It holds ${counted(backup.backupKeys.length, "backup key")} of your hosts, which this host keeps now: set the folder or the S3 bucket they saved session backups in ("pikibun mesh storage"), then "pikibun mesh backups bring" lists those backups here.\n`;
+}
+
 async function restoreBackup(context: Context, backup: PersonBackup): Promise<Restored> {
   return refusing(async () => {
     if (await runningHost(context.directory)) {
@@ -998,7 +1030,7 @@ async function accountCommand(context: Context, rest: readonly string[], values:
     const backups = await account(context, fetcher);
     const { logs } = await mine(context);
     const code = await backupRecoveryCode(values, input);
-    const made = await refusing(() => logs.backup(code));
+    const made = await withBackupKeys(context, await refusing(() => logs.backup(code)));
     const existing = await refusing(() => backups.summary());
     if (existing && !values.replace) {
       throw new ConnectorSetupError(`${backups.session.origin} already keeps a backup, saved on ${existing.savedAt}. --replace puts this one in its place; on a new host, "pikibun mesh account restore" first.`);
@@ -1006,6 +1038,7 @@ async function accountCommand(context: Context, rest: readonly string[], values:
     const sealed = await refusing(async () => sealBackup(made, await passphraseOf(values["passphrase-file"], input, true)));
     const saved = await refusing(() => backups.save(sealed));
     write(`${backups.session.origin} keeps a backup of person ${made.person} now, saved on ${saved.savedAt}, in place of any before it.\n`
+      + heldKeys(made)
       + "It is sealed with your passphrase, which the account service never sees: don't make it your account's password. Without the passphrase nobody restores it, the service included.\n"
       + "On a new host, \"pikibun mesh account sign-in\" and then \"pikibun mesh account restore\" make it one of your devices.\n");
     return;
@@ -1019,6 +1052,7 @@ async function accountCommand(context: Context, rest: readonly string[], values:
     write(`This host is now a device of person ${restored.person}, from the backup ${backups.session.origin} keeps, made on ${backup.madeAt}.\n`
       + `It keeps ${counted(restored.workspaces.length, "workspace")} you have a role in from it; "pikibun mesh workspaces" lists them.\n`
       + (restored.skipped.length ? `${counted(restored.skipped.length, "log")} of it couldn't be kept.\n` : "")
+      + await keptKeys(context, backup)
       + `${reached(restored.told)}\n`);
     return;
   }
@@ -1172,7 +1206,7 @@ export async function meshMain(given: string[], write: Write = text => { process
   if (command === "backup" && takes(1)) {
     const { logs } = await mine(context);
     const code = await backupRecoveryCode(values, input);
-    const made = await refusing(() => logs.backup(code));
+    const made = await withBackupKeys(context, await refusing(() => logs.backup(code)));
     const sealed = await refusing(async () => sealBackup(made, await passphraseOf(values["passphrase-file"], input, true)));
     const path = resolve(rest[0]!);
     await writePrivate(path, sealed, "replace");
@@ -1181,6 +1215,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(`Wrote a backup of person ${made.person} to ${path}, sealed with your passphrase.\n`
       + `It holds your recovery code, your log, and the logs of ${counted(workspaces, "workspace")} and of ${counted(made.logs.length - workspaces - 1, "other member")} of them, as this host has them now.\n`
       + (made.preferences ? "It holds your private preferences too: the theme, the language and the order of your workspaces, as your devices last gave them to this host.\n" : "")
+      + heldKeys(made)
       + "Keep it, and the passphrase, somewhere that isn't this computer: whoever opens it can remove any of your devices and enrol new ones.\n"
       + "On a new host, \"pikibun mesh restore FILE\" makes it one of your devices.\n"
       + (saved ? "This host still keeps your recovery code: \"pikibun mesh recovery --forget\" deletes it here.\n" : ""));
@@ -1193,6 +1228,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(`This host is now a device of person ${restored.person}, from the backup ${path} made on ${backup.madeAt}.\n`
       + `It keeps ${counted(restored.workspaces.length, "workspace")} you have a role in from it; "pikibun mesh workspaces" lists them.\n`
       + (restored.skipped.length ? `${counted(restored.skipped.length, "log")} of it couldn't be kept.\n` : "")
+      + await keptKeys(context, backup)
       + `${reached(restored.told)}\n`);
     return;
   }
@@ -1825,12 +1861,20 @@ export async function meshMain(given: string[], write: Write = text => { process
     }
     return;
   }
+  if (command === "backups" && rest[0] === "bring" && takes(1)) {
+    await mine(context);
+    const brought = await refusing(() => act<{ keys: number; found: number; added: number; refused: number; storage: StorageShown }>(context, { type: "backups-bring" }, "none"));
+    write(`Looked ${storageSaid(brought.storage)} with ${counted(brought.keys, "backup key")}: ${counted(brought.found, "backup")} listed there, ${brought.added} of them new to this host.\n`
+      + (brought.refused ? `${brought.refused === 1 ? "One key's list" : `${brought.refused} keys' lists`} there couldn't be read or didn't open: changed where it was saved, or the folder or bucket didn't answer.\n` : "")
+      + (brought.added ? "\"pikibun mesh backups\" lists them, and the app restores them.\n"
+        : brought.keys < 2 ? "A backup of you made on the host that saved them holds its key: restore this host from it (\"pikibun mesh restore\" or \"pikibun mesh account restore\") to bring them in.\n" : ""));
+    return;
+  }
   if (command === "storage" && rest.length <= 2) {
     await mine(context);
-    const said = (storage: { kind: string; directory?: string; bucket?: string; region?: string; endpoint?: string; prefix?: string }) => (storage.kind === "filesystem" ? `in the folder ${storage.directory}`
-      : storage.kind === "s3" ? `in the S3 bucket ${storage.bucket}${storage.prefix ? `, under ${storage.prefix}` : ""}, ${storage.endpoint ? `at ${storage.endpoint}` : `in ${storage.region}`}` : "in its own state");
     if (!rest.length) {
-      write(`This host saves the backups it keeps ${said((await act<{ storage: { kind: string } }>(context, { type: "storage" }, "none")).storage)}.\n`);
+      const { storage } = await act<{ storage: StorageShown }>(context, { type: "storage" }, "none");
+      write(`This host saves the backups it keeps ${storageSaid(storage)}.\n${storageLost(storage)}`);
       return;
     }
     let storage: Json;
@@ -1847,8 +1891,8 @@ export async function meshMain(given: string[], write: Write = text => { process
       storage = { kind: "s3", bucket: rest[1]!, region: values.region ?? "us-east-1", accessKeyId: values["access-key"], secretAccessKey: secret,
         ...(values.endpoint === undefined ? {} : { endpoint: values.endpoint }), ...(values.prefix === undefined ? {} : { prefix: values.prefix }) };
     } else throw new ConnectorSetupError("A host saves backups in a folder (storage folder PATH), an S3 bucket (storage s3 BUCKET) or its own state (storage host).");
-    const set = await refusing(() => act<{ storage: { kind: string } }>(context, { type: "storage", storage }, "none"));
-    write(`This host now saves the backups it keeps ${said(set.storage)}. The ones it made before stay where they were saved.\n`);
+    const set = await refusing(() => act<{ storage: StorageShown }>(context, { type: "storage", storage }, "none"));
+    write(`This host now saves the backups it keeps ${storageSaid(set.storage)}. The ones it made before stay where they were saved.\n${storageLost(set.storage)}`);
     return;
   }
   if (command === "skills" && takes(1)) {

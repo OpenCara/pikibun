@@ -78,7 +78,7 @@ describe("settings", () => {
   });
 
   const PASSPHRASE = "correct horse battery staple";
-  const made = { backup: "{\"format\":\"pikibun-backup\"}\n", name: "pikibun-backup-2026-12-03.json", madeAt: "2026-12-03T10:00:00.000Z", bytes: 29, holds: { workspaces: 1, people: 2, preferences: true } };
+  const made = { backup: "{\"format\":\"pikibun-backup\"}\n", name: "pikibun-backup-2026-12-03.json", madeAt: "2026-12-03T10:00:00.000Z", bytes: 29, holds: { workspaces: 1, people: 2, preferences: true, backupKeys: 2 } };
 
   test("Profile's backup is sealed with a passphrase typed twice, handed to the share sheet, and says how to keep one in an account", async () => {
     const app = await openSettings("profile", { [`POST ${ORIGIN}/api/me/backup`]: { body: made } }, { host: { params: { share: "shared" } } });
@@ -100,7 +100,7 @@ describe("settings", () => {
     await app.waitUntil(() => !app.shows("id:backup-problem"));
     await app.press("id:backup-make");
     await app.waitUntil(() => app.texts().some(text => text.includes("was handed to where you chose")));
-    expect(app.texts().some(text => text.includes("A backup of your recovery code and your log, 1 workspace with 2 other members, your private preferences was made."))).toBe(true);
+    expect(app.texts().some(text => text.includes("A backup of your recovery code and your log, 1 workspace with 2 other members, your private preferences, the backup keys of your hosts that open the session backups they saved in a folder or a bucket was made."))).toBe(true);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup`)).toEqual({ passphrase: PASSPHRASE });
     expect(sharesOf(app).length).toBe(1);
     const shared = sharesOf(app)[0]!;

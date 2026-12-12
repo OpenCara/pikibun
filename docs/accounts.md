@@ -23,7 +23,7 @@ An [account service](self-hosting.md) can keep the file for you instead: `pikibu
 
 **Settings → Profile → Devices** lists your devices, and shows a code that enrols another as text, a link and a QR code; on a host, `pikibun mesh enrol` does. A code works once, for fifteen minutes, and only while the device that showed it stays open.
 
-- An app or a host is enrolled until you remove it. A browser is enrolled for seven days by a code made for one (Settings → Profile → Devices → Enrol a browser in the app, or `pikibun mesh enrol --browser` on a host), and its key can't be copied out of it.
+- An app or a host is enrolled until you remove it. A browser is enrolled for seven days by a code made for one (Settings → Profile → Devices → Enrol a browser in the app, or `pikibun mesh enrol --browser` on a host), and its key can't be copied out of it. A browser starts and uses sessions on your hosts, and keeps your notifications and preferences, but your hosts refuse it Git accounts and credentials, MCP servers and document accounts, a host's settings, the account service a host is signed in to (and the backup kept there), claims, skills and plugins, and former sessions: use the app or the host for those ([why](design/mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
 - A device removes the ones enrolled after it, and itself. The recovery code removes any.
 - A removal reaches a host when it next hears of it; until then that host still answers the removed device ([what that means](design/mesh.md#what-it-doesnt-protect-against)).
 

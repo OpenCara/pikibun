@@ -13,6 +13,7 @@ export const SANDBOX_DESKTOP_DRIVER = "/opt/pikibun/desktop/pikibun-desktop";
 export const SANDBOX_SERVICE_SOCKETS = "/run/pikibun-service";
 export const SERVICE_SOCKET = "http.sock";
 export const SERVICE_MARK = "\x1epikibun-service ";
+const DESKTOP_SECRET = /^[A-Za-z0-9_-]{22,256}$/;
 
 let directory: string | undefined;
 export function serviceSocketDirectory(sessionId: string, dataDir: string): string {
@@ -71,6 +72,7 @@ export class SessionService {
   #process: ServiceProcess | undefined;
   #stop: ServiceStop | undefined;
   #ready = false;
+  #desktop: string | undefined;
   #settled = false;
   #readyError: string | undefined;
   readonly #readiness = Promise.withResolvers<void>();
@@ -109,6 +111,8 @@ export class SessionService {
 
   get ready(): Promise<void> { return this.#readiness.promise; }
 
+  get desktopSecret(): string | undefined { return this.#desktop; }
+
   get stopped(): Promise<ServiceStop> { return this.#stopped.promise; }
 
   get running(): boolean { return !this.#settled; }
@@ -146,9 +150,10 @@ export class SessionService {
   private line(raw: string): void {
     const line = raw.replace(/\r$/, "");
     if (line.startsWith(SERVICE_MARK)) {
-      let notice: { kind?: unknown; message?: unknown } = {};
+      let notice: { kind?: unknown; message?: unknown; desktop?: unknown } = {};
       try { notice = JSON.parse(line.slice(SERVICE_MARK.length)) as typeof notice; } catch { }
       if (notice.kind === "ready" && !this.#ready) {
+        if (typeof notice.desktop === "string" && DESKTOP_SECRET.test(notice.desktop)) this.#desktop = notice.desktop;
         this.#ready = true;
         this.#readiness.resolve();
       } else if (notice.kind === "error" && typeof notice.message === "string") this.#readyError = notice.message.slice(0, serviceOutputLimits.lineLength);

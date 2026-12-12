@@ -26,7 +26,7 @@ already, by its design ([decision 9](mesh.md#decisions)); the gaps are at its ed
 |---|---|---|
 | Everything between a device and a host, and between two hosts: session requests, views and watches, logs, codes, credentials passed between trusted hosts, a session's parcel when it moves, lent MCP calls and document reads, credentials serving another host | iroh's QUIC connections (TLS 1.3), each end authenticated by its Ed25519 device key, which iroh proves (`apps/runner/src/mesh/iroh.ts`, `packages/shared/src/mesh-transport.ts`) | A relay forwards packets it can't read or change, and learns who talks to whom, from which address, when and how much ([relays](../relays.md)). Directly connected peers on a LAN or tailnet involve no relay. Each device chooses its relays, and the app names the one carrying each connection to a host (gap 3) |
 | A browser's connection to a host | The same iroh, in WebAssembly, over a WebSocket to a relay ([mesh-browser.md](mesh-browser.md#relays-a-browser-can-use)) | A browser has no direct path, so a relay always carries it and always learns the metadata |
-| A person's backup: recovery code, logs, private preferences | Sealed on the device with a passphrase: AES-256-GCM under PBKDF2-HMAC-SHA-256, 600,000 rounds (`packages/shared/src/mesh-backup.ts`) | The account service that keeps it reads its header alone, and can guess passphrases offline |
+| A person's backup: recovery code, logs, private preferences, their hosts' backup keys | Sealed on the device with a passphrase: AES-256-GCM under PBKDF2-HMAC-SHA-256, 600,000 rounds (`packages/shared/src/mesh-backup.ts`) | The account service that keeps it reads its header alone, and can guess passphrases offline |
 | The web page's code, once a browser keeps a signed build | The release key's signature over a manifest of every file, which the service worker checks before it keeps and serves them ([signed web builds](mesh-web-signed.md)) | The site that serves the page can't change it quietly; it can replace the service worker, which the page then reports |
 | Web Push to a browser | Encrypted by the person's own host for that browser ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291), `apps/runner/src/mesh/web-push.ts`) | The push service learns when and how much, not what |
 | The logs of people and workspaces | Signed, not encrypted: they hold no secret by rule ([mesh-log.md](mesh-log.md)) | Every member's devices keep the workspace's; carried over iroh, so nobody else |
@@ -57,12 +57,44 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
    data, so a file put in another backup's place, or sealed by another key, doesn't open; the index records that it
    is sealed, and the size and digest of what was sealed, which reading checks after opening. Backups made before
    are read as they were. **Proposed**, rather than the key shared between the person's trusted hosts this note
-   first proposed: only the host that saved a backup reads it back, since that host alone keeps the index that names
-   it, so the key needs to be nowhere else; a host whose state is lost loses its index and its key together. With
-   the keychain (gap 6) the backup key is sealed too. Sessions moved host to host need nothing: their parcel
+   first proposed: the key stays on the host that saved the backups, and a host whose state is lost no longer takes
+   them with it (review finding 143 of #654, decided in #752):
+   - **The list goes with the backups.** Each time a host saves a backup in a folder or a bucket, or removes one, it
+     writes the list of what it saved there beside them (`index-<key ID>.json`, where the key ID is a SHA-256 of the
+     key), sealed with the same key and with its own name as additional data. The list names each backup's session,
+     workspace, title, size and digest, so a folder holds nothing it can read, and nothing put in the list's place
+     opens. A host keeps it current rather than the person's backup, which would be out of date with the next session
+     backup and could grow by megabytes for each host; listing the folder or the bucket would need S3's listing,
+     which a host doesn't speak.
+   - **The key goes into the person's backup.** A backup of the person (`packages/shared/src/mesh-backup.ts`) has an
+     optional `backupKeys`: at most 64, each 32 bytes and when it was made, so it stays a few kilobytes at most.
+     `pikibun mesh backup` and `pikibun mesh account backup` put in the keys of the host that makes it; the app asks
+     each of the person's hosts that is up for its keys (`own`, action `backup-keys`, which a host answers for its
+     own person's devices only, and never for a browser's key: [why](mesh-browser.md)), so a backup made in a
+     browser holds none. A host gives its own key and the ones it was given.
+   - **Another host brings them in.** `pikibun mesh restore` and `account restore` keep the backup's keys on the
+     restored host (`backups/other-keys.json`, sealed by the keychain like `key.json`); once the same folder or
+     bucket is set on it (`pikibun mesh storage`, the bucket with the same prefix; the folder may be mounted at
+     another path, and the bucket reached with another access key), `pikibun mesh backups bring` opens the list each
+     key sealed there and adds the backups it doesn't list yet; a list that can't be read or doesn't open is skipped
+     and counted, and the other keys' lists are still brought in. Each brought-in backup records the ID of the key
+     that opens it; removing one there rewrites that key's list too. A host's backups record the place they were saved
+     (a digest of the folder, or of the bucket, its endpoint, region and prefix), so one isn't read from another folder
+     set since; removing one saved in another place drops it from the host's list and leaves its file there. A
+     person's backup takes the host's own key and the newest of those it was given, 64 in all.
+   - **What is still lost with a host:** the backups it kept in its own state; those of a folder or a bucket where no
+     backup of the person made since holds the key; and, until its next backup or removal there, the list of what it
+     saved in a folder or a bucket before this change, which it writes there only then. `pikibun mesh storage` says so.
+   - **Who learns the key:** whoever opens the person's backup reads those session backups too, as whoever opens it
+     can already act as the person; and the person's devices but browsers can ask a host for it, as they can already
+     ask it to hand any of those backups to a host of theirs.
+   With the keychain (gap 6) the backup keys are sealed too. Sessions moved host to host need nothing: their parcel
    travels over iroh. Checked by `tests/mesh-moves.test.ts`: what a host and a folder keep shows nothing of the
    backup, a backup sealed by another key and another backup's file in its place are refused, and moves, backups and
-   restores through the app work as before.
+   restores through the app work as before; hosts given a lost host's key bring in, read and remove its backups from a
+   folder and from a bucket (a stand-in for S3), a list sealed otherwise is refused, a host's own key goes to the
+   app's backup through `backup-keys`; and by `tests/mesh-backup.test.ts`: the keys sealed in a person's backup and
+   strictly parsed, and the command line carrying a host's key from `backup` through `restore` to `backups bring`.
 3. **Relays learn who talks to whom.** By default a workspace names Pikibun's public relay, `relay.pikibun.com`, for its members' hosts and apps. They
    read nothing, but learn the graph of a team's devices, their addresses and their activity. A private relay
    (`pikibun connect --serve-relay`) narrows that to whoever runs it.

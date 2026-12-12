@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { backupDigest, backupLimits, FilesystemStorage, HostBackups, HostParcels, openBackup, parseStorageSetting, S3Storage, sealBackup } from "../apps/runner/src/mesh/backups.js";
+import { backupDigest, backupIndexName, backupKeyId, backupLimits, FilesystemStorage, HostBackups, HostParcels, openBackup, parseStorageSetting, S3Storage, sealBackup } from "../apps/runner/src/mesh/backups.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { ApiError } from "../packages/client/src/api.js";
@@ -21,6 +21,7 @@ import { RunnerError } from "../apps/runner/src/protocol.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { decodeMeshCode, meshSlowRequest, parseMeshRequest, type MeshModel, type MeshRequest } from "../packages/shared/src/mesh.js";
 import { askOwn } from "../packages/shared/src/mesh-asks.js";
+import { openBackup as openPersonBackup } from "../packages/shared/src/mesh-backup.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import type { ModelDefinition, SessionRecord, SessionView } from "../packages/shared/src/types.js";
 import { bash, git, linuxSandboxMissing } from "./helpers/workspaces.js";
@@ -190,7 +191,7 @@ test("a host keeps backups in its own state or with its storage provider, and se
   assert.deepEqual(await backups.setStorage({ kind: "filesystem", directory: provider }), { kind: "filesystem", directory: provider });
   const second = await backups.put({ ...meta, sessionId: "s2", conversationOnly: true }, bytes);
   assert.deepEqual([second.storage, second.conversationOnly], ["filesystem", true]);
-  assert.deepEqual(await readdir(provider), [`${second.id}.json`], "a backup made after the provider was set is saved with it");
+  assert.deepEqual((await readdir(provider)).filter(name => !name.startsWith("index-")), [`${second.id}.json`], "a backup made after the provider was set is saved with it");
   const sealed = await readFile(join(provider, `${second.id}.json`));
   assert.ok(!sealed.includes(Buffer.from("pi-runner-backup-v1")), "a storage provider holds only what it can't read");
   await writeFile(join(provider, `${second.id}.json`), sealBackup(new Uint8Array(32), second.id, bytes));
@@ -225,6 +226,89 @@ test("a host keeps backups in its own state or with its storage provider, and se
   await parcels.close();
 });
 
+test("backups in a folder outlive their host: another host given its backup key brings them in from the sealed list beside them, reads them and removes them", bounded, async t => {
+  const directory = await temporary(t);
+  const folder = join(directory, "shared");
+  const meta = { sessionId: "s1", workspace: identity("w"), owner: identity("p"), title: "Fix the parser", createdAt: "2026-12-01T10:00:00.000Z", from: identity("d") };
+  const bytes = Buffer.from(JSON.stringify({ format: "pi-runner-backup-v1" }));
+  const first = new HostBackups(join(directory, "first"));
+  assert.deepEqual(await first.keys(), [], "a host that sealed nothing has no backup key to give");
+  const inState = await first.put(meta, bytes);
+  await first.setStorage({ kind: "filesystem", directory: folder });
+  const one = await first.put({ ...meta, sessionId: "s2" }, bytes);
+  const two = await first.put({ ...meta, sessionId: "s3", conversationOnly: true }, bytes);
+  const keys = await first.keys();
+  assert.equal(keys.length, 1);
+  const index = backupIndexName(backupKeyId(Buffer.from(keys[0]!.key, "base64url")));
+  assert.deepEqual((await readdir(folder)).sort(), [`${one.id}.json`, `${two.id}.json`, index].sort(), "the list of what a host saved there is kept beside it");
+  assert.ok(!(await readFile(join(folder, index))).includes(Buffer.from("Fix the parser")), "and sealed with the same key");
+
+  const second = new HostBackups(join(directory, "second"));
+  await assert.rejects(second.bring(), /own state/);
+  await second.setStorage({ kind: "filesystem", directory: folder });
+  assert.deepEqual(await second.bring(), { keys: 0, found: 0, added: 0, refused: 0 }, "without the key, a host finds nothing it can read");
+  await assert.rejects(second.keep([{ key: "short", madeAt: keys[0]!.madeAt }]), (error: unknown) => error instanceof RunnerError && error.status === 400);
+  assert.deepEqual(await second.keep(keys), keys);
+  assert.deepEqual(await second.keep(keys), keys, "a key is kept once");
+  assert.deepEqual(await second.bring(), { keys: 1, found: 2, added: 2, refused: 0 });
+  assert.deepEqual(await second.bring(), { keys: 1, found: 2, added: 0, refused: 0 }, "bringing them in again adds nothing");
+  assert.deepEqual((await second.list()).map(item => item.sessionId), ["s3", "s2"], "the one its first host kept in its own state stays lost with it");
+  assert.deepEqual(Buffer.from((await second.read(one.id))!.bytes), bytes);
+  assert.equal(await second.read(inState.id), undefined);
+
+  await second.put({ ...meta, sessionId: "s4" }, bytes);
+  const both = await second.keys();
+  assert.deepEqual([both.length, both[1]], [2, keys[0]], "a host gives its own key and the ones it was given");
+  assert.equal(await second.remove(two.id), true);
+  assert.equal(await first.read(two.id).catch((error: unknown) => (error as RunnerError).status), 410, "a host that brought one in removes its file where it was saved");
+
+  const third = new HostBackups(join(directory, "third"));
+  await third.setStorage({ kind: "filesystem", directory: folder });
+  await third.keep(both);
+  assert.deepEqual(await third.bring(), { keys: 2, found: 2, added: 2, refused: 0 }, "and from the list it was in, so a host brought in later doesn't list it");
+  assert.deepEqual((await third.list()).map(item => item.sessionId).sort(), ["s2", "s4"]);
+
+  await first.setStorage({ kind: "filesystem", directory: join(directory, "elsewhere") });
+  await assert.rejects(first.read(one.id), /saved in another folder than the one set on this host now/, "a backup is read from the folder it was saved in, not from another one set since");
+  assert.equal(await first.remove(one.id), true, "and removed from the host's list all the same, leaving the file where it was");
+  assert.ok((await readdir(folder)).includes(`${one.id}.json`));
+  await writeFile(join(folder, index), sealBackup(new Uint8Array(32), index, Buffer.from("{}")));
+  const fourth = new HostBackups(join(directory, "fourth"));
+  await fourth.setStorage({ kind: "filesystem", directory: folder });
+  await fourth.keep(both);
+  assert.deepEqual(await fourth.bring(), { keys: 2, found: 1, added: 1, refused: 1 }, "a list put in its place by anyone without the key is refused, and the other keys' lists still brought in");
+  assert.deepEqual((await fourth.list()).map(item => item.sessionId), ["s4"]);
+
+  const many = new HostBackups(join(directory, "many"));
+  const others = Array.from({ length: backupLimits.keys }, (_, index) => ({ key: Buffer.alloc(32, index + 1).toString("base64url"), madeAt: "2026-12-01T10:00:00.000Z" }));
+  await many.keep(others.slice(0, 40));
+  await many.keep(others.slice(40));
+  await many.put({ ...meta, sessionId: "s6" }, bytes);
+  const given = await many.keys();
+  assert.equal(given.length, backupLimits.keys, "a person's backup holds at most so many keys");
+  assert.deepEqual([given.at(-1), given.some(item => item.key === others[0]!.key)], [others.at(-1), false], "the host's own and the newest it was given");
+
+  const objects = new Map<string, Buffer>();
+  const provider: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (init?.method === "PUT") { objects.set(path, Buffer.from(init.body as Uint8Array)); return new Response(null, { status: 200 }); }
+    if (init?.method === "DELETE") { objects.delete(path); return new Response(null, { status: 204 }); }
+    const found = objects.get(path);
+    return found ? new Response(new Uint8Array(found), { status: 200, headers: { "content-length": String(found.length) } }) : new Response(null, { status: 404 });
+  };
+  const bucket = { kind: "s3", bucket: "team-backups", region: "eu-west-1", endpoint: "https://storage.example.com", prefix: "pikibun/ana" };
+  const lost = new HostBackups(join(directory, "lost"), provider);
+  await lost.setStorage({ ...bucket, accessKeyId: "AKIALOST", secretAccessKey: "lost" });
+  const inBucket = await lost.put({ ...meta, sessionId: "s5" }, bytes);
+  const lostKeys = await lost.keys();
+  assert.ok([...objects.keys()].every(path => path.startsWith("/team-backups/pikibun/ana/")) && objects.size === 2);
+  const restored = new HostBackups(join(directory, "restored"), provider);
+  await restored.setStorage({ ...bucket, accessKeyId: "AKIANEW", secretAccessKey: "new" });
+  await restored.keep(lostKeys);
+  assert.deepEqual(await restored.bring(), { keys: 1, found: 1, added: 1, refused: 0 }, "and so does a bucket, reached with another access key");
+  assert.deepEqual(Buffer.from((await restored.read(inBucket.id))!.bytes), bytes);
+});
+
 test("pikibun mesh storage shows and sets where a host saves backups", bounded, async t => {
   const directory = await temporary(t);
   const said: string[] = [];
@@ -233,12 +317,16 @@ test("pikibun mesh storage shows and sets where a host saves backups", bounded, 
   await mesh("create", "Team");
   last();
   await mesh("storage");
-  assert.match(last(), /in its own state/);
+  assert.match(last(), /in its own state\.\nThey are lost with this host's state/);
   await mesh("backups");
   assert.match(last(), /keeps no backup/);
   const folder = join(directory, "kept");
   await mesh("storage", "folder", folder);
-  assert.match(last(), new RegExp(`in the folder ${folder.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
+  const set = last();
+  assert.match(set, new RegExp(`in the folder ${folder.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
+  assert.match(set, /Each is sealed with this host's backup key[^]*a backup of you made on it[^]*Without such a backup they are lost with this host's state/, "a host says what is lost with it");
+  await mesh("backups", "bring");
+  assert.match(last(), /with 0 backup keys: 0 backups listed there, 0 of them new to this host\.\nA backup of you made on the host that saved them holds its key/);
   await assert.rejects(mesh("storage", "folder", "relative"), /absolute/);
   await assert.rejects(mesh("storage", "s3", "bucket"), /access key/);
   await mesh("storage", "host");
@@ -327,6 +415,8 @@ test("a session's owner backs it up to their own host, which keeps it and makes 
   assert.deepEqual([backup.sessionId, backup.workspace, backup.owner, backup.title, backup.size, backup.sha256, backup.from, backup.storage], [id, ws, bo.person, "Draft the plan", parcel.size, parcel.sha256, ana.device, "host"]);
   assert.equal((await own("backup-take", parcel))[0], 404, "what was set aside is taken once");
   assert.deepEqual(((await own("backups"))[1] as { backups: { id: string }[] }).backups.map(item => item.id), [backup.id]);
+  const keys = await bo.sessions.backups.keys();
+  assert.deepEqual([keys.length, await own("backup-keys")], [1, [200, { keys }]], "a host gives its person's devices the backup key it sealed their backups with, for their own backup");
   assert.equal((await phone.sessions.listAt(at(ana), ws)).sessions.find(item => item.id === id)?.archived, undefined, "a backup leaves the session as it was");
 
   const handed = await own("backup-hand", { id: backup.id, to: bo.device });
@@ -394,6 +484,10 @@ test("the app backs a session up to its person's host, restores it, and moves it
   assert.equal(brief.conversationOnly, true);
   const listed = await ana.api<{ backups: { id: string }[] }>(`/api/sessions/${made.id}/backups`);
   assert.deepEqual(listed.backups.map(item => item.id).sort(), [backup.id, brief.id].sort());
+  const passphrase = "correct horse battery staple";
+  const personal = await post<{ backup: string; holds: { backupKeys: number } }>("/api/me/backup", { passphrase, recoveryCode: await first.logs.savedRecovery() });
+  assert.equal(personal.holds.backupKeys, 1, "a person's backup made in the app holds the backup key their host sealed their sessions' backups with");
+  assert.deepEqual((await openPersonBackup(personal.backup, passphrase)).backupKeys, await first.sessions.backups.keys());
 
   await assert.rejects(post(`/api/sessions/${made.id}/backups/${"x".repeat(22)}/restore`), declined(404, "not_found"));
   const restored = await post<{ session: SessionRecord; restore: { status: string; sourceSessionId: string; backupId: string; targetSessionId: string } }>(`/api/sessions/${made.id}/backups/${backup.id}/restore`, { title: "The notes again" });

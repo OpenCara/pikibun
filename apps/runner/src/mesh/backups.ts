@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes }
 import { chmod, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { meshLimits } from "../../../../packages/shared/src/mesh.js";
+import { backupLimits as personBackupLimits, parseBackupKeys, type BackupKey } from "../../../../packages/shared/src/mesh-backup.js";
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import { StateSeal } from "./sealed.js";
@@ -10,6 +11,7 @@ const DIRECTORY = "backups";
 const INDEX_FILE = "index.json";
 const STORAGE_FILE = "storage.json";
 const KEY_FILE = "key.json";
+const OTHER_KEYS_FILE = "other-keys.json";
 const SEALED_MAGIC = Buffer.from("PKBACKUP\u0001", "latin1");
 const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
@@ -20,7 +22,7 @@ const LOG_ID = /^[A-Za-z0-9_-]{43}$/;
 const SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const S3_TIMEOUT = 120_000;
 
-export const backupLimits = Object.freeze({ kept: 2000, bytes: meshLimits.sessionAnswerBytes - 64 * 1024, parcels: 16, parcelMinutes: 15, index: 4 * 1024 * 1024 });
+export const backupLimits = Object.freeze({ kept: 2000, bytes: meshLimits.sessionAnswerBytes - 64 * 1024, parcels: 16, parcelMinutes: 15, index: 4 * 1024 * 1024, keys: personBackupLimits.keys });
 
 export type StorageSetting =
   | { kind: "filesystem"; directory: string }
@@ -169,6 +171,8 @@ export interface KeptBackup {
   storage: "host" | "filesystem" | "s3";
   conversationOnly?: true;
   sealed?: true;
+  key?: string;
+  place?: string;
 }
 
 function keptBackup(value: unknown): KeptBackup | undefined {
@@ -180,11 +184,27 @@ function keptBackup(value: unknown): KeptBackup | undefined {
   return {
     id: input.id, sessionId: input.sessionId, workspace: input.workspace, owner: input.owner, title: input.title, size: input.size as number, sha256: input.sha256,
     createdAt: input.createdAt, from: input.from, storage: input.storage, ...(input.conversationOnly === true ? { conversationOnly: true as const } : {}),
-    ...(input.sealed === true ? { sealed: true as const } : {}),
+    ...(input.sealed === true ? { sealed: true as const } : {}), ...(text(input.key, LOG_ID) ? { key: input.key } : {}), ...(text(input.place, LOG_ID) ? { place: input.place } : {}),
   };
 }
 
 export const backupDigest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("base64url");
+
+export const backupKeyId = (key: Uint8Array): string => createHash("sha256").update("pikibun backup key v1\n").update(key).digest("base64url");
+
+export const backupIndexName = (keyId: string): string => `index-${keyId}.json`;
+
+const keyBytes = (key: BackupKey): Uint8Array => new Uint8Array(Buffer.from(key.key, "base64url"));
+
+const unkeyed = (backups: readonly KeptBackup[]): KeptBackup[] => backups.map(({ key: _key, place: _place, ...backup }) => backup);
+
+export const storagePlace = (setting: StorageSetting): string => backupDigest(Buffer.from(JSON.stringify(setting.kind === "filesystem" ? [setting.kind, setting.directory]
+  : [setting.kind, setting.endpoint ?? "", setting.bucket, setting.region, setting.prefix ?? ""])));
+
+const savedThere = (backups: readonly KeptBackup[], setting: StorageSetting): KeptBackup[] => {
+  const place = storagePlace(setting);
+  return backups.filter(item => item.storage === setting.kind && !item.key && (item.place ?? place) === place);
+};
 
 const backupAad = (id: string): Buffer => Buffer.from(`pikibun backup v1\n${id}`);
 
@@ -217,17 +237,81 @@ export class HostBackups {
     this.#seal = StateSeal.for(dirname(directory));
   }
 
+  async #ownKey(): Promise<BackupKey | undefined> {
+    const path = join(this.#folder, KEY_FILE);
+    const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+    if (text === undefined) return undefined;
+    const value = JSON.parse(await this.#seal.open(KEY_FILE, text)) as { version?: unknown; key?: unknown; createdAt?: unknown } | null;
+    const key = value?.version === 1 && typeof value.key === "string" ? Buffer.from(value.key, "base64url") : undefined;
+    if (!key || key.length !== 32) throw new RunnerError(500, `${path} isn't this host's backup key`);
+    const madeAt = typeof value!.createdAt === "string" && Number.isFinite(Date.parse(value!.createdAt)) ? new Date(value!.createdAt).toISOString() : new Date(0).toISOString();
+    return { key: key.toString("base64url"), madeAt };
+  }
+
+  async #otherKeys(): Promise<BackupKey[]> {
+    const text = await readFile(join(this.#folder, OTHER_KEYS_FILE), "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+    if (text === undefined) return [];
+    try { return parseBackupKeys((JSON.parse(await this.#seal.open(OTHER_KEYS_FILE, text)) as { keys?: unknown } | null)?.keys) ?? []; }
+    catch (error) {
+      if (error instanceof SyntaxError) return [];
+      throw error;
+    }
+  }
+
+  async keys(): Promise<BackupKey[]> {
+    const own = await this.#ownKey();
+    const others = (await this.#otherKeys()).filter(item => item.key !== own?.key);
+    return parseBackupKeys([...(own ? [own] : []), ...others.slice(Math.max(0, others.length - (backupLimits.keys - (own ? 1 : 0))))]) ?? [];
+  }
+
+  keep(value: unknown): Promise<BackupKey[]> {
+    return this.#serial(async () => {
+      const given = parseBackupKeys(value);
+      if (!given) throw new RunnerError(400, `Backup keys are at most ${backupLimits.keys}, each 32 bytes and when it was made`);
+      const own = await this.#ownKey();
+      const kept = await this.#otherKeys();
+      const known = new Set([...(own ? [own.key] : []), ...kept.map(item => item.key)]);
+      const added = given.filter(item => !known.has(item.key));
+      const merged = [...kept, ...added].slice(-backupLimits.keys);
+      if (added.length) {
+        await this.#made();
+        await this.#seal.write(join(this.#folder, OTHER_KEYS_FILE), JSON.stringify({ version: 1, keys: merged }), "replace");
+      }
+      return merged;
+    });
+  }
+
+  async #keyFor(backup: KeptBackup): Promise<Uint8Array> {
+    if (!backup.key) return this.#backupKey();
+    const found = (await this.#otherKeys()).find(item => backupKeyId(keyBytes(item)) === backup.key);
+    if (!found) throw new RunnerError(409, "That backup was sealed with another host's backup key, which this host no longer keeps");
+    return keyBytes(found);
+  }
+
+  async #readIndex(storage: ObjectStorage, key: Uint8Array): Promise<KeptBackup[] | undefined> {
+    const name = backupIndexName(backupKeyId(key));
+    const stored = await storage.get(name);
+    if (!stored) return undefined;
+    const bytes = openBackup(key, name, stored);
+    if (!bytes) throw new RunnerError(502, "The list of backups saved there doesn't open with the key that sealed it: it was changed where it was saved");
+    let value: unknown;
+    try { value = JSON.parse(Buffer.from(bytes).toString("utf8")); }
+    catch { throw new RunnerError(502, "The list of backups saved there isn't one"); }
+    const items = (value as { backups?: unknown } | null)?.backups;
+    return unkeyed((Array.isArray(items) ? items : []).flatMap(item => keptBackup(item) ?? []).slice(0, backupLimits.kept));
+  }
+
+  async #writeIndex(storage: ObjectStorage, key: Uint8Array, backups: readonly KeptBackup[]): Promise<void> {
+    const name = backupIndexName(backupKeyId(key));
+    await storage.put(name, sealBackup(key, name, Buffer.from(JSON.stringify({ version: 1, backups: unkeyed(backups) }))));
+  }
+
   #backupKey(): Promise<Uint8Array> {
     this.#key ??= (async () => {
       const path = join(this.#folder, KEY_FILE);
       for (let attempt = 0; attempt < 3; attempt++) {
-        const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
-        if (text !== undefined) {
-          const value = JSON.parse(await this.#seal.open(KEY_FILE, text)) as { version?: unknown; key?: unknown } | null;
-          const key = value?.version === 1 && typeof value.key === "string" ? Buffer.from(value.key, "base64url") : undefined;
-          if (!key || key.length !== 32) throw new RunnerError(500, `${path} isn't this host's backup key`);
-          return new Uint8Array(key);
-        }
+        const found = await this.#ownKey();
+        if (found) return keyBytes(found);
         await this.#made();
         await this.#seal.write(path, JSON.stringify({ version: 1, key: randomBytes(32).toString("base64url"), createdAt: new Date().toISOString() }), "create");
       }
@@ -277,9 +361,12 @@ export class HostBackups {
     });
   }
 
-  #open(kind: KeptBackup["storage"], setting: StorageSetting | undefined): ObjectStorage {
-    if (kind === "host") return new FilesystemStorage(join(this.#folder, "data"));
-    if (!setting || setting.kind !== kind) throw new RunnerError(409, "This host's storage provider isn't the one that backup was saved in");
+  #open(backup: Pick<KeptBackup, "storage" | "place">, setting: StorageSetting | undefined): ObjectStorage {
+    if (backup.storage === "host") return new FilesystemStorage(join(this.#folder, "data"));
+    if (!setting || setting.kind !== backup.storage) throw new RunnerError(409, "This host's storage provider isn't the one that backup was saved in");
+    if (backup.place !== undefined && backup.place !== storagePlace(setting)) {
+      throw new RunnerError(409, `That backup was saved in another ${setting.kind === "filesystem" ? "folder" : "S3 bucket"} than the one set on this host now: set that one again to read it`);
+    }
     return setting.kind === "filesystem" ? new FilesystemStorage(setting.directory) : new S3Storage(setting, this.request);
   }
 
@@ -303,13 +390,24 @@ export class HostBackups {
     return this.#serial(async () => {
       if (bytes.length < 1 || bytes.length > backupLimits.bytes) throw new RunnerError(422, "That backup is too large for a host to keep");
       const setting = await this.#setting();
-      const backup = keptBackup({ ...meta, id: randomBytes(16).toString("base64url"), storage: setting?.kind ?? "host", size: bytes.length, sha256: backupDigest(bytes), sealed: true });
+      const backup = keptBackup({ ...meta, id: randomBytes(16).toString("base64url"), storage: setting?.kind ?? "host", size: bytes.length, sha256: backupDigest(bytes), sealed: true,
+        key: undefined, place: setting ? storagePlace(setting) : undefined });
       if (!backup) throw new RunnerError(400, "That isn't a backup's description");
       const before = await this.list();
       if (before.length >= backupLimits.kept) throw new RunnerError(409, `This host keeps ${backupLimits.kept} backups already: remove some`);
       await this.#made();
-      await this.#open(backup.storage, setting).put(`${backup.id}.json`, sealBackup(await this.#backupKey(), backup.id, bytes));
-      await this.#save([backup, ...before]);
+      const storage = this.#open(backup, setting);
+      const key = await this.#backupKey();
+      const after = [backup, ...before];
+      await storage.put(`${backup.id}.json`, sealBackup(key, backup.id, bytes));
+      if (setting) {
+        try { await this.#writeIndex(storage, key, savedThere(after, setting)); }
+        catch (error) {
+          await storage.delete(`${backup.id}.json`).catch(() => {});
+          throw error;
+        }
+      }
+      await this.#save(after);
       return backup;
     });
   }
@@ -317,10 +415,10 @@ export class HostBackups {
   async read(id: string): Promise<{ backup: KeptBackup; bytes: Uint8Array } | undefined> {
     const backup = (await this.list()).find(item => item.id === id);
     if (!backup) return undefined;
-    const stored = await this.#open(backup.storage, await this.#setting()).get(`${backup.id}.json`);
+    const stored = await this.#open(backup, await this.#setting()).get(`${backup.id}.json`);
     if (!stored) throw new RunnerError(410, "That backup is listed, and its file is gone from where it was saved");
-    const bytes = backup.sealed ? openBackup(await this.#backupKey(), backup.id, stored) : stored;
-    if (!bytes) throw new RunnerError(502, "That backup's file doesn't open with this host's backup key: it was changed where it was saved, or another host's");
+    const bytes = backup.sealed ? openBackup(await this.#keyFor(backup), backup.id, stored) : stored;
+    if (!bytes) throw new RunnerError(502, `That backup's file doesn't open with ${backup.key ? "the backup key it was brought in with" : "this host's backup key"}: it was changed where it was saved, or another host's`);
     if (bytes.length !== backup.size || backupDigest(bytes) !== backup.sha256) throw new RunnerError(502, "That backup's file isn't the one that was saved");
     return { backup, bytes };
   }
@@ -330,9 +428,57 @@ export class HostBackups {
       const before = await this.list();
       const backup = before.find(item => item.id === id);
       if (!backup) return false;
-      await this.#open(backup.storage, await this.#setting()).delete(`${backup.id}.json`).catch(() => {});
-      await this.#save(before.filter(item => item.id !== id));
+      const setting = await this.#setting();
+      const after = before.filter(item => item.id !== id);
+      if (setting && backup.storage === setting.kind && backup.place !== undefined && backup.place !== storagePlace(setting)) {
+        await this.#save(after);
+        return true;
+      }
+      const storage = this.#open(backup, setting);
+      await storage.delete(`${backup.id}.json`).catch(() => {});
+      if (setting && backup.storage !== "host") {
+        await (async () => {
+          const key = await this.#keyFor(backup);
+          const listed = backup.key ? (await this.#readIndex(storage, key))?.filter(item => item.id !== id) : savedThere(after, setting);
+          if (listed) await this.#writeIndex(storage, key, listed);
+        })().catch(() => {});
+      }
+      await this.#save(after);
       return true;
+    });
+  }
+
+  bring(): Promise<{ keys: number; found: number; added: number; refused: number }> {
+    return this.#serial(async () => {
+      const setting = await this.#setting();
+      if (!setting) throw new RunnerError(409, "This host saves backups in its own state: set the folder or the S3 bucket your other host saved them in first");
+      const place = storagePlace(setting);
+      const storage = this.#open({ storage: setting.kind, place }, setting);
+      const own = await this.#ownKey();
+      const keys = [...(own ? [{ key: own, own: true }] : []), ...(await this.#otherKeys()).map(key => ({ key, own: false }))];
+      const before = await this.list();
+      const known = new Set(before.map(item => item.id));
+      const added: KeptBackup[] = [];
+      let found = 0;
+      let refused = 0;
+      for (const item of keys) {
+        const bytes = keyBytes(item.key);
+        let listed: KeptBackup[] | undefined;
+        try { listed = await this.#readIndex(storage, bytes); }
+        catch (error) {
+          if (!(error instanceof RunnerError) || error.status !== 502) throw error;
+          refused++;
+          continue;
+        }
+        for (const backup of listed ?? []) {
+          found++;
+          if (known.has(backup.id) || backup.storage !== setting.kind || before.length + added.length >= backupLimits.kept) continue;
+          known.add(backup.id);
+          added.push({ ...backup, place, ...(item.own ? {} : { key: backupKeyId(bytes) }) });
+        }
+      }
+      if (added.length) await this.#save([...added, ...before].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)));
+      return { keys: keys.length, found, added: added.length, refused };
     });
   }
 }

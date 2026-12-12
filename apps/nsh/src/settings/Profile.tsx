@@ -172,7 +172,7 @@ interface AccountState {
   hosts: number;
   unreachable: string[];
 }
-interface MadeBackup { backup: string; name: string; madeAt: string; bytes: number; holds: { workspaces: number; people: number; preferences: boolean } }
+interface MadeBackup { backup: string; name: string; madeAt: string; bytes: number; holds: { workspaces: number; people: number; preferences: boolean; backupKeys?: number } }
 
 const PASSPHRASE_SHORTEST = 12;
 
@@ -241,6 +241,7 @@ function BackupSection() {
     "your recovery code and your log",
     `${what.workspaces} workspace${what.workspaces === 1 ? "" : "s"} with ${what.people} other member${what.people === 1 ? "" : "s"}`,
     what.preferences ? "your private preferences" : null,
+    what.backupKeys ? `the backup key${what.backupKeys === 1 ? "" : "s"} of your hosts that open the session backups they saved in a folder or a bucket` : null,
   ].filter(Boolean).join(", ");
   return (
     <Section title="Backup" testID="backup"

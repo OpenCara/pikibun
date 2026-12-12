@@ -23,8 +23,9 @@ import { LogStore } from "../../shared/src/mesh-log-store";
 import { JOIN_REQUESTS_SETTING, MeshLogs, type Announced, type AskedToJoin, type KeptWorkspace, type Member, type Restored, type WaitingRequest } from "../../shared/src/mesh-logs";
 import { ConsoleCore } from "../../shared/src/mesh-console-core";
 import type { ConsoleNetwork } from "../../shared/src/mesh-console";
-import { peerTurnedOff, type PeerState } from "../../shared/src/mesh-peers";
-import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh-backup";
+import type { PeerState } from "../../shared/src/mesh-peers";
+import { heldOn, workspaceKeys } from "../../shared/src/mesh-holders";
+import { backupLimits, openBackup, parseBackupKeys, sealBackup, type BackupKey, type PersonBackup } from "../../shared/src/mesh-backup";
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
@@ -472,8 +473,10 @@ export class MeshClient {
     return (await this.sealedBackup(passphrase, recoveryCode)).sealed;
   }
 
-  async sealedBackup(passphrase: string, recoveryCode?: string): Promise<{ sealed: string; backup: PersonBackup }> {
-    const backup = await this.logs.backup(recoveryCode);
+  async sealedBackup(passphrase: string, recoveryCode?: string, backupKeys: readonly BackupKey[] = []): Promise<{ sealed: string; backup: PersonBackup }> {
+    const made = await this.logs.backup(recoveryCode);
+    const keys = parseBackupKeys(backupKeys.slice(0, backupLimits.keys)) ?? [];
+    const backup = keys.length ? { ...made, backupKeys: keys } : made;
     return { sealed: await sealBackup(backup, passphrase), backup };
   }
 
@@ -674,11 +677,12 @@ export class MeshClient {
     const { person } = await this.logs.me();
     const state = await this.#held(workspace);
     const hosts: WorkspaceHost[] = [];
+    const keys = await workspaceKeys(state, member => this.logs.store.user(member));
     for (const member of Object.keys(state.roles).sort()) {
       const user = await this.logs.store.user(member);
       const owner = user?.settings.name;
       for (const device of user?.devices ?? []) {
-        if (device.kind !== "host" || peerTurnedOff(state, member, device.key)) continue;
+        if (device.kind !== "host" || !heldOn(keys, member, device.key)) continue;
         const offer = hostOffer(state, member, device.key);
         hosts.push({
           device: device.key, name: device.name, person: member, ...(typeof owner === "string" ? { owner } : {}), ...(device.address ? { address: device.address } : {}), yours: member === person,
