@@ -1,10 +1,13 @@
-import { buildFile, compareVersions, parseWebBuild, precompressed, sha256Hex, verifyWebBuild, WEB_BUILD, WEB_BUILD_SIGNATURE, WEB_WORKER, type WebBuild, type WebBuildFile } from "./web-build.mjs";
+import { validRelayUrl } from "../packages/shared/src/mesh.ts";
+import { MOST_NAMED_RELAYS } from "../packages/shared/src/mesh-relays.ts";
+import { PAGE_RELAYS_FILE, pageRelaysOf, withPageRelays } from "../packages/shared/src/page-policy.ts";
+import { buildFile, compareVersions, parseWebBuild, parseWebPolicy, POLICY_HEADERS, precompressed, sha256Hex, verifyWebBuild, WEB_BUILD, WEB_BUILD_SIGNATURE, WEB_POLICY, WEB_WORKER, type WebBuild, type WebBuildFile } from "./web-build.mjs";
 
 export const KEPT_CACHE = "pikibun-web";
 export const KEPT_KEY = "/__pikibun/web-build";
 export const BUILD_CACHE_PREFIX = "pikibun-web-build-";
 export const PAGE = "index.html";
-export const PAGE_HEADERS = ["content-security-policy", "referrer-policy", "permissions-policy", "x-frame-options", "x-content-type-options"];
+export const PAGE_HEADERS = POLICY_HEADERS;
 export const SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
 export interface KeptCache {
@@ -46,6 +49,7 @@ export interface Kept {
   previous: KeptBuild | null;
   refused: Refusal | null;
   worker: string | null;
+  relays: string[];
 }
 
 export interface KeptView {
@@ -120,6 +124,18 @@ export async function offerOf(env: Pick<KeeperEnvironment, "origin" | "publicKey
   return { kind: "signed", build: verified, text: written, signature: signed.trim(), sha: await sha256Hex(written) };
 }
 
+export async function siteRelays(env: Pick<KeeperEnvironment, "origin" | "fetch">): Promise<string[] | null> {
+  let response: Response;
+  try { response = await env.fetch(fileUrl(env.origin, PAGE_RELAYS_FILE), { cache: "no-store", redirect: "error" }); } catch { return null; }
+  if (response.status === 404 || response.status === 410) return [];
+  if (!response.ok) return null;
+  try { return pageRelaysOf(await text(response)); } catch { return []; }
+}
+
+export function keptRelays(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter(validRelayUrl).slice(0, MOST_NAMED_RELAYS) : [];
+}
+
 export function decide(kept: Kept | null, offer: Offer): Decision {
   if (offer.kind === "unreachable") return { action: "keep" };
   if (!kept) return offer.kind === "signed" ? { action: "take" } : { action: "none" };
@@ -154,7 +170,7 @@ async function stillSigned(build: KeptBuild | null, publicKey: string): Promise<
 }
 
 export async function readKept(env: Pick<KeeperEnvironment, "origin" | "publicKey" | "caches">): Promise<Kept | null> {
-  let value: { current?: unknown; previous?: unknown; refused?: unknown; worker?: unknown } | null;
+  let value: { current?: unknown; previous?: unknown; refused?: unknown; worker?: unknown; relays?: unknown } | null;
   try {
     if (!(await env.caches.keys()).includes(KEPT_CACHE)) return null;
     const found = await (await env.caches.open(KEPT_CACHE)).match(fileUrl(env.origin, KEPT_KEY.slice(1)));
@@ -171,6 +187,7 @@ export async function readKept(env: Pick<KeeperEnvironment, "origin" | "publicKe
     refused: refused && typeof refused.reason === "string" && typeof refused.at === "number"
       ? { reason: refused.reason, version: typeof refused.version === "string" ? refused.version : null, at: refused.at } : null,
     worker: typeof value?.worker === "string" && /^[0-9a-f]{64}$/.test(value.worker) ? value.worker : null,
+    relays: keptRelays(value?.relays),
   };
 }
 
@@ -203,7 +220,7 @@ async function pool<T>(items: T[], width: number, work: (item: T) => Promise<voi
   }));
 }
 
-async function fetched(env: KeeperEnvironment, file: WebBuildFile): Promise<{ bytes: Uint8Array<ArrayBuffer>; headers: Record<string, string> }> {
+async function fetched(env: Pick<KeeperEnvironment, "origin" | "fetch">, file: WebBuildFile): Promise<{ bytes: Uint8Array<ArrayBuffer>; headers: Record<string, string> }> {
   const response = await env.fetch(fileUrl(env.origin, file.path), { cache: "no-store", redirect: "error" });
   if (!response.ok) throw new Error(`${file.path}: the site answered ${response.status}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -235,7 +252,8 @@ export async function stage(env: KeeperEnvironment, offer: Extract<Offer, { kind
       const bytes = copiedBytes && await checked(file, copiedBytes) ? copiedBytes : (await fetched(env, file)).bytes;
       await cache.put(key, fileResponse(file.path, bytes, null));
     });
-    return { text: offer.text, signature: offer.signature, sha: offer.sha, version: offer.build.version!, cache: name, headers };
+    const staged = { text: offer.text, signature: offer.signature, sha: offer.sha, version: offer.build.version!, cache: name, headers };
+    return { ...staged, headers: await signedPolicy(env, staged) ?? headers };
   } catch (error) {
     if (name !== kept?.current.cache && name !== kept?.previous?.cache) await env.caches.delete(name);
     throw error;
@@ -244,7 +262,7 @@ export async function stage(env: KeeperEnvironment, offer: Extract<Offer, { kind
 
 export async function adopt(env: KeeperEnvironment, staged: KeptBuild, kept: Kept | null): Promise<Kept> {
   const previous = kept && kept.current.cache !== staged.cache ? kept.current : kept?.previous ?? null;
-  const next: Kept = { current: staged, previous: previous?.cache === staged.cache ? null : previous, refused: null, worker: kept?.worker ?? null };
+  const next: Kept = { current: staged, previous: previous?.cache === staged.cache ? null : previous, refused: null, worker: kept?.worker ?? null, relays: kept?.relays ?? [] };
   await writeKept(env, next);
   const keep = new Set([next.current.cache, next.previous?.cache]);
   for (const name of await env.caches.keys()) if (name.startsWith(BUILD_CACHE_PREFIX) && !keep.has(name)) await env.caches.delete(name);
@@ -290,11 +308,18 @@ export async function noteWorker(env: KeeperEnvironment, kept: Kept, worker: str
   return next;
 }
 
+async function withRelays(env: KeeperEnvironment, kept: Kept | null, relays: string[] | null): Promise<Kept | null> {
+  if (!kept || relays === null || relays.join(" ") === kept.relays.join(" ")) return kept;
+  const next: Kept = { ...kept, relays };
+  await writeKept(env, next);
+  return next;
+}
+
 export type Refreshed = { kept: Kept | null; outcome: "took" | "kept" | "none" | "refused"; reason?: string };
 
 export async function install(env: KeeperEnvironment): Promise<Kept | null> {
   const before = await readKept(env);
-  const offer = await offerOf(env);
+  const [offer, relays] = await Promise.all([offerOf(env), siteRelays(env)]);
   if (offer.kind === "unreachable" && !before) throw new Error(`This worker can't tell whether the site's build is signed, and isn't installed: ${offer.reason}.`);
   const decision = decide(before, offer);
   if (decision.action === "refuse" && before) {
@@ -304,23 +329,23 @@ export async function install(env: KeeperEnvironment): Promise<Kept | null> {
   const after = decision.action === "take" && offer.kind === "signed" ? await adopt(env, await stage(env, offer, before), before) : before;
   const script = await workerDigest(env);
   await noteInstalled(env, script);
-  return after ? noteWorker(env, after, script ?? after.worker) : null;
+  return after ? noteWorker(env, { ...after, relays: relays ?? after.relays }, script ?? after.worker) : null;
 }
 
 export async function refresh(env: KeeperEnvironment, kept: Kept | null): Promise<Refreshed> {
-  const offer = await offerOf(env);
+  const [offer, relays] = await Promise.all([offerOf(env), siteRelays(env)]);
   const decision = decide(kept, offer);
   if (decision.action === "take" && offer.kind === "signed") {
     const taken = await adopt(env, await stage(env, offer, kept), kept);
-    return { kept: kept ? taken : await noteWorker(env, taken, await installedWorker(env)), outcome: "took" };
+    return { kept: await withRelays(env, kept ? taken : await noteWorker(env, taken, await installedWorker(env)), relays), outcome: "took" };
   }
-  if (decision.action === "refuse" && kept) return { kept: await refuse(env, kept, decision), outcome: "refused", reason: decision.reason };
+  if (decision.action === "refuse" && kept) return { kept: await withRelays(env, await refuse(env, kept, decision), relays), outcome: "refused", reason: decision.reason };
   if (kept?.refused && offer.kind === "signed" && offer.sha === kept.current.sha) {
     const next: Kept = { ...kept, refused: null };
     await writeKept(env, next);
-    return { kept: next, outcome: "kept" };
+    return { kept: await withRelays(env, next, relays), outcome: "kept" };
   }
-  return { kept, outcome: decision.action === "none" ? "none" : "kept" };
+  return { kept: await withRelays(env, kept, relays), outcome: decision.action === "none" ? "none" : "kept" };
 }
 
 export type Answer = { kind: "network" } | { kind: "sandboxed" } | { kind: "file"; build: KeptBuild; file: WebBuildFile };
@@ -343,15 +368,36 @@ export function answer(kept: Kept | null, request: { url: string; method: string
   return { kind: "network" };
 }
 
-export async function fromBuild(env: KeeperEnvironment, build: KeptBuild, file: WebBuildFile): Promise<Response> {
+async function keptResponse(env: Pick<KeeperEnvironment, "origin" | "fetch" | "caches">, build: KeptBuild, file: WebBuildFile): Promise<Response> {
   const cache = await env.caches.open(build.cache);
   const key = fileUrl(env.origin, file.path);
   const found = await cache.match(key);
   if (found) return found;
+  const { bytes } = await fetched(env, file);
+  await cache.put(key, fileResponse(file.path, bytes, file.path === PAGE ? build.headers : null));
+  return fileResponse(file.path, bytes, file.path === PAGE ? build.headers : null);
+}
+
+export async function signedPolicy(env: Pick<KeeperEnvironment, "origin" | "fetch" | "caches">, build: KeptBuild): Promise<Record<string, string> | null> {
+  const listed = buildFile(parseWebBuild(build.text), WEB_POLICY);
+  if (!listed) return null;
+  const bytes = new Uint8Array(await (await keptResponse(env, build, listed)).arrayBuffer());
+  if (!await checked(listed, bytes)) throw new Error(`${WEB_POLICY} isn't the file the signed build lists`);
+  return parseWebPolicy(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
+
+export function servedPolicy(policy: Readonly<Record<string, string>>, relays: readonly string[]): Record<string, string> {
+  const csp = policy["content-security-policy"];
+  return csp === undefined ? { ...policy } : { ...policy, "content-security-policy": withPageRelays(csp, relays) };
+}
+
+export async function fromBuild(env: KeeperEnvironment, build: KeptBuild, file: WebBuildFile, relays: readonly string[] = []): Promise<Response> {
   try {
-    const { bytes } = await fetched(env, file);
-    await cache.put(key, fileResponse(file.path, bytes, file.path === PAGE ? build.headers : null));
-    return fileResponse(file.path, bytes, file.path === PAGE ? build.headers : null);
+    const response = await keptResponse(env, build, file);
+    if (file.path !== PAGE) return response;
+    const policy = await signedPolicy(env, build);
+    if (!policy) return response;
+    return new Response(response.body, { headers: { ...servedPolicy(policy, relays), "content-type": contentType(PAGE) } });
   } catch (error) {
     return new Response(`Pikibun's signed build ${build.version} has ${file.path}, and this browser couldn't get it back as it was signed: ${error instanceof Error ? error.message : String(error)}`,
       { status: 502, headers: { "content-type": "text/plain; charset=utf-8" } });

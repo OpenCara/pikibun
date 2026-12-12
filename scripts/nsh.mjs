@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { fixWebSite } from "./nsh-web-fixes.mjs";
 import { writeWebBuild } from "./sign-web.mjs";
 import { releasePublicKey } from "./sign-update.mjs";
-import { validVersion, WEB_WORKER } from "./web-build.mjs";
+import { validVersion, WEB_POLICY, WEB_WORKER, webPolicyText } from "./web-build.mjs";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 export const NSH_VERSION = "v0.9.0";
@@ -387,6 +387,20 @@ export async function buildServiceWorker(site, { publicKey = releaseKey() } = {}
   });
 }
 
+export async function pagePolicy() {
+  const { build } = await import("esbuild");
+  const { outputFiles } = await build({
+    absWorkingDir: repository, entryPoints: [path.join("packages", "shared", "src", "page-policy.ts")],
+    bundle: true, platform: "neutral", format: "esm", target: "es2022", write: false, logLevel: "warning",
+  });
+  const policy = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
+  return policy.pagePolicy();
+}
+
+export async function writePagePolicy(site) {
+  writeFileSync(path.join(site, WEB_POLICY), webPolicyText(await pagePolicy()));
+}
+
 export async function buildWeb(out = path.join(repository, "dist", "client"), { publicKey = releaseKey(), version = webBuildVersion() } = {}) {
   const bin = await nshBinary();
   await nshComponent("web");
@@ -402,6 +416,7 @@ export async function buildWeb(out = path.join(repository, "dist", "client"), { 
   await buildServiceWorker(path.join(staging, site), { publicKey });
   await meshPage(path.join(staging, site), { publicKey });
   cpSync(path.join(app, "src", "assets", "model-viewer.js"), path.join(staging, site, "model-viewer.js"));
+  await writePagePolicy(path.join(staging, site));
   writeWebBuild(path.join(staging, site), version);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(path.dirname(out), { recursive: true });

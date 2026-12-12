@@ -27,6 +27,8 @@ import type { ConsoleNetwork } from "../packages/shared/src/mesh-console.js";
 import { consolePage } from "../packages/shared/src/mesh-console-page.js";
 import { outranks, peerEntries, peerOfKey, peerSettingKey, peerState, PEER_OFF } from "../packages/shared/src/mesh-peers.js";
 import type { WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
+import { workspaceHostOf, workspaceKey } from "../packages/shared/src/mesh-holders.js";
+import { peerDevices } from "../apps/runner/src/mesh/relay-vouch.js";
 import { bash, git } from "./helpers/workspaces.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
@@ -478,6 +480,10 @@ test("a device more than one member's log lists is the member's in whose log the
   assert.equal(peerState(written, ada.person, fay.device), "inactive", "as the device the admin's log lists, she may write it off");
   assert.equal(await fay.logs.deviceOff(written, gus.person, fay.device), false, "but it isn't hers, so a host asked by it for another member takes it as on");
   assert.equal(await fay.logs.deviceOff(written, fay.person, fay.device), false, "as it does for the owner herself");
+  await until(() => ada.logs.store.workspace(ws), state => (state?.peerWrites?.[peerSettingKey(fay.device)]?.length ?? 0) > 0, "the admin's host keeping her own setting");
+  await fay.logs.setWorkspace(ws, "team.note", "heard");
+  await until(() => ada.logs.store.workspace(ws), state => state?.settings["team.note"] === "heard",
+    "the admin's host still pulling what the owner's host says changed, as the admin's own write turned nothing off");
   await fay.logs.setPeer(ws, fay.device, "inactive");
   await fay.logs.setPeer(ws, fay.device, null);
 
@@ -516,6 +522,64 @@ test("a device more than one member's log lists is the member's in whose log the
 
   assert.equal(await fay.logs.deviceOwner(ws, gus.device), gus.person, "a device one log lists is still its person's");
   await fay.logs.setPeer(ws, gus.device, "inactive");
+});
+
+test("removing a member who listed someone else's key releases it, and every place that asks whose a key is answers alike", bounded, async t => {
+  const [fay, ada, gus] = await Promise.all([host(t, "Fay"), host(t, "Ada"), host(t, "Gus")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await joined(fay, ada, ws, "admin");
+  await joined(fay, gus, ws, "member");
+  const spare = (await newDeviceKey()).publicKey;
+  await ada.logs.store.sign(signerOf(ada), "user", { log: ada.person }, { type: "enrol", device: spare, kind: "host", name: "Spare" });
+  await gus.logs.store.sign(signerOf(gus), "user", { log: gus.person }, { type: "enrol", device: spare, kind: "host", name: "Spare" });
+  await fay.logs.pull(ada.address(), [ada.person]);
+  await fay.logs.pull(gus.address(), [gus.person]);
+  await until(() => fay.logs.deviceListings(ws, spare), listed => listed.length === 2, "the owner's host fetching both logs");
+
+  const user = (person: string) => fay.logs.store.user(person);
+  const core = new ConsoleCore({ logs: fay.logs, name: "test", address: () => fay.address(), ping: (address, timeoutMs) => fay.logs.ping(address, timeoutMs), sync: () => fay.logs.sync() });
+  const answers = async () => {
+    const state = (await fay.logs.store.workspace(ws))!;
+    const network = (await core.networks())[0]!;
+    const reads = await fay.logs.answer({ type: "kept" }, spare).then(answer => answer.type === "kept" && answer.logs.includes(ws), () => false);
+    return {
+      holder: {
+        resolver: (await workspaceKey(state, user, spare)).holder,
+        deviceOwner: await fay.logs.deviceOwner(ws, spare),
+        hostOf: await workspaceHostOf(state, user, spare),
+        consoleRow: network.devices.find(row => row.device === spare && row.changeable)?.person,
+        consoleHost: network.hosts.find(item => item.device === spare)?.person,
+      },
+      off: {
+        resolver: (await workspaceKey(state, user, spare)).off,
+        deviceOff: await fay.logs.deviceOff(state, fay.person, spare),
+        readers: !reads,
+        relayVouch: !(await peerDevices(fay.logs)).has(spare),
+      },
+    };
+  };
+  const agree = async (holder: string | undefined, off: boolean, what: string) => {
+    const found = await answers();
+    assert.deepEqual(found, {
+      holder: { resolver: holder, deviceOwner: holder, hostOf: holder, consoleRow: holder, consoleHost: holder },
+      off: { resolver: off, deviceOff: off, readers: off, relayVouch: off },
+    }, what);
+  };
+
+  await agree(undefined, false, "a key two members list and that signed in neither log is nobody's, everywhere");
+  await assert.rejects(fay.logs.setPeer(ws, spare, "inactive"), refused(409), "so it isn't turned off");
+
+  await fay.logs.setRole(ws, gus.person, "none");
+  const removed = (await fay.logs.store.workspace(ws))!;
+  assert.ok(!removed.roles[gus.person] && removed.grants[gus.person], "the removed member keeps a grant to the log up to the removal");
+  assert.ok((await fay.logs.store.user(gus.person))?.devices.some(device => device.key === spare), "and the owner's host still keeps their log, which still lists the key");
+  assert.deepEqual(await fay.logs.deviceListings(ws, spare), [{ person: ada.person, signed: false }], "but only a current member's listing counts");
+  await agree(ada.person, false, "so removing the member who listed it releases the key to the one left, everywhere");
+
+  await fay.logs.setPeer(ws, spare, "inactive");
+  await agree(ada.person, true, "and it is turned off as hers, everywhere");
+  await fay.logs.setPeer(ws, spare, null);
+  await agree(ada.person, false, "and on again");
 });
 
 test("a host's networks, as the app and the server's console read them, and the changes its command channel signs", bounded, async t => {
