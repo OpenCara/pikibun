@@ -347,7 +347,8 @@ host's own decision. The relay, its tickets, the callback and the runner's HTTP 
 - **In a session, a browser's key is limited only in time.** A host answers it whatever its person may do there.
   What else limits it is in the logs, not here: from a browser nothing counts that changes an owner or an admin
   ([proposed](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). So a script in an owner's page still
-  starts, reads and steers every session its person may, for as long as the page is open.
+  starts, reads and steers every session its person may, for as long as the page is open. Of its person's own
+  hosts outside a session it asks only what a browser needs (#750, in the same part).
 - **A member may ask as much as they like.** Nothing limits how often a member's device asks a host it may ask,
   beyond the endpoint's streams and connections.
 - **A host's own person reads everything on it**: the sessions, their files and this ledger are files of theirs.

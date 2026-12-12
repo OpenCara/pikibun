@@ -769,6 +769,13 @@ on:
   a reserved key, an owner or an admin doesn't step down from one, and against a change made alongside it stands
   as an admin's would. A host removes a browser from its person's log once its time is up, keeping what it had
   seen, since the rules read no clock.
+- **A browser's key asks its person's hosts only for what the web app needs** (#750,
+  [design](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). A browser is the least protected of a
+  person's devices, so of the `own` actions it is answered only those on one list, `browserOwnActions`, which
+  every action is on, said to be a browser's or not: the host's models and directories, its sessions' backups,
+  notifications and private preferences. Credentials, GitHub sign-ins, MCP servers, document accounts, claims,
+  bundles, the host's settings, accounts and former sessions are refused before the request's body is read, with
+  the action's name and where to go instead.
 - **Not covered:** the founder's key is the workspace, and the oldest device's key is the person where there is no
   recovery key; someone who stepped down can act at their old role by signing as if before, until someone above
   confirms it; a removed key that is enrolled again is trusted in all it ever signed, and a browser's key enrolled
