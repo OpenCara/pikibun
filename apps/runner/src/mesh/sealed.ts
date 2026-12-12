@@ -21,7 +21,7 @@ const SECURITY = "/usr/bin/security";
 export const SEALED_FILES: readonly { folder: readonly string[]; name: RegExp }[] = Object.freeze([
   { folder: [], name: /^device\.json$/ },
   { folder: ["mesh"], name: /^(host-token\.json|account\.json|notifications\.json|recovery-[A-Za-z0-9_-]+\.txt)$/ },
-  { folder: ["mesh", "backups"], name: /^(storage|key)\.json$/ },
+  { folder: ["mesh", "backups"], name: /^(storage|key|other-keys)\.json$/ },
   { folder: ["mesh", "credentials"], name: /^[0-9a-f]{16}\.json$/ },
   { folder: ["mesh", "mcp"], name: /^[A-Za-z0-9_-]+\.json$/ },
   { folder: ["mesh", "sources"], name: /^[A-Za-z0-9_-]+\.json$/ },

@@ -145,7 +145,7 @@ const NO_DATABASE = "This workspace keeps no database yet: a member offers one o
 const ACROSS_LIST_MS = 15_000;
 const ACROSS_CREATE_MS = 120_000;
 const ACTS_FOR_NOBODY = "This host acts for you on other hosts only once you let it: on one of your devices, trust it with your own account (Settings → Hosts, or pikibun mesh serve on one of your hosts). It reaches your sessions on itself only until then";
-const OWN_BACKUPS: readonly MeshOwnAction[] = ["backups", "backup-take", "backup-hand", "backup-remove", "host-storage"];
+const OWN_BACKUPS: readonly MeshOwnAction[] = ["backups", "backup-take", "backup-hand", "backup-remove", "backup-keys", "host-storage"];
 const OWN_MCP: readonly MeshOwnAction[] = ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish"];
 const OWN_SOURCES: readonly MeshOwnAction[] = ["sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish"];
 const OWN_FORMER: readonly MeshOwnAction[] = ["former-sessions", "former-bring"];
@@ -2510,9 +2510,10 @@ export class MeshSessions {
     return { bytes, binding, conversationOnly: value?.conversationOnly === true, done };
   }
 
-  async #ownBackups(action: "backups" | "backup-take" | "backup-hand" | "backup-remove" | "host-storage", body: unknown): Promise<unknown> {
+  async #ownBackups(action: "backups" | "backup-take" | "backup-hand" | "backup-remove" | "backup-keys" | "host-storage", body: unknown): Promise<unknown> {
     const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
     const me = await this.logs.me();
+    if (action === "backup-keys") return { keys: await this.backups.keys() };
     if (action === "host-storage") return { storage: "storage" in input ? await this.backups.setStorage(input.storage) : await this.backups.storage() };
     if (action === "backups") return { backups: (await this.backups.list()).filter(backup => backup.owner === me.person), storage: await this.backups.storage() };
     if (action === "backup-remove") {

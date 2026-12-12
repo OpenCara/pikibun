@@ -24,7 +24,7 @@ import { JOIN_REQUESTS_SETTING, MeshLogs, type Announced, type AskedToJoin, type
 import { ConsoleCore } from "../../shared/src/mesh-console-core";
 import type { ConsoleNetwork } from "../../shared/src/mesh-console";
 import type { PeerState } from "../../shared/src/mesh-peers";
-import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh-backup";
+import { backupLimits, openBackup, parseBackupKeys, sealBackup, type BackupKey, type PersonBackup } from "../../shared/src/mesh-backup";
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
 import type { MeshTransport } from "../../shared/src/mesh-transport";
@@ -470,8 +470,10 @@ export class MeshClient {
     return (await this.sealedBackup(passphrase, recoveryCode)).sealed;
   }
 
-  async sealedBackup(passphrase: string, recoveryCode?: string): Promise<{ sealed: string; backup: PersonBackup }> {
-    const backup = await this.logs.backup(recoveryCode);
+  async sealedBackup(passphrase: string, recoveryCode?: string, backupKeys: readonly BackupKey[] = []): Promise<{ sealed: string; backup: PersonBackup }> {
+    const made = await this.logs.backup(recoveryCode);
+    const keys = parseBackupKeys(backupKeys.slice(0, backupLimits.keys)) ?? [];
+    const backup = keys.length ? { ...made, backupKeys: keys } : made;
     return { sealed: await sealBackup(backup, passphrase), backup };
   }
 

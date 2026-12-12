@@ -46,6 +46,7 @@ import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
 import { checkSessionExport, sessionExportName, workspaceExport, workspaceExportName, type ExportedHost } from "../../shared/src/mesh-exports";
 import { preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
+import { backupLimits, parseBackupKeys, type BackupKey } from "../../shared/src/mesh-backup";
 import { parseFormerChoice, parseFormerSession, type FormerSession } from "../../shared/src/mesh-former";
 import { WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../shared/src/mesh-relays";
 
@@ -738,6 +739,20 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       }
     }));
     return { found, reached };
+  }
+
+  async function hostBackupKeys(): Promise<BackupKey[]> {
+    const keys = new Map<string, BackupKey>();
+    await Promise.all((await client.ownHosts()).filter(host => host.address).map(async host => {
+      let said: Record<string, unknown>;
+      try { said = await ownAsk(host, "backup-keys"); }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return;
+      }
+      for (const item of parseBackupKeys(said.keys) ?? []) if (!keys.has(item.key)) keys.set(item.key, item);
+    }));
+    return [...keys.values()].slice(0, backupLimits.keys);
   }
 
   async function found(name: string): Promise<SessionRecord> {
@@ -1665,12 +1680,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (typeof body.passphrase !== "string") throw invalid("A backup is sealed with a passphrase.");
       if (body.recoveryCode !== undefined && (typeof body.recoveryCode !== "string" || body.recoveryCode.length > 200)) throw invalid("A recovery code is 32 letters and digits, in groups of four.");
       const recoveryCode = typeof body.recoveryCode === "string" && body.recoveryCode.trim() ? body.recoveryCode : undefined;
-      const { sealed, backup } = await client.sealedBackup(body.passphrase, recoveryCode);
+      const { sealed, backup } = await client.sealedBackup(body.passphrase, recoveryCode, await hostBackupKeys());
       const workspaces = backup.logs.filter(log => log.kind === "workspace").length;
       const people = backup.logs.filter(log => log.kind === "user").length - 1;
       return {
         backup: sealed, name: `pikibun-backup-${backup.madeAt.slice(0, 10)}.json`, madeAt: backup.madeAt, bytes: new TextEncoder().encode(sealed).length,
-        holds: { workspaces, people, preferences: backup.preferences !== undefined },
+        holds: { workspaces, people, preferences: backup.preferences !== undefined, backupKeys: backup.backupKeys?.length ?? 0 },
       };
     },
     "GET /api/me/backup/account": async () => {
@@ -1699,7 +1714,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (body.replace !== undefined && typeof body.replace !== "boolean") throw invalid("replace is true or false.");
       const host = await ownHost(body.host);
       const recoveryCode = typeof body.recoveryCode === "string" && body.recoveryCode.trim() ? body.recoveryCode : undefined;
-      const { sealed } = await client.sealedBackup(body.passphrase, recoveryCode);
+      const { sealed } = await client.sealedBackup(body.passphrase, recoveryCode, await hostBackupKeys());
       if (new TextEncoder().encode(sealed).length > meshLimits.bodyBytes - 4096) {
         throw new ApiError(413, "too_large", `That backup is larger than a host takes from this app (${meshLimits.bodyBytes / 1024 / 1024} MiB): save it as a file, or keep it in the account from the host with "pikibun mesh account backup".`);
       }
