@@ -6,6 +6,7 @@ import { TUNNEL_LINK_NAME } from "../../../packages/shared/src/tunnel.js";
 
 export const TUNNEL_GATE_NAME = TUNNEL_LINK_NAME;
 export const TUNNEL_FRAME_COOKIE = "pikibun_tunnel_frame";
+export const TUNNEL_DESKTOP_COOKIE = "pikibun_desktop";
 const COOKIE_SECONDS = 24 * 3600;
 const DENIED = "This preview is private: open it with the link its Pikibun session gave you.\n";
 const DENIED_FRAMED = "This preview is private, and this browser keeps no cookie for it inside another page: open it in a tab of its own (Open, in the session's App tab).\n";
@@ -34,7 +35,7 @@ function cookies(header: string | undefined): { gates: string[]; rest: string | 
     const equals = trimmed.indexOf("=");
     const name = equals > 0 ? trimmed.slice(0, equals) : "";
     if (name === TUNNEL_GATE_NAME || name === TUNNEL_FRAME_COOKIE) gates.push(trimmed.slice(equals + 1));
-    else rest.push(trimmed);
+    else if (name !== TUNNEL_DESKTOP_COOKIE) rest.push(trimmed);
   }
   return { gates, rest: rest.length ? rest.join("; ") : undefined };
 }
@@ -67,9 +68,13 @@ function forwardedHeaders(request: IncomingMessage, cookie: string | undefined):
   return headers;
 }
 
-function admitted(request: IncomingMessage, token: string): { cookie: string | undefined } | undefined {
+function admitted(request: IncomingMessage, token: string | undefined): { cookie: string | undefined } | undefined {
   const { gates, rest } = cookies(request.headers.cookie);
-  return gates.some(gate => same(gate, token)) ? { cookie: rest } : undefined;
+  return token === undefined || gates.some(gate => same(gate, token)) ? { cookie: rest } : undefined;
+}
+
+function withDesktop(cookie: string | undefined, desktop: string | undefined): string | undefined {
+  return desktop === undefined ? cookie : [cookie, `${TUNNEL_DESKTOP_COOKIE}=${desktop}`].filter(Boolean).join("; ");
 }
 
 function target(request: IncomingMessage): URL | undefined {
@@ -78,11 +83,11 @@ function target(request: IncomingMessage): URL | undefined {
 
 const pathOf = (url: URL) => `/${url.pathname.replace(/^[/\\]+/, "")}${url.search}`;
 
-export function createTunnelGate(socket: string, token: string, track: (connection: Socket | Duplex) => void): Server {
+export function createTunnelGate(socket: string, token: string | undefined, track: (connection: Socket | Duplex) => void, desktop?: string): Server {
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const url = target(request);
     if (!url) { response.writeHead(400).end(); return; }
-    if (url.searchParams.has(TUNNEL_GATE_NAME)) {
+    if (token !== undefined && url.searchParams.has(TUNNEL_GATE_NAME)) {
       const given = url.searchParams.get(TUNNEL_GATE_NAME) ?? undefined;
       if (!same(given, token)) { denied(request, response); return; }
       url.searchParams.delete(TUNNEL_GATE_NAME);
@@ -95,7 +100,7 @@ export function createTunnelGate(socket: string, token: string, track: (connecti
     }
     const admission = admitted(request, token);
     if (!admission) { denied(request, response); return; }
-    const upstream = httpRequest({ socketPath: socket, method: request.method, path: pathOf(url), headers: forwardedHeaders(request, admission.cookie) }, answer => {
+    const upstream = httpRequest({ socketPath: socket, method: request.method, path: pathOf(url), headers: forwardedHeaders(request, withDesktop(admission.cookie, desktop)) }, answer => {
       answer.on("error", () => response.destroy());
       response.writeHead(answer.statusCode ?? 502, answer.statusMessage, answer.rawHeaders);
       answer.pipe(response);
@@ -108,8 +113,8 @@ export function createTunnelGate(socket: string, token: string, track: (connecti
   server.on("upgrade", (request: IncomingMessage, client: Duplex, head: Buffer) => {
     track(client);
     const url = target(request);
-    const given = url?.searchParams.get(TUNNEL_GATE_NAME) ?? undefined;
-    const admission = given === undefined ? admitted(request, token) : same(given, token) ? { cookie: cookies(request.headers.cookie).rest } : undefined;
+    const given = token === undefined ? undefined : url?.searchParams.get(TUNNEL_GATE_NAME) ?? undefined;
+    const admission = given === undefined || token === undefined ? admitted(request, token) : same(given, token) ? { cookie: cookies(request.headers.cookie).rest } : undefined;
     if (url && given !== undefined) url.searchParams.delete(TUNNEL_GATE_NAME);
     if (!admission || !url) { client.end("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n" + DENIED); return; }
     const upstream = connect({ path: socket });
@@ -118,7 +123,7 @@ export function createTunnelGate(socket: string, token: string, track: (connecti
     client.on("error", end).on("close", end);
     upstream.on("error", end).on("close", end);
     upstream.once("connect", () => {
-      const headers = forwardedHeaders(request, admission.cookie);
+      const headers = forwardedHeaders(request, withDesktop(admission.cookie, desktop));
       const lines = [`${request.method} ${pathOf(url)} HTTP/${request.httpVersion}`];
       for (const [name, value] of Object.entries(headers)) for (const item of Array.isArray(value) ? value : [value]) lines.push(`${name}: ${item}`);
       upstream.write(`${lines.join("\r\n")}\r\n\r\n`);

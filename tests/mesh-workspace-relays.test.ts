@@ -15,10 +15,10 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { DEFAULT_WORKSPACE_RELAYS, followsPolicy, IROH_RELAYS, parseWorkspaceRelays, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, relayProblem, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import type { MeshRelays, MeshTransport } from "../packages/shared/src/mesh-transport.js";
-import { plainRelays, RelayFollower } from "../packages/shared/src/mesh-relay-policy.js";
+import { plainRelays, RelayFollower, type RelayFollowerOptions } from "../packages/shared/src/mesh-relay-policy.js";
 import { pageAllowed } from "../packages/mesh-wasm/src/browser-peer.js";
 
-const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, localRelays: true } as const;
+const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, localRelays: true, relayChangeMs: 0 } as const;
 const RELAY = "http://127.0.0.1:9/";
 const OTHER = "http://127.0.0.1:19/";
 
@@ -253,7 +253,7 @@ test("a check asked for while another runs runs once more after it, so a change 
     workspaces: async () => [{ id: "w1", name: "Team", role: "owner" }],
     store: { workspace: async () => ({ settings: relays ? { [WORKSPACE_RELAYS_SETTING]: { relays } } : {} }) },
   };
-  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => "none", place: { local: true } });
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => "none", place: { local: true }, changeMs: 0 });
   relays = [RELAY];
   const first = follower.check();
   await until(async () => reopens.length, count => count === 1, "the first pass reopening");
@@ -283,7 +283,7 @@ test("the follower's next tick waits for a pass queued behind its own, and retri
     },
   };
   const logs = { workspaces: async () => [{ id: "w1", name: "Team", role: "owner" }], store: { workspace: async () => ({ settings: { [WORKSPACE_RELAYS_SETTING]: { relays } } }) } };
-  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => "none", place: { local: true }, everyMs: 120_000 });
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => "none", place: { local: true }, everyMs: 120_000, changeMs: 0 });
   t.after(() => follower.stop());
   follower.start();
   await until(async () => reopens.length, count => count === 1, "the timer's pass reopening");
@@ -296,7 +296,7 @@ test("the follower's next tick waits for a pass queued behind its own, and retri
   assert.deepEqual(endpoint.relays(), [OTHER]);
 });
 
-test("relays the endpoint can't open with are tried again after a minute, then less and less often, not at every pass", async () => {
+test("relays the endpoint can't open with are tried again after five minutes, then less and less often, not at every pass", async () => {
   let now = 0;
   let relays = [RELAY];
   const tried: string[] = [];
@@ -311,26 +311,132 @@ test("relays the endpoint can't open with are tried again after a minute, then l
   await follower.check();
   await follower.check();
   assert.equal(tried.length, 1, "a failed opening isn't repeated at once, which would drop every connection each time");
-  assert.match(reported[0]!, /tries those again in 1 minute$/);
-  now += 60_000;
+  assert.match(reported[0]!, /tries those again in 5 minutes$/);
+  now += 4 * MINUTE;
   await follower.check();
-  assert.equal(tried.length, 2, "a minute later it tries again");
-  now += 60_000;
+  assert.equal(tried.length, 1, "not before the five minutes are up");
+  now += MINUTE;
+  await follower.check();
+  assert.equal(tried.length, 2, "five minutes later it tries again");
+  assert.match(reported[1]!, /tries those again in 10 minutes$/);
+  now += 5 * MINUTE;
   await follower.check();
   assert.equal(tried.length, 2, "then waits twice as long");
-  now += 60_000;
+  now += 5 * MINUTE;
   await follower.check();
   assert.equal(tried.length, 3);
+  assert.match(reported[2]!, /tries those again in 20 minutes$/);
   relays = [OTHER];
   await follower.check();
-  assert.deepEqual(tried, [RELAY, RELAY, RELAY, OTHER], "other relays are tried at once");
+  assert.equal(tried.length, 3, "other relays wait for the five minutes after the last try, which dropped the connections too");
+  now += 5 * MINUTE;
+  await follower.check();
+  assert.deepEqual(tried, [RELAY, RELAY, RELAY, OTHER]);
+});
+
+const MINUTE = 60_000;
+const THIRD = "http://127.0.0.1:29/";
+
+function followed(options: Partial<RelayFollowerOptions> = {}) {
+  const state = { now: 0, relays: [RELAY] as string[] | undefined, opened: "none" as "none" | string[], up: true };
+  const reopened: string[][] = [];
+  const told: string[] = [];
+  const endpoint = {
+    relays: () => state.opened,
+    online: async () => state.up,
+    reopen: async (next: string[]) => { reopened.push([...next]); state.opened = [...next]; return true; },
+  };
+  const logs = { workspaces: async () => [{ id: "w1", name: "Team", role: "owner" }], store: { workspace: async () => ({ settings: state.relays ? { [WORKSPACE_RELAYS_SETTING]: { relays: state.relays } } : {} }) } };
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => "none", place: { local: true }, now: () => state.now, log: line => told.push(line), ...options });
+  return { state, reopened, told, follower };
+}
+
+test("a change of a workspace's relays is followed at most once every five minutes: the first at once, a change seen sooner when the time is up, and the latest list wins", async () => {
+  const { state, reopened, told, follower } = followed();
+  assert.equal((await follower.check()).reopened, true);
+  assert.deepEqual(reopened, [[RELAY]], "the first follow after start isn't delayed");
+  state.now = MINUTE;
+  state.relays = [OTHER];
+  assert.deepEqual([(await follower.check()).reopened, (await follower.check()).relays], [false, [RELAY]], "a change within five minutes of the last is kept for later");
+  state.now = 3 * MINUTE;
+  state.relays = [THIRD];
+  await follower.check();
+  assert.deepEqual(reopened, [[RELAY]]);
+  assert.equal(told.filter(line => /keeps the relays it has/.test(line)).length, 2, "it says so once for each list it holds back, not at every pass");
+  state.now = 5 * MINUTE - 1;
+  await follower.check();
+  assert.deepEqual(reopened, [[RELAY]]);
+  state.now = 5 * MINUTE;
+  assert.deepEqual([(await follower.check()).reopened, state.opened], [true, [THIRD]]);
+  assert.deepEqual(reopened, [[RELAY], [THIRD]], "when the time is up, the latest list is the one it opens with");
+  state.now = 5 * MINUTE + 1;
+  state.relays = [RELAY];
+  await follower.check();
+  state.relays = [THIRD];
+  state.now = 10 * MINUTE;
+  assert.equal((await follower.check()).reopened, undefined, "a change undone meanwhile drops nothing");
+  assert.deepEqual(reopened, [[RELAY], [THIRD]]);
+  state.relays = [OTHER];
+  state.now = 10 * MINUTE + 1;
+  await follower.check();
+  assert.deepEqual(reopened, [[RELAY], [THIRD], [OTHER]], "the five minutes count from the last change the endpoint made");
+});
+
+test("a change away from relays the endpoint isn't connected to isn't held back, nor is one to iroh's where relay.pikibun.com doesn't answer", async () => {
+  const { state, reopened, follower } = followed();
+  await follower.check();
+  state.up = false;
+  state.now = MINUTE;
+  state.relays = [OTHER];
+  assert.equal((await follower.check()).reopened, true, "relays that can't be reached don't keep it from moving to ones that can");
+  assert.deepEqual(reopened, [[RELAY], [OTHER]]);
+
+  let up = true;
+  const unchosen = followed({ own: () => [...PUBLIC_RELAYS], probe: async () => up });
+  unchosen.state.opened = [...IROH_RELAYS];
+  unchosen.state.relays = undefined;
+  await unchosen.follower.check();
+  assert.deepEqual(unchosen.reopened, [[PIKIBUN_RELAY]]);
+  up = false;
+  unchosen.state.now = MINUTE;
+  await unchosen.follower.check();
+  assert.deepEqual(unchosen.reopened.at(-1), [...IROH_RELAYS], "iroh's at once, where relay.pikibun.com doesn't answer");
+  up = true;
+  unchosen.state.now = 2 * MINUTE;
+  await unchosen.follower.check();
+  assert.equal(unchosen.reopened.length, 2, "and back to relay.pikibun.com once the five minutes are up, so that it doesn't flap");
+  unchosen.state.now = 6 * MINUTE;
+  await unchosen.follower.check();
+  assert.deepEqual(unchosen.reopened.at(-1), [PIKIBUN_RELAY]);
+});
+
+test("the follower's timer comes back when a held change is due, not at the next tick", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { state, reopened, follower } = followed({ everyMs: 30_000 });
+  t.after(() => follower.stop());
+  const settle = async () => { for (let index = 0; index < 30; index++) await new Promise<void>(resolve => setImmediate(resolve)); };
+  follower.start();
+  await settle();
+  assert.deepEqual(reopened, [[RELAY]]);
+  state.relays = [OTHER];
+  state.now = 285_000;
+  t.mock.timers.tick(30_000);
+  await settle();
+  assert.equal(reopened.length, 1, "held until five minutes after the last change");
+  state.now = 300_000;
+  t.mock.timers.tick(14_999);
+  await settle();
+  assert.equal(reopened.length, 1);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.deepEqual(reopened, [[RELAY], [OTHER]], "it is followed when the time is up, fifteen seconds later, not thirty");
 });
 
 test("a workspace's owners and admins name its relays, and every member's host and app takes them, and leaves them when they are taken away", { timeout: 180_000 }, async t => {
   const [a, b, c] = await Promise.all([host(t, "Owner's host"), host(t, "Member's host"), host(t, "Outsider")]);
   const ws = await a.logs.foundWorkspace("Team");
   await joins(a, ws, b, "member");
-  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name: "Owner's app", relays: "none", relayPlace: { local: true }, bind: "127.0.0.1:0", background: false });
+  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name: "Owner's app", relays: "none", relayPlace: { local: true }, relayChangeMs: 0, bind: "127.0.0.1:0", background: false });
   t.after(() => client.close());
   assert.equal(await client.enrol(await a.logs.enrolCode()), a.person);
   await until(async () => { await client.sync(); return client.logs.store.workspace(ws); }, state => state !== undefined, "the app holding the workspace");

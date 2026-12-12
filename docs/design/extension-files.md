@@ -7,7 +7,7 @@ are Pi flags and never secrets ([host extensions](host-extensions.md), rule 8): 
 secrets on the host. In a sandboxed session there is none of the host's files ([extension
 isolation](extension-isolation.md)), so such an extension ran there with no configuration at all: no keys, and every
 fetch of a fake-IP address refused. This note says how the host's owner gives it the file without it reaching anyone
-else.
+they didn't name.
 
 ## Decisions
 
@@ -54,19 +54,35 @@ else.
    unsandboxed hosts) extensions run as the owner and read the owner's files themselves, so nothing is bound.
 6. **Missing files are left out.** A path that isn't a file when the process starts (absent, a directory, unreadable)
    is left out, and the session's notices say so once.
-8. **Every sandboxed session on the host, whoever's and whichever workspace's, and the page says so.** An entry names
-   a package, not a workspace: every sandboxed session on the host that runs that package gets the file, members'
-   sessions in every workspace the host serves included, so their messages spend the API keys in it (finding 85 of
-   #654). The page's note and the list's hint now say this in so many words. Scoping an entry to workspaces is
-   **not built**: an entry is parsed with exactly three keys (`parseExtensionFiles`), so a fourth makes an older
-   connector or app refuse the host's whole configuration; it needs a decision on that compatibility and a picker on
-   the page.
+8. **The owner's own sessions, or the workspaces an entry names** (#751, finding 85 of #654). An entry used to reach
+   every sandboxed session on the host that ran its package, members' sessions in every workspace the host serves
+   included, so their messages spent the API keys in it. Now an entry may name workspaces (`workspaces`, at most 64
+   workspace IDs): every sandboxed session of those workspaces gets the file, members' included, and no session of
+   another workspace, the owner's own neither, since the entry says where it goes. An entry without them (or with an
+   empty list) goes to the host owner's own sessions alone (`hostOwnersSession`), in any workspace, never another
+   member's. `RunnerSession.sharedFiles` filters the list with `extensionFileApplies` before it makes any bind, so an
+   entry that stops applying leaves a running session as a removed one does (decision 4). Entries written before this
+   have no list, so they now reach the owner's own sessions only: a member's session that used a shared key loses it
+   once the host's connector is updated, until the owner names that workspace.
+9. **Written only to a connector that takes it.** Older connectors parse an entry with exactly three keys
+   (`parseExtensionFiles`) and refuse a change with a fourth as an invalid configuration; one that found a fourth in
+   its saved settings would read none of them (`HostSettings.config` falls back to the defaults). So a connector
+   that takes the list says so (`extensionFileWorkspaces` in the host's description, a capability the app reads), and
+   the page offers the workspaces, and writes them, only then. To an older connector it writes entries as before, and
+   says that its connector gives the file to every sandboxed session until it is updated. A new connector reads
+   entries without the list, as older apps and the CLI wrote them, unchanged. An older app keeps the list of entries it
+   didn't write, since it sends back the entries it read; one it adds has none, so it goes to the owner's own sessions.
+   What isn't covered: going back to an older connector after naming workspaces leaves it reading the defaults for
+   every setting until the entries with a list are removed (`pikibun mesh host extensionFiles '[...]'`) or the
+   connector is updated again. That fails closed (no shared file reaches any session), but resets the host's other
+   settings for as long.
 
 ## Where it lives
 
 | Part | Files |
 | --- | --- |
-| The setting | `packages/shared/src/host-config.ts` (`extensionFiles`, `parseExtensionFiles`, `extensionFilePackage`); `apps/server/src/host-config.ts`; migrations `sqlite/0093_extension_files.sql`, `postgres/0086_extension_files.sql` |
+| The setting | `packages/shared/src/host-config.ts` (`extensionFiles`, `parseExtensionFiles`, `extensionFilePackage`, `extensionFileApplies`); `apps/runner/src/mesh/host-settings.ts`; migrations `sqlite/0093_extension_files.sql`, `postgres/0086_extension_files.sql` |
 | The binds | `apps/runner/src/extensions/files.ts`, `extensions/process.ts` (`ProcessChannel.bind`, `files`), `session.ts` (`sharedFiles`), `sandbox.ts` (`startService` `files`, `homeFileTarget`) |
-| The page | `apps/nsh/src/settings/host-extensions.tsx` (`ShareFileSheet`) |
-| Tests | `tests/extension-files.test.ts`, `tests/extension-sandbox.test.ts`, `tests/connectors.test.ts`, `apps/nsh/tests/settings.test.tsx` |
+| The capability | `apps/runner/src/connector.ts` (`describe`: `extensionFileWorkspaces`), `packages/client/src/mesh-api.ts` (`withDescriptions`), `packages/shared/src/connector.ts` |
+| The page | `apps/nsh/src/settings/host-extensions.tsx` (`ShareFileSheet`, `fileScope`) |
+| Tests | `tests/extension-files.test.ts`, `tests/extension-sandbox.test.ts`, `tests/connectors.test.ts`, `tests/mesh-app.test.ts`, `apps/nsh/tests/settings.test.tsx` |

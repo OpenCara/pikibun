@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultHostConfig, extensionFilePackage, hostConfigLimits, ownerOnlyHostConfig, parseExtensionFiles, parseHostConfigChange, readHostConfig } from "../packages/shared/src/host-config.js";
+import { defaultHostConfig, extensionFileApplies, extensionFilePackage, hostConfigLimits, ownerOnlyHostConfig, parseExtensionFiles, parseHostConfigChange, readHostConfig } from "../packages/shared/src/host-config.js";
 import { extensionFileBinds, hostFilePath, type FileBind } from "../apps/runner/src/extensions/files.js";
 import { FILES_REFRESH_MS, ProcessChannel, type WorkerLaunch } from "../apps/runner/src/extensions/process.js";
 import { homeFileClear, homeFileTarget, sharedFilesRefusal } from "../apps/runner/src/sandbox.js";
@@ -33,6 +33,28 @@ test("a shared file names an npm: or Git package, a host path and a place in the
   assert.throws(() => parseExtensionFiles(Array.from({ length: hostConfigLimits.extensionFiles + 1 }, (_, index) => ({ ...file, target: `f${index}` }))), /at most 32/);
   const older = Object.fromEntries(Object.entries(defaultHostConfig).filter(([key]) => key !== "extensionFiles"));
   assert.deepEqual(readHostConfig(older).extensionFiles, [], "a Pikibun server from before the list shares nothing");
+});
+
+test("a shared file names the workspaces whose sessions get it, and without them goes to the host owner's own sessions alone", () => {
+  const file = { extension: "npm:pi-web-access", path: "~/.pi/agent/web-search.json", target: ".config/pi/web-search.json" };
+  const team = "Wk3_-abcdefghijklmnopqrstuvwxyz0123456789ABC";
+  assert.deepEqual(parseExtensionFiles([{ ...file, workspaces: [team, "w2", team] }]), [{ ...file, workspaces: [team, "w2"] }]);
+  assert.deepEqual(parseExtensionFiles([{ ...file, workspaces: [] }]), [file], "an empty list is the owner's own sessions, as no list is");
+  assert.deepEqual(parseExtensionFiles([file]), [file], "an entry an older app wrote keeps its three keys");
+  for (const workspaces of ["w1", [1], [""], ["a b"], ["x".repeat(129)], null]) {
+    assert.throws(() => parseExtensionFiles([{ ...file, workspaces }]), /Invalid shared extension file: its workspaces/, JSON.stringify(workspaces));
+  }
+  assert.throws(() => parseExtensionFiles([{ ...file, workspaces: Array.from({ length: hostConfigLimits.extensionFileWorkspaces + 1 }, (_, index) => `w${index}`) }]), /at most 64 workspaces/);
+  const saved = readHostConfig({ ...defaultHostConfig, extensionFiles: [{ ...file, workspaces: [team] }, { ...file, target: "own.json" }] }).extensionFiles;
+  assert.deepEqual(saved, [{ ...file, workspaces: [team] }, { ...file, target: "own.json" }]);
+  assert.deepEqual(parseHostConfigChange({ extensionFiles: saved }).extensionFiles, saved);
+
+  const [scoped, own] = saved;
+  assert.equal(extensionFileApplies(own!, { workspace: team, hostOwners: true }), true, "the host owner's own session, in any workspace");
+  assert.equal(extensionFileApplies(own!, { workspace: team, hostOwners: false }), false, "never another member's session");
+  assert.equal(extensionFileApplies(scoped!, { workspace: team, hostOwners: false }), true, "a member's session of a named workspace");
+  assert.equal(extensionFileApplies(scoped!, { workspace: "w2", hostOwners: false }), false, "never one of another workspace");
+  assert.equal(extensionFileApplies(scoped!, { workspace: "w2", hostOwners: true }), false, "nor the owner's own there: the entry names where it goes");
 });
 
 test("a shared file reaches the extension's package at any version, as the real file it names, and one that isn't a file is reported", async t => {

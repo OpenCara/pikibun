@@ -62,6 +62,7 @@ export interface MeshClientOptions {
   relays?: MeshRelays;
   relayPlace?: RelayPlace;
   followRelaysMs?: number;
+  relayChangeMs?: number;
   fixedRelays?: boolean;
   bind?: string;
   here?: false | { port?: number; ports?: number; ask?: NearbyAsk; timeoutMs?: number };
@@ -189,7 +190,8 @@ export class MeshClient {
     const browser = options.kind === "browser";
     return {
       own, place: options.relayPlace ?? (browser ? { browser: true } : {}),
-      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(browser ? {} : { probe: (url: string) => relayAnswers(url) }),
+      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(options.relayChangeMs === undefined ? {} : { changeMs: options.relayChangeMs }),
+      ...(browser ? {} : { probe: (url: string) => relayAnswers(url) }),
       ...(browser || PIKIBUN_RELAY_TOKEN ? {} : { keep: options.storage.keep }),
       report,
     };
