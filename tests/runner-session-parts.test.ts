@@ -1336,6 +1336,16 @@ function availability(options: Partial<ToolAvailabilityOptions> = {}, answer?: P
   });
 }
 
+test("availability: a session of the host's person gets the memory its host read for them, and another member's session the one read for others", async () => {
+  const prompt = (memory: string) => ({ instructions: "", memory, revision: 0, pendingNotes: 0 });
+  const answer = { extensions: [{ source: "piki:memory", enabled: true, tools: "automatic" as const, settings: {} }], memory: prompt("own"), membersMemory: prompt("members") };
+  const bound = (owner: string, host?: string) => ({ session: { workspaceId: "w", ...(host ? { connectorOwnerId: host } : {}) }, owner: { id: owner } }) as unknown as RunnerBinding;
+  assert.equal((await availability({ binding: bound("p1", "p1") }, answer).workspaceMemory())?.memory, "own");
+  assert.equal((await availability({ binding: bound("p2", "p1") }, answer).workspaceMemory())?.memory, "members");
+  assert.equal(await availability({ binding: bound("p2", "p1") }, { ...answer, membersMemory: undefined }).workspaceMemory(), undefined, "and none where the host read none for others");
+  assert.equal(await availability({ binding: bound("p2") }, answer).workspaceMemory().then(found => found?.memory), "members", "a session whose host's person isn't known isn't taken for theirs");
+});
+
 test("availability: why the browser or a tunnel isn't offered, from where the session runs and what the host has", () => {
   assert.equal(availability({ sandbox: { browser: {} } as never }).browserUnavailable(), undefined);
   assert.equal(availability({ onHost: true, platform: "win32" }).browserUnavailable(), "on-host", "a Windows host runs no browser on itself");

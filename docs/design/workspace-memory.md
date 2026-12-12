@@ -72,7 +72,10 @@ Any session is then the coordinator for its own request, with sub-agents where t
    `memory: true`, and while `piki:memory` is on the answer carries `{ instructions, memory, revision, pendingNotes }`;
    the session adds them to the message's instructions (`workspaceMemoryPrompt`), side asks included. Read per message,
    not per session, so a session sees a change from its next message, as Claude Projects' chats do from their next turn.
-   No new request, no new endpoint for hosts, and the answer's size limit (1 MB) holds them easily.
+   No new request, no new endpoint for hosts, and the answer's size limit (1 MB) holds them easily. On a mesh host
+   shared with the workspace, the answer also carries `membersMemory`, which the other members' sessions take instead:
+   the same as `memory` from the database, and from a repository what a credential lent to the workspace, or none, reads
+   ([decision 4 there](workspace-memory-repository.md#decisions)).
 
 5. **The tool is defined as data.** `memory` is a [brokered tool definition](tool-definitions.md) with route `memory`,
    switched by `piki:memory`. Connectors that read definitions offer it without an update; one that predates the memory

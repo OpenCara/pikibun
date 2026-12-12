@@ -784,8 +784,7 @@ export class MeshSessions {
         quiet = !own && !credential;
         prompt = await this.#repositoryMemory(store, credential);
       } else {
-        const me = await this.logs.me();
-        const view = await this.#databaseCall(followed, me.person, "memory", {}) as { memory?: { instructions: string; memory: string; revision: number }; pendingNotes?: number };
+        const view = await this.#databaseCall(followed, person, "memory", {}) as { memory?: { instructions: string; memory: string; revision: number }; pendingNotes?: number };
         if (view.memory) prompt = { instructions: view.memory.instructions, memory: view.memory.memory, revision: view.memory.revision, pendingNotes: view.pendingNotes ?? 0 };
       }
     } catch (error) {
