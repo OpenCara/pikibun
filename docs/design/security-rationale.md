@@ -515,6 +515,29 @@ first. That is no more than they could already do there, since the same word sta
 user ([Sessions on the host](#sessions-on-the-host)); it is one more path that runs code outside the sandbox on that
 word, which the local refusal closes and `--no-remote-installs` narrows to what was installed on the machine.
 
+## Files a host shares with extensions
+
+`packages/shared/src/host-config.ts` (`parseExtensionFiles`, `extensionFileApplies`), `apps/runner/src/session.ts`
+(`sharedFiles`), `apps/runner/src/extensions/files.ts`; the design is [files a host shares with
+extensions](extension-files.md) (#751). A shared file is usually an extension's settings with the owner's API keys in
+it, and a session's extensions act for whoever may send the session messages, so where the file goes decides who
+spends those keys.
+
+- **The owner's own sessions unless they name more.** An entry without `workspaces` reaches only sessions whose owner
+  is the host's owner (`hostOwnersSession`); one with them reaches the sessions of those workspaces alone. A member's
+  session in a workspace the owner didn't name gets nothing, where it used to get every entry (finding 85 of #654).
+- **Checked by the host, at each start of the extensions' process.** The connector filters the list against the
+  session's own binding (its workspace and owner, which the session can't change) before it resolves any path, so a
+  change reaches running sessions as any change of the list does, within about a minute of their next activity.
+- **Written only where it is understood.** The page names workspaces only to a connector that says it takes them
+  (`extensionFileWorkspaces`), since an older one refuses an entry with a fourth key. An older connector still gives
+  every entry to every sandboxed session on the host, and the page says so beside the list and in the sheet.
+
+What it doesn't protect against: a named workspace's members, and anyone who may message the owner's own sessions
+(a shared session, a schedule), still spend what the file holds through the extension, and every extension
+installed in such a session can read it (decision 3 of the design). The owner's own session in a workspace they share
+with others is still their session, so an entry without workspaces reaches it.
+
 ## What an extension keeps and sends
 
 `apps/runner/src/extensions/entries.ts`, `worker.ts` (`noActions`, `runCall`), `adapter.ts` (`kept`, `onYield`); the

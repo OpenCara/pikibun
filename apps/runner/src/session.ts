@@ -107,7 +107,7 @@ import { DirectGit } from "./git-direct.js";
 import { egressReadServices, type ApiAccessKind, type ApiReach, type EgressGrant, type EgressRepository, type GitDirectRequest } from "../../../packages/shared/src/network.js";
 import { sessionBranch } from "../../../packages/shared/src/git-push.js";
 import type { DocumentKind, GrantSource } from "../../../packages/shared/src/sources.js";
-import { defaultHostConfig, previewBytes, previewTooLarge, type HostCompaction, type HostConfig, type RequiredExtension } from "../../../packages/shared/src/host-config.js";
+import { defaultHostConfig, extensionFileApplies, previewBytes, previewTooLarge, type HostCompaction, type HostConfig, type RequiredExtension } from "../../../packages/shared/src/host-config.js";
 
 export type { Run } from "./session/state.js";
 export type ForkedEntry = { kind: string; model: readonly Message[] };
@@ -1193,7 +1193,8 @@ export class RunnerSession {
   }
 
   private async sharedFiles(source: string, home: string, warn: (source: string, message: string) => void): Promise<FileBind[]> {
-    const extensionFiles = (await this.hostConfig()).extensionFiles ?? [];
+    const scope = { workspace: this.binding.session.workspaceId, hostOwners: hostOwnersSession(this.binding) };
+    const extensionFiles = ((await this.hostConfig()).extensionFiles ?? []).filter(file => extensionFileApplies(file, scope));
     if (!extensionFiles.length) return [];
     const { binds, missing } = extensionFileBinds(extensionFiles, source, home);
     for (const path of missing) this.warnOnce(warn, source, `${path}, which the host's owner shares with it, isn't a file on the host, so it runs without it`);

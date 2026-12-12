@@ -64,6 +64,7 @@ export interface ExtensionFile {
   extension: string;
   path: string;
   target: string;
+  workspaces?: string[];
 }
 
 export interface RequiredExtension {
@@ -83,6 +84,7 @@ export const hostConfigLimits = Object.freeze({
   extensionFiles: 32,
   extensionFilePath: 1024,
   extensionFileTarget: 512,
+  extensionFileWorkspaces: 64,
   previewMiB: Object.freeze({ min: 1, max: 256, default: 10 }),
 });
 
@@ -119,6 +121,20 @@ export const defaultHostConfig: Readonly<HostConfig> = Object.freeze({
 const ZERO_COMMIT = "0".repeat(40);
 const UNSAFE_PATH = /[\x00-\x1f\x7f]/;
 const SESSION_HOME_FILES = new Set([".gitconfig", ".tmp"]);
+const WORKSPACE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const EXTENSION_FILE_KEYS = new Set(["extension", "path", "target", "workspaces"]);
+
+export function extensionFileApplies(file: Pick<ExtensionFile, "workspaces">, session: { workspace: string; hostOwners: boolean }): boolean {
+  return file.workspaces ? file.workspaces.includes(session.workspace) : session.hostOwners;
+}
+
+function extensionFileWorkspaces(input: unknown): string[] | undefined {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input) || input.some(item => typeof item !== "string" || !WORKSPACE_ID.test(item))) throw new Error("Invalid shared extension file: its workspaces");
+  const workspaces = [...new Set(input as string[])];
+  if (workspaces.length > hostConfigLimits.extensionFileWorkspaces) throw new Error(`A shared file names at most ${hostConfigLimits.extensionFileWorkspaces} workspaces`);
+  return workspaces.length ? workspaces : undefined;
+}
 
 export function extensionFilePackage(input: string): string {
   const value = input.trim();
@@ -154,10 +170,10 @@ export function parseExtensionFiles(input: unknown): ExtensionFile[] {
   if (input.length > hostConfigLimits.extensionFiles) throw new Error(`A host shares at most ${hostConfigLimits.extensionFiles} files with extensions`);
   const targets = new Set<string>();
   return input.map(item => {
-    if (!item || typeof item !== "object" || Array.isArray(item) || Object.keys(item).some(key => key !== "extension" && key !== "path" && key !== "target")) {
+    if (!item || typeof item !== "object" || Array.isArray(item) || Object.keys(item).some(key => !EXTENSION_FILE_KEYS.has(key))) {
       throw new Error("Invalid shared extension file");
     }
-    const { extension, path, target } = item as Record<string, unknown>;
+    const { extension, path, target, workspaces } = item as Record<string, unknown>;
     if (typeof extension !== "string" || typeof path !== "string" || typeof target !== "string") throw new Error("Invalid shared extension file");
     let key: string;
     try { key = extensionFilePackage(extension); }
@@ -168,7 +184,8 @@ export function parseExtensionFiles(input: unknown): ExtensionFile[] {
     if (!validExtensionFileTarget(inside)) throw new Error(`A shared file's place is a path in the session's home, such as .config/pi/web-search.json, without . or .., and not .gitconfig or .tmp: ${inside.slice(0, 80) || "(empty)"}`);
     if (targets.has(inside)) throw new Error(`Two shared files go to ${inside}`);
     targets.add(inside);
-    return { extension: key, path: file, target: inside };
+    const scope = extensionFileWorkspaces(workspaces);
+    return { extension: key, path: file, target: inside, ...(scope ? { workspaces: scope } : {}) };
   });
 }
 

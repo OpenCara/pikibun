@@ -1001,6 +1001,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, fakeIpTunnels: true, ...(sandboxed ? { ownerHostSessions: true } : {}),
           builtinExtensions: true, ...(said.extensions && typeof said.extensions === "object" ? { extensions: true, requiredExtensions: true } : {}),
           ...(said.extensionModels === true ? { extensionModels: true } : {}), ...(said.modelCalls === true ? { modelCalls: true } : {}),
+          ...(said.extensionFileWorkspaces === true ? { extensionFileWorkspaces: true } : {}),
           hostMigration: sandboxed && said.platform === "linux" },
       };
     }));
