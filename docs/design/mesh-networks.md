@@ -101,7 +101,8 @@ network.
   secret rather than a workspace, and those a device asks for its own person only, which refuse another's before
   any workspace is read. A request type added later fails that test until someone decides which it is.
 - **The apps leave it out too** (finding 133 of #654, the apps' half, #748): `MeshClient.hosts()` skips a host that
-  `peerTurnedOff` says is turned off or deleted in the workspace, its own person's included, and everything an app asks
+  is turned off or deleted in the workspace, its own person's included, and lists a host only under its holder
+  ([one resolver](#how-it-is-kept)), and everything an app asks
   of a workspace's hosts goes through it: the sessions listed, the models of the new-session host picker, and the
   requests that start or message a session there. The apps list none of its sessions in that workspace and send it none
   of that workspace's requests; in the workspaces where it is on, nothing changes. The **Network** section reads the
@@ -158,7 +159,8 @@ changes: a log's version can't, and a new kind of operation would need every wor
   in one place (`workspaceKey` and `workspaceKeys` in `packages/shared/src/mesh-holders.ts`), from the workspace's
   state and its members' logs: turning a device off or on (`setPeer`, `deviceOwner`), `deviceOff`, which devices
   read the log and which a host stops pulling from (`#readersOf`), the console's network, a host taking a key for a
-  member's host (`#hostOf`, `apps/runner/src/mesh/sessions.ts`) and the hosts it sends to or lists for a member,
+  member's host (`#hostOf`, `apps/runner/src/mesh/sessions.ts`) and the hosts it sends to or lists for a member, an
+  app's hosts of a workspace (`MeshClient.hosts()`),
   the network's link, the devices a host vouches for to a relay (`apps/runner/src/mesh/relay-vouch.ts`) and those
   the server's console lets through its relay. Only members with a role count: a removed member keeps a grant to
   the log up to their removal, and hosts keep their log, but their listings name nobody's device, so removing the

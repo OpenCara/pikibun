@@ -23,7 +23,8 @@ import { LogStore } from "../../shared/src/mesh-log-store";
 import { JOIN_REQUESTS_SETTING, MeshLogs, type Announced, type AskedToJoin, type KeptWorkspace, type Member, type Restored, type WaitingRequest } from "../../shared/src/mesh-logs";
 import { ConsoleCore } from "../../shared/src/mesh-console-core";
 import type { ConsoleNetwork } from "../../shared/src/mesh-console";
-import { peerTurnedOff, type PeerState } from "../../shared/src/mesh-peers";
+import type { PeerState } from "../../shared/src/mesh-peers";
+import { heldOn, workspaceKeys } from "../../shared/src/mesh-holders";
 import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh-backup";
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
@@ -672,11 +673,12 @@ export class MeshClient {
     const { person } = await this.logs.me();
     const state = await this.#held(workspace);
     const hosts: WorkspaceHost[] = [];
+    const keys = await workspaceKeys(state, member => this.logs.store.user(member));
     for (const member of Object.keys(state.roles).sort()) {
       const user = await this.logs.store.user(member);
       const owner = user?.settings.name;
       for (const device of user?.devices ?? []) {
-        if (device.kind !== "host" || peerTurnedOff(state, member, device.key)) continue;
+        if (device.kind !== "host" || !heldOn(keys, member, device.key)) continue;
         const offer = hostOffer(state, member, device.key);
         hosts.push({
           device: device.key, name: device.name, person: member, ...(typeof owner === "string" ? { owner } : {}), ...(device.address ? { address: device.address } : {}), yours: member === person,
