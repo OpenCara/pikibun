@@ -1,7 +1,8 @@
 # The hub: an always-on peer that browsers and apps reach over HTTPS
 
-Status: **the direction is decided** ([Decisions](#decisions)); nothing is built. The phases are in the order the
-owner chose ([Phases](#phases)), each in a pull request of its own. Three things this design stood on were checked
+Status: **the direction is decided** ([Decisions](#decisions)), and the server's half of phase 1, the push gateway,
+is built ([Built](#built)). The phases are in the order the owner chose ([Phases](#phases)), each in a pull request of
+its own. Three things this design stood on were checked
 before any phase started ([What was checked](#what-was-checked)).
 
 What was asked: a central server of Pikibun that acts as a peer and/or a host of the mesh, and gives browsers access
@@ -323,7 +324,7 @@ Each phase is useful alone, needs none of the later ones, and is a pull request 
 trust first: the first two hold no person's key.
 
 1. **The push gateway.** `/push/subscriptions` and `/push/<id>` in `apps/server` behind `HUB_PUSH`, checking VAPID and
-   forwarding to APNs and FCM; `push.pikibun.com` in the hosts' allowlist and `PIKIBUN_PUSH_GATEWAYS`. Then the
+   forwarding to APNs and FCM; `push.pikibun.com` in the hosts' allowlist and `PIKIBUN_PUSH_GATEWAYS` (built). Then the
    apps' half, started at once: subscribing through the gateway, the iOS Notification Service Extension, and
    Android's push module.
 2. **The edge's forwarding.** `hook` and `oauth-callback` on hosts, `/hooks/` and `/oauth/callback` on the edge, and
@@ -374,6 +375,25 @@ On a developer's computer (Linux, Node.js 26), before any phase:
   cache, a WeakMap of encodings); each `MeshClient` is given its own storage. The console already runs a `MeshClient`
   in the account service's process.
 
-## Not built
+## Built
 
-All of it.
+**Phase 1, the server's half.** The push gateway, in `apps/server/src/push` behind `HUB_PUSH`
+([the account service](../self-hosting.md#the-push-gateway)): `POST /push/subscriptions` keeps a phone's APNs or FCM
+token with the VAPID key of the host that will push, in `push_subscriptions`, and gives back an address of 32
+random bytes; `POST /push/<id>` takes a push only with that key's VAPID signature (ES256, this origin as its audience,
+an expiry within 24 hours), `aes128gcm`, a TTL and at most 2,900 bytes, and forwards the ciphertext as it came, to APNs
+over HTTP/2 with a provider token made every 40 minutes, or to FCM's HTTP v1 API with a service account's token;
+`DELETE /push/<id>` removes one. A device the provider says is gone is deleted and answered 410, which hosts take as
+"forget this subscription". Limits: 20 subscriptions for one device token, 120 new ones a minute for the gateway, and
+60 pushes every ten minutes for one subscription. Hosts send to `push.pikibun.com` and the gateways named in
+`PIKIBUN_PUSH_GATEWAYS`, and only to their `/push/<id>` addresses (`allowedPushEndpoint`).
+
+`tests/push-gateway.test.ts` checks it with the host's own code: a push the host signs and encrypts reaches the
+provider byte for byte and opens with the phone's key; every refusal above; a gone device forgotten; the limits; APNs
+against a local HTTP/2 server (headers, payload, the provider token verified with its public key and made again, and
+Apple's answers); FCM against a stand-in for Google (the service account's assertion verified, the message, and its
+answers); and the configuration.
+
+**Not built, and not checked**: the apps' half (subscribing through the gateway, the iOS Notification Service
+Extension that decrypts a push, Android's push module), without which nothing uses the gateway; and a push sent to
+Apple's or Google's real services, which needs the project's credentials. `push.pikibun.com` isn't deployed.

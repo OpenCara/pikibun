@@ -1,6 +1,6 @@
 # The account service
 
-Pikibun needs no server ([how it works](how-it-works.md)). This page is about what is left of the one it had, in `apps/server` and the Docker image: it serves the web app's files, and signs people in with GitHub or a username and password. It keeps accounts and nothing else: no workspace, session, host or credential. Optionally it is also [a console of your mesh](#the-mesh-console), as a device of your identity.
+Pikibun needs no server ([how it works](how-it-works.md)). This page is about what is left of the one it had, in `apps/server` and the Docker image: it serves the web app's files, and signs people in with GitHub or a username and password. It keeps accounts and nothing else: no workspace, session, host or credential. Optionally it is also [a console of your mesh](#the-mesh-console), as a device of your identity, and [a push gateway](#the-push-gateway) for the phone apps, which keeps their subscriptions and reads none of what it forwards.
 
 Nobody needs to run it. The sign-in is kept for an account that holds a person's encrypted backup ([decision 13](design/mesh.md#decisions)): one file per account, sealed on the device with a passphrase this service never sees, at most 16 MiB (`GET`, `PUT` and `DELETE /api/me/backup`; [how](design/mesh-account-backup.md)). A host signs in to it with `pikibun mesh account sign-in`, and the app keeps a backup there through such a host; the app doesn't sign in itself. The web app is plain files that anything can serve; this serves them with the headers they need.
 
@@ -34,6 +34,7 @@ Read once at start-up from the environment ([`apps/server/.env.example`](../apps
 | `WEB_APP` | `off` serves the [console](design/mesh-console.md) alone: every page but `/console` leads to it. `on` by default |
 | `MESH_CONSOLE`, `MESH_DIR`, `MESH_RELAYS`, `MESH_CONSOLE_NAME` | The [console](design/mesh-console.md) of the mesh, `off` by default |
 | `RELAY_ACCESS_TOKEN`, `RELAY_URL` | With the console: the token a relay asks whom to carry with, and the relay's address ([a private relay](design/mesh-relays.md#a-private-relay-that-asks-the-console)) |
+| `HUB_PUSH`, `APNS_KEY_FILE`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC`, `FCM_SERVICE_ACCOUNT_FILE` | The [push gateway](#the-push-gateway) for the phone apps, `off` by default, and the APNs and FCM credentials it forwards with |
 | `DATABASE_URL` | `sqlite:///data/pikibun.sqlite` (the default) or `postgres://…`. It holds accounts and their sign-ins |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | A GitHub OAuth app whose callback is `<APP_ORIGIN>/api/auth/github/callback`. Sign-in asks GitHub who the person is and for a verified email address (`read:user user:email`), and keeps no token |
 | `PASSWORD_AUTH` | `true` offers a username and password |
@@ -49,6 +50,17 @@ Read once at start-up from the environment ([`apps/server/.env.example`](../apps
 With `MESH_CONSOLE=on`, the server is also a management console of your mesh, as Tailscale's admin console is of a tailnet: an administrator opens `<APP_ORIGIN>/console`, pastes a code one of their devices shows (`pikibun mesh enrol`), and the server joins their identity as a device. From then on it lists every machine of theirs and of their workspaces' members, which hosts answer and how (directly or through a relay, on the LAN, Tailscale, ZeroTier or the internet), when each was last seen, and each workspace's members and hosts. It is a peer and not an authority: hosts never ask it anything, and they work the same while it is down. What it costs, and what it doesn't do yet: [its design note](design/mesh-console.md).
 
 The image ships iroh's Node.js binding for it. Keep `MESH_DIR` on the data volume: it holds a device key of the administrator's identity, which their other devices remove if the server is lost.
+
+## The push gateway
+
+With `HUB_PUSH=on`, the server is also a push gateway for the phone apps, as `push.pikibun.com` is ([its design](design/mesh-hub.md#the-push-gateway-for-the-phone-apps)). A phone asks it for a subscription with its APNs or FCM token and the VAPID key of the host that will push to it (`POST /push/subscriptions`), and gets back an address, `<APP_ORIGIN>/push/<id>`, that it keeps with that host as a browser keeps its push service's. The host then pushes there by Web Push, encrypted for the phone. The gateway takes a push only signed by that host's key for this origin, at most 2,900 bytes and 60 every ten minutes for one subscription, and forwards the ciphertext to Apple or Google as it came: it reads none of it. It learns which phone is told, when, and how much. A device Apple or Google say is gone is forgotten, and the host told so (410).
+
+Only an app's publisher can push to it, so this is for the project's own gateway, or for a team that builds and signs its own app. It needs an https `APP_ORIGIN` and at least one of:
+
+- **APNs**: `APNS_KEY_FILE`, the authentication key (`.p8`) from the Apple developer account that publishes the app, with `APNS_KEY_ID` and `APNS_TEAM_ID`; `APNS_TOPIC` is the app's bundle ID, `com.pikibun.app` unless set. A development build of the app subscribes with `sandbox: true`, and is sent to Apple's sandbox.
+- **FCM**: `FCM_SERVICE_ACCOUNT_FILE`, a Firebase service account's JSON key for the app's project.
+
+Hosts send to `push.pikibun.com` and to the gateways their operator names in `PIKIBUN_PUSH_GATEWAYS` ([for hosts](notifications.md#for-hosts)). New subscriptions are limited to 120 a minute for the whole gateway: limit them for each address in your reverse proxy.
 
 ## Administration
 

@@ -19,6 +19,7 @@ apps/runner/src/mesh/*
 !apps/runner/src/mesh/iroh-transport.ts
 !apps/runner/src/mesh/storage.ts
 !apps/runner/src/mesh/sealed.ts
+!apps/runner/src/mesh/web-push.ts
 apps/nsh/.nsh
 apps/nsh/target
 apps/nsh-mesh
