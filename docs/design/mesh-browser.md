@@ -434,8 +434,9 @@ person's own hosts, the owner decided (#750, from finding 108 of the architectur
   (`mcp*`, `source*`), claims (`claim-github`, `claims-check`), bundles (`bundle-put`), the host's settings
   (`host-config`, `host-model`, `host-grant`, `host-grant-remove`, `host-extension`, `host-storage`), accounts
   (`account`, `account-backup`) and former sessions (`former-sessions`, `former-bring`). The web app still shows
-  those screens and says what the host answered; an empty list where the host refused, such as no verified GitHub
-  names among a workspace's members, since `claims-check` is refused too. The decision lets the person allow a
+  those screens and says what the host answered: Git accounts show the refusal rather than call the hosts
+  unreachable; other lists come out empty, such as no verified GitHub names among a workspace's members, since
+  `claims-check` is refused too. The decision lets the person allow a
   browser more by a setting of their log, and leaves it for later where there is none: there is none yet. It would
   be a reserved key of the person's log (`reserved.`), which only a full device signs, read by the host beside the
   list. In a session a browser still does whatever its person may.
