@@ -1,4 +1,6 @@
+import type { HttpApiDefinition } from "./http-apis.js";
 import { fitInputSchema, type InputSchema } from "./input-schema.js";
+import { mcpParamHeaders, storedMcpParamHeaders, type McpParamHeader } from "./mcp-param-headers.js";
 import { reservedToolNames, toolDefinitionLimits, type BrokeredToolDefinition } from "./tool-definitions.js";
 
 export const REMOTE_MCP_EXTENSION = "piki:remote-mcp";
@@ -8,6 +10,18 @@ export const remoteMcpLimits = Object.freeze({
   discoverSeconds: 15, callSeconds: 60, responseBytes: 1024 * 1024, listBytes: 8 * 1024 * 1024, resultCharacters: 64 * 1024,
 });
 
+export const MCP_HOST_CLIENT_PATH = "/oauth/mcp-host-client.json";
+export const MCP_HOST_CLIENT_ID = `https://pikibun.com${MCP_HOST_CLIENT_PATH}`;
+export const MCP_HOST_CALLBACK_PORT = 38421;
+export const MCP_HOST_CALLBACK = `http://127.0.0.1:${MCP_HOST_CALLBACK_PORT}/callback`;
+
+export function mcpHostClientDocument(origin: string): Record<string, unknown> {
+  return {
+    client_id: `${origin}${MCP_HOST_CLIENT_PATH}`, client_name: "Pikibun", client_uri: origin, redirect_uris: [MCP_HOST_CALLBACK],
+    grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none", application_type: "native",
+  };
+}
+
 export const REMOTE_MCP_SESSION_TOOLS = toolDefinitionLimits.definitions;
 
 export const REMOTE_MCP_ALL_TOOLS = remoteMcpLimits.servers * remoteMcpLimits.tools;
@@ -16,7 +30,7 @@ export const remoteMcpAnswerBytes = 1024 * 1024 + remoteMcpLimits.servers * (rem
 
 export interface RemoteMcpToolsLeftOut { overLimit: number; unusable: number }
 
-export interface RemoteMcpHttpRequest { url: string; method?: "GET" | "POST"; headers: Record<string, string>; body: string; timeoutMs: number; maxBytes: number; expectId?: number }
+export interface RemoteMcpHttpRequest { url: string; method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body: string; timeoutMs: number; maxBytes: number; expectId?: number }
 export interface RemoteMcpHttpResponse { status: number; headers: Record<string, string>; body: string }
 export type RemoteMcpTransport = (request: RemoteMcpHttpRequest) => Promise<RemoteMcpHttpResponse>;
 
@@ -25,14 +39,11 @@ export interface RemoteMcpTool {
   description: string;
   inputSchema: InputSchema;
   readOnlyHint?: boolean;
+  paramHeaders?: McpParamHeader[];
 }
 
 export const remoteMcpSignInAsValues = ["workspace", "members", "members-then-workspace"] as const;
 export type RemoteMcpSignInAs = typeof remoteMcpSignInAsValues[number];
-
-export function isRemoteMcpSignInAs(value: unknown): value is RemoteMcpSignInAs {
-  return typeof value === "string" && (remoteMcpSignInAsValues as readonly string[]).includes(value);
-}
 
 export const remoteMcpSignInAsOptions: readonly { value: RemoteMcpSignInAs; label: string; hint: string }[] = Object.freeze([
   { value: "workspace", label: "The workspace's sign-in", hint: "Every member's sessions call it with the sign-in kept here, as one account" },
@@ -42,11 +53,15 @@ export const remoteMcpSignInAsOptions: readonly { value: RemoteMcpSignInAs; labe
 
 export interface McpConnectionUse { id: string; name: string; using: boolean; signedIn: boolean; error?: string }
 
+export type RemoteServerKind = "mcp" | "http";
+
 export interface WorkspaceMcpServer {
   id: string;
+  kind?: RemoteServerKind;
   name: string;
   prefix: string;
   url: string;
+  definition?: HttpApiDefinition;
   enabled: boolean;
   signInAs: RemoteMcpSignInAs;
   headerNames: string[];
@@ -92,15 +107,6 @@ export interface McpConnection {
   shares: McpConnectionShare[];
   createdAt: string;
   updatedAt: string;
-}
-
-export function remoteMcpSharedPrefix(name: string, taken: readonly string[]): string {
-  const base = (name.toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^[0-9]+/, "") || "mcp").slice(0, 16);
-  if (!taken.includes(base)) return base;
-  for (let suffix = 2; ; suffix++) {
-    const candidate = `${base.slice(0, 16 - String(suffix).length)}${suffix}`;
-    if (!taken.includes(candidate)) return candidate;
-  }
 }
 
 export interface RemoteMcpServerSummary {
@@ -159,16 +165,17 @@ export function remoteMcpHeaders(value: unknown): Record<string, string> {
   return headers;
 }
 
-export type RemoteMcpSignInMethod = "oauth" | "token" | "basic" | "header" | "none";
+export type RemoteMcpSignInMethod = "oauth" | "device" | "token" | "basic" | "header" | "none";
 
 export type RemoteMcpSignIn =
-  | { method: "oauth" | "none" }
+  | { method: "oauth" | "device" | "none" }
   | { method: "token"; token: string }
   | { method: "basic"; username: string; password: string }
   | { method: "header"; name: string; value: string };
 
 export const remoteMcpSignInMethods: readonly { value: RemoteMcpSignInMethod; label: string; hint: string }[] = Object.freeze([
-  { value: "oauth", label: "OAuth", hint: "Sign in on the server's own page with Sign in once it's added. The server must offer OAuth with dynamic client registration" },
+  { value: "oauth", label: "OAuth", hint: "Sign in on the server's own page, which opens once it's added. The server must offer OAuth with dynamic client registration; where it doesn't, Pikibun asks for a token or password instead" },
+  { value: "device", label: "OAuth with a code", hint: "For a server whose OAuth lets no app register itself but takes a code (Tripo Studio, for one): give the client ID its makers give apps, then enter the code Pikibun shows on the server's own page" },
   { value: "token", label: "Token", hint: "An API key or personal access token, sent as Authorization: Bearer <token>" },
   { value: "basic", label: "Username and password", hint: "Sent as Authorization: Basic, HTTP basic authentication" },
   { value: "header", label: "Custom header", hint: "Any header the server asks for, such as X-API-Key" },
@@ -184,6 +191,7 @@ function base64(value: string): string {
 export function remoteMcpSignInHeaders(signIn: RemoteMcpSignIn): Record<string, string> {
   switch (signIn.method) {
     case "oauth":
+    case "device":
     case "none":
       return {};
     case "token": {
@@ -213,12 +221,19 @@ export function remoteMcpSignInOf(server: Pick<WorkspaceMcpServer, "oauth" | "he
   return server.headerNames.some(name => name.toLowerCase() === "authorization") ? "token" : "header";
 }
 
+export interface McpDeviceSignIn {
+  id: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string;
+  expiresAt: string;
+  interval: number;
+}
+
+export const REMOTE_MCP_DEVICE_CLIENT_ID = /^[\x21-\x7e]{1,255}$/;
+
 export const REMOTE_MCP_APP_LINK = "pikibun://mcp/sign-in";
 const APP_SIGN_IN_CODE = /^[A-Za-z0-9_-]{43}$/;
-
-export function remoteMcpAppLink(server: string, code: string): string {
-  return `${REMOTE_MCP_APP_LINK}?${new URLSearchParams({ server, code }).toString()}`;
-}
 
 export function parseRemoteMcpAppCode(input: string): { server: string | null; code: string } | null {
   const text = input.trim();
@@ -237,16 +252,18 @@ export function remoteMcpToolList(value: unknown): { tools: RemoteMcpTool[]; lef
   let bytes = 0;
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) { leftOut.unusable++; continue; }
-    const tool = item as { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown } };
+    const tool = item as { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown }; paramHeaders?: unknown };
     if (typeof tool.name === "string" && tools.some(other => other.name === tool.name)) continue;
     if (typeof tool.name !== "string" || !MCP_TOOL.test(tool.name)) { leftOut.unusable++; continue; }
     let inputSchema: InputSchema | undefined;
     try { inputSchema = fitInputSchema(tool.inputSchema ?? { type: "object" }); } catch { inputSchema = undefined; }
     if (!inputSchema) { leftOut.unusable++; continue; }
+    const paramHeaders = tool.paramHeaders === undefined ? mcpParamHeaders(tool.inputSchema) : storedMcpParamHeaders(tool.paramHeaders);
+    if (!Array.isArray(paramHeaders)) { leftOut.unusable++; continue; }
     if (tools.length >= remoteMcpLimits.tools) { leftOut.overLimit++; continue; }
     const description = typeof tool.description === "string" ? tool.description.slice(0, remoteMcpLimits.description) : "";
     const kept: RemoteMcpTool = { name: tool.name, description, inputSchema,
-      ...(typeof tool.annotations?.readOnlyHint === "boolean" ? { readOnlyHint: tool.annotations.readOnlyHint } : {}) };
+      ...(typeof tool.annotations?.readOnlyHint === "boolean" ? { readOnlyHint: tool.annotations.readOnlyHint } : {}), ...(paramHeaders.length ? { paramHeaders } : {}) };
     const size = new TextEncoder().encode(JSON.stringify(kept)).length;
     if (bytes + size > remoteMcpLimits.toolsBytes) { leftOut.overLimit++; continue; }
     bytes += size;
@@ -282,7 +299,7 @@ export function remoteMcpToolName(prefix: string, tool: string): string | undefi
   return /^[a-z][a-z0-9_]{0,63}$/.test(name) && tail && !reservedToolNames.includes(name) ? name : undefined;
 }
 
-export function remoteMcpDefinitions(server: { name: string; prefix: string; readOnlyTools: readonly string[]; offTools?: readonly string[]; tools: readonly RemoteMcpTool[] }): BrokeredToolDefinition[] {
+export function remoteMcpDefinitions(server: RemoteMcpSessionServer): BrokeredToolDefinition[] {
   const definitions: BrokeredToolDefinition[] = [];
   const off = new Set(server.offTools ?? []);
   for (const tool of server.tools) {
@@ -290,7 +307,7 @@ export function remoteMcpDefinitions(server: { name: string; prefix: string; rea
     const name = remoteMcpToolName(server.prefix, tool.name);
     if (!name || definitions.some(other => other.name === name)) continue;
     const readOnly = server.readOnlyTools.includes(tool.name);
-    const label = `From the workspace's remote MCP server ${server.name} (${tool.name}), called through Pikibun with credentials no session sees`
+    const label = `From the workspace's ${server.kind === "http" ? "HTTP API" : "remote MCP server"} ${server.name} (${tool.name}), called through Pikibun with credentials no session sees`
       + `${readOnly ? "; its owners marked it read-only" : "; it may change things, so Read-only messages don't run it"}.`;
     definitions.push({
       kind: "brokered", name, extensions: [REMOTE_MCP_EXTENSION],
@@ -301,7 +318,9 @@ export function remoteMcpDefinitions(server: { name: string; prefix: string; rea
   return definitions;
 }
 
-export interface RemoteMcpSessionServer { name: string; prefix: string; readOnlyTools: readonly string[]; offTools?: readonly string[]; tools: readonly RemoteMcpTool[] }
+export interface RemoteMcpSessionServer {
+  name: string; prefix: string; kind?: RemoteServerKind; readOnlyTools: readonly string[]; offTools?: readonly string[]; tools: readonly RemoteMcpTool[];
+}
 
 export function remoteMcpSessionTools(servers: readonly RemoteMcpSessionServer[], limit: number = REMOTE_MCP_SESSION_TOOLS):
   { definitions: BrokeredToolDefinition[]; offered: number[]; notOffered: number[] } {

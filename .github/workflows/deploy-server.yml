@@ -1,12 +1,25 @@
 name: Deploy server
 # Deploys a server image to the deployment server over Tailscale SSH: release-server.yml calls this once a server-v1.2.3
-# release's image is on GHCR (prereleases aren't deployed), and running it by hand (Actions → Deploy server → Run
-# workflow) deploys any published version, to redeploy or go back to one.
+# release's image is on GHCR, and running it by hand (Actions → Deploy server → Run workflow) deploys any published
+# version, to redeploy or go back to one.
+#
+# Two targets on the same server, each its own folder, compose project, database and .env:
+#   production  a release (server-v1.2.3), in DEPLOY_PATH, served at DEPLOY_URL.
+#   preview     a prerelease (server-v1.2.3-beta.1), in DEPLOY_PREVIEW_PATH (pikibun-preview), for
+#               DEPLOY_PREVIEW_ORIGIN (https://preview.pikibun.com). Its first deploy makes the folder: the repository's
+#               docker-compose.yml and an .env with APP_ORIGIN, TRUST_PROXY=true and PIKIBUN_PUBLISH, where the
+#               container listens on the server (DEPLOY_PREVIEW_PUBLISH, 127.0.0.1:8788, for a Cloudflare tunnel
+#               on the same computer). Later deploys keep that .env. The preview is checked from outside only once
+#               DEPLOY_PREVIEW_URL is set, which is once the tunnel reaches it. The preview serves the mesh's console
+#               alone, not the web app: each deploy sets WEB_APP=off and MESH_CONSOLE=on there, and the first makes
+#               a RELAY_ACCESS_TOKEN, for a private relay that asks the console whom to carry. relay.pikibun.com is
+#               public and asks nothing (docs/relays.md, "relay.pikibun.com").
 #
 # On the server, scripts/deploy-server.sh pulls the image by digest, records it as PIKIBUN_IMAGE in the deploy
 # directory's .env, sets the web client the production origin serves (the Native Shell client, nsh, the only one images
-# carry now; any separate preview origin is removed), recreates the pikibun service with `docker compose up -d` and
-# waits for its health check.
+# carry now; any separate preview origin is removed), turns a SIGNUP=invite it finds there into SIGNUP=off (invite went
+# with the server's workspaces and their invite links, and a server that reads it refuses to start; off, the image's
+# default, is what it comes to), recreates the pikibun service with `docker compose up -d` and waits for its health check.
 #
 # The server is reached only on the tailnet (its OpenSSH is off; tailscaled serves SSH), so the job first joins the
 # tailnet as an ephemeral node tagged TS_TAGS, through a Tailscale OAuth client, and the tailnet policy's ssh rules let
@@ -26,12 +39,23 @@ on:
         description: The image to deploy, by digest (ghcr.io/opencara/pikibun:1.2.3@sha256:…).
         required: true
         type: string
+      target:
+        description: production or preview.
+        required: false
+        type: string
+        default: production
   workflow_dispatch:
     inputs:
       version:
         description: The published server version to deploy, such as 1.2.3 (an image tag on GHCR).
         required: true
         type: string
+      target:
+        description: Where to deploy it.
+        required: true
+        type: choice
+        options: [production, preview]
+        default: production
 permissions:
   contents: read
 jobs:
@@ -40,10 +64,10 @@ jobs:
     timeout-minutes: 15
     environment:
       name: production
-      url: ${{ vars.DEPLOY_URL }}
-    # One deploy at a time; a newer release's waits for the running one instead of cancelling it mid-migration.
+      url: ${{ inputs.target == 'preview' && (vars.DEPLOY_PREVIEW_URL || vars.DEPLOY_PREVIEW_ORIGIN || 'https://preview.pikibun.com') || vars.DEPLOY_URL }}
+    # One deploy at a time to each target; a newer release's waits for the running one instead of cancelling it mid-migration.
     concurrency:
-      group: deploy-server
+      group: deploy-server-${{ inputs.target || 'production' }}
       cancel-in-progress: false
     steps:
       # Only whether each one is set, not its value.
@@ -68,6 +92,22 @@ jobs:
             echo "::warning::Deployment is not configured in the production environment: nothing was deployed."
           else
             echo "::error::Deployment is partly configured; missing: ${missing[*]}."
+            exit 1
+          fi
+      - name: Target
+        if: steps.config.outputs.configured == 'true'
+        env:
+          TARGET: ${{ inputs.target || 'production' }}
+          PRODUCTION_PATH: ${{ vars.DEPLOY_PATH || 'pikibun' }}
+          PREVIEW_PATH: ${{ vars.DEPLOY_PREVIEW_PATH || 'pikibun-preview' }}
+        run: |
+          case "$TARGET" in
+            production|preview) ;;
+            *) echo "::error::$TARGET is not production or preview."; exit 1 ;;
+          esac
+          # The same folder would make a prerelease replace production, with its database.
+          if [ "${PRODUCTION_PATH%/}" = "${PREVIEW_PATH%/}" ]; then
+            echo "::error::DEPLOY_PREVIEW_PATH and DEPLOY_PATH name the same folder ($PREVIEW_PATH): the preview needs one of its own."
             exit 1
           fi
       - name: Image
@@ -108,20 +148,50 @@ jobs:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'pikibun' }}
+          DEPLOY_PATH: ${{ inputs.target == 'preview' && (vars.DEPLOY_PREVIEW_PATH || 'pikibun-preview') || vars.DEPLOY_PATH || 'pikibun' }}
           DEPLOY_CLIENT: nsh
           DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          TARGET: ${{ inputs.target || 'production' }}
+          PREVIEW_ORIGIN: ${{ vars.DEPLOY_PREVIEW_ORIGIN || 'https://preview.pikibun.com' }}
+          PREVIEW_PUBLISH: ${{ vars.DEPLOY_PREVIEW_PUBLISH || '127.0.0.1:8788' }}
         run: |
           known_hosts="$RUNNER_TEMP/deploy_known_hosts"
           trap 'rm -f "$known_hosts"' EXIT
           printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$known_hosts"
+          args=("$IMAGE" "$DEPLOY_PATH" "$DEPLOY_CLIENT")
+          # A preview makes its own folder on its first deploy, from the repository's compose file.
+          if [ "$TARGET" = preview ]; then args+=("$PREVIEW_ORIGIN" "$PREVIEW_PUBLISH" "$(base64 -w0 docker-compose.yml)"); fi
           # Tailscale SSH admits the runner by its tailnet identity (the tag), not by a key.
           ssh -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts" \
             -o ServerAliveInterval=15 -o ConnectTimeout=30 "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash -s -- $(printf '%q ' "$IMAGE" "$DEPLOY_PATH" "$DEPLOY_CLIENT")" < scripts/deploy-server.sh
+            "bash -s -- $(printf '%q ' "${args[@]}")" < scripts/deploy-server.sh
+      - name: Verify the preview console
+        if: steps.config.outputs.configured == 'true' && inputs.target == 'preview' && vars.DEPLOY_PREVIEW_URL != ''
+        env:
+          DEPLOY_URL: ${{ vars.DEPLOY_PREVIEW_URL }}
+          DEPLOY_IMAGE: ${{ steps.image.outputs.name }}
+        run: node scripts/deploy-smoke.mjs
       - name: Verify the production client
-        if: steps.config.outputs.configured == 'true' && vars.DEPLOY_URL != ''
+        if: steps.config.outputs.configured == 'true' && inputs.target != 'preview' && vars.DEPLOY_URL != ''
         env:
           DEPLOY_URL: ${{ vars.DEPLOY_URL }}
           DEPLOY_IMAGE: ${{ steps.image.outputs.name }}
         run: node scripts/deploy-smoke.mjs
+      # Every file of the web build the origin serves, and the page at its root, against the build's signed manifest
+      # (docs/design/mesh-web-signed.md), and the manifest's version against the image's tag. An image from before
+      # signed web builds serves no manifest, which is only warned about, so that going back to one still deploys.
+      - name: Verify the production client is the signed web build
+        if: steps.config.outputs.configured == 'true' && inputs.target != 'preview' && vars.DEPLOY_URL != ''
+        env:
+          DEPLOY_URL: ${{ vars.DEPLOY_URL }}
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          reference="${IMAGE%%@*}"
+          version="${reference##*:}"
+          if ! curl -fsSI "${DEPLOY_URL%/}/web-build.json" | grep -qi '^content-type: application/json'; then
+            echo "::warning::$DEPLOY_URL serves no web-build.json: an image from before signed web builds, whose page nothing can check."
+            exit 0
+          fi
+          args=("$DEPLOY_URL" --require-signed)
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then args+=(--version "$version"); fi
+          node scripts/verify-web.mjs "${args[@]}"

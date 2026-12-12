@@ -3,12 +3,13 @@ import { homedir, release, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
-import { readConnectorState } from "./connector.js";
 import { createFauxLocalModels, loadLocalPiModels, readPiSettings, type LocalModels } from "./local-pi.js";
 import type { Prerequisite, PrerequisiteFix } from "../../../packages/shared/src/app-host-protocol.js";
 import { aptFix, fixes, linuxPackages } from "./prerequisite-fixes.js";
+import type { HostMesh } from "./mesh/host.js";
 import { ConnectorSetupError } from "./protocol.js";
 import { bashPath, gitForWindowsRoot, SANDBOX_SHELL_HINT, sandboxNodePath, sandboxShellPath } from "./platform.js";
+import { hostProgram, programOnPath, windowsSystemProgram } from "./program-path.js";
 import { MXC_SDK_VERSION, mxcEntry, mxcInstallHint, windowsRuntimeDirectory } from "./sandbox-backend.js";
 import { SANDBOX_EXEC, seatbeltTools } from "./seatbelt.js";
 import { windowsBuild, windowsSandboxSupport } from "./windows-sandbox.js";
@@ -63,7 +64,7 @@ export async function checkPrerequisites(unsandboxed: boolean, experimental?: { 
     try { seatbeltTools(); } catch { tools = false; }
     result.push({ name: "Python 3 and Git from the developer tools (xcode-select --install)", ok: tools, fix: fixes.xcodeTools });
   }
-  if (unsandboxed) result.push({ name: "Git on PATH", ok: spawnSync("git", ["--version"], { stdio: "ignore", env: { PATH: process.env.PATH ?? "" } }).status === 0,
+  if (unsandboxed) result.push({ name: "Git on PATH", ok: spawnSync(hostProgram("git"), ["--version"], { stdio: "ignore", env: { PATH: process.env.PATH ?? "" } }).status === 0,
     ...(process.platform === "darwin" ? { fix: fixes.xcodeTools } : {}) });
   if (process.platform === "linux") {
     const missing = Object.entries(required).filter((_, index) => !result[index]!.ok).map(([binary]) => linuxPackages[binary]!);
@@ -217,8 +218,10 @@ export function isolationMessage(isolation: IsolationResult | undefined): string
 }
 
 export function npmPrerequisite(platform: NodeJS.Platform = process.platform, path = process.env.PATH ?? ""): Prerequisite {
-  const found = spawnSync(platform === "win32" ? "npm.cmd" : "npm", ["--version"], { stdio: "ignore", timeout: 15_000, windowsHide: true,
-    shell: platform === "win32", env: { ...process.env, PATH: path } }).status === 0;
+  const env = { ...process.env, PATH: path };
+  const npm = programOnPath(platform === "win32" ? "npm.cmd" : "npm", { env, platform });
+  const found = npm !== undefined && spawnSync(platform === "win32" ? `"${npm}"` : npm, ["--version"], { stdio: "ignore", timeout: 15_000, windowsHide: true,
+    shell: platform === "win32" ? windowsSystemProgram("cmd.exe") : false, env }).status === 0;
   return { name: "Node.js and npm on PATH, to install extensions from npm or Git", ok: found, optional: true, ...(found ? {} : { fix: fixes.node(platform) }) };
 }
 
@@ -282,8 +285,15 @@ export async function hostIsolation(experimental?: { stateDir: string }): Promis
     : { mode: "unsandboxed", sandboxPrerequisites, prerequisites: await checkPrerequisites(true) };
 }
 
-export async function savedPairing(dataDir: string, allowInsecureLoopback = false): Promise<string | undefined> {
-  return (await readConnectorState(dataDir, undefined, allowInsecureLoopback))?.controlPlaneUrl;
+export const SERVING = "This host serves Pikibun's peer-to-peer network (\"pikibun mesh --help\"), and asks no Pikibun server anything.";
+
+export async function hostNotice(mesh: Pick<HostMesh, "logs"> & { readonly nearbyPort?: number | undefined }): Promise<string> {
+  const { person, state } = await mesh.logs.me();
+  const name = typeof state.settings.name === "string" ? state.settings.name.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 100) : "";
+  const workspaces = (await mesh.logs.workspaces()).filter(item => !item.continued && item.role).length;
+  return `It is a device of ${name ? `${name}, ` : ""}person ${person}, and keeps ${workspaces} workspace${workspaces === 1 ? "" : "s"} you are in.`
+    + (workspaces ? "" : " \"pikibun mesh create NAME\" founds one; \"pikibun mesh join CODE\" joins one, or makes this host a device of an identity you already have.")
+    + (mesh.nearbyPort === undefined ? "" : ` Devices on this computer's networks find it (port ${mesh.nearbyPort}): "pikibun mesh token" shows the token that connects one of them.`);
 }
 
 export function appUnsandboxedWarning(): string {

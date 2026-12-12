@@ -13,20 +13,18 @@ function registry(published: Record<string, Published>) {
   return { asked, lookup: async (name: string, version: string) => { asked.push(`${name}@${version}`); return published[`${name}@${version}`]; } };
 }
 
-test("a server release waits for the connector it needs and for every pinned extension, as npm has them", async () => {
-  const everything = registry({ "pikibun@0.40.0": {}, "@pikibun/pi-pr-flow@0.6.0": { integrity } });
-  assert.deepEqual(await releaseProblems({ minimumConnector: "0.40.0", pins: [pin()], registry: everything.lookup }), []);
-  assert.deepEqual(everything.asked, ["pikibun@0.40.0", "@pikibun/pi-pr-flow@0.6.0"], "the connector is looked up once");
+test("a host's release waits for every extension it pins, as npm has them", async () => {
+  const everything = registry({ "@pikibun/pi-pr-flow@0.6.0": { integrity } });
+  assert.deepEqual(await releaseProblems({ pins: [pin()], registry: everything.lookup }), []);
+  assert.deepEqual(everything.asked, ["@pikibun/pi-pr-flow@0.6.0"]);
 
   const nothing = registry({});
-  const problems = await releaseProblems({ minimumConnector: "0.41.0", pins: [pin()], registry: nothing.lookup });
-  assert.equal(problems.length, 3);
-  assert.match(problems[0]!, /needs connector 0\.41\.0 .*release the connector first \(cli-v0\.41\.0\)/);
-  assert.match(problems[1]!, /@pikibun\/pi-pr-flow@0\.6\.0 .*release it first \(ext-pr-flow-v0\.6\.0\)/);
-  assert.match(problems[2]!, /pin needs connector 0\.40\.0/);
+  const problems = await releaseProblems({ pins: [pin()], registry: nothing.lookup });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /@pikibun\/pi-pr-flow@0\.6\.0 .*release it first \(ext-pr-flow-v0\.6\.0\)/);
 
-  const tampered = registry({ "pikibun@0.40.0": {}, "@pikibun/pi-pr-flow@0.6.0": { integrity: `sha512-${"B".repeat(86)}==` } });
-  const [wrong, ...rest] = await releaseProblems({ minimumConnector: "0.40.0", pins: [pin()], registry: tampered.lookup });
+  const tampered = registry({ "@pikibun/pi-pr-flow@0.6.0": { integrity: `sha512-${"B".repeat(86)}==` } });
+  const [wrong, ...rest] = await releaseProblems({ pins: [pin()], registry: tampered.lookup });
   assert.match(wrong!, /names integrity sha512-A+==, but npm has sha512-B+==/);
   assert.deepEqual(rest, []);
 });

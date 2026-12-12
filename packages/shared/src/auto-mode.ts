@@ -1,12 +1,8 @@
-import type { ConnectorInfo, LocalModelSummary } from "./connector.js";
-import { thinkingLevels, type ThinkingLevel } from "./types.js";
+import type { LocalModelSummary } from "./connector.js";
+import type { ThinkingLevel } from "./types.js";
 
 export const AUTO_MODE_SOURCE = "piki:auto-mode";
 export const AUTO_TASK_LIMIT = 32_000;
-
-export function autoModeOn(extensions: readonly { source: string; enabled: boolean }[]): boolean {
-  return extensions.some(item => item.source === AUTO_MODE_SOURCE && item.enabled);
-}
 
 export const AUTO_MODE_MODELS_SETTING = "models";
 export const AUTO_MODE_MODELS_LIMIT = 50;
@@ -40,8 +36,6 @@ export function autoModelAllowed(patterns: readonly string[] | undefined, model:
   return patterns === undefined || patterns.some(pattern => autoModelPatternMatches(pattern, model));
 }
 
-export const AUTO_MODE_SELECTION_LIMIT = 200;
-
 export interface MemberAutoModels {
   selected: string[] | null;
   workspace: string[] | null;
@@ -49,14 +43,6 @@ export interface MemberAutoModels {
 
 export function autoModelKey(model: { provider: string; modelId: string }): string {
   return `${model.provider}/${model.modelId}`;
-}
-
-export function autoModelSelected(selected: readonly string[] | null | undefined, model: { provider: string; modelId: string }): boolean {
-  return !selected || selected.includes(autoModelKey(model));
-}
-
-export function autoModelUsable(settings: { models?: readonly string[] | undefined; selected?: readonly string[] | null }, model: { provider: string; modelId: string }): boolean {
-  return autoModelAllowed(settings.models, model) && autoModelSelected(settings.selected, model);
 }
 
 export const taskComplexities = ["simple", "moderate", "complex"] as const;
@@ -142,7 +128,6 @@ export function assessTask(task: string): TaskAssessment {
 }
 
 export type ModelTier = 1 | 2 | 3;
-export const modelTierLabels: Record<ModelTier, string> = { 1: "light", 2: "standard", 3: "frontier" };
 
 const LIGHT = /\b(mini|nano|haiku|lite|small|tiny|micro|instant|flash-lite)\b/;
 const FRONTIER = /\b(opus|pro|ultra|o1|o3|o4|gpt-5|grok-4|r1|reasoner|large|max|deep-?think)\b/;
@@ -165,49 +150,6 @@ export function modelVersion(model: Pick<LocalModelSummary, "modelId">): number 
   return match ? Math.min(Number(match[1]), 100) : 0;
 }
 
-const reasons = (model: LocalModelSummary) => (model.thinkingLevels ?? []).some(level => level !== "off");
-
-const targetTier: Record<TaskComplexity, ModelTier> = { simple: 1, moderate: 2, complex: 3 };
-const targetLevel: Record<TaskComplexity, ThinkingLevel> = { simple: "low", moderate: "medium", complex: "high" };
-
-function tierCost(tier: ModelTier, complexity: TaskComplexity): number {
-  const target = targetTier[complexity];
-  return tier < target ? (target - tier) * 3 : tier - target;
-}
-
-export function autoThinkingLevel(model: LocalModelSummary, complexity: TaskComplexity): ThinkingLevel | undefined {
-  const levels = model.thinkingLevels;
-  if (!levels?.length) return undefined;
-  const wanted = targetLevel[complexity];
-  if (levels.includes(wanted)) return wanted;
-  const rank = thinkingLevels.indexOf(wanted);
-  const lower = levels.filter(level => level !== "off" && thinkingLevels.indexOf(level) <= rank)
-    .sort((a, b) => thinkingLevels.indexOf(b) - thinkingLevels.indexOf(a))[0];
-  if (lower) return lower;
-  const higher = levels.filter(level => thinkingLevels.indexOf(level) > rank).sort((a, b) => thinkingLevels.indexOf(a) - thinkingLevels.indexOf(b))[0];
-  return complexity === "simple" && levels.includes("off") ? "off" : higher ?? levels[0];
-}
-
-export function rankModels(models: readonly LocalModelSummary[], complexity: TaskComplexity): LocalModelSummary[] {
-  return models.map((model, index) => ({ model, index, cost: tierCost(modelTier(model), complexity) }))
-    .sort((a, b) => a.cost - b.cost
-      || (complexity === "complex" ? Number(reasons(b.model)) - Number(reasons(a.model)) : 0)
-      || modelVersion(b.model) - modelVersion(a.model)
-      || a.index - b.index)
-    .map(item => item.model);
-}
-
-export interface AutoChoiceInput {
-  task: string;
-  userId: string;
-  workspaceId: string;
-  hosts: readonly ConnectorInfo[];
-  working?: Readonly<Record<string, number>>;
-  usable?: (host: ConnectorInfo, model: LocalModelSummary) => boolean;
-  connectorId?: string;
-  model?: { provider: string; modelId: string };
-}
-
 export interface AutoChoice {
   connectorId: string;
   provider: string;
@@ -225,52 +167,4 @@ export interface AutoChoiceRequest {
 
 export interface AutoChoiceAnswer extends AutoChoice {
   id?: string;
-}
-
-const BUSY_PENALTY = 1.5;
-const BUSY_CAP = 6;
-
-function hostUsable(host: ConnectorInfo, input: AutoChoiceInput): boolean {
-  return host.online && !host.revokedAt && (host.ownerId === input.userId || host.workspaceIds.includes(input.workspaceId));
-}
-
-export function autoChoice(input: AutoChoiceInput): AutoChoice | undefined {
-  const assessment = assessTask(input.task);
-  const { complexity } = assessment;
-  const candidates = input.hosts.flatMap((host, index) => {
-    if (input.connectorId !== undefined && host.id !== input.connectorId) return [];
-    if (!hostUsable(host, input)) return [];
-    const models = host.models.filter(model => (!input.model || (model.provider === input.model.provider && model.modelId === input.model.modelId))
-      && (input.usable?.(host, model) ?? true));
-    const model = rankModels(models, complexity)[0];
-    if (!model) return [];
-    const own = host.ownerId === input.userId;
-    const working = Math.max(0, input.working?.[host.id] ?? 0);
-    let score = -10 * tierCost(modelTier(model), complexity) + modelVersion(model) * 0.01;
-    if (own) score += 3;
-    if (host.capabilities.unsandboxed) score -= 2;
-    else if (!host.capabilities.sandbox) score -= 1;
-    if (assessment.gpu) score += host.capabilities.gpu ? 6 : -4;
-    score -= BUSY_PENALTY * Math.min(working, BUSY_CAP);
-    return [{ host, model, own, working, score, index }];
-  });
-  const best = candidates.sort((a, b) => b.score - a.score || a.index - b.index)[0];
-  if (!best) return undefined;
-  const thinkingLevel = autoThinkingLevel(best.model, complexity);
-  const shown = assessment.signals.slice(0, 3);
-  const hostParts = [best.own ? "your host" : `${best.host.ownerName}'s host, shared here`, best.working ? "busy" : "idle"];
-  if (assessment.gpu && best.host.capabilities.gpu) hostParts.push("has a GPU");
-  if (input.connectorId === undefined && candidates.length > 1) hostParts.push(`best of ${candidates.length} hosts`);
-  return {
-    connectorId: best.host.id,
-    provider: best.model.provider,
-    modelId: best.model.modelId,
-    ...(thinkingLevel ? { thinkingLevel } : {}),
-    complexity,
-    reasons: [
-      `The task looks ${complexity}${shown.length ? ` (${shown.join(", ")})` : ""}.`,
-      `${best.host.name}: ${hostParts.join(", ")}.`,
-      `${best.model.name}: a ${modelTierLabels[modelTier(best.model)]} model${thinkingLevel ? `, with ${thinkingLevel} reasoning` : ""}.`,
-    ],
-  };
 }

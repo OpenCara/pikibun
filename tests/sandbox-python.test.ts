@@ -44,7 +44,7 @@ test("the constants the Python programs share with the connector agree", () => {
   assert.match(source("desktop.py"), new RegExp(`^SIZE_LIMITS = \\(${desktopLimits.minWidth}, ${desktopLimits.minHeight}, ${desktopLimits.maxWidth}, ${desktopLimits.maxHeight}\\)$`, "m"));
 });
 
-test("every program compiles with this host's Python", { skip: !python && "python3 is not installed" }, () => {
+test("every program compiles with this host's Python", { skip: process.platform === "win32" ? "the programs run in the Linux and macOS sandboxes, and sh names a python3 of its own on Windows" : !python && "python3 is not installed" }, () => {
   for (const [name, program] of [["helper", HELPER], ["git shim", GIT_SHIM], ["browser driver", BROWSER_DRIVER], ["service driver", SERVICE_DRIVER],
     ["desktop driver", DESKTOP_DRIVER]] as const) {
     const compiled = spawnSync(python, ["-I", "-c", "import sys; compile(sys.stdin.read(), 'program', 'exec')"], { input: program, encoding: "utf8" });

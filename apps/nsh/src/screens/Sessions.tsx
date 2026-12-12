@@ -1,12 +1,13 @@
-import { computed, Scroll, signal, Text, untracked, View } from "nsh";
-import { nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord } from "../shared";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { managesSession, nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord } from "../shared";
 import { pullRequestLabel } from "../components/PullRequest";
 import { createSessionMenu, RenameSheet } from "../components/SessionMenu";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { relativeTime } from "../lib/format";
+import { archiveMany, archiveManyError, archiveManyNotice, confirmArchiveMany, openDescendantsOfMany } from "../lib/session-actions";
 import { layout, palette, text, weight } from "../theme";
-import { TextField } from "../form";
+import { CheckControl, TextField } from "../form";
 import { Button, EmptyState, Feedback, IdentityBadge, InfoTip, Loading, Note, Row, RowMenu, rowPress, StatusDot } from "../ui";
 import { Card } from "../settings/accounts";
 import { matchesSession, sessionOwnerLabel } from "./SessionList";
@@ -18,9 +19,11 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
   const { user } = untracked(session);
   const menu = createSessionMenu();
   const query = signal("");
-  const showArchived = signal(false);
+  effect(() => data.searchArchived("sessions", Boolean(query().trim())));
+  cleanup(() => data.searchArchived("sessions", false));
+  const showArchived = () => data.archivedShown("all");
   const limits = signal<Record<string, number>>({});
-  const archivedCount = () => data.sessions().filter(item => item.status === "archived").length;
+  const archivedCount = () => data.archivedCount();
   const groups = computed(() => {
     const needle = query().trim().toLowerCase();
     const byWorkspace = new Map<string, SessionRecord[]>();
@@ -35,6 +38,37 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
     return [...byWorkspace.entries()].sort(([a], [b]) => rank(a) - rank(b))
       .map(([id, list]) => ({ id, name: data.workspaces().find(workspace => workspace.id === id)?.name ?? "Other workspace", sessions: list }));
   });
+  const selecting = signal(false);
+  const selected = signal<ReadonlySet<string>>(new Set());
+  const selectable = (record: SessionRecord) => record.status !== "archived"
+    && managesSession(user.id, record.ownerId, data.workspaces().find(workspace => workspace.id === record.workspaceId)?.role);
+  const shown = computed(() => groups().flatMap(group => nestSessions(group.sessions).slice(0, limits()[group.id] ?? PAGE_SIZE).map(item => item.session)).filter(selectable));
+  const chosen = computed(() => shown().filter(record => selected().has(record.id)).map(record => record.id));
+  const allChosen = () => shown().length > 0 && chosen().length === shown().length;
+  const toggle = (id: string) => selected.update(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const startSelecting = () => { menu.action.clear(); selected.set(new Set()); selecting.set(true); };
+  const stopSelecting = () => { selecting.set(false); selected.set(new Set()); };
+  async function archiveChosen() {
+    const ids = untracked(chosen);
+    if (!ids.length || untracked(menu.action.busy)) return;
+    const sessions = untracked(data.sessions);
+    const choice = await confirmArchiveMany(ids.length, openDescendantsOfMany(sessions, ids).length);
+    if (!choice) return;
+    let notice = "";
+    await menu.action.run(async () => {
+      const result = await archiveMany(sessions, ids, choice);
+      data.refreshSessions();
+      selected.set(new Set(result.failed.map(item => item.id)));
+      if (!result.failed.length) selecting.set(false);
+      const failure = archiveManyError(result);
+      if (failure) throw new Error(failure);
+      notice = archiveManyNotice(result);
+    }, () => notice);
+  }
   return (
     <View testID="sessions-screen" style={{ flex: 1 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, paddingVertical: 8, paddingHorizontal: 16 }}>
@@ -47,12 +81,27 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
         <View style={{ flex: 1 }} />
         <If when={archivedCount() > 0}>
           <Button small variant="ghost" icon="archive" testID="sessions-archived" label={showArchived() ? "Hide archived" : `Show archived (${archivedCount()})`}
-            onPress={() => showArchived.update(value => !value)} />
+            onPress={() => data.showArchived("all", !showArchived())} />
+        </If>
+        <If when={!selecting()}>
+          <Button small variant="ghost" icon="check" testID="sessions-select" label="Select" disabled={!data.sessions().some(selectable)} onPress={startSelecting} />
         </If>
         <Button small variant="outline" label="Open by ID" onPress={props.onOpenById} />
       </View>
+      <If when={selecting()}>
+        <View testID="sessions-selection" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: 16,
+          borderTopWidth: 1, borderBottomWidth: 1, borderColor: palette().border, backgroundColor: palette().hover }}>
+          <Text testID="sessions-selected-count" style={{ fontSize: text.body, color: palette().text }}>{chosen().length === 0 ? "Select sessions to archive" : `${chosen().length} selected`}</Text>
+          <View style={{ flex: 1 }} />
+          <Button small variant="ghost" testID="sessions-select-all" label={allChosen() ? "Select none" : "Select all"} disabled={!shown().length || menu.action.busy()}
+            onPress={() => selected.set(allChosen() ? new Set() : new Set(shown().map(record => record.id)))} />
+          <Button small variant="danger" icon="archive" testID="sessions-archive-selected" label={chosen().length ? `Archive (${chosen().length})` : "Archive"}
+            busy={menu.action.busy()} disabled={!chosen().length} onPress={() => void archiveChosen()} />
+          <Button small variant="outline" testID="sessions-select-cancel" label="Cancel" disabled={menu.action.busy()} onPress={stopSelecting} />
+        </View>
+      </If>
       <If when={!data.sessionsLoading()} else={<Loading />}>
-        <If when={data.sessions().length} else={<EmptyState title="No sessions yet" action={<Button variant="ghost" label="Start a session" onPress={props.onNew} />} />}>
+        <If when={data.sessions().length || archivedCount()} else={<EmptyState title="No sessions yet" action={<Button variant="ghost" label="Start a session" onPress={props.onNew} />} />}>
           <Scroll style={{ flex: 1 }} contentStyle={{ gap: 32, width: "100%", maxWidth: layout.content, alignSelf: "center", paddingHorizontal: 24, paddingTop: 16, paddingBottom: 48 }}>
             <TextField testID="sessions-search" value={query()} onChange={value => query.set(value)} placeholder="Search sessions" accessibilityLabel="Search sessions by title or owner" />
             <If when={!menu.renaming() && (menu.action.error() || menu.action.notice())}>
@@ -74,10 +123,18 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
                             const record = () => item().session;
                             const status = () => sessionStatus(record());
                             const owner = () => sessionOwnerLabel(record(), user.id) || "Yours";
+                            const canSelect = () => selecting() && selectable(record());
+                            const open = () => {
+                              if (!selecting()) props.onOpen(record().id);
+                              else if (selectable(record()) && !menu.action.busy()) toggle(record().id);
+                            };
                             return (
                               <RowMenu items={() => menu.items(record())} testID={`sessions-menu-${record().id}`}>
-                                <Row testID={`sessions-row-${record().id}`} chevron onPress={rowPress(() => props.onOpen(record().id))}
-                                  leading={<StatusDot tone={status().tone} label={status().label ?? record().status} />}
+                                <Row testID={`sessions-row-${record().id}`} chevron={!selecting()} onPress={rowPress(open)}
+                                  leading={<If when={canSelect()} else={<StatusDot tone={status().tone} label={status().label ?? record().status} />}>
+                                    <CheckControl testID={`sessions-check-${record().id}`} label={`Select ${record().title}`} checked={selected().has(record().id)}
+                                      disabled={menu.action.busy()} onChange={() => toggle(record().id)} />
+                                  </If>}
                                   title={`${item().depth > 0 ? `${"  ".repeat(item().depth - 1)}↳ ` : ""}${record().title}`}
                                   hint={`${status().label ? `${status().label} · ` : ""}${record().tunnel ? "Online · " : ""}${record().pullRequest
                                     ? `${pullRequestLabel(record().pullRequest!)}${record().pullRequest!.state ? ` ${pullRequestStateLabels[record().pullRequest!.state!]}` : ""} · ` : ""}${owner()} · ${relativeTime(record().createdAt)}`} />

@@ -287,8 +287,7 @@ test("code mode runs in every session, and its scripts' calls run as the model's
   };
   const assistant = async () => (await session.view()).entries.filter(entry => entry.role === "assistant").map(entry => entry.text).at(-1);
 
-  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@1.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"],
-    unavailable: [{ source: "piki:browser", tools: ["browser"], reason: "on-host" }] });
+  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@1.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"] });
   await send("hello");
   await idle();
   assert.ok(offered[0]!.includes("codemode") && offered[0]!.includes("shout"), offered[0]!.join());

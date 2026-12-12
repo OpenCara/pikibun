@@ -10,7 +10,8 @@ import socket
 import subprocess
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+import urllib.parse
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 OUTPUT = 'browser-output'
 KEPT = 30
@@ -38,6 +39,28 @@ GPU_FLAGS = [
     '--enable-gpu', '--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan',
     '--disable-vulkan-surface', '--enable-unsafe-webgpu',
 ]
+HOST_SANDBOX_HINT = (" (Chromium couldn't start its own sandbox, which confines the pages it opens on the host: on Ubuntu 23.10 and later "
+                     "AppArmor keeps a program without a profile of its own from making user namespaces, so use the distribution's chromium "
+                     'or Google Chrome, which have one, or have the host\'s owner give this Chromium a profile)')
+REAPER_SOURCE = r'''
+import os, signal, sys, time
+groups = set()
+for line in sys.stdin:
+    line = line.strip()
+    if line.startswith('-') and line[1:].isdigit():
+        groups.discard(int(line[1:]))
+    elif line.isdigit():
+        groups.add(int(line))
+for sent in (signal.SIGTERM, signal.SIGKILL):
+    for group in list(groups):
+        try:
+            os.killpg(group, sent)
+        except OSError:
+            groups.discard(group)
+    if not groups:
+        break
+    time.sleep(3)
+'''
 GPU_START_SECONDS = 10
 GPU_LOG = 'pikibun-browser-chrome-gpu.log'
 SOFTWARE_RENDERERS = ('swiftshader', 'llvmpipe', 'lavapipe', 'softpipe', 'software')
@@ -182,6 +205,15 @@ def bounded(text: Any, limit: int = MAX_ENTRY) -> str:
     return value if len(value) <= limit else value[:limit - 1] + '\u2026'
 
 
+def proxy_parts(proxy: str) -> Tuple[str, Optional[Tuple[str, str]]]:
+    parts = urllib.parse.urlsplit(proxy)
+    if parts.username is None or not parts.hostname:
+        return proxy, None
+    host = '[' + parts.hostname + ']' if ':' in parts.hostname else parts.hostname
+    server = (parts.scheme or 'http') + '://' + host + (':%d' % parts.port if parts.port else '')
+    return server, (urllib.parse.unquote(parts.username), urllib.parse.unquote(parts.password or ''))
+
+
 def high_fd(fd: int) -> int:
     moved = fcntl.fcntl(fd, fcntl.F_DUPFD, 10)
     os.close(fd)
@@ -202,21 +234,27 @@ def fonts_config() -> Optional[str]:
     return path
 
 
-def chrome_flags(gpu: bool) -> List[str]:
+def chrome_flags(gpu: bool, host: bool = False) -> List[str]:
+    flags = [flag for flag in CHROME_FLAGS if not (host and flag == '--no-sandbox')]
     if not gpu:
-        return list(CHROME_FLAGS)
-    return [flag for flag in CHROME_FLAGS if flag != '--disable-gpu'] + GPU_FLAGS
+        return flags
+    return [flag for flag in flags if flag != '--disable-gpu'] + GPU_FLAGS
 
 
 class Chrome:
-    def __init__(self, executable: str, profile: str, viewport: Tuple[int, int], log: str, deadline: float, gpu: bool = False):
+    def __init__(self, executable: str, profile: str, viewport: Tuple[int, int], log: str, deadline: float, gpu: bool = False,
+                 host: Optional[str] = None):
         self.deadline = deadline
+        self.host = host is not None
         self.started = time.monotonic()
         self.answered = False
         self.next_id = 0
         self.buffer = b''
         self.events: List[Dict[str, Any]] = []
         self.handlers: List[Callable[[Dict[str, Any]], None]] = []
+        self.unawaited: Set[int] = set()
+        self.proxy_credentials: Optional[Tuple[str, str]] = None
+        self.challenged: Set[str] = set()
         commands_read, commands_write = (high_fd(fd) for fd in os.pipe())
         answers_read, answers_write = (high_fd(fd) for fd in os.pipe())
         for name in ('SingletonLock', 'SingletonSocket', 'SingletonCookie'):
@@ -227,17 +265,18 @@ class Chrome:
         env = dict(os.environ)
         env['DBUS_SESSION_BUS_ADDRESS'] = 'unix:path=/nonexistent/pikibun-no-bus'
         env['DBUS_SYSTEM_BUS_ADDRESS'] = 'unix:path=/nonexistent/pikibun-no-bus'
-        fonts = fonts_config()
+        fonts = None if self.host else fonts_config()
         if fonts:
             env['FONTCONFIG_FILE'] = fonts
-        work = os.path.join(env.get('TMPDIR') or os.path.join(env.get('HOME', '.'), '.tmp'), 'pikibun-browser')
+        work = os.path.join(host or env.get('TMPDIR') or os.path.join(env.get('HOME', '.'), '.tmp'), 'pikibun-browser')
         os.makedirs(work, exist_ok=True)
         if os.path.isdir('/proc/self/cwd'):
             env['TMPDIR'] = '/proc/self/cwd'
         proxy = os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy')
-        flags = chrome_flags(gpu) + ['--user-data-dir=' + profile, '--window-size=%d,%d' % viewport]
+        flags = chrome_flags(gpu, self.host) + ['--user-data-dir=' + profile, '--window-size=%d,%d' % viewport]
         if proxy:
-            flags.append('--proxy-server=' + proxy)
+            server, self.proxy_credentials = proxy_parts(proxy)
+            flags.append('--proxy-server=' + server)
 
         def child() -> None:
             os.dup2(commands_read, 3)
@@ -245,8 +284,8 @@ class Chrome:
 
         self.log = open(log, 'wb')
         try:
-            self.process = subprocess.Popen([executable] + flags + ['about:blank'], stdin=subprocess.DEVNULL, stdout=self.log,
-                                            stderr=self.log, env=env, cwd=work, preexec_fn=child, pass_fds=(3, 4), start_new_session=True)
+            self.process = reaped(subprocess.Popen([executable] + flags + ['about:blank'], stdin=subprocess.DEVNULL, stdout=self.log,
+                                                   stderr=self.log, env=env, cwd=work, preexec_fn=child, pass_fds=(3, 4), start_new_session=True))
         except OSError as error:
             raise BrowserError('cannot start ' + executable + ': ' + (error.strerror or str(error))) from error
         finally:
@@ -271,22 +310,64 @@ class Chrome:
             raw, self.buffer = self.buffer.split(b'\0', 1)
             message = json.loads(raw.decode('utf-8', 'replace'))
             if 'id' in message:
-                self.events.append(message)
+                if message['id'] in self.unawaited:
+                    self.unawaited.discard(message['id'])
+                else:
+                    self.events.append(message)
             else:
                 for handler in self.handlers:
                     handler(message)
         return True
 
-    def send(self, method: str, params: Optional[Dict[str, Any]] = None, session: Optional[str] = None, timeout: float = 30) -> Dict[str, Any]:
+    def write(self, method: str, params: Optional[Dict[str, Any]], session: Optional[str]) -> int:
         self.next_id += 1
-        ident = self.next_id
-        message: Dict[str, Any] = {'id': ident, 'method': method, 'params': params or {}}
+        message: Dict[str, Any] = {'id': self.next_id, 'method': method, 'params': params or {}}
         if session:
             message['sessionId'] = session
         data = json.dumps(message).encode() + b'\0'
-        while data:
-            written = os.write(self.writer, data)
-            data = data[written:]
+        try:
+            while data:
+                written = os.write(self.writer, data)
+                data = data[written:]
+        except BrokenPipeError as error:
+            gone = True
+            try:
+                self.process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                gone = False
+            if not gone:
+                raise
+            raise BrowserError('the browser closed: ' + self.tail() + self.sandbox_hint()) from error
+        return self.next_id
+
+    def post(self, method: str, params: Optional[Dict[str, Any]] = None, session: Optional[str] = None) -> None:
+        self.unawaited.add(self.write(method, params, session))
+
+    def authenticate_proxy(self) -> None:
+        if self.proxy_credentials is None:
+            return
+        self.handlers.append(self.proxy_event)
+        self.send('Fetch.enable', {'handleAuthRequests': True, 'patterns': [{'urlPattern': '*'}]})
+
+    def proxy_event(self, message: Dict[str, Any]) -> None:
+        if message.get('sessionId'):
+            return
+        method = message.get('method')
+        params = message.get('params', {})
+        if method == 'Fetch.requestPaused':
+            self.post('Fetch.continueRequest', {'requestId': params['requestId']})
+        elif method == 'Fetch.authRequired':
+            ident = params['requestId']
+            if params.get('authChallenge', {}).get('source') == 'Proxy' and self.proxy_credentials and ident not in self.challenged:
+                self.challenged.add(ident)
+                username, password = self.proxy_credentials
+                answer = {'response': 'ProvideCredentials', 'username': username, 'password': password}
+            else:
+                answer = {'response': 'CancelAuth' if params.get('authChallenge', {}).get('source') == 'Proxy' else 'Default'}
+            self.post('Fetch.continueWithAuth', {'requestId': ident, 'authChallengeResponse': answer})
+
+    def send(self, method: str, params: Optional[Dict[str, Any]] = None, session: Optional[str] = None, timeout: float = 30) -> Dict[str, Any]:
+        ident = self.write(method, params, session)
         if self.remaining(timeout) <= 0:
             raise BrowserError(OUT_OF_TIME)
         until = time.monotonic() + self.remaining(timeout)
@@ -300,10 +381,14 @@ class Chrome:
             left = until - time.monotonic()
             if left <= 0:
                 if not self.answered:
-                    raise BrowserError('Chromium did not answer within %d seconds of starting: %s' % (round(time.monotonic() - self.started), self.tail()))
+                    raise BrowserError('Chromium did not answer within %d seconds of starting: %s%s' % (round(time.monotonic() - self.started), self.tail(),
+                                                                                                         self.sandbox_hint()))
                 raise BrowserError(OUT_OF_TIME if time.monotonic() >= self.deadline else method + ' took too long')
             if not self.pump(left):
-                raise BrowserError('the browser closed: ' + self.tail())
+                raise BrowserError('the browser closed: ' + self.tail() + self.sandbox_hint())
+
+    def sandbox_hint(self) -> str:
+        return HOST_SANDBOX_HINT if self.host and 'sandbox' in self.tail().lower() else ''
 
     def tail(self) -> str:
         try:
@@ -322,8 +407,11 @@ class Chrome:
             pass
         try:
             self.process.wait(timeout=wait)
+            if self.host:
+                stop_group(self.process)
         except subprocess.TimeoutExpired:
             stop_group(self.process)
+        forget(self.process)
         for fd in (self.reader, self.writer):
             try:
                 os.close(fd)
@@ -332,17 +420,70 @@ class Chrome:
         self.log.close()
 
 
+def group_alive(pid: int) -> bool:
+    try:
+        os.killpg(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def stop_group(process: 'subprocess.Popen[bytes]') -> None:
     for sent in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(process.pid, sent)
         except OSError:
+            break
+        until = time.monotonic() + 2
+        while time.monotonic() < until:
+            try:
+                process.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                continue
+            if not group_alive(process.pid):
+                break
+            time.sleep(0.1)
+        if not group_alive(process.pid):
+            break
+    if not group_alive(process.pid):
+        forget(process)
+
+
+class Reaper:
+    def __init__(self) -> None:
+        self.process = subprocess.Popen([sys.executable, '-I', '-c', REAPER_SOURCE], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def tell(self, line: str) -> None:
+        stream = self.process.stdin
+        if stream is None:
             return
         try:
-            process.wait(timeout=2)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+            stream.write((line + '\n').encode('ascii'))
+            stream.flush()
+        except (OSError, ValueError):
+            pass
+
+    def close(self) -> None:
+        if self.process.stdin is not None:
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass
+
+
+REAPERS: List[Reaper] = []
+
+
+def reaped(process: 'subprocess.Popen[bytes]') -> 'subprocess.Popen[bytes]':
+    for reaper in REAPERS:
+        reaper.tell(str(process.pid))
+    return process
+
+
+def forget(process: 'subprocess.Popen[bytes]') -> None:
+    for reaper in REAPERS:
+        reaper.tell('-' + str(process.pid))
 
 
 class Page:
@@ -359,6 +500,7 @@ class Page:
         self.frame = ''
         self.session = ''
         chrome.handlers.append(self.event)
+        chrome.authenticate_proxy()
         targets = chrome.send('Target.getTargets')['targetInfos']
         page = next((target for target in targets if target.get('type') == 'page'), None)
         target = page['targetId'] if page else chrome.send('Target.createTarget', {'url': 'about:blank'})['targetId']
@@ -446,7 +588,7 @@ class Page:
         self.status = None
         answer = self.send('Page.navigate', {'url': url}, timeout)
         if answer.get('errorText'):
-            raise BrowserError('cannot open ' + url + ': ' + answer['errorText'] + proxy_hint(answer['errorText']))
+            raise BrowserError('cannot open ' + url + ': ' + answer['errorText'] + proxy_hint(answer['errorText'], self.chrome.host))
         self.loading = bool(answer.get('loaderId'))
         self.settle(timeout)
 
@@ -506,13 +648,13 @@ def gpu_renderer(chrome: Chrome) -> str:
 
 
 def open_browser(executable: str, profile: str, viewport: Tuple[int, int], temporary: str, deadline: float,
-                 gpu: bool) -> Tuple[Chrome, Optional[Dict[str, Any]]]:
+                 gpu: bool, host: Optional[str] = None) -> Tuple[Chrome, Optional[Dict[str, Any]]]:
     state: Optional[Dict[str, Any]] = None
     if gpu:
         left = deadline - time.monotonic()
         seconds = max(3.0, min(GPU_START_SECONDS, left / 3))
         log = os.path.join(temporary, GPU_LOG)
-        chrome = Chrome(executable, profile, viewport, log, min(deadline, time.monotonic() + seconds), True)
+        chrome = Chrome(executable, profile, viewport, log, min(deadline, time.monotonic() + seconds), True, host)
         try:
             chrome.send('Target.getTargets')
             renderer = gpu_renderer(chrome)
@@ -526,14 +668,18 @@ def open_browser(executable: str, profile: str, viewport: Tuple[int, int], tempo
             chrome.close(1)
             state = {'in_use': False, 'note': 'Chromium could not render with the GPU the host lends (' + reason
                      + '), so this call rendered in software, as on a host that lends none. Its output from that start is in ' + log + '.'}
-    return Chrome(executable, profile, viewport, os.path.join(temporary, 'pikibun-browser-chrome.log'), deadline), state
+    return Chrome(executable, profile, viewport, os.path.join(temporary, 'pikibun-browser-chrome.log'), deadline, False, host), state
 
 
-def proxy_hint(error: str) -> str:
+def proxy_hint(error: str, host: bool = False) -> str:
     if error in ('net::ERR_TUNNEL_CONNECTION_FAILED', 'net::ERR_PROXY_CONNECTION_FAILED', 'net::ERR_HTTP_RESPONSE_CODE_FAILURE'):
+        if host:
+            return " (the host's network refused it: its proxy, set in HTTPS_PROXY, didn't take the request)"
         return (" (the session's network goes through its proxy, which refuses hosts the workspace's network access doesn't allow, "
                 'and plain http:// outside the sandbox)')
     if error == 'net::ERR_CONNECTION_REFUSED':
+        if host:
+            return ' (nothing listens there: start the server in the same call, with serve)'
         return ' (nothing listens there: a local server runs only within the same call, started with serve)'
     return ''
 
@@ -652,7 +798,7 @@ def log_tail(path: str, limit: int = 3000) -> str:
         return ''
 
 
-def serve_launch(spec: Dict[str, Any], node_bin: Optional[str]) -> Tuple[List[str], str, Dict[str, str]]:
+def serve_launch(spec: Dict[str, Any], node_bin: Optional[str], desktop: str = DESKTOP) -> Tuple[List[str], str, Dict[str, str]]:
     program = spec['program']
     directory = os.path.abspath(spec.get('directory') or '.')
     env = dict(os.environ)
@@ -673,25 +819,30 @@ def serve_launch(spec: Dict[str, Any], node_bin: Optional[str]) -> Tuple[List[st
         name, value = item.split('=', 1)
         env[name] = value
     env['PATH'] = ':'.join(first + [os.environ.get('PATH') or '/usr/bin:/bin', '/usr/local/bin'])
-    return serve_desktop(spec, [program] + [str(arg) for arg in spec.get('args') or []]), directory, env
+    return serve_desktop(spec, [program] + [str(arg) for arg in spec.get('args') or []], desktop), directory, env
 
 
-def serve_desktop(spec: Dict[str, Any], argv: List[str]) -> List[str]:
+def serve_desktop(spec: Dict[str, Any], argv: List[str], desktop: str = DESKTOP) -> List[str]:
     screen = spec.get('desktop')
     if screen is None:
         return argv
     if not isinstance(screen, dict) or type(screen.get('width')) is not int or type(screen.get('height')) is not int:
         raise BrowserError('serve.desktop is {width, height}')
-    if not os.path.isfile(DESKTOP):
+    if not os.path.isfile(desktop):
         raise BrowserError('this sandbox has no desktop helper: the host\'s connector is older than desktops')
-    return [DESKTOP, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
+    return [sys.executable or 'python3', '-I', desktop, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
 
 
-def serve(spec: Dict[str, Any], node_bin: Optional[str], log: str, deadline: float) -> 'subprocess.Popen[bytes]':
-    args, directory, env = serve_launch(spec, node_bin)
+def serve(spec: Dict[str, Any], node_bin: Optional[str], log: str, deadline: float, desktop: str = DESKTOP,
+          host: bool = False) -> 'subprocess.Popen[bytes]':
+    args, directory, env = serve_launch(spec, node_bin, desktop)
+    if host and port_open(spec['port']):
+        raise BrowserError('port %d already answers on this host before serve starts: another program listens there, '
+                           'perhaps another session\'s server, so serve on a free port' % spec['port'])
     with open(log, 'wb') as output:
         try:
-            process = subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
+            process = reaped(subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                                              start_new_session=True))
         except OSError as error:
             raise BrowserError('serve could not start %s: %s' % (args[0], error.strerror or error)) from error
     wait = spec.get('timeout_seconds', 60)
@@ -737,7 +888,9 @@ def main() -> int:
     node_bin = None
     seconds = 30
     gpu = False
-    while args and args[0] == '--gpu' or len(args) > 1 and args[0] in ('--chrome', '--time-limit', '--node-bin'):
+    host: Optional[str] = None
+    desktop = DESKTOP
+    while args and args[0] == '--gpu' or len(args) > 1 and args[0] in ('--chrome', '--time-limit', '--node-bin', '--host', '--desktop'):
         if args[0] == '--gpu':
             gpu = True
             args = args[1:]
@@ -746,11 +899,16 @@ def main() -> int:
             executable = args[1]
         elif args[0] == '--node-bin':
             node_bin = args[1]
+        elif args[0] == '--host':
+            host = os.path.abspath(args[1])
+        elif args[0] == '--desktop':
+            desktop = args[1]
         else:
             seconds = int(args[1])
         args = args[2:]
     if len(args) != 1 or not executable:
-        print(json.dumps({'error': "usage: pikibun-browser --chrome <chromium> [--time-limit <seconds>] [--node-bin <directory>] [--gpu] '<request as JSON>'"}))
+        print(json.dumps({'error': "usage: pikibun-browser --chrome <chromium> [--time-limit <seconds>] [--node-bin <directory>] [--gpu] "
+                                   "[--host <state directory>] [--desktop <desktop driver>] '<request as JSON>'"}))
         return 2
     started = time.monotonic()
     deadline = started + max(5, seconds - 5)
@@ -762,10 +920,10 @@ def main() -> int:
     os.makedirs(OUTPUT, exist_ok=True)
     now = time.time()
     stamp = time.strftime('%Y%m%d-%H%M%S', time.gmtime(now)) + '-%03d' % int(now % 1 * 1000)
-    home = os.environ.get('XDG_CACHE_HOME') or os.path.join(os.environ.get('HOME', '.'), '.cache')
+    home = host or os.environ.get('XDG_CACHE_HOME') or os.path.join(os.environ.get('HOME', '.'), '.cache')
     profile = os.path.join(home, 'pikibun-browser', 'profile')
     os.makedirs(profile, exist_ok=True)
-    temporary = os.environ.get('TMPDIR') or os.path.join(os.environ.get('HOME', '.'), '.tmp')
+    temporary = os.path.join(host, 'tmp') if host else os.environ.get('TMPDIR') or os.path.join(os.environ.get('HOME', '.'), '.tmp')
     os.makedirs(temporary, exist_ok=True)
     url = request.get('url') or last_url()
     report: Dict[str, Any] = {'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)), 'request': request}
@@ -774,10 +932,12 @@ def main() -> int:
     server = None
     chrome = None
     page = None
+    if host is not None:
+        REAPERS.append(Reaper())
     try:
         if request.get('serve'):
-            server = serve(request['serve'], node_bin, os.path.join(temporary, 'pikibun-browser-serve.log'), deadline)
-        chrome, rendering = open_browser(executable, profile, size, temporary, deadline, gpu)
+            server = serve(request['serve'], node_bin, os.path.join(temporary, 'pikibun-browser-serve.log'), deadline, desktop, host is not None)
+        chrome, rendering = open_browser(executable, profile, size, temporary, deadline, gpu, host)
         if rendering:
             report['gpu'] = rendering
         page = Page(chrome, size)
@@ -833,6 +993,8 @@ def main() -> int:
         output = log_tail(os.path.join(temporary, 'pikibun-browser-serve.log'), 2000)
         if output:
             report['serve_output'] = output
+    for reaper in REAPERS:
+        reaper.close()
     report['seconds'] = round(time.monotonic() - started, 1)
     with open(os.path.join(OUTPUT, stamp + '.json'), 'w') as handle:
         json.dump(report, handle, ensure_ascii=False, indent=1)

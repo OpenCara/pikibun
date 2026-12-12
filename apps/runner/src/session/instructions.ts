@@ -36,13 +36,14 @@ export interface InstructionsInput {
   nodeBin: boolean;
   codemode: boolean;
   browser: boolean;
+  onHost?: boolean;
   sudo?: boolean;
   hostDirectory?: string;
   skills?: readonly Skill[];
   memory?: WorkspaceMemoryPrompt;
 }
 
-export const sudoInstructions = "This session runs on its host itself, as its owner, in their private workspace. To run a command as root, "
+export const sudoInstructions = "This session runs on its host itself, as its owner, who alone works in it. To run a command as root, "
   + "use sudo -A (--askpass), from any tool that runs a program, such as python {program: \"python3\", args: [\"-c\", "
   + "\"import subprocess; subprocess.run([\\\"sudo\\\", \\\"-A\\\", \\\"apt-get\\\", \\\"install\\\", \\\"-y\\\", \\\"make\\\"], check=True)\"]}: "
   + "sudo then asks the host's owner for their password in Pikibun, in a box of its own beside the chat, showing them the command, "
@@ -134,9 +135,11 @@ export function agentInstructions(input: InstructionsInput): string {
     + "with path, glob and context) and read with offset and limit (just the lines around a match) rather than reading whole files: "
     + "their output is already bounded.";
   if (input.tools.includes("find")) instructions += "\n\nTo find files by name, use find with a glob (*.ts, src/**/*.spec.ts) rather than listing directories one by one.";
-  if (input.tools.includes("show_image")) instructions += "\n\nTo show the person an image, a video or a sound file in the worktree, put it in your reply "
-    + "as Markdown with its worktree path, on a line of its own: ![What it shows](out/demo.mp4). The chat shows images (PNG, JPEG, GIF, WebP), and plays videos "
-    + "(MP4, MOV, WebM, Ogg) and audio (MP3, M4A, AAC, WAV, Ogg, Opus, FLAC) in a player. To look at an image yourself as well, call show_image with its file: "
+  if (input.tools.includes("show_image")) instructions += "\n\nTo show the person an image, a video, a sound file or a 3D model in the worktree, put it in your reply "
+    + "as Markdown with its worktree path, on a line of its own: ![What it shows](out/demo.mp4). The chat shows images (PNG, JPEG, GIF, WebP), plays videos "
+    + "(MP4, MOV, WebM, Ogg) and audio (MP3, M4A, AAC, WAV, Ogg, Opus, FLAC) in a player, and shows 3D models (GLB and glTF, OBJ, FBX, STL, PLY, DAE, 3MF, "
+    + "USDZ, 3DS, WRL) in a viewer the person can turn and zoom, with the files a model names (a glTF's .bin and textures, an OBJ's .mtl) beside it. "
+    + "To look at an image yourself as well, call show_image with its file: "
     + "it appears in the chat and reaches you as an image. An image from an https link may not load in the chat: download it into the worktree first.";
   if (mode !== "ask" && input.tools.includes("move_file")) instructions += "\n\nTo move, copy or delete files and directories, "
     + "use move_file, copy_file and delete_file (write makes the directories it needs).";
@@ -169,14 +172,15 @@ export function agentInstructions(input: InstructionsInput): string {
   }) : "";
   if (github) instructions += `\n\n${github}`;
   if (mode !== "ask" && input.browser && input.tools.includes("browser") && !off.has("browser")) instructions += "\n\nTo look at or test a web page, "
-    + "use the browser tool, a headless Chromium in the sandbox that answers with a screenshot, the page's text and its interactive elements: "
-    + "browser {url: \"https://example.com/\"}, or for the web app you work on, serve it in the same call, as each call is its own sandboxed command: "
+    + `use the browser tool, a headless Chromium ${input.onHost ? "on this host" : "in the sandbox"} that answers with a screenshot, the page's text and its interactive elements: `
+    + `browser {url: "https://example.com/"}, or for the web app you work on, serve it in the same call, as each call is its own ${input.onHost
+      ? "command, on a port nothing else on the host listens on" : "sandboxed command"}: `
     + "browser {serve: {program: \"pnpm\", args: [\"dev\", \"--port\", \"5173\"], directory: \"<name>\", port: 5173}, url: \"http://localhost:5173/\", "
     + "actions: [{action: \"click\", selector: \"text=Sign in\"}, {action: \"type\", selector: \"#email\", text: \"a@example.com\", submit: true}]}. "
     + "Use the selectors its answer lists.";
   else if (mode !== "ask" && browserUnavailable) instructions += `\n\nThis session has no browser tool: ${browserUnavailableText(browserUnavailable)} `
     + "If you're asked to look at or test a web page, say so, and use what you have instead (fetching it, or running its tests).";
-  if (mode !== "ask" && input.browser) instructions += "\n\nThis host's Chromium is at $CHROME_BIN, also in $PUPPETEER_EXECUTABLE_PATH, which Puppeteer reads itself. "
+  if (mode !== "ask" && input.browser && !input.onHost) instructions += "\n\nThis host's Chromium is at $CHROME_BIN, also in $PUPPETEER_EXECUTABLE_PATH, which Puppeteer reads itself. "
     + "Point scripts and test runners that start a browser themselves (Playwright, Selenium, Karma) at it, and launch it with --no-sandbox, "
     + "since Chrome's own sandbox can't start inside this one, which is the boundary: in Python Playwright, "
     + "p.chromium.launch(executable_path=os.environ[\"CHROME_BIN\"], args=[\"--no-sandbox\"]). "
@@ -184,8 +188,12 @@ export function agentInstructions(input: InstructionsInput): string {
   if (mode === "write" && input.tools.includes("tunnel") && !off.has("tunnel")) instructions += "\n\nTo put the web app you work on online "
     + "at a public https:// address, so people can open it in a browser or on a phone, use the tunnel tool: "
     + "tunnel {action: \"start\", serve: {program: \"pnpm\", args: [\"preview\", \"--port\", \"4173\"], directory: \"<name>\", port: 4173}} runs the server "
-    + "in the sandbox as a service that keeps running after the call, and answers with its address once Cloudflare gave it one. "
-    + "Have the server listen on that port on localhost and accept any Host header (Vite: --host and server.allowedHosts). "
+    + `${input.onHost ? "on this host, on a port nothing else there listens on," : "in the sandbox"} as a service`
+    + " that keeps running after the call, and answers with its address once Cloudflare gave it one. "
+    + (input.onHost
+      ? "Have the server listen on that port on 127.0.0.1 only, not on every interface, which would open it to the host's network, "
+        + "and accept any Host header (Vite: --host 127.0.0.1 and server.allowedHosts: true). "
+      : "Have the server listen on that port on localhost and accept any Host header (Vite: --host and server.allowedHosts). ")
     + "It starts only for the host's owner or a member they granted host commands, and replaces the one online. tunnel {action: \"status\"} gives the address, "
     + "whether it is connected and the server's last output; tunnel {action: \"stop\"} takes it offline. Stop it once it isn't needed.";
   else if (mode === "write" && tunnelUnavailable) instructions += `\n\nThis session has no tunnel tool: ${tunnelUnavailableText(tunnelUnavailable)} `

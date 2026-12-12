@@ -1,5 +1,7 @@
 # Design: sessions that use plain Git through a host egress proxy
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 > Approvals were removed: nothing in a session waits for a person's approval any more. A call runs, as [What a session may do](../approvals.md) describes, or is refused. What this document says about approval cards, permission requests and Auto-approve describes the design before that.
 
 Status: implemented: phases 1 (the egress proxy and Git relay), 2 (clone sessions), 3 (the host cache for clones), 4
@@ -443,7 +445,7 @@ audited as `repository.lfs.updated`; the setting is in `WorkspaceRepository.lfs`
   or ended later shows). A member holding a grant there runs commands without the limits the host lacks, as its owner
   does in their own sessions, decided like host commands (`unboundedShellGrants`).
 - **Pinned sessions are read-only** (`frozenSession`: not a clone session, with pins). Every runner request but `view`,
-  `events`, `create`, `restart` and `stop` (which open it to show its history, and end work) is refused
+  `create`, `restart` and `stop` (which open it to show its history, and end work) is refused
   (`session_frozen`), and so are push credentials, GitHub comments and merges, restores of their backups and moves.
   Opening one ends whatever it had queued or at work, and the cards waiting on decisions, as `interrupted`. Their transcript, approvals, backups (to download) and exports stay available; the session
   record says `frozen`, and the web and mobile apps offer nothing that would be refused.

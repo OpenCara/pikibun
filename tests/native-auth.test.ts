@@ -4,7 +4,7 @@ import { app } from "../apps/server/src/index.js";
 import type { Env } from "../apps/server/src/types.js";
 import { sha256 } from "../packages/shared/src/crypto.js";
 import type { NativeSignIn, SignedInDevice } from "../packages/shared/src/types.js";
-import { testDatabase } from "./helpers/control-plane.js";
+import { testDatabase } from "./helpers/accounts.js";
 
 const origin = "http://localhost:8787";
 const testSecret = "native-auth-test-secret-not-for-deployment";
@@ -15,8 +15,8 @@ async function fixture(t: TestContext) {
   const { db, sqlite } = await testDatabase();
   t.after(() => db.close());
   const env: Env = { DB: db, APP_ORIGIN: origin, TEST_AUTH_ENABLED: "true", TEST_AUTH_SECRET: testSecret,
-    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(), RUNNER_SHARED_SECRET: "r".repeat(43),
-    VAULT_KEY: Buffer.alloc(32, 7).toString("base64url"), GITHUB_CLIENT_ID: "native-client", GITHUB_CLIENT_SECRET: "native-secret" };
+    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(),
+    GITHUB_CLIENT_ID: "native-client", GITHUB_CLIENT_SECRET: "native-secret" };
   const github: string[] = [];
   let denyExchange = false;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -73,8 +73,8 @@ test("a native app signs in through GitHub with PKCE and gets a bearer session t
   assert.equal((await f.request("GET", "/api/me", { headers: { Authorization: `bearer  ${signIn.token}` } })).status, 200);
   const unnamed = await f.signInThroughGitHub(challenge);
   assert.equal((await f.request("POST", "/api/auth/native/token", { body: { code: unnamed.searchParams.get("code"), verifier, deviceName: null } })).status, 200);
-  const created = await f.request("POST", "/api/workspaces", { headers: bearer, body: { name: "From the phone" } });
-  assert.equal(created.status, 201);
+  const renamed = await f.request("PATCH", "/api/me", { headers: bearer, body: { displayName: "From the phone" } });
+  assert.equal(renamed.status, 200, "a bearer session changes its account with no CSRF token");
 
   assert.equal((await f.request("GET", "/api/me", { headers: { Cookie: `test-auth=${signIn.token}` } })).status, 401);
   const browser = await f.request("POST", "/api/auth/test", { headers: { Authorization: `Bearer ${testSecret}` }, body: { id: "web" } });
@@ -117,7 +117,7 @@ test("an app signing in through its own web view gets the code back on this serv
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
   assert.match(page.headers.get("cache-control") ?? "", /no-store/);
-  assert.ok(!(await page.text()).includes(code));
+  assert.ok((await page.text()).includes(code), "the page shows the code, for a host's command line to be given it; it is worthless without the verifier");
   assert.equal((await f.request("POST", "/api/auth/native/token", { body: { code, verifier: "w".repeat(43) } })).status, 400);
   const fresh = await f.signInThroughGitHub(challenge, "code=github-code", "&callback=page");
   assert.equal((await f.request("POST", "/api/auth/native/token", { body: { code: fresh.searchParams.get("code"), verifier } })).status, 200);

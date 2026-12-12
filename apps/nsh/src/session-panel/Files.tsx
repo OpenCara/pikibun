@@ -1,8 +1,11 @@
-import { effect, Image, signal, Text, untracked, View } from "nsh";
+import { effect, Image, Scroll, signal, Text, untracked, View } from "nsh";
 import { Editor } from "nsh/base";
 import { fileBrowserLimits, type FileEntry, type SessionFiles, type SessionRecord } from "../../../../packages/shared/src/types";
-import { REDACTED, segment } from "../shared";
+import { mediaType } from "../../../../packages/shared/src/media";
+import { errorMessage, REDACTED, segment } from "../shared";
 import { createResource } from "../lib/resource";
+import { mediaLink, type MediaLink } from "../lib/media-links";
+import { WorktreeMedia } from "../components/Media";
 import { Icon, type IconName } from "../icons";
 import { monospace, palette, radius, text } from "../theme";
 import { Banner, EmptyState, IconButton, ResourceState, Row, Segmented, Small } from "../ui";
@@ -118,6 +121,34 @@ function DirectoryListing(props: { sessionId: string; path: string; onOpen: (pat
   );
 }
 
+export const imageTooLarge = (file: { truncated: boolean; size: number }) => file.truncated && file.size > fileBrowserLimits.imageBytes;
+
+export function previewedMedia(path: string, file: { truncated: boolean; size: number }): "image" | "media" | null {
+  const kind = mediaType(path)?.kind;
+  if (!kind) return null;
+  if (kind !== "image") return "media";
+  return file.truncated ? "image" : null;
+}
+
+function LargeImage(props: { sessionId: string; path: string }) {
+  const link = signal<MediaLink | null>(null);
+  const error = signal("");
+  effect(() => {
+    const sessionId = props.sessionId;
+    const path = props.path;
+    let live = true;
+    link.set(null);
+    error.set("");
+    mediaLink(sessionId, path).then(value => { if (live) link.set(value); }, reason => { if (live) error.set(errorMessage(reason)); });
+    return () => { live = false; };
+  });
+  return (
+    <If when={!error()} else={<EmptyState title="Can't preview this image">{error()}</EmptyState>}>
+      <If when={link()} else={<Small>Loading…</Small>}>{current => <ImageView src={current().url} path={props.path} />}</If>
+    </If>
+  );
+}
+
 function FilePreview(props: { sessionId: string; path: string; onBack: () => void; onDirectory: (path: string) => void }) {
   const preview = createResource<{ files: SessionFiles }>(() => filesHref(props.sessionId, props.path));
   const files = () => preview.data()?.files;
@@ -144,10 +175,19 @@ function FilePreview(props: { sessionId: string; path: string; onBack: () => voi
                 </If>
               </If>
               <If when={current().image}>{image => <ImageView src={`data:${image().mimeType};base64,${image().data}`} path={props.path} />}</If>
-              <If when={current().binary}>
-                <EmptyState title={current().truncated ? "Too large to preview" : "No preview"}>
-                  {current().truncated ? `Images up to ${formatBytes(fileBrowserLimits.imageBytes)} are shown.` : "This isn't a text file or an image."}
-                </EmptyState>
+              <If when={current().binary ? previewedMedia(props.path, current()) : null}
+                else={
+                  <If when={current().binary}>
+                    <EmptyState title={imageTooLarge(current()) ? "Too large to preview" : "No preview"}>
+                      {imageTooLarge(current()) ? `Images over ${formatBytes(fileBrowserLimits.imageBytes)} are shown when their name ends in .png, .jpg, .jpeg, .gif or .webp.` : "This isn't a text file, an image, a video, a sound or a 3D model."}
+                    </EmptyState>
+                  </If>
+                }>
+                {kind => (
+                  <If when={kind() === "image"} else={<WorktreeMedia sessionId={props.sessionId} path={props.path} />}>
+                    <LargeImage sessionId={props.sessionId} path={props.path} />
+                  </If>
+                )}
               </If>
             </View>
           )}
@@ -212,13 +252,18 @@ export function ImageView(props: { src: string; path: string }) {
   const actual = signal(false);
   const size = signal<{ width: number; height: number } | null>(null);
   const failed = signal(false);
+  const image = () => (
+    <Image src={props.src} accessibilityLabel={props.path} onLoad={event => size.set(event.size)} onError={() => failed.set(true)}
+      style={actual() && size() ? { width: size()!.width, height: size()!.height } : { width: "100%", aspectRatio: size() ? size()!.width / Math.max(1, size()!.height) : 16 / 10, objectFit: "contain" }} />
+  );
   return (
     <If when={!failed()} else={<EmptyState title="Can't show this image">This image couldn't be decoded.</EmptyState>}>
       <View style={{ gap: 6 }}>
         <View onPress={() => actual.update(value => !value)} accessibilityLabel={actual() ? "Fit image to panel" : "Show image at actual size"}
           style={{ borderRadius: radius.medium, borderWidth: 1, borderColor: palette().border, overflow: "hidden", backgroundColor: palette().surfaceRaised }}>
-          <Image src={props.src} accessibilityLabel={props.path} onLoad={event => size.set(event.size)} onError={() => failed.set(true)}
-            style={actual() && size() ? { width: size()!.width, height: size()!.height } : { width: "100%", aspectRatio: size() ? size()!.width / Math.max(1, size()!.height) : 16 / 10, objectFit: "contain" }} />
+          <If when={actual() && size() !== null} else={image()}>
+            <Scroll horizontal testID="image-actual-size" style={{ width: "100%" }}>{image()}</Scroll>
+          </If>
         </View>
         <Small>{`${size() ? `${size()!.width} × ${size()!.height} px · ` : ""}${actual() ? "actual size · press to fit" : "fit to panel · press for actual size"}`}</Small>
       </View>

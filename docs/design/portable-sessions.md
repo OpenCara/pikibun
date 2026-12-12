@@ -1,5 +1,7 @@
 # Design: portable sessions
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 Status: being removed. Replaced by [private sessions on the local server](local-private-sessions.md), which removed
 **Bring here**, so nothing moves a session between servers any more. No new session is made portable: what follows
 describes the sessions made portable before, which keep working where they are, and

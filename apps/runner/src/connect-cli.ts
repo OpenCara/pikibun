@@ -1,41 +1,28 @@
 import { readFile } from "node:fs/promises";
-import { Buffer } from "node:buffer";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { createConnector, controlPlaneOrigin } from "./connector.js";
-import { assertConnectorPlatform, assertPrerequisites, checkPrerequisites, defaultStateDir, loadConnectorModels, savedPairing, unsandboxedWarning, verifySandboxIsolation, isolationMessage } from "./connect-setup.js";
+import { createConnector } from "./connector.js";
+import { diskNotice } from "./disk-encryption.js";
+import { SERVING, hostNotice, assertConnectorPlatform, assertPrerequisites, checkPrerequisites, defaultStateDir, loadConnectorModels, unsandboxedWarning, verifySandboxIsolation, isolationMessage } from "./connect-setup.js";
 import { ConnectorSetupError } from "./protocol.js";
-import { identityDirectory } from "./identity.js";
-import { startPrivateHome } from "./private-home.js";
+import { meshAnnouncer, meshRelays } from "./mesh/host.js";
+import { meshDiscovery } from "./mesh/nearby.js";
+import { IROH_RELAY_INSTALL, relayPlan, type RelayServeOptions } from "./mesh/relay.js";
 import type { ResourceConfig } from "./resources.js";
 import { DEFAULT_WINDOWS_LIMITS, validWindowsLimits, windowsRuntimeDirectory, type SandboxBackendConfig } from "./sandbox-backend.js";
 
-const HELP = `Usage: pikibun connect [--server ORIGIN --pairing-id ID [--force]]
+const HELP = `Usage: pikibun connect
 
-Connect this machine to Pikibun as a host, using an outbound WebSocket only.
+Run this machine as a Pikibun host. It opens its endpoint in Pikibun's peer-to-peer
+network, which other hosts and apps reach it at, keeps your identity's and your
+workspaces' logs, and runs the sessions its peers ask it for (see "pikibun mesh --help").
 
-First time: in Pikibun, open Settings > Hosts > Pair a host and run the command it shows:
-  npx pikibun@latest connect --server https://pikibun.com --pairing-id PAIRING_ID
-then type the pairing code at the hidden prompt; it is never accepted as an argument.
-Later runs need no options: the connector reuses its private saved pairing.
-
-Everything else about the host is configured in Pikibun by its owner and admins
-(Settings > Hosts > the host): its sharing (it stays private to you until you share it),
-who may run host commands, how long sandboxed commands may run, whether they get its GPU,
-whether pushes in your own sessions may use this machine's Git credentials, and its
-repository cache. Changes reach running sessions within a minute; the repository cache
-changes when the connector next connects.
-
-Your private sessions live on this computer's own Pikibun, the one "pikibun serve" runs:
-when none is running, the connector starts it without a window or sign-in link, from
-~/.local/share/pikibun/server, and every server this computer is paired with shows them.
+It asks no Pikibun server anything, and needs none. Its first start makes it an identity
+of its own; "pikibun mesh join CODE" makes it a device of one you have, or a member of a
+workspace.
 
 Options:
-  --server ORIGIN          HTTPS control-plane origin (first pairing only)
-  --pairing-id ID          One-use pairing ID from Pikibun
-  --force                  With --pairing-id, replace this machine's saved pairing; the
-                           old host stays in Pikibun, offline, until you remove it there
   --unsafe-no-sandbox      Run agent work directly on this machine without isolation
                            (macOS, Windows, or Linux without bubblewrap); asks for confirmation
   --sessions-leave-sandbox With --unsafe-no-sandbox, also open the sessions here that last
@@ -48,43 +35,59 @@ Options:
   --help                   Show this help without reading Pi configuration
 
 This machine's own setup, when the defaults don't fit:
-  --state-dir PATH         Private connector state (default ~/.local/share/pikibun/connector)
-  --identity-dir PATH      Your identity, shared by every connection on this computer, which
-                           signs your private workspace's settings (default
-                           ~/.local/share/pikibun/identity; see "pikibun identity --help")
+  --state-dir PATH         This host's private state (default ~/.local/share/pikibun/connector)
+  --no-discovery           Don't answer the devices on this computer's networks (LAN,
+                           Tailscale, ZeroTier) that look for hosts. By default this
+                           host answers them on TCP port 47474 (or the next free of
+                           47475 to 47477), with its device key, name and address,
+                           to addresses of private networks only. Also
+                           PIKIBUN_MESH_DISCOVERY=off
+  --bind ADDRESS           The address and port its endpoint listens on (default: any
+                           address, on a port the system picks)
+
+Serving a relay of its own, on a computer with a public address (docs/relays.md):
+  --serve-relay URL        Run iroh's relay beside this host, at the address peers reach
+                           it at: https://NAME with a certificate (TCP 80 and 443, and
+                           UDP 7842 for its address discovery), or http://ADDRESS:PORT
+                           without one. This host uses it first, so its address names it,
+                           where its workspaces name it among their relays or name none.
+                           For members to use it, a workspace's owner or admin names it:
+                           pikibun mesh relays WORKSPACE URL
+  --relay-contact EMAIL    Have Let's Encrypt certify the relay's name, with this contact
+  --relay-cert FILE        Or give its certificate (PEM, the chain), and with it
+  --relay-key FILE         its private key (PEM); both are read again as they change
+  --relay-access WHO       members (default): only the devices of this host's person and
+                           of its workspaces' members, and anyone while a code this host
+                           made is unused; everyone: any peer. A browser connects through
+                           a relay only where it is open to everyone
+  --iroh-relay PATH        iroh's relay binary (default: IROH_RELAY, else iroh-relay on
+                           PATH). Install it: ${IROH_RELAY_INSTALL}
   --pi-agent-dir PATH      Pi config/auth directory (default: Pi's own getAgentDir())
-  --model PROVIDER/MODEL   Advertise this configured local model (repeatable); without it,
+  --model PROVIDER/MODEL   Offer this configured local model (repeatable); without it,
                            the models matched by enabledModels in Pi's settings.json are
-                           advertised, or every authenticated Pi model when that is unset
+                           offered, or every authenticated Pi model when that is unset
   --resources PATH         Operator-provisioned resource configuration JSON (cgroup v2
                            limits that let bash run in every session)
-  --build-caches PATH      Where this host keeps the build caches its owner turns on in
-                           Pikibun (default: build-caches in the state directory). With
-                           --resources it is required for build caches, and must be a
-                           dedicated, private filesystem mount (rw,nosuid,nodev), which bounds them
   --memory-limit MIB       Windows sandbox: memory for each sandboxed step's processes (4096)
   --process-limit N        Windows sandbox: processes per step (256)
   --cpu-limit PERCENT      Windows sandbox: share of this machine's CPU per step (50)
-  --no-remote-installs     Refuse extension installs and removals asked for in Pikibun;
-                           install them here with "pikibun extensions" instead
+  --no-remote-installs     Never fetch an extension a workspace asks for; install them
+                           here with "pikibun extensions" instead
   --no-managed-extensions  Run Pikibun's own extensions (piki:pr-flow, ...) only from the
-                           copies built into this connector. By default sandboxed hosts run
+                           copies built into this host. By default sandboxed hosts run
                            the version Pikibun pins, installed from npm, with the built-in
                            copies as the fallback (--managed-extensions turns that on elsewhere)
   --no-auto-cache-extensions
                            Don't fetch locked npm: workspace extensions on demand. By default
                            Linux and macOS sandboxed hosts fetch and verify them into a shared
-                           cache and run them only inside each session's sandbox; the host's
-                           owner can also turn this off in Pikibun. Both need remote installs
-  --no-extension-models    Never load an extension's model providers into this connector,
-                           whatever the host's owner marks as providing models in Pikibun
+                           cache and run them only inside each session's sandbox
+  --no-extension-models    Never load an extension's model providers into this host,
+                           whatever its settings mark as providing models
   --no-extension-model-calls
-                           Never let an extension you require on this host call your models,
-                           whatever "May call models" says for it in Pikibun: this machine's
-                           word wins. Pikibun's own prompt audit still audits with a model
+                           Never let an extension call your models. Pikibun's own prompt
+                           audit still audits with a model
 
 Development:
-  --allow-insecure-loopback  Permit HTTP/WS only on localhost/127.0.0.1/[::1]
   --allow-test-shell         Fixture shell opt-in; requires --allow-faux
 
 Linux or WSL2 with working bubblewrap, Python 3, Git and flock is required for the
@@ -95,70 +98,19 @@ for Windows, busybox-w32 and Microsoft's MXC SDK; it checks each and says what t
 commands have no hard memory limits, so only you can let them run, in your own sessions.
 --unsafe-no-sandbox needs only Git on PATH, but commands then run as your
 user with access to your files, credentials and network, and no resource limits.
-GitLab, Azure DevOps, Bitbucket, Gitea/Forgejo and GitHub Enterprise repositories are
-connected in the web app (Settings > Profile > Connected accounts) with personal access tokens;
-the connector never receives those tokens. Each git_push gets a credential for
-that push only, held in connector memory and sent only to the repository's Git host; the
-sandbox never sees it.
+Your tokens for Git hosts are kept by this host ("pikibun mesh credential"): it adds them
+to a session's requests itself, and the sandbox never sees them.
 Commands in everyone's sessions (what git, node, python and the other program tools
 run) additionally require verified per-session aggregate cgroups and a bounded private
 filesystem; --resources does not provision these. Missing resource limits never run
 anything on the host itself.
 Pi model/auth configuration is used locally, including Pi's OAuth refresh. Provider
 credentials, private history and personal Pi extensions are not uploaded or shared: sessions
-run only the extensions installed with "pikibun extensions" (or from Pikibun) that their
-workspace chose, in a process of their own: in the session's sandbox on Linux and macOS, and as
+run only the extensions installed with "pikibun extensions" or fetched for their workspace,
+in a process of their own: in the session's sandbox on Linux and macOS, and as
 this machine's user elsewhere.
 Catalogs over 200 models need enabledModels in Pi's settings or --model. Restart to reload config.
 `;
-
-export function promptPairingCode(): Promise<string> {
-  return promptHidden("Pairing code (hidden): ", "Pairing", "pairing code");
-}
-
-export function promptHidden(label: string, action: string, noun: string, accept: RegExp = /^[A-Za-z0-9_-]$/): Promise<string> {
-  if (!process.stdin.isTTY || !process.stderr.isTTY || !process.stdin.setRawMode) throw new Error(`${action} requires a private interactive terminal; ${noun}s are never accepted on argv or stdin pipes`);
-  const wasRaw = process.stdin.isRaw;
-  const wasPaused = process.stdin.isPaused();
-  const completion = Promise.withResolvers<string>();
-  let code = "";
-  let finished = false;
-  const finish = (error?: Error) => {
-    if (finished) return;
-    finished = true;
-    process.stdin.off("data", onData);
-    process.stdin.off("end", onEnd);
-    process.stdin.off("error", onError);
-    process.off("SIGTERM", onTerminate);
-    process.off("SIGINT", onTerminate);
-    try { process.stdin.setRawMode(wasRaw); } catch { }
-    if (wasPaused) process.stdin.pause();
-    process.stderr.write("\n");
-    if (error) completion.reject(error); else completion.resolve(code);
-    code = "";
-  };
-  const onData = (chunk: Buffer | string) => {
-    for (const char of (typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"))) {
-      if (char === "\r" || char === "\n") { finish(); return; }
-      if (char === "\u0003" || char === "\u0004") { finish(new Error(`${action} cancelled`)); return; }
-      if (char === "\u007f" || char === "\b") { code = code.slice(0, -1); continue; }
-      if (!accept.test(char) || code.length >= 256) { finish(new Error(`Invalid ${noun}`)); return; }
-      code += char;
-    }
-  };
-  const onEnd = () => finish(new Error(`${action} terminal closed`));
-  const onError = () => finish(new Error(`${action} terminal unavailable`));
-  const onTerminate = () => finish(new Error(`${action} cancelled`));
-  process.stderr.write(label);
-  process.stdin.setRawMode(true);
-  process.stdin.on("data", onData);
-  process.stdin.once("end", onEnd);
-  process.stdin.once("error", onError);
-  process.once("SIGTERM", onTerminate);
-  process.once("SIGINT", onTerminate);
-  process.stdin.resume();
-  return completion.promise;
-}
 
 export async function resourceConfig(path: string): Promise<ResourceConfig> {
   const raw: unknown = JSON.parse(await readFile(resolve(path), "utf8"));
@@ -195,6 +147,25 @@ function experimentalBackend(dataDir: string, values: { "memory-limit"?: string;
   }
 }
 
+export function servedRelay(values: { "serve-relay"?: string; "relay-contact"?: string; "relay-cert"?: string; "relay-key"?: string; "relay-access"?: string; "iroh-relay"?: string }): RelayServeOptions | undefined {
+  const url = values["serve-relay"];
+  if (url === undefined) {
+    const stray = (["relay-contact", "relay-cert", "relay-key", "relay-access", "iroh-relay"] as const).filter(name => values[name] !== undefined);
+    if (stray.length) throw new ConnectorSetupError(`${stray.map(name => `--${name}`).join(", ")} ${stray.length === 1 ? "goes" : "go"} with --serve-relay.`);
+    return undefined;
+  }
+  const access = values["relay-access"];
+  if (access !== undefined && access !== "members" && access !== "everyone") throw new ConnectorSetupError("--relay-access is members or everyone.");
+  if ((values["relay-cert"] === undefined) !== (values["relay-key"] === undefined)) throw new ConnectorSetupError("--relay-cert and --relay-key go together: the certificate and its private key.");
+  const options: RelayServeOptions = {
+    url, ...(access ? { access } : {}), ...(values["iroh-relay"] ? { binary: values["iroh-relay"] } : {}),
+    ...(values["relay-contact"] !== undefined ? { contact: values["relay-contact"] } : {}),
+    ...(values["relay-cert"] !== undefined ? { certificate: { cert: resolve(values["relay-cert"]), key: resolve(values["relay-key"]!) } } : {}),
+  };
+  relayPlan(options);
+  return options;
+}
+
 export async function confirmUnsandboxed(): Promise<void> {
   process.stderr.write(unsandboxedWarning());
   if (!process.stdin.isTTY || !process.stderr.isTTY) {
@@ -214,18 +185,21 @@ export async function confirmUnsandboxed(): Promise<void> {
 export const LEAVING_SANDBOX = "Sessions here that last ran in a sandbox are opened too, and run directly on this machine from then on (--sessions-leave-sandbox).";
 export const KEPT_IN_SANDBOX = "Sessions here that last ran in a sandbox are not opened: add --sessions-leave-sandbox to run them directly on this machine too.";
 
-const MOVED_OPTIONS = ["git-credentials", "repo-cache", "repo-cache-scope"] as const;
+const GONE_OPTIONS = ["server", "pairing-id", "force", "identity-dir", "allow-insecure-loopback", "build-caches", "git-credentials", "repo-cache", "repo-cache-scope"] as const;
 
-export function movedOptionsNotice(given: readonly string[]): string {
+export function goneOptionsNotice(given: readonly string[]): string {
   if (!given.length) return "";
-  return `${given.map(name => `--${name}`).join(", ")} ${given.length === 1 ? "is" : "are"} ignored: the host's owner sets ${given.length === 1 ? "it" : "them"} in Pikibun now `
-    + "(Settings > Hosts > this host > Configuration). A host that used them keeps them there.\n";
+  const pairing = given.some(name => ["server", "pairing-id", "force"].includes(name));
+  return `${given.map(name => `--${name}`).join(", ")} ${given.length === 1 ? "is" : "are"} gone with the Pikibun server.`
+    + (pairing ? " A host pairs with nothing now: it serves Pikibun's peer-to-peer network, and \"pikibun mesh join CODE\" makes it a device of an identity you have." : "") + "\n";
 }
 
 export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: {
     help: { type: "boolean" }, server: { type: "string" }, "pairing-id": { type: "string" }, force: { type: "boolean" },
     "state-dir": { type: "string" }, "identity-dir": { type: "string" }, "pi-agent-dir": { type: "string" }, model: { type: "string", multiple: true },
+    relay: { type: "string", multiple: true }, bind: { type: "string" }, "no-discovery": { type: "boolean" },
+    "serve-relay": { type: "string" }, "relay-contact": { type: "string" }, "relay-cert": { type: "string" }, "relay-key": { type: "string" }, "relay-access": { type: "string" }, "iroh-relay": { type: "string" },
     resources: { type: "string" }, "build-caches": { type: "string" }, "allow-insecure-loopback": { type: "boolean" },
     "allow-faux": { type: "boolean" }, "allow-test-shell": { type: "boolean" }, "unsafe-no-sandbox": { type: "boolean" }, "sessions-leave-sandbox": { type: "boolean" }, "no-remote-installs": { type: "boolean" },
     "managed-extensions": { type: "boolean" }, "auto-cache-extensions": { type: "boolean" },
@@ -233,7 +207,9 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     "experimental-sandbox": { type: "boolean" }, "memory-limit": { type: "string" }, "process-limit": { type: "string" }, "cpu-limit": { type: "string" },
   } });
   if (values.help) { process.stdout.write(HELP); return; }
-  process.stderr.write(movedOptionsNotice(MOVED_OPTIONS.filter(name => values[name] !== undefined)));
+  const gone = GONE_OPTIONS.filter(name => values[name] !== undefined);
+  if (gone.some(name => ["server", "pairing-id", "force"].includes(name))) throw new ConnectorSetupError(goneOptionsNotice(gone).trimEnd());
+  process.stderr.write(goneOptionsNotice(gone));
   if (values["managed-extensions"] && values["no-managed-extensions"]) throw new ConnectorSetupError("Choose one of --managed-extensions and --no-managed-extensions.");
   if (values["auto-cache-extensions"] && values["no-auto-cache-extensions"]) throw new ConnectorSetupError("Choose one of --auto-cache-extensions and --no-auto-cache-extensions.");
   if (values["managed-extensions"] && values["no-remote-installs"]) process.stderr.write("--managed-extensions is ignored with --no-remote-installs: Pikibun's own extensions run from the copies built into this connector.\n");
@@ -248,24 +224,13 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
     throw new ConnectorSetupError("macOS has no default sandbox: the isolated sandbox needs Linux or WSL2 with bubblewrap. Try macOS's own sandbox with --experimental-sandbox, or run agent work directly on this Mac with --unsafe-no-sandbox and read its warning.");
   }
   if (unsandboxed && values.resources) throw new ConnectorSetupError("--resources configures Linux sandbox limits and cannot be combined with --unsafe-no-sandbox.");
-  if (unsandboxed && values["build-caches"]) throw new ConnectorSetupError("--build-caches is for sandboxed hosts: sessions without a sandbox get no build caches.");
   if (experimental && values.resources) throw new ConnectorSetupError("--resources configures Linux sandbox limits; the Windows sandbox takes --memory-limit, --process-limit and --cpu-limit.");
   if ((values["memory-limit"] || values["process-limit"] || values["cpu-limit"]) && !(experimental && process.platform === "win32")) {
     throw new ConnectorSetupError("--memory-limit, --process-limit and --cpu-limit apply only to the Windows sandbox (--experimental-sandbox on Windows).");
   }
   if (values["allow-test-shell"] && !values["allow-faux"]) throw new ConnectorSetupError("--allow-test-shell requires --allow-faux.");
-  const pairingId = values["pairing-id"];
-  if (pairingId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pairingId)) {
-    throw new ConnectorSetupError(/^[A-Za-z0-9_-]{43}$/.test(pairingId)
-      ? "That --pairing-id value looks like the single-use pairing code, not the pairing ID. Copy the command shown in Pikibun (its --pairing-id looks like 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed) and type the code only at the hidden prompt. Create a new code: this one is no longer private."
-      : "--pairing-id must be the pairing ID shown in Pikibun, e.g. 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed.");
-  }
-  if (pairingId && !values.server) throw new ConnectorSetupError("First pairing requires --server, e.g. --server https://pikibun.com.");
-  if (values.force && !pairingId) throw new ConnectorSetupError("--force replaces this machine's saved pairing, so it needs a new one: create a pairing code in Pikibun and run its command with --force added.");
-  if (values.server) {
-    try { controlPlaneOrigin(values.server, values["allow-insecure-loopback"]); }
-    catch { throw new ConnectorSetupError("--server must be an HTTPS origin such as https://pikibun.com."); }
-  }
+  const relays = meshRelays(values.relay, undefined, line => { process.stderr.write(`${line}\n`); });
+  const relay = servedRelay(values);
   const dataDir = values["state-dir"] ?? defaultStateDir();
   assertPrerequisites(await checkPrerequisites(unsandboxed, experimental ? { stateDir: dataDir } : undefined), unsandboxed,
     " Without bubblewrap you can run --unsafe-no-sandbox instead; read its warning first.");
@@ -277,52 +242,37 @@ export async function connectMain(args = process.argv.slice(2)): Promise<void> {
   });
   const localModels = await loadConnectorModels({ allowFaux: values["allow-faux"], piAgentDir: values["pi-agent-dir"], models });
   const resources = values.resources ? await resourceConfig(values.resources) : undefined;
-  const paired = !values.force && await savedPairing(dataDir, values["allow-insecure-loopback"]) !== undefined;
-  if (!pairingId && !paired) {
-    throw new ConnectorSetupError("This machine is not paired yet. In Pikibun, open Connections, create a pairing code, then run:\n  npx pikibun@latest connect --server https://pikibun.com --pairing-id <PAIRING_ID>");
-  }
-  if (pairingId && paired) {
-    throw new ConnectorSetupError("This machine is already paired. Add --force to replace that pairing with this new one, run without --pairing-id to keep using it, or use a separate --state-dir for a second connection.");
-  }
   if (unsandboxed) await confirmUnsandboxed();
-  const code = pairingId ? await promptPairingCode() : "";
-  if (pairingId && !code) throw new ConnectorSetupError("No pairing code was entered. Paste the single-use code shown in Pikibun at the hidden prompt.");
-  const pairing = pairingId ? { id: pairingId, code } : undefined;
   const isolation = !unsandboxed && !sandboxBackend ? await verifySandboxIsolation() : undefined;
-  const identityDir = identityDirectory(values["identity-dir"]);
-  const hostCapabilities = { platform: process.platform, sandbox: isolation?.ok === true, productionShell: false };
-  const privateHome = startPrivateHome({ localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}), identityDir,
-    allowFaux: values["allow-faux"], allowTestShell: values["allow-test-shell"], capabilities: hostCapabilities });
   const connector = createConnector({
-    dataDir, identityDir, ...(privateHome ? { privateHome } : {}),
-    server: values.server, pairing, replacePairing: values.force, localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}),
-    ...(values["build-caches"] ? { buildCacheRoot: resolve(values["build-caches"]) } : {}),
+    dataDir, mesh: { relays, ...(values.bind ? { bind: values.bind } : {}), ...(relay ? { relay } : {}), nearby: values["no-discovery"] !== true && meshDiscovery() }, onMeshAddress: meshAnnouncer(line => { process.stderr.write(`${line}\n`); }, relays, dataDir),
+    localModels, resources, unsandboxed, sessionsLeaveSandbox, ...(sandboxBackend ? { sandboxBackend } : {}),
     remoteExtensionInstalls: values["no-remote-installs"] !== true,
     ...(values["managed-extensions"] || values["no-managed-extensions"] ? { managedExtensions: values["managed-extensions"] === true } : {}),
     ...(values["auto-cache-extensions"] || values["no-auto-cache-extensions"] ? { autoCacheExtensions: values["auto-cache-extensions"] === true } : {}),
     ...(values["no-extension-models"] ? { extensionModels: false } : {}),
     ...(values["no-extension-model-calls"] ? { extensionModelCalls: false } : {}),
-    allowInsecureLoopback: values["allow-insecure-loopback"], allowFaux: values["allow-faux"], allowTestShell: values["allow-test-shell"],
-    capabilities: hostCapabilities,
-    onStatus: (status, reason) => { process.stderr.write(`Local connector: ${status}${reason ? ` (${reason})` : ""}\n`); },
-    onWarning: (warning, detail) => { process.stderr.write(warning === "identity-unavailable" ? `Your identity couldn't be read or made (${detail}), so this host's private sessions aren't portable until it can.\n`
-      : warning === "build-caches-unavailable" ? `This host keeps no build caches: ${detail}\n`
-      : "Some resource domains are unavailable; commands stay limited to the sessions that may run them without limits.\n"); },
+    allowFaux: values["allow-faux"], allowTestShell: values["allow-test-shell"],
+    onStatus: status => { if (status === "stopped") process.stderr.write("The host stopped.\n"); },
+    onWarning: () => { process.stderr.write("Some resource domains are unavailable; commands stay limited to the sessions that may run them without limits.\n"); },
   });
   process.stderr.write(unsandboxed
     ? `Running unsandboxed: commands execute directly on this machine.\n${sessionsLeaveSandbox ? LEAVING_SANDBOX : KEPT_IN_SANDBOX}\n`
     : sandboxBackend ? `Experimental ${sandboxBackend.kind === "seatbelt" ? "macOS (Seatbelt)" : "Windows (process container)"} sandbox: not yet verified; report what breaks.\n`
     : `${isolationMessage(isolation)}\n`);
-  process.stderr.write("Host configuration (command time limit, GPU, Git credentials, repository cache) is set in Pikibun: Settings > Hosts > this host.\n");
+  process.stderr.write(`${SERVING}\n`);
   const stopped = Promise.withResolvers<void>();
-  const stop = () => { void connector.stop().then(() => stopped.resolve(), () => stopped.reject(new Error("Connector shutdown failed"))); };
+  const stop = () => { void connector.stop().then(() => stopped.resolve(), () => stopped.reject(new Error("The host didn't stop cleanly"))); };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  try { await connector.start(); await stopped.promise; }
+  try {
+    await connector.start();
+    if (connector.mesh) process.stderr.write(`${await hostNotice(connector.mesh).catch(() => "It is running.")}\n`);
+    void diskNotice(dataDir).then(warning => { if (warning) process.stderr.write(`${warning}\n`); }, () => {});
+    await stopped.promise;
+  }
   finally {
     process.off("SIGINT", stop); process.off("SIGTERM", stop);
     await connector.stop();
-    await privateHome?.stop();
-    if (pairing) pairing.code = "";
   }
 }

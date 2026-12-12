@@ -33,6 +33,7 @@ interface HostExtensionsResponse {
   hostAutoCache?: boolean;
   hostAutoCacheRefused?: boolean;
   requests: HostRequest[];
+  fixed?: boolean;
   workspaces: { id: string; name: string; shared: boolean; extensions: { source: string; availability: ExtensionAvailability }[] }[];
 }
 
@@ -169,7 +170,7 @@ const info = (
     <Note>Where an extension runs in the session's sandbox, its tool calls run for anyone who may send the session messages. Elsewhere they run for you and members granted host commands; for everyone else only if you let every session run them here. Nobody approves each call.</Note>
     <Note>Require an extension of every session to run it on this host whatever each workspace chose, yours included, with the settings you give it here. While this host can't run one you require, its sessions take no messages.</Note>
     <Note>An extension that registers model providers offers its models here only once you tick Provide models on it. Its code then runs in this host's connector, as your OS user and outside any sandbox, and its models join this host's list, where you turn them on or off like the others. Sign in to such a provider with Pi on the host first.</Note>
-    <Note>An extension that reads a file of its own, such as pi-web-access's web-search.json, finds none of yours in the sandbox. Share it under Files shared with extensions: in sandboxed Linux sessions its process reads it, read-only, and the agent's commands don't. Only the path leaves this host.</Note>
+    <Note>An extension that reads a file of its own, such as pi-web-access's web-search.json, finds none of yours in the sandbox. Share it under Files shared with extensions: in sandboxed Linux sessions its process reads it, read-only, and the agent's commands don't. Every such session on this host gets it, members' sessions in every workspace it serves included, so their messages use the keys in it. Only the path leaves this host.</Note>
   </View>
 );
 
@@ -197,11 +198,16 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
   });
   const notice = () => (props.connector.online ? "Asked the host: it carries this out within half a minute." : "Asked the host: it carries this out once it is online.");
   async function request(requestAction: "install" | "remove", source: string): Promise<boolean> {
+    let done = false;
     return action.run(async () => {
-      await session().api(`${path()}/requests`, { method: "POST", body: { action: requestAction, source } });
+      done = (await session().api<{ done?: boolean }>(`${path()}/requests`, { method: "POST", body: { action: requestAction, source } })).done === true;
       resource.refresh();
-    }, notice());
+      if (done) props.refresh();
+    }, () => (done ? `${requestAction === "install" ? "Installed" : "Removed"}: sessions on this host ${requestAction === "install" ? "run it" : "stop running it"} from their next message.` : notice()));
   }
+  const settable = () => owner() && data()?.fixed !== true;
+  const fixedHint = " Set by this host's connector: pikibun connect's flags on the host change it";
+  const fixedToolsHint = "Where an extension runs in the session's sandbox, its tools run for anyone who may send the session messages. Where it runs on this machine, outside the sandbox, they run only for you and members you granted host commands: a host of the mesh doesn't let every session run those";
   async function remove(source: string) {
     if (!await confirm({ title: "Remove this extension from the host?", confirmLabel: "Remove", destructive: true,
       message: `Sessions on this host stop running ${source} once it is removed, in every workspace that uses it.` })) return;
@@ -380,7 +386,7 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
         </Each>
         <If when={owner() && sharedFiles() !== undefined}>
           <Row testID="host-extension-files" leading={<Icon name="file" size={16} color={palette().muted} />} title="Files shared with extensions"
-            hint={sharedFiles()!.length ? "Each one, read-only, in that extension's process in sandboxed sessions on this host; never in the agent's commands"
+            hint={sharedFiles()!.length ? "Each one, read-only, in that extension's process in every sandboxed session on this host, whichever workspace or member it is for; never in the agent's commands"
               : "An extension that reads its settings from a file, such as pi-web-access's web-search.json, gets it in sandboxed sessions only once you share it here"}
             trailing={<Button small variant="outline" icon="plus" label="Share a file" testID="share-extension-file"
               disabled={action.busy() || revoked() || sharedFiles()!.length >= hostConfigLimits.extensionFiles} onPress={() => sharing.set(true)} />} />
@@ -430,13 +436,13 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
           )}
         </Each>
         <If when={data()}>
-          <If when={owner()} else={<Row title="Fetch workspace extensions in the sandbox" hint={autoCacheHint()} trailing={<Badge tone={data()?.autoCache ? "success" : "neutral"}>{data()?.autoCache ? "On" : "Off"}</Badge>} />}>
+          <If when={settable()} else={<Row title="Fetch workspace extensions in the sandbox" hint={`${autoCacheHint()}${owner() ? `.${fixedHint}` : ""}`} trailing={<Badge tone={data()?.autoCache ? "success" : "neutral"}>{data()?.autoCache ? "On" : "Off"}</Badge>} />}>
             <Row title="Fetch workspace extensions in the sandbox" hint={`${autoCacheHint()}${data()?.hostAutoCache !== undefined ? `. Its connector's default: ${data()!.hostAutoCache ? "on" : "off"}` : ""}`}
               trailing={<Segmented small testID="host-auto-cache" value={data()?.autoCacheChoice ?? "host"}
                 options={[{ value: "host", label: "Host default" }, { value: "on", label: "On" }, { value: "off", label: "Off" }]}
                 onChange={value => setAutoCache(value as "on" | "off" | "host")} />} />
           </If>
-          <If when={owner()} else={<Row title="Extension tools for every session" trailing={<Badge tone={data()?.automaticTools ? "warning" : "neutral"}>{data()?.automaticTools ? "Allowed" : "Off"}</Badge>} />}>
+          <If when={settable()} else={<Row title="Extension tools for every session" hint={owner() && data()?.fixed ? fixedToolsHint : undefined} trailing={<Badge tone={data()?.automaticTools ? "warning" : "neutral"}>{data()?.automaticTools ? "Allowed" : "Off"}</Badge>} />}>
             <Row title="Let every session run extension tools" hint="For extensions that run on this machine, outside the sandbox. Off: only your sessions, and those of members you granted host commands, run their tools; everyone else's are refused"
               trailing={<CheckControl label="Let every session run extension tools" checked={Boolean(data()?.automaticTools)} disabled={action.busy()} onChange={setAutomatic} />} />
           </If>

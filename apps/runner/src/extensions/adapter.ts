@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { CompactionTask, defineDoc, defineDocFamily, defineExtension, defineTool, GenerationTask, hook, section, ToolTask, type Extension, type HookRegistration,
-  type ToolExecutionApi, type ToolExecutionResult, type ToolRegistration } from "@earendil-works/pi-durable";
+  type ToolExecutionApi, type ToolExecutionResult, type ToolNamespace, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { ImageContent, Message, Model, TextContent } from "@earendil-works/pi-ai";
 import type { ExtensionFactory, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type { ExtensionSettings } from "../../../../packages/shared/src/host-extensions.js";
@@ -13,10 +13,11 @@ import { noPikiSession, type PikiSession } from "./piki/command.js";
 import { wholeForScripts } from "../script-output.js";
 import { modelCallSources } from "./complete.js";
 import type { AppendedHandler, CommandAnswer, CompleteHandler, StoredEntry, ExtensionChannel, ExtensionCommandDescription, ExtensionMethod, ExtensionParams, ExtensionRequests, ExtensionSkill,
-  ExtensionToolDescription, ListedSkill } from "./protocol.js";
+  ExtensionToolDescription, ListedSkill, UsedHandler } from "./protocol.js";
+import { extensionUsage, type ExtensionUsage } from "./usage.js";
 import { addedPrompt, directChannel, ExtensionWorker, modelDescription } from "./worker.js";
 import { ProcessChannel } from "./process.js";
-import { extensionNamespace, namespaceKey, reservedNamespaceKeys } from "../session/namespaces.js";
+import { claimNamespaces, declaredNamespace, extensionNamespace, namespaceKey, reservedNamespaceKeys } from "../session/namespaces.js";
 
 export { addedPrompt };
 
@@ -34,8 +35,9 @@ export interface ExtensionHost {
   warn(source: string, message: string): void;
   readonly piki?: PikiSession;
   extensionProcess?(warn: (source: string, message: string) => void,
-    options?: { complete?: CompleteHandler; key?: string; appended?: AppendedHandler; entries?(source: string): StoredEntry[] | undefined }): ExtensionChannel;
+    options?: { complete?: CompleteHandler; key?: string; appended?: AppendedHandler; used?: UsedHandler; entries?(source: string): StoredEntry[] | undefined }): ExtensionChannel;
   readonly entries?: EntryStorage;
+  recordUsage?(source: string, record: ExtensionUsage): void;
   complete?: CompleteHandler;
   modelCallsAllowed?(source: string): Promise<boolean>;
 }
@@ -158,10 +160,16 @@ export class SessionExtensions {
     this.#entries = new SessionEntries(host.entries, (source, message) => host.warn(source, message));
   }
 
-  private kept(channel: () => ExtensionChannel | undefined, only?: string): { appended: AppendedHandler; entries(source: string): StoredEntry[] | undefined } {
+  private kept(channel: () => ExtensionChannel | undefined, only?: string): { appended: AppendedHandler; used: UsedHandler; entries(source: string): StoredEntry[] | undefined } {
     const own = (source: string) => this.#opened.find(item => item.source === (only ?? source))?.channel === channel();
     return {
       appended: (source, entry) => { if (own(source)) this.#entries.append(only ?? source, entry); },
+      used: (source, record) => {
+        if (!own(source)) return;
+        const usage = extensionUsage(record);
+        if (typeof usage === "string") this.host.warn(only ?? source, `appendUsage() recorded nothing: ${usage}`);
+        else this.host.recordUsage?.(only ?? source, usage);
+      },
       entries: source => own(source) ? this.#entries.list(only ?? source) : undefined,
     };
   }
@@ -189,9 +197,11 @@ export class SessionExtensions {
     const { host } = this;
     const warn = (source: string, message: string) => host.warn(source, message);
     if (inConnector) {
-      return this.#connector ??= directChannel(new ExtensionWorker({ directory: host.directory, warn, factories: source => this.#factories.get(source),
+      if (this.#connector) return this.#connector;
+      const { appended, used } = this.kept(() => this.#connector);
+      return this.#connector = directChannel(new ExtensionWorker({ directory: host.directory, warn, factories: source => this.#factories.get(source),
         live: { model: () => host.model(), thinkingLevel: () => host.thinkingLevel?.(), ...(host.modelRegistry ? { modelRegistry: host.modelRegistry } : {}) },
-        appended: this.kept(() => this.#connector).appended }));
+        appended, used }));
     }
     const kept = this.kept(() => this.#isolated);
     return this.#isolated ??= host.extensionProcess?.(warn, kept) ?? new ProcessChannel({ directory: host.directory, warn, ...kept });
@@ -282,21 +292,24 @@ export class SessionExtensions {
         this.host.warn(source, `tool ${name} is left out: an earlier extension or the session has a tool named so`);
       }
       const tools = opened.tools.filter(tool => kept.includes(tool.name));
-      const namespace = tools.length ? extensionNamespace(source, opened.label ?? {}, taken) : undefined;
+      const own = claimNamespaces(tools.map(tool => toolNamespaces.get(tool)), taken);
+      const namespace = tools.some((_, index) => !own[index]) ? extensionNamespace(source, opened.label ?? {}, taken) : undefined;
       if (namespace) taken.add(namespaceKey(namespace.name));
       const toolKey = tools.map(tool => `${tool.name}\0${registrationSignature.get(tool) ?? ""}`).sort().join("\n");
-      const key = namespace ? `${toolKey}\n\0${JSON.stringify(namespace)}` : toolKey;
+      const placed = own.some(Boolean) ? `\n\0${JSON.stringify(own.map(item => item?.name ?? null))}` : "";
+      const key = `${toolKey}${namespace ? `\n\0${JSON.stringify(namespace)}` : ""}${placed}`;
       let extension = opened.variants.get(key);
       if (!extension) {
         const name = tools.length === opened.tools.length ? extensionKey(source) : `${extensionKey(source)}-${createHash("sha256").update(toolKey).digest("hex").slice(0, 8)}`;
-        extension = defineExtension({ name, tools, sections: opened.sections, hooks: opened.hooks, ...(namespace ? { namespace } : {}) });
+        const grouped = tools.map((tool, index) => own[index] ? { ...tool, namespace: own[index] } as ToolRegistration : tool);
+        extension = defineExtension({ name, tools: grouped, sections: opened.sections, hooks: opened.hooks, ...(namespace ? { namespace } : {}) });
         opened.variants.set(key, extension);
       }
       if (this.#handed.get(extension.name) !== extension) {
         this.#handed.set(extension.name, extension);
         created.push(extension);
       }
-      selected.push({ source, dev: opened.dev, extension, tools });
+      selected.push({ source, dev: opened.dev, extension, tools: [...extension.tools ?? []] });
     }
     this.#selected = selected;
     return { selected, created };
@@ -434,6 +447,7 @@ export const LATE_TOOLS_LIMIT = 32;
 
 export const GUIDANCE_LIMIT = 8000;
 const registrationSignature = new WeakMap<ToolRegistration, string>();
+const toolNamespaces = new WeakMap<ToolRegistration, ToolNamespace>();
 
 export function lateTools(described: readonly ExtensionToolDescription[], offered: ReadonlySet<string>, atOpen: ReadonlySet<string> = new Set()): ExtensionToolDescription[] {
   const late = described.filter(tool => !offered.has(tool.name) && !atOpen.has(tool.name) && !pikibunOwn(tool.name)).slice(0, LATE_TOOLS_LIMIT);
@@ -486,6 +500,8 @@ function build(link: Link, dev: boolean, all: ExtensionToolDescription[], offere
     const tool = toolFor(definition);
     built.set(definition.name, { signature, tool });
     registrationSignature.set(tool, signature);
+    const namespace = declaredNamespace(definition.namespace);
+    if (namespace) toolNamespaces.set(tool, namespace);
     return tool;
   });
   const tools = toolsOf(described);

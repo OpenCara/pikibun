@@ -1,11 +1,10 @@
-import { computed, context, effect, signal, Storage, untracked, type Accessor } from "nsh";
+import { cleanup, computed, context, signal, Storage, untracked, type Accessor } from "nsh";
 import {
   chatPreference, parseChatPreference, segment, type ChatPreference, type ChatSelection, type ConnectorInfo, type SessionActivity,
   type SessionRecord, type Workspace,
 } from "../shared";
 import { session } from "./auth";
-import { rememberLocalSessions } from "./local-sessions";
-import { createResource } from "./resource";
+import { createResource, inBackground } from "./resource";
 import { orderWorkspaces } from "./workspace-order";
 
 const LAST_CHAT_KEY = "pikibun.lastChat";
@@ -55,6 +54,10 @@ export interface SideAskRequest {
 
 export interface AppData {
   sessions: Accessor<SessionRecord[]>;
+  archivedCount: (workspaceId?: string) => number;
+  archivedShown: (workspaceId: string) => boolean;
+  showArchived: (workspaceId: string, shown: boolean) => void;
+  searchArchived: (searcher: string, searching: boolean) => void;
   sessionsLoading: Accessor<boolean>;
   sessionsError: Accessor<string>;
   refreshSessions: () => Promise<void>;
@@ -84,8 +87,35 @@ export function createAppData(): AppData {
   const liveActivity = signal<LiveActivity | null>(null);
   const sideAskRequest = signal<SideAskRequest | null>(null);
   let working: Accessor<boolean> = () => false;
-  const sessions = createResource<{ sessions: SessionRecord[] }>(() => "/api/sessions", () => (working() ? 10_000 : 30_000));
-  const workspaces = createResource<{ workspaces: Workspace[] }>(() => "/api/workspaces");
+  const archivedShown = signal<readonly string[]>([]);
+  const allShown = signal(false);
+  const searchers = signal<readonly string[]>([]);
+  const sessionsPath = computed(() => {
+    const shown = searchers().length || allShown() ? ["all"] : archivedShown();
+    return shown.length ? `/api/sessions?archived=${shown.map(encodeURIComponent).join(",")}` : "/api/sessions";
+  });
+  const sessions = createResource<{ sessions: SessionRecord[]; archived?: Record<string, number> }>(sessionsPath, () => (working() ? 10_000 : 30_000),
+    { kept: () => "/api/sessions", held: true });
+  let refreshing = false;
+  let stale = false;
+  const refreshTold = () => {
+    if (inBackground()) return;
+    if (refreshing) { stale = true; return; }
+    refreshing = true;
+    void (async () => {
+      try {
+        do {
+          stale = false;
+          await sessions.refresh();
+        } while (stale && !inBackground());
+      } finally {
+        refreshing = false;
+      }
+    })();
+  };
+  const stopListening = untracked(session).mesh.onSessions?.(refreshTold);
+  if (stopListening) cleanup(stopListening);
+  const workspaces = createResource<{ workspaces: Workspace[] }>(() => "/api/workspaces", undefined, { kept: true });
   const pendingOrder = signal<readonly string[] | null>(null);
   const pendingHidden = signal<Readonly<Record<string, boolean>>>({});
   const listedWorkspaces = computed(() => {
@@ -97,7 +127,6 @@ export function createAppData(): AppData {
   });
   let writes = 0;
   let writing: Promise<unknown> = Promise.resolve();
-  effect(() => rememberLocalSessions(sessions.data()?.sessions ?? []));
   const sorted = computed(() => [...(sessions.data()?.sessions ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
   working = computed(() => liveActivity()?.activity === "working"
     || sorted().some(session => session.status !== "archived" && session.activity === "working"));
@@ -129,6 +158,25 @@ export function createAppData(): AppData {
   Storage.getItem(ON_HOST_HOSTS_KEY).then(raw => { if (!onHostHosts()) onHostHosts.set(parseSandboxedHosts(raw)); }, () => undefined);
   return {
     sessions: sorted,
+    archivedCount(workspaceId) {
+      const counts = sessions.data()?.archived;
+      const listed = (id: string) => counts?.[id] ?? sorted().filter(item => item.workspaceId === id && item.status === "archived").length;
+      if (workspaceId !== undefined) return listed(workspaceId);
+      const ids = new Set([...Object.keys(counts ?? {}), ...sorted().map(item => item.workspaceId)]);
+      return [...ids].reduce((total, id) => total + listed(id), 0);
+    },
+    archivedShown: workspaceId => (workspaceId === "all" ? allShown() : archivedShown().includes(workspaceId)),
+    showArchived(workspaceId, shown) {
+      if (workspaceId === "all") { allShown.set(shown); return; }
+      archivedShown.update(current => {
+        const others = current.filter(item => item !== workspaceId);
+        return shown ? [...others, workspaceId] : others;
+      });
+    },
+    searchArchived(searcher, searching) {
+      if (untracked(searchers).includes(searcher) === searching) return;
+      searchers.update(current => (searching ? [...current, searcher] : current.filter(item => item !== searcher)));
+    },
     sessionsLoading: () => sessions.loading() && !sessions.data(),
     sessionsError: sessions.error,
     refreshSessions: sessions.refresh,

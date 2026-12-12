@@ -1,11 +1,22 @@
 name: Release server
-# Pushing a server-v1.2.3 tag (server-v1.2.3-beta.1 for a prerelease) on a commit in main runs CI, then publishes the
-# server image, the web app and the backend in one, to ghcr.io/opencara/pikibun (1.2.3, 1.2 and latest; only the full
-# version for a prerelease). It creates no GitHub release: the image is the release. Once the image is pushed, a release
-# (not a prerelease) is deployed by deploy-server.yml, where the production environment configures a deployment server.
+# Pushing a server-v1.2.3 tag (server-v1.2.3-beta.1 for a prerelease) on a commit in main checks CI passed on it, then publishes the
+# server image, the web app and what is left of the Pikibun server (sign-in) in one, to ghcr.io/opencara/pikibun (1.2.3, 1.2 and latest; only the full
+# version for a prerelease). It creates no GitHub release: the image is the release. Once the image is pushed,
+# deploy-server.yml deploys a release to production and a prerelease to the preview beside it on the same server
+# (preview.pikibun.com), where the production environment configures that server.
+# A run for a version whose image GHCR has already (a second run of the tag, queued behind the first) builds and
+# deploys nothing and passes (release-check.yml). To build and deploy it again, start this by hand on the tag with
+# force; to deploy a published image again, run deploy-server.yml by hand.
 on:
   push:
     tags: ["server-v*.*.*"]
+  # Started by hand on the tag ("Use workflow from" it) for a tag whose push started nothing; on a branch, the check refuses it.
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build, push and deploy even where GHCR has the version's image already.
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -16,30 +27,20 @@ jobs:
     uses: ./.github/workflows/release-check.yml
     with:
       prefix: server-
+      force: ${{ inputs.force == true }}
 
+  # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
     needs: check
-    uses: ./.github/workflows/ci.yml
-
-  # What the release refers to on npm must already be there: the connector at the server's MINIMUM_CONNECTOR_VERSION
-  # (hosts that update to the newest connector must meet it), and each managed extension pin, with its integrity.
-  prerequisites:
-    needs: check
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: npm has the connector and the extensions this release needs
-        run: node --import tsx scripts/release-prerequisites.ts
+    if: needs.check.outputs.released != 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-ci.yml
 
   docker:
-    needs: [check, ci, prerequisites]
+    needs: [check, ci]
+    if: needs.check.outputs.released != 'true'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -73,22 +74,58 @@ jobs:
             type=raw,value=latest,enable=${{ needs.check.outputs.prerelease == 'false' }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         id: build
+        # A PEM key spans lines, which secret-envs passes as it is.
+        env:
+          APP_UPDATE_SIGNING_KEY: ${{ secrets.APP_UPDATE_SIGNING_KEY }}
+          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Reported by /api/health and shown in the web app's settings.
+          # The version is reported by /api/health and shown in the web app's settings, and is the web build's, which
+          # the image's build signs with the desktop updates' key (docs/design/mesh-web-signed.md): a browser that keeps
+          # a signed build refuses an older one. WEB_SIGNING=required fails the build rather than ship an unsigned page.
           build-args: |
             PIKIBUN_VERSION=${{ needs.check.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            WEB_SIGNING=required
+            RELAY_TOKEN=required
+          secret-envs: |
+            app_update_signing_key=APP_UPDATE_SIGNING_KEY
+            pikibun_relay_token=PIKIBUN_RELAY_TOKEN
+          # No cache: a tag's run reads only its own ref's caches and main's, and main builds no image, so each release
+          # wrote about 1.4 GB of buildkit layers that no other run could read, evicting the caches main keeps.
+      # The signed manifest and its signature, published with the release beside the image that serves them, so a
+      # deployed origin can be checked against them (node scripts/verify-web.mjs).
+      - name: The web build's signed manifest
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p web-build
+          id=$(docker create --platform linux/amd64 "$IMAGE")
+          docker cp "$id:/app/dist/client/web-build.json" web-build/
+          docker cp "$id:/app/dist/client/web-build.json.sig" web-build/
+          docker rm "$id"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-build-${{ needs.check.outputs.version }}
+          path: web-build/
+          if-no-files-found: error
 
   deploy:
     needs: [check, docker]
-    if: needs.check.outputs.prerelease == 'false'
+    if: needs.check.outputs.prerelease == 'false' && needs.check.outputs.released != 'true'
     uses: ./.github/workflows/deploy-server.yml
     with:
       image: ${{ needs.docker.outputs.image }}
+    secrets: inherit
+
+  deploy-preview:
+    needs: [check, docker]
+    if: needs.check.outputs.prerelease == 'true' && needs.check.outputs.released != 'true'
+    uses: ./.github/workflows/deploy-server.yml
+    with:
+      image: ${{ needs.docker.outputs.image }}
+      target: preview
     secrets: inherit

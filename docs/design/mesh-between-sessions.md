@@ -1,0 +1,147 @@
+# Sessions that work together, and schedules, on one host
+
+Status: built on the cut-over's branch, for the sessions of one host. What the Pikibun server did between
+sessions, and on a timer, a session's host does itself ([Where the server's work goes](mesh.md#where-the-servers-work-goes)).
+Where a choice here is the owner's to make, it is marked **Proposed**.
+
+A session's agent has two tools that reach beyond its own session: `sessions`, to list, read, message, start,
+stop and archive other sessions, and `schedule`, to have a message sent on a timer. Both asked the Pikibun server,
+which kept the messages and the schedules, found the sessions on any host, and sent what was due. With no server,
+the host that runs the session answers both, from what it keeps.
+
+## Other sessions
+
+A session's agent works with **the sessions of its workspace on every host that answers**, as the person whose
+message it is working on and with that person's permissions in each of them. Its own host answers for its own
+sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
+
+- **list** gives those sessions, the models its host offers, the host itself, and whether the workspace lets a
+  session choose the model of the sessions it starts ([a setting of the workspace's log](mesh-sessions.md#what-a-workspaces-log-sets-for-its-sessions)).
+- **read** and **search** read a session's shared conversation as its host shapes it for that person.
+- **ask** and **send** put a message in the other session, as that person. It starts with a line that names the
+  session it came from and who sent it. A message is refused once it came through three sessions, and to a
+  session it came from, so chains end and never loop. A session reached by a Read-only message, or by a side
+  ask, changes no other session. One message sends at most ten messages to other sessions (ask, send, and create
+  with a message, on any host), counted by the host of the session that sends them from what it keeps, so a restart
+  doesn't reset the count, and from those still being sent, so sending several at once doesn't pass it (finding 102
+  of #654). A sandboxed session's agent sends or asks a session outside a
+  sandbox only in a message a person sent ([on the mesh](host-placement.md#on-the-mesh)).
+- **Who sent a message**: the host records every message it submits itself (from another session, a notification,
+  a schedule's run) before submitting it, in `mesh/unattended-runs.log`, and a message is a person's only where it
+  isn't recorded there. A run is kept there for a week. If the record can't be read (it is moved aside and reported),
+  every message the host doesn't find there counts as no person's for a week; if more than 100,000 runs within a
+  week push one out (about ten a minute, all week), until that run would have been dropped anyway.
+- **create** starts a session on the same host, owned by the same person, under the one that asked: at most
+  twenty for a session. It runs in the host's sandbox, on the asking session's model unless the workspace lets it
+  choose one. A sandboxed session's agent starts none with a message on a host that runs sessions without a
+  sandbox, unless a person sent the message, and one it starts in a personal workspace runs in the sandbox.
+- **stop** and **archive** need what a person would need in that session.
+- **notify**: where a message asks for it, the host tells the session that sent it once the other session's work
+  on it ended, with the reply, as a new message. It looks every three seconds while any is waiting, and gives up
+  after a day.
+
+The host keeps the messages in a file of its own, `mesh/messages.json`: who sent what from where to where, the
+chain it came along, and whether its answer was passed on. The newest 2,000 are kept. A session's record says
+which session started it, so the app lists it under that one, and a session's **Details** shows the sessions it
+started and the messages between it and others (`connections`).
+
+Every member of a workspace reads all its sessions, so the Pikibun server's question of whether two sessions'
+readers differ doesn't arise, and its consent for that is gone.
+
+**Proposed**: that a session an agent starts always runs in the sandbox, where a Pikibun server let a person's own
+message start one directly on a host; and that placement (choosing among hosts by load and hardware) waits for
+[auto mode](mesh-brought-back.md#phase-5-auto-mode).
+
+### Across hosts
+
+Built as [phase 2](mesh-brought-back.md#phase-2-sessions-across-hosts-from-an-agent) of what comes back from the
+Pikibun server (`between` in `packages/shared/src/mesh.ts`; `apps/runner/src/mesh/between.ts`).
+
+- **Names.** A session on another host is named by its ID, a dot and its host's key (`s1a2….<host>`), as the app
+  names sessions; one on the agent's own host by its ID alone. list, search and every answer use those names, and
+  the agent gives them back as it found them.
+- **list and search** ask every host of the workspace's members that has an address and isn't turned off, at most
+  16 at once, fifteen seconds each, and put their sessions, models and hosts after the host's own. Hosts that didn't
+  answer, or that this host may not ask for the person, are listed under `unreached` with why.
+- **read, ask, send, stop, archive** go to the session's host. **create** starts a session on another host where
+  `placement.hosts` names that one host; it runs on the asking session's model where that host offers it, and on
+  the model named otherwise.
+- **Whose request it is.** The asking host sends `between`: the person, the workspace, the action, and a body with
+  the asking session (its ID, title and, for create, its model), the hop count, the sessions the message came
+  through (each with its host), whether it is Read-only, whether the asking session runs in a sandbox and whether a
+  person sent the message. The host asked answers only where the person's log
+  lists the asking host as one of their devices, or says `served.<asking host>`: what **Trust with your account**
+  on another member's host (Settings → Hosts), and `pikibun mesh serve`, write. Where it doesn't, the asking host
+  says so before asking anyone. Then it decides each action as for that person's own device.
+- **Messages and their notifications.** The host asked keeps a message it delivered from another host as it keeps
+  its own, with where it came from, so `wait` and a read with `message_id` find it, and so its chain bounds what the
+  session that got it sends next. Where it was sent with `notify`, that host tells the asking one when the work on it
+  ended (`between`, action `notify`), and the asking host, which kept the message it sent, puts the notification in
+  the session that sent it. A notification that can't be delivered yet (the asking host is off, or its session is
+  busy) is tried again every three seconds, for a day.
+- **The session an agent started on another host** records the one that started it by its name, so the app lists it
+  under that session wherever each runs.
+
+## Schedules
+
+A schedule is a message and a time: a cron expression of five fields, in a time zone, no more often than every
+five minutes. It belongs to the session's owner, who alone makes one, in a message of their own or from the
+session's **Schedules** tab.
+
+- **In the session**: each run sends the message to the session, as its owner. A run that comes while the session
+  is working is skipped, not queued. A session keeps at most twenty.
+- **In a new session**: each run starts a session on the same host, under the session the schedule was made in,
+  named for the schedule and the time, and sends it the message. By default it is archived once that run ended.
+  A person keeps at most fifty such schedules in a workspace on one host, and twenty sessions they started open.
+- A schedule's owner changes it. An owner or admin of the workspace pauses, resumes, runs or deletes another
+  member's, and changes nothing else of it.
+- A schedule whose owner may no longer write to its session, or whose session is gone, is paused with the reason.
+
+The host keeps them in `mesh/schedules.json`, looks every thirty seconds for what is due, and runs each once for
+each time. A run missed while the host was stopped isn't caught up: the schedule's next time is computed from
+when it runs. A session's summary carries when it is next woken, which the app shows.
+
+**Proposed**: that a schedule runs only while its host runs, with nothing elsewhere waking it; and that an owner
+or admin doesn't take a member's schedule over, as they could on a Pikibun server.
+
+## What was checked
+
+`tests/mesh-app.test.ts`, *a session's agent works with sessions on the workspace's other hosts*: Ana's session on
+her own host lists Bo's session on his, reads it, finds it by search, messages it with `notify` and is told when it
+ended; starts a session on Bo's host only once his host is the workspace's, which the app lists under hers; and from
+that session on Bo's host, her agent reaches her own host's sessions only once she trusts Bo's host with her account
+(`unreached` until then). Ana's host refuses to act for Bo, who never let it.
+
+`tests/mesh-app.test.ts`, with a session whose model is the deterministic test provider calling the tools
+(`TEST_CALL`), on a host with no sandbox:
+
+- A session listed its host's sessions, models and host; started one with a message and a notification; the new
+  session got the message under its header; the first was told of the answer; the app listed the new session
+  under the first, and its connections. It read the outcome, searched, and sent a Read-only message.
+- Refusals: a session of no such ID, itself, a session directly on the host, another host, a message back to
+  where it came from, a change from a Read-only message, a fourth hop, a model where the workspace allows none,
+  and a message to an archived session.
+- A schedule made from the app ran when its time came and not before, once; was skipped while its session
+  worked; was paused. One made by the agent's tool, to run in a new session, was run from the app: the session
+  started under the first, got the message, and was archived when the run ended. A viewer made and paused none.
+
+`tests/mesh-between.test.ts`, with the host's side stood in for: a sandboxed session's `send` and `ask` to a session
+outside a sandbox, refused in a scheduled run and taken in a person's message, and taken to a sandboxed session or from
+one outside a sandbox; a run recorded as unattended though its submission failed, and still so after a restart; the
+ten messages of one message, across a restart; another host's request refused unless it says a person sent it or its
+session runs outside a sandbox; a `create` with a message refused on a host without a sandbox, and a sandboxed
+session's child asked for in the sandbox. Not run: a real sandbox, and two real hosts (the cross-host rule is checked
+through `across`, as the host asked takes it).
+
+## Not built, not checked
+
+- **Across hosts**: two hosts on one computer, each with a session, over loopback with no relay. No relay, no
+  host that is off while a notification waits, and no third host were run; nor a host that someone else's served
+  setting was taken away from while its agent worked.
+- **A workspace's schedules page**: the schedules that start new sessions are listed under the session they were
+  made in. Nothing lists a workspace's schedules across its hosts, and none is made without a session.
+- **The limits** (twenty schedules, fifty, twenty open sessions, twenty sessions started, 2,000 messages): written,
+  and not run into by a test.
+- **A notification that failed or expired**, a host stopped between a message and its notification, and
+  schedules across a restart: the files are read back by the code that wrote them, and no test stopped a host.
+- **A real model** using either tool.

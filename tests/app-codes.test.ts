@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import { app } from "../apps/server/src/index.js";
 import type { Env } from "../apps/server/src/types.js";
 import type { AppSignInCode, AppSignInCodeState, NativeSignIn, SignedInDevice, UserProfile } from "../packages/shared/src/types.js";
-import { testDatabase } from "./helpers/control-plane.js";
+import { testDatabase } from "./helpers/accounts.js";
 
 const origin = "http://localhost:8787";
 const password = "correct horse battery";
@@ -12,8 +12,8 @@ async function fixture(t: TestContext, overrides: Partial<Env> = {}) {
   const { db, sqlite } = await testDatabase();
   t.after(() => db.close());
   const env: Env = { DB: db, APP_ORIGIN: origin, TEST_AUTH_ENABLED: "true", TEST_AUTH_SECRET: "app-codes-test-secret-not-for-deployment",
-    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(), RUNNER_SHARED_SECRET: "r".repeat(43),
-    VAULT_KEY: Buffer.alloc(32, 7).toString("base64url"), PASSWORD_AUTH: "true", SIGNUP: "open", ...overrides };
+    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(),
+    PASSWORD_AUTH: "true", SIGNUP: "open", ...overrides };
   const request = (method: string, path: string, init: { headers?: Record<string, string>; body?: unknown } = {}) =>
     app.request(path, { method, headers: { ...(init.body === undefined ? {} : { "Content-Type": "application/json" }), ...init.headers },
       body: init.body === undefined ? undefined : JSON.stringify(init.body) }, env);
@@ -61,7 +61,7 @@ test("a signed-in browser makes a one-use code, and an app exchanges it for a 30
   assert.ok(Date.parse(answer.expiresAt) > Date.now() + 50 * 60_000, "a test session lasts as long as test mode");
   const bearer = { Authorization: `Bearer ${answer.token}` };
   assert.equal((await (await f.request("GET", "/api/me", { headers: bearer })).json() as { user: UserProfile }).user.id, "test:alice");
-  assert.equal((await f.request("POST", "/api/workspaces", { headers: bearer, body: { name: "From the Mac" } })).status, 201);
+  assert.equal((await f.request("PATCH", "/api/me", { headers: bearer, body: { displayName: "From the Mac" } })).status, 200, "an app's session needs no CSRF token");
 
   const racing = await (await f.makeCode(await f.browser(cookie))).json() as AppSignInCode;
   const raced = await Promise.all([f.redeem({ code: racing.code }), f.redeem({ code: racing.code })]);

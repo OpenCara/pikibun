@@ -22,8 +22,7 @@ import type { LoadedSource } from "./extensions/load.js";
 import { messageHash, parseChatImages, type ChatImage } from "../../../packages/shared/src/chat-images.js";
 import { parseUploadChunk, type UploadResult } from "../../../packages/shared/src/file-uploads.js";
 import type { MediaRange, MediaRangeRequest } from "../../../packages/shared/src/media.js";
-import { requestKey, RunnerError, stableJson } from "./protocol.js";
-import type { IdentityStore } from "./identity.js";
+import { controlPlane, requestKey, RunnerError, stableJson } from "./protocol.js";
 import { localChangesRequest, type LocalChanges, type LocalChangesRequest } from "../../../packages/shared/src/local-changes.js";
 import { LOCAL_CHANGES_SECONDS, localChangesCommand, NotARepository, parseLocalChanges } from "./local-changes.js";
 import type { ToolDefinition } from "../../../packages/shared/src/tool-definitions.js";
@@ -37,10 +36,11 @@ import { SudoPrompts } from "./sudo-prompts.js";
 import { parseSudoAnswer } from "../../../packages/shared/src/sudo.js";
 import { renamedToolsHook } from "./session/renamed-tools.js";
 import { namespaceExtensions, selectedNamespaces, toolNamespaces, WORKSPACE_TOOLS } from "./session/namespaces.js";
+import { modelSection } from "./session/model-section.js";
 import { CacheWarmers, cachedSettings, rememberRequests, sessionWarming } from "./session/cache-warming.js";
 import { ProviderReleases, sessionReleases } from "./session/provider-release.js";
 import { defaultCacheWarmingMode, type SessionCacheWarming } from "../../../packages/shared/src/cache-warming.js";
-import { pinServiceSocket, serviceLimits, serviceShellCommand, serviceSocketDirectory } from "./session-service.js";
+import { pinServiceSocket, SERVICE_SOCKET, serviceLimits, serviceShellCommand, serviceSocketDirectory } from "./session-service.js";
 import { confinedLaunch, ProcessChannel, refusedChannel, sandboxLaunch } from "./extensions/process.js";
 import { extensionFileBinds, type FileBind } from "./extensions/files.js";
 import type { QuickTunnel, TunnelAccess } from "./tunnel-host.js";
@@ -48,7 +48,8 @@ import { runnerModels } from "./provider.js";
 import { HostWorkspace, hostOwnersSession } from "./host-workspace.js";
 import { hostSessionCertificates, proxyConfigured } from "./trust-store.js";
 import { HostGitShim } from "./host-git-shim.js";
-import { isolatedWorkspace, type SessionWorkspace } from "./workspace.js";
+import { isolatedWorkspace, type FileRange, type SessionWorkspace } from "./workspace.js";
+import type { BrowseResult } from "./file-browser.js";
 import type { SandboxBackendConfig } from "./sandbox-backend.js";
 import { HelperWorkspace } from "./helper-workspace.js";
 import { SessionResources } from "./session-resources.js";
@@ -106,7 +107,7 @@ import { DirectGit } from "./git-direct.js";
 import { egressReadServices, type ApiAccessKind, type ApiReach, type EgressGrant, type EgressRepository, type GitDirectRequest } from "../../../packages/shared/src/network.js";
 import { sessionBranch } from "../../../packages/shared/src/git-push.js";
 import type { DocumentKind, GrantSource } from "../../../packages/shared/src/sources.js";
-import { defaultHostConfig, type HostCompaction, type HostConfig, type RequiredExtension } from "../../../packages/shared/src/host-config.js";
+import { defaultHostConfig, previewBytes, previewTooLarge, type HostCompaction, type HostConfig, type RequiredExtension } from "../../../packages/shared/src/host-config.js";
 
 export type { Run } from "./session/state.js";
 export type ForkedEntry = { kind: string; model: readonly Message[] };
@@ -146,7 +147,7 @@ interface RunnerBackup {
 const MAX_QUEUED_IMAGE_BYTES = 16 * 1024 * 1024;
 const readOnlyTools = ["identity", "read", "ls", "grep", "find", "show_image"];
 export type RunnerConfig = {
-  dataDir: string; controlPlaneUrl: string; sharedSecret: string; allowFaux: boolean; allowTestShell?: boolean; fetch?: typeof fetch;
+  dataDir: string; controlPlaneUrl?: string; sharedSecret?: string; allowFaux: boolean; allowTestShell?: boolean; fetch?: typeof fetch;
   connectorId?: string;
   privateEnvironment?: readonly string[];
   authorize?: (request: AuthorizationRequest) => Promise<AuthorizationResult>;
@@ -166,7 +167,6 @@ export type RunnerConfig = {
   resolveModels?: (model: ModelDefinition) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel }>;
   readBackup?: (restore: RestoreDescriptor, targetSessionId: string) => Promise<Uint8Array>;
   compaction?: CompactionSettings;
-  portable?: { store: IdentityStore; detached?(sessionId: string): Promise<void> };
   repositoryCache?: RepositoryCache;
   buildCacheStore?: BuildCacheStore;
   buildCaches?: (sessionId: string, senderId: string | null) => Promise<SessionBuildCaches>;
@@ -182,6 +182,7 @@ export type RunnerConfig = {
   sandboxBackend?: SandboxBackendConfig;
   openStorage?: (path: string) => Promise<Storage>;
   reportActivity?: (sessionId: string, activity: SessionActivity) => Promise<void>;
+  activityChanged?: (sessionId: string, activity: SessionActivity) => void;
   reportBranches?: (sessionId: string, branches: SessionBranch[]) => Promise<void>;
   egressGrant?: (sessionId: string) => Promise<EgressGrant>;
   gitRelay?: (sessionId: string, request: RelayRequest) => Promise<Response>;
@@ -194,6 +195,8 @@ export type RunnerConfig = {
     installed(): readonly LoadedSource[];
     ensureCached?(extensions: readonly WorkspaceExtension[], autoCache?: boolean, signal?: AbortSignal): Promise<LoadedSource[]>;
     peekCached?(extensions: readonly WorkspaceExtension[], autoCache?: boolean): Promise<LoadedSource[]>;
+    canAutoCache?(autoCache?: boolean): boolean;
+    fetchFailed?(extension: WorkspaceExtension): string | undefined;
     workspace(workspaceId: string): Promise<WorkspaceExtensionsAnswer>;
     lastKnown?(workspaceId: string): WorkspaceExtensionsAnswer | undefined;
     modelRegistry?: ModelRegistry;
@@ -205,6 +208,7 @@ const REQUIRED_UNKNOWN = "This host can't learn from Pikibun which extensions it
 const REQUIRED_MISSING = "This host's owner requires an extension its connector can't run now, so no message is sent. Ask them to look at the host's extensions";
 
 export const WORK_MARKER = "working";
+const START_CLONES_MARKER = "start-clones.done";
 
 export class RunnerSession {
   readonly sandbox: SessionWorkspace;
@@ -330,7 +334,8 @@ export class RunnerSession {
       { ownerEnvironment: hostOwnersSession(binding), privateEnvironment: config.privateEnvironment, ...(this.#sudo ? { sudo: this.#sudo } : {}),
         ...(this.#hostSession && binding.session.hostDirectory ? { worktree: binding.session.hostDirectory, refused: [config.dataDir] } : {}),
         ...(this.#hostGit ? { gitShim: () => this.hostGitBin() } : {}),
-        ...(this.#forge ? { forgeEnvironment: () => this.forgeEnvironment() } : {}) });
+        ...(this.#forge ? { forgeEnvironment: () => this.forgeEnvironment() } : {}),
+        ...(config.browser ? { browser: typeof config.browser === "function" ? config.browser : () => config.browser as BrowserToolchain } : {}) });
     else if (config.sandboxBackend) {
       const egress = this.egressProxy(egressSocketPath(binding.session.id, directory), randomBytes(24).toString("base64url"));
       this.#egress = egress;
@@ -398,9 +403,10 @@ export class RunnerSession {
     this.#skills = new SessionSkills({ find, read, text: piText, providedText: path => skillFiles.text(path), provided: async () => {
       const host = this.#hostExtensions;
       if (this.closing || this.#packed) return [];
-      if (!host || !this.config.extensions) return skillFiles.sync([]);
+      const offered = this.config.extensions ? (await this.config.extensions.workspace(this.binding.session.workspaceId).catch(() => undefined))?.skills ?? [] : [];
+      if (!host || !this.config.extensions) return skillFiles.sync(offered);
       const sources = (await this.extensionChoice()).chosen.map(item => item.source).filter(source => host.isOpen(source));
-      return skillFiles.sync(await host.skills(sources));
+      return skillFiles.sync([...await host.skills(sources), ...offered]);
     } });
     this.#commands = new SessionCommands({
       compact: (run, instructions) => this.compact(run, instructions),
@@ -451,11 +457,15 @@ export class RunnerSession {
       opened: () => this.#opened, closing: () => this.closing, resumed: () => this.#resumed, resume: () => this.resumeWork(),
     });
     const report = config.reportActivity;
-    this.#activity = report && new ActivityReporter(() => this.activity(), async activity => {
-      await this.markWork(activity).catch(() => {});
-      await report(binding.session.id, activity);
-      if (activity !== "working") this.reportBranches();
-    });
+    const changed = config.activityChanged;
+    this.#activity = report || changed ? new ActivityReporter(() => this.activity(), async activity => {
+      if (report) {
+        await this.markWork(activity).catch(() => {});
+        await report(binding.session.id, activity);
+        if (activity !== "working") this.reportBranches();
+      }
+      changed?.(binding.session.id, activity);
+    }) : undefined;
   }
 
   private async markWork(activity: SessionActivity): Promise<void> {
@@ -536,9 +546,10 @@ export class RunnerSession {
     try {
       const direct = await this.#direct?.forward(request);
       if (direct) return direct;
-      return await (this.config.gitRelay ? this.config.gitRelay(sessionId, request)
-        : relayGitRequest(this.config.fetch ?? fetch, `${this.config.controlPlaneUrl}${relayPath("/api/internal", sessionId, request)}`,
-          { authorization: `Bearer ${this.config.sharedSecret}` }, request, AbortSignal.timeout(60 * 60 * 1000)));
+      if (this.config.gitRelay) return await this.config.gitRelay(sessionId, request);
+      const control = controlPlane(this.config);
+      return await relayGitRequest(this.config.fetch ?? fetch, `${control.url}${relayPath("/api/internal", sessionId, request)}`,
+        { authorization: `Bearer ${control.secret}` }, request, AbortSignal.timeout(60 * 60 * 1000));
     } catch (error) {
       if (egressReadServices.includes(request.service) && refused(error)) this.#mirrors?.forget(request.bindingId);
       throw error;
@@ -580,8 +591,9 @@ export class RunnerSession {
     try {
       if (this.config.authorize) result = await this.config.authorize(body);
       else {
-        const response = await (this.config.fetch ?? fetch)(`${this.config.controlPlaneUrl}/api/internal/authorize`, {
-          method: "POST", headers: { authorization: `Bearer ${this.config.sharedSecret}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(1500), redirect: "error",
+        const control = controlPlane(this.config);
+        const response = await (this.config.fetch ?? fetch)(`${control.url}/api/internal/authorize`, {
+          method: "POST", headers: { authorization: `Bearer ${control.secret}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(1500), redirect: "error",
         });
         if (!response.ok) throw new RunnerError(403, "Authorization denied");
         result = await response.json() as AuthorizationResult;
@@ -645,8 +657,8 @@ export class RunnerSession {
     } finally { await harness.close(context); }
   }
 
-  async rebind(sources: readonly string[] = [this.binding.session.id]): Promise<void> {
-    await this.initializeRepositories();
+  async rebind(sources: readonly string[] = [this.binding.session.id], options: { files?: boolean; interrupted?: string } = {}): Promise<void> {
+    if (options.files !== false) await this.initializeRepositories();
     const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model)
       : { models: runnerModels(this.binding.model, this.config.allowFaux) };
     const storage = await this.openStorage();
@@ -686,7 +698,7 @@ export class RunnerSession {
           delete approval.reviewHash;
           if (approval.status === "pending") {
             approval.status = "interrupted";
-            approval.result = "The session moved to another server; a new operation needs asking again.";
+            approval.result = options.interrupted ?? "The session moved to another server; a new operation needs asking again.";
           }
         }
         doc.json = JSON.stringify(state);
@@ -706,7 +718,7 @@ export class RunnerSession {
       lfsRepositories: this.#lfsRepositories, cloneFailures: this.#repositories.cloneFailures, definitions: this.#defined.definitions, sources: this.#sources,
       conversationOnlyRestore: this.#conversationOnlyRestore, tools: this.tools.map(tool => tool.name), missing: mode !== "ask" ? this.#availability.missingPrograms(off) : [],
       linuxSandbox: !!this.#availability.linuxSandbox(), nodeBin: !!this.sandbox.nodeBin, codemode: !!this.#builtins, browser: !!this.sandbox.browser,
-      sudo: mode !== "ask" && this.#sudoOffered, skills, ...(memory ? { memory } : {}),
+      ...(this.#onHost ? { onHost: true } : {}), sudo: mode !== "ask" && this.#sudoOffered, skills, ...(memory ? { memory } : {}),
       ...(this.sandbox instanceof HostWorkspace && this.sandbox.chosenDirectory ? { hostDirectory: this.sandbox.worktree } : {}) });
   }
 
@@ -755,6 +767,11 @@ export class RunnerSession {
         const pending = await isolatedWorkspace(this.sandbox).clonePending(async () => {});
         if (pending.length) this.#repositories.prepareClones(pending);
       }
+      const starting = this.binding.session.startClones ?? [];
+      const marker = join(this.directory, START_CLONES_MARKER);
+      if (starting.length && this.#repositories.status === "ready" && !await lstat(marker).then(() => true, () => false)) {
+        this.#repositories.prepareStart(starting, () => writeFile(marker, `${new Date().toISOString()}\n`, { mode: 0o600 }));
+      }
     }
     const registry = createRegistry();
     const own = this.buildTools();
@@ -773,7 +790,8 @@ export class RunnerSession {
       report: error => process.stderr.write(`Session ${this.binding.session.id}: cache warming failed: ${String(error instanceof Error ? error.message : error).replace(/[\x00-\x1f]/g, " ").slice(0, 500)}\n`),
     }), ended: id => releases.touch(id) });
     this.#warmers = warmers;
-    const extension = defineExtension({ name: WORKSPACE_TOOLS, tools: this.tools, hooks: [renamedToolsHook(), warmers.hooks(), ...releases.hooks()] });
+    const extension = defineExtension({ name: WORKSPACE_TOOLS, tools: this.tools, sections: [modelSection((provider, modelId) => this.models?.getModel(provider, modelId))],
+      hooks: [renamedToolsHook(), warmers.hooks(), ...releases.hooks()] });
     this.#extension = extension;
     registry.install(extension);
     registry.install(fitImagesExtension);
@@ -1090,6 +1108,13 @@ export class RunnerSession {
       : undefined;
   }
 
+  async prefetchExtensions(): Promise<void> {
+    const config = this.config.extensions;
+    if (!config?.ensureCached || !this.sandboxedExtensionChannel() || this.closing) return;
+    const answer = await config.workspace(this.binding.session.workspaceId).catch(() => undefined);
+    if (answer?.extensions.some(item => item.enabled)) await config.ensureCached(answer.extensions, answer.autoCache).catch(() => []);
+  }
+
   private sandboxedExtensionChannel(): boolean {
     if (this.#onHost) return false;
     const sandbox = this.sandbox;
@@ -1125,7 +1150,8 @@ export class RunnerSession {
           if ((await this.sharedFiles(source, sandbox.home, warn)).length) this.warnOnce(warn, source, "the host's files shared with it reach extensions only in the Linux sandbox, so it runs without them here");
           return [];
         },
-        ...(options?.complete ? { complete: options.complete } : {}), ...(options?.appended ? { appended: options.appended } : {}), ...(options?.entries ? { entries: options.entries } : {}) });
+        ...(options?.complete ? { complete: options.complete } : {}), ...(options?.appended ? { appended: options.appended } : {}), ...(options?.used ? { used: options.used } : {}),
+        ...(options?.entries ? { entries: options.entries } : {}) });
     }
     if (!(sandbox instanceof Sandbox)) return undefined;
     const nodeBin = sandbox.nodeBin;
@@ -1147,7 +1173,8 @@ export class RunnerSession {
             return false;
           });
         },
-        ...(options?.complete ? { complete: options.complete } : {}), ...(options?.appended ? { appended: options.appended } : {}), ...(options?.entries ? { entries: options.entries } : {}),
+        ...(options?.complete ? { complete: options.complete } : {}), ...(options?.appended ? { appended: options.appended } : {}), ...(options?.used ? { used: options.used } : {}),
+        ...(options?.entries ? { entries: options.entries } : {}),
         launch: sandboxLaunch({
       socketDirectory: serviceSocketDirectory(key, this.directory), nodeBin, worktree: sandbox.worktree,
       start: async (command, binds, onOutput, signal, files) => {
@@ -1175,12 +1202,14 @@ export class RunnerSession {
 
   private sessionTunnel(): SessionTunnel {
     if (this.#tunnel) return this.#tunnel;
-    const sandbox = this.sandbox as Sandbox;
+    const sandbox = this.sandbox;
     const tunnels = this.config.tunnels!;
     const sockets = serviceSocketDirectory(this.binding.session.id, this.directory);
     const report = this.config.reportTunnel;
     this.#tunnel = new SessionTunnel({
       startService: async (serve, onOutput, signal) => {
+        if (sandbox instanceof HostWorkspace) return sandbox.startService(serve, { socket: join(sockets, SERVICE_SOCKET), onOutput, signal });
+        if (!(sandbox instanceof Sandbox)) throw new RunnerError(409, "This session's sandbox can't run servers");
         const config = await this.hostConfig();
         return sandbox.startService(serviceShellCommand(serve, { nodeBin: sandbox.nodeBin }), async () => {}, {
           limits: serviceLimits(config.serviceLifetimeSeconds, availableParallelism()),
@@ -1202,7 +1231,7 @@ export class RunnerSession {
     catch (error) { throw new RunnerError(400, error instanceof Error ? error.message : "Invalid sudo answer"); }
     await this.authorize(ticket.actorId, "write", ticket.policyVersion);
     if (!this.#sudo || ticket.actorId !== this.binding.session.connectorOwnerId) throw new RunnerError(403, "Only the host's owner answers sudo on it, in their own sessions");
-    if ((answer.password !== undefined || answer.sealed !== undefined) && !await this.sudoAllowed()) throw new RunnerError(403, "sudo takes a password only in sessions of the host owner's private workspace");
+    if ((answer.password !== undefined || answer.sealed !== undefined) && !await this.sudoAllowed()) throw new RunnerError(403, "sudo takes a password only in the host owner's own sessions that nobody else works in, such as their personal sessions");
     await this.consumeTicket(ticket);
     if (answer.sealed) {
       try { return { answered: await this.#sudo.answerSealed(answer.id, answer.sealed) }; }
@@ -1787,23 +1816,29 @@ export class RunnerSession {
     this.assertTicket(ticket);
     await this.authorize(ticket.actorId, "write", ticket.policyVersion);
     const authorize = async () => { await this.authorize(ticket.actorId, "write", ticket.policyVersion); };
+    let found: BrowseResult;
     try {
-      return { path, ...await this.sandbox.browse(path, authorize) };
+      found = await this.sandbox.browse(path, authorize);
     } catch (error) {
       throw fileReadError(error);
     }
+    if (found.type === "file" && found.image && found.size > previewBytes(await this.hostConfig())) return { path, type: "file", size: found.size, truncated: true, binary: true };
+    return { path, ...found };
   }
 
   async readRange(ticket: RunnerTicket, request: MediaRangeRequest): Promise<MediaRange> {
     this.assertTicket(ticket);
     await this.authorize(ticket.actorId, "write", ticket.policyVersion);
     const authorize = async () => { await this.authorize(ticket.actorId, "write", ticket.policyVersion); };
+    let range: FileRange;
     try {
-      const range = await this.sandbox.readRange(request.path, request.offset, request.length, authorize);
-      return { size: range.size, data: range.data.toString("base64") };
+      range = await this.sandbox.readRange(request.path, request.offset, request.length, authorize);
     } catch (error) {
       throw fileReadError(error);
     }
+    const config = await this.hostConfig();
+    if (range.size > previewBytes(config)) throw new RunnerError(413, previewTooLarge(range.size, config));
+    return { size: range.size, data: range.data.toString("base64") };
   }
 
   async changes(ticket: RunnerTicket, input: unknown): Promise<LocalChanges> {
@@ -1880,8 +1915,9 @@ export class RunnerSession {
   }
 
   private async controlPlane<T>(path: string, body: unknown): Promise<T> {
-    const response = await (this.config.fetch ?? fetch)(`${this.config.controlPlaneUrl}${path}`, {
-      method: "POST", headers: { authorization: `Bearer ${this.config.sharedSecret}`, "content-type": "application/json" },
+    const control = controlPlane(this.config);
+    const response = await (this.config.fetch ?? fetch)(`${control.url}${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${control.secret}`, "content-type": "application/json" },
       body: JSON.stringify(body), signal: AbortSignal.timeout(30_000), redirect: "error",
     });
     const text = await response.text();

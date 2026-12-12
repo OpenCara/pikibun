@@ -10,7 +10,7 @@ import { openDatabase } from "../apps/server/src/db/index.js";
 import { passwordCommand, PasswordCommandError, runPasswordCommand } from "../apps/server/src/password-accounts-cli.js";
 import type { Env } from "../apps/server/src/types.js";
 import type { UserProfile } from "../packages/shared/src/types.js";
-import { testDatabase } from "./helpers/control-plane.js";
+import { testDatabase } from "./helpers/accounts.js";
 
 const origin = "http://localhost:8787";
 const password = "correct horse battery";
@@ -20,7 +20,7 @@ async function fixture(t: TestContext) {
   const { db, sqlite } = await testDatabase();
   t.after(() => db.close());
   const env: Env = { DB: db, APP_ORIGIN: origin, TEST_AUTH_ENABLED: "true", TEST_AUTH_SECRET: "password-cli-test-secret-not-for-deployment",
-    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(), VAULT_KEY: Buffer.alloc(32, 7).toString("base64url"),
+    TEST_AUTH_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(),
     PASSWORD_AUTH: "true", ADMIN_USER_IDS: settings.ADMIN_USER_IDS };
   const signIn = (username: string, typed: string) => app.request("/api/auth/password/login", { method: "POST",
     headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ username, password: typed }) }, env);

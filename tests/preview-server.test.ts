@@ -10,10 +10,7 @@ import { startServer } from "../apps/server/src/serve.js";
 const production = "https://pikibun.com";
 const preview = "https://preview.pikibun.com";
 const secret = "preview-test-secret-not-a-production-secret";
-const environment = {
-  APP_ORIGIN: production, SESSION_SECRET: secret, VAULT_KEY: Buffer.alloc(32, 1).toString("base64url"),
-  DATABASE_URL: "sqlite::memory:", HOST: "127.0.0.1", PORT: "0",
-};
+const environment = { APP_ORIGIN: production, DATABASE_URL: "sqlite::memory:", HOST: "127.0.0.1", PORT: "0" };
 
 test("preview configuration is explicit: an exact, distinct HTTPS origin, never a wildcard or a local-server alias", async () => {
   for (const origin of [production, `${preview}/`, `${preview}/app`, `http://preview.pikibun.com`, `https://user@preview.pikibun.com`, "*.pikibun.com", "null"]) {
@@ -21,13 +18,10 @@ test("preview configuration is explicit: an exact, distinct HTTPS origin, never 
   }
   await assert.rejects(loadConfig({ ...environment, PREVIEW_STATIC_DIR: "dist/client" }), /requires PREVIEW_ORIGIN/);
   await assert.rejects(loadConfig({ ...environment, STATIC_CLIENT: "web" }), /React web client was removed/);
-  await assert.rejects(loadConfig({ ...environment, APP_ORIGIN: "http://127.0.0.1", LOCAL_MODE: "true",
-    LOCAL_CLAIM_SECRET: "x".repeat(43), PREVIEW_ORIGIN: preview }), /PREVIEW_ORIGIN/);
   const renamed = await loadConfig({ ...environment, STATIC_DIR: "dist/preview" });
   try {
     assert.equal(renamed.staticDir, resolve("dist/client"), "a server still set to the build's former directory serves the build where it is now");
   } finally {
-    await renamed.env.CONNECTOR_HUB!.close();
     await renamed.env.DB.close();
   }
   const config = await loadConfig({ ...environment, PREVIEW_ORIGIN: preview });
@@ -35,7 +29,6 @@ test("preview configuration is explicit: an exact, distinct HTTPS origin, never 
     assert.equal(config.staticDir, resolve("dist/client"));
     assert.deepEqual(config.preview, { origin: preview, staticDir: resolve("dist/client") });
   } finally {
-    await config.env.CONNECTOR_HUB!.close();
     await config.env.DB.close();
   }
 });
@@ -100,13 +93,13 @@ test("each origin serves its own NSH build, and each host's authentication keeps
   const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
   assert.match(cookie, /^__Host-auth=/);
   const csrf = await (await request(preview, "/api/auth/csrf", { headers: { Cookie: cookie } })).json() as { csrfToken: string };
-  const create = (token?: string) => request(preview, "/api/workspaces", { method: "POST", headers: {
+  const rename = (token?: string) => request(preview, "/api/me", { method: "PATCH", headers: {
     Origin: preview, Cookie: cookie, "Content-Type": "application/json", ...(token ? { "X-CSRF-Token": token } : {}),
-  }, body: JSON.stringify({ name: "Shared backend" }) });
-  assert.equal((await create()).status, 403, "the preview still requires CSRF tokens");
-  assert.equal((await create(csrf.csrfToken)).status, 201);
-  const listed = await (await request(production, "/api/workspaces", { headers: { Cookie: cookie } })).json() as { workspaces: { name: string }[] };
-  assert.ok(listed.workspaces.some(workspace => workspace.name === "Shared backend"), "both UIs use the same backend, not a copied database");
+  }, body: JSON.stringify({ displayName: "Shared backend" }) });
+  assert.equal((await rename()).status, 403, "the preview still requires CSRF tokens");
+  assert.equal((await rename(csrf.csrfToken)).status, 200);
+  const seen = await (await request(production, "/api/me", { headers: { Cookie: cookie } })).json() as { user: { displayName: string } };
+  assert.equal(seen.user.displayName, "Shared backend", "both UIs use the same backend, not a copied database");
 
   await t.test("untrusted forwarded headers cannot select preview or change the authentication origin", async t => {
     const direct = await startServer(await loadConfig({ ...environment, STATIC_DIR: web, PREVIEW_ORIGIN: preview,
@@ -139,7 +132,6 @@ test("a second server on a database another one serves is refused before it migr
   try {
     assert.deepEqual(await reader.env.DB.query<{ name: string }>("SELECT name FROM schema_migrations ORDER BY name").all(), [{ name: "0001_first.sql" }]);
   } finally {
-    await reader.env.CONNECTOR_HUB!.close();
     await reader.env.DB.close();
   }
   await first.close();

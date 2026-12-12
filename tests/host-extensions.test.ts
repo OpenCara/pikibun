@@ -24,9 +24,29 @@ import { extensionLabel } from "../packages/shared/src/workspace-tools.js";
 
 const context = BACKGROUND_CONTEXT;
 
+const cleanups = new WeakMap<test.TestContext, (() => unknown)[]>();
+
+function later(t: test.TestContext, step: () => unknown): void {
+  let steps = cleanups.get(t);
+  if (!steps) {
+    const registered: (() => unknown)[] = [];
+    cleanups.set(t, registered);
+    t.after(async () => {
+      const errors: unknown[] = [];
+      for (const each of registered.reverse()) {
+        try { await each(); } catch (error) { errors.push(error); }
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length) throw new AggregateError(errors, "cleanups failed");
+    });
+    steps = registered;
+  }
+  steps.push(step);
+}
+
 async function directory(t: test.TestContext): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "pikibun-extensions-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
+  later(t, () => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   return path;
 }
 
@@ -172,6 +192,9 @@ test("Pi extensions load through Pi's own loader, and the host reports what each
   assert.match(broken!.modules[0]!.error!, /broken on purpose/);
   const report = { installed: loaded.map(item => item.summary), remoteInstalls: true };
   assert.deepEqual(parseHostExtensionsReport(report), report);
+  const fetched = { ...report, autoCache: true, cached: [loaded[0]!.summary] };
+  assert.deepEqual(parseHostExtensionsReport(fetched), fetched, "a mesh host's report also names what it fetched into its cache");
+  assert.throws(() => parseHostExtensionsReport({ ...report, cached: "nothing" }), /Invalid extensions report/);
   await assert.rejects(store.add(parseExtensionSource("npm:missing@1.0.0")), /no package missing/);
   assert.equal((await store.list()).length, 4, "a failed install leaves nothing behind");
   await store.remove("pi-search");
@@ -249,7 +272,7 @@ async function session(t: test.TestContext, source: string, root: string, option
   };
   const extensions = new SessionExtensions(host, ["bash", "read_file"]);
   await extensions.ensure(loaded);
-  t.after(() => extensions.shutdown());
+  later(t, () => extensions.shutdown());
   const prompts: string[] = [];
   const faux = fauxProvider({ models: [{ id: "faux-1", name: "faux" }] });
   const respond: FauxResponseFactory = async request => {
@@ -276,7 +299,7 @@ async function session(t: test.TestContext, source: string, root: string, option
   const { selected, created } = extensions.select(loaded.map(item => item.summary.source));
   for (const extension of created) registry.install(extension);
   const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
-  t.after(() => harness.close(context));
+  later(t, () => harness.close(context));
   const root_ = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" },
     extensions: [workspace, ...selected.map(item => item.extension)], tools: selected.flatMap(item => item.tools) } });
   await extensions.sessionStart();
@@ -372,6 +395,35 @@ test("an extension's handler that fails is skipped, except a tool_call guard, wh
   assert.ok(s.warnings.some(warning => /prompt broke/.test(warning)));
 });
 
+test("a host fetches a pinned package once when a session's creation and its first message both want it, and says when its fetch failed", async t => {
+  const { store } = await storeWith(t, {});
+  const integrity = `sha512-${"B".repeat(86)}==`;
+  const wanted = { source: "npm:pi-fetched@1.0.0", enabled: true, tools: "automatic" as const, settings: {}, integrity };
+  let fetches = 0;
+  let release!: () => void;
+  let failing = false;
+  const loaded = { installed: { source: wanted.source }, root: "", files: [], summary: { source: wanted.source, dev: false, modules: [] } };
+  const cache = { sandboxed: true, prune: async () => {}, getIfCached: async () => undefined,
+    ensure: async () => { fetches++; if (failing) throw new Error("npm couldn't be reached"); await new Promise<void>(done => { release = done; }); return loaded; } };
+  let now = 0;
+  const host = new HostExtensions(store, { remoteInstalls: true, autoCache: true, pikiExtensions: [], cache: cache as never, now: () => now, log: () => {} });
+  await host.load();
+  const both = Promise.all([host.ensureCached([wanted]), host.ensureCached([wanted])]);
+  await delay(10);
+  release();
+  assert.deepEqual((await both).map(items => items.map(item => item.summary.source)), [[wanted.source], [wanted.source]]);
+  assert.equal(fetches, 1, "the two share one fetch");
+  assert.equal(host.fetchFailed(wanted), undefined);
+  assert.deepEqual(host.describedReport().cached?.map(item => item.source), [wanted.source]);
+
+  failing = true;
+  const other = { ...wanted, source: "npm:pi-unreachable@1.0.0", integrity: `sha512-${"C".repeat(86)}==` };
+  assert.deepEqual(await host.ensureCached([other]), []);
+  assert.equal(host.fetchFailed(other), "npm couldn't be reached");
+  now += 11 * 60_000;
+  assert.equal(host.fetchFailed(other), undefined, "it is tried again later, so it isn't failed for good");
+});
+
 test("a host carries out the installs its owner asks for in Pikibun, unless it refuses them, and caches each workspace's choice", async t => {
   const { store } = await storeWith(t, {
     "pi-a": { "package.json": JSON.stringify({ name: "pi-a", version: "1.0.0", pi: { extensions: ["./index.js"] } }), "index.js": "export default function () {}" },
@@ -447,7 +499,7 @@ test("an extension's tool runs only where the host's owner lets it, never in a R
     extensions: { installed: () => installed, workspace: async () => answer },
   });
   await service.initialize();
-  t.after(() => service.close());
+  later(t, () => service.close());
   const claims = async (action: RunnerAction, actorId = "test:alice", body = "") => {
     const now = Math.floor(Date.now() / 1000);
     return { aud: "runner" as const, sessionId: target.session.id, actorId, ownerId: "test:alice", action, policyVersion: 1, iat: now, exp: now + 60,
@@ -466,8 +518,7 @@ test("an extension's tool runs only where the host's owner lets it, never in a R
   await idle();
   assert.match((await results()).at(-1)!, /shout comes from an extension, which runs on the host's own machine/, "the session's owner has no host command grant");
   assert.deepEqual(await records(), []);
-  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@1.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"],
-    unavailable: [{ source: "piki:browser", tools: ["browser"], reason: "on-host" }] });
+  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@1.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"] });
 
   answer = { ...answer, automaticTools: true };
   await new Promise(resolve => setTimeout(resolve, 10));
@@ -484,12 +535,10 @@ test("an extension's tool runs only where the host's owner lets it, never in a R
   assert.deepEqual((await session.view()).approvals, []);
 
   answer = { extensions: parseWorkspaceExtensions([{ source: "npm:shout@2.0.0" }]), automaticTools: true };
-  assert.deepEqual((await session.view()).extensions, { running: [], missing: ["npm:shout@2.0.0"], builtin: ["pi:codemode"],
-    unavailable: [{ source: "piki:browser", tools: ["browser"], reason: "on-host" }] });
+  assert.deepEqual((await session.view()).extensions, { running: [], missing: ["npm:shout@2.0.0"], builtin: ["pi:codemode"] });
   installed.push({ ...dev!, summary: { ...dev!.summary, source: "npm:shout@2.0.0", dev: false } });
   answer = { extensions: parseWorkspaceExtensions([{ source: "npm:shout@2.0.0", tools: "automatic" }]), automaticTools: true };
-  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@2.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"],
-    unavailable: [{ source: "piki:browser", tools: ["browser"], reason: "on-host" }] });
+  assert.deepEqual((await session.view()).extensions, { running: [{ source: "npm:shout@2.0.0", dev: false, tools: ["shout"] }], missing: [], builtin: ["pi:codemode"] });
   await send("upgraded", "approval");
   await idle();
   const upgraded = (await records()).at(-1)!;
@@ -507,7 +556,7 @@ test("a Pikibun extension's command runs with the host's own sign-in only where 
   await writeFile(join(root, "bin", "gh"), "#!/bin/sh\necho \"gh ran: $*\"\n", { mode: 0o755 });
   const path = process.env.PATH;
   process.env.PATH = `${join(root, "bin")}:${path}`;
-  t.after(() => { process.env.PATH = path; });
+  later(t, () => { process.env.PATH = path; });
   const installed = await loadInstalled(new ExtensionStore(join(root, "state")));
   const answer = { extensions: parseWorkspaceExtensions([{ source: "piki:gh", tools: "automatic" }]), automaticTools: true };
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
@@ -534,7 +583,7 @@ test("a Pikibun extension's command runs with the host's own sign-in only where 
     extensions: { installed: () => installed, workspace: async () => answer },
   });
   await service.initialize();
-  t.after(() => service.close());
+  later(t, () => service.close());
   const now = Math.floor(Date.now() / 1000);
   const claims = async (action: RunnerAction, body = "") => ({ aud: "runner" as const, sessionId: target.session.id, actorId: "test:alice", ownerId: "test:alice", action,
     policyVersion: 1, iat: now, exp: now + 60, jti: randomUUID(), bodyHash: await sha256(body), connectorId: "host-connector" });
@@ -564,7 +613,7 @@ test("tool name clashes are settled per selection: another version of an extensi
   const runtime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: join(root, "models.json"), refreshOnCreate: false, allowModelNetwork: false } as never);
   const extensions = new SessionExtensions({ directory: root, modelRegistry: new ModelRegistry(runtime), model: () => undefined, state: async () => ({ active: true, settings: {} }),
     runTool: async (call, execute) => execute(call.signal), hookTimeoutMs: 1000, warn: (_source, message) => { warnings.push(message); } }, ["bash"]);
-  t.after(() => extensions.shutdown());
+  later(t, () => extensions.shutdown());
   await extensions.ensure(loaded);
   const names = (selection: ReturnType<SessionExtensions["select"]>) => selection.selected.map(item => [item.source, item.tools.map(tool => tool.name)]);
   const first = extensions.select([one!]);
@@ -620,7 +669,7 @@ test("an extension sees the model and reasoning level the running message uses, 
     extensions: { installed: () => installed, workspace: async () => ({ extensions: [], automaticTools: false }), modelRegistry },
   });
   await service.initialize();
-  t.after(() => service.close());
+  later(t, () => service.close());
   const claims = async (action: RunnerAction) => {
     const now = Math.floor(Date.now() / 1000);
     return { aud: "runner" as const, sessionId: target.session.id, actorId: "test:alice", ownerId: "test:alice", action, policyVersion: 1, iat: now, exp: now + 60,

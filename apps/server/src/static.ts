@@ -2,6 +2,8 @@ import { createReadStream, readdirSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
+import { validRelayUrl } from '../../../packages/shared/src/mesh.js';
+import { MOST_NAMED_RELAYS, PUBLIC_RELAYS } from '../../../packages/shared/src/mesh-relays.js';
 import { QUICK_TUNNEL_DOMAIN } from '../../../packages/shared/src/tunnel.js';
 
 const contentTypes: Record<string, string> = {
@@ -39,14 +41,39 @@ export function webBuild(root: string): 'nsh' | 'other' | 'none' {
   return names.some(name => nshRuntime.test(name)) ? 'nsh' : 'other';
 }
 
-export function pageContentSecurityPolicy(): string {
+const PAGE_RELAYS_FILE = 'mesh.json';
+
+export function pageRelaysOf(text: string): string[] {
+  let named: unknown;
+  try { named = (JSON.parse(text) as { relays?: unknown } | null)?.relays; } catch { return []; }
+  if (!Array.isArray(named)) return [];
+  return named.filter(validRelayUrl).slice(0, MOST_NAMED_RELAYS);
+}
+
+export async function pageRelays(root: string): Promise<string[]> {
+  try { return pageRelaysOf(await readFile(join(resolve(root), PAGE_RELAYS_FILE), 'utf8')); } catch { return []; }
+}
+
+function relaySources(relays: readonly string[]): string[] {
+  const sources: string[] = [];
+  for (const relay of [...PUBLIC_RELAYS, ...relays]) {
+    let origin: string;
+    try { origin = new URL(relay).origin; } catch { continue; }
+    if (!/^https?:\/\//.test(origin)) continue;
+    for (const source of [origin, origin.replace(/^http/, 'ws')]) if (!sources.includes(source)) sources.push(source);
+  }
+  return sources;
+}
+
+export function pageContentSecurityPolicy(relays: readonly string[] = []): string {
   return [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://avatars.githubusercontent.com",
     "font-src 'self' data:",
-    "connect-src 'self' blob: data:",
+    "media-src 'self' blob:",
+    `connect-src 'self' blob: data: ${relaySources(relays).join(" ")}`,
     "worker-src 'self' blob:",
     `frame-src 'self' https://*.${QUICK_TUNNEL_DOMAIN}`,
     "object-src 'none'",
@@ -80,7 +107,7 @@ export function createStaticHandler(root: string): (request: Request) => Promise
     if (!/<base\s[^>]*\bhref\s*=/i.test(html)) html = html.replace(/<head>/i, '<head>\n<base href="/">');
     return new Response(request.method === 'HEAD' ? null : html, {
       status: 200,
-      headers: { 'Content-Type': contentTypes['.html']!, 'Cache-Control': 'no-cache', 'Content-Security-Policy': pageContentSecurityPolicy() },
+      headers: { 'Content-Type': contentTypes['.html']!, 'Cache-Control': 'no-cache', 'Content-Security-Policy': pageContentSecurityPolicy(await pageRelays(base)) },
     });
   }
   return async request => {

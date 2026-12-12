@@ -11,6 +11,7 @@ import { RenameSheet, sessionLink } from "../components/SessionMenu";
 import { CommandsContext, useCommands, type AppCommand } from "../lib/commands";
 import { ChatOptionsBar } from "../components/ChatOptionsBar";
 import { OfflineHostBanner } from "../components/OfflineHost";
+import { hostAsking } from "../hosts";
 import { SudoPrompt } from "../components/SudoPrompt";
 import { Composer } from "../components/Composer";
 import { PullRequestLink } from "../components/PullRequest";
@@ -24,7 +25,7 @@ import { useAppData } from "../lib/app-data";
 import { sessionArtifacts } from "../lib/artifacts";
 import { session } from "../lib/auth";
 import { createDraft, forgetSentDraft, restoreDraft, saveDraft } from "../lib/drafts";
-import { randomId, usageStatus } from "../lib/format";
+import { randomId, relativeTime, usageStatus } from "../lib/format";
 import { createLiveSession, type LiveSessionState } from "../lib/live-session";
 import { createUsername, createWorkspacePeople, PeopleContext } from "../lib/people";
 import { createAction, createResource } from "../lib/resource";
@@ -35,8 +36,20 @@ import { drawsHeaders, headerInPage, PageFrame, PageHeader, pageStyle } from "./
 import type { PageRoute } from "../lib/page";
 import { panelTabs, SessionPanel } from "../session-panel";
 import { createSessionActions } from "../lib/session-actions";
+import { isPikiExtensionSource } from "../../../../packages/shared/src/host-extensions";
 
 const releaseChatBox = platform.desktop ? () => Keyboard.dismiss() : undefined;
+
+function missingExtensionsText(missing: readonly string[], host: string): string {
+  const own = missing.filter(isPikiExtensionSource);
+  const packages = missing.filter(source => !isPikiExtensionSource(source));
+  const them = (items: readonly string[]) => (items.length === 1 ? "it" : "them");
+  return [
+    `This workspace runs ${missing.join(", ")}, which ${host} doesn't have at that version, so this session runs without ${them(missing)}.`,
+    ...(packages.length ? [`The host's owner installs ${own.length ? packages.join(", ") : them(packages)} from the workspace's Extensions, or with pikibun extensions on the host.`] : []),
+    ...(own.length ? [`${own.length === packages.length + own.length ? (own.length === 1 ? "It comes" : "They come") : `${own.join(", ")} ${own.length === 1 ? "comes" : "come"}`} with newer connectors: the host's owner updates its connector (npx pikibun@latest connect).`] : []),
+  ].join(" ");
+}
 
 export function SessionView(props: {
   id: string; page: boolean; front?: () => boolean; openSession: (id: string) => void; onBack?: () => void; go: (route: PageRoute) => void; toolbar?: JSX.Element;
@@ -57,7 +70,10 @@ export function SessionView(props: {
     const current = live.session();
     return current?.connectorId ? `/api/workspaces/${segment(current.workspaceId)}/connectors` : null;
   }, 10_000);
-  const host = () => hosts.data()?.connectors.find(item => item.id === live.session()?.connectorId);
+  const host = () => {
+    const found = hosts.data()?.connectors.find(item => item.id === live.session()?.connectorId);
+    return found && !hostAsking(found) ? found : undefined;
+  };
   let previousOnline: boolean | undefined;
   effect(() => {
     const online = host()?.online;
@@ -115,6 +131,8 @@ export function SessionView(props: {
   const browserWarning = () => (readOnly() ? undefined
     : live.view()?.extensions?.unavailable?.find(item => item.source === "piki:browser" && ["missing", "failed", "downloading"].includes(item.reason)));
   const dismissedBrowser = signal(false);
+  const missingExtensions = () => (readOnly() ? [] : live.view()?.extensions?.missing ?? []);
+  const dismissedMissing = signal("");
 
   effect(() => {
     const activity = live.view()?.activity;
@@ -192,6 +210,7 @@ export function SessionView(props: {
     if (archived()) return { text: "Archived", dot: false };
     if (startFailed()) return live.session()?.status === "error" ? { tone: "danger", text: "Not started", dot: true } : { tone: "running", text: "Starting", dot: true };
     if (!live.view() && live.error()) return { tone: "warning", text: "Unavailable", dot: true };
+    if (live.kept() !== null && live.error()) return { tone: "warning", text: "Kept copy", dot: true };
     switch (live.status()) {
       case "online": return { tone: "success", text: "Live", dot: true };
       case "reconnecting": return { tone: "warning", text: "Reconnecting", dot: true };
@@ -241,6 +260,14 @@ export function SessionView(props: {
           </Banner>
         )}
       </If>
+      <If when={missingExtensions().length && permissions().includes("write") && dismissedMissing() !== missingExtensions().join("\n") ? missingExtensions() : null}>
+        {missing => (
+          <Banner testID="session-missing-extensions" tone="warning" title={missing().length === 1 ? "An extension is missing on this host" : `${missing().length} extensions are missing on this host`}
+            actions={<Button small variant="outline" label="Dismiss" onPress={() => dismissedMissing.set(missing().join("\n"))} />}>
+            {missingExtensionsText(missing(), host()?.name ?? "this session's host")}
+          </Banner>
+        )}
+      </If>
       <If when={live.session()?.hostUnsandboxed && !live.session()?.hostEnvironment && live.session()?.connectorOwnerId !== user.id && permissions().includes("write")}>
         <Banner testID="session-unsandboxed-host" collapsible tone="warning" title="Unsandboxed host">This session's host runs without a sandbox. Its commands and commits run directly on the host owner's machine with their full user permissions, network access and no resource limits.</Banner>
       </If>
@@ -278,7 +305,7 @@ export function SessionView(props: {
           || actionsFeedback().error || actionsFeedback().notice}>
           <View style={{ gap: 8, paddingHorizontal: 16, paddingTop: 10, width: "100%", maxWidth: 800, alignSelf: "center" }}>
             <If when={offlineHost()}>
-              {offline => <OfflineHostBanner host={offline()} server={untracked(session).origin} openSettings={() => props.go({ name: "settings", section: "desktop" })} />}
+              {offline => <OfflineHostBanner host={offline()} openSettings={() => props.go({ name: "settings", section: "desktop" })} />}
             </If>
             <If when={live.session()?.frozen && !archived()}>
               <Banner testID="session-frozen" title="Read-only">
@@ -295,9 +322,18 @@ export function SessionView(props: {
               </Banner>
             </If>
             <If when={live.error() && !startFailed()}>
-              <Banner tone="danger" title={live.session() ? "Live updates interrupted" : "Unable to open session"} actions={<Button small variant="outline" label="Reconnect and check access" onPress={live.reconnect} />}>
-                {live.error()}
-              </Banner>
+              <If when={live.view() && live.session() ? live.kept() : null}
+                else={
+                  <Banner tone="danger" title={live.session() ? "Live updates interrupted" : "Unable to open session"} actions={<Button small variant="outline" label="Reconnect and check access" onPress={live.reconnect} />}>
+                    {live.error()}
+                  </Banner>
+                }>
+                {at => (
+                  <Banner testID="session-kept-copy" tone="warning" title="Showing the copy kept on this device" actions={<Button small variant="outline" label="Reconnect" onPress={live.reconnect} />}>
+                    {`Its host last confirmed it ${relativeTime(new Date(at()).toISOString())} and can't be reached now, so the session is shown as it was then. This device keeps a session it opened for an hour. ${live.error()}`}
+                  </Banner>
+                )}
+              </If>
             </If>
             <Feedback error={action.error() || actionsFeedback().error} notice={action.notice() || actionsFeedback().notice} />
           </View>

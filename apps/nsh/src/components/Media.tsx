@@ -1,40 +1,19 @@
-import { AudioPlayer, cleanup, effect, Image, signal, Text, untracked, Video, View } from "nsh";
+import { AudioPlayer, cleanup, effect, Image, signal, Text, Video, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { mediaLimits, mediaType, type MediaKind } from "../../../../packages/shared/src/media";
-import { errorMessage, segment } from "../shared";
-import { session } from "../lib/auth";
+import { mediaType, type MediaKind } from "../../../../packages/shared/src/media";
+import { errorMessage } from "../shared";
+import { mediaLink, type MediaLink } from "../lib/media-links";
 import { inTerminal } from "../lib/terminal";
+import { ModelMedia } from "./ModelMedia";
 import { Icon, type IconName } from "../icons";
 import { ImageView } from "../session-panel/Files";
 import { palette, radius, text } from "../theme";
 import { FormSheet } from "../ui";
 
-export interface MediaLink {
-  url: string;
-  path: string;
-  kind: MediaKind;
-  mimeType: string;
-  expiresAt: number;
-}
+export { mediaLink, type MediaLink };
 
-const REFRESH_MS = 5 * 60 * 1000;
-const links = new Map<string, { expiresAt: number; value: Promise<MediaLink> }>();
-
-export function mediaLink(sessionId: string, path: string): Promise<MediaLink> {
-  const current = untracked(session);
-  const key = `${current.origin}\n${current.user.id}\n${sessionId}\n${path}`;
-  const cached = links.get(key);
-  if (cached && cached.expiresAt - Date.now() > REFRESH_MS) return cached.value;
-  const value = current.api<{ media: MediaLink }>(`/api/sessions/${segment(sessionId)}/media`, { method: "POST", body: { path } })
-    .then(({ media }) => ({ ...media, url: new URL(media.url, current.origin).href }));
-  const entry = { expiresAt: Date.now() + mediaLimits.linkSeconds * 1000, value };
-  links.set(key, entry);
-  value.then(media => { entry.expiresAt = media.expiresAt; }, () => { if (links.get(key) === entry) links.delete(key); });
-  return value;
-}
-
-const kindIcons: Record<MediaKind, IconName> = { image: "image", video: "video", audio: "music" };
-const kindLabels: Record<MediaKind, string> = { image: "Image", video: "Video", audio: "Audio" };
+const kindIcons: Record<MediaKind, IconName> = { image: "image", video: "video", audio: "music", model: "box" };
+const kindLabels: Record<MediaKind, string> = { image: "Image", video: "Video", audio: "Audio", model: "3D model" };
 
 function fileName(path: string): string {
   return path.split("/").at(-1) ?? path;
@@ -92,7 +71,7 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
     <If when={type()} else={<MediaChip kind="image" path={props.path} note="This file can't be shown in the chat." />}>
       {known => (
         <If when={props.sessionId !== undefined} else={<MediaChip kind={known().kind} path={props.path} note={`${kindLabels[known().kind]} in the session's worktree`} />}>
-          <If when={!(inTerminal && known().kind !== "image")} else={<MediaChip kind={known().kind} path={props.path} note="Open the app to play it." />}>
+          <If when={!(inTerminal && known().kind !== "image")} else={<MediaChip kind={known().kind} path={props.path} note={known().kind === "model" ? "Open the app to view it." : "Open the app to play it."} />}>
             <If when={!error()} else={<MediaChip kind={known().kind} path={props.path} note={error()} onRetry={retry} />}>
               <If when={link()} else={<MediaChip kind={known().kind} path={props.path} note="Loading…" />}>
                 {current => (
@@ -100,6 +79,9 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
                     <If when={current().kind === "image"}><ImageMedia link={current()} alt={props.alt} onError={failed} /></If>
                     <If when={current().kind === "video"}><VideoMedia link={current()} alt={props.alt} onError={failed} /></If>
                     <If when={current().kind === "audio"}><AudioMedia link={current()} alt={props.alt} onError={failed} /></If>
+                    <If when={current().kind === "model" ? props.sessionId : undefined}>
+                      {sessionId => <ModelMedia link={current()} sessionId={sessionId()} alt={props.alt} onError={failed} />}
+                    </If>
                   </>
                 )}
               </If>

@@ -37,6 +37,7 @@ const pikiNamespaces: Readonly<Record<string, ToolNamespace>> = Object.freeze({
 
 const DESCRIPTION_LIMIT = 300;
 const NAME_LIMIT = 64;
+const INSTRUCTIONS_LIMIT = 4000;
 
 const oneLine = (text: string, limit: number) => {
   const line = text.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -94,6 +95,32 @@ export function namespaceExtensions(tools: readonly ToolRegistration[], namespac
 export function selectedNamespaces(groups: readonly Extension[], enabled: Iterable<string>): Extension[] {
   const on = new Set(enabled);
   return groups.filter(group => (group.tools ?? []).some(tool => on.has(tool.name)));
+}
+
+export function declaredNamespace(value: unknown): ToolNamespace | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { name, description, instructions } = value as Record<string, unknown>;
+  const label = typeof name === "string" ? oneLine(name, NAME_LIMIT) : "";
+  if (!label) return undefined;
+  const summary = typeof description === "string" ? oneLine(description, DESCRIPTION_LIMIT) : "";
+  const guidance = typeof instructions === "string" ? instructions.replace(/[\x00-\x08\x0b-\x1f\x7f]+/g, " ").trim() : "";
+  return { name: label, description: summary || `The ${label} tools of a Pi extension.`,
+    ...(guidance ? { instructions: guidance.length > INSTRUCTIONS_LIMIT ? `${guidance.slice(0, INSTRUCTIONS_LIMIT - 1).trimEnd()}…` : guidance } : {}) };
+}
+
+export function claimNamespaces(declared: readonly (ToolNamespace | undefined)[], taken: Set<string>): (ToolNamespace | undefined)[] {
+  const claimed = new Map<string, ToolNamespace>();
+  const placed = declared.map(namespace => {
+    if (!namespace) return undefined;
+    const key = namespaceKey(namespace.name);
+    const own = claimed.get(key);
+    if (own) return own;
+    if (taken.has(key)) return undefined;
+    claimed.set(key, namespace);
+    return namespace;
+  });
+  for (const key of claimed.keys()) taken.add(key);
+  return placed;
 }
 
 export function extensionNamespace(source: string, summary: { name?: string; description?: string }, taken: ReadonlySet<string>): ToolNamespace | undefined {

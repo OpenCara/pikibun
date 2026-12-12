@@ -1,5 +1,7 @@
 # Pikibun's built-in extensions: gh, glab, az and the prompt audit
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 > Approvals were removed: nothing in a session waits for a person's approval any more. A call runs, as [What a session may do](../approvals.md) describes, or is refused. What this document says about approval cards, permission requests and Auto-approve describes the design before that.
 
 Sessions on a sandboxed host have no network but the workspace's: they clone and push through the egress proxy, and read
@@ -499,22 +501,28 @@ download the sandbox can't make, a display, and a way to drive it. `piki:browser
     distributions' `chromium` packages' real executable, not their wrapper scripts, Chrome and Edge in `/opt`; else the
     newest Playwright or Puppeteer download; else one the connector downloaded), at a path they give, or downloaded by
     the connector (rule 34). Only an installation is taken: a real executable (ELF on Linux) beside one of Chromium's
-    own files, in a directory that is neither `/` nor the host user's home or above it, so mounting its directory never
+    own files (on macOS, for sessions on the host, a Mach-O executable, whose app keeps those files elsewhere), in a directory that is neither `/` nor the host user's home or above it, so mounting its directory never
     gives a session anything else. The Linux sandbox binds it read-only at `/opt/pikibun/chromium` for shell commands,
     unless it is under `/usr`, and the driver at `/opt/pikibun/browser/pikibun-browser`, written at every open like the
-    git shim. It is looked up for each command, and only on Linux.
-31. **Only in the session's sandbox, never on the host.** Chromium on the host, with its own sandbox, would keep the
-    renderer sandbox ours takes away (Chromium refuses to start with it, or with its seccomp layer alone, where there
-    are no user namespaces), and could outlive a call. But Chromium's sandbox confines the processes that run pages, not
-    the browser process, which would run as the host's user; and the DevTools protocol the agent drives it with is
-    privileged: it opens `file://` pages, sets an upload's files from any path, and saves downloads anywhere. So the
-    agent would reach the host owner's files unless the connector filtered every such feature, and the host's network
-    (its LAN, loopback services, cloud metadata) unless every connection were forced through the session's proxy; the
-    app under test, in the session's sandbox, would be out of its reach; and on a shared host each call would be decided
-    like a host command, by the host's owner. In the session's sandbox all of that is the session's already: a page
-    that exploits Chromium gets what the session has, its files, its branch and the workspace's network, not the host.
-    So sessions that run on the host (unsandboxed hosts, sessions on the host's environment) don't get the tool, and
-    neither do the experimental macOS and Windows sandboxes until they give Chromium a policy of their own.
+    git shim. It is looked up for each command, on Linux and macOS.
+31. **In the session's sandbox, or on the host only for a session that already runs there.** Chromium's sandbox
+    confines the processes that run pages, not the browser process, which on the host runs as the host's user; and the
+    DevTools protocol the agent drives it with is privileged: it opens `file://` pages, sets an upload's files from any
+    path, and saves downloads anywhere. For a sandboxed session that would hand the agent the host owner's files and
+    network, so it runs in the session's sandbox, where all of that is the session's already: a page that exploits
+    Chromium gets what the session has, its files, its branch and the workspace's network, not the host. A session that
+    runs on its host (an unsandboxed host's, a session on the host's environment) has all of that already: its commands
+    run there as the host's user, only for the host's owner and members they granted host commands. So its browser runs
+    there too, as one of its commands (`HostWorkspace.browser`, the driver's `--host`), under the same rule, and gives
+    the agent nothing its commands don't. On the host Chromium keeps its own sandbox around the pages it runs (no
+    `--no-sandbox`), so a page that exploits a renderer doesn't get the host user's files; where the host can't start
+    it (Ubuntu's AppArmor refuses user namespaces to a Chromium without a profile of its own) the call fails and says
+    so, rather than run pages unconfined. Its profile and temporary files are the session's own, beside its data, never
+    in the owner's home; its `localhost` is the host's, so `serve` refuses a port that already answers, which would
+    otherwise be taken for the app. Chromium and the served app run in process groups of their own, which a reaper in a
+    session of its own ends once the driver is gone, so a stopped call, killed with its group, leaves nothing. Windows
+    hosts don't get it yet (the driver needs POSIX process groups), nor do the experimental macOS and Windows sandboxes
+    until they give Chromium a policy of their own.
 32. **Offered only where it runs, and said why where it doesn't.** A session with no Chromium for its sandboxed
     commands isn't offered the tool, rather than offered a tool that only fails; one the workspace turned off is refused
     by name, as rule 16 says. Where the workspace has it on, the session's view says why it has none
@@ -524,7 +532,14 @@ download the sandbox can't make, a display, and a way to drive it. `piki:browser
     (missing, downloading, failed) show as a warning above the chat box as the session starts, on the web and mobile;
     each shows in the panel's Extensions section. Its network is the session's: Chromium goes through the egress proxy
     (loopback stays direct), so the workspace's network policy holds, and verifies certificates with its own roots, as
-    the proxy only tunnels them.
+    the proxy only tunnels them. Where `HTTPS_PROXY` carries the proxy's credentials (`http://pikibun:<token>@...`, as
+    for a session on its host), Chromium can't take them: `--proxy-server` with a user and password is no proxy to it,
+    and every page fails with `ERR_NO_SUPPORTED_PROXIES`. So it gets the bare address, and the driver answers the
+    proxy's 407 itself over the DevTools pipe: `Fetch.enable` at the browser target, with `handleAuthRequests`, pauses
+    the requests of every page, frame and worker, which it lets go on at once, and answers a proxy's challenge with the
+    credentials, once a request (a second means they were refused, and it cancels rather than loop); a site's own
+    challenge is left to Chromium. The credentials never reach Chromium's command line, and no local relay without them
+    opens the proxy, and the session's forge access behind it, to every process on the host.
 33. **The host owner's choice, applied without a restart.** `HostConfig.browser` is the host owner's alone, as
     required extensions are, since it decides which of the host's files every sandboxed session gets: `auto` (found,
     as rule 30 lists), `path` (that executable or none, never another browser; one that isn't an installation says

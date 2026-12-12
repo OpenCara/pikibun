@@ -1,5 +1,7 @@
 # Extensions
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 > Approvals were removed: nothing in a session waits for a person's approval any more. A call runs, as [What a session may do](../approvals.md) describes, or is refused. What this document says about approval cards, permission requests and Auto-approve describes the design before that.
 
 Pi on a workstation is extended with extensions: modules that add tools, react to the agent's events and change its
@@ -82,7 +84,8 @@ the session's own, then maps what it registered:
 
 | Pi | In Pikibun |
 |---|---|
-| `registerTool` | A pi-durable tool (`execute(toolCallId, params, signal, onUpdate, ctx)`), under rule 5. `onUpdate` is ignored. A tool named like one of Pikibun's own is ignored, unless that one is retired (`web_fetch`, `web_search`, …). A tool registered once the extension runs (in `session_start`, say) is offered from the session's next message, up to 32 of them (one dropped as it loaded, such as one over the module's limit, stays dropped); a tool registered again with another schema or guidance is offered as changed; the host's page lists only those registered as it loads. Its `promptSnippet` and `promptGuidelines` go in the extension's prompt section, as Pi puts them in its tools and guidelines |
+| `registerTool` | A pi-durable tool (`execute(toolCallId, params, signal, onUpdate, ctx)`), under rule 5. `onUpdate` is ignored. A tool named like one of Pikibun's own is ignored, unless that one is retired (`web_fetch`, `web_search`, …). A tool registered once the extension runs (in `session_start`, say) is offered from the session's next message, up to 32 of them (one dropped as it loaded, such as one over the module's limit, stays dropped); a tool registered again with another schema or guidance is offered as changed; the host's page lists only those registered as it loads. Its `promptSnippet` and `promptGuidelines` go in the extension's prompt section, as Pi puts them in its tools and guidelines. Its `namespace` is its code-mode namespace (pi-durable 1.9.1's `ToolRegistration.namespace`), where no other namespace has that name ([below](#built-in-extensions)) |
+| `registerPendingNamespace`, `getPendingNamespaces` | Kept in the extension's own runtime, as in Pi, and nothing more: a session offers an extension's tools from its next message, never in the middle of one, so a namespace is never declared pending to code mode, where a script would wait a minute for tools that can't come until the next message. The tools it registers once ready are offered then, in the namespace they declare |
 | `before_agent_start` | Run once per message with its prompt; a returned `systemPrompt` (appended to the empty base it gets) and `message` become a prompt section |
 | `context` | `GenerationHooks.beforeRequest` |
 | `input` | On each message or side ask once it is queued, before it starts (`Session.screen`, `SessionExtensions.input`), beside the session's work: the connector answers one request at a time, so a handler that asks a model never holds up another session's request. The message and those queued behind it wait for it. `transform` changes what runs, `handled` refuses it: it ends `refused`, shown in the transcript (`workspace.run-refused`) with the source's last `ctx.ui.notify` text. `source` is `interactive` for the host owner's own messages and `rpc` for everyone else's. A handler that throws or takes over a minute refuses the message; a restart while one runs screens the message again |
@@ -102,6 +105,7 @@ the session's own, then maps what it registered:
 | `registerCommand` | A [slash command](slash-commands.md#commands-the-host-runs) of the session: the handler runs with Pi's command context, its `ctx.ui.notify` is the command's line in the transcript and its `sendUserMessage` the message sent in its place |
 | `ctx.ui.notify` elsewhere | At `warning` or `error`, a line in the host's log naming the session and the extension, up to 50 per extension process; otherwise nothing |
 | `appendEntry`, `ctx.sessionManager` | The extension's own entries, kept in a document of the session per package (`ExtensionEntries`, `extensions/entries.ts`) and handed back before `session_start` in a session manager that holds nothing else: no messages, no other extension's entries. Bounded: 64 KB of JSON an entry, the newest 256 entries and 1 MB per extension ([extension isolation](extension-isolation.md#entries-an-extension-keeps)) |
+| `appendUsage` | Usage the session's messages don't carry, such as a subagent's: the record (`kind`, `provider`, `model`, `usage`, `note`) is checked on the host (`extensions/usage.ts`: names of at most 256 printable characters, finite non-negative token counts and costs, totals filled in when left out) and added to the session's usage (`UsageDoc`) under `provider/model`, as an extension's own model calls are, with a line in the host's log. At most 600 records an hour per extension in a session; a refused record is said once in the host's log |
 | `sendUserMessage` while a message runs | Up to 8 texts, sent as one more turn of that message when it would settle (`GenerationHooks.onYield`, as `agent_before_settle`'s `continue`); never a run of its own ([why](security-rationale.md#what-an-extension-keeps-and-sends)) |
 | `ctx.ui.*`, shortcuts, renderers, `setActiveTools`, `setModel`, `sendMessage`, `sendUserMessage` outside a command or a running message, session names and labels | No-ops, as in print mode; listed on the host's page |
 | `registerProvider` | Ignored in sessions, and listed on the host's page as unsupported. The host offers the provider's models where its owner marked the extension (**Provide models**): the connector applies the registrations made as the extension loads to its own `ModelRuntime` ([extension models](extension-models.md)) |
@@ -158,16 +162,19 @@ options and lifecycle), so a workspace can't name one. Pikibun wraps the useful 
   - *Loading* is pi-durable's: `tool_search` ranks the deferred tools with BM25 and calls `control.addTools`, which
     appends the names to the conversation's `modelTools.add`. Loaded tools follow the others in load order, and
     pi-durable places the change as a system entry after the context, so the earlier request stays a prefix of the
-    next one and the cache isn't invalidated ([cache warming](cache-warming.md)). Code mode's section leaves deferred
-    tools out; scripts still call them and find them with `searchTools()`.
+    next one and the cache isn't invalidated ([cache warming](cache-warming.md)). Code mode's section lists the
+    namespaces of deferred tools with the others; scripts still call them and look them up with `api()` or
+    `searchTools()`.
   - *What survives*: `modelTools` is the conversation's stored agent state, so loaded tools stay through a restart
     (the session also installs both extensions when it opens with the switch on, for a run it resumes), a compaction
     and going back to an earlier message (pi-durable's fork keeps the agent as of the entry). A fork into a new session copies only the transcript, so the new session reads the tools its
     `tool_search` results loaded (`loadedToolNames`) and loads them again. Turned off later, the stored names have no
     effect: the tools are offered as before.
-- **Code mode's namespaces** (`apps/runner/src/session/namespaces.ts`). The `codemode` prompt section lists tools by
-  pi-durable's namespaces (`Extension.namespace`): `## <name>` and a one-line description, then as many declarations as
-  its 3,000-token budget holds; scripts find the rest with `describeNamespace()` and `searchTools(q, { namespace })`.
+- **Code mode's namespaces** (`apps/runner/src/session/namespaces.ts`). The `codemode` prompt section lists the
+  namespaces of the tools scripts can call (pi-durable's `Extension.namespace` and, since 1.9.1, a tool's own
+  `ToolRegistration.namespace`), one line each, `- <name>: <description>`, and no declarations (pi-durable 1.9's
+  `inlineBudget` of 0); scripts look a namespace's or a tool's declarations up with `api()` before they first call it,
+  and still have `describeNamespace()` and `searchTools(q, { namespace })`.
   Pikibun's own tools fall into `files`, `programs` (git, python and every program tool, the control plane's
   included), `github` (the github_* tools and git_push), `sessions` (sessions, schedule), `browser` (browser, tunnel),
   `artifacts`, `documents` (source_read) and `workspace`. Each is an extension of its own, `workspace-tools:<name>`,
@@ -180,7 +187,12 @@ options and lifecycle), so a workspace can't name one. Pikibun wraps the useful 
   is (`remoteServers` in the workspace's extensions answer, from connectors that ask for `remoteTools`), or
   `mcp_<prefix>` where that name is taken or the control plane predates it. A workspace Pi extension with tools
   gets its package's name and description, unless another namespace has that name; `piki:gh` joins `github`, and
-  `piki:glab` and `piki:azure-cli` are `gitlab` and `azure`. Variants of one extension that differ only in their
+  `piki:glab` and `piki:azure-cli` are `gitlab` and `azure`. A Pi tool that declares its own `namespace` (Pi's
+  `ToolDefinition.namespace`: one extension's tools in several namespaces, one per server, say) keeps it, its name
+  and description cleaned to a line each and its `instructions` (which `api()` returns) to 4,000 characters, unless
+  Pikibun's own, a remote MCP server's or an earlier extension's namespace has that name: then the tool joins its
+  package's (`claimNamespaces`, `declaredNamespace`). The package's own namespace is declared only for the tools that
+  have none of their own, so an extension whose tools all have theirs lists no empty namespace. Variants of one extension that differ only in their
   namespace share a registry name, so a selection hands the session a cached variant to install again whenever another
   was installed under its name since.
 - The session view lists the built-ins the next message gets (`SessionView.extensions.builtin`).

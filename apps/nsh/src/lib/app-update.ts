@@ -1,12 +1,11 @@
 import { exists, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "fs/promises";
-import { platform, signal, untracked } from "nsh";
+import { platform, signal, Storage, untracked } from "nsh";
 import { Application } from "nsh/desktop";
 import nshProcess from "process";
 import { APP_VERSION } from "../app-version";
 import { loginShell } from "./pikibun-command";
 import { inTerminal } from "./terminal";
 import { localHosts } from "./this-computer";
-import { thisServer } from "./this-server";
 import {
   curlArguments, GNOME_PROXY_PROBE, gnomeProxy, PROXY_VARIABLES, SHELL_PROXY_PROBE, shellProxy, shownProxy, WINDOWS_INTERNET_SETTINGS, windowsProxy,
 } from "./update-proxy";
@@ -34,6 +33,7 @@ const POLL_MS = 250;
 const PROGRESS_EVERY_MS = 100;
 const FIRST_CHECK_MS = 5_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+export const AUTO_UPDATE_KEY = "pikibun.appAutoUpdate";
 
 export interface ReleaseAsset { name: string; url: string; size: number; sha256: string; signatureUrl: string }
 
@@ -374,7 +374,7 @@ async function installUnix(file: string, update: AvailableUpdate): Promise<void>
 }
 
 async function restart(): Promise<void> {
-  await Promise.race([Promise.all([localHosts().shutdown(), thisServer().shutdown()]), new Promise<void>(resolve => setTimeout(resolve, 12_000))]).catch(() => undefined);
+  await Promise.race([localHosts().shutdown(), new Promise<void>(resolve => setTimeout(resolve, 12_000))]).catch(() => undefined);
   try { nshProcess.exit(0); return; } catch { }
   Application.quit();
 }
@@ -427,9 +427,13 @@ export class AppUpdater {
   readonly checked = signal(false);
   readonly checkError = signal("");
   readonly notice = signal("");
+  readonly automatic = signal(false);
+  readonly automaticLoaded = signal(false);
   private timers: ReturnType<typeof setTimeout>[] = [];
   private started = false;
   private cleaned: Promise<void> = Promise.resolve();
+  private automaticLoading?: Promise<void>;
+  private skipAutomatic?: string;
 
   constructor(readonly options: UpdaterOptions) {}
 
@@ -453,6 +457,7 @@ export class AppUpdater {
       if (!this.busy && (next?.version !== untracked(this.available)?.version || next?.asset?.url !== untracked(this.available)?.asset?.url)) this.available.set(next);
       this.checkError.set("");
       this.checked.set(true);
+      if (next?.asset) void this.installAutomatically();
       return true;
     } catch (error) {
       this.checkError.set(`Couldn't check for updates: ${messageOf(error)}`);
@@ -465,10 +470,12 @@ export class AppUpdater {
   start(delay = FIRST_CHECK_MS, interval = CHECK_EVERY_MS): void {
     if (this.started || !this.offered) return;
     this.started = true;
+    void this.loadAutomatic();
     this.cleaned = this.options.runner.cleanUp(this.options.current).then(result => {
       if (result.installed) this.notice.set(`Pikibun was updated to ${result.installed}.`);
-      else if (result.failed && untracked(this.phase).name === "idle") {
-        this.phase.set({ name: "failed", error: `The update to ${result.failed} didn't install${this.options.os === "windows" ? `: its installer's log is ${INSTALL_LOG} in Pikibun's updates folder` : ""}. Try again, or install it from its release page.` });
+      else if (result.failed) {
+        this.skipAutomatic = result.failed;
+        if (untracked(this.phase).name === "idle") this.phase.set({ name: "failed", error: `The update to ${result.failed} didn't install${this.options.os === "windows" ? `: its installer's log is ${INSTALL_LOG} in Pikibun's updates folder` : ""}. Try again, or install it from its release page.` });
       }
     }, () => undefined);
     const schedule = (wait: number) => {
@@ -478,6 +485,30 @@ export class AppUpdater {
       }, wait));
     };
     schedule(delay);
+  }
+
+  loadAutomatic(): Promise<void> {
+    this.automaticLoading ??= Storage.getItem(AUTO_UPDATE_KEY).then(value => { this.automatic.set(value === "on"); }, () => undefined)
+      .finally(() => this.automaticLoaded.set(true));
+    return this.automaticLoading;
+  }
+
+  async setAutomatic(on: boolean): Promise<void> {
+    await this.loadAutomatic();
+    this.automatic.set(on);
+    await Storage.setItem(AUTO_UPDATE_KEY, on ? "on" : "off").catch(() => undefined);
+    if (!on || !this.offered) return;
+    this.skipAutomatic = undefined;
+    if (untracked(this.available)?.asset) void this.installAutomatically();
+    else void this.check();
+  }
+
+  private async installAutomatically(): Promise<void> {
+    await Promise.all([this.loadAutomatic(), this.cleaned]);
+    const update = untracked(this.available);
+    if (!untracked(this.automatic) || !update?.asset || this.busy || this.skipAutomatic === update.version) return;
+    this.skipAutomatic = update.version;
+    await this.install();
   }
 
   stop(): void {

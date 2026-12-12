@@ -1,26 +1,21 @@
 # Desktop app user guide
 
-The Pikibun app for Mac, Windows and Linux can play three roles. Pick the one that matches how you want to use Pikibun, and switch whenever your needs change:
+The Pikibun app for Mac, Windows and Linux is one of your devices: a peer of [Pikibun's network](../how-it-works.md) with a key of its own, beside your hosts, your phone and your browsers. It signs in to nothing, since there is no Pikibun server to sign in to. It keeps a copy of your log and of your workspaces' logs, and asks the hosts of your workspaces for their sessions. It can also start hosts on this computer, which run sessions with the models Pi is signed in to here.
 
-| Mode | Choose it when | What runs on this computer | Guide |
-| --- | --- | --- | --- |
-| **Client** | You use a Pikibun server someone else runs (`pikibun.com`, or your team's), and sessions run on other machines | Only the app | [Client](client.md) |
-| **Host** | You also want this computer to run sessions, with the models Pi is signed in to here, for you or for teammates you share it with | The app, and the `pikibun` host it starts | [Host](host.md) |
-| **Self host** | You want all of Pikibun on this computer, with no server to sign up for or deploy: just for yourself, or later shared with a team | Your own Pikibun server, and this computer as its host | [Self host](self-host.md) |
+| What you do | What runs on this computer | Guide |
+| --- | --- | --- |
+| Make the app one of your devices, and work in sessions that run on hosts, here or elsewhere | Only the app | [The app as one of your devices](client.md) |
+| Run sessions on this computer, for yourself or for a workspace you share a host with | The app, and each `pikibun` host it starts | [Hosts on this computer](host.md) |
 
-A fresh install starts in **Self host**: at its first launch the app runs your own Pikibun on this computer and signs you in, and offers **Sign in to another server** for the other two.
-
-The modes build on each other. A host is a client that also runs sessions. A self-hosted Pikibun is a server on this computer, and the app is its client.
-
-<p align="center">
-  <img src="../images/desktop-modes.svg" alt="Three modes. Client: the app on this computer signs in to a server elsewhere, and sessions run on other hosts. Host: the app signs in to a server elsewhere, and this computer runs sessions as one of the hosts. Self host: the server and the host both run on this computer, and the app signs in to it at 127.0.0.1." width="900">
-</p>
+The second builds on the first: the app starts a host only once it is somebody's device, and each host it starts becomes one of that person's devices too.
 
 ## Which one do I want?
 
-- **"My team gave me an invite link"**, or **"I just want to try Pikibun on `pikibun.com`"**: start as a [client](client.md). If nobody has shared a host with you yet, become a [host](host.md) too, so your sessions have somewhere to run.
-- **"I pay for a model subscription and want to use it from Pikibun"**: be a [host](host.md). Your provider's credentials stay in Pi on this computer. To let teammates use the same subscription, share the host with a workspace.
-- **"I don't want my work on anyone else's server"**: [self host](self-host.md). The server, its data and the sessions all stay on this computer.
+- **"I already use Pikibun on another device"**: make this app [one of your devices](client.md#1-make-the-app-one-of-your-devices) with a code from that device. Your workspaces and their sessions then show here.
+- **"This is my first device with Pikibun"**: choose **Start as a new person** on the app's [first screen](client.md#1-make-the-app-one-of-your-devices), then add a [host on this computer](host.md), so your sessions have somewhere to run.
+- **"Someone gave me a code for their workspace"**: that code admits a person, so become one first, in either way above, then [join the workspace](client.md#joining-a-workspace) with it.
+- **"I pay for a model subscription and want to use it from Pikibun"**: add a [host on this computer](host.md). Your provider's credentials stay in Pi on this computer. To let teammates use the same subscription, share the host with a workspace.
+- **"I don't want my work on anyone else's machine"**: run your sessions on a [host on this computer](host.md). A session's files and its conversation stay on the host that runs it. The app reads them from that host, directly where the two can reach each other and through a relay otherwise, which carries them and can't read them ([what is end to end, and what isn't](../design/mesh-e2ee.md)).
 
 ## Install the app
 
@@ -28,25 +23,25 @@ Download the latest `app-v` release from [GitHub Releases](https://github.com/Op
 
 - **macOS** (Apple silicon): `Pikibun-<version>-macos-arm64.dmg`. Open it and drag **Pikibun** to **Applications**. Run it from **Applications**, not from the disk image, so that it can update itself.
 - **Windows** (x64): `Pikibun-<version>-windows-x64-setup.exe`. It installs Pikibun for your user only, with no administrator rights needed.
-- **Linux** (x86_64): `Pikibun-<version>-linux-x86_64.tar.gz`. Unpack it into a folder you can write to, and start `Pikibun` from that folder.
+- **Linux** (x86_64): `Pikibun-<version>-linux-x86_64.tar.gz`. Unpack it into a folder you can write to, and start `Pikibun/Pikibun` there.
 
-The app checks for new releases when it starts and every six hours, and offers a newer one on its main page: **Update and restart** downloads and installs it, through the proxy your computer's settings or your shell's `https_proxy` name, if any. You can also check under **Settings → Profile → This app**. See **Updates** on [the apps page](../apps.md) for how an update installs. The first time an updated app starts, it also updates the `pikibun` command it installed for [host](host.md) and [self host](self-host.md).
+The app checks for new releases when it starts and every six hours, and offers a newer one on its main page: **Update and restart** downloads and installs it, through the proxy your computer's settings or your shell's `https_proxy` name, if any. You can also check under **Settings → Appearance → This app**, where **Update Pikibun automatically** (off by default) has the app download and install a new release as soon as it finds one, and restart, without asking. See **Updates** on [the apps page](../apps.md) for how an update installs. The first time an updated app starts, it also updates the `pikibun` command it installed for its [hosts](host.md), and restarts the hosts that were running when it quit.
 
-## Switching between modes
+## Settings
 
-Nothing has to be reinstalled. You switch with one setting, or by signing in to another server:
-
-| From → to | How |
-| --- | --- |
-| Client → Host | **Settings → This Mac** (**This Computer** on Windows and Linux) **→ Local hosts → Pair host**. After that, use **Start**. See [Host](host.md). |
-| Host → Client | **Settings → This Mac → Local hosts → Stop** on each host. Its pairing is kept, so **Start** brings it back later without a new code. |
-| Any → Self host | **Pikibun on this Mac** in the sidebar's server switch, or **Settings → This Mac → Self host → Start Pikibun**, then **Sign in to it**. Signed out, the sign-in screen's **Run Pikibun on this Mac** opens the same page. See [Self host](self-host.md). |
-| Self host → Client or Host | The sidebar's server switch, or **Settings → Profile → Servers → Switch**, changes to a server you're signed in to, or **Add a server** (for example `https://pikibun.com`); see [Switching between servers](client.md#switching-between-servers). Choose **Stop** under **Settings → Self host** when you no longer need your own Pikibun. |
-
-Settings come in two sets. The server you're signed in to has its own, under its address: **Profile**, **Password**, **Notifications**, **Hosts** (every host you own on that server, wherever it runs), **Workspaces** and **Administration**. This computer has the rest, under **This Mac** (**This Computer** on Windows and Linux): **Local hosts**, **Self host** and **Appearance**. Switching servers changes only the first set.
+Settings come in two sets. Yours are listed under your name: **Profile** (your name, the accounts your sessions use, your devices, your recovery code and backups), **Notifications**, **Hosts** (every host of yours, wherever it runs, and the hosts shared with you) and **Workspaces**. They are read from your logs and asked of your hosts, so they are the same on each of your devices. This computer's settings are listed under **This Mac** (**This Computer** on Windows and Linux): **Local hosts** and **Appearance**.
 
 Keep in mind:
 
-- **The app is signed in to one server at a time.** Signing out of one and in to another doesn't change any server: your sessions, workspaces and hosts stay on the server they belong to.
-- **This Mac can run several hosts at once**: for several servers, or more than one for the same server with different settings (on Windows, one in Windows' own sandbox and one in WSL2, say). **Settings → This Mac → Local hosts** lists them all, whichever server you're signed in to, where you start, stop, add or remove each. Each host keeps running when you sign in to another server, and its server's sessions run on it while it is online. A private session whose host is one of This Mac's, opened while that host isn't running, says so and offers **Start host** or **Connect This Mac**.
-- **Hosting and self hosting last while the app is open.** Quitting the app stops them. Whatever was running when you quit starts again at the next launch.
+- **The app is one person's device.** It shows that person's workspaces, all at once: there is nothing to switch between. To use it as someone else, remove it from your devices first (see [Removing this device](client.md#removing-this-device)).
+- **This Mac can run several hosts at once**, each with its own sandbox and models (on Windows, one in Windows' own sandbox and one in WSL2, say). **Settings → This Mac → Local hosts** lists them and lets you start, stop, add or remove each.
+- **Hosting lasts while the app is open.** Quitting the app stops its hosts. Whatever was running when you quit starts again at the next launch.
+
+## What is kept on this computer
+
+- **The app's own data folder** holds its device key and its copy of your logs (`mesh`), the `pikibun` command it installed for its hosts (`cli`), the updates it downloaded (`updates`), the backups of your identity and the exports it saved (`backups`, `exports`), and a copy of each session it opened in the last hour (`kept-sessions`). The device key is a file that any program you run can read. **Settings → Profile → Devices → Backup** shows the folder's path when it saves a backup there.
+- **Each host** has a state directory of its own, with its device key, its sessions and their files: `~/.local/share/pikibun/connector` for the first, which `pikibun connect` uses too, and `~/.local/share/pikibun/hosts/<id>` for every other (inside WSL for a WSL2 host). See [The host's secrets and its disk](../hosts.md#the-hosts-secrets-and-its-disk).
+
+## Self host
+
+Self host is gone, with what it ran: a Pikibun server on this computer, and `pikibun serve`, which started it. Nothing takes its place, because nothing needs one: a [host on this computer](host.md) runs your sessions, and the app reaches it directly. If you ran your own Pikibun on this computer, or used a Pikibun server someone else ran, see [Moving from a Pikibun server](../local.md).

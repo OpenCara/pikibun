@@ -223,9 +223,9 @@ describe("finding the proxy the download goes through", () => {
   });
 });
 
-async function openUpdater(params: Record<string, unknown> = {}, list: unknown = releases) {
+async function openUpdater(params: Record<string, unknown> = {}, list: unknown = releases, storage: Record<string, string> = {}) {
   const app = await open("./harness/app-update.tsx", {
-    platform: "macos", width: 900, height: 1400, host: { params },
+    platform: "macos", width: 900, height: 1400, host: { params }, storage,
     network: { [`GET ${RELEASES_API}`]: { body: list } },
   });
   const sent = () => app.texts().filter(text => text.startsWith("sent ")).map(text => text.slice("sent ".length));
@@ -334,6 +334,48 @@ describe("updating the app", () => {
     expect(failed.showsText("The update to 0.17.0 didn't install.")).toBe(true);
   });
 
+  test("updates itself only once its owner turns it on, and remembers the choice", async () => {
+    const { app, sent } = await openUpdater();
+    await app.waitFor("id:home-update-button");
+    await app.waitFor("id:app-update-auto-toggle");
+    expect(sent().some(line => line.startsWith("download "))).toBe(false);
+    await app.press("id:app-update-auto-toggle");
+    await app.waitUntil(() => sent().includes("restart"));
+    expect(app.storage()["pikibun.appAutoUpdate"]).toBe("on");
+    expect(sent().filter(line => line.startsWith("install "))).toEqual(["install /Users/ada/Library/Application Support/com.pikibun.app/updates/Pikibun-0.17.0-macos-arm64.dmg 0.17.0"]);
+  });
+
+  test("with it on, a newer release is downloaded, installed and restarted into by itself", async () => {
+    const { app, sent } = await openUpdater({}, releases, { "pikibun.appAutoUpdate": "on" });
+    await app.waitUntil(() => sent().includes("restart"));
+    expect(sent()[0]).toBe("clean up 0.16.0");
+    expect(sent().filter(line => line.startsWith("download ")).length).toBe(1);
+  });
+
+  test("with it on, a failed update is tried once, not again and again", async () => {
+    const { app, sent } = await openUpdater({ outcome: "install-fails" }, releases, { "pikibun.appAutoUpdate": "on" });
+    await app.waitFor("id:app-update-failed");
+    await app.press("id:fake-check");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(sent().filter(line => line.startsWith("install ")).length).toBe(1);
+    expect(sent()).not.toContain("restart");
+  });
+
+  test("with it on, an update that didn't install by the restart isn't installed again by itself", async () => {
+    const { app, sent } = await openUpdater({ cleanUp: "failed" }, releases, { "pikibun.appAutoUpdate": "on" });
+    await app.waitFor("id:app-update-failed");
+    await app.press("id:fake-check");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(sent().some(line => line.startsWith("download "))).toBe(false);
+  });
+
+  test("with it off, nothing installs by itself", async () => {
+    const { app, sent } = await openUpdater({}, releases, { "pikibun.appAutoUpdate": "off" });
+    await app.waitFor("id:home-update-button");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(sent()).toEqual(["clean up 0.16.0"]);
+  });
+
   test("a development build offers no update", async () => {
     const { app, sent, showsText } = await openUpdater({ current: "dev" });
     await app.waitFor("id:app-version");
@@ -358,10 +400,13 @@ describe("updating the app", () => {
     expect(sent()).toEqual([]);
   });
 
-  test("the app shows its version under Profile", async () => {
-    const mac = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 1600 });
+  test("the app shows its version under Appearance, not Profile", async () => {
+    const mac = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 1600 });
     await mac.waitFor("id:session-row-s1");
     await mac.press("id:open-profile");
+    await mac.waitFor("id:profile-tab-profile");
+    expect(mac.shows("id:app-version")).toBe(false);
+    await mac.press("id:settings-section-appearance");
     await mac.waitFor("id:app-version");
     expect(mac.shows("id:home-update")).toBe(false);
   });

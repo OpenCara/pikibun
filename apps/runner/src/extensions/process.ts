@@ -10,7 +10,7 @@ import { CONNECTOR_ENVIRONMENT } from "../connector-environment.js";
 import { shellQuote } from "../program-command.js";
 import { pinServiceSocket, SANDBOX_SERVICE_SOCKETS, type ServiceProcess } from "../session-service.js";
 import { lineReader } from "./lines.js";
-import type { AppendedHandler, CompleteHandler, CompleteRequest, ExtensionAnswer, ExtensionChannel, ExtensionMethod, ExtensionParams, ExtensionToolDescription, StoredEntry } from "./protocol.js";
+import type { AppendedHandler, CompleteHandler, CompleteRequest, ExtensionAnswer, ExtensionChannel, ExtensionMethod, ExtensionParams, ExtensionToolDescription, StoredEntry, UsedHandler } from "./protocol.js";
 import { completeLimits, completeRequestOf } from "./complete.js";
 import type { FileBind } from "./files.js";
 
@@ -24,7 +24,7 @@ export interface WorkerCommand {
 }
 
 type Reply = { id: number; value?: unknown; handlers?: string[]; tools?: ExtensionToolDescription[]; toolsSignature?: string; pending?: true; error?: string }
-  | { warn: { source: string; message: string } } | { entry: { source: string; value: unknown } }
+  | { warn: { source: string; message: string } } | { entry: { source: string; value: unknown } } | { usage: { source: string; value: unknown } }
   | { ask: number; complete?: CompleteRequest; invalid?: true } | { cancelAsk: number };
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -34,7 +34,9 @@ function toolDescription(value: unknown): value is ExtensionToolDescription {
   return isObject(value) && typeof value.name === "string" && typeof value.description === "string" && isObject(value.parameters)
     && (value.executionMode === undefined || value.executionMode === "sequential" || value.executionMode === "parallel")
     && (value.promptSnippet === undefined || typeof value.promptSnippet === "string")
-    && (value.promptGuidelines === undefined || isStrings(value.promptGuidelines));
+    && (value.promptGuidelines === undefined || isStrings(value.promptGuidelines))
+    && (value.namespace === undefined || (isObject(value.namespace) && typeof value.namespace.name === "string" && typeof value.namespace.description === "string"
+      && (value.namespace.instructions === undefined || typeof value.namespace.instructions === "string")));
 }
 
 export function replyOf(value: unknown): Reply | undefined {
@@ -46,6 +48,10 @@ export function replyOf(value: unknown): Reply | undefined {
   if ("entry" in value) {
     const entry = value.entry;
     return isObject(entry) && typeof entry.source === "string" ? { entry: { source: entry.source, value: entry.value } } : undefined;
+  }
+  if ("usage" in value) {
+    const usage = value.usage;
+    return isObject(usage) && typeof usage.source === "string" ? { usage: { source: usage.source, value: usage.value } } : undefined;
   }
   if ("ask" in value) {
     if (typeof value.ask !== "number" || !Number.isSafeInteger(value.ask)) return undefined;
@@ -95,6 +101,7 @@ export interface ProcessChannelOptions {
   log?(line: string): void;
   complete?: CompleteHandler;
   appended?: AppendedHandler;
+  used?: UsedHandler;
   entries?(source: string): StoredEntry[] | undefined;
 }
 
@@ -573,6 +580,10 @@ export class ProcessChannel implements ExtensionChannel {
     }
     if ("entry" in reply) {
       if (run && this.#live === run && run.opened.has(reply.entry.source)) this.options.appended?.(reply.entry.source, reply.entry.value);
+      return;
+    }
+    if ("usage" in reply) {
+      if (run && this.#live === run && run.opened.has(reply.usage.source)) this.options.used?.(reply.usage.source, reply.usage.value);
       return;
     }
     if ("warn" in reply) {

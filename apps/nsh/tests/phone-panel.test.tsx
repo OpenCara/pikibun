@@ -10,7 +10,7 @@ const sizes: [string, { width?: number; height?: number }][] = [
 
 describe("pages' headers on an iPhone", () => {
   test("are the app's own, in the page: their buttons and back work", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "ios", safeArea: { top: 47, bottom: 34 } });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios", safeArea: { top: 47, bottom: 34 } });
     await app.waitFor("id:new-session");
     await app.press("id:open-settings");
     await app.waitFor("id:header-back");
@@ -30,7 +30,7 @@ describe("pages' headers on an iPhone", () => {
 describe("a session's panel", () => {
   test("says which account a session on its host reaches the workspace's repositories with", async () => {
     for (const [access, badge] of [["owner", "Pikibun account"], ["host", "Host's credentials"]] as const) {
-      const app = await open("../App.tsx", { network: server({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, forgeAccess: access }, revision: "r1" } } }),
+      const app = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, forgeAccess: access }, revision: "r1" } } }),
         storage: signedIn, platform: "ios" });
       await app.press("id:session-row-s1");
       await app.waitFor("id:session-details");
@@ -39,7 +39,7 @@ describe("a session's panel", () => {
       expect(app.texts().join(" ")).toContain(badge);
       app.dispose();
     }
-    const plain = await open("../App.tsx", { network: server(), storage: signedIn, platform: "ios" });
+    const plain = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios" });
     await plain.press("id:session-row-s1");
     await plain.waitFor("id:session-details");
     await plain.press("id:session-details");
@@ -52,7 +52,7 @@ describe("a session's panel", () => {
 describe("a session's panel on iOS", () => {
   for (const [name, size] of sizes) {
     test(`opens from the session's header (${name})`, async () => {
-      const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "ios", ...size });
+      const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios", ...size });
       await app.press("id:session-row-s1");
       await app.waitFor("id:session-details");
       await app.press("id:session-details");

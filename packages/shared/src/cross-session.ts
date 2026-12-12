@@ -1,16 +1,15 @@
 import type { AccessMode, EntryView, Permission, SessionActivity, SessionRecord, SessionView, ThinkingLevel } from "./types.js";
-import { placementTarget, type GpuVendor, type PlacementRequirements } from "./hardware.js";
+import { type GpuVendor, type PlacementRequirements } from "./hardware.js";
 
 export const sessionsToolActions = ["list", "read", "search", "ask", "send", "wait", "create", "stop", "archive"] as const;
 export type SessionsToolAction = (typeof sessionsToolActions)[number];
 export type SessionsBrokerAction = Exclude<SessionsToolAction, "wait">;
-export const sessionsBrokerActions: readonly SessionsBrokerAction[] = ["list", "read", "search", "ask", "send", "create", "stop", "archive"];
 export const sessionsWriteActions: readonly SessionsToolAction[] = ["send", "create", "stop", "archive"];
 
 export const crossSessionLimits = {
   maxHops: 3,
-  perMessage: 10,
   children: 20,
+  messagesPerMessage: 10,
   readEntries: 50,
   defaultEntries: 20,
   entryChars: 2000,
@@ -40,8 +39,11 @@ export interface CrossSessionSummary {
   permissions: Permission[];
   parentSessionId?: string;
   self?: true;
+  host?: string;
   createdAt: string;
 }
+
+export interface UnreachedHost { host: string; name: string; reason: string }
 
 export interface PlacementHostSummary {
   id: string;
@@ -138,9 +140,9 @@ export interface SessionSearchSkipped {
 }
 
 export type SessionsToolResult =
-  | { query: string; searched: number; results: SessionSearchResult[]; skipped?: SessionSearchSkipped[]; more?: number }
+  | { query: string; searched: number; results: SessionSearchResult[]; skipped?: SessionSearchSkipped[]; more?: number; unreached?: UnreachedHost[] }
   | { sessions: CrossSessionSummary[]; models: { id: string; name: string; provider: string; modelId: string; thinkingLevels?: ThinkingLevel[]; host?: string }[];
-    hosts?: PlacementHostSummary[]; childModels: boolean }
+    hosts?: PlacementHostSummary[]; childModels: boolean; more?: number; unreached?: UnreachedHost[] }
   | { session: CrossSessionSummary; busy: boolean; entries: Pick<EntryView, "id" | "role" | "kind" | "actorId" | "text" | "error">[];
     message?: CrossSessionMessage; outcome?: CrossSessionOutcome }
   | { message: CrossSessionMessage }
@@ -149,24 +151,6 @@ export type SessionsToolResult =
   | { stopped: number }
   | { archived: string }
   | { consent: "audience"; target: string; reason: string };
-
-export function sessionsToolTarget(request: { action: SessionsToolAction; targetSessionId?: string; message?: string; access?: AccessMode; notify?: boolean;
-  title?: string; modelId?: string; thinkingLevel?: string; placement?: PlacementRequirements; hostEnvironment?: boolean; messageId?: string; query?: string }): string {
-  const parts: string[] = [request.action];
-  if (request.targetSessionId) parts.push(`session ${request.targetSessionId}`);
-  if (request.messageId) parts.push(`message ${request.messageId}`);
-  if (request.query !== undefined) parts.push(`query ${JSON.stringify(oneLine(request.query))}`);
-  if (request.title !== undefined) parts.push(`title ${JSON.stringify(request.title)}`);
-  if (request.modelId) parts.push(`model ${request.modelId}`);
-  if (request.thinkingLevel) parts.push(`thinking ${request.thinkingLevel}`);
-  if (request.placement) parts.push(`placement ${placementTarget(request.placement)}`);
-  if (request.hostEnvironment) parts.push("directly on the host, without the sandbox");
-  if (request.access) parts.push(`access ${request.access}`);
-  if (request.notify) parts.push("notify");
-  const head = parts.join(" · ");
-  if (request.message !== undefined) return `${head} · message:\n${cut(request.message, 7000 - head.length)}`;
-  return head;
-}
 
 export function audienceTarget(target: { id: string; title: string }): string {
   return `exchange content with session ${target.id} ("${oneLine(target.title)}"), which not all the same people can read`;

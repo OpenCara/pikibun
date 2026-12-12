@@ -3,7 +3,7 @@
   "id": "com.pikibun.app",
   "version": "0.1.0",
   "build": 1,
-  "nsh": ">=0.7.2",
+  "nsh": ">=0.9.0",
   "icon": "icon.png",
   "schemes": ["pikibun"],
   "capabilities": {
@@ -12,12 +12,13 @@
     "clipboard": true,
     "audio": true,
     "picker": true,
+    "share": true,
     "openUrl": true,
     "statusBar": true,
     "notifications": true,
     "application": true,
     "homeDir": true,
-    "fs": { "read": ["${dataDir}/updates", "${dataDir}/cli"], "write": ["${dataDir}/updates"] },
+    "fs": { "read": ["${dataDir}/updates", "${dataDir}/cli", "${dataDir}/mesh", "${dataDir}/backups", "${dataDir}/exports", "${dataDir}/kept-sessions"], "write": ["${dataDir}/updates", "${dataDir}/mesh", "${dataDir}/backups", "${dataDir}/exports", "${dataDir}/kept-sessions"] },
     "process": {
       "execute": ["zsh", "bash", "sh", "cmd", "schtasks", "wsl"],
       "exit": true,
@@ -25,12 +26,12 @@
         "SHELL", "USER", "LOGNAME", "TERM", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
         "PATHEXT", "ComSpec", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramData", "SystemDrive", "windir", "USERNAME", "USERDOMAIN", "COMPUTERNAME",
         "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",
-        "PIKIBUN_MXC_RUNTIME", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
+        "PIKIBUN_MXC_RUNTIME", "PIKIBUN_MESH_APP", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
         "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"
       ]
     },
-    "host": ["page.*"]
+    "host": ["page.*", "mesh.*"]
   },
   "web": { "host": "./web/host.js" },
-  "ios": { "infoPlist": { "ITSAppUsesNonExemptEncryption": false } }
+  "ios": { "infoPlist": { "ITSAppUsesNonExemptEncryption": false, "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true } } }
 }

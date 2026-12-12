@@ -3,13 +3,13 @@ import { platform, signal, Storage, untracked, type Signal } from "nsh";
 import nshProcess from "process";
 import { APP_VERSION, CLI_VERSION } from "../app-version";
 import type {
-  HostEvent, HostInspection, HostRequest, HostState, LocalPage, LocalView, LoginEvent, LoginMethodType, LoginPrompt, LoginProvider,
+  HostEvent, HostIdentity, HostInspection, HostRequest, HostState, LoginEvent, LoginMethodType, LoginPrompt, LoginProvider,
 } from "../../../../packages/shared/src/app-host-protocol";
 import {
   appCliFolder, CommandChannel, commandDirectory, commandProblem, commandVersion, installCommand, NVM_INSTALL, parseWslList, pikibunCommand, plainOutput, spawnPikibun, WSL, WSL_DISTRO,
   wslInstallCommand, type CommandLink, type CommandTarget, type LaunchProblem, type LogLine,
 } from "./pikibun-command";
-import { auth } from "./auth";
+import { npmProvenance } from "./npm-provenance";
 import { compareVersions, isVersion } from "./version";
 import { lastLines } from "./windows-cmd";
 
@@ -25,8 +25,6 @@ const INSTALL_TIMEOUT_MS = 5 * 60_000;
 const LIST_TIMEOUT_MS = 20_000;
 const LOG_LIMIT = 200;
 const NOTICES = 20;
-const LOCAL_READ_MS = 5_000;
-const CONNECTORS_KEPT = 20;
 
 export function hostCommand(os: string, shell: string | undefined, cli?: string | null): { command: string; args: string[] } {
   return pikibunCommand(os, shell, cli, HOST_ARGS);
@@ -36,25 +34,8 @@ export function hostArgs(stateDir?: string): string[] {
   return stateDir ? [...HOST_ARGS, "--state-dir", stateDir] : [...HOST_ARGS];
 }
 
-const PLAIN_HOST = /^[a-z0-9][a-z0-9.-]{0,99}$/;
 const HOST_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const CONNECTOR_ID = /^[A-Za-z0-9_-]{1,128}$/;
-
-function shortHash(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
-  return hash.toString(16).padStart(8, "0");
-}
-
-export function serverStateDir(server: string): string {
-  let url: URL | undefined;
-  try { url = new URL(server); } catch { url = undefined; }
-  const hostname = url?.hostname.toLowerCase() ?? "";
-  if (url && url.protocol === "https:" && !url.port && PLAIN_HOST.test(hostname)) return `~/.local/share/pikibun/servers/${hostname}`;
-  const readable = url ? `${url.protocol === "https:" ? "" : "http-"}${hostname}${url.port ? `-${url.port}` : ""}` : server.toLowerCase();
-  const name = readable.replace(/[^a-z0-9.-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 80) || "server";
-  return `~/.local/share/pikibun/servers/${name}-${shortHash(url?.origin ?? server)}`;
-}
+const FORMER_SERVER_DIR = /^~\/\.local\/share\/pikibun\/servers\/[a-z0-9][a-z0-9.-]{0,99}$/;
 
 export const hostStateDir = (id: string) => `~/.local/share/pikibun/hosts/${id}`;
 
@@ -160,6 +141,7 @@ export interface CommandUpdate {
   cliVersion?: string;
   commandVersion?(target: HostTarget): Promise<string | null>;
   latest?(): Promise<string | null>;
+  provenance?(version: string): Promise<string | null>;
 }
 
 export const NPM_LATEST = "https://registry.npmjs.org/pikibun/latest";
@@ -171,7 +153,7 @@ export async function npmLatest(): Promise<string | null> {
   return typeof body.version === "string" && isVersion(body.version) ? body.version : null;
 }
 
-const defaultUpdate: CommandUpdate = { appVersion: APP_VERSION, ownCopy: ownCopyVersion, cliVersion: CLI_VERSION, commandVersion, latest: npmLatest };
+const defaultUpdate: CommandUpdate = { appVersion: APP_VERSION, ownCopy: ownCopyVersion, cliVersion: CLI_VERSION, commandVersion, latest: npmLatest, provenance: version => npmProvenance(version) };
 let commandUpdate: CommandUpdate = defaultUpdate;
 export function setCommandUpdate(next: CommandUpdate): void { commandUpdate = next; }
 
@@ -185,6 +167,26 @@ const AUTO_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 export const commandAutoUpdate = signal(false);
 export const commandAutoCheck = signal<{ at: number; latest?: string; error?: string } | null>(null);
 export const commandAutoChecking = signal(false);
+const provenanceChecks = new Map<string, Promise<string | null>>();
+const refusedProvenance = new Set<string>();
+
+function forgetRefusedProvenance(): void {
+  for (const version of refusedProvenance) provenanceChecks.delete(version);
+  refusedProvenance.clear();
+}
+
+function provenanceProblem(version: string): Promise<string | null> {
+  let check = provenanceChecks.get(version);
+  if (!check) {
+    check = (commandUpdate.provenance ?? npmProvenance)(version).then(
+      reason => (reason ? `npm can't show that pikibun ${version} was built by Pikibun's release workflow (${reason})` : null),
+      (error: unknown) => `Pikibun couldn't ask npm where pikibun ${version} was built (${error instanceof Error ? error.message : String(error)})`,
+    );
+    provenanceChecks.set(version, check);
+    void check.then(problem => { if (problem) refusedProvenance.add(version); });
+  }
+  return check;
+}
 const autoVersion = signal<string | null>(null);
 let autoLoading: Promise<void> | undefined;
 
@@ -203,7 +205,7 @@ function packageVersion(): string | undefined {
   return auto && (shipped === undefined || !isVersion(shipped) || compareVersions(auto, shipped) === 1) ? auto : undefined;
 }
 
-interface CommandUser { kind: "host" | "server"; running(): boolean; restart(): Promise<void> }
+interface CommandUser { kind: "host"; running(): boolean; restart(): Promise<void> }
 
 type InstallResult = { code?: number | null; error?: string | null };
 
@@ -267,7 +269,6 @@ export class LocalEnvironment {
   readonly updatingTo = signal<string | null>(null);
   private updated?: Promise<void>;
   private autoRun?: Promise<void>;
-  private autoBlocked?: string;
   private autoFailed?: string;
   private installDone: Promise<void> = Promise.resolve();
   private readonly users = new Set<CommandUser>();
@@ -322,11 +323,9 @@ export class LocalEnvironment {
 
   get key(): string { return environmentKey(this.target); }
   hostsRunning(): boolean { return localHosts().all().some(host => host.environment === this && host.state() !== "stopped"); }
-  serverRunning(): boolean { return [...this.users].some(user => user.kind === "server" && user.running()); }
 
   stopFirst(): string {
     if (this.hostsRunning()) return `Stop the hosts that run ${this.wsl ? "in" : "on"} ${this.where()} first: they run the command this replaces.`;
-    if (this.serverRunning()) return `Stop Pikibun on ${computerName} under Self host first: it runs the command this replaces.`;
     return "";
   }
   get wsl(): boolean { return Boolean(this.target.wsl); }
@@ -389,14 +388,13 @@ export class LocalEnvironment {
     if (this.autoFailed === latest && !options.retry) return;
     const has = await this.installedVersion();
     if (!has || !isVersion(has) || compareVersions(latest, has) !== 1 || this.autoRun || untracked(this.installing) || untracked(this.updating)) return;
-    if (untracked(() => this.serverRunning())) {
-      if (this.autoBlocked !== latest) {
-        this.autoBlocked = latest;
-        this.log("info", `npm has pikibun ${latest}, newer than the ${has} ${this.wsl ? "in" : "on"} ${this.where()}, but Pikibun runs on it under Self host: stop it there, then choose Check now under Updates, or the next check updates it.`);
-      }
+    const problem = await provenanceProblem(latest);
+    if (problem) {
+      commandAutoCheck.set({ at: Date.now(), latest, error: `${problem}, so it wasn't installed.` });
+      this.log("warning", `${problem}, so the pikibun ${this.wsl ? "in" : "on"} ${this.where()} stays at ${has}. Pikibun checks again at its next check.`);
       return;
     }
-    this.autoBlocked = undefined;
+    if (this.autoRun || untracked(this.installing) || untracked(this.updating)) return;
     const running = localHosts().all().filter(host => host.environment === this && untracked(host.state) !== "stopped");
     const install = this.runAutoInstall(latest, has, running);
     const run = install.then(() => undefined, () => undefined);
@@ -551,70 +549,27 @@ export interface ModelChoice { provider: string; modelId: string }
 
 export interface LocalHostConfig {
   id: string;
-  server: string;
   name: string;
   sandbox: LocalSandbox;
   distro?: string;
   stateDir?: string;
   models?: ModelChoice[];
-  connectorIds?: string[];
   resume?: { unsandboxedConsent: boolean };
 }
 
 const HOSTS_KEY = "pikibun.thisComputer.hosts";
-const LEGACY_KEY = "pikibun.thisComputer";
-const LEGACY_SERVERS_KEY = "pikibun.thisComputer.servers";
-const CONNECTORS_KEY = "pikibun.thisComputer.connectors";
 
-export const originOf = (value: string) => { try { return new URL(value).origin; } catch { return value; } };
-
-const seenConnectors = signal<Record<string, string[]> | null>(null);
-let seenLoading: Promise<Record<string, string[]>> | undefined;
-
-function loadSeen(): Promise<Record<string, string[]>> {
-  seenLoading ??= Storage.getItem(CONNECTORS_KEY).catch(() => null).then(raw => {
-    let seen: Record<string, string[]> = {};
-    try {
-      const parsed = raw ? JSON.parse(raw) as unknown : {};
-      if (parsed && typeof parsed === "object") {
-        for (const [origin, ids] of Object.entries(parsed)) if (Array.isArray(ids)) seen[origin] = ids.filter(id => typeof id === "string");
-      }
-    } catch { seen = {}; }
-    const current = untracked(seenConnectors);
-    const merged = current ? { ...seen, ...Object.fromEntries(Object.entries(current).map(([origin, ids]) => [origin, [...new Set([...(seen[origin] ?? []), ...ids])]])) } : seen;
-    seenConnectors.set(merged);
-    return merged;
-  });
-  return seenLoading;
+export interface AppIdentity {
+  person(): Promise<string | undefined>;
+  enrolCode(): Promise<string>;
 }
 
-function noteConnector(server: string, connectorId: string): void {
-  const origin = originOf(server);
-  void loadSeen().then(() => {
-    const seen = untracked(seenConnectors) ?? {};
-    const ids = seen[origin] ?? [];
-    if (ids.includes(connectorId)) return;
-    const next = { ...seen, [origin]: [...ids, connectorId].slice(-CONNECTORS_KEPT) };
-    seenConnectors.set(next);
-    Storage.setItem(CONNECTORS_KEY, JSON.stringify(next)).catch(() => undefined);
-  });
-}
+let appIdentity: AppIdentity = { person: async () => undefined, enrolCode: async () => { throw new Error("This app is nobody's device yet, so it has no code to give a host."); } };
+export function setAppIdentity(next: AppIdentity): void { appIdentity = next; }
 
-export function ranHere(server: string, connectorId: string): boolean {
-  const seen = seenConnectors();
-  if (seen === null) { void loadSeen(); return false; }
-  return seen[originOf(server)]?.includes(connectorId) ?? false;
-}
-
-const isLoopbackHttp = (origin: string) => {
-  try {
-    const url = new URL(origin);
-    return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
-  } catch { return false; }
-};
 const isHttps = (url: string) => { try { return new URL(url).protocol === "https:"; } catch { return false; } };
 
-let consent: (warning: string, server: string, missing: string[], host: string) => Promise<boolean> = async () => false;
+let consent: (warning: string, missing: string[], host: string) => Promise<boolean> = async () => false;
 export function setUnsandboxedConsent(next: typeof consent): void { consent = next; }
 
 interface HostOwner {
@@ -628,7 +583,7 @@ export class LocalHost {
   readonly config: Signal<LocalHostConfig>;
   readonly environment: LocalEnvironment;
   readonly state = signal<HostState>("stopped");
-  readonly running = signal<{ server: string; unsandboxed: boolean; sandbox?: HostInspection["sandbox"]; connectorId?: string } | null>(null);
+  readonly running = signal<{ unsandboxed: boolean; sandbox?: HostInspection["sandbox"]; identity?: HostIdentity } | null>(null);
   readonly inspection = signal<HostInspection | null>(null);
   readonly inspecting = signal(false);
   readonly error = signal("");
@@ -657,7 +612,6 @@ export class LocalHost {
 
   get id(): string { return untracked(this.config).id; }
   get stateDir(): string | undefined { return untracked(this.config).stateDir; }
-  server(): string { return this.config().server; }
   name(): string { return this.config().name; }
   sandbox(): LocalSandbox { return this.config().sandbox; }
   models(): ModelChoice[] | null { return this.config().models ?? null; }
@@ -678,14 +632,13 @@ export class LocalHost {
     if (persist) this.owner?.changed(this);
   }
 
-  pairedWith(): string | undefined {
-    return this.running()?.server ?? this.inspection()?.pairedServer;
+  identity(): HostIdentity | undefined {
+    return this.running()?.identity ?? this.inspection()?.identity;
   }
 
-  paired(): boolean {
-    const paired = this.pairedWith();
-    return Boolean(paired && this.server() && originOf(paired) === originOf(this.server()));
-  }
+  device(): string | undefined { return this.identity()?.device; }
+
+  person(): string | undefined { return this.identity()?.person; }
 
   private setResume(resume: LocalHostConfig["resume"]): void {
     this.change({ resume });
@@ -695,11 +648,6 @@ export class LocalHost {
     this.logs.update(lines => [...lines, { time: Date.now(), level, message }].slice(-LOG_LIMIT));
   }
 
-  private noteId(connectorId: string): void {
-    const ids = untracked(this.config).connectorIds ?? [];
-    if (!ids.includes(connectorId)) this.change({ connectorIds: [...ids, connectorId].slice(-CONNECTORS_KEPT) });
-  }
-
   private handleEvent(event: Exclude<HostEvent, HostResult | { type: "ready" }>): void {
     if (event.type === "log") { this.log(event.level, event.message); return; }
     if (event.type === "failed") { this.fail(event.error.message); return; }
@@ -707,13 +655,11 @@ export class LocalHost {
     const previous = untracked(this.state);
     this.state.set(event.state);
     if (event.state === "stopped") this.running.set(null);
-    else if (event.server !== undefined) {
-      const before = untracked(this.running);
-      const connectorId = event.connectorId ?? (before?.server === event.server ? before.connectorId : undefined);
-      if (event.connectorId) { noteConnector(event.server, event.connectorId); this.noteId(event.connectorId); }
-      this.running.set({ server: event.server, unsandboxed: event.unsandboxed === true,
-        ...(event.sandbox === "bubblewrap" || event.sandbox === "seatbelt" || event.sandbox === "windows" ? { sandbox: event.sandbox } : {}),
-        ...(connectorId ? { connectorId } : {}) });
+    else if (event.state !== "stopping" || untracked(this.running)) {
+      const identity = event.identity ?? untracked(this.running)?.identity;
+      const sandbox = event.sandbox ?? untracked(this.running)?.sandbox;
+      this.running.set({ unsandboxed: event.unsandboxed ?? untracked(this.running)?.unsandboxed === true,
+        ...(sandbox === "bubblewrap" || sandbox === "seatbelt" || sandbox === "windows" ? { sandbox } : {}), ...(identity ? { identity } : {}) });
     }
     if (event.state === "connected") this.error.set("");
     if (event.state === "connected" && previous !== "connected") void this.refresh();
@@ -740,12 +686,11 @@ export class LocalHost {
     return sandbox === "seatbelt" || sandbox === "windows" ? { experimentalSandbox: true } : {};
   }
 
-  async refresh(server?: string): Promise<HostInspection | undefined> {
+  async refresh(): Promise<HostInspection | undefined> {
     await this.fresh();
-    const origin = untracked(this.config).server || server;
     this.inspecting.set(true);
     try {
-      const result = await this.channel.request({ type: "inspect", ...this.isolation(), ...(origin && isLoopbackHttp(origin) ? { allowInsecureLoopback: true } : {}) });
+      const result = await this.channel.request({ type: "inspect", ...this.isolation() });
       const problem = this.channel.launchFailure;
       this.environment.problem.set(!result.ok && problem ? problem : null);
       if (untracked(this.environment.problem)?.kind !== "missing" && untracked(this.environment.problem)?.kind !== "outdated") this.environment.installError.set("");
@@ -761,41 +706,41 @@ export class LocalHost {
     }
   }
 
-  async start(options: { pairing?: { create: () => Promise<{ id: string; code: string }>; replace: boolean }; resume?: { unsandboxedConsent: boolean } } = {}): Promise<Outcome> {
-    const { pairing, resume } = options;
-    const server = untracked(this.config).server;
-    if (!server) return this.refuse("Choose the server this host is for first.");
+  async start(options: { resume?: { unsandboxedConsent: boolean } } = {}): Promise<Outcome> {
+    const { resume } = options;
     if (untracked(this.state) !== "stopped") return { ok: false, error: "The host is already running." };
     this.inspectError = false;
     const inspection = await this.refresh();
     if (!inspection) return this.refuse(untracked(this.environment.problem) ? "" : untracked(this.error) || `${this.environment.title()} could not be inspected.`);
     const offered = this.offeredModels(inspection);
-    const pairedHere = inspection.pairedServer !== undefined && originOf(inspection.pairedServer) === originOf(server);
-    const failure = inspection.unsupported ?? inspection.prerequisitesError
-      ?? (!pairing && !pairedHere ? `This host is not paired with ${server} yet.` : undefined)
+    const name = untracked(this.config).name;
+    const mine = await appIdentity.person().catch(() => undefined);
+    const theirs = inspection.identity?.person;
+    const failure = inspection.unsupported ?? inspection.prerequisitesError ?? inspection.identityError
+      ?? (theirs && mine && theirs !== mine ? `${name} is a device of another identity${inspection.identity?.name ? ` (${inspection.identity.name})` : ""}, not of yours. Add another host here, which gets a folder of its own, or make this app one of that identity's devices (pikibun mesh enrol on it shows a code).` : undefined)
+      ?? (!theirs && !mine ? "This app is nobody's device yet, so it can't make a host one of yours." : undefined)
       ?? (!inspection.models.length ? `${inspection.modelsError ?? `Pi has no models to offer in ${this.where()}.`} Sign Pi in to a provider below first.`
         : !offered.length ? "None of the models chosen to offer is configured in Pi any more. Check some under Models offered, or let Pi choose." : undefined);
     if (failure) return this.refuse(failure);
     let unsandboxedConsent = false;
     if (inspection.mode === "unsandboxed") {
       const missing = inspection.sandboxPrerequisites?.filter(item => !item.ok).map(item => item.name) ?? [];
-      unsandboxedConsent = resume ? resume.unsandboxedConsent : await consent(inspection.unsandboxedWarning ?? "", server, missing, untracked(this.config).name);
+      unsandboxedConsent = resume ? resume.unsandboxedConsent : await consent(inspection.unsandboxedWarning ?? "", missing, name);
       if (!unsandboxedConsent) return this.refuse(resume ? `Hosting was not resumed: ${this.where()} now runs agent work unsandboxed, which needs your consent. Start the host to review it.` : "Unsandboxed mode was not confirmed; nothing was started.");
     }
     const models = untracked(this.config).models;
     this.error.set("");
-    let made: { id: string; code: string } | undefined;
-    if (pairing) {
-      try { made = await pairing.create(); }
+    let enrol: string | undefined;
+    if (!theirs) {
+      try { enrol = await appIdentity.enrolCode(); }
       catch (error) { return this.refuse(error instanceof Error ? error.message : String(error)); }
-      this.log("info", pairing.replace ? `Replacing this host's pairing with one for ${server}.` : `Pairing ${untracked(this.config).name} with ${server}.`);
+      this.log("info", `${name} becomes one of your devices.`);
     }
     const result = await this.channel.request({
-      type: "start", server,
-      ...(made && pairing ? { pairing: { id: made.id, code: made.code }, replacePairing: pairing.replace } : {}),
+      type: "start", name, ...(enrol ? { enrol } : {}),
       ...(unsandboxedConsent ? { unsandboxedConsent: true } : {}),
       ...(models ? { models: offered.map(model => ({ ...model })) } : {}),
-      ...this.isolation(), ...(isLoopbackHttp(server) ? { allowInsecureLoopback: true } : {}),
+      ...this.isolation(),
     });
     if (!result.ok) return this.refuse(result.error.message);
     this.setResume({ unsandboxedConsent });
@@ -817,7 +762,7 @@ export class LocalHost {
 
   async resumeHosting(): Promise<void> {
     const resume = untracked(this.config).resume;
-    if (!resume || !untracked(this.config).server) return;
+    if (!resume) return;
     const outcome = await this.start({ resume });
     if (!outcome.ok && untracked(this.config).resume) this.setResume(undefined);
   }
@@ -925,34 +870,6 @@ export class LocalHost {
     return result.ok ? { ok: true } : { ok: false, error: result.error.message };
   }
 
-  serving(): { server: string; connectorId: string } | undefined {
-    const running = untracked(this.running);
-    const state = untracked(this.state);
-    if (!this.channel.running || !running?.connectorId || state === "stopped" || state === "stopping") return undefined;
-    return { server: running.server, connectorId: running.connectorId };
-  }
-
-  async readView(sessionId: string, options: { since?: string; brief: boolean }): Promise<LocalView | null> {
-    if (!this.serving()) return null;
-    const result = await this.localRequest({ type: "view", sessionId, ...(options.since ? { since: options.since } : {}), ...(options.brief ? { brief: true } : {}) });
-    return result?.ok && result.view ? result.view : null;
-  }
-
-  async readEntries(sessionId: string, options: { conversation: string; before: string; limit: number; brief: boolean }): Promise<LocalPage | null> {
-    if (!this.serving()) return null;
-    const result = await this.localRequest({ type: "entries", sessionId, conversation: options.conversation, before: options.before, limit: options.limit,
-      ...(options.brief ? { brief: true } : {}) });
-    return result?.ok && result.page ? result.page : null;
-  }
-
-  private async localRequest(message: { type: "view"; sessionId: string; since?: string; brief?: boolean }
-    | { type: "entries"; sessionId: string; conversation: string; before: string; limit: number; brief?: boolean }): Promise<HostResult | undefined> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), LOCAL_READ_MS); });
-    try { return await Promise.race([this.channel.request(message), late]); }
-    finally { clearTimeout(timer); }
-  }
-
   shutdown(): Promise<void> { return this.channel.shutdown(); }
 }
 
@@ -961,14 +878,6 @@ const validModels = (value: unknown): ModelChoice[] | undefined => {
     ? value.filter(model => typeof model?.provider === "string" && typeof model?.modelId === "string").map(model => ({ provider: model.provider as string, modelId: model.modelId as string }))
     : [];
   return models.length ? models : undefined;
-};
-
-const validOrigin = (value: unknown): string | undefined => {
-  if (typeof value !== "string") return undefined;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : undefined;
-  } catch { return undefined; }
 };
 
 export const defaultHostName = (sandbox?: LocalSandbox) => `${platform.os === "macos" ? "My Mac" : "My computer"}${sandbox === "wsl" ? " (WSL)" : ""}`;
@@ -982,30 +891,26 @@ export function validHostConfigs(value: unknown, os: string = platform.os): Loca
   for (const item of value as Record<string, unknown>[]) {
     if (!item || typeof item !== "object") continue;
     const id = typeof item.id === "string" && HOST_ID.test(item.id) ? item.id : undefined;
-    const server = validOrigin(item.server);
-    if (!id || !server || ids.has(id)) continue;
+    if (!id || ids.has(id)) continue;
     const sandbox = choices.includes(item.sandbox as LocalSandbox) ? item.sandbox as LocalSandbox : choices[0]!;
     if (item.distro !== undefined && (sandbox !== "wsl" || typeof item.distro !== "string" || !WSL_DISTRO.test(item.distro))) continue;
     const distro = item.distro as string | undefined;
     const stateDir = item.stateDir;
-    if (stateDir !== undefined && stateDir !== hostStateDir(id) && stateDir !== serverStateDir(server)) continue;
+    if (stateDir !== undefined && stateDir !== hostStateDir(id) && !(typeof stateDir === "string" && FORMER_SERVER_DIR.test(stateDir))) continue;
     const folder = `${environmentKey(targetOf({ sandbox, ...(distro ? { distro } : {}) }))}|${(stateDir as string | undefined) ?? ""}`;
     if (folders.has(folder)) continue;
     ids.add(id);
     folders.add(folder);
     const name = typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 120) : computerTitle;
     const models = validModels(item.models);
-    const connectorIds = Array.isArray(item.connectorIds) ? item.connectorIds.filter((entry): entry is string => typeof entry === "string" && CONNECTOR_ID.test(entry)).slice(-CONNECTORS_KEPT) : [];
     const resume = item.resume && typeof item.resume === "object" ? { unsandboxedConsent: (item.resume as { unsandboxedConsent?: unknown }).unsandboxedConsent === true } : undefined;
     configs.push({
-      id, server, name, sandbox, ...(distro ? { distro } : {}), ...(stateDir !== undefined ? { stateDir: stateDir as string } : {}),
-      ...(models ? { models } : {}), ...(connectorIds.length ? { connectorIds } : {}), ...(resume ? { resume } : {}),
+      id, name, sandbox, ...(distro ? { distro } : {}), ...(stateDir !== undefined ? { stateDir: stateDir as string } : {}),
+      ...(models ? { models } : {}), ...(resume ? { resume } : {}),
     });
   }
   return configs;
 }
-
-interface Legacy { sandbox?: unknown; models?: unknown; resume?: { server?: unknown; unsandboxedConsent?: unknown } }
 
 const parse = (raw: string | null): unknown => { try { return raw ? JSON.parse(raw) as unknown : undefined; } catch { return undefined; } };
 
@@ -1019,46 +924,19 @@ export class LocalHosts implements HostOwner {
   private discovering?: Promise<void>;
 
   load(): Promise<void> {
-    this.loaded ??= this.read().then(({ configs, legacy }) => {
+    this.loaded ??= this.read().then(configs => {
       const known = new Set(untracked(this.list).map(host => host.id));
       const hosts = configs.filter(config => !known.has(config.id)).map(config => new LocalHost(config, this));
       this.list.update(list => [...list, ...hosts]);
       if (!configs.some(config => config.sandbox !== "wsl" && config.stateDir === undefined)) {
-        const sandbox = sandboxChoices().includes(legacy.sandbox as LocalSandbox) ? legacy.sandbox as LocalSandbox : sandboxChoices()[0]!;
-        const models = validModels(legacy.models);
-        this.probeHost.set(new LocalHost({ id: "default", server: "", name: defaultHostName(), sandbox, ...(models ? { models } : {}) }, this));
+        this.probeHost.set(new LocalHost({ id: "default", name: defaultHostName(), sandbox: sandboxChoices()[0]! }, this));
       }
     });
     return this.loaded;
   }
 
-  private async read(): Promise<{ configs: LocalHostConfig[]; legacy: Legacy }> {
-    const [raw, legacyRaw] = await Promise.all([Storage.getItem(HOSTS_KEY).catch(() => null), Storage.getItem(LEGACY_KEY).catch(() => null)]);
-    const legacy = (parse(legacyRaw) ?? {}) as Legacy;
-    if (raw !== null) return { configs: validHostConfigs(parse(raw)), legacy };
-    const configs = await this.migrate(legacy);
-    await this.write(configs);
-    return { configs, legacy };
-  }
-
-  private async migrate(legacy: Legacy): Promise<LocalHostConfig[]> {
-    const [serversRaw, seen] = await Promise.all([Storage.getItem(LEGACY_SERVERS_KEY).catch(() => null), loadSeen()]);
-    const sandbox = sandboxChoices().includes(legacy.sandbox as LocalSandbox) ? legacy.sandbox as LocalSandbox : sandboxChoices()[0]!;
-    const models = validModels(legacy.models);
-    const shared = { name: computerTitle, sandbox, ...(models ? { models } : {}) };
-    const ids = (origin: string) => (seen[origin]?.length ? { connectorIds: seen[origin]!.slice(-CONNECTORS_KEPT) } : {});
-    const configs: unknown[] = [];
-    const resumed = validOrigin(legacy.resume?.server);
-    if (resumed) configs.push({ id: "default", server: resumed, ...shared, ...ids(resumed), resume: { unsandboxedConsent: legacy.resume?.unsandboxedConsent === true } });
-    const servers = parse(serversRaw);
-    for (const item of Array.isArray(servers) ? servers as { server?: unknown; stateDir?: unknown }[] : []) {
-      const server = validOrigin(item?.server);
-      if (!server || item.stateDir !== serverStateDir(server)) continue;
-      const saved = parse(await Storage.getItem(`${LEGACY_KEY}:${item.stateDir}`).catch(() => null)) as Legacy | undefined;
-      const resume = saved?.resume && typeof saved.resume === "object" ? { resume: { unsandboxedConsent: saved.resume.unsandboxedConsent === true } } : {};
-      configs.push({ id: shortHash(server), server, ...shared, stateDir: item.stateDir, ...ids(server), ...resume });
-    }
-    return validHostConfigs(configs);
+  private async read(): Promise<LocalHostConfig[]> {
+    return validHostConfigs(parse(await Storage.getItem(HOSTS_KEY).catch(() => null)));
   }
 
   private write(configs: LocalHostConfig[]): Promise<void> {
@@ -1074,18 +952,15 @@ export class LocalHosts implements HostOwner {
   }
 
   inspected(host: LocalHost): void {
-    const paired = untracked(host.inspection)?.pairedServer;
-    if (host !== untracked(this.probeHost) || !paired || untracked(host.state) !== "stopped" || untracked(host.config).server) return;
-    const server = validOrigin(paired);
-    if (!server) return;
-    host.change({ server, name: computerTitle }, false);
+    if (host !== untracked(this.probeHost) || !untracked(host.inspection)?.identity?.person || untracked(host.state) !== "stopped") return;
+    host.change({ name: computerTitle }, false);
     void this.add(host);
   }
 
-  discover(server?: string): Promise<void> {
+  discover(): Promise<void> {
     this.discovering ??= this.load().then(async () => {
       const probe = untracked(this.probeHost) ?? untracked(this.list).find(host => !host.stateDir && host.environment.key === "native");
-      if (probe && !untracked(probe.inspection)) await probe.refresh(server);
+      if (probe && !untracked(probe.inspection)) await probe.refresh();
     }).finally(() => { this.discovering = undefined; });
     return this.discovering;
   }
@@ -1103,13 +978,12 @@ export class LocalHosts implements HostOwner {
     return this.list().find(host => host.id === id);
   }
 
-  forServer(server: string): LocalHost[] {
-    const origin = originOf(server);
-    return this.list().filter(host => originOf(host.server()) === origin);
+  withDevice(device: string): LocalHost | undefined {
+    return this.all().find(host => host.device() === device);
   }
 
-  withConnector(server: string, connectorId: string): LocalHost | undefined {
-    return this.forServer(server).find(host => host.running()?.connectorId === connectorId || (host.config().connectorIds ?? []).includes(connectorId));
+  devices(): string[] {
+    return this.all().flatMap(host => (host.state() === "connected" && host.device() ? [host.device()!] : []));
   }
 
   draft(sandbox: LocalSandbox, distro?: string): LocalHost {
@@ -1118,12 +992,12 @@ export class LocalHosts implements HostOwner {
     const probe = this.probeHost();
     if (key === "native" && probe && !this.list().includes(probe)) {
       const inspection = probe.inspection();
-      if (probe.state() !== "stopped" || !inspection || (!inspection.pairedServer && !inspection.pairingError)) return probe;
+      if (probe.state() !== "stopped" || !inspection || (!inspection.identity?.person && !inspection.identityError)) return probe;
     }
     let draft = this.drafts.get(key);
     if (!draft) {
       const id = newHostId();
-      draft = new LocalHost({ id, server: "", name: defaultHostName(sandbox), sandbox, ...(distro ? { distro } : {}), stateDir: hostStateDir(id) }, this);
+      draft = new LocalHost({ id, name: defaultHostName(sandbox), sandbox, ...(distro ? { distro } : {}), stateDir: hostStateDir(id) }, this);
       this.drafts.set(key, draft);
     }
     return draft;
@@ -1141,34 +1015,13 @@ export class LocalHosts implements HostOwner {
   async remove(id: string): Promise<Outcome> {
     const host = untracked(this.list).find(item => item.id === id);
     if (!host) return { ok: false, error: `${computerTitle} has no such host.` };
-    if (!host.stateDir) return { ok: false, error: "This host is the command line's (pikibun connect's) pairing: stop it here, or remove it from its Pikibun server's Settings › Hosts." };
+    if (!host.stateDir) return { ok: false, error: "This host is the command line's (pikibun connect's) too: stop it here. To take it out of your devices, remove it under Settings › Profile › Devices." };
     const stopped = await host.stop();
     if (!stopped.ok) return stopped;
     this.list.update(list => list.filter(item => item !== host));
     await this.persist();
     void host.shutdown();
     return { ok: true };
-  }
-
-  serving(server: string, connectorId?: string): { host: LocalHost; connectorId: string } | undefined {
-    const origin = originOf(server);
-    for (const host of this.all()) {
-      const serving = host.serving();
-      if (serving && originOf(serving.server) === origin && (connectorId === undefined || serving.connectorId === connectorId)) return { host, connectorId: serving.connectorId };
-    }
-    return undefined;
-  }
-
-  servingIds(server: string): string[] {
-    const origin = originOf(server);
-    const ids: string[] = [];
-    for (const host of this.all()) {
-      host.running();
-      host.state();
-      const serving = host.serving();
-      if (serving && originOf(serving.server) === origin) ids.push(serving.connectorId);
-    }
-    return ids;
   }
 
   async resumeHosting(): Promise<void> {
@@ -1189,20 +1042,9 @@ export function localHosts(): LocalHosts {
   return hosts;
 }
 
-export async function hostRenamed(server: string, connectorId: string, name: string): Promise<void> {
-  if (!hostsHere) return;
-  const all = localHosts();
-  await all.load();
-  const current = untracked(() => all.forServer(server).filter(host => (host.running()?.connectorId ?? host.config().connectorIds?.at(-1)) === connectorId));
-  if (current.length === 1) current[0]!.change({ name });
-}
-
-export function thisComputerHostIds(server?: string): string[] {
+export function thisComputerDevices(): string[] {
   if (!hostsHere) return [];
-  const signedIn = server === undefined ? auth() : undefined;
-  const origin = server ?? (signedIn?.status === "signedIn" ? signedIn.origin : undefined);
-  if (!origin) return [];
-  return localHosts().servingIds(origin);
+  return localHosts().devices();
 }
 
 export async function checkCommandUpdates(options: { retry?: boolean } = {}): Promise<void> {
@@ -1210,6 +1052,7 @@ export async function checkCommandUpdates(options: { retry?: boolean } = {}): Pr
   await loadAutoUpdate();
   if (!untracked(commandAutoUpdate) || untracked(commandAutoChecking)) return;
   commandAutoChecking.set(true);
+  forgetRefusedProvenance();
   try {
     let latest: string | null;
     try { latest = await (commandUpdate.latest ?? npmLatest)(); }
@@ -1246,8 +1089,11 @@ export function startCommandAutoUpdates(delay = AUTO_FIRST_CHECK_MS, interval = 
   schedule(delay);
 }
 
+let resumed = false;
+
 export function resumeThisComputer(): void {
-  if (!hostsHere) return;
+  if (!hostsHere || resumed) return;
+  resumed = true;
   void nativeEnvironment().commandUpdated();
   void localHosts().resumeHosting();
   startCommandAutoUpdates();

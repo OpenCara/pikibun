@@ -8,7 +8,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseHostTunnelConfig, parseHostTunnelStatus, parseSessionTunnelReport, quickTunnelUrl, serviceOutputLimits, tunnelUnavailableReason,
+import { parseHostTunnelConfig, parseHostTunnelStatus, quickTunnelUrl, serviceOutputLimits, tunnelUnavailableReason,
   tunnelUnavailableText, validTunnelUrl, tunnelAddress, tunnelLinkHeld, withoutTunnelSecret, withoutTunnelSecrets, type SessionTunnelReport } from "../packages/shared/src/tunnel.js";
 import { gatedLink, TUNNEL_FRAME_COOKIE, tunnelGateToken } from "../apps/runner/src/tunnel-gate.js";
 import { serveCommand, tunnelRequest } from "../apps/runner/src/tunnel-command.js";
@@ -68,19 +68,6 @@ test("a host's tunnel setting and status are checked as the browser's are; a ses
   assert.equal(tunnelUnavailableReason("missing"), "missing");
   assert.match(tunnelUnavailableText("off"), /refuses tunnels/);
   assert.match(tunnelUnavailableText("nonsense"), /can't put a server online/);
-});
-
-test("a session's tunnel report names a quick tunnel's address and why it stopped, or is refused", () => {
-  assert.deepEqual(parseSessionTunnelReport({ sessionId: "s1", event: "started", url: "https://a-b.trycloudflare.com", actorId: "test:alice", expiresAt: "2026-01-01T04:00:00Z" }),
-    { sessionId: "s1", event: "started", url: "https://a-b.trycloudflare.com", actorId: "test:alice", expiresAt: "2026-01-01T04:00:00.000Z" });
-  assert.deepEqual(parseSessionTunnelReport({ sessionId: "s1", event: "stopped", url: "https://a-b.trycloudflare.com", reason: "lifetime" }),
-    { sessionId: "s1", event: "stopped", url: "https://a-b.trycloudflare.com", reason: "lifetime" });
-  const started = { sessionId: "s1", event: "started", url: "https://a-b.trycloudflare.com", expiresAt: "2026-01-01T04:00:00Z" };
-  for (const invalid of [{ ...started, url: "https://example.com" }, { ...started, url: "https://api.trycloudflare.com" }, { ...started, expiresAt: undefined },
-    { ...started, reason: "stop" }, { ...started, event: "paused" }, { ...started, sessionId: "../x" }, { ...started, token: "secret" },
-    { sessionId: "s1", event: "stopped", url: started.url, reason: "because" }, { sessionId: "s1", event: "stopped", url: started.url }]) {
-    assert.throws(() => parseSessionTunnelReport(invalid), /Invalid tunnel report/, JSON.stringify(invalid));
-  }
 });
 
 test("a tunnel's link loses its secret wherever it is written, and its bare address is the tunnel's origin", () => {
@@ -439,6 +426,55 @@ test("the service's driver says when the port never answers, and leaves nothing 
   const exited = await run({ program: "python3", args: ["-c", "print('bye')"], directory: root, port: 9 });
   assert.equal(exited.code, 1);
   assert.match(exited.output, /python3 exited \(0\) before port 9 answered/);
+});
+
+test("on the host, the service's driver refuses a port another program has, and its server ends with the runner that started it, even one killed outright",
+  { skip: (process.platform === "win32" && "Windows hosts serve nothing") || (!python && "python3 is not installed"), timeout: 60_000 }, async t => {
+  const root = await directory(t, "service-host");
+  const driver = join(root, "pikibun-service");
+  await writeFile(driver, SERVICE_DRIVER, { mode: 0o755 });
+  await writeFile(join(root, "server.js"), `require("node:http").createServer((q, s) => s.end("up")).listen(Number(process.argv[2]), "127.0.0.1", () => console.log("listening"));`);
+  const free = () => new Promise<number>(resolve => { const probe = createServer(); probe.listen(0, "127.0.0.1", () => { const { port } = probe.address() as { port: number }; probe.close(() => resolve(port)); }); });
+  const answers = (port: number) => fetch(`http://127.0.0.1:${port}/`).then(response => response.text(), () => undefined);
+  const start = (port: number) => {
+    const child = spawn(python, ["-I", driver, "--host", "--desktop", join(root, "no-desktop"), "--socket", shortSocket(join(root, `${port}.sock`)), "--node-bin", join(process.execPath, ".."),
+      JSON.stringify({ program: "node", args: ["server.js", String(port)], directory: root, port, timeout_seconds: 20 })], { stdio: ["pipe", "pipe", "pipe"], detached: true });
+    t.after(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch { } });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { output += chunk; });
+    const closed = new Promise<number | null>(resolve => child.once("close", resolve));
+    return { child, closed, output: () => output };
+  };
+
+  const taken: Server = createServer((_, response) => response.end());
+  await new Promise<void>(resolve => taken.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => taken.close(() => resolve())));
+  const busy = (taken.address() as { port: number }).port;
+  const refused = start(busy);
+  assert.equal(await refused.closed, 1);
+  assert.match(refused.output(), new RegExp(`port ${busy} already answers on this host before node starts: another program listens there, perhaps another session's server, so serve on a free port`));
+  assert.doesNotMatch(refused.output(), /listening/, "the server never started");
+
+  const port = await free();
+  const ended = start(port);
+  await until(() => ended.output().includes('"kind": "ready"') || undefined, "the server to be ready");
+  assert.equal(await answers(port), "up");
+  ended.child.stdin.end();
+  assert.equal(await ended.closed, 0, "the runner went away, so the server stops");
+  assert.equal(await answers(port), undefined);
+
+  const again = await free();
+  const killed = start(again);
+  await until(() => killed.output().includes('"kind": "ready"') || undefined, "the server to be ready");
+  process.kill(-killed.child.pid!, "SIGKILL");
+  await killed.closed;
+  let gone = false;
+  for (let attempt = 0; attempt < 100 && !gone; attempt++) {
+    gone = (await answers(again)) === undefined;
+    if (!gone) await delay(100);
+  }
+  assert.ok(gone, "the server stops with its driver");
 });
 
 test("the connector's quick tunnel runs cloudflared on the host, pointed at a loopback port it forwards to the service's socket, with nothing of its environment", async t => {

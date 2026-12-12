@@ -7,13 +7,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
-import { sha256, signToken } from "../packages/shared/src/crypto.js";
+import { sha256 } from "../packages/shared/src/crypto.js";
+import { signToken } from "./helpers/tickets.js";
 import type { AuthorizationRequest, Permission, RunnerAction, RunnerBinding, RunnerTicket } from "../packages/shared/src/types.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
 import { PACK_FILE, packBytes, packRefusal, readPack, settlePack, writePack } from "../apps/runner/src/pack.js";
 import { writePrivate } from "../apps/runner/src/restore.js";
 import { SNAPSHOT_SKIPPED_HOME } from "../apps/runner/src/sandbox.js";
-import { RunnerService, createRunnerApp } from "../apps/runner/src/server.js";
+import { RunnerService } from "../apps/runner/src/server.js";
+import { createRunnerApp } from "./helpers/runner-app.js";
 import type { RunnerSession } from "../apps/runner/src/session.js";
 
 const SECRET = "packing-test-secret-not-a-production-secret-123456";

@@ -1,3 +1,5 @@
+import type { SessionActivity } from "./types.js";
+
 export const notificationKinds = ["approval", "finished", "failed", "test"] as const;
 export type NotificationKind = (typeof notificationKinds)[number];
 
@@ -20,7 +22,6 @@ export interface PikibunNotification {
 }
 
 export interface NotificationPayload extends PikibunNotification {
-  origin: string;
   path: string;
 }
 
@@ -39,6 +40,7 @@ export interface NotificationConfig {
   preferences: NotificationPreferences;
   webPushKey: string | null;
   devices: NotificationDevice[];
+  pushesToPhones?: boolean;
 }
 
 export interface FeedNotification extends PikibunNotification {
@@ -55,11 +57,53 @@ export interface NotificationDelivery {
   expo: number;
 }
 
-export const NOTIFICATION_FEED_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const NOTIFICATION_FEED_POLL_MS = 20_000;
-export const PHONE_PUSH_WAIT_MS = 30_000;
+export const NOTIFICATION_FEED_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const MAX_HANDLED_NOTIFICATIONS = 50;
 
 export function notificationPath(notification: Pick<PikibunNotification, "sessionId">): string {
   return notification.sessionId ? `/#/s/${encodeURIComponent(notification.sessionId)}` : "/#/settings/notifications";
+}
+
+export function activityNotification(previous: SessionActivity | null | undefined, next: SessionActivity): Exclude<NotificationKind, "test"> | null {
+  if (previous === next) return null;
+  if (next === "waiting") return "approval";
+  if (previous !== "working" && previous !== "waiting") return null;
+  if (next === "done") return "finished";
+  if (next === "failed") return "failed";
+  return null;
+}
+
+export const notificationPreference: Record<Exclude<NotificationKind, "test">, keyof NotificationPreferences> = { approval: "approvals", finished: "finished", failed: "failed" };
+
+export function notificationWanted(kind: NotificationKind, preferences: NotificationPreferences): boolean {
+  return kind === "test" || preferences[notificationPreference[kind]];
+}
+
+const oneLine = (value: string, most: number) => {
+  const line = value.replace(/\s+/g, " ").trim();
+  return line.length > most ? `${line.slice(0, most - 1)}…` : line;
+};
+
+export function notificationText(kind: NotificationKind, details: boolean, session?: { title: string; workspace: string }): { title: string; body: string } {
+  if (kind === "test") return { title: "Pikibun", body: "Notifications work on this device." };
+  const event = { approval: "Waiting for you", finished: "Finished", failed: "Stopped on an error" }[kind];
+  if (!details || !session) {
+    return { title: "Pikibun", body: { approval: "A session is waiting for you.", finished: "A session finished.", failed: "A session stopped on an error." }[kind] };
+  }
+  return { title: oneLine(session.title, 120) || "Untitled session", body: `${event} · ${oneLine(session.workspace, 80)}` };
+}
+
+export function parseNotificationPreferences(value: unknown, current: NotificationPreferences = defaultNotificationPreferences): NotificationPreferences | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(defaultNotificationPreferences) as (keyof NotificationPreferences)[];
+  if (Object.keys(input).some(key => !(keys as string[]).includes(key))) return null;
+  const next = { ...current };
+  for (const key of keys) {
+    if (input[key] === undefined) continue;
+    if (typeof input[key] !== "boolean") return null;
+    next[key] = input[key];
+  }
+  return next;
 }

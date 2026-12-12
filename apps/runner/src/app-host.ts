@@ -2,16 +2,17 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { createConnector, controlPlaneOrigin, LocalViewUnavailable, type LocalConnector } from "./connector.js";
-import { assertConnectorPlatform, assertPrerequisites, defaultStateDir, hostIsolation, loadConnectorModels, npmPrerequisite, pythonVenvPrerequisite, savedPairing, appUnsandboxedWarning, verifySandboxIsolation, isolationMessage, type HostIsolation } from "./connect-setup.js";
+import { createConnector, type LocalConnector } from "./connector.js";
+import { diskNotice } from "./disk-encryption.js";
+import { SERVING, hostNotice, assertConnectorPlatform, assertPrerequisites, defaultStateDir, hostIsolation, loadConnectorModels, npmPrerequisite, pythonVenvPrerequisite, appUnsandboxedWarning, verifySandboxIsolation, isolationMessage, type HostIsolation } from "./connect-setup.js";
 import { stdioTransport, type Transport } from "./app-host-transport.js";
-import { pairingCodePattern, pairingIdPattern, type HostError, type HostErrorCode, type HostEvent, type HostInspection, type HostRequest, type HostState, type StartRequest } from "../../../packages/shared/src/app-host-protocol.js";
+import type { HostError, HostErrorCode, HostEvent, HostIdentity, HostInspection, HostRequest, HostState } from "../../../packages/shared/src/app-host-protocol.js";
 import { RunnerLeaseBusyError } from "./lease.js";
 import { buildVersion } from "../../../packages/shared/src/version.js";
-import { identityDirectory } from "./identity.js";
-import { startPrivateHome, type PrivateHome } from "./private-home.js";
-import { ConnectorSetupError, RunnerError } from "./protocol.js";
-import { transcriptPage } from "../../../packages/shared/src/transcript-display.js";
+import { AnotherPerson, hostIdentity, meshAnnouncer, meshRelays } from "./mesh/host.js";
+import { meshDiscovery } from "./mesh/nearby.js";
+import { ConnectorSetupError } from "./protocol.js";
+import { meshLimits } from "../../../packages/shared/src/mesh.js";
 import { LoginError, LoginSession, loginProviders, piLogin, runLogin } from "./pi-login.js";
 import { DEFAULT_WINDOWS_LIMITS, windowsRuntimeDirectory, type SandboxBackendConfig } from "./sandbox-backend.js";
 
@@ -20,18 +21,16 @@ class HostFailure extends ConnectorSetupError {
 }
 
 const requestId = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const sessionId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
-const revision = z.string().regex(/^[0-9a-f]{32}$/);
-const entryName = z.string().regex(/^[^\u0000-\u001f\u007f]{1,300}$/);
-const developmentOptions = { allowFaux: z.boolean().optional(), allowInsecureLoopback: z.boolean().optional() };
+const developmentOptions = { allowFaux: z.boolean().optional() };
 const isolationOptions = { experimentalSandbox: z.boolean().optional() };
+type Start = Extract<HostRequest, { type: "start" }>;
 const hostRequestSchema: z.ZodType<HostRequest> = z.discriminatedUnion("type", [
   z.object({ type: z.literal("inspect"), id: requestId, ...isolationOptions, ...developmentOptions }).strict(),
   z.object({
-    type: z.literal("start"), id: requestId, server: z.string().min(1).max(2048),
-    pairing: z.object({ id: z.string().regex(pairingIdPattern), code: z.string().regex(pairingCodePattern) }).strict().optional(),
-    replacePairing: z.boolean().optional(), unsandboxedConsent: z.boolean().optional(),
+    type: z.literal("start"), id: requestId, enrol: z.string().min(1).max(meshLimits.addressBytes * 2).optional(),
+    name: z.string().min(1).max(100).regex(/^[^\u0000-\u001f\u007f]+$/).optional(), unsandboxedConsent: z.boolean().optional(),
     models: z.array(z.object({ provider: z.string().min(1).max(128), modelId: z.string().min(1).max(256) }).strict()).min(1).max(200).optional(),
+    relays: z.union([z.literal("public"), z.literal("none"), z.array(z.string().min(1).max(meshLimits.relayUrl)).min(1).max(16)]).optional(),
     ...isolationOptions, ...developmentOptions,
   }).strict(),
   z.object({ type: z.literal("stop"), id: requestId }).strict(),
@@ -39,32 +38,24 @@ const hostRequestSchema: z.ZodType<HostRequest> = z.discriminatedUnion("type", [
   z.object({ type: z.literal("login"), id: requestId, provider: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/), method: z.enum(["oauth", "api_key"]) }).strict(),
   z.object({ type: z.literal("login-answer"), id: requestId, login: requestId, prompt: requestId, value: z.string().max(8192) }).strict(),
   z.object({ type: z.literal("login-cancel"), id: requestId, login: requestId }).strict(),
-  z.object({ type: z.literal("view"), id: requestId, sessionId, since: revision.optional(), brief: z.boolean().optional() }).strict(),
-  z.object({
-    type: z.literal("entries"), id: requestId, sessionId, conversation: entryName, before: entryName,
-    limit: z.number().int().min(1).max(transcriptPage.max), brief: z.boolean().optional(),
-  }).strict(),
 ]);
 
 function hostError(error: unknown, fallback: string): HostError {
   if (error instanceof HostFailure) return { code: error.code, message: error.message };
-  if (error instanceof LocalViewUnavailable) return { code: "not-running", message: error.message };
-  if (error instanceof RunnerError && error.status === 404) return { code: "not-found", message: "This host has no such session." };
-  if (error instanceof RunnerLeaseBusyError) return { code: "lease-busy", message: "Another Pikibun connector is already running with this computer's pairing, for example `pikibun connect` in a terminal. Stop it there, then start the host here." };
+  if (error instanceof AnotherPerson) return { code: "another-person", message: error.message };
+  if (error instanceof RunnerLeaseBusyError) return { code: "lease-busy", message: "Another Pikibun host is already running from this computer's state directory, for example `pikibun connect` in a terminal. Stop it there, then start the host here." };
   if (error instanceof ConnectorSetupError) return { code: "setup", message: error.message };
   return { code: "failed", message: fallback };
 }
 
 let stateDir: string;
-let identityDir: string;
 let transport: Transport<HostEvent>;
 let running: { connector: LocalConnector; stopRequested: boolean } | undefined;
-let privateHome: PrivateHome | undefined;
 let signingIn: { id: number; session: LoginSession } | undefined;
 
 function emit(event: HostEvent): void { transport.send(event); }
 function log(level: "info" | "warning" | "error", message: string): void { emit({ type: "log", level, message }); }
-function status(state: HostState, detail: { server?: string; unsandboxed?: boolean; sandbox?: HostInspection["sandbox"]; connectorId?: string } = {}): void { emit({ type: "status", state, ...detail }); }
+function status(state: HostState, detail: { unsandboxed?: boolean; sandbox?: HostInspection["sandbox"]; identity?: HostIdentity } = {}): void { emit({ type: "status", state, ...detail }); }
 
 function isolation(experimentalSandbox = false): Promise<HostIsolation> {
   assertConnectorPlatform({ experimentalSandbox: experimentalSandbox && process.platform !== "linux" });
@@ -78,7 +69,7 @@ function sandboxBackend(chosen: HostIsolation): SandboxBackendConfig | undefined
   return undefined;
 }
 
-async function inspect(allowFaux = false, allowInsecureLoopback = false, experimentalSandbox = false): Promise<HostInspection> {
+async function inspect(allowFaux = false, experimentalSandbox = false): Promise<HostInspection> {
   let chosen: HostIsolation;
   try { chosen = await isolation(experimentalSandbox); }
   catch (error) {
@@ -91,14 +82,16 @@ async function inspect(allowFaux = false, allowInsecureLoopback = false, experim
   if (mode === "unsandboxed") inspection.unsandboxedWarning = appUnsandboxedWarning();
   try { assertPrerequisites(prerequisites, mode === "unsandboxed", ""); }
   catch (error) { inspection.prerequisitesError = hostError(error, "Prerequisites could not be checked.").message; }
-  try { inspection.pairedServer = await savedPairing(stateDir, allowInsecureLoopback); }
-  catch (error) { inspection.pairingError = hostError(error, "This computer's saved pairing could not be read.").message; }
+  try {
+    const identity = await hostIdentity(stateDir);
+    if (identity) inspection.identity = identity;
+  } catch (error) { inspection.identityError = hostError(error, "This host's key and logs could not be read.").message; }
   try { inspection.models = await (await loadConnectorModels({ allowFaux })).manifest(); }
   catch (error) { inspection.modelsError = hostError(error, "Pi's models could not be loaded. Check Pi's configuration on this computer; catalogs over 200 models need enabledModels in Pi's settings.json.").message; }
   return inspection;
 }
 
-async function start(request: StartRequest): Promise<void> {
+async function start(request: Start): Promise<void> {
   if (running) throw new HostFailure("already-running", "The host is already running.");
   let chosen: HostIsolation;
   try { chosen = await isolation(request.experimentalSandbox); }
@@ -109,55 +102,46 @@ async function start(request: StartRequest): Promise<void> {
   const sandbox = unsandboxed ? undefined : chosen.sandbox;
   if (unsandboxed && request.unsandboxedConsent !== true) throw new HostFailure("consent-required", "This computer has no isolated sandbox: running the host needs your consent to run agent work directly on it.");
   assertPrerequisites(prerequisites, unsandboxed, "");
-  let server: string;
-  try { server = controlPlaneOrigin(request.server, request.allowInsecureLoopback); }
-  catch { throw new HostFailure("setup", "The server must be an HTTPS origin such as https://pikibun.com."); }
   const localModels = await loadConnectorModels({ allowFaux: request.allowFaux, models: request.models });
-  const replace = request.pairing !== undefined && request.replacePairing === true;
-  const paired = replace ? undefined : await savedPairing(stateDir, request.allowInsecureLoopback);
-  if (!request.pairing && !paired) throw new HostFailure("not-paired", "This computer is not paired yet. In Pikibun, open Settings › Hosts, create a pairing code, then enter its pairing ID and code here.");
-  if (request.pairing && paired) throw new HostFailure("already-paired", "This computer is already paired. Choose \"Replace existing pairing\" to pair it again, or start without a new code to keep using it.");
-  if (paired && paired !== server) throw new HostFailure("server-mismatch", `This computer is paired with ${paired}, not ${server}. Pair it again with a code from ${server}, or switch the server back in Settings.`);
   if (running) throw new HostFailure("already-running", "The host is already running.");
-  const pairing = request.pairing && { id: request.pairing.id, code: request.pairing.code };
+  const relays = meshRelays(request.relays === undefined ? undefined : typeof request.relays === "string" ? [request.relays] : request.relays, undefined, line => log("warning", line));
   const verified = !unsandboxed && !backend ? await verifySandboxIsolation() : undefined;
-  const capabilities = { platform: process.platform, sandbox: verified?.ok === true, productionShell: false };
-  privateHome ??= startPrivateHome({ localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}), identityDir, allowFaux: request.allowFaux, capabilities });
   const connector = createConnector({
-    dataDir: stateDir, identityDir, server, pairing, replacePairing: replace, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),
-    allowInsecureLoopback: request.allowInsecureLoopback, allowFaux: request.allowFaux, ...(privateHome ? { privateHome } : {}),
-    capabilities,
+    dataDir: stateDir, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),
+    allowFaux: request.allowFaux,
+    mesh: { relays, nearby: meshDiscovery(), ...(request.enrol !== undefined ? { enrol: request.enrol } : {}), ...(request.name?.trim() ? { name: request.name.trim() } : {}) }, onMeshAddress: meshAnnouncer(line => log("info", line), relays, stateDir),
     onStatus: state => {
-      if (running?.connector !== connector) return;
-      if (state !== "stopped") {
-        const connectorId = state === "connected" ? connector.connectorId : undefined;
-        status(state, { server, unsandboxed, ...(sandbox ? { sandbox } : {}), ...(connectorId ? { connectorId } : {}) });
-        return;
-      }
+      if (running?.connector !== connector || state !== "stopped") return;
       const expected = running.stopRequested;
       running = undefined;
       status("stopped");
-      if (!expected) emit({ type: "failed", error: { code: "failed", message: "The host stopped unexpectedly: it lost its lock on this computer's pairing. Start it again." } });
+      if (!expected) emit({ type: "failed", error: { code: "failed", message: "The host stopped unexpectedly: it lost its lock on its state directory. Start it again." } });
     },
-    onWarning: (warning, detail) => log("warning", warning === "identity-unavailable" ? `Your identity couldn't be read or made (${detail}), so this host's private sessions aren't portable until it can.` : "Some resource domains are unavailable; commands stay limited to the sessions that may run them without limits."),
+    onWarning: () => log("warning", "Some resource domains are unavailable; commands stay limited to the sessions that may run them without limits."),
   });
   const current = { connector, stopRequested: false };
   running = current;
-  status("starting", { server, unsandboxed, ...(sandbox ? { sandbox } : {}) });
+  status("starting", { unsandboxed, ...(sandbox ? { sandbox } : {}) });
   log("info", unsandboxed
     ? "Running unsandboxed: commands execute directly on this machine."
     : backend ? `Experimental ${backend.kind === "seatbelt" ? "macOS (Seatbelt)" : "Windows (process container)"} sandbox: not yet verified; report what breaks.`
     : isolationMessage(verified));
-  log("info", "Host configuration (command time limit, GPU, Git credentials, repository cache) is set in Pikibun: Settings › Hosts › this host.");
+  log("info", SERVING);
   void connector.start().then(
-    () => log("info", `Connected to ${server}.`),
+    async () => {
+      if (running?.connector !== connector || current.stopRequested) return;
+      const identity = await hostIdentity(stateDir).catch(() => undefined);
+      status("connected", { unsandboxed, ...(sandbox ? { sandbox } : {}), ...(identity ? { identity } : {}) });
+      if (connector.mesh) log("info", await hostNotice(connector.mesh).catch(() => "It is running."));
+      void diskNotice(stateDir).then(warning => { if (warning && running?.connector === connector) log("warning", warning); }, () => {});
+    },
     async (error: unknown) => {
       if (current.stopRequested) return;
       current.stopRequested = true;
-      emit({ type: "failed", error: hostError(error, "The host failed to start. Check this computer's pairing, Pi configuration and prerequisites.") });
+      emit({ type: "failed", error: hostError(error, "The host failed to start. Check this computer's Pi configuration and prerequisites.") });
       await connector.stop().catch(() => {});
     },
-  ).finally(() => { if (pairing) pairing.code = ""; });
+  );
 }
 
 async function stop(): Promise<void> {
@@ -200,25 +184,15 @@ async function handle(request: HostRequest): Promise<void> {
       if (request.type === "login-cancel") current.cancel();
       else if (!current.answer(request.prompt, request.value)) throw new HostFailure("not-running", "That question has been answered or has closed.");
       emit({ type: "result", id: request.id, ok: true });
-    } else if (request.type === "view" || request.type === "entries") {
-      if (!running) throw new HostFailure("not-running", "The host isn't running.");
-      const { sessionId: id, brief } = request;
-      if (request.type === "view") {
-        const view = await running.connector.localView(id, { ...(request.since ? { since: request.since } : {}), ...(brief ? { brief } : {}) });
-        emit({ type: "result", id: request.id, ok: true, view });
-      } else {
-        const page = await running.connector.localEntries(id, { conversation: request.conversation, before: request.before, limit: request.limit, ...(brief ? { brief } : {}) });
-        emit({ type: "result", id: request.id, ok: true, page });
-      }
     } else if (request.type === "inspect") {
-      emit({ type: "result", id: request.id, ok: true, inspection: await inspect(request.allowFaux, request.allowInsecureLoopback, request.experimentalSandbox) });
+      emit({ type: "result", id: request.id, ok: true, inspection: await inspect(request.allowFaux, request.experimentalSandbox) });
     } else {
       await (request.type === "start" ? start(request) : stop());
       emit({ type: "result", id: request.id, ok: true });
     }
   } catch (error) {
     emit({ type: "result", id: request.id, ok: false, error: hostError(error, request.type === "stop" ? "The host did not stop cleanly."
-      : request.type === "view" || request.type === "entries" ? "The host could not read the session." : request.type.startsWith("login") || request.type === "providers" ? "Sign-in failed." : "The host could not start. Check this computer's pairing, Pi configuration and prerequisites.") });
+      : request.type.startsWith("login") || request.type === "providers" ? "Sign-in failed." : "The host could not start. Check this computer's Pi configuration and prerequisites.") });
   }
 }
 
@@ -228,17 +202,15 @@ async function shutdown(): Promise<void> {
   closing = true;
   signingIn?.session.cancel();
   await stop().catch(() => {});
-  await privateHome?.stop().catch(() => {});
   process.exit(0);
 }
 
 export function runAppHost(args: string[]): void {
   if (transport) throw new Error("The host is already running in this process.");
-  const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: { "state-dir": { type: "string" }, "identity-dir": { type: "string" }, stdio: { type: "boolean" } } });
+  const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: { "state-dir": { type: "string" }, stdio: { type: "boolean" } } });
   if (!values.stdio) throw new Error("The host speaks only over --stdio.");
   const givenStateDir = values["state-dir"];
   stateDir = givenStateDir === undefined ? defaultStateDir() : givenStateDir.startsWith("~/") ? join(homedir(), givenStateDir.slice(2)) : givenStateDir;
-  identityDir = identityDirectory(values["identity-dir"]);
   transport = stdioTransport<HostEvent>();
   transport.onMessage(value => {
     const request = hostRequestSchema.safeParse(value);

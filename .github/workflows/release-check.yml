@@ -9,6 +9,27 @@ name: Release check
 # line's previous tag, from which a GitHub release's notes would start; a line's
 # first release starts from the latest plain v1.2.3 tag, which released npm and the image together before the lines
 # were split.
+#
+# A tag starts its workflow once: a tag pushed with a person's credential (git push, or the broker's git_push) starts
+# it, and so does starting it by hand on the tag. Both together queue a second run behind the first (each workflow's
+# concurrency group, keyed by the tag), and that second run would publish again: npm refuses a version twice (a red
+# run), the server deploys again and the app releases again. So this check also says whether the version is released
+# already (scripts/release-published.mjs), and each workflow's later jobs skip when it is: the second run is a green
+# no-op that publishes nothing.
+#   cli-, ext-<name>-   npm has the package at that version
+#   server-             GHCR has the image tagged with that version
+#   app-                the tag's GitHub release has every platform's package and its .sig, which only a release
+#                       whose every platform job passed has, and npm has the terminal app, @pikibun/tui, at that
+#                       version, which npm-tui publishes after its six hosts. A release that failed part way (a
+#                       platform job, the upload, the terminal app's jobs) is not released, so a run on its tag
+#                       releases it; TestFlight, which this can't see, is what force (below) or "Re-run failed
+#                       jobs" is for.
+# Where it can't tell (the registry didn't answer, a private image), it warns and releases, as before this check.
+# "Re-run failed jobs" keeps this job's first answer, so a partly failed run is finished that way whatever is published
+# since. Starting the server's or the app's workflow by hand with force set skips the lookup, to publish again what
+# can be: the image and its deploy, the app's packages (replaced on the release) and TestFlight. The npm lines take no
+# force, since npm never takes a version twice; their publish step looks again just before, as npm may show a new
+# version a little late.
 on:
   workflow_call:
     inputs:
@@ -16,6 +37,11 @@ on:
         description: The release line's tag prefix, such as server- for server-v1.2.3.
         required: true
         type: string
+      force:
+        description: Release even where the version is released already.
+        required: false
+        type: boolean
+        default: false
     outputs:
       version:
         value: ${{ jobs.check.outputs.version }}
@@ -24,6 +50,9 @@ on:
       previous-tag:
         description: The line's previous version's tag reachable from this one (a release's skips prereleases); for the line's first release, the latest plain v tag reachable; empty when there is neither.
         value: ${{ jobs.check.outputs.previous-tag }}
+      released:
+        description: true when the version is released already (and force is off), so the run publishes nothing.
+        value: ${{ jobs.check.outputs.released }}
 permissions:
   contents: read
 jobs:
@@ -33,6 +62,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
       previous-tag: ${{ steps.previous.outputs.tag }}
+      released: ${{ steps.released.outputs.released }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -81,3 +111,17 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Release notes start from: ${tag:-the beginning (no earlier ${PREFIX}v or v tag)}"
+      - name: Released already
+        id: released
+        env:
+          PREFIX: ${{ inputs.prefix }}
+          VERSION: ${{ steps.version.outputs.version }}
+          FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$FORCE" = true ]; then
+            echo "::notice::Started with force: $GITHUB_REF_NAME is released whether or not it is already."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node scripts/release-published.mjs "$PREFIX" "$VERSION"

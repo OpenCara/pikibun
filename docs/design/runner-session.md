@@ -1,5 +1,7 @@
 # A session on the host: RunnerSession and its parts
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 `apps/runner/src/session.ts` holds `RunnerSession`, one per session a host runs. It coordinates: it builds and wires its
 parts, opens and closes the session, holds the `exclusive` lock, reads and changes the session's metadata (`metadata`,
 `mutate`), authorizes, and answers what `server.ts` asks. What the session does is in its parts, under
@@ -26,6 +28,7 @@ parts, opens and closes the session, holds the `exclusive` lock, reads and chang
 |---|---|
 | `session/state.ts` | The metadata the session keeps in its durable store: runs, branches, operation records, tool actors |
 | `session/instructions.ts` | The agent's instructions for a message (a pure function of the session's state) |
+| `session/model-section.ts` | The `<model>` prompt section on `workspace-tools`, which every conversation runs: "You are powered by the model NAME (id: ID, provider: PROVIDER).", as Pi 1.9.1 words it (some models, Qwen4 among them, reason far less on agent turns when the prompt doesn't name them). It renders from the conversation's own model before each request, so it follows a switch, auto dispatch's too, and only the changed section is sent (pi-durable 1.9) |
 | `session/repositories.ts` | Preparing a restored or moved session's clones again, and resuming its work once they are ready |
 | `session/operations.ts` | Running an operation a tool call asks for: commands, GitHub effects, pushes; aborting pushes on close |
 | `session/tools/` | The session's tools, by family, over one `ToolContext`; `calls.ts` is who a call acts for and its checks |
@@ -101,7 +104,7 @@ parts, opens and closes the session, holds the `exclusive` lock, reads and chang
   backups restore them, and their hosts compare a session's stored state as it is. New records are only ever
   `executing`, then `executed`, `failed` or `interrupted`.
 - **Images are fitted once, by whoever makes them, and the hook comes last.** `apps/runner/src/images.ts` holds the one
-  Photon processor, its host-wide line (`inTurn`, one image at a time, 8 waiting), its decode caps and timeout, and
+  pi-images processor (pi-durable's `createNodePiImages`, in a worker thread kept 5 s after its last image; its WebAssembly is capped at 512 MiB, so a decompression bomb fails its own image), its host-wide line (`inTurn`, one image at a time, 8 waiting), its decode caps and timeout, and
   the limits: the conversation model's `imageLimits`, each bounded by Pikibun's cap (`MAX_MODEL_IMAGE_LIMITS`,
   1568×1568, 512 KB), so a model that declares tighter limits gets those. Pi falls back to 2000×2000 and 4.5 MiB for a
   model that declares none, which is every catalog model today; a stored image lives in the session's database and
@@ -115,7 +118,10 @@ parts, opens and closes the session, holds the `exclusive` lock, reads and chang
   without a turn, so `read`'s result is never fitted twice nor left out because the line is full meanwhile. A busy line
   leaves a hook's image out with a note, as Pi does for any image it can't prepare. A queued message's images were
   fitted to the model it named, or the conversation's, when sent (and so are those a screening extension changes); when it runs, those its model takes smaller are fitted
-  again (`fitInputImages`), by their headers alone otherwise.
+  again (`fitInputImages`), by their headers alone otherwise. An animated GIF or WebP is declared to the processor as a
+  type no provider takes inline (`image/x-animated-gif`, `image/x-animated-webp`), so it is never handed back as it is
+  but re-encoded from its first frame, whose `convertedFrom` then names its real type; pi-durable's own check tells only
+  an animated PNG apart.
 - **Every call to the control plane is posted one way.** `ControlPlaneCalls` builds the request in one place, so each
   call carries the connector's version, and the activity, tunnel and branch reports share one body that checks the
   connection's generation before and after.

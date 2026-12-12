@@ -10,50 +10,8 @@ export const workspaceWriteActions = [
 ] as const;
 export const workspaceToolActions = [...workspaceReadActions, ...workspaceWriteActions] as const;
 export type WorkspaceReadAction = (typeof workspaceReadActions)[number];
-export type WorkspaceWriteAction = (typeof workspaceWriteActions)[number];
-export type WorkspaceToolAction = (typeof workspaceToolActions)[number];
-
-export function isWorkspaceWriteAction(action: string): action is WorkspaceWriteAction {
-  return (workspaceWriteActions as readonly string[]).includes(action);
-}
-
-export const workspaceToolParameters = ["action", "user", "role", "name", "repository", "repository_id", "provider", "host", "ref", "extension", "enabled",
-  "settings", "group", "domain", "mode"] as const;
-export type WorkspaceToolParameter = (typeof workspaceToolParameters)[number];
-
-export const workspaceActionFields: Readonly<Record<WorkspaceToolAction, { required: readonly WorkspaceToolParameter[]; optional?: readonly WorkspaceToolParameter[] }>> = {
-  get: { required: [] }, members: { required: [] }, repositories: { required: [] }, sources: { required: [] }, extensions: { required: [] },
-  tool_groups: { required: [] }, network: { required: [] }, join_requests: { required: [] },
-  rename: { required: ["name"] },
-  add_member: { required: ["user", "role"] },
-  set_role: { required: ["user", "role"] },
-  remove_member: { required: ["user"] },
-  accept_join_request: { required: ["user"], optional: ["role"] },
-  decline_join_request: { required: ["user"] },
-  set_tool_group: { required: ["user", "group"] },
-  add_repository: { required: ["repository"], optional: ["provider", "host", "repository_id", "ref"] },
-  remove_repository: { required: ["repository"] },
-  set_extension: { required: ["extension"], optional: ["enabled", "settings"] },
-  remove_extension: { required: ["extension"] },
-  set_network_mode: { required: ["mode"] },
-  allow_domain: { required: ["domain"] },
-  disallow_domain: { required: ["domain"] },
-};
 
 export const workspaceToolLimits = Object.freeze({ settingsChars: 16 * 1024, listed: 200 });
-
-export const workspaceGuardExtensions: readonly string[] = Object.freeze(["piki:prompt-audit", "npm:cc-safety-net"]);
-
-export function contextFileUrls(setting: unknown): string[] {
-  if (typeof setting !== "string") return [];
-  const urls = new Set<string>();
-  for (const raw of setting.split(/[\n,]/)) {
-    const text = raw.trim();
-    if (!text || text.startsWith("#") || !text.includes("://")) continue;
-    urls.add(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && URL.canParse(text) ? new URL(text).href : text);
-  }
-  return [...urls];
-}
 
 export const workspaceToolDescription = "Manage this Pikibun workspace (the one this session is in) as the person whose message you are working on, "
   + "with exactly their workspace role: what their role can't do here is refused. "

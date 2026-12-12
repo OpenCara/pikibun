@@ -72,37 +72,8 @@ test('fields() answers a fault of its keys with the route\'s code when it names 
 });
 
 const handChecked: Record<string, number> = {
-  'authority/api-access.ts': 1,
-  'authority/auth.ts': 4,
-  'authority/authorize.ts': 1,
-  'authority/git/accounts.ts': 1,
-  'authority/github-broker.ts': 4,
-  'authority/host-access.ts': 1,
-  'authority/network.ts': 3,
+  'authority/auth.ts': 3,
   'authority/password-auth.ts': 6,
-  'authority/push/broker.ts': 2,
-  'authority/push/identities.ts': 2,
-  'authority/repositories.ts': 2,
-  'authority/sources/sources.ts': 3,
-  'authority/tool-checks.ts': 1,
-  'authority/workspace-connections.ts': 2,
-  'backups.ts': 1,
-  'catalog.ts': 5,
-  'connectors.ts': 4,
-  'cross-session.ts': 1,
-  'extensions.ts': 5,
-  'file-uploads.ts': 2,
-  'host-config.ts': 1,
-  'host-migrations.ts': 1,
-  'host-models.ts': 1,
-  'notifications.ts': 2,
-  'restore-routes.ts': 2,
-  'scheduled-prompts.ts': 3,
-  'session-branches.ts': 1,
-  'session-tunnels.ts': 1,
-  'sessions.ts': 7,
-  'workspace-databases/routes.ts': 4,
-  'workspace-invites.ts': 2,
 };
 
 test('new routes check their bodies with body(): hand-checked bodies only go away (#9)', async () => {

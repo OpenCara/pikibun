@@ -76,8 +76,8 @@ export const tunnelUnavailableReasons = Object.freeze(["on-host", "sandbox", "of
 export type TunnelUnavailableReason = (typeof tunnelUnavailableReasons)[number];
 
 const tunnelUnavailableTexts: Readonly<Record<TunnelUnavailableReason, string>> = Object.freeze({
-  "on-host": "The tunnel serves only from a session's sandbox, and this session runs on its host itself.",
-  sandbox: "This host's sandbox can't run session services yet: the tunnel works in the Linux sandbox only.",
+  "on-host": "This session runs on its host itself, a Windows machine, where the tunnel doesn't serve yet: it serves from Linux and macOS hosts.",
+  sandbox: "This host's sandbox can't run session services yet: the tunnel works in the Linux sandbox, and in sessions that run on a Linux or macOS host itself.",
   off: "This host's owner refuses tunnels on it.",
   missing: "This host has no cloudflared for the tunnel. Its owner can find one installed there, give its path or download one, under Settings → Hosts → the host → Extensions.",
   downloading: "This host is downloading cloudflared for the tunnel: the tool is offered once it is ready, within a few minutes.",
@@ -162,18 +162,4 @@ export function tunnelAddress(link: string): string {
 
 export function tunnelLinkHeld(tunnel: Pick<SessionTunnelView, "url" | "access">): boolean {
   return tunnel.access !== "link" || tunnel.url.includes(`${TUNNEL_LINK_NAME}=`);
-}
-
-export function parseSessionTunnelReport(value: unknown): SessionTunnelReport {
-  if (!isObject(value) || Object.keys(value).some(key => !["sessionId", "event", "url", "actorId", "expiresAt", "reason"].includes(key))) throw new Error("Invalid tunnel report");
-  if (typeof value.sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value.sessionId)) throw new Error("Invalid tunnel report");
-  if ((value.event !== "started" && value.event !== "stopped") || !validTunnelUrl(value.url)) throw new Error("Invalid tunnel report");
-  if (value.actorId !== undefined && (typeof value.actorId !== "string" || !value.actorId || value.actorId.length > 200 || /[\0\r\n]/.test(value.actorId))) throw new Error("Invalid tunnel report");
-  if (value.event === "started" && (typeof value.expiresAt !== "string" || !Number.isFinite(Date.parse(value.expiresAt)) || value.expiresAt.length > 64 || value.reason !== undefined)) {
-    throw new Error("Invalid tunnel report");
-  }
-  if (value.event === "stopped" && (!(tunnelStopReasons as readonly unknown[]).includes(value.reason) || value.expiresAt !== undefined)) throw new Error("Invalid tunnel report");
-  return { sessionId: value.sessionId, event: value.event, url: value.url,
-    ...(value.actorId !== undefined ? { actorId: value.actorId as string } : {}),
-    ...(value.event === "started" ? { expiresAt: new Date(value.expiresAt as string).toISOString() } : { reason: value.reason as TunnelStopReason }) };
 }

@@ -8,6 +8,7 @@ export interface ExtensionToolDescription {
   executionMode?: "sequential" | "parallel";
   promptSnippet?: string;
   promptGuidelines?: string[];
+  namespace?: { name: string; description: string; instructions?: string };
 }
 
 export interface ExtensionCommandDescription {
@@ -83,6 +84,8 @@ export type CompleteHandler = (request: CompleteRequest, signal: AbortSignal) =>
 export type StoredEntry = { id: string; timestamp: string; customType: string; data: string };
 
 export type AppendedHandler = (source: string, entry: unknown) => void;
+
+export type UsedHandler = (source: string, record: unknown) => void;
 
 export interface ExtensionRequests {
   open: [{ source: string; files: string[]; models: Model<string>[]; mount?: string; modelCalls?: true; skills?: string[] },

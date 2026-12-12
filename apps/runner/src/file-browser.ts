@@ -99,7 +99,8 @@ export async function browseFile(file: string): Promise<BrowseResult> {
     }
     const prefix = await read(fileBrowserLimits.textBytes + 1);
     const truncated = prefix.length > fileBrowserLimits.textBytes || size > fileBrowserLimits.textBytes;
-    return { type: "file", size, truncated, ...textPreview(prefix.subarray(0, fileBrowserLimits.textBytes), truncated) };
+    const preview = textPreview(prefix.subarray(0, fileBrowserLimits.textBytes), truncated);
+    return { type: "file", size, truncated: "text" in preview && truncated, ...preview };
   } finally {
     await handle.close();
   }

@@ -9,7 +9,7 @@ import type { EgressOptions } from "../egress.js";
 import { EgressProxy, egressEnvironment, egressSocketPath } from "../egress.js";
 import { HelperWorkspace, type HelperBackend } from "../helper-workspace.js";
 import { Sandbox, serviceBindAllowed } from "../sandbox.js";
-import { createFilled } from "../identity.js";
+import { createFilled } from "../private-file.js";
 import type { Describe } from "./describe.js";
 import { describedModules, installMount, packageEntries, type LoadedSource, type LoadOptions } from "./load.js";
 import { ExtensionSourceError } from "./store.js";

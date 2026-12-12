@@ -7,8 +7,9 @@ import { buildCacheLimits, buildCacheModes, type BuildCacheMode } from "../../..
 import type { HostCommandLevel } from "../../../../packages/shared/src/types";
 import { memberPerson, segment, usernameWithId, type WorkspaceMember } from "../shared";
 import { useAppData } from "../lib/app-data";
+import { FAKE_IP_RANGE, fakeIpReach, fakeIpWithout } from "../lib/fake-ip";
 import { session } from "../lib/auth";
-import { timestamp } from "../lib/format";
+import { parseTokens, timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
 import { palette, text } from "../theme";
 import { Checkbox, Select, TextField } from "../form";
@@ -18,6 +19,7 @@ import { Card } from "./accounts";
 const timeouts = [30, 60, 120, 300, 600, 1800, 3600];
 const NO_LIMIT = 0;
 const lifetimes = [900, 1800, 3600, 7200, 14_400, 28_800, 43_200, 86_400];
+const previewSizes = [1, 2, 5, 10, 25, 50, 100, 256];
 
 function duration(seconds: number): string {
   if (seconds % 3600 === 0) return seconds === 3600 ? "1 hour" : `${seconds / 3600} hours`;
@@ -50,7 +52,7 @@ function gibOf(value: string): number | undefined {
 
 const configInfo = (
   <View style={{ gap: 8 }}>
-    <Note>How this host runs sessions. Its owner and admins change the command time limit and the GPU; only its owner decides whether it uses its Git credentials, keeps a repository cache or build caches, lets workspaces warm prompt caches with its model accounts, runs their sessions without the sandbox or trusts a fake-IP proxy on it.</Note>
+    <Note>How this host runs sessions. Its owner and admins change the command time limit and the GPU; only its owner decides whether it uses its Git credentials, keeps a repository cache or build caches, lets workspaces warm prompt caches with its model accounts, how large a file the app previews from its sessions, runs their sessions without the sandbox or trusts a fake-IP proxy on it.</Note>
     <Note>Running sessions pick up a change within a minute. A repository cache change applies when the host's connector next connects.</Note>
     <Note>Build caches are directories this host keeps for each workspace's declared caches (Settings → Workspaces → Build caches), which commands find through an environment variable, so tools such as ccache, Gradle or Bazel reuse earlier builds. Past the size limit, the caches holding more than their fair share lose their least recently changed files first. They never enter backups, packs or moves.</Note>
     <Note>The service lifetime bounds a session service: a server a session keeps running after the call that started it, such as the one the tunnel tool puts online. It stops then, and goes offline.</Note>
@@ -96,7 +98,7 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
     if (next.buildCaches === "workspace" && before.buildCaches !== "workspace" && !await confirm({ title: "Share build caches between people on this host?", confirmLabel: "Share caches",
       message: `Sessions on ${name} will get each workspace's build caches. In a workspace, the sessions of its owner, its admins and its collaborators who can write files share one copy of each cache: what one of them builds, the others' tools reuse and run without checking it. They can already change each other's sessions, so this trusts no person more. But code that runs in one of those sessions, such as a dependency's install script, can write the copy too, and so reach the others' sessions, like a shared CI cache. Members' sessions never write or read that copy: they get their own. A cache's writer groups can narrow who shares it further.` })) return;
     if (next.gitCredentials && !before.gitCredentials && !await confirm({ title: "Use this host's Git credentials?", confirmLabel: "Turn on", destructive: true,
-      message: `Pushes in your own sessions on ${name} will use the credentials Git on that machine would use (its credential helpers), wherever a workspace's push access chooses the host's Git credentials. Other members' sessions never use them.` })) return;
+      message: `Your own sessions on ${name} will clone, push, open pull requests and issues, comment and merge with the credentials Git on that machine would use (its credential helpers, such as after gh auth setup-git), wherever the host keeps no token of yours for that Git host. Other members' sessions never use them.` })) return;
     if (next.repositoryCache !== "off" && before.repositoryCache === "off" && !await confirm({ title: "Keep a repository cache on this host?", confirmLabel: "Keep a cache",
       message: `${name} will keep a full mirror of each repository its sessions clone, in its state directory, and their clones will borrow objects from it. It fills the mirrors straight from the repositories' hosts with the credentials Git on that machine would use (its credential helpers), and a session borrows from one only once Pikibun confirms that the session's owner can read the repository with their own account.` })) return;
     if (next.hostSessions && !before.hostSessions && capabilities().ownerHostSessions && !await confirm({ title: "Let members' sessions run directly on this host?", confirmLabel: "Allow", destructive: true,
@@ -104,7 +106,8 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
     if (next.hostSessions && !before.hostSessions && !capabilities().ownerHostSessions && !await confirm({ title: "Let your sessions run directly on this host?", confirmLabel: "Allow", destructive: true,
       message: `When you start a session on ${name}, you'll be able to run it without the sandbox. Its commands then run as that machine's user, with its files, credentials, network and GPU, and no resource limits, and only you, or members you granted host commands, decide them. Other members' sessions stay in the sandbox, and so do yours unless you choose otherwise when you start one.` })) return;
     if (next.fakeIpTunnels && !before.fakeIpTunnels && !await confirm({ title: "Trust this host's fake-IP proxy for every host?", confirmLabel: "Trust it", destructive: true,
-      message: `Sessions on ${name} will reach any host their workspace's network policy allows even where ${name}'s DNS answers with a local proxy's fake-IP addresses (198.18.0.0/15, as Clash, mihomo, sing-box or Surge give in a fake-IP or TUN mode). Pikibun can't check where that proxy then connects: a name a session picks that really points at this machine or its local network (its router, a NAS, an intranet) is reached on port 443 through it. Without this, only hosts the policy names exactly and package registries go through such addresses.` })) return;
+      message: `Where ${name}'s DNS answers with ${FAKE_IP_RANGE}: ${fakeIpReach(capabilities().unsandboxed)} Pikibun can't check where that proxy then connects: a name that really points at this machine or its local network (its router, a NAS, an intranet) is reached through it. `
+        + fakeIpWithout(capabilities().unsandboxed) })) return;
     if (next.gpu && !before.gpu && !await confirm({ title: "Lend this host's GPU to sandboxed commands?", confirmLabel: "Lend GPU", destructive: true,
       message: `Commands in every session on ${name} will be able to use its GPU for rendering and compute. They get its render device only, never the screen, windows or input, but its driver is more of the kernel exposed to them, and they share the GPU with everything else on the machine.` })) return;
     await action.run(async () => {
@@ -114,6 +117,8 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
   }
   const choices = () => [...new Set([...timeouts, saved().commandTimeoutSeconds])].sort((a, b) => a - b);
   const lifetimeChoices = () => [...new Set([...lifetimes, saved().serviceLifetimeSeconds])].sort((a, b) => a - b);
+  const previewKnown = () => typeof saved().previewMiB === "number";
+  const previewChoices = () => [...new Set([...previewSizes, ...(previewKnown() ? [saved().previewMiB] : [])])].sort((a, b) => a - b);
   const gpuHint = () => (capabilities().unsandboxed ? "Commands on an unsandboxed host already run on the machine itself"
     : !capabilities().gpu ? "No GPU render device found on this host (WSL's /dev/dxg or Linux render nodes)"
     : `${capabilities().gpu === "dxg" ? "WSL GPU (/dev/dxg)" : "Linux render nodes (/dev/dri)"}: rendering and compute, never the screen, windows or input`);
@@ -132,7 +137,7 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
       </If>
       <Row title="GPU" hint={gpuHint()} trailing={<Checkbox label="Lend to sandboxed commands" checked={config().gpu}
         disabled={!editable() || (!config().gpu && (!capabilities().gpu || capabilities().unsandboxed))} onChange={gpu => set({ gpu })} />} />
-      <Row title="Git credentials" hint={owner() ? "Pushes in your own sessions may use this machine's Git credential helpers, where a workspace's push access chooses the host's Git credentials" : "Only the host's owner changes this"}
+      <Row title="Git credentials" hint={owner() ? "Your own sessions push, open pull requests and issues, comment and merge with this machine's Git credential helpers (such as after gh auth setup-git), where the host keeps no token of yours for that Git host" : "Only the host's owner changes this"}
         trailing={owner() ? <Checkbox label="Use for my pushes" checked={config().gitCredentials} disabled={!editable()} onChange={gitCredentials => set({ gitCredentials })} />
           : <Badge tone={saved().gitCredentials ? "warning" : "neutral"}>{saved().gitCredentials ? "On" : "Off"}</Badge>} />
       <Row title="Pikibun account on the host" testID="host-owner-forge-access" hint={owner()
@@ -164,6 +169,14 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
         : "Only the host's owner changes this"}
         trailing={owner() ? <Checkbox label="Allow" testID="host-cache-warming-allow" checked={config().cacheWarming} disabled={!editable()} onChange={cacheWarming => set({ cacheWarming })} />
           : <Badge tone={saved().cacheWarming ? "success" : "neutral"}>{saved().cacheWarming ? "Allowed" : "Off"}</Badge>} />
+      <Row title="Preview size limit" testID="host-preview-size" hint={!previewKnown() ? "This host's connector predates this setting and previews images up to 2 MB in the Files tab: update it (npx pikibun@latest connect) to change it"
+        : owner() ? "The largest file of a session's worktree the app shows or plays from this host: images in the Files tab, and images, videos, sounds and 3D models in the Files tab and the chat"
+        : "Only the host's owner changes this"}
+        trailing={owner() && previewKnown()
+          ? <Select<number> compact testID="host-preview-size-select" label="Preview size limit" value={config().previewMiB} disabled={!editable()}
+            options={previewChoices().map(mib => ({ value: mib, label: `${mib} MB`, ...(mib === defaultHostConfig.previewMiB ? { hint: "Default" } : {}) }))}
+            onChange={previewMiB => set({ previewMiB })} />
+          : <Badge>{previewKnown() ? `${saved().previewMiB} MB` : "Older connector"}</Badge>} />
       <Row title="Sessions on the host" hint={capabilities().unsandboxed ? "This host runs every session without the sandbox"
         : !owner() ? "Only the host's owner changes this"
         : capabilities().ownerHostSessions ? "You may always start sessions that run directly on this machine, without the sandbox, as its user. Members you grant it under Host command access may too while this is on. Turning it off stops their commands within half a minute"
@@ -171,14 +184,12 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
         trailing={capabilities().unsandboxed ? <Badge tone="danger">Every session</Badge>
           : owner() ? <Checkbox label={capabilities().ownerHostSessions ? "Allow members' sessions on the host" : "Allow sessions on the host"} checked={config().hostSessions} disabled={!editable()} onChange={hostSessions => set({ hostSessions })} />
           : <Badge tone={saved().hostSessions ? "danger" : "neutral"}>{saved().hostSessions ? "On" : "Off"}</Badge>} />
-      <If when={!capabilities().unsandboxed}>
-        <Row title="Fake-IP proxy" hint={!owner() ? "Only the host's owner changes this"
-          : !capabilities().fakeIpTunnels ? "This host's connector predates this setting: update it (npx pikibun@latest connect) for it to apply"
-          : "Where this machine's DNS answers with a local proxy's fake-IP addresses (198.18.0.0/15: Clash, mihomo, sing-box, Surge), sessions reach any host the network policy allows through them, not only hosts it names exactly and package registries. That proxy then connects where Pikibun can't check"}
-          trailing={owner() ? <Checkbox label="Trust for every host" checked={config().fakeIpTunnels} disabled={!editable() || (!config().fakeIpTunnels && !capabilities().fakeIpTunnels)}
-            onChange={fakeIpTunnels => set({ fakeIpTunnels })} />
-            : <Badge tone={saved().fakeIpTunnels ? "warning" : "neutral"}>{saved().fakeIpTunnels ? "On" : "Off"}</Badge>} />
-      </If>
+      <Row title="Fake-IP proxy" testID="host-fake-ip" hint={!owner() ? "Only the host's owner changes this"
+        : !capabilities().fakeIpTunnels ? "This host's connector predates this setting: update it (npx pikibun@latest connect) for it to apply"
+        : `Where this machine's DNS answers with ${FAKE_IP_RANGE}, and this is on: ${fakeIpReach(capabilities().unsandboxed)} That proxy then connects where Pikibun can't check`}
+        trailing={owner() ? <Checkbox label="Trust for every host" testID="host-fake-ip-trust" checked={config().fakeIpTunnels} disabled={!editable() || (!config().fakeIpTunnels && !capabilities().fakeIpTunnels)}
+          onChange={fakeIpTunnels => set({ fakeIpTunnels })} />
+          : <Badge tone={saved().fakeIpTunnels ? "warning" : "neutral"}>{saved().fakeIpTunnels ? "On" : "Off"}</Badge>} />
       <If when={!capabilities().hostConfig}>
         <Row title="Update the host's connector" hint="This host's connector predates configuration in Pikibun and keeps its connect options until it is updated (npx pikibun@latest connect). What you save here applies then." />
       </If>
@@ -202,15 +213,15 @@ type Draft = { reserveTokens: string; keepRecentTokens: string };
 type Drafts = { overall: Draft; models: Record<string, Draft> };
 const tokenKeys = ["reserveTokens", "keepRecentTokens"] as const;
 const emptyDraft: Draft = { reserveTokens: "", keepRecentTokens: "" };
-const draft = (tokens: CompactionTokens | undefined): Draft => ({ reserveTokens: tokens?.reserveTokens?.toString() ?? "", keepRecentTokens: tokens?.keepRecentTokens?.toString() ?? "" });
+const shownCount = (count: number | undefined): string => count === undefined ? ""
+  : count && count % 1_000_000 === 0 ? `${count / 1_000_000}M` : count && count % 1000 === 0 ? `${count / 1000}K` : String(count);
+const draft = (tokens: CompactionTokens | undefined): Draft => ({ reserveTokens: shownCount(tokens?.reserveTokens), keepRecentTokens: shownCount(tokens?.keepRecentTokens) });
 const drafts = (compaction: HostCompaction): Drafts => ({ overall: draft(compaction), models: Object.fromEntries(Object.entries(compaction.modelOverrides ?? {}).map(([model, tokens]) => [model, draft(tokens)])) });
 
 function count(value: string): number | null | undefined {
-  const digits = value.trim().replace(/[,_\s]/g, "");
-  if (!digits) return null;
-  if (!/^\d{1,9}$/.test(digits)) return undefined;
-  const parsed = Number(digits);
-  return parsed <= hostConfigLimits.compactionTokens.max ? parsed : undefined;
+  if (!value.trim()) return null;
+  const parsed = parseTokens(value);
+  return parsed !== undefined && parsed <= hostConfigLimits.compactionTokens.max ? parsed : undefined;
 }
 
 function tokens(value: Draft): CompactionTokens | undefined {
@@ -244,7 +255,7 @@ function TokenInputs(props: { value: Draft; onChange: (value: Draft) => void; di
         {key => (
           <View style={{ gap: 2, width: 104 }}>
             <Text style={{ fontSize: text.caption, color: palette().muted }}>{key() === "reserveTokens" ? "Reserve" : "Keep recent"}</Text>
-            <TextField compact keyboardType="number-pad" placeholder="Host's Pi" value={props.value[key()]} disabled={props.disabled}
+            <TextField compact autoCapitalize="characters" autoCorrect={false} placeholder="Host's Pi" value={props.value[key()]} disabled={props.disabled}
               accessibilityLabel={`${key() === "reserveTokens" ? "Reserve" : "Keep recent"} tokens, ${props.label}`}
               onChange={value => props.onChange({ ...props.value, [key()]: value })} />
           </View>
@@ -292,7 +303,8 @@ export function HostCompactionSection(props: { connector: ConnectorInfo; refresh
   };
   return (
     <Section title="Compaction" testID="host-compaction" info={<View style={{ gap: 8 }}>
-      <Note>Pi summarizes a long conversation once it comes within reserve tokens of the model's context window, and keeps the most recent keep-recent tokens word for word. The summary may use up to 80% of the reserve, thinking included.</Note>
+      <Note>Pi starts summarizing a long conversation in the background, a margin before it comes within reserve tokens of the model's context window, and makes the next message wait for a summary once it is within the reserve. The margin is Pi's backgroundTokens default, 32K tokens as of pi-durable 1.8; a session's Context panel shows where its model starts. The summary keeps the most recent keep-recent tokens word for word, and may use up to 80% of the reserve, thinking included.</Note>
+      <Note>Type a count as a number, or with K for thousands and M for millions: 20000, 64K, 0.1M.</Note>
       <Note>Counts set here replace those of Pi's settings.json on the host (compaction.reserveTokens, compaction.keepRecentTokens and compaction.modelOverrides); an empty one keeps the host's setting, or the default. A model's own count wins over the one for all models, here or in the host's settings.</Note>
       <Note>By default a reasoning model reserves a tenth of its context window, from 16K to 64K tokens. If messages fail because Pi's summary hit its token limit, raise the reserve for that model.</Note>
       <Note>Sessions on the host pick up a change within a minute, from the next message they send after it.</Note>

@@ -1,11 +1,20 @@
+import type { UserLogState } from "./user-log.js";
+
 export interface GitHubReachSettings {
   anyRepository: boolean;
 }
 
-export const defaultGitHubReach: GitHubReachSettings = Object.freeze({ anyRepository: true });
+export const GITHUB_REACH_SETTING = "github.reach";
 
-export const githubReachLocation = "Settings → Workspaces → Agents → Your GitHub reach";
+export function githubReachOn(user: Pick<UserLogState, "settings"> | undefined, workspace: string): boolean {
+  const value = user?.settings[GITHUB_REACH_SETTING];
+  return Boolean(value && typeof value === "object" && !Array.isArray(value) && (value as Record<string, unknown>)[workspace] === true);
+}
 
-export function outsideRepositoryHint(name: string): string {
-  return `${name} is not a github.com repository of this workspace. Only the session owner's own messages act on other GitHub repositories they can access, and only while they leave that on (${githubReachLocation}); otherwise add it to the workspace.`;
+export function withGithubReach(user: Pick<UserLogState, "settings"> | undefined, workspace: string, on: boolean): Record<string, boolean> {
+  const value = user?.settings[GITHUB_REACH_SETTING];
+  const kept = value && typeof value === "object" && !Array.isArray(value) ? { ...value as Record<string, boolean> } : {};
+  if (on) kept[workspace] = true;
+  else delete kept[workspace];
+  return kept;
 }

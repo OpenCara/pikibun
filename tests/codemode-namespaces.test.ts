@@ -13,7 +13,8 @@ import { SessionExtensions, type ExtensionHost } from "../apps/runner/src/extens
 import { loadInstalled } from "../apps/runner/src/extensions/load.js";
 import { ExtensionStore, parseExtensionSource } from "../apps/runner/src/extensions/store.js";
 import { RunnerService } from "../apps/runner/src/server.js";
-import { extensionNamespace, namespaceExtensions, remoteNamespaces, reservedNamespaceKeys, selectedNamespaces, sessionNamespaces, toolNamespaces } from "../apps/runner/src/session/namespaces.js";
+import { claimNamespaces, declaredNamespace, extensionNamespace, namespaceExtensions, remoteNamespaces, reservedNamespaceKeys, selectedNamespaces, sessionNamespaces,
+  toolNamespaces } from "../apps/runner/src/session/namespaces.js";
 import { sha256 } from "../packages/shared/src/crypto.js";
 import { parseWorkspaceExtensions, parseWorkspaceExtensionsAnswer } from "../packages/shared/src/host-extensions.js";
 import { parseRemoteMcpServers, remoteMcpDefinitions, remoteMcpRoutePrefix } from "../packages/shared/src/remote-mcp.js";
@@ -78,6 +79,57 @@ test("remote MCP servers and workspace Pi extensions get namespaces that don't t
   assert.equal(extensionNamespace("local:/x/shout.ts", {}, reservedNamespaceKeys), undefined, "nor one without a name");
 });
 
+test("a Pi tool's own namespace is cleaned, and taken only where no other namespace has its name", () => {
+  assert.deepEqual(declaredNamespace({ name: " lab\nbench ", description: "Lab\ttools.\n", instructions: "Line one.\nLine two.\u0007" }),
+    { name: "lab bench", description: "Lab tools.", instructions: "Line one.\nLine two." });
+  assert.deepEqual(declaredNamespace({ name: "lab" }), { name: "lab", description: "The lab tools of a Pi extension." });
+  for (const value of [undefined, null, "lab", ["lab"], { name: "" }, { name: "  " }, { name: 3 }]) assert.equal(declaredNamespace(value), undefined);
+  assert.equal(declaredNamespace({ name: "lab", instructions: "x".repeat(5000) })!.instructions!.length, 4000);
+
+  const lab = { name: "lab", description: "Lab." };
+  const taken = new Set([...reservedNamespaceKeys, "tracker"]);
+  const placed = claimNamespaces([lab, undefined, { name: "Lab", description: "Again." }, { name: "FILES", description: "x" }, { name: "Tracker", description: "x" }], taken);
+  assert.deepEqual(placed, [lab, undefined, lab, undefined, undefined], "one name is one namespace, its first declaration's; Pikibun's and the servers' names stay theirs");
+  assert.ok(taken.has("lab"), "a namespace taken is taken for the extensions after");
+  assert.deepEqual(claimNamespaces([{ name: "lab", description: "Mine." }], taken), [undefined]);
+});
+
+test("a Pi extension's tools keep the namespaces they declare, and the extension has one of its own only for the tools that declare none", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-tool-namespaces-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = (name: string, body: string) => writeFile(join(root, name), `import { Type } from "typebox";
+    export default function (pi) {
+      const tool = (name, namespace) => pi.registerTool({ name, label: name, description: name, parameters: Type.Object({}), ...(namespace ? { namespace } : {}),
+        async execute() { return { content: [], details: undefined }; } });
+      ${body}
+    }`);
+  await write("lab.ts", `tool("lab_run", { name: "lab", description: "Lab tools." }); tool("lab_stop", { name: "lab", description: "Lab tools." });`);
+  await write("mixed.ts", `tool("mixed_one"); tool("mixed_lab", { name: "lab", description: "Another lab." }); tool("mixed_docs", { name: "docs", description: "Docs." });`);
+  const module = (path: string, tools: string[]) => ({ path, tools: tools.map(name => ({ name, description: "" })), events: [], flags: [], noops: [], ignored: [] });
+  const host: ExtensionHost = { directory: root, model: () => undefined, state: async () => ({ active: true, settings: {} }),
+    runTool: async (_call, execute) => execute(new AbortController().signal), hookTimeoutMs: 5000, warn: () => {} };
+  const session = new SessionExtensions(host, []);
+  t.after(() => session.shutdown());
+  await session.ensure([
+    { installed: { source: "local:lab" }, root, files: [join(root, "lab.ts")], summary: { source: "local:lab", dev: true, name: "lab-pack", modules: [module("lab.ts", ["lab_run", "lab_stop"])] } },
+    { installed: { source: "local:mixed" }, root, files: [join(root, "mixed.ts")],
+      summary: { source: "local:mixed", dev: true, name: "mixed-pack", modules: [module("mixed.ts", ["mixed_one", "mixed_lab", "mixed_docs"])] } },
+  ]);
+  const { selected } = session.select(["local:lab", "local:mixed"], ["docs"]);
+  const [lab, mixed] = selected;
+  assert.equal(lab!.extension.namespace, undefined, "every tool declares its own, so the extension lists no empty namespace");
+  assert.deepEqual(lab!.extension.tools!.map(tool => tool.namespace?.name), ["lab", "lab"]);
+  assert.deepEqual(lab!.tools.map(tool => tool.namespace?.name), ["lab", "lab"], "the session offers the tools as installed");
+  assert.equal(mixed!.extension.namespace?.name, "mixed-pack");
+  assert.deepEqual(mixed!.extension.tools!.map(tool => [tool.name, tool.namespace?.name]), [["mixed_one", undefined], ["mixed_lab", undefined], ["mixed_docs", undefined]],
+    "a namespace an earlier extension or a remote MCP server has leaves its tool in its extension's");
+  assert.deepEqual(session.select(["local:lab", "local:mixed"], ["docs"]).created, [], "an unchanged selection installs nothing again");
+  const freed = session.select(["local:mixed"]);
+  assert.deepEqual(freed.selected[0]!.extension.tools!.map(tool => [tool.name, tool.namespace?.name]),
+    [["mixed_one", undefined], ["mixed_lab", "lab"], ["mixed_docs", "docs"]], "once the names are free its tools take them");
+  assert.equal(freed.selected[0]!.extension.name, mixed!.extension.name, "a variant of the same tools shares its registry name");
+});
+
 test("a workspace Pi extension's namespace steps aside for a name taken meanwhile, and the variant it had is installed again once the name is free", async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-namespace-variants-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -105,7 +157,7 @@ test("a workspace Pi extension's namespace steps aside for a name taken meanwhil
   assert.deepEqual(again.created, [first.selected[0]!.extension], "the earlier variant replaces the one installed under its name");
 });
 
-test("a session's code mode section lists its tools by namespace, the same from turn to turn, and scripts find them with describeNamespace and searchTools",
+test("a session's code mode section lists its namespaces, a Pi tool's own included, the same from turn to turn, and scripts look them up with api(), describeNamespace and searchTools",
   { skip: !["linux", "darwin"].includes(process.platform) }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-namespaces-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -113,6 +165,12 @@ test("a session's code mode section lists its tools by namespace, the same from 
     export default function (pi) {
       pi.registerTool({ name: "shout", label: "Shout", description: "Shout text.", parameters: Type.Object({ text: Type.String() }),
         async execute(_id, params) { return { content: [{ type: "text", text: params.text.toUpperCase() + "!" }], details: undefined }; } });
+      pi.registerTool({ name: "whisper", label: "Whisper", description: "Whisper text.", parameters: Type.Object({ text: Type.String() }),
+        namespace: { name: "quiet", description: "Quiet\\ntools, softly.", instructions: "Whisper only when asked." },
+        async execute(_id, params) { return { content: [{ type: "text", text: params.text.toLowerCase() + "..." }], details: undefined }; } });
+      pi.registerTool({ name: "hush", label: "Hush", description: "Hush the room.", parameters: Type.Object({}),
+        namespace: { name: "Files", description: "Not Pikibun's files." },
+        async execute() { return { content: [{ type: "text", text: "shh" }], details: undefined }; } });
     }`);
   const store = new ExtensionStore(join(root, "state"));
   await store.add(parseExtensionSource(join(root, "shout.ts")));
@@ -127,10 +185,16 @@ test("a session's code mode section lists its tools by namespace, the same from 
     "const issues = await searchTools('search issues', { namespace: 'Tracker' });",
     "const git = await searchTools('commit with git', { namespace: 'programs' });",
     "const elsewhere = await searchTools('shout text', { namespace: 'programs' });",
+    "const quiet = await describeNamespace('quiet');",
+    "const quietApi = await api('quiet');",
+    "const trackerApi = await api('Tracker');",
+    "const whispered = await tools.whisper({ text: 'HUSH' });",
     "return JSON.stringify({ files: files.tools, filesDescription: files.description, tracker: tracker.tools, shout: shout.tools,",
-    "  issues: issues.map(item => item.name), git: git.map(item => item.name), elsewhere: elsewhere.map(item => item.name) });",
+    "  issues: issues.map(item => item.name), git: git.map(item => item.name), elsewhere: elsewhere.map(item => item.name),",
+    "  quiet: quiet.tools, quietDescription: quiet.description, quietApi: String(quietApi), trackerApi: String(trackerApi), whispered });",
   ].join("\n");
   const sections: string[] = [];
+  const modelSections: string[] = [];
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
   const respond: FauxResponseFactory = async request => {
     faux.appendResponses([respond]);
@@ -142,6 +206,7 @@ test("a session's code mode section lists its tools by namespace, the same from 
       }
     }
     sections.push(shown.get("codemode") ?? "");
+    modelSections.push(shown.get("model") ?? "");
     const last = request.messages.findLast(message => message.role !== "system");
     if (last?.role === "toolResult") return fauxAssistantMessage(`done: ${last.content.map(part => part.type === "text" ? part.text : "").join("")}`);
     return fauxAssistantMessage(fauxToolCall("codemode", { code: script }), { stopReason: "toolUse" });
@@ -180,16 +245,15 @@ test("a session's code mode section lists its tools by namespace, the same from 
 
   await send("first");
   const section = sections[0]!;
-  const headings = [...section.matchAll(/^## (.+)$/gm)].map(match => match[1]);
-  assert.deepEqual(headings, ["documents", "files", "github", "pi-shout", "programs", "sessions", "Tracker"], section);
-  assert.ok(section.includes(`## files\n${sessionNamespaces.files.description}`));
-  assert.ok(section.includes("## pi-shout\nShouts text, loudly."));
-  assert.match(section, /## Tracker\nThe workspace's remote MCP server Tracker/);
-  assert.ok(section.indexOf("### `identity`") > section.indexOf("## files") && section.indexOf("### `identity`") < section.indexOf("## github"), "identity is listed under files");
-  assert.ok(section.indexOf("### `shout`") > section.indexOf("## pi-shout"), "a workspace extension's tool is listed under its namespace");
-  assert.ok(section.indexOf("### `tracker_search_issues`") > section.indexOf("## Tracker"), "a remote MCP server's tool under its server's");
-  assert.ok(!/^### /m.test(section.slice(0, section.indexOf("## documents"))), "no session tool is left ungrouped");
-  assert.doesNotMatch(section, /^## (browser|artifacts|workspace)$/m, "a namespace whose tools are all off isn't listed");
+  const listed = [...section.matchAll(/^- ([^:\n]+): /gm)].map(match => match[1]);
+  assert.deepEqual(listed, ["documents", "files", "github", "pi-shout", "programs", "quiet", "sessions", "Tracker"], section);
+  assert.match(section, /api\("<namespace>"\) shows its tools/, "pi-durable 1.9's section points scripts at api()");
+  assert.ok(section.includes(`- files: ${sessionNamespaces.files.description}\n`));
+  assert.ok(section.includes("- pi-shout: Shouts text, loudly.\n"));
+  assert.ok(section.includes("- quiet: Quiet tools, softly.\n"), "a Pi tool's own namespace is listed, its description on one line");
+  assert.match(section, /^- Tracker: The workspace's remote MCP server Tracker/m);
+  assert.doesNotMatch(section, /^- (browser|artifacts|workspace): /m, "a namespace whose tools are all off isn't listed");
+  assert.deepEqual(modelSections[0], "<model>\nYou are powered by the model faux-1 (provider: faux).\n</model>", "the prompt names the model it is sent to");
 
   const result = (await session.view()).entries.filter(entry => entry.role === "toolResult").map(entry => entry.text).at(-1)!;
   const found = JSON.parse(/\{"files"[\s\S]*\}/.exec(result)?.[0] ?? "null") as Record<string, unknown>;
@@ -198,7 +262,12 @@ test("a session's code mode section lists its tools by namespace, the same from 
     "describeNamespace finds the tools the section leaves out for space");
   assert.equal(found.filesDescription, sessionNamespaces.files.description);
   assert.deepEqual(found.tracker, ["tracker_search_issues"]);
-  assert.deepEqual(found.shout, ["shout"]);
+  assert.deepEqual(found.shout, ["shout", "hush"], "a tool whose own namespace Pikibun's tools have stays in its extension's");
+  assert.deepEqual(found.quiet, ["whisper"], "a tool declaring its own namespace is found there");
+  assert.equal(found.quietDescription, "Quiet tools, softly.");
+  assert.match(found.quietApi as string, /^\/\/ quiet\n\/\/ Whisper only when asked\.\n[\s\S]*tools\.whisper\(args: \{ text: string \}\)/, "api() gives the namespace's instructions and declarations");
+  assert.match(found.trackerApi as string, /tools\.tracker_search_issues\(args: \{ query: string \}\)/);
+  assert.equal(found.whispered, "hush...", "a tool in its own namespace runs from a script");
   assert.deepEqual(found.issues, ["tracker_search_issues"]);
   assert.equal((found.git as string[])[0], "git");
   assert.ok(!(found.elsewhere as string[]).includes("shout"), "a namespace's search finds only its own tools");

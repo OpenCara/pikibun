@@ -1,18 +1,27 @@
 import { cleanup, effect, lifecycle, signal, untracked, type Accessor } from "nsh";
-import { createViewCache, openFetchEventStream, startLiveSession, type SessionRecord, type SessionView, type StreamStatus } from "../shared";
+import { createViewCache, startLiveSession, type SessionRecord, type SessionView, type StreamStatus, type ViewCache } from "../shared";
 import { session as signedIn } from "./auth";
 import { onClearDrafts } from "./drafts";
-import { localSessions } from "./local-sessions";
+import { flushKeptViews, forgetView, keepView, keptView } from "./kept-sessions";
 import { inBackground } from "./resource";
 
-const viewCache = createViewCache(8);
-onClearDrafts(() => viewCache.clear());
+const memory = createViewCache(8);
+onClearDrafts(() => memory.clear());
+const person = () => untracked(signedIn).user.id;
+const viewCache: ViewCache = {
+  get: id => memory.get(id),
+  set(id, value) { memory.set(id, value); keepView(person(), id, value); },
+  delete(id) { memory.delete(id); forgetView(person(), id); },
+  clear() { memory.clear(); },
+  restore: id => keptView(person(), id),
+};
 
 export interface LiveSessionState {
   session: Accessor<SessionRecord | null>;
   view: Accessor<SessionView | null>;
   error: Accessor<string>;
   status: Accessor<StreamStatus>;
+  kept: Accessor<number | null>;
   refresh: () => void;
   loadOlder: (conversationId: string) => Promise<void>;
   reconnect: () => void;
@@ -23,6 +32,7 @@ export function createLiveSession(id: string): LiveSessionState {
   const view = signal<SessionView | null>(null);
   const error = signal("");
   const status = signal<StreamStatus>("connecting");
+  const kept = signal<number | null>(null);
   const revision = signal(0);
   let refreshNow = () => {};
   let loadOlderNow = async (_conversationId: string) => {};
@@ -30,21 +40,19 @@ export function createLiveSession(id: string): LiveSessionState {
   effect(() => {
     lifecycle();
     for (const listener of [...visibility]) listener();
+    if (inBackground()) void flushKeptViews();
   });
   effect(() => {
     revision();
-    const { api, origin, token } = untracked(signedIn);
+    const { api, mesh } = untracked(signedIn);
     status.set("connecting");
-    const live = startLiveSession(id, { session: value => session.set(value), view: value => view.set(value), error: value => error.set(value), status: value => status.set(value) }, {
+    const live = startLiveSession(id, {
+      session: value => session.set(value), view: value => view.set(value), error: value => error.set(value), status: value => status.set(value), kept: value => kept.set(value),
+    }, {
       api,
-      openEvents: path => openFetchEventStream({
-        fetch: (url, init) => fetch(url, token ? init : { ...init, credentials: "same-origin" }),
-        url: `${origin && token ? origin : ""}${path}`,
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      }),
+      follow: (name, shown, options) => mesh.follow(name, shown, options),
       hidden: inBackground,
       cache: viewCache,
-      ...(localSessions ? { local: localSessions } : {}),
       onVisibilityChange(listener) {
         visibility.add(listener);
         return () => visibility.delete(listener);
@@ -55,7 +63,7 @@ export function createLiveSession(id: string): LiveSessionState {
     cleanup(() => { live.stop(); refreshNow = () => {}; loadOlderNow = async () => {}; });
   });
   return {
-    session, view, error, status,
+    session, view, error, status, kept,
     refresh: () => refreshNow(),
     loadOlder: conversationId => loadOlderNow(conversationId),
     reconnect: () => revision.update(value => value + 1),

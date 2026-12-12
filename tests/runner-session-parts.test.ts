@@ -32,6 +32,7 @@ import { SessionDefinitions, type SessionDefinitionsOptions } from "../apps/runn
 import type { ProgramToolDefinition, ToolDefinition } from "../packages/shared/src/tool-definitions.js";
 import { SessionPiki, type SessionPikiOptions } from "../apps/runner/src/session/piki.js";
 import type { PikiSandboxRun } from "../apps/runner/src/extensions/piki/command.js";
+import { usageLimits } from "../apps/runner/src/extensions/usage.js";
 import { contextView, extensionView, lastRequest, sessionView, SessionUsage, usageView, type ExtensionViewSource, type ViewSource } from "../apps/runner/src/session/view.js";
 import { INPUT_EMPTY, RunQueue, steersInto, submissionRequestId, type RunContent, type RunQueueOptions } from "../apps/runner/src/session/run-queue.js";
 import { ConversationIdle, type ConversationId } from "@earendil-works/pi-durable";
@@ -339,6 +340,11 @@ function repositoriesFixture(options: Partial<SessionRepositoriesOptions> & { re
     await authorize();
     events.push(`restore ${path} ${url} ${reference}`);
     await options.restore?.(path, url, reference);
+  }, cloneStart: async (path: string, url: string, ref: string | null, authorize: () => Promise<void>) => {
+    await authorize();
+    events.push(`start ${path} ${url} ${ref}`);
+    await options.restore?.(path, url, ref);
+    return "cloned";
   } } as unknown as IsolatedWorkspace;
   const repositories = new SessionRepositories({
     grant: async () => grant, cached: true,
@@ -357,6 +363,28 @@ function repositoriesFixture(options: Partial<SessionRepositoriesOptions> & { re
   };
   return { repositories, events, state, settled };
 }
+
+test("repositories: a new session's named repositories are cloned before its work runs, and one that fails stops the session with why", async () => {
+  const { repositories, events, settled } = repositoriesFixture();
+  let marked = 0;
+  repositories.prepareStart([{ path: "acme-app", url: "https://github.com/acme/app.git", ref: "v1" }], async () => { marked++; });
+  assert.equal(repositories.status, "preparing", "messages wait in the queue until the clones are there");
+  await settled();
+  assert.equal(repositories.status, "ready");
+  assert.equal(marked, 1);
+  assert.deepEqual(events.filter(event => event.startsWith("start") || event === "resume"), ["start acme-app https://github.com/acme/app.git v1", "resume"]);
+
+  const failing = repositoriesFixture({ restore: async () => { throw new Error("sandbox: the repository has no branch, tag or commit v9"); } });
+  failing.repositories.prepareStart([{ path: "acme-app", url: "https://github.com/acme/app.git", ref: "v9" }], async () => { marked++; });
+  await failing.settled();
+  assert.equal(failing.repositories.status, "failed");
+  assert.match(failing.repositories.view()!.error!, /acme-app could not be cloned: the repository has no branch, tag or commit v9/);
+  assert.equal(marked, 1, "a failed start isn't marked done, so a restart tries again");
+  const elsewhere = repositoriesFixture();
+  elsewhere.repositories.prepareStart([{ path: "other", url: "https://github.com/acme/other.git", ref: null }], async () => {});
+  await elsewhere.settled();
+  assert.match(elsewhere.repositories.view()!.error!, /no longer one of this workspace's repositories/);
+});
 
 test("repositories: clones come back from the cache in order, failures are kept for the instructions, and work resumes once", async () => {
   const { repositories, events, settled } = repositoriesFixture({
@@ -754,6 +782,30 @@ test("piki: an extension's model calls are budgeted per source, recorded in the 
   assert.equal(called, 122, "Pikibun's own prompt audit still audits");
 });
 
+test("piki: usage an extension records with pi.appendUsage() joins the session's, logged, and a host counts at most so many records an hour from each", async () => {
+  const usage = { input: 10, output: 5, cacheRead: 1, cacheWrite: 2, totalTokens: 18, cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 } };
+  const recorded: string[] = [];
+  const lines: string[] = [];
+  const { host } = pikiFixture(toolState(), { recordModelUsage: async (key, used) => { recorded.push(`${key} ${used.totalTokens} ${used.cost.total}`); }, log: line => { lines.push(line); } });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  host.recordUsage!("npm:ext", { kind: "subagent", provider: "fixture", model: "explorer", usage, note: "scout" });
+  await settle();
+  assert.deepEqual(recorded, ["fixture/explorer 18 0.3"]);
+  assert.deepEqual(lines, ["Session s1, extension npm:ext: recorded subagent usage (scout) of fixture/explorer: 13 prompt and 5 output tokens"]);
+  for (let index = 1; index < usageLimits.perHour + 3; index++) host.recordUsage!("npm:ext", { kind: "subagent", provider: "fixture", model: "explorer", usage });
+  await settle();
+  assert.equal(recorded.length, usageLimits.perHour, "records over the hour's count are dropped");
+  assert.equal(lines.filter(line => /appendUsage\(\) recorded nothing: it recorded 600 within an hour/.test(line)).length, 1, "and that is logged once");
+  host.recordUsage!("npm:other", { kind: "subagent", provider: "fixture", model: "explorer", usage });
+  await settle();
+  assert.equal(recorded.length, usageLimits.perHour + 1, "another extension has its own count");
+
+  const failing = pikiFixture(toolState(), { recordModelUsage: async () => { throw new Error("closed"); }, log: line => { lines.push(line); } }).host;
+  failing.recordUsage!("npm:ext", { kind: "subagent", provider: "fixture", model: "explorer", usage });
+  await settle();
+  assert.match(lines.at(-1)!, /npm:ext: its recorded usage couldn't be added to the session's: closed$/);
+});
+
 test("piki: an extension's tool runs for a message that may act, while its extension applies, for someone with host commands, and its record says how it ended", async () => {
   const state = toolState();
   state.approvals["tool-1"] = { id: "tool-1", status: "executing" } as never;
@@ -955,6 +1007,24 @@ test("view: extensions show what runs, what is missing, the built-ins, and tools
   assert.deepEqual(await extensionView({ ...base, config }), { extensions: { running: [], missing: ["npm:absent@1.0.0"], unavailable: [
     { source: "piki:browser", tools: ["browser"], reason: "missing" }, { source: "piki:node", tools: ["node"], reason: "programs", programs: ["yarn"] }] } });
   assert.deepEqual(await extensionView({ ...base, config: { workspace: async () => { throw new Error("offline"); }, installed: () => [] } }), {});
+  const withAuto = { workspace: async () => ({ extensions: [{ source: "piki:auto-mode", enabled: true, tools: "automatic", settings: {} }], automaticTools: false }), installed: () => [] } as never;
+  assert.deepEqual(await extensionView({ ...base, browserUnavailable: () => undefined, missingPrograms: () => [], config: withAuto }), {},
+    "auto mode runs in Pikibun itself, so no host misses it");
+
+  const integrity = `sha512-${"A".repeat(86)}==`;
+  const pinned = [{ source: "npm:pinned@1.0.0", enabled: true, tools: "automatic", settings: {}, integrity }, { source: "npm:unpinned@1.0.0", enabled: true, tools: "automatic", settings: {} }];
+  const fetcher = (failed?: string) => ({ workspace: async () => ({ extensions: pinned, automaticTools: false }), installed: () => [], peekCached: async () => [],
+    canAutoCache: () => true, fetchFailed: () => failed }) as never;
+  const quiet = { ...base, browserUnavailable: () => undefined, missingPrograms: () => [] };
+  assert.deepEqual(await extensionView({ ...quiet, sandboxed: true, config: fetcher() }), { extensions: { running: [], missing: ["npm:unpinned@1.0.0"], fetching: ["npm:pinned@1.0.0"] } },
+    "a pinned package the host fetches into its sandbox is being fetched, not missing; one without a digest is missing");
+  assert.deepEqual(await extensionView({ ...quiet, sandboxed: true, config: fetcher("npm couldn't be reached") }), { extensions: { running: [], missing: ["npm:pinned@1.0.0", "npm:unpinned@1.0.0"] } },
+    "one whose fetch failed is missing again");
+  const broken = { ...(fetcher() as object), installed: () => [{ summary: { source: "npm:pinned@1.0.0", dev: false, modules: [], error: "it doesn't load" } }] } as never;
+  assert.deepEqual(await extensionView({ ...quiet, sandboxed: true, config: broken }), { extensions: { running: [], missing: ["npm:pinned@1.0.0", "npm:unpinned@1.0.0"] } },
+    "one the host has installed but can't load is missing: the session never runs a fetched copy in its place");
+  assert.deepEqual(await extensionView({ ...quiet, sandboxed: false, config: fetcher() }), { extensions: { running: [], missing: ["npm:pinned@1.0.0", "npm:unpinned@1.0.0"] } },
+    "a session outside the sandbox runs nothing the host fetched");
 });
 
 async function queueFixture(t: TestContext, runs: Partial<Metadata["runs"][string]>[], options: Partial<RunQueueOptions> = {}) {
@@ -1268,14 +1338,26 @@ function availability(options: Partial<ToolAvailabilityOptions> = {}, answer?: P
 
 test("availability: why the browser or a tunnel isn't offered, from where the session runs and what the host has", () => {
   assert.equal(availability({ sandbox: { browser: {} } as never }).browserUnavailable(), undefined);
-  assert.equal(availability({ onHost: true }).browserUnavailable(), "on-host");
+  assert.equal(availability({ onHost: true, platform: "win32" }).browserUnavailable(), "on-host", "a Windows host runs no browser on itself");
+  for (const platform of ["linux", "darwin"] as const) {
+    assert.equal(availability({ onHost: true, platform, config: { browserStatus: () => ({ state: "missing" }) as never } }).browserUnavailable(), "missing", platform);
+    assert.equal(availability({ onHost: true, platform, config: { sandboxBackend: { kind: "seatbelt" } as never, browserStatus: () => ({ state: "downloading" }) as never } })
+      .browserUnavailable(), "downloading", `${platform}: a session on its host takes the host's browser, whatever sandbox the host's other sessions have`);
+    assert.equal(availability({ onHost: true, platform, sandbox: { browser: {} } as never }).browserUnavailable(), undefined, platform);
+  }
   assert.equal(availability({ config: { sandboxBackend: { kind: "seatbelt" } as never } }).browserUnavailable(), "sandbox");
   assert.equal(availability().browserUnavailable(), undefined, "a host that doesn't say has no reason");
   assert.equal(availability({ config: { browserStatus: () => ({ state: "missing" }) as never } }).browserUnavailable(), "missing");
   assert.equal(availability().tunnelUnavailable(), undefined, "a host without tunnels has no reason to give");
   const tunnels = { status: () => undefined };
-  assert.equal(availability({ config: { tunnels }, onHost: true }).tunnelUnavailable(), "on-host");
-  assert.equal(availability({ config: { tunnels } }).tunnelUnavailable(), "sandbox", "only the Linux sandbox runs tunnels");
+  assert.equal(availability({ config: { tunnels }, onHost: true, platform: "win32" }).tunnelUnavailable(), "on-host");
+  for (const platform of ["linux", "darwin"] as const) {
+    assert.equal(availability({ config: { tunnels }, onHost: true, platform }).tunnelUnavailable(), "missing", `${platform}: the host's own cloudflared, which it hasn't`);
+    const ready = { status: () => ({ source: "auto", state: "ready", downloadable: false }) as never };
+    assert.equal(availability({ config: { tunnels: ready, sandboxBackend: { kind: "seatbelt" } as never }, onHost: true, platform }).tunnelUnavailable(), undefined, platform);
+    assert.equal(availability({ config: { tunnels: ready }, onHost: true, platform }).tunnelOffered(), true, platform);
+  }
+  assert.equal(availability({ config: { tunnels } }).tunnelUnavailable(), "sandbox", "of the sandboxes, only Linux's runs tunnels");
   assert.equal(availability({ config: { tunnels } }).tunnelOffered(), false);
   assert.equal(availability().linuxSandbox(), undefined);
   assert.deepEqual(availability().missingPrograms(new Set()), [], "outside the Linux sandbox nothing is missing");

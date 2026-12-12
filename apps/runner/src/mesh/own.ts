@@ -1,0 +1,323 @@
+import { askOwn } from "../../../../packages/shared/src/mesh-asks.js";
+import { ACCOUNT_FILE, AccountBackups, parseAccountSession } from "../../../../packages/shared/src/mesh-account.js";
+import { MeshError, type MeshAsked, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
+import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
+import { credentialOfferName } from "../../../../packages/shared/src/mesh-offers.js";
+import { parseKeptPreferences } from "../../../../packages/shared/src/mesh-preferences.js";
+import { deviceStanding } from "../../../../packages/shared/src/mesh-sessions.js";
+import { trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
+import type { MeshOwnRequest, MeshResponse } from "../../../../packages/shared/src/mesh.js";
+import type { FailureLog } from "../failure-log.js";
+import { RunnerError } from "../protocol.js";
+import { CredentialRefused, credentialSummary, forgeAuthorization, parseCredentials, parseRemoved, replacedBySignIn, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
+import { forgeApi } from "./forges.js";
+import { GitHubApi } from "./github.js";
+import { gitProviders, validRepositoryName } from "../../../../packages/shared/src/repositories.js";
+import { GitHubDeviceSignIns } from "./github-device.js";
+import type { HostFacet } from "./host-settings.js";
+import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
+import type { HostBundles } from "./bundles.js";
+import type { HostClaims } from "./claims.js";
+
+const SYNC_TIMEOUT = 20_000;
+const PREFERENCES_EVERY_MS = 5 * 60_000;
+const NOT_YOURS = "This host is another person's: a host answers that for its own person's devices only";
+
+function fields(value: unknown, known: readonly string[]): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return Object.keys(value).every(key => known.includes(key)) ? value as Record<string, unknown> : undefined;
+}
+
+export class OwnRequests {
+  #trusted?: boolean;
+  #syncing?: Promise<void>;
+  #again?: Promise<void>;
+  #sharing?: Promise<void>;
+  #shareAgain?: Promise<void>;
+  #sharedAt = -Infinity;
+
+  constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
+    private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
+    private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown, peer: string): Promise<unknown> },
+    private readonly claims?: HostClaims, private readonly devices: GitHubDeviceSignIns = new GitHubDeviceSignIns(now)) {}
+
+  async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
+    const me = await this.logs.me();
+    if (request.person !== me.person) throw new MeshError(404, NOT_YOURS);
+    const standing = deviceStanding(me.state, peer, this.now(), asked.proven());
+    if (standing === "unknown") throw new MeshError(403, "This host's copy of its person's log doesn't list this device. If it was enrolled a moment ago, try again shortly");
+    if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
+    if (standing === "unproven") throw new MeshError(401, "A browser's key is answered only on a connection that proved it");
+    const body = request.body ? await asked.body() : {};
+    try {
+      return { type: "session", status: 200, body: await this.#perform(request.action, peer, body) };
+    } catch (error) {
+      if (error instanceof CredentialRefused || error instanceof BundleRefused) return { type: "session", status: 400, body: { error: `${error.message}.` } };
+      if (!(error instanceof RunnerError)) throw error;
+      return { type: "session", status: error.status, body: { error: error.message } };
+    }
+  }
+
+  async #account(action: "account" | "account-backup", body: unknown): Promise<unknown> {
+    const session = parseAccountSession(await this.logs.keep.read(ACCOUNT_FILE));
+    const current = session && Date.parse(session.expiresAt) > this.now() ? session : undefined;
+    if (!current) {
+      if (action === "account") return { signedIn: false, ...(session ? { origin: session.origin, ended: true } : {}) };
+      throw new RunnerError(409, session ? `This host's sign-in to ${session.origin} has ended: sign it in again with "pikibun mesh account sign-in" on it`
+        : "This host isn't signed in to an account: \"pikibun mesh account sign-in URL\" on it signs it in");
+    }
+    const backups = new AccountBackups(current);
+    try {
+      if (action === "account") {
+        const signed = { signedIn: true, origin: current.origin, user: current.user, expiresAt: current.expiresAt };
+        try { return { ...signed, backup: await backups.summary() ?? null }; }
+        catch (error) { return { ...signed, backup: null, backupError: error instanceof Error ? error.message : String(error) }; }
+      }
+      const input = fields(body, ["sealed", "replace"]);
+      if (!input || typeof input.sealed !== "string" || (input.replace !== undefined && typeof input.replace !== "boolean")) throw new RunnerError(400, "A backup is kept as its sealed file, and whether it replaces the one kept");
+      if (input.replace !== true) {
+        const kept = await backups.summary();
+        if (kept) throw new RunnerError(409, `${current.origin} already keeps a backup, saved on ${kept.savedAt}: replace it to put this one in its place`);
+      }
+      return { origin: current.origin, ...await backups.save(input.sealed) };
+    } catch (error) {
+      if (error instanceof MeshError) throw new RunnerError(error.status, error.message);
+      throw error;
+    }
+  }
+
+  async trusted(): Promise<boolean> {
+    return trustedHosts((await this.logs.me()).state).includes(this.logs.device);
+  }
+
+  async #perform(action: MeshOwnRequest["action"], peer: string, body: unknown): Promise<unknown> {
+    if (action === "credentials") {
+      return { credentials: (await this.credentials.list()).map(credentialSummary), trusted: await this.trusted() };
+    }
+    if (action === "credential-add") {
+      const input = fields(body, ["host", "token", "provider", "account", "username", "repositories"]);
+      if (!input || typeof input.host !== "string" || typeof input.token !== "string" || [input.provider, input.account, input.username].some(item => item !== undefined && typeof item !== "string")
+        || (input.repositories !== undefined && (!Array.isArray(input.repositories) || input.repositories.some(item => typeof item !== "string")))) {
+        throw new RunnerError(400, "A credential is a host and a token, with a provider, an account's name, a user name and repositories where they are needed");
+      }
+      const kept = await this.credentials.add(input as unknown as NewCredential, this.now, this.logs.device);
+      void this.sync();
+      return { credential: credentialSummary(kept) };
+    }
+    if (action === "github-device") {
+      if (fields(body, []) === undefined) throw new RunnerError(400, "A GitHub sign-in starts with nothing to say");
+      return { signIn: await this.devices.start() };
+    }
+    if (action === "github-device-check") {
+      const id = fields(body, ["id"])?.id;
+      if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) throw new RunnerError(400, "A GitHub sign-in is checked by its ID");
+      return this.devices.finish(id, async answer => {
+        for (const old of replacedBySignIn(await this.credentials.list(), answer.login)) if (!await this.#lent(old.id)) await this.credentials.remove(old.id, this.now);
+        const kept = await this.credentials.add({ host: "github.com", provider: "github", token: answer.token, account: answer.login }, this.now, this.logs.device);
+        void this.sync();
+        return { status: "connected", credential: credentialSummary(kept) };
+      });
+    }
+    if (action === "credential-remove") {
+      const id = fields(body, ["id"])?.id;
+      if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id)) throw new RunnerError(400, "A credential is forgotten by its ID");
+      return this.forget(id);
+    }
+    if (action === "credential-repositories") {
+      const input = fields(body, ["id", "fullName"]);
+      const fullName = input?.fullName;
+      if (fullName !== undefined && (typeof fullName !== "string" || !gitProviders.some(provider => validRepositoryName(provider, fullName)))) {
+        throw new RunnerError(400, "A repository is looked up by its name, such as owner/name");
+      }
+      const credential = (await this.credentials.list()).find(item => item.id === input?.id);
+      if (!credential) throw new RunnerError(404, "This host keeps no credential with that ID");
+      if (fullName !== undefined && !validRepositoryName(credential.provider, fullName)) {
+        throw new RunnerError(400, `That isn't the name of a repository on ${credential.host}`);
+      }
+      if (credential.provider === "github") {
+        const api = new GitHubApi(credential.token);
+        return fullName ? api.repository(fullName) : api.repositories();
+      }
+      const forge = fullName ? forgeApi({ provider: credential.provider, host: credential.host, fullName }, forgeAuthorization(credential, credential)) : undefined;
+      if (!forge) throw new RunnerError(501, `An account's repositories are listed for github.com alone, and ${credential.host} has no API to look one up: add a repository by its address`);
+      return { repositories: [await forge.repository()], truncated: false };
+    }
+    if (action === "preferences") {
+      const theirs = parseKeptPreferences(fields(body, ["preferences"])?.preferences);
+      if (!theirs) throw new RunnerError(400, "That isn't a person's private preferences");
+      const { person } = await this.logs.me();
+      const merged = await this.logs.preferences.merge(person, theirs);
+      if (merged.changed) void this.sharePreferences(peer);
+      return { preferences: merged.kept };
+    }
+    if (action === "account" || action === "account-backup") return this.#account(action, body);
+    if (this.more?.handles(action)) return this.more.perform(action, body, peer);
+    if (action === "claim-github" || action === "claims-check") {
+      if (!this.claims) throw new RunnerError(501, "This host checks no claims");
+      if (action === "claim-github") {
+        const input = fields(body, ["gist", "credential", "remove"]);
+        if (!input) throw new RunnerError(400, "A claim is made with the token this host keeps, or with a gist's ID");
+        return this.claims.claim(input);
+      }
+      const people = fields(body, ["people"])?.people;
+      if (!Array.isArray(people)) throw new RunnerError(400, "Name the people whose claims to check");
+      return { claims: await this.claims.check(people) };
+    }
+    if (action === "bundle-put") {
+      const input = fields(body, ["kind", "name", "files", "description"]);
+      if (!this.bundles || !input || !(bundleKinds as readonly unknown[]).includes(input.kind) || typeof input.name !== "string" || !Array.isArray(input.files)
+        || (input.description !== undefined && typeof input.description !== "string")) throw new RunnerError(400, "A skill or a plugin is kept as its kind, its name and its files");
+      const kind = input.kind as BundleKind;
+      const kept = await this.bundles.put(input.files as BundleFile[]);
+      const skills = bundledSkills(kind, kept!.bundle, input.name);
+      if (!skills.length) throw new RunnerError(400, kind === "skill" ? "A skill has a SKILL.md, which starts with its name and its description" : "A plugin has skills/<name>/SKILL.md files, each starting with its name and its description");
+      const description = typeof input.description === "string" && input.description.trim() ? input.description.trim()
+        : kind === "skill" ? skills[0]!.description : `${skills.length} skill${skills.length === 1 ? "" : "s"}: ${skills.map(skill => skill.name).join(", ")}`;
+      return { bundle: { kind, name: kind === "skill" ? skills[0]!.name : input.name, description, digest: kept!.digest, bytes: kept!.bytes, skills: skills.map(skill => ({ name: skill.name, description: skill.description })) } };
+    }
+    if (action === "host" || action === "host-config" || action === "host-model" || action === "host-directories" || action === "host-grant" || action === "host-grant-remove" || action === "host-extension") {
+      const host = this.host;
+      if (!host) throw new RunnerError(501, "This host runs no sessions, so it has no settings of its own");
+      if (action === "host") return host.describe();
+      if (action === "host-extension") {
+        const input = fields(body, ["action", "source"]);
+        if (!input || (input.action !== "install" && input.action !== "remove") || typeof input.source !== "string" || !input.source || input.source.length > 1000) {
+          throw new RunnerError(400, "An extension is installed or removed by its source");
+        }
+        if (!host.extension) throw new RunnerError(501, "This host installs no extensions");
+        return { extensions: await host.extension(input.action, input.source) };
+      }
+      if (action === "host-grant") return { grants: await host.grant(body) };
+      if (action === "host-grant-remove") return { grants: await host.revoke(body) };
+      if (action === "host-config") return { config: await host.configure(body) };
+      if (action === "host-model") {
+        const input = fields(body, ["provider", "modelId", "enabled"]);
+        if (!input || typeof input.provider !== "string" || !input.provider || input.provider.length > 80 || typeof input.modelId !== "string" || !input.modelId || input.modelId.length > 200
+          || typeof input.enabled !== "boolean") throw new RunnerError(400, "Name the model by provider and modelId, and set enabled to true or false");
+        await host.model(input.provider, input.modelId, input.enabled);
+        const described = await host.describe();
+        return { models: described.models, disabledModels: described.disabledModels };
+      }
+      const path = fields(body, ["path"])?.path;
+      if (path !== undefined && (typeof path !== "string" || path.length > 4096)) throw new RunnerError(400, "A directory is named by its path");
+      return { listing: await host.directories(typeof path === "string" ? path : "") };
+    }
+    const me = await this.logs.me();
+    const hosts = trustedHosts(me.state);
+    if (!hosts.includes(this.logs.device) || !hosts.includes(peer)) throw new RunnerError(403, "Credentials go between the hosts their person trusts with them, and this isn't between two of those");
+    const input = fields(body, ["credentials", "removed"]);
+    const theirs = parseCredentials(input?.credentials);
+    const removed = parseRemoved(input?.removed);
+    if (!theirs || !removed) throw new RunnerError(400, "That isn't a host's credentials and the ones it forgot");
+    const mine = await this.credentials.list();
+    const gone = await this.credentials.removed(this.now);
+    await this.#merged(theirs, removed);
+    return { credentials: mine, removed: gone };
+  }
+
+  async #merged(theirs: readonly HostCredential[], removed: RemovedCredentials): Promise<void> {
+    const merged = await this.credentials.merge(theirs, removed, this.now);
+    for (const id of merged.removed) await this.#withdraw(id);
+  }
+
+  async #lent(id: string): Promise<boolean> {
+    const { person } = await this.logs.me();
+    for (const workspace of await this.logs.workspaces()) {
+      const state = workspace.continued ? undefined : await this.logs.store.workspace(workspace.id).catch(() => undefined);
+      if (state?.offers.some(offer => offer.member === person && offer.name === credentialOfferName(id))) return true;
+    }
+    return false;
+  }
+
+  async #withdraw(id: string): Promise<number> {
+    const { person } = await this.logs.me();
+    let withdrawn = 0;
+    for (const workspace of await this.logs.workspaces()) {
+      const state = workspace.continued ? undefined : await this.logs.store.workspace(workspace.id).catch(() => undefined);
+      if (!state?.offers.some(offer => offer.member === person && offer.name === credentialOfferName(id))) continue;
+      await this.logs.lendCredential(workspace.id, { id }, false).then(() => { withdrawn++; }, error => this.failures.report(`Withdrawing a forgotten credential from workspace ${workspace.id} failed`, error));
+    }
+    return withdrawn;
+  }
+
+  async forget(id: string): Promise<{ removed: boolean; withdrawn: number }> {
+    if (!await this.credentials.remove(id, this.now)) throw new RunnerError(404, "This host keeps no credential with that ID");
+    const withdrawn = await this.#withdraw(id);
+    void this.sync();
+    return { removed: true, withdrawn };
+  }
+
+  sharePreferences(except?: string): Promise<void> {
+    if (this.#sharing) {
+      this.#shareAgain ??= this.#sharing.then(() => {
+        this.#shareAgain = undefined;
+        return this.sharePreferences();
+      });
+      return this.#shareAgain;
+    }
+    const sharing = this.#share(except).catch(error => { this.failures.report("Passing private preferences between this person's hosts failed", error); return false; })
+      .finally(() => { this.#sharing = undefined; });
+    this.#sharing = sharing.then(() => undefined);
+    return sharing.then(again => (again ? this.sharePreferences() : undefined));
+  }
+
+  async #share(except?: string): Promise<boolean> {
+    if (!this.endpoint) return false;
+    const me = await this.logs.me();
+    let again = false;
+    for (const device of me.state.devices) {
+      if (device.kind !== "host" || device.key === this.logs.device || device.key === except || !device.address) continue;
+      try {
+        const answer = await askOwn(this.endpoint, me.person, device.address, "preferences", { preferences: await this.logs.preferences.kept(me.person) }, { timeoutMs: SYNC_TIMEOUT });
+        if (answer.status !== 200) continue;
+        const theirs = parseKeptPreferences(fields(answer.body, ["preferences"])?.preferences);
+        if (theirs && (await this.logs.preferences.merge(me.person, theirs)).changed) again = true;
+      } catch (error) {
+        if (!(error instanceof MeshError)) throw error;
+      }
+    }
+    return again;
+  }
+
+  sync(): Promise<void> {
+    if (this.now() - this.#sharedAt >= PREFERENCES_EVERY_MS) {
+      this.#sharedAt = this.now();
+      void this.sharePreferences();
+    }
+    if (this.#syncing) {
+      this.#again ??= this.#syncing.then(() => {
+        this.#again = undefined;
+        return this.sync();
+      });
+      return this.#again;
+    }
+    this.#syncing = this.#sync().catch(error => this.failures.report("Passing credentials between this person's trusted hosts failed", error)).finally(() => { this.#syncing = undefined; });
+    return this.#syncing;
+  }
+
+  async #sync(): Promise<void> {
+    const me = await this.logs.me();
+    const hosts = trustedHosts(me.state);
+    const trusted = hosts.includes(this.logs.device);
+    if (!trusted) {
+      if (this.#trusted) for (const id of await this.credentials.keepOnly(this.logs.device)) await this.#withdraw(id);
+      this.#trusted = false;
+      return;
+    }
+    this.#trusted = true;
+    if (!this.endpoint) return;
+    for (const device of me.state.devices) {
+      if (device.key === this.logs.device || !hosts.includes(device.key) || !device.address) continue;
+      try {
+        const answer = await askOwn(this.endpoint, me.person, device.address, "credentials-sync", { credentials: await this.credentials.list(), removed: await this.credentials.removed(this.now) }, { timeoutMs: SYNC_TIMEOUT });
+        if (answer.status !== 200) continue;
+        const said = fields(answer.body, ["credentials", "removed"]);
+        const theirs = parseCredentials(said?.credentials);
+        const removed = parseRemoved(said?.removed);
+        if (theirs && removed) await this.#merged(theirs, removed);
+      } catch (error) {
+        if (!(error instanceof MeshError)) throw error;
+      }
+    }
+  }
+}

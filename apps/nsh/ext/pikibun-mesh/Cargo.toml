@@ -1,0 +1,20 @@
+[package]
+name = "pikibun-mesh"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+description = "iroh for the Native Shell app: the part of it Pikibun's mesh endpoint uses, as a Rust module (nshm)"
+license = "MIT"
+publish = false
+keywords = ["nshm"]
+
+[dependencies]
+nsh-core = "=0.9.0"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+iroh = { version = "=1.6.0", default-features = false, features = ["tls-ring"] }
+netdev = { version = "=0.48.1", default-features = false }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }
+
+[package.metadata.nsh.ios.infoPlist]
+NSLocalNetworkUsageDescription = "Pikibun reaches your own computers directly when they are on the same network as this device."

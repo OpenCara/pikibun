@@ -1,5 +1,7 @@
 # The sidebar, the main toolbar and Settings
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 On wider windows the app is a sidebar beside a main pane. The sidebar used to open with four rows before any
 session: **New session**, **Sessions**, **Open by ID** and **Commands**. They pushed the list down, and three of them
 were ways to reach things the command palette already reaches. This note says where they went and why, and how
@@ -51,12 +53,35 @@ leaving them is one row in the same spot as the app's name: **Back to app**.
   has the same search above it. Sections are found by their names in the app's language; the settings in them by
   their English names, as their pages are still English (see [localization](localization.md)). A query's words may
   come in any order, so **analytical members** finds Members on that workspace as **members analytical** does.
-- **Workspaces** lists each workspace under it, as Orca lists projects, so a workspace's page is one step from
-  anywhere in Settings rather than two.
+- **The sidebar lists sections, not workspaces.** Each workspace used to be listed under **Workspaces**, as Orca
+  lists projects, which made the sidebar as long as the person's workspaces were many. A workspace's page now has a
+  switcher beside its title (`workspace-switch`), which opens another workspace on the same tab, and search still
+  finds each workspace by name.
+- **Long pages have tabs, in their address.** A workspace, Profile and a host share one scaffold
+  (`apps/nsh/src/settings/tabs.tsx`, the tab sets in `apps/nsh/src/lib/settings-tabs.ts`): the tab is part of the
+  page's address (`#/settings/profile/devices`, `#/settings/hosts/<id>/access`), so a link, Back and a reload keep
+  it. Short pages (Notifications, Appearance) have none.
 - The page is titled with its section and whose it is (the server, **This Mac**, or the workspace's name), as both
   apps title theirs, and the list keeps its scroll position when a row is chosen.
 - A workspace's **Delete workspace** moved from its first section to a **Danger zone** at the end of its Overview tab,
   as a host's page has, since destructive actions don't belong at the top.
+- A workspace's **Network** tab holds what makes it a network: its ID, its members' devices and which of them this
+  device reaches, requests to join, and the relays its owners and admins name. Network access, what agents reach,
+  stays under Agents. **Tools** holds its extensions, remote MCP servers and tool groups, which made Agents the
+  longest tab; a member shares one of their own MCP connections with the workspace from there (**Share one of
+  mine**), where its servers are.
+- **Profile** has four tabs: **Profile** (the person and their name), **Accounts** (connected accounts and remote
+  MCP connections, each with the workspaces it is shared with), **Devices** (devices, recovery, backup) and
+  **Network**, the person as a network by their ID: each of their devices, whether this device reaches each host and
+  how, and the relays this device uses, which were a section of their own (**Relays**) and are only read there.
+  Search reaches every tab (`profileSettings` in `search.ts`).
+- **A host's page** has four tabs: **Overview** (status, former sessions, details, danger zone), **Models**,
+  **Access** (sharing, command grants, admins) and **Setup** (config, compaction, extensions). A host this app runs
+  links its page under Hosts and its page under Local hosts to each other (**On This Mac**, **In Hosts**).
+- **This app** (the app's version, platform and updates) moved from Profile to **Appearance**, with this device's
+  other settings.
+- **Old addresses still open**: `#/settings/mcp-sharing` opens Profile's Accounts and `#/settings/relays` its
+  Network tab (`movedSections` in `apps/nsh/src/settings/index.tsx`).
 
 The two sets the settings come in, the server's and this device's, are unchanged: see
 [local hosts](local-hosts.md#the-two-sets).

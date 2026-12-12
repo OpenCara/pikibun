@@ -45,7 +45,7 @@ export const view = {
   stoppable: true,
   rewindable: true,
   agent: { provider: "anthropic", modelId: "claude-sonnet", thinkingLevel: "medium" },
-  context: { tokens: 84_210, window: 200_000, compactsAt: 183_616 },
+  context: { tokens: 84_210, window: 200_000, compactsAt: 150_848 },
   usage: {
     total: { input: 12_400, output: 8_900, cacheRead: 310_000, cacheWrite: 41_000, cost: 1.84 },
     models: [{ model: "anthropic/claude-sonnet", input: 12_400, output: 8_900, cacheRead: 310_000, cacheWrite: 41_000, cost: 1.84 }],
@@ -55,15 +55,25 @@ export const view = {
 
 type Request = { method: string; url: string; body?: string | null };
 
+function archivedAlike(overrides: Record<string, unknown>): Record<string, unknown> {
+  const listed = `GET ${ORIGIN}/api/sessions`;
+  return listed in overrides ? { [`${listed}?archived=*`]: overrides[listed] } : {};
+}
+
 export function server(overrides: Record<string, unknown> = {}) {
   return {
     [`GET ${ORIGIN}/api/health`]: { body: { ok: true, githubConfigured: true, passwordAuth: false, testMode: true } },
     [`GET ${ORIGIN}/api/me`]: { body: { user } },
-    [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, archived] } },
+    [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord], archived: { w1: 1 } } },
+    [`GET ${ORIGIN}/api/sessions?archived=*`]: { body: { sessions: [sessionRecord, archived], archived: { w1: 1 } } },
     [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace] } },
     [`GET ${ORIGIN}/api/deleted-workspaces`]: { body: { workspaces: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/members`]: { body: { members: [{ userId: "u1", githubLogin: "ada", role: "owner" }] } },
+    [`GET ${ORIGIN}/api/workspaces/w1/network`]: { body: { network: { id: "w1", name: "Analytical Engine", role: "owner", manages: true, members: [], hosts: [], joinRequests: false, pendingOffers: 0,
+      devices: [{ device: "d1", name: "Laptop", kind: "host", person: "u1", changeable: true }, { device: "c1", name: "ada-mac", kind: "host", person: "u1", changeable: true }] } } },
     [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [host] } },
+    [`GET ${ORIGIN}/api/workspaces/w1/relays`]: { body: { relays: [], manages: true, hosts: [{ device: "c1", name: "ada-mac", person: "u1", relay: "https://euc1-1.relay.n0.iroh.link./", follows: true }] } },
+    [`GET ${ORIGIN}/api/relays/workspaces`]: { body: { policy: null } },
     [`GET ${ORIGIN}/api/workspaces/w1/models`]: { body: { models: [{ id: "m1", workspaceId: "w1", name: "Claude Sonnet", connectorId: "c1", provider: "anthropic", modelId: "claude-sonnet" }] } },
     [`GET ${ORIGIN}/api/workspaces/w1/repositories`]: { body: { repositories: [{ id: "r1", provider: "github", host: "github.com", repositoryId: "1", fullName: "OpenCara/pikibun", ref: "main", private: false, lfs: false, forbidDefaultBranchPush: true, readAs: "members" }], required: true, sources: 1 } },
     [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: { ...sessionRecord, viewable: true } } },
@@ -80,6 +90,10 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/git/accounts`]: { body: { accounts: [] } },
     [`GET ${ORIGIN}/api/source-accounts`]: { body: { accounts: [], oauth: [] } },
     [`GET ${ORIGIN}/api/mcp-connections`]: { body: { connections: [] } },
+    [`GET ${ORIGIN}/api/me/preferences`]: { body: { preferences: {} } },
+    [`PUT ${ORIGIN}/api/me/preferences`]: (request: Request) => ({ body: { preferences: JSON.parse(request.body ?? "{}") } }),
+    [`GET ${ORIGIN}/api/me/backup`]: { body: { recovery: true, kept: true, workspaces: 1, preferences: false } },
+    [`GET ${ORIGIN}/api/me/backup/account`]: { body: { account: null, hosts: 1, unreachable: [] } },
     [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [{ id: "d1", name: "Ada's iPhone", createdAt: "2026-11-01T10:00:00.000Z", expiresAt: "2026-12-01T10:00:00.000Z" }] } },
     [`GET ${ORIGIN}/api/join-requests`]: { body: { requests: [] } },
     [`PATCH ${ORIGIN}/api/me`]: (request: Request) => ({ body: { user: { ...user, ...JSON.parse(request.body ?? "{}") } } }),
@@ -88,6 +102,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`PUT ${ORIGIN}/api/notifications/preferences`]: (request: Request) => ({ body: { preferences: { approvals: true, finished: false, failed: true, details: true, ...JSON.parse(request.body ?? "{}") } } }),
     [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0" }] } },
     [`GET ${ORIGIN}/api/connectors/c1/extensions`]: { body: { role: "owner", automaticTools: false, requests: [], workspaces: [] } },
+    [`GET ${ORIGIN}/api/connectors/c1/former-sessions`]: { body: { sessions: [], more: 0, directory: "/Users/ada/.local/share/pikibun/connector/runner" } },
     [`POST ${ORIGIN}/api/connectors/pairings`]: { status: 201, body: { pairing: { id: "p1", code: "pair-secret-code", expiresAt: "2099-01-01T00:00:00.000Z" } } },
     [`GET ${ORIGIN}/api/workspaces/w1/sources`]: { body: { sources: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/connections`]: { body: { connections: [] } },
@@ -105,9 +120,11 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/workspaces/w1/build-caches`]: { body: { caches: [], admin: true, limits: { caches: 16, writerGroups: 16 } } },
     [`GET ${ORIGIN}/api/workspaces/w1/github-reach`]: { body: { settings: { anyRepository: true } } },
     [`GET ${ORIGIN}/api/trusted-hosts`]: { body: { hosts: [] } },
+    [`GET ${ORIGIN}/api/served-hosts`]: { body: { hosts: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/attachments`]: { body: { settings: { maxFileBytes: 10485760 } } },
     [`GET ${ORIGIN}/api/workspaces/w1/packing`]: { body: { settings: { automatic: true } } },
-    [`GET ${ORIGIN}/api/workspaces/w1/database`]: { body: { available: false, privateHosts: false, backupStorage: true, database: null, automaticBackups: null } },
+    [`GET ${ORIGIN}/api/workspaces/w1/memory-store`]: { body: { settings: { repository: null, branch: null, folder: ".pikibun" } } },
+    [`GET ${ORIGIN}/api/workspaces/w1/database-home`]: { body: { home: null, offered: [], mine: [], admin: true } },
     [`GET ${ORIGIN}/api/workspaces/w1/invite-link`]: { body: { link: null } },
     [`GET ${ORIGIN}/api/workspaces/w1/join-requests`]: { body: { requests: [] } },
     [`GET ${ORIGIN}/api/sessions/s1/files?path=.`]: { body: { files: { type: "directory", path: ".", entries: [{ name: "src", type: "directory" }, { name: "README.md", type: "file", size: 42 }], total: 2, truncated: false } } },
@@ -127,6 +144,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/workspaces/w1/tool-groups`]: { body: toolGroups },
     [`POST ${ORIGIN}/api/workspaces/w1/tool-groups`]: (request: Request) => ({ status: 201, body: { ...toolGroups,
       groups: [{ id: "g1", createdAt: "2026-11-10T10:00:00.000Z", updatedAt: "2026-11-10T10:00:00.000Z", ...JSON.parse(request.body ?? "{}") }] } }),
+    ...archivedAlike(overrides),
     ...overrides,
   };
 }

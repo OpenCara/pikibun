@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { dirname, join } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
+import { dirname, join, win32 } from "node:path";
+import { programOnPath, windowsSystemProgram } from "./program-path.js";
 import { WindowsJob } from "./windows-job.js";
 
 export const windows = process.platform === "win32";
@@ -27,6 +28,10 @@ export function firstExecutable(paths: readonly (string | undefined)[]): string 
   return paths.find((path): path is string => !!path && executable(path));
 }
 
+export function hostServicesSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "linux" || platform === "darwin";
+}
+
 export function bashPath(): string | undefined {
   if (!windows) return firstExecutable(["/bin/bash", "/usr/bin/bash"]);
   const programs = [process.env.ProgramW6432, process.env.ProgramFiles, process.env["ProgramFiles(x86)"]];
@@ -48,6 +53,14 @@ export function sandboxShellPath(): string | undefined {
   ]);
 }
 
+const isFile = (path: string): boolean => { try { return statSync(path).isFile(); } catch { return false; } };
+
+export function windowsDotnetRoot(env: Readonly<Record<string, string | undefined>> = process.env, exists: (path: string) => boolean = isFile): string | undefined {
+  const programs = [env.ProgramW6432, env.ProgramFiles].filter((root): root is string => !!root).map(root => win32.join(root, "dotnet"));
+  const path = (env.PATH ?? env.Path ?? "").split(";").map(item => item.trim().replace(/^"(.*)"$/, "$1")).filter(item => win32.isAbsolute(item));
+  return [env.DOTNET_ROOT, ...programs, ...path].find((root): root is string => !!root && win32.isAbsolute(root) && exists(win32.join(root, "dotnet.exe")));
+}
+
 export const SANDBOX_SHELL_HINT = "download busybox64.exe from https://frippery.org/busybox/ and save it as %LOCALAPPDATA%\\Programs\\busybox\\busybox.exe";
 
 export function sandboxNodePath(): string {
@@ -58,8 +71,9 @@ let gitRoot: string | null | undefined;
 export function gitForWindowsRoot(): string | undefined {
   if (!windows) return undefined;
   if (gitRoot === undefined) {
-    const result = spawnSync("git", ["--exec-path"], { encoding: "utf8", windowsHide: true, env: { PATH: process.env.PATH ?? "" } });
-    const exec = result.status === 0 ? result.stdout.trim() : "";
+    const git = programOnPath("git");
+    const result = git ? spawnSync(git, ["--exec-path"], { encoding: "utf8", windowsHide: true, env: { PATH: process.env.PATH ?? "" } }) : undefined;
+    const exec = result?.status === 0 ? result.stdout.trim() : "";
     gitRoot = exec ? dirname(dirname(dirname(exec))) : null;
   }
   return gitRoot ?? undefined;
@@ -104,7 +118,7 @@ export function killTree(child: ChildProcess): void {
   const job = hostJobs.get(child);
   if (job) { job.terminate(); return; }
   if (windows) {
-    const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    const killer = spawn(windowsSystemProgram("taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     killer.on("error", () => child.kill());
     return;
   }

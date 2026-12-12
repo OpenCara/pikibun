@@ -8,7 +8,7 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
 const asked = (app: { requests(): { method: string; url: string }[] }, method: string, url: string) => app.requests().some(item => item.method === method && item.url === url);
 
 const desktop = (overrides: Record<string, unknown> = {}) =>
-  open("../App.tsx", { network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+  open("../TestApp.tsx", { network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820 });
 
 describe("a session's right-click menu", () => {
   test("offers what its manager can do, and copies its ID and link", async () => {
@@ -27,7 +27,7 @@ describe("a session's right-click menu", () => {
 
     await app.rightClick("id:session-row-s1");
     await app.press("id:menu-copy-link");
-    expect(app.clipboard()).toBe(`${ORIGIN}/#/s/s1`);
+    expect(app.clipboard()).toBe("s1");
     await app.waitFor("text:Link copied");
   });
 
@@ -89,6 +89,19 @@ describe("a session's right-click menu", () => {
     await app.waitFor("text:Session archived with 2 sessions it started");
   });
 
+  test("says when a host holding sessions it started wasn't reached", async () => {
+    const child = { ...sessionRecord, id: "s3", title: "Side task", parentSessionId: "s1" };
+    const app = await desktop({
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, child] } },
+      [`POST ${ORIGIN}/api/sessions/s1/archive`]: { body: { session: sessionRecord, children: { archived: ["s3"], skipped: 0, unreached: 1 } } },
+    });
+    await app.waitFor("id:session-row-s1");
+    app.onDialog(() => "Archive all");
+    await app.rightClick("id:session-row-s1");
+    await app.press("id:menu-archive");
+    await app.waitFor("text:Session archived with 1 session it started. 1 host wasn't reached: the sessions it started there stay open");
+  });
+
   test("unarchives an archived session", async () => {
     const app = await desktop({ [`POST ${ORIGIN}/api/sessions/s2/unarchive`]: { body: { ok: true } } });
     await app.press("id:workspace-options-w1");
@@ -117,12 +130,12 @@ describe("a session's right-click menu", () => {
   });
 
   test("opens from a finger held on the row on a phone, without opening the session", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:session-row-s1");
     await app.longPress("id:session-row-s1");
     await app.waitFor("id:menu-copy-id");
     expect(app.shows("id:menu-rename")).toBe(true);
-    await app.press("id:session-row-s1");
+    await expect(app.press("id:session-row-s1")).rejects.toMatchObject({ code: "ERR_NSH_TEST_COVERED" });
     expect(app.shows("id:menu-copy-id")).toBe(true);
     expect(app.shows("id:session-actions")).toBe(false);
     await app.press("id:menu-copy-id");
@@ -134,11 +147,11 @@ describe("a session's right-click menu", () => {
   });
 
   test("a finger held on a workspace's row on a phone opens its menu without folding it", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:workspace-row-w1");
     await app.longPress("id:workspace-row-w1");
     await app.waitFor("id:workspace-copy-id-w1");
-    await app.press("id:workspace-row-w1");
+    await expect(app.press("id:workspace-row-w1")).rejects.toMatchObject({ code: "ERR_NSH_TEST_COVERED" });
     expect(app.shows("id:session-row-s1")).toBe(true);
     expect(app.shows("text:Collapse")).toBe(true);
   });

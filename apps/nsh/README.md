@@ -1,15 +1,21 @@
 # Pikibun's Native Shell Preview
 
 An experimental client written in TSX on [Native Shell](https://nsh.dev) (NSH, pinned in `scripts/nsh.mjs`) for the
-web, iOS, Android, macOS, Windows and Linux. Its web build is every server's client: the one pikibun.com serves and the
-only one the Docker image and `pikibun serve` ship. It replaced the React web client and the Electron desktop app, which
-are removed, on the same backend, `@pikibun/client` and `packages/shared`. See [the web client](../../docs/self-hosting.md#the-web-client).
+web, iOS, Android, macOS, Windows and Linux. It is a peer of [Pikibun's network](../../docs/how-it-works.md): a device
+of its person, enrolled by a code, that keeps their logs and asks their workspaces' hosts, and signs in to no Pikibun
+server ([what each screen and call became](../../docs/design/mesh-app-screens.md)). Its web build is plain files that
+anything can serve: the one pikibun.com serves and the one the account service's Docker image ships. It replaced the
+React web client and the Electron desktop app, which are removed, on `@pikibun/client` and `packages/shared`. See
+[the web app](../../docs/self-hosting.md#the-web-app).
+
+Where this page names `/api/…`, it is a name of the app's door (`packages/client/src/mesh-map.ts`), which the logs
+this device keeps or a host answers over the mesh: no request leaves the app for a Pikibun server.
 
 What NSH can't do yet isn't in the client: Keychain and Keystore storage
-(longbridge/nsh#1061), a system sign-in session (0.6 added `open_auth_session` for Rust apps only, and 0.7 still has none in TSX: native
-sign-in goes through the system browser and comes back as a `pikibun://` link instead), and bundling the `pikibun` connector inside the app (the
-desktop builds run the installed command instead: see [This Computer](#this-computer)). Pushed notifications are
-the iPhone build's since NSH 0.7 (`nsh-extra`'s `push`); Android's wait for a push service binding (see
+(longbridge/nsh#1061), a system sign-in session (0.6 added `open_auth_session` for Rust apps only, and 0.7 still has none in TSX: a
+provider's sign-in page opens in the system browser and comes back to a host instead), and bundling the `pikibun` connector inside the app (the
+desktop builds run the installed command instead: see [This Computer](#this-computer)). The iPhone build can take
+pushed notifications since NSH 0.7 (`nsh-extra`'s `push`), which nothing sends it now; Android's wait for a push service binding (see
 [Notifications while the app is closed](#notifications-while-the-app-is-closed)).
 
 ## Run it
@@ -20,29 +26,31 @@ From the repository (the scripts fetch the pinned NSH CLI once into `.cache/nsh`
 pnpm build:client            # the NSH web preview into dist/client
 pnpm dev:client              # the app in a window of this desktop, with hot reload
 pnpm nsh run --target ios     # or android, web, macos, windows, linux: any `nsh` command, run in apps/nsh
-pnpm dev:native               # a test-mode server with a host and a session to point the app at
+pnpm dev:host                 # a host with a test model, a workspace and a code that enrols the app
 ```
 
-On the web the client is served by the Pikibun server and signs in with its browser session (cookies and CSRF tokens):
-GitHub through the server's own sign-in page, or a username and password where the server allows them, with a new
-account made there as its SIGNUP allows. An invite link opened signed out says so, signs in with GitHub for that
-workspace and is remembered across GitHub's redirect, as the web app does. The page's host (`web/host.js`, NSH's
-`web.host`) gives it the page's address, so the web app's links keep working: `#/s/<id>`, `#/w/<id>/new`,
-`#/settings/<section>/<id>`, `#/shared/<token>` (no sign-in) and `#/join/<token>`; it also does what NSH's web runtime
-can't: the browser's own file chooser for any file, an image too large for a message drawn again smaller, the query
-GitHub's sign-in comes back with, and GitHub's authorization page for an invite's sign-in.
+`pnpm dev:host` (`scripts/dev-host.ts`) starts an unsandboxed host with the fixture model, founds a workspace and
+prints a code for the app's first screen; `.local/dev-host.json` has the details. A packaged app links the Rust module
+that carries iroh (`ext/pikibun-mesh`); a test, a development run or a build links it only with `PIKIBUN_NSH_MESH=1`,
+and otherwise says on its first screen that it was built without it. The web build needs Rust too, for iroh in
+WebAssembly (`packages/mesh-wasm`).
 
-Native builds sign in with a code made in a browser or app already signed in, and only so: no
-GitHub or password sign-in in the app (`POST /api/auth/native/code`, for a bearer token listed under Signed-in apps;
-**Settings → Profile → Signed-in apps → Sign in an app** shows its `pikibun://auth/code` link as a QR code, drawn by
-the app's own encoder, `src/lib/qr.ts`, as NSH has none; the sign-in screen takes the link pasted or opened, and asks
-before it signs in). The screen asks for no server address: the link names its server (`server=`), and a code pasted
-without its link goes to the server the app was last on; an app that was on none yet asks for the whole link. A Pikibun on its owner's computer
-(`pikibun serve`) also takes the sign-in link it printed, pasted in the same box, whose address is its server, or the
-app's own token for the one it runs; a test-mode server the app was last on takes a developer token. Accounts are made
-on the web. The app keeps its sign-in to each server (`pikibun.servers` in its storage, beside the current one's
-`pikibun.origin` and `pikibun.token`): **Settings → Profile → Servers** switches between them and adds another, and the
-sign-in screen lists them.
+On the web the client is plain files, and signs in to nothing: the page is a `browser` device of its person, enrolled
+for seven days by a code made for one (**Settings → Profile → Devices → Enrol a browser** in the app, or
+`pikibun mesh enrol --browser` on a host), pasted on its first screen or opened as a link (`#/enrol/<code>`); a
+browser founds no person. The mesh runs in the page's own JavaScript (`mesh-page.js`, with iroh in WebAssembly beside
+it), and keeps its key and its logs in IndexedDB. The page's host (`web/host.js`, NSH's
+`web.host`) is the bridge between the app and it, and gives the app the page's address, so the web app's links keep working: `#/s/<id>`, `#/w/<id>/new`,
+`#/settings/<section>/<id>`, `#/shared/<token>` (for a device that is nobody's too) and `#/join/<token>`; it also does what NSH's web runtime
+can't: the browser's own file chooser for any file, and an image too large for a message drawn again smaller.
+
+Native builds don't sign in to anything either. The first screen (`src/screens/Enrol.tsx`) takes a code one of the
+person's devices shows (**Settings → Profile → Devices → Enrol a device**, or `pikibun mesh enrol` on a host), pasted or
+opened as a `pikibun://mesh/enrol` link, and asks before it enrols when a link opens it; the app shows such a code
+as a QR code too, drawn by its own encoder, `src/lib/qr.ts`, as NSH has none. The same screen connects to a host
+found on the same network with that host's token (**Look for hosts**), founds a new identity (**Start as a new
+person**, which shows its recovery code once), or restores one from a backup file (**Restore from a backup**). There is
+no address to type, no list of Pikibun servers and no switch between them: see [You and your devices](../../docs/accounts.md).
 
 ## Design
 
@@ -50,7 +58,7 @@ Quiet chrome in the manner of today's coding-agent apps (Codex, Claude Code, Lod
 needs a decision stand out:
 
 - **Layout**: wider windows have a sidebar of the sessions (a search, every session by workspace, and at its foot the
-  signed-in person, the server switch and settings) beside the main pane, whose toolbar at its top left has **New
+  person and settings) beside the main pane, whose toolbar at its top left has **New
   session**, **All sessions** and **Commands**, over the home and at the start of a session's header; with no session
   open, the home asks "What should we work on?" with the chat box that
   starts one: in the box what the first message runs with (model, reasoning, access), under it one quiet row of where
@@ -107,8 +115,14 @@ needs a decision stand out:
 
 - **Attaching**: a file dropped on the chat box or pasted from a file manager is read wherever it is: since NSH 0.7
   the person's drop or paste lets the app read that one path, so `nsh.json` grants no read of the home folder (only
-  the app's own `updates` and `cli` folders). In a browser NSH reads a dropped file itself and hands over its bytes
-  (`onFileDrop`'s `files`, `attachDropped` in `src/lib/attachments.ts`). A pasted file larger than the box takes
+  folders of the app's own data: `updates`, `cli`, `mesh`, `backups`, `exports` and `kept-sessions`). In a browser NSH reads a dropped file itself and hands over its bytes
+  (`onFileDrop`'s `files`, `attachDropped` in `src/lib/attachments.ts`). An image too large to go with a message stays
+  an image: the page draws it again smaller as it is sent (`web/host.js`), and the apps draw it again into NSH's
+  `OffscreenCanvas` (`src/lib/image-scaling.ts`), which renders PNG only, as they attach it (from the photo library,
+  whose picker encodes JPEGs at quality 0.7 so photos mostly fit without it, the file picker, a paste or a drop) and as
+  they send it; where
+  that fails (a terminal, the headless tests), or where the host takes no images and the image goes as a file, it is
+  attached as the file it is, or refused, as before. A pasted file larger than the box takes
   (`pasteMaxSize`, the workspace's file limit or 32 MiB for images) is left unread and only named, with the same notice
   as a picked one. A refusal (`ERR_ACCESS_DENIED`) now comes only from a host that narrows what the app reads.
 - **Copying**: `Clipboard.writeText` says since 0.7 what became of the write; `writeClipboard` (`src/lib/clipboard.ts`)
@@ -118,23 +132,25 @@ needs a decision stand out:
 
 ```sh
 pnpm typecheck                # the repository's types, then `nsh check`
-pnpm test:client              # the headless tests: NSH's own engine against a stubbed server
-pnpm test:client-live         # against a real test-mode server: serving, sign-in, the session list, sign-out
-pnpm test:client-web          # the web build in headless Chrome (CHROME_BIN, or the first on PATH) against one
+pnpm test:client              # the headless tests: NSH's own engine against a stand-in for the mesh
+pnpm test:client-web          # the web build in headless Chrome (CHROME_BIN, or the first on PATH) against a host on this computer
 pnpm test:client-tui          # tests/terminal.test.tsx in an in-memory terminal (docs/design/tui.md)
 pnpm test:client-macos        # on macOS: the app tests and screenshots in real AppKit windows (apps/nsh/.nsh/screenshots)
-pnpm test:client-macos --live --display 1  # also a live sign-in with a code, which you complete yourself
+pnpm test:mesh-native         # apps/nsh-mesh, a cut-down app with the Rust module, against a host
 ```
 
-`pnpm test:client-macos` runs the stubbed app and screenshot tests in native macOS windows. `--live` adds an opt-in,
-interactive sign-in against `https://pikibun.com` (or `--server https://your-server.example`) with a code you make on
-the web and paste in the app: it takes no live screenshots, redacts URL queries from runtime output, and passes only
-when sign-in reaches the session list.
-Its storage is isolated and discarded when it ends. `--timeout-ms 600000` sets the interactive wait. See
-[Mac test results](MACOS-TESTING.md) for what was observed on a Mac.
+The headless tests open the app through `TestApp.tsx` on a stand-in for its mesh (`tests/harness/mesh.ts`): a device
+that is somebody's, whose door answers each name with what the test lists (`tests/fixtures.ts`). The door itself is
+checked between apps and hosts in `tests/mesh-app.test.ts`, at the repository's root. `pnpm test:client-live`, which
+ran the app against a test-mode Pikibun server, is gone with it.
 
-`pnpm test:client-web` is the web's own: signed out, signed in with the browser's cookie, a settings address, signing
-out, a new account made with a password, its first workspace, a file and an image picked in the browser's own chooser,
+`pnpm test:client-macos` runs the app and screenshot tests, on that stand-in, in native macOS windows; `--display 1`
+names the display. See [Mac test results](MACOS-TESTING.md) for what was observed on a Mac.
+
+`pnpm test:client-web` is the web's own (`scripts/web-smoke.ts`), against a host as `pikibun connect` starts it,
+behind iroh's relay on the same computer: a page that is nobody's device asks for a code, a link with one enrols it as
+a browser of its person, whose workspace shows, a settings address, the page opened again as the same device, a session
+started from the page that runs on the host, a file and an image picked in the browser's own chooser,
 and no page errors, Content-Security-Policy violations or console errors on the way. Where the temporary directory's
 path is long, Chrome's sockets don't fit: run it with a short relative `TMPDIR`. NSH's headless engine isn't a
 browser and has APIs its web runtime lacks, so only this catches the web's own failures.
@@ -159,7 +175,10 @@ jobs check out the whole history); a build from the repository is a development 
 `pikibun@latest`. The app asks GitHub for the repository's releases at launch and every six
 hours, takes the newest published `app-v` one (a prerelease only while it runs one), and shows it on the main page (the home
 beside the sidebar, above the chat box; above the session list in a narrow window; **Later** puts it off until the next
-launch) and under **Settings → Profile → This app**. **Update** downloads the release's package for
+launch) and under **Settings → Appearance → This app**. There **Update Pikibun automatically** (`pikibun.appAutoUpdate` in the
+app's storage; off by default) skips the offer: a check that finds a release with this computer's package downloads, installs
+and restarts by itself. It tries each release once a launch, and never by itself a release that the last launch's update didn't
+install (`pending.json` says so), so a broken update can't restart the app at every launch. **Update** downloads the release's package for
 this computer into the app's data folder (`updates/`, `capabilities.fs.write`) with a progress bar, in parts of at most
 4 MiB that the platform's own `copy /b` or `cat` joins (NSH writes at most 8 MiB at once), checks it against the SHA-256
 GitHub publishes for the asset, installs it and quits; the new version starts once the old one has gone.
@@ -168,9 +187,11 @@ The `pikibun` command the app installs stays at `CLI_VERSION` unless its owner t
 automatically** under Local hosts (`pikibun.commandAutoUpdate` in the app's storage; off by default). With it on, the
 app asks npm (`https://registry.npmjs.org/pikibun/latest`) a minute after launch, every six hours after, when it is
 turned on and on **Check now**, and where
-npm has a newer `pikibun` than the app's own copy (or a copy it installed in WSL) it stops the hosts that run that copy,
-installs the new version with npm, and starts them again with the consent they ran with. It leaves the command alone
-while Pikibun runs on it under Self host, and never touches a global install it didn't make. The version it installed
+npm has a newer `pikibun` than the app's own copy (or a copy it installed in WSL) it first checks where npm says that
+version came from (`src/lib/npm-provenance.ts`): npm's provenance for it must name this repository, its
+`release.yml` and the tag `cli-v<version>`, for the package digest npm serves. A version without it isn't installed,
+nothing is stopped, and **Check now** and **Recent activity** say why. Otherwise it stops the hosts that run that copy,
+installs the new version with npm, and starts them again with the consent they ran with. It never touches a global install it didn't make. The version it installed
 is kept (`pikibun.commandAutoUpdatedTo`), so the app's own update after it, and installs from the page, keep the newer
 one rather than going back to `CLI_VERSION`.
 
@@ -206,86 +227,95 @@ Linux one against a stand-in app and checks both parse. A failed update says why
 didn't finish by the next launch says so then.
 
 The `pikibun` command isn't in the package, so an update of the app doesn't carry it: the new version's first start
-updates the app's own copy from npm ([below](#this-computer)).
+updates the app's own copy from npm ([below](#this-computer)). The update stops the local hosts as the app quits, keeping
+each one's saved resume, and the app, once it is somebody's device, starts them again at launch (`resumeThisComputer` in `Root.tsx`'s `Shell`),
+with the consent they ran with.
 
 ## What the React client had that this client doesn't
 
-Every page of the React client is here: sign-in, the sidebar and Sessions, a new session, a
+Every page of the React client that Pikibun still has is here: the sidebar and Sessions, a new session, a
 session with its header menu and its panel (Details, Files, Browser, Schedules, Activity), a share link, an
-invite link, and every settings section (Profile, Notifications, Hosts, Workspaces, Appearance with the Pikibun theme,
-Administration). What is left out, and why:
+invite link, and every settings section (Profile, Notifications, Hosts, Workspaces, Appearance with the Pikibun theme).
+Signing in, the password and Administration went with the Pikibun server, and the first screen enrols the device
+instead ([what each screen became](../../docs/design/mesh-app-screens.md#the-screens)). What is left out, and why:
 
-- **This Computer**: the desktop builds have it ([below](#this-computer)) as **Local hosts**, this computer's hosts
-  for any server, WSL2 on Windows among them, and **Self host** ([below](#self-host)) runs Pikibun itself here. What
-  the Electron app's had is left out: sharing the Pikibun it runs with others (`pikibun serve --share`, in a terminal),
-  installing prerequisites itself, and hosting while the app is closed (its tray). In a browser there are no such
-  sections.
-- **Notifications while the app is closed** on Android and the desktops: there the apps show the account's
-  notifications only while they run ([below](#notifications-while-the-app-is-closed)). NSH's `push` module needs a
+- **This Computer**: the desktop builds have it ([below](#this-computer)) as **Local hosts**, this computer's hosts,
+  WSL2 on Windows among them. What the Electron app had is left out: installing prerequisites itself, and hosting
+  while the app is closed (its tray). Self host, which ran a Pikibun server on this computer, is gone with it
+  ([Moving from a Pikibun server](../../docs/local.md)). In a browser there are no such sections.
+- **Notifications while the app is closed**: the apps show their person's notifications only while they run
+  ([below](#notifications-while-the-app-is-closed)). No host pushes to the iPhone app; NSH's `push` module needs a
   push service binding on Android, and none exists for Firebase yet; on the desktops it isn't available in 0.7.
 - **Up** in an empty chat box takes back a queued message on the desktops and in desktop browsers; on phones the
   queue's Edit does.
-- **Downloads** (backups, exports) and **OAuth sign-ins** to document providers need the browser's own sign-in, so
-  they are offered on the web build only; native builds point to Pikibun on the web. A workspace's remote MCP servers
-  are the exception: the app opens a one-time link in the system browser, whose last page hands back a
-  `pikibun://mcp/sign-in` link or a code to paste, and the app finishes the sign-in with its own.
+- **Exports** of a session and of a workspace are downloaded in a browser; the native builds write them to `exports`
+  in their data folder and open the share sheet where there is one (`src/lib/exports.ts`,
+  [how](../../docs/design/mesh-exports.md#the-app-and-the-command-line)).
+- **OAuth sign-ins** to document providers and remote MCP servers are made by one of the person's own hosts, in every
+  build: the host gives the address to open, the app opens it in the browser, and the provider's last page comes back
+  to the host's own computer; where the browser isn't on that computer, the address that page went to is pasted in
+  the app. An MCP server's sign-in that came back to the app itself, as a `pikibun://mcp/sign-in` link or a code,
+  waits: nothing on the mesh answers it yet.
 
 ## Notifications while the app is closed
 
-Every build shows the account's [notifications](../../docs/notifications.md) once they are turned on under Settings
-(`src/lib/notifications.ts`), and manages the account's preferences and devices:
+Every build shows its person's [notifications](../../docs/notifications.md) once they are turned on under Settings
+(`src/lib/notifications.ts`), and manages their preferences and the browsers told, which their own hosts keep
+([the design](../../docs/design/mesh-notifications.md)):
 
-- **The web build** turns them on in the browser: Web Push through the `sw.js` the build ships, or while a tab is
-  open.
-- **The apps** show them with NSH's `Notifications` while they run: they ask the server's feed every 20 seconds, as a
+- **The web build** turns them on in the browser: Web Push from one of its person's hosts, through the `sw.js` the
+  build ships (`scripts/web-worker.ts`, which also keeps a browser to a signed build:
+  [signed web builds](../../docs/design/mesh-web-signed.md)), or while a tab is open.
+- **The apps** show them with NSH's `Notifications` while they run: they ask the hosts' feeds every 20 seconds, as a
   browser tab without Web Push does. Pressing one opens its session, and one about the session in front isn't shown.
-- **The iPhone and iPad app** also gets them in the background and closed, through APNs (`src/lib/push.ts`). NSH's
+- **The iPhone and iPad app gets nothing while it is closed on the mesh.** The path below is kept, and taken only
+  where the config says `pushesToPhones`, which no host says: pushing to the app needs a sender with the project's
+  key for APNs, which is the owner's decision
+  ([the phone apps](../../docs/design/mesh-notifications.md#the-phone-apps)). As the Pikibun server had it, the app
+  got them in the background and closed, through APNs (`src/lib/push.ts`). NSH's
   `Push` (`nsh-extra`, feature `push`) registers the device and gives its APNs token. The app trades it at Expo's push
   service for an Expo push token, as `expo-notifications`' `getExpoPushTokenAsync` does (`POST
   https://exp.host/--/api/v2/push/getExpoPushToken` with the token, the app's id, the Expo project's ID, a per-install
   ID it keeps in its storage, and whether the build is a development one, which uses Apple's sandbox), and registers
-  that with the server as an `expo` device. It does so when notifications are turned on, at each launch, and when
+  that as an `expo` device (`POST /api/notifications/devices`, which the app's door refuses for a phone on the mesh). It does so when notifications are turned on, at each launch, and when
   `Push.on("token")` reports a new token. `Push.on("press")` opens the pushed notification's session (the payload
-  carries its `path` and `origin`, as Web Push's does; a push from another server the app is signed in to switches to
-  it first), and `Push.setForegroundPresentation` keeps the session on screen from getting a banner. Turning
-  notifications off removes the device on the server; signing out does too, with the sign-in. A device Apple or Expo
+  carries its `path`, as Web Push's does), and `Push.setForegroundPresentation` keeps the session on screen from getting a banner. Turning
+  notifications off removes the device. A device Apple or Expo
   doesn't register still gets notifications while the app is open, and Settings says why it gets none closed.
 
-A notification is one device's to show. Every client that takes one from the feed, and the service worker that shows
-a Web Push, tells the server (`POST /api/notifications/handled`), and the server pushes to the iPhone only what nobody
-took within 30 seconds ([the rule](../../docs/notifications.md#the-iphone-comes-last)). The iPhone app itself, while
-open, shows from the feed only what its own call took, and nothing the server already pushed (`pushed` in the feed),
-so a notification never shows twice on it.
+Every client that takes a notification from a feed tells the host that keeps it (`POST /api/notifications/handled`).
+Where a phone is pushed to, the iPhone app, while open, shows from the feed only what its own call took, and nothing
+already pushed (`pushed` in the feed), so a notification never shows twice on it.
 
 `nsh-extra` is a Rust module, and an app that lists one builds every target from source. So `nsh.json` lists none:
-`scripts/nsh.mjs` adds it for `--target ios` alone, and the app imports it at run time (`pushModule`), finding none
-in every other build. See [upstream workarounds](../../docs/design/upstream-workarounds.md). Building for iOS
+`scripts/nsh.mjs` adds it, with `push` and `share`, for `--target ios`, `macos` and `android`, and the app imports it
+at run time (`pushModule`, on iOS only, and `shareModule`), finding none in every other build. See [upstream workarounds](../../docs/design/upstream-workarounds.md). Building for iOS
 (`pnpm nsh run --target ios`, `pnpm nsh package App.tsx --target ios`) therefore needs the Rust toolchain with the
 `aarch64-apple-ios` target (`aarch64-apple-ios-sim` for the simulator). `tests/push.test.tsx` runs the app against a
 stand-in for the module (`tests/harness/push.tsx`), since the headless runner doesn't link it.
 
 ## This Computer
 
-Settings come in two sets (`scope` in `src/settings/index.tsx`): the signed-in server's (Profile, Password,
-Notifications, Hosts, Workspaces, Administration) under its address, and this device's (Local hosts and Self host in
+Settings come in two sets (`scope` in `src/settings/index.tsx`): the person's (Profile, Notifications, Hosts,
+Workspaces) under their name, and this device's (Local hosts in
 the desktop builds, Appearance everywhere) under **This Mac**, **This Computer** or, on phones and the web, **This
-device**. See [the design](../../docs/design/local-hosts.md).
+device**. See [the app's host](../../docs/design/mesh-host-alone.md#the-apps-host); [the earlier design](../../docs/design/local-hosts.md)
+is from before the mesh.
 
 In the macOS, Windows and Linux builds, **Settings → This Mac → Local hosts** (This Computer elsewhere;
 `#/settings/desktop`, as the React web client's address for it, and `#/settings/desktop/<id>` for one host's page)
 makes this computer one or more of your hosts:
 
 - **Several hosts**, each an entry of its own (`LocalHostConfig` and `LocalHosts` in `src/lib/this-computer.ts`; the
-  list is `pikibun.thisComputer.hosts` in the app's storage): a server, a name, a sandbox, a state directory, the
-  models it offers, the host IDs it has run as and whether it was running. Several may be for one server, with
-  different sandboxes. Each runs its own `pikibun host --stdio [--state-dir <dir>]` process. The first on this computer
-  uses `pikibun connect`'s state directory, and a pairing found there that no entry has (a terminal's) becomes an
+  list is `pikibun.thisComputer.hosts` in the app's storage): a name, a sandbox, a state directory, the
+  models it offers and whether it was running. Each runs its own `pikibun host --stdio [--state-dir <dir>]` process. The first on this computer
+  uses `pikibun connect`'s state directory, and a host found there that no entry has (a terminal's) becomes an
   entry; every other host gets `~/.local/share/pikibun/hosts/<id>`. Entries are checked on load, so a state directory
-  that isn't one of those (or `servers/<server>`, what earlier versions made) never reaches a shell. What earlier
-  versions kept (`pikibun.thisComputer`, `pikibun.thisComputer.servers`) becomes the list on the first launch.
-- **Add a host** in one step, for any server the app is signed in to (its saved token makes the pairing there): the
-  app creates a pairing and hands its code straight to the host, once everything else is settled (prerequisites, the
-  unsandboxed consent), so a refusal leaves no unused code. Before pairing, the form inspects where the host would run,
+  that isn't one of those (or `servers/<server>`, what earlier versions made) never reaches a shell.
+- **Add a host** in one step, with no code to copy: where the host is nobody's device yet, the app makes a code that
+  enrols it as one of its person's devices and hands it straight to the host (`enrol` in the `start` request), once
+  everything else is settled (prerequisites, the unsandboxed consent), so a refusal leaves no unused code. A host that
+  is another identity's device isn't started. Before it starts one, the form inspects where the host would run,
   so it shows the prerequisites, how sessions would be isolated, and Pi's sign-in where Pi has no model yet.
 - **Sandbox per host**: on macOS **No sandbox** or **macOS sandbox** (Seatbelt, experimental), changeable while the
   host is stopped; on Windows **Windows sandbox** (its own, experimental, or none after consent) or **WSL2**, chosen
@@ -299,24 +329,23 @@ makes this computer one or more of your hosts:
   (`pikibun.commandUpdatedFor:wsl:<distro>`) to update it with the app, as it does its own copy.
 - **Per environment**: the command, its installs and updates, and Pi's sign-in belong to where a host runs (this
   computer, or one WSL distribution: `LocalEnvironment`), shared by the hosts there; the models offered are each host's.
-- **Continue a private session from here**: a private session whose host is offline says so (`components/OfflineHost.tsx`). Where one of
-  this computer's hosts has run as that host ID, or it has only one for that server, **Start host** starts it. Otherwise **Connect This Mac**
-  opens Local hosts. The host IDs this computer has run as, per server (`pikibun.thisComputer.connectors`, `ranHere`), still tell when the
-  offline host was this computer after its entry was removed.
-- **Read its sessions from it**: a session the server signed in to says runs on one of this computer's hosts opens from
-  that host, over the same channel (`view` and `entries`), and carries on, read-only, while the server can't be
-  reached; the server still checks who may read it ([the design](../../docs/design/local-views.md),
-  `src/lib/local-sessions.ts`).
-- **A host's page**: start and stop, pair again where its pairing can't be used, its sandbox, **Models offered** (Pi's
+- **Continue a session from here**: a session in a personal workspace whose host, one of the person's own, is offline
+  says so (`components/OfflineHost.tsx`). Where that host is one of this computer's, **Start host** starts it.
+  Otherwise **Local hosts** opens the page.
+- **A session is read from its host**, over the mesh, wherever that host runs: the channel that read a session from
+  this computer's host while a Pikibun server couldn't be reached is gone. The app keeps the view of a session it
+  showed for the next time it is opened (`src/lib/kept-sessions.ts`).
+- **A host's page**: start and stop, its name and whose device it is, its sandbox, **Models offered** (Pi's
   choice, or the ones checked), **Sign Pi in to a provider** (Pi's own `/login`, run where the host runs: its page opens
   in the browser, a device code or API key is asked here, and the credential stays in Pi's configuration there),
-  **Prerequisites** with what to run for each missing one, its activity, and **Remove**, which stops it and forgets it
-  here (not for the one in `pikibun connect`'s state directory); the host stays on its server, offline, and its
+  **Prerequisites** with what to run for each missing one, its activity, and **Remove this host**, which stops it and forgets it
+  here (not for the one in `pikibun connect`'s state directory); it stays one of your devices until you remove it
+  under **Settings → Profile → Devices**, and its
   sessions' files stay in its folder.
 
 The connector isn't in the app: NSH bundles no Node.js. The app runs the `pikibun` command as `pikibun host --stdio`
 (`apps/runner/src/host-cli.ts` and `app-host.ts`), and talks to it with JSON lines
-on its stdin and stdout (`packages/shared/src/app-host-protocol.ts`), where pairing codes and API keys travel; never its command line.
+on its stdin and stdout (`packages/shared/src/app-host-protocol.ts`), where enrol codes and API keys travel; never its command line.
 When the command is missing or too old, the page's **Install pikibun** or **Update pikibun** button runs npm, with the
 owner's Node.js, into a `cli` folder of the app's data directory (`npm install --prefix <data dir>/cli pikibun@latest`),
 not npm's global folder: nothing needs sudo or a PATH change, and the copy is the app's to update. npm's output goes to
@@ -325,7 +354,7 @@ The app updates that copy with the app: it keeps the app version that last insta
 (`pikibun.commandUpdatedFor` in its storage), and a release build that starts as another version, with a copy in its
 `cli` folder (`node_modules/pikibun/package.json` there, `capabilities.fs.read`), runs the same npm command before
 either command starts, at launch (`commandUpdated` in `src/lib/this-computer.ts`, which `CommandChannel` waits for).
-The host and Self host wait for it, the two pages say so, and a failure is a warning in the host's activity: the
+The host waits for it, the page says so, and a failure is a warning in the host's activity: the
 command at hand runs, and the next launch tries again. A `pikibun` installed from a terminal is never touched.
 NSH starts a command without a shell and with the app's own PATH, which on a Mac opened from Finder lacks Homebrew's,
 nvm's and npm's directories, so the owner's login shell starts it (`$SHELL -ilc 'PATH=<data dir>/cli/node_modules/.bin:"$PATH"; export PATH; exec pikibun host --stdio'`,
@@ -338,7 +367,7 @@ environment, and the login shell restores only what the shell profile sets. So `
 granted too, and on macOS and Linux the command first fills an unset `SSH_AUTH_SOCK` from the GUI session
 (`agentSocketImport` in `src/lib/agent-socket.ts`: `launchctl getenv`, `systemctl --user show-environment`), so the
 owner's on-host sessions reach their ssh agent (see
-[upstream workarounds](../../docs/design/upstream-workarounds.md)). The first host uses `pikibun connect`'s state directory, so a computer paired from a terminal carries over, and only
+[upstream workarounds](../../docs/design/upstream-workarounds.md)). The first host uses `pikibun connect`'s state directory, so a host started from a terminal carries over, and only
 one of them runs at a time. Hosting lasts while the app is open, and each host starts again at the next launch if it was running
 when the app quit, with the consent given for it then (`src/lib/this-computer.ts`). A `pikibun` too old to take `--state-dir` there is offered
 as an update, as one without `host` is.
@@ -346,52 +375,17 @@ as an update, as one without `host` is.
 `tests/this-computer.test.tsx` runs the page against a stand-in for the command that speaks its protocol
 (`tests/harness/this-computer.tsx`); `tests/host-cli.test.ts`, at the repository's root, runs the command itself.
 
-## Self host
-
-The macOS, Windows and Linux builds self host by default: at its first launch (nothing in its storage) the app starts
-Pikibun on this computer and signs in to it, and its welcome screen offers **Sign in to another server** instead, which
-opens the sign-in screen for that server's sign-in link. The app keeps a server once signed in to
-(`pikibun.origin`), so that later launches open the sign-in screen instead. **Settings → Self host** (`#/settings/self-host`), **Pikibun on this Mac** in the sidebar's server switch,
-and **Run Pikibun on this Mac** on the sign-in screen while signed out, run Pikibun itself on this computer, as `pikibun serve` does in a
-terminal: the server and its web app on `http://127.0.0.1:7878`, for its owner alone, with this computer as the host
-that runs their sessions.
-
-- **Start and stop** it, with nothing to set up: there is no GitHub sign-in. Where this computer has no sandbox, it
-  asks the same consent as Local hosts before this computer runs sessions.
-- **Sign in to it**: the app switches its server to the running Pikibun (from Settings, after signing out of the one it
-  is signed in to) and signs in as its owner with the server's sign-in token, which the command's status carries
-  while it runs (`POST /api/auth/native/local`). The first sign-in makes the owner's account. Signed out of it, the
-  sign-in screen's **Sign in to Pikibun on this Mac** does the same while the app runs it; for a local Pikibun the app
-  doesn't run, it takes the link `pikibun serve` printed (`/api/auth/local?token=…`) pasted instead.
-- It runs while the app is open, and starts again at the next launch if it was running when the app quit, after which
-  the app tries its sign-in again.
-
-The app runs `pikibun serve --stdio` (`apps/server/src/local/app-server.ts`, protocol in `packages/shared/src/app-server-protocol.ts`)
-through the same login shell or `cmd` as `pikibun host --stdio` (`src/lib/pikibun-command.ts`), with JSON lines on
-its stdin and stdout, where the sign-in token travels. When the command is missing or too old for `--stdio` (or so old
-that it still asks for a GitHub OAuth app), the page offers Local hosts' **Install pikibun** or **Update pikibun** (the same copy, `nativeEnvironment()`). It uses `pikibun serve`'s state directory, so a
-Pikibun set up in a terminal carries over, and only one of them runs at a time. Its host is the server's own (paired
-with the server's state, as `pikibun serve` pairs it), not one of Local hosts': those stay hosts of whichever servers
-they are paired with.
-
-The sidebar's server switch (in the apps; the web client, bound to the server that serves it, has none, and reaches Hosts under Settings)
-lists the servers the app is signed in to, **Pikibun on this Mac** in the desktop builds, which starts it where it
-isn't running and signs in to it, and **Add a server**.
-
-`tests/self-host.test.tsx` runs the page, the first launch, the sign-in screen, the server switch and Settings against a stand-in for the command
-(`tests/harness/self-host.tsx`); `tests/serve-stdio.test.ts`, at the repository's root, runs the command itself.
-
 ## Known gaps, from NSH itself
 
 Each workaround below is on the [list of upstream workarounds](../../docs/design/upstream-workarounds.md), with what tracks it upstream and when to remove it.
 
-- **Text widths on the web**: NSH (0.4 to 0.7) lays text out with widths the browser's canvas measures and draws it as page
-  text, so where a browser's canvas measures a font otherwise (another face for the system font, a minimum font size,
-  text-only zoom) each run overlaps the next: inline code over the words before it. `scripts/nsh-web-fixes.mjs` patches
-  the built runtime to measure such a font as the page draws it; drop the patch once NSH measures so itself.
-- **Secure storage**: native sign-ins are kept in NSH's `Storage`, a plain file in the app's data, not the Keychain or
+- **The web app's realm**: NSH's web runtime (0.7.2 to 0.9.0) runs the app in a frame with no `src`, which no service
+  worker controls, so its code would go past the worker that keeps the page to a signed build.
+  `scripts/nsh-web-fixes.mjs` gives that frame an empty document of its own; drop the patch once NSH's realm is one.
+- **Secure storage**: the device's key and its logs are plain files in the app's data (`mesh`, or NSH's `Storage` where
+  that folder can't be written), not in the Keychain or
   Keystore ([nsh#1061](https://github.com/longbridge/nsh/issues/1061)).
-- **Types**: NSH (0.4 to 0.7) declares `CryptoKey` only as a value; `src/globals.d.ts` declares the type the shared
+- **Types**: NSH (0.4 to 0.9.0) declares `CryptoKey` only as a value; `src/globals.d.ts` declares the type the shared
   code names.
 - **Tests**: screenshots need `--target`. Since NSH 0.5 an app imports only files inside its directory, the nearest one
   up with an `nsh.json`: the harnesses in `tests/harness` build with the app's, but the attach test's, which writes
@@ -400,11 +394,16 @@ Each workaround below is on the [list of upstream workarounds](../../docs/design
 
 ## Layout
 
-- `App.tsx`: the entry. `src/Root.tsx`: the sign-in gate, the navigation stack, the wide layout and the page's routes.
-- `src/lib`: sign-in (`auth.ts`), the page's address (`page.ts`), polled resources and actions, the live session,
+- `App.tsx`: the entry. `src/Root.tsx`: the gate that shows the first screen to a device that is nobody's, the navigation stack, the wide layout and the page's routes.
+- `src/lib`: whose device this is (`auth.ts`), its mesh (`mesh.ts`, `mesh-engine.ts`), the page's address (`page.ts`), polled resources and actions, the live session,
   drafts, people and the app-wide lists.
-- `src/screens`: sign-in, the session list, a session, new session, open by ID, a shared session, joining a workspace.
+- `src/screens`: enrolling, the session list, a session, new session, open by ID, a shared session, joining a workspace.
 - `src/settings`: one file per section (`index.tsx` lists them); `src/session-panel`: one file per tab of a session's
   panel (`index.tsx` lists them).
 - `src/components`, `src/ui.tsx`, `src/theme.ts`: the transcript, the chat box and the UI kit.
 - `web/host.js`: the page's host on the web.
+- `ext/pikibun-mesh`: iroh as a Rust module (an nshm) for [the mesh](../../docs/design/mesh.md). `nsh.json` doesn't
+  list it: `scripts/nsh.mjs` adds it to every package but the web's, and to a test, a run or a build where
+  `PIKIBUN_NSH_MESH=1`, so those need Rust. A cut-down app beside this one
+  (`apps/nsh-mesh`, `pnpm test:mesh-native`) proves it against a host. See
+  [Native Shell's backing](../../docs/design/mesh-native.md).

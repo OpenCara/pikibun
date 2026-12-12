@@ -1,5 +1,7 @@
 # Lessons enforced in code
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 `docs/LESSONS.md` collects what sessions learned the hard way. A lesson is text an agent must remember to read and
 follow; where a check, a tool or a hook can do the same, it is cheaper and surer to have it done. This note maps the
 lessons that moved into code to what now enforces them, and why each took the form it did. The lessons file keeps a
@@ -9,16 +11,58 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 
 | Lesson | Now |
 |---|---|
-| Sources carry no comments; run `tests/no-comments.test.ts` before pushing | CI's fast `checks` job runs it (`pnpm check:comments`), so it fails within minutes (the `tests` jobs leave it to `checks`); `pnpm check:fast` runs it with lint locally; `piki:pr-flow`'s `pre-push-check` can refuse a push before it passed |
-| The `@earendil-works` packages pin each other exactly: upgrade them together, in both manifests and both lockfiles | `tests/pinned-dependencies.test.ts`, in `checks` too |
+| Sources carry no comments; run `tests/no-comments.test.ts` before pushing | CI's fast `checks` job runs it (`pnpm check:rules`), so it fails within minutes (the `tests` jobs leave it to `checks`); `pnpm check:fast` runs it with lint locally; `piki:pr-flow`'s `pre-push-check` can refuse a push before it passed |
+| The `@earendil-works` packages pin each other exactly: upgrade them together, in both manifests and both lockfiles | `tests/pinned-dependencies.test.ts`, in `check:rules` too |
+| Run the repository's rule tests before pushing, not one CI round at a time (#633) | `pnpm check:rules` runs every test that holds a rule by reading the repository's files and finishes in seconds: no comments, pinned dependencies, no conflict markers, the platforms list, `authority-boundary`, `package-boundaries`, `request-schemas`, `security`, `static`, `docker-image`, `migrations`, `upstream-workarounds` and `nsh-download`. `pnpm check:fast` runs it after lint, so `pre-push-check` refuses a push that breaks one, and CI's `checks` job runs it within minutes |
+| After resolving a merge, search for conflict markers left behind (#644) | `tests/no-conflict-markers.test.ts` fails on a line of a tracked text file that starts with `<<<<<<< `, `>>>>>>> ` or `\|\|\|\|\|\|\| `, or is `=======` alone, naming the file and line; in `check:rules`. Nothing tracked needs an exclusion: a Markdown setext heading of exactly seven `=` would be one, and none is |
+| A new mesh, host or sandbox test file goes in the macOS and Windows job's list too (#632) | `tests/platform-tests.test.ts` reads the `platforms` job of `.github/workflows/ci.yml` and fails on a `tests/` file named `mesh*`, `host-*`, `sandbox*`, `native-*`, `windows-*`, `pi-file-tools`, `private-file` or `program-path` that is neither in its list nor in the test's exclusions, each with its reason (`mesh-relay` runs in the `mesh-wasm` job beside its relay), and on a name in either that doesn't exist; in `check:rules` |
 | `pnpm --filter pikibun run shrinkwrap` fails under npm 12 | `packages/cli/scripts/shrinkwrap.mjs` copies `package-lock.json` to `npm-shrinkwrap.json` instead of running `npm shrinkwrap`, which npm 12 dropped. The two are the same file under another name since npm 7 |
 | Release the connector before the server that raises `MINIMUM_CONNECTOR_VERSION`; pin only an extension version npm has | `release-server.yml`'s `prerequisites` job (`scripts/release-prerequisites.ts`) fails the release while npm lacks either, before the image is built |
+| A release tag starts its workflow once (#634) | Each release workflow queues a tag's runs one behind another (`concurrency` keyed by the tag), and `release-check.yml` says whether the version is released already (`scripts/release-published.mjs`, `tests/release-published.test.ts`): the later jobs then skip, so a second run publishes and deploys nothing and passes. `git_push` with a tag names the workflow runs its push started (below) |
+
+Listing every such file in the `platforms` job (31 more: 19 of the mesh, the rest of the host and the sandboxes) found what
+only Windows showed, fixed in the same change: a checkout there turned line feeds into CRLF, so tests that compare a
+file with what generates it failed (`.gitattributes` now checks every text file out with line feeds); the cgroup paths
+of `apps/runner/src/resources.ts` were checked with Windows' path rules (now `path.posix`, as they are Linux's); a
+host's note about the app's own hosts and a Pi extension's module paths showed `\` (now `~/` and `/`); and some tests
+checked POSIX file modes, Linux's GPU devices or a `python3` that `sh` names, or deleted a directory a session still ran
+in, where Windows has none of those or refuses it. The job took about two minutes longer on macOS (7.7 against 5.7).
 
 `pre-push-check` gates a `git_push` or `git push` that pushes a branch; one of only tags or deletions, or a dry run,
 passes ([its design](piki-extensions.md), note 40).
 
 The prerequisites check runs only for a server release, not on pull requests: a pull request that raises the minimum
 is merged before the connector it names is released, and that order is right.
+
+A release tag started its workflow twice: `docs/development.md` said a tag made through `git_push` starts none, so
+agents started each one by hand as well, though the tag's push had started it (a host pushes a tag with its person's
+own credential, and only a workflow's `GITHUB_TOKEN` starts nothing). The connector's second run failed on npm's
+refusal of a version it has, the server's deployed the preview again, and the app's had to be cancelled before it
+released again. Three things now stop that:
+
+- **A second run is a no-op.** The release workflows already queued a tag's second run behind its first. The check now
+  looks where the line publishes: npm for `cli-v` and `ext-<name>-v`, GHCR's image tag for `server-v` (asked
+  anonymously, so that no workflow needs `packages: read` for it; a private image isn't seen, and is released as before), and for `app-v` the tag's GitHub release with every platform's package and
+  its `.sig`, and npm's `@pikibun/tui` at that version (the terminal app, published after its six hosts). Released,
+  every later job skips, with a notice that says why, and the run passes. The app counts as released only with every
+  package, not the release alone, because a release fails part way (a platform's job, an approval that timed out, the
+  terminal app's npm publish, #725): a run on its tag then builds and releases it, and "Re-run failed jobs" keeps the check's
+  first answer. What the check can't see (TestFlight) or where a person means to publish again, the server's and the
+  app's workflows take `force` when started by hand. The npm lines take none, as npm never takes a version twice, and
+  their publish step looks again just before publishing, since npm shows a new version a little late. Where the check
+  can't tell (no answer, a private image) it warns and releases, as before.
+- **`git_push` says what started.** After a tag's push, the host lists the repository's workflow runs of a push of
+  that tag on its commit (`GET /repos/{repo}/actions/runs?event=push&branch=<tag>`) every 5 seconds, for up to 25
+  seconds, and the tool's result names them, or says none had started and to look again with `gh run list --branch`
+  before starting one by hand, or that it couldn't see. A tag that was there already is looked for once. It is the
+  connector's, so it reaches hosts with a `cli-v` release.
+- **The docs say what happens**: `docs/development.md` and `docs/LESSONS.md` say a tag's push starts its workflow and
+  to start one by hand only when none started.
+
+What CI can't exercise before merge: the workflows' new conditions run only on a release tag. `actionlint` passes on
+them, `tests/release-published.test.ts` holds each workflow's later jobs to the check's answer and tests the lookups
+against recorded answers, but the first real releases after the merge are the test that npm, GHCR and GitHub answer
+as recorded.
 
 Already enforced before this note, so their lessons only point at the check: migrations for both providers
 (`tests/migrations.test.ts`), a bundled extension's version from its latest release tag (`scripts/set-release-version.mjs`), the
@@ -46,6 +90,22 @@ connector's, so it reaches hosts with a `cli-v` release.
   issue with the same title in that repository in the last 15 minutes, naming it. Together they make a retry after an
   unclear answer safe, which the lesson "search again before retrying" asked agents to do by hand. An exact title and a
   short window keep it from refusing a different issue.
+- **An unclear comment settles itself.** When GitHub doesn't confirm a comment (no answer, a 5xx, an answer without its
+  id or URL), the host lists the issue's or pull request's comments since a minute before the attempt and looks for one
+  by the same account with exactly this body. One created since the attempt (less 5 seconds for clocks) is the answer,
+  with its URL; one only from before it, such as an earlier "LGTM", is not, and leaves the outcome unknown. None found
+  is a definite refusal (422) saying nothing was posted, so commenting again is safe, except after GitHub answered 201
+  without a usable id or URL, which stays unknown. A read that fails too (or a listing longer than a page, or an
+  account the host can't name) leaves the outcome unknown as well. Sessions had to list the comments by hand, and one
+  that skipped it could post the same answer twice (#578).
+- **git_push keeps a branch's open pull request.** `git_push` with `pull_request` first lists the open pull requests
+  from its branch, by head alone. With `base` left out it uses the branch's open one, whatever its base, marking a
+  draft ready and setting its title and body when `draft: false`; only a branch with none gets a new one against the
+  default branch. With `base` given, it uses the open one against that base, and refuses (409) when the branch's open
+  pull request is against another base, naming it and its base, rather than open a second one. Several open with
+  different bases and no `base` is refused too, naming each. A draft against a long-lived feature branch, marked ready
+  without `base`, had opened a second, ready pull request against `main` that the review flow could have merged
+  (#615, #622). Other forges still look an open pull request up by head and base.
 - **The runner keeps the broker's words.** A GitHub effect the broker refused before reaching GitHub (4xx but 409) is
   `failed` with the broker's reason, such as the rate limit, rather than "outcome is ambiguous", which sent agents
   inspecting GitHub for an effect that never left Pikibun. A 409 (already attempted) and a 5xx stay `interrupted`, now
@@ -94,6 +154,12 @@ bounded"), so one can't stall the connector either.
   tools (`github_read` with `wait`, `github_comment`, `github_issue`, `github_merge`) still reach GitHub through the
   Pikibun server, and the host's owner fixes the host. Agents had taken it for GitHub being down or a failed check.
   It isn't reported in the host's health: that needs a report field and a place in Settings → Hosts, more than a hint.
+- **GitHub at a non-public address** (#525). Output with `does not resolve to a public address`, the session network's
+  refusal when the host's DNS gives GitHub no public address (no answer, or a private, loopback or otherwise
+  non-public one outside the fake-IP range), gets a hint: retrying won't help, the GitHub tools (`github_read` with `wait`, `github_comment`,
+  `github_issue`, `github_merge`) still work because the host calls GitHub for them itself, outside the session's
+  network, and the host's owner fixes the host's DNS (a proxy's fake-IP mode answering in `198.18.0.0/15`, which the
+  host's **Fake-IP proxy** setting can trust). An issue-watcher run had triaged nothing, retrying `gh` until it stopped.
 - **`view --comments`** (#466). `gh issue view` and `gh pr view` with both `--comments` and `--json` are refused before
   anything runs, naming `--json comments` alone; a view with `--comments` that fails or prints nothing gets a hint
   naming `--json comments` and `gh api repos/<owner>/<name>/issues/<n>/comments`.

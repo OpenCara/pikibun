@@ -1,5 +1,5 @@
-import { effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
-import { assignableWorkspaceRoles, type AssignableWorkspaceRole, type DeletedWorkspace, type UserProfile, type WorkspaceRole } from "../../../../packages/shared/src/types";
+import { effect, signal, Text, untracked, View, type JSX } from "nsh";
+import { assignableWorkspaceRoles, type AssignableWorkspaceRole, type UserProfile, type WorkspaceRole } from "../../../../packages/shared/src/types";
 import { adminManagedRoles } from "../../../../packages/shared/src/policy";
 import {
   gitProviderHasForge, gitProviderNames, repositoryLimits, repositoryUrlHost, repositoryUrlOnHost, type GitAccount, type ProviderRepository, type ProviderRepositoryList, type WorkspaceRepository,
@@ -7,26 +7,32 @@ import {
 } from "../../../../packages/shared/src/repositories";
 import type { WorkspaceSourceList } from "../../../../packages/shared/src/sources";
 import type { WorkspaceConnection } from "../../../../packages/shared/src/workspace-connections";
-import type { WorkspaceInviteLink, WorkspaceJoinRequest } from "../../../../packages/shared/src/invites";
 import { defaultWorkspacePreset, workspacePreset, workspacePresets, type WorkspacePreset } from "../../../../packages/shared/src/workspace-presets";
-import { canCreateSessions, memberPerson, segment, userIdFromInput, username, usernameWithId, type Workspace, type WorkspaceMember } from "../shared";
+import {
+  canCreateSessions, memberPerson, segment, shortId, toldText, username, type MeshHost, type MeshMember, type MeshTold, type MeshWorkspace, type Workspace, type WorkspaceMember,
+} from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
-import { relativeTime } from "../lib/format";
-import { openServerLink, opensServerPages } from "../lib/links";
-import { forgetWorkspaceTab, shownWorkspaceTab, takeWorkspaceTab, workspaceTabs, type WorkspaceTab } from "../lib/workspace-tabs";
+import { forgetTab, workspaceTabs, type WorkspaceTab } from "../lib/settings-tabs";
 import { createAction, createResource } from "../lib/resource";
 import { createConnections } from "../hosts";
 import { Icon } from "../icons";
-import { control, layout, palette, text, weight } from "../theme";
+import { palette, text, weight, type Tone } from "../theme";
 import { Checkbox, Field, Select, TextField } from "../form";
 import {
-  Badge, Banner, Button, CardBody, confirm, CopyField, DropdownMenu, EmptyState, Feedback, FormSheet, IconButton, IdentityBadge, Note, ResourceState, Row, Section, Segmented, Small, StatusDot,
+  Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, DropdownMenu, EmptyState, Feedback, FormSheet, IdentityBadge, Note, ResourceState, Row, Section, Segmented, Small, StatusDot,
 } from "../ui";
+import type { ConsoleJoinRequest, ConsoleJoinRequests, ConsoleNetwork, ConsoleNetworkDevice } from "../../../../packages/shared/src/mesh-console";
+import type { PeerState } from "../../../../packages/shared/src/mesh-peers";
+import { meshLinkSummary } from "../../../../packages/shared/src/mesh-network";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
 import { Card, gitAccountLabel, GroupTitle } from "./accounts";
 import { SectionPage, type SectionProps } from "./parts";
-import { WorkspaceDatabaseSection } from "./workspace-database";
+import { createTab, TabbedPage } from "./tabs";
+import { CodeCard } from "./Profile";
+import { parseMeshLink } from "../lib/mesh";
+import { exportText, saveExport, savedText } from "../lib/exports";
+import { WorkspaceDatabaseHomeSection } from "./workspace-database-home";
 import { WorkspaceExtensions } from "./workspace-extensions";
 import { WorkspaceAutoModels } from "./workspace-auto-models";
 import { WorkspaceMcpServers } from "./workspace-mcp-servers";
@@ -35,6 +41,7 @@ import { ToolGroups } from "./workspace-tool-groups";
 import { BuildCaches } from "./workspace-build-caches";
 import { AttachmentSettings, CacheWarmingSettings, ChildSessionSettings, GitHubReachSettings, NetworkAccess, PackingSettings, TranscriptSettings } from "./workspace-options";
 import { WorkspaceMemorySettings } from "./workspace-memory";
+import { WorkspaceRelaysSection } from "./workspace-relays";
 import {
   connectionLabel, createWorkspaceConnections, DocumentSources, gitConnectionFor, gitProviderLabel, PushAccess, ReadAsControl, WorkspaceConnections,
 } from "./workspace-sources";
@@ -52,8 +59,10 @@ const assignableRoles = (owner: boolean): AssignableWorkspaceRole[] => assignabl
 export function Workspaces(props: SectionProps) {
   const data = useAppData();
   const creating = signal(false);
-  const workspace = () => data.workspaces().find(item => item.id === props.id);
-  effect(() => { if (!props.id) forgetWorkspaceTab(); });
+  const joining = signal(false);
+  const listed = () => data.workspaces().filter(item => !item.personal);
+  const workspace = () => listed().find(item => item.id === props.id);
+  effect(() => { if (!props.id) forgetTab("workspaces"); });
   const sheet = <NewWorkspaceSheet open={creating()} onClose={() => creating.set(false)} created={created => props.go({ name: "new", workspaceId: created.id })} />;
   const error = <Banner tone="danger" title="Unable to load workspaces" actions={<Button small variant="outline" label="Try again" onPress={data.refreshWorkspaces} />}>{data.workspacesError()}</Banner>;
   const back = () => (
@@ -71,17 +80,23 @@ export function Workspaces(props: SectionProps) {
               <If when={!data.workspacesLoading()} else={<Small>Loading…</Small>}><If when={data.workspacesError()} else={<EmptyState title="Workspace not found" />}>{error}</If></If>
             </SectionPage>
           }>
-          <Each of={[props.id!]} key={id => id}>{() => <WorkspaceDetail workspace={workspace()!} workspaceOf={workspace} go={props.go} back={back()} />}</Each>
+          <Each of={[props.id!]} key={id => id}>{() => <WorkspaceDetail workspace={workspace()!} workspaceOf={workspace} others={() => listed().filter(item => item.id !== props.id)} go={props.go} back={back()} />}</Each>
         </If>
       }>
       <SectionPage testID="settings-workspaces">
         <If when={!(data.workspacesLoading() && !data.workspaces().length)} else={<Small>Loading…</Small>}>
           <If when={!(data.workspacesError() && !data.workspaces().length)} else={error}>
-            <If when={data.workspaces().length > 0}
-              else={<EmptyState title="No workspaces yet" action={<Button variant="primary" icon="plus" label="New workspace" testID="new-workspace" onPress={() => creating.set(true)} />} />}>
-              <Section title="Workspaces" info="A shared home for your repositories, people, agents and sessions"
-                action={<Button small variant="outline" icon="plus" label="New workspace" testID="new-workspace" onPress={() => creating.set(true)} />}>
-                <Each of={data.workspaces()} key={item => item.id}>
+            <If when={listed().length > 0}
+              else={<EmptyState title="No workspaces yet" action={<>
+                <Button variant="primary" icon="plus" label="New workspace" testID="new-workspace" onPress={() => creating.set(true)} />
+                <Button variant="outline" icon="key" label="Join by a code" testID="join-workspace-open" onPress={() => joining.set(true)} />
+              </>} />}>
+              <Section title="Workspaces" info="A shared home for your people and sessions. Each is a log that every member's devices keep: its members, their roles, its name and its settings."
+                action={<>
+                  <Button small variant="outline" icon="key" label="Join by a code" testID="join-workspace-open" onPress={() => joining.set(true)} />
+                  <Button small variant="outline" icon="plus" label="New workspace" testID="new-workspace" onPress={() => creating.set(true)} />
+                </>}>
+                <Each of={listed()} key={item => item.id}>
                   {item => (
                     <Row testID={`workspace-${item().id}`} leading={<IdentityBadge name={item().name} id={item().id} />} title={item().name}
                       hint={roleLabel[workspaceRole(item(), session().user)]} chevron onPress={() => props.go({ name: "settings", section: "workspaces", id: item().id })} />
@@ -91,7 +106,7 @@ export function Workspaces(props: SectionProps) {
             </If>
           </If>
         </If>
-        <DeletedWorkspaces />
+        <JoinSheet open={joining()} close={() => joining.set(false)} go={props.go} />
         {sheet}
       </SectionPage>
     </If>
@@ -100,66 +115,12 @@ export function Workspaces(props: SectionProps) {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function DeletedWorkspaces() {
-  const data = useAppData();
-  const deleted = createResource<{ workspaces: DeletedWorkspace[] }>(() => "/api/deleted-workspaces");
-  const action = createAction();
-  const path = (item: DeletedWorkspace) => `/api/deleted-workspaces/${segment(item.id)}`;
-  function restore(item: DeletedWorkspace) {
-    if (action.busy()) return;
-    void action.run(async () => {
-      await session().api(`${path(item)}/restore`, { method: "POST" });
-      deleted.refresh();
-      await data.refreshWorkspaces();
-    }, `${item.name} restored, with its members and sessions.`);
-  }
-  async function purge(item: DeletedWorkspace) {
-    if (action.busy() || item.sessions > 0) return;
-    if (!await confirm({ title: `Delete ${item.name} for good?`, confirmLabel: "Delete for good", destructive: true,
-      message: `${item.name} and its settings, members, sources, models and schedules are erased. This can't be undone.` })) return;
-    void action.run(async () => {
-      await session().api(path(item), { method: "DELETE" });
-      deleted.refresh();
-    }, `${item.name} deleted for good.`);
-  }
-  return (
-    <If when={(deleted.data()?.workspaces.length ?? 0) > 0 || action.notice() || action.error()}>
-      <Section title="Deleted workspaces" testID="deleted-workspaces"
-        info="Workspaces you deleted. No one reaches them or their sessions until you restore them, with their members, sessions and settings. One without sessions can also be deleted for good.">
-        <Each of={deleted.data()?.workspaces ?? []} key={item => item.id}>
-          {item => (
-            <Row testID={`deleted-workspace-${item().id}`} leading={<IdentityBadge name={item().name} id={item().id} />} title={item().name}
-              hint={`Deleted ${relativeTime(item().deletedAt)} · ${plural(item().members, "member", "members")} · ${plural(item().sessions, "session", "sessions")}`}
-              trailing={<>
-                <Button small variant="outline" icon="refresh" label="Restore" testID={`deleted-workspace-restore-${item().id}`} disabled={action.busy()}
-                  onPress={() => restore(item())} />
-                <If when={item().sessions === 0}>
-                  <Button small variant="ghost" icon="trash" label="Delete for good" testID={`deleted-workspace-purge-${item().id}`} disabled={action.busy()}
-                    onPress={() => void purge(item())} />
-                </If>
-              </>} />
-          )}
-        </Each>
-        <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
-      </Section>
-    </If>
-  );
-}
-
-function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Workspace | undefined; go: SectionProps["go"]; back: JSX.Element }) {
+function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Workspace | undefined; others: () => Workspace[]; go: SectionProps["go"]; back: JSX.Element }) {
   const workspace = () => props.workspaceOf() ?? props.workspace;
   const user = () => session().user;
   const role = () => workspaceRole(workspace(), user());
   const admin = () => role() === "owner" || role() === "admin";
-  const tab = signal<WorkspaceTab>("overview");
-  effect(() => {
-    const wanted = takeWorkspaceTab(untracked(workspace).id);
-    if (wanted) tab.set(wanted);
-  });
-  effect(() => {
-    const shown = tab();
-    untracked(() => shownWorkspaceTab.set({ workspaceId: workspace().id, tab: shown }));
-  });
+  const tab = createTab<WorkspaceTab>("workspaces", () => workspace().id, workspaceTabs);
   const repositories = createResource<WorkspaceRepositoryList>(() => `/api/workspaces/${segment(workspace().id)}/repositories`);
   const sources = createResource<WorkspaceSourceList>(() => `/api/workspaces/${segment(workspace().id)}/sources`);
   const connections = createWorkspaceConnections(() => workspace().id);
@@ -171,16 +132,8 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <If when={admin()}><Presets workspace={workspace()} /></If>
       <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
       <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
-      <If when={admin()}>
-        <Section title="Data export" info={<View style={{ gap: 8 }}>
-          <Note>Downloads this workspace as JSON: its settings, members, models, published agents, repositories, push access, session database connection and activity, with your own sessions in full and the records of every other session, which owners and admins manage.</Note>
-          <Note>Secrets are never included, and a session's conversation is in its backups. The workspace owner can import exports into the workspace's session database.</Note>
-        </View>}>
-          <Row title="Workspace data" hint={opensServerPages ? "JSON, without secrets" : "JSON, without secrets. Download it from Pikibun on the web"}
-            trailing={opensServerPages ? <Button small variant="outline" label="Export" onPress={() => openServerLink(`/api/workspaces/${segment(workspace().id)}/export`)} /> : undefined} />
-        </Section>
-      </If>
-      <DangerZone workspace={workspace()} role={role()} go={props.go} />
+      <WorkspaceExport workspace={workspace()} />
+      <Leaving workspace={workspace()} go={props.go} />
     </>
   );
   const sourcesTab = () => (
@@ -202,8 +155,12 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <GitHubReachSettings workspace={workspace()} />
       <ChildSessionSettings workspace={workspace()} admin={admin()} />
       <WorkspaceMemorySettings workspace={workspace()} />
-      <WorkspaceExtensions workspace={workspace()} />
       <WorkspaceAutoModels workspace={workspace()} />
+    </>
+  );
+  const tools = () => (
+    <>
+      <WorkspaceExtensions workspace={workspace()} />
       <WorkspaceMcpServers workspace={workspace()} go={props.go} />
       <ToolGroups workspace={workspace()} owner={role() === "owner"} />
     </>
@@ -216,35 +173,55 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <CacheWarmingSettings workspace={workspace()} admin={admin()} />
       <BuildCaches workspace={workspace()} />
       <PackingSettings workspace={workspace()} admin={admin()} />
-      <WorkspaceDatabaseSection workspace={workspace()} owner={role() === "owner"} />
+      <WorkspaceDatabaseHomeSection workspace={workspace()} />
     </>
   );
-  const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, sessions };
-  return (
-    <View testID="settings-workspaces" style={{ flex: 1 }}>
-      <View style={{ paddingTop: 16, borderBottomWidth: 1, borderColor: palette().border }}>
-        <View style={{ width: "100%", maxWidth: layout.content, alignSelf: "center", gap: 10, paddingHorizontal: 24, paddingBottom: 12 }}>
-          {props.back}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <IdentityBadge name={workspace().name} id={workspace().id} />
-            <Text role="header" testID="workspace-title" style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.medium, color: palette().text }}>{workspace().name}</Text>
-            <If when={canCreateSessions(role())}>
-              <Button small variant="outline" icon="plus" label="New session" testID="workspace-new-session" onPress={() => props.go({ name: "new", workspaceId: workspace().id })} />
-            </If>
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", minHeight: control.small }}>
-            <Scroll horizontal scrollbar={false} style={{ flex: 1 }}>
-              <Segmented<WorkspaceTab> small testID="workspace-tabs" value={tab()} onChange={value => tab.set(value)}
-                options={workspaceTabs.map(item => ({ value: item.value, label: item.label }))} />
-            </Scroll>
-          </View>
-          <Small testID="workspace-tab-hint">{workspaceTabs.find(item => item.value === tab())!.hint}</Small>
+  const network = () => (
+    <>
+      <NetworkSection workspace={workspace()} owner={role() === "owner"} />
+      <WorkspaceRelaysSection workspace={workspace()} />
+    </>
+  );
+  const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, tools, sessions, network };
+  const switchTo = (id: string) => props.go({ name: "settings", section: "workspaces", id, ...(tab() !== "overview" ? { tab: tab() } : {}) });
+  const header = (
+    <>
+      {props.back}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <IdentityBadge name={workspace().name} id={workspace().id} />
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Text role="header" testID="workspace-title" style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.medium, color: palette().text }}>{workspace().name}</Text>
+          <If when={props.others().length}>
+            <DropdownMenu label="Switch workspace" icon="chevron-down" testID="workspace-switch"
+              items={props.others().map(other => ({ label: other.name, testID: `workspace-switch-${other.id}`, onSelect: () => switchTo(other.id) }))} />
+          </If>
         </View>
+        <If when={canCreateSessions(role())}>
+          <Button small variant="outline" icon="plus" label="New session" testID="workspace-new-session" onPress={() => props.go({ name: "new", workspaceId: workspace().id })} />
+        </If>
       </View>
-      <Each of={[tab()]} key={value => value}>
-        {current => <SectionPage testID={`workspace-tab-${current()}`}>{pages[current()]()}</SectionPage>}
-      </Each>
-    </View>
+    </>
+  );
+  return <TabbedPage tab={tab} tabs={workspaceTabs} pages={pages} prefix="workspace" testID="settings-workspaces" header={header} />;
+}
+
+function WorkspaceExport(props: { workspace: Workspace }) {
+  const action = createAction();
+  const saved = signal("");
+  const run = () => void action.run(async () => {
+    const made = await session().api<{ export: unknown; name: string }>(`/api/workspaces/${segment(props.workspace.id)}/export`);
+    saved.set(savedText(await saveExport(made.name, exportText(made.export))));
+  }, () => saved());
+  return (
+    <Section title="Data export" testID="workspace-export" info={<View style={{ gap: 8 }}>
+      <Note>Saves this workspace as one JSON file, made on this device: its members and their roles and devices, its settings, what its members offer it and the answers, the history of its log, and the sessions each of its members' hosts lists, as this device keeps and reaches them now.</Note>
+      <Note>A host that is off is named in it with no sessions. A session's conversation is in that session's own export. Nothing in it is a secret, and every member reads all of it already.</Note>
+      <Note>pikibun mesh import founds a new workspace from it, with its settings and extensions: members join that one by a code each.</Note>
+    </View>}>
+      <Row leading={<Icon name="archive" size={16} color={palette().muted} />} title="Workspace data" hint={action.busy() ? "Asking its hosts…" : "JSON, without secrets"}
+        trailing={<Button small variant="outline" label="Export" testID="workspace-export-button" disabled={action.busy()} onPress={run} />} />
+      <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
+    </Section>
   );
 }
 
@@ -286,34 +263,6 @@ function General(props: { workspace: Workspace; admin: boolean; role: WorkspaceR
         <Feedback error={action.error()} />
       </FormSheet>
     </Section>
-  );
-}
-
-function DangerZone(props: { workspace: Workspace; role: WorkspaceRole; go: SectionProps["go"] }) {
-  const data = useAppData();
-  const deletion = createAction();
-  const deletable = () => props.role === "owner" && !props.workspace.personal;
-  async function remove() {
-    if (deletion.busy() || !deletable()) return;
-    if (!await confirm({ title: `Delete ${props.workspace.name}?`, confirmLabel: "Delete workspace", destructive: true,
-      message: `Everyone in ${props.workspace.name}, you included, loses it at once: its sessions, settings, hosts and schedules. Nothing in it is erased, and you can restore it, with its members and sessions, from Deleted workspaces.` })) return;
-    const workspaceId = props.workspace.id;
-    const deleted = await deletion.run(async () => {
-      await session().api(`/api/workspaces/${segment(workspaceId)}`, { method: "DELETE" });
-    });
-    if (!deleted) return;
-    props.go({ name: "settings", section: "workspaces" });
-    void data.refreshWorkspaces();
-  }
-  return (
-    <If when={deletable()}>
-      <Section title="Danger zone" testID="workspace-danger">
-        <Row title="Delete workspace" hint="Everyone loses it; you can restore it later"
-          trailing={<Button small variant="danger" icon="trash" label={deletion.busy() ? "Deleting…" : "Delete…"} testID="workspace-delete" disabled={deletion.busy()}
-            onPress={() => void remove()} />} />
-        <If when={deletion.error()}><CardBody><Feedback error={deletion.error()} /></CardBody></If>
-      </Section>
-    </If>
   );
 }
 
@@ -440,7 +389,7 @@ function Repositories(props: {
           <Banner tone="danger" title="Unable to load Git accounts" actions={<Button small variant="outline" label="Try again" onPress={accounts.refresh} />}>{accounts.error()}</Banner>
         </If>
         <If when={props.admin && accounts.data() && !accounts.data()!.accounts.length && !gitConnections().length}>
-          <Banner tone="warning" title="No Git accounts connected" actions={<Button small variant="outline" label="Open profile" onPress={() => props.go({ name: "settings", section: "profile" })} />}>
+          <Banner tone="warning" title="No Git accounts connected" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "settings", section: "profile", tab: "accounts" })} />}>
             Connect GitHub or add a Git account in Settings → Profile before choosing repositories.
           </Banner>
         </If>
@@ -593,43 +542,108 @@ function RepositoryPicker(props: { open: boolean; workspace: Workspace; accounts
       </If>
       <If when={listed() && resource.error()}>
         <Note>Review your Git accounts and repository access, then retry. An owner or admin with access can also configure this workspace</Note>
-        <View style={{ flexDirection: "row" }}><Button small variant="ghost" label="Open profile" onPress={() => { props.close(); props.go({ name: "settings", section: "profile" }); }} /></View>
+        <View style={{ flexDirection: "row" }}><Button small variant="ghost" label="Open Accounts" onPress={() => { props.close(); props.go({ name: "settings", section: "profile", tab: "accounts" }); }} /></View>
       </If>
       <Feedback error={action.error()} />
     </FormSheet>
   );
 }
 
+function JoinSheet(props: { open: boolean; close: () => void; go: SectionProps["go"] }) {
+  const data = useAppData();
+  const typed = signal("");
+  const asking = createAction();
+  const asked = signal("");
+  const found = () => parseMeshLink(typed());
+  const network = () => typed().trim().startsWith("mesh-network1.");
+  const usable = () => found()?.kind === "join" || network();
+  const join = () => {
+    if (network()) {
+      void asking.run(async () => {
+        const answer = await session().api<{ state: "waiting" | "admitted" | "refused"; workspaceId: string }>("/api/workspaces/ask", { method: "POST", body: { link: typed().trim() } });
+        if (answer.state !== "admitted") {
+          asked.set(answer.state === "waiting" ? "Asked to join. An owner or admin answers: come back and continue with the same link to learn the answer." : "An owner or admin of that workspace refused your request.");
+          return;
+        }
+        await data.refreshWorkspaces();
+        typed.set("");
+        asked.set("");
+        props.close();
+        props.go({ name: "settings", section: "workspaces", id: answer.workspaceId });
+      });
+      return;
+    }
+    const link = found();
+    if (!link || link.kind !== "join") return;
+    typed.set("");
+    props.close();
+    props.go({ name: "join", token: link.code });
+  };
+  return (
+    <FormSheet open={props.open} title="Join a workspace" onClose={props.close} testID="join-workspace-sheet"
+      footer={<>
+        <Button label="Cancel" onPress={props.close} />
+        <Button variant="primary" label={asking.busy() ? "Asking…" : network() ? "Ask to join" : "Continue"} testID="join-workspace-continue" disabled={!usable() || asking.busy()} onPress={join} />
+      </>}>
+      <Field label="Invitation" hint="An owner or admin of the workspace shows it: a code, its link, or the network's link to ask to join by"
+        error={typed().trim() && !usable() ? (found()?.kind === "enrol" ? "That code enrols a device, not a member" : "That isn't an invitation: copy all of it") : undefined}>
+        <TextField monospace testID="join-workspace-code" value={typed()} onChange={value => { typed.set(value); asked.set(""); }} placeholder="Code or link" autoFocus onSubmit={join} />
+      </Field>
+      <Feedback error={asking.error()} notice={asked()} />
+    </FormSheet>
+  );
+}
+
 function Members(props: { workspace: Workspace; admin: boolean; owner: boolean }) {
   const path = () => `/api/workspaces/${segment(props.workspace.id)}/members`;
-  const resource = createResource<{ members: WorkspaceMember[] }>(path);
-  const adding = signal(false);
+  const resource = createResource<{ members: MeshMember[] }>(path, 15_000);
+  const inviting = signal(false);
+  const role = signal<AssignableWorkspaceRole>("member");
+  const code = signal<{ code: string; expiresAt: string; role: AssignableWorkspaceRole } | null>(null);
   const changing = signal<WorkspaceMember | null>(null);
   const action = createAction();
-  async function remove(member: WorkspaceMember) {
-    if (!await confirm({ title: "Remove member", message: `Remove ${usernameWithId(memberPerson(member))} from this workspace?`, confirmLabel: "Remove", destructive: true })) return;
+  const notice = signal("");
+  async function remove(member: MeshMember) {
+    if (!await confirm({ title: "Remove member", confirmLabel: "Remove", destructive: true,
+      message: `Remove ${member.displayName} from this workspace? Each host stops answering them when it hears of it; one that is off learns of it when it next syncs, and until then still does.` })) return;
     void action.run(async () => {
-      await session().api(`${path()}/${segment(member.userId)}`, { method: "DELETE" });
+      const answer = await session().api<MeshTold>(`${path()}/${segment(member.userId)}`, { method: "DELETE" });
+      notice.set(`${member.displayName} was removed. ${toldText(answer.told)}`);
       resource.refresh();
-    }, "Membership removed.");
+    });
   }
+  const invite = () => void action.run(async () => {
+    notice.set("");
+    const made = await session().api<{ code: string; expiresAt: string }>(`/api/workspaces/${segment(props.workspace.id)}/invitations`, { method: "POST", body: { role: role() } });
+    code.set({ ...made, role: role() });
+    inviting.set(false);
+  });
   return (
     <>
       <Section title="Members" testID="workspace-members" info={<View style={{ gap: 8 }}>
         <If when={!props.admin}><Note>Only workspace owners and admins can manage membership.</Note></If>
         <Note>Every role can follow every session in the workspace, which shows prompts, tool output and repository content in the transcript.</Note>
-        <Note>Viewer: follows them read-only and can't start sessions, whatever a session grants. Member: starts sessions, and follows other people's read-only unless they grant more. Collaborator: starts sessions, and sends messages to any session in the workspace. Admin: a collaborator who also manages the workspace and every session in it. Only the owner manages admins.</Note>
-        <Note>Membership never grants GitHub access, tool execution, or use of anyone's private Pi host.</Note>
-      </View>} action={props.admin ? <Button small variant="outline" icon="plus" label="Add member" testID="add-member" onPress={() => adding.set(true)} /> : undefined}>
+        <Note>Viewer: follows them read-only and can't start sessions, whatever a session grants. Member: starts sessions, and follows other people's read-only unless they grant more. Collaborator: starts sessions, and sends messages to any session. Admin: a collaborator who manages members below admin and the workspace's settings. Owner: manages admins too.</Note>
+        <Note>Nobody changes an equal or a senior. A member reads the names and devices of the others, and every host in the workspace decides from its own copy of this list.</Note>
+      </View>} action={props.admin && !code() ? <Button small variant="outline" icon="key" label="Invite" testID="invite-member" onPress={() => inviting.set(true)} /> : undefined}>
+        <If when={code()}>
+          {current => (
+            <CodeCard testID="invitation" kind="join" code={current().code} expiresAt={current().expiresAt}
+              what={`Give this to the one person you are inviting as ${current().role === "admin" ? "an" : "a"} ${current().role}. They open its link, scan it, or paste the code under Settings → Workspaces → Join by a code; a host joins with pikibun mesh join.`}
+              warning="Whoever uses it first becomes that member."
+              onUsed={() => { code.set(null); notice.set("Someone joined with the invitation."); resource.refresh(); }} onClose={() => code.set(null)} />
+          )}
+        </If>
         <ResourceState inline loading={resource.loading() && !resource.data()} error={resource.error()} retry={resource.refresh}>
           <If when={resource.data()?.members.length} else={<CardBody><Small>No members to display</Small></CardBody>}>
             <Each of={resource.data()?.members ?? []} key={member => member.userId}>
               {member => {
                 const name = () => member().displayName || username(memberPerson(member()));
                 return (
-                  <Row leading={<IdentityBadge name={name()} id={member().userId} />} title={name()} hint={usernameWithId(memberPerson(member()))} trailing={<>
+                  <Row testID={`member-${name()}`} leading={<IdentityBadge name={name()} id={member().userId} />} title={`${name()}${member().you ? " (you)" : ""}`}
+                    hint={`${plural(member().devices, "device", "devices")} · ${shortId(member().userId)}${member().unconfirmed ? ` · stepped down from ${member().unconfirmed}, not yet confirmed` : ""}`} trailing={<>
                     <Badge tone={member().role === "owner" || member().role === "admin" ? "success" : "neutral"}>{roleLabel[member().role]}</Badge>
-                    <If when={props.admin && member().userId !== props.workspace.ownerId && (props.owner || adminManagedRoles.includes(member().role))}>
+                    <If when={props.admin && !member().you && member().userId !== props.workspace.ownerId && (props.owner || adminManagedRoles.includes(member().role))}>
                       <DropdownMenu label={`Actions for ${name()}`} items={[
                         { label: "Change role", icon: "shield", disabled: action.busy(), onSelect: () => changing.set(member()) },
                         { label: "Remove", icon: "trash", destructive: true, disabled: action.busy(), onSelect: () => void remove(member()) },
@@ -641,12 +655,20 @@ function Members(props: { workspace: Workspace; admin: boolean; owner: boolean }
             </Each>
           </If>
         </ResourceState>
-        <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
+        <If when={action.error() || notice()}><CardBody><Feedback error={action.error()} notice={notice()} /></CardBody></If>
       </Section>
       <If when={props.admin}>
-        <InviteLink workspace={props.workspace} />
-        <PendingMembers workspace={props.workspace} owner={props.owner} accepted={resource.refresh} />
-        <AddMember open={adding()} path={path()} owner={props.owner} close={() => adding.set(false)} saved={resource.refresh} />
+        <FormSheet open={inviting()} title="Invite someone" onClose={() => { if (!action.busy()) inviting.set(false); }} testID="invite-sheet"
+          footer={<>
+            <Button label="Cancel" disabled={action.busy()} onPress={() => inviting.set(false)} />
+            <Button variant="primary" label={action.busy() ? "Making the code…" : "Show a code"} testID="invite-show" disabled={action.busy()} onPress={invite} />
+          </>}>
+          <Note>An invitation is a code for one person. It works once, for fifteen minutes, and this device answers for it, so keep Pikibun open here until they have joined.</Note>
+          <Field label="Role" hint={roleHint[role()]}>
+            <Select<AssignableWorkspaceRole> label="Role" value={role()} onChange={value => role.set(value)} options={assignableRoles(props.owner).map(item => ({ value: item, label: roleLabel[item] }))} />
+          </Field>
+          <Feedback error={action.error()} />
+        </FormSheet>
         <If when={changing()}>
           {member => <ChangeRole member={member()} path={path()} owner={props.owner} close={() => changing.set(null)} saved={resource.refresh} />}
         </If>
@@ -655,100 +677,185 @@ function Members(props: { workspace: Workspace; admin: boolean; owner: boolean }
   );
 }
 
-function InviteLink(props: { workspace: Workspace }) {
-  const path = () => `/api/workspaces/${segment(props.workspace.id)}/invite-link`;
-  const resource = createResource<{ link: WorkspaceInviteLink | null }>(path);
+const peerLabel: Record<PeerState, string> = { inactive: "Turned off", deleted: "Deleted" };
+const kindLabel: Record<string, string> = { host: "Host", app: "App", browser: "Browser" };
+
+function NetworkSection(props: { workspace: Workspace; owner: boolean }) {
+  const base = () => `/api/workspaces/${segment(props.workspace.id)}/network`;
+  const resource = createResource<{ network: ConsoleNetwork }>(base, 15_000);
+  const members = createResource<{ members: MeshMember[] }>(() => `/api/workspaces/${segment(props.workspace.id)}/members`, 15_000);
+  const waiting = signal<ConsoleJoinRequests | null>(null);
+  const link = signal("");
+  const admitAs = signal<AssignableWorkspaceRole>("member");
   const action = createAction();
-  const link = () => resource.data()?.link;
-  function create() {
-    if (action.busy()) return;
+  const notice = signal("");
+  const network = () => resource.data()?.network;
+  const connections = createConnections(() => `/api/workspaces/${segment(props.workspace.id)}/connectors`);
+  const hostOf = (device: string) => connections.data()?.connectors.find(item => item.id === device) as MeshHost | undefined;
+  const reach = (device: ConsoleNetworkDevice): string => {
+    if (device.kind !== "host") return "Dials out: only a host is reached";
+    const found = hostOf(device.device);
+    if (!found) return connections.loading() ? "Checking…" : "Not reached from here";
+    if (found.online) return `Online${found.mesh?.link ? ` · ${meshLinkSummary(found.mesh.link)}` : ""}`;
+    return found.mesh?.state === "asking" ? "Checking…" : found.mesh?.state === "unaddressed" ? "Hasn't said where it is reached" : found.mesh?.state === "refused" ? "Answers, but refused this device" : "Offline";
+  };
+  const reachTone = (device: ConsoleNetworkDevice): Tone => {
+    const found = device.kind === "host" ? hostOf(device.device) : undefined;
+    return found?.online ? "success" : found?.mesh?.state === "unreachable" ? "danger" : found ? "warning" : "neutral";
+  };
+  const names = () => new Map((members.data()?.members ?? []).map(member => [member.userId, member.displayName || shortId(member.userId)]));
+  const nameOf = (person: string) => names().get(person) ?? shortId(person);
+  const sharedText = (device: ConsoleNetworkDevice): string => device.shared
+    ? ` · Listed by ${device.shared.map(item => `${nameOf(item.person)}, ${item.signed ? "where the key has signed" : "where it hasn't"}`).join("; ")} · ${device.holder ? `taken as ${nameOf(device.holder)}'s` : "taken as nobody's: an owner or admin removes the member who listed a key that isn't theirs"}`
+    : "";
+  const done = (said: string) => { notice.set(said); resource.refresh(); };
+  const setPeer = async (device: ConsoleNetworkDevice, state: PeerState | null) => {
+    if (state === "deleted" && !await confirm({ title: `Delete ${device.name}?`, confirmLabel: "Delete", destructive: true,
+      message: `${device.name} is deleted from ${props.workspace.name}: its hosts stop answering it here once they hear of it, until an owner or admin allows it again. Its person keeps it, and their other workspaces still answer it.` })) return;
     void action.run(async () => {
-      await session().api<{ link: WorkspaceInviteLink }>(path(), { method: "PUT" });
-      resource.refresh();
-    }, "Invite link created. Share it with the people you want to invite.");
-  }
-  async function turnOff(replace: boolean) {
-    if (action.busy()) return;
-    if (!await confirm(replace
-      ? { title: "Replace the invite link?", message: "The current link stops working at once, and a new one replaces it. People already waiting to join stay pending.", confirmLabel: "Replace link", destructive: true }
-      : { title: "Turn off the invite link?", message: "The link stops working at once, for everyone who has it. People already waiting to join stay pending until you accept or decline them. Turning the link on again creates a new link.", confirmLabel: "Turn off link", destructive: true })) return;
-    void action.run(async () => {
-      await session().api(path(), { method: "DELETE" });
-      if (replace) await session().api(path(), { method: "PUT" });
-      resource.refresh();
-    }, replace ? "Invite link replaced. The old link no longer works." : "Invite link turned off.");
-  }
+      const answer = await session().api<MeshTold>(`${base()}/devices/${segment(device.device)}`, { method: "PUT", body: { state } });
+      done(`${device.name} ${state === "inactive" ? "is turned off here" : state === "deleted" ? "is deleted from here" : "is on here again"}. ${toldText(answer.told)}`);
+    });
+  };
+  const takeRequests = (on: boolean) => void action.run(async () => {
+    const answer = await session().api<MeshTold>(`${base()}/requests`, { method: "PUT", body: { on } });
+    link.set("");
+    waiting.set(null);
+    done(`${on ? "Anyone with the workspace's link can now ask to join, and an owner or admin answers here." : "Nobody asks to join by the link now."} ${toldText(answer.told)}`);
+  });
+  const showLink = () => void action.run(async () => { link.set((await session().api<{ link: string }>(`${base()}/link`)).link); });
+  const check = () => void action.run(async () => {
+    const found = await session().api<ConsoleJoinRequests>(`${base()}/requests`);
+    waiting.set(found);
+    notice.set(found.requests.length ? "" : `Nobody is waiting to join. Asked ${found.answered} of ${found.asked} hosts of its owners and admins.`);
+  });
+  const asker = (request: ConsoleJoinRequest) => request.name ? `${request.name} (${shortId(request.person)})` : shortId(request.person);
+  const admit = (request: ConsoleJoinRequest) => void action.run(async () => {
+    const answer = await session().api<MeshTold>(`${base()}/requests/${segment(request.person)}`, { method: "POST", body: { role: admitAs() } });
+    waiting.set(null);
+    members.refresh();
+    done(`${asker(request)} joined as ${roleLabel[admitAs()].toLowerCase()}. ${toldText(answer.told)}`);
+  });
+  const refuse = (request: ConsoleJoinRequest) => void action.run(async () => {
+    await session().api(`${base()}/requests/${segment(request.person)}`, { method: "DELETE" });
+    const current = waiting();
+    waiting.set(current && { ...current, requests: current.requests.filter(item => item.person !== request.person) });
+    notice.set(`Refused ${asker(request)}: they learn it the next time they ask.`);
+  });
   return (
-    <Section title="Invite link" testID="workspace-invite" info={<View style={{ gap: 8 }}>
-      <Note>Share this link with anyone. When someone signed in to this Pikibun server opens it, they can ask to join, and appear under Pending members.</Note>
-      <Note>A pending member can't see or do anything in the workspace until an owner or admin accepts them with a role. Anyone with the link can ask, so only accept people you recognize.</Note>
-    </View>} action={link()
-      ? <DropdownMenu label="Invite link actions" items={[
-        { label: "Replace link", icon: "refresh", disabled: action.busy(), onSelect: () => void turnOff(true) },
-        { label: "Turn off link", icon: "trash", destructive: true, disabled: action.busy(), onSelect: () => void turnOff(false) },
-      ]} />
-      : resource.data() ? <Button small variant="outline" icon="plus" label="Create link" disabled={action.busy()} onPress={create} /> : undefined}>
+    <Section title="Network" testID="workspace-mesh-network" info={<View style={{ gap: 8 }}>
+      <Note>A workspace is a network, named by its ID. Its devices are its members' devices, which their own logs list.</Note>
+      <Note>Anyone can list a key in their own log, but only the key itself signs in a log it is in. Where more than one member's log lists a key, it is the device of the member in whose log the key has signed, and nobody's where it has signed in none of them or in more than one: the list says who lists it and where it has signed, so an owner or admin knows whom to remove.</Note>
+      <Note>An owner or admin turns a device off in it, or deletes it from it: its hosts stop answering it here once they hear of it. Only someone above the device's person does: an admin for a collaborator's, a member's or a viewer's, an owner for an admin's. Only its person removes it from their devices.</Note>
+      <Note>With requests to join on, anyone with the workspace's link asks to join, and an owner or admin lets them in or refuses. The link isn't secret and lets nobody in by itself.</Note>
+    </View>}>
+      <Row title="Network ID" hint={props.workspace.id} selectableHint trailing={<CopyButton value={props.workspace.id} label="Copy ID" />} />
       <ResourceState inline loading={resource.loading() && !resource.data()} error={resource.error()} retry={resource.refresh}>
-        <If when={link()} else={<CardBody><Small>No invite link. Create one to let people ask to join</Small></CardBody>}>
-          {current => (
+        <If when={network()?.manages}>
+          <Row title="Requests to join" hint={network()?.joinRequests ? "Anyone with the link asks, and an owner or admin answers" : "Off: people join by an invitation only"} trailing={<>
+            <If when={network()?.joinRequests}>
+              <Button small variant="outline" label="Link" testID="network-link" disabled={action.busy()} onPress={showLink} />
+              <Button small variant="outline" label="Who waits" testID="network-requests" disabled={action.busy()} onPress={check} />
+            </If>
+            <Button small variant="outline" label={network()?.joinRequests ? "Turn off" : "Turn on"} testID="network-requests-toggle" disabled={action.busy()} onPress={() => takeRequests(!network()?.joinRequests)} />
+          </>} />
+          <If when={link()}>{value => <CardBody><Field label="Link to ask to join" hint="On a host: pikibun mesh join followed by the link"><CopyField testID="network-link-value" value={value()} label="Copy link" /></Field></CardBody>}</If>
+          <If when={waiting()?.requests.length}>
             <CardBody>
-              <Field label="Invite link" hint={`Created ${relativeTime(current().createdAt)}. Anyone who opens it can ask to join`}><CopyField value={current().url} label="Copy invite link" /></Field>
+              <Field label="Admit as" hint={roleHint[admitAs()]}>
+                <Select<AssignableWorkspaceRole> label="Admit as" value={admitAs()} onChange={value => admitAs.set(value)} options={assignableRoles(props.owner).map(item => ({ value: item, label: roleLabel[item] }))} />
+              </Field>
             </CardBody>
-          )}
+            <Each of={waiting()?.requests ?? []} key={request => request.person}>
+              {request => (
+                <Row testID={`network-request-${request().person}`} leading={<IdentityBadge name={request().name ?? request().person} id={request().person} />} title={asker(request())}
+                  hint={`${request().name ? "A name they chose, not verified · " : ""}Asked ${new Date(request().at).toLocaleString()} from device ${shortId(request().device)}`} trailing={<>
+                    <Button small variant="primary" label="Admit" disabled={action.busy()} onPress={() => admit(request())} />
+                    <Button small variant="outline" label="Refuse" disabled={action.busy()} onPress={() => refuse(request())} />
+                  </>} />
+              )}
+            </Each>
+          </If>
         </If>
+        <Each of={network()?.devices ?? []} key={device => `${device.person}:${device.device}`}>
+          {device => (
+            <Row testID={`network-device-${device().name}`} title={device().name}
+              leading={<StatusDot tone={reachTone(device())} label={reach(device())} testID={`network-device-${device().name}-status`} />}
+              hint={`${reach(device())} · ${kindLabel[device().kind] ?? device().kind} · ${nameOf(device().person)} · ${shortId(device().device)}${device().set ? " · a change by someone not above its person, which hosts ignore" : ""}${sharedText(device())}`} trailing={<>
+                <If when={device().state}>{state => <Badge tone="danger">{peerLabel[state()]}</Badge>}</If>
+                <If when={device().changeable}>
+                  <DropdownMenu label={`Actions for ${device().name}`} items={device().state ? [
+                    { label: device().state === "deleted" ? "Allow again" : "Turn on", icon: "check", disabled: action.busy(), onSelect: () => void setPeer(device(), null) },
+                  ] : [
+                    { label: "Turn off here", icon: "shield", disabled: action.busy(), onSelect: () => void setPeer(device(), "inactive") },
+                    { label: "Delete from here", icon: "trash", destructive: true, disabled: action.busy(), onSelect: () => void setPeer(device(), "deleted") },
+                  ]} />
+                </If>
+              </>} />
+          )}
+        </Each>
       </ResourceState>
-      <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
+      <If when={action.error() || notice()}><CardBody><Feedback error={action.error()} notice={notice()} /></CardBody></If>
     </Section>
   );
 }
 
-function PendingMembers(props: { workspace: Workspace; owner: boolean; accepted: () => void }) {
-  const path = () => `/api/workspaces/${segment(props.workspace.id)}/join-requests`;
-  const resource = createResource<{ requests: WorkspaceJoinRequest[] }>(path);
+function Leaving(props: { workspace: Workspace; go: SectionProps["go"] }) {
+  const data = useAppData();
   const action = createAction();
-  const roles = signal<Record<string, AssignableWorkspaceRole>>({});
-  const requests = () => resource.data()?.requests ?? [];
-  function accept(request: WorkspaceJoinRequest, name: string) {
+  const mine = () => props.workspace as MeshWorkspace;
+  const members = createResource<{ members: MeshMember[] }>(() => (mine().first ? `/api/workspaces/${segment(props.workspace.id)}/members` : null));
+  const heir = signal("");
+  const others = () => (members.data()?.members ?? []).filter(member => !member.you);
+  const leave = async () => {
     if (action.busy()) return;
-    const role = roles()[request.userId] ?? "member";
-    void action.run(async () => {
-      await session().api(`${path()}/${segment(request.userId)}/accept`, { method: "POST", body: { role } });
-      resource.refresh();
-      props.accepted();
-    }, `${name} joined as ${roleLabel[role].toLowerCase()}.`);
-  }
-  async function decline(request: WorkspaceJoinRequest, name: string) {
-    if (action.busy()) return;
-    if (!await confirm({ title: "Decline request", message: `Decline ${name}'s request to join? They can ask again while they have a working invite link.`, confirmLabel: "Decline", destructive: true })) return;
-    void action.run(async () => {
-      await session().api(`${path()}/${segment(request.userId)}`, { method: "DELETE" });
-      resource.refresh();
-    }, "Request declined.");
-  }
+    if (!await confirm({ title: `Leave ${props.workspace.name}?`, confirmLabel: "Leave workspace", destructive: true,
+      message: "You stop being a member: its hosts stop answering you once they hear of it. An owner or admin invites you again if you want to come back." })) return;
+    const left = await action.run(async () => { await session().api(`/api/workspaces/${segment(props.workspace.id)}/members/${segment(session().user.id)}`, { method: "DELETE" }); });
+    if (!left) return;
+    props.go({ name: "settings", section: "workspaces" });
+    void data.refreshWorkspaces();
+  };
+  const handOver = async () => {
+    const member = others().find(item => item.userId === heir());
+    if (action.busy() || !member) return;
+    if (!await confirm({ title: `Hand ${props.workspace.name} to ${member.displayName}?`, confirmLabel: "Hand over", destructive: true,
+      message: `${member.displayName} becomes its first owner, whom nobody removes, and you stay as an admin. The workspace continues as a new log, which its hosts and members follow; this can't be taken back.` })) return;
+    const handed = await action.run(async () => {
+      await session().api(`/api/workspaces/${segment(props.workspace.id)}/hand-over`, { method: "POST", body: { member: member.userId, former: "admin" } });
+      await data.refreshWorkspaces();
+    });
+    if (handed) props.go({ name: "settings", section: "workspaces" });
+  };
+  const follow = (successor: string) => void action.run(async () => {
+    await session().api(`/api/workspaces/${segment(props.workspace.id)}/follow`, { method: "PUT", body: { successor } });
+    await data.refreshWorkspaces();
+  });
   return (
-    <Section title="Pending members" testID="workspace-pending" info="People who asked to join through the invite link. Choose a role and accept them, or decline. Until then they can't see or do anything in the workspace."
-      action={<IconButton icon="refresh" label="Refresh pending members" size={28} disabled={resource.loading()} onPress={resource.refresh} />}>
-      <ResourceState inline loading={resource.loading() && !resource.data()} error={resource.error()} retry={resource.refresh}>
-        <If when={requests().length} else={<CardBody><Small>Nobody is waiting to join</Small></CardBody>}>
-          <Each of={requests()} key={request => request.userId}>
-            {request => {
-              const person = () => memberPerson({ ...request(), role: "member" });
-              const name = () => request().displayName || username(person());
-              const role = () => roles()[request().userId] ?? "member";
-              return (
-                <Row leading={<IdentityBadge name={name()} id={request().userId} />} title={name()} hint={`${usernameWithId(person())} · asked ${relativeTime(request().createdAt)}`} trailing={<>
-                  <Select<AssignableWorkspaceRole> compact label={`Role for ${name()}`} value={role()} disabled={action.busy()}
-                    options={assignableRoles(props.owner).map(item => ({ value: item, label: roleLabel[item], hint: roleHint[item] }))}
-                    onChange={value => roles.update(current => ({ ...current, [request().userId]: value }))} />
-                  <Button small variant="outline" label="Accept" disabled={action.busy()} onPress={() => accept(request(), name())} />
-                  <Button small variant="ghost" label="Decline" disabled={action.busy()} onPress={() => void decline(request(), name())} />
-                </>} />
-              );
-            }}
-          </Each>
-        </If>
-      </ResourceState>
-      <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
+    <Section title={mine().first ? "Hand over" : "Leave"} testID="workspace-leaving"
+      info="Nobody deletes a workspace: it is a log that every member's devices keep. A member leaves it. Its first owner, whom nothing removes, hands it to another member.">
+      <If when={mine().successors?.length}>
+        <CardBody>
+          <Banner tone="warning" title="This workspace was handed over twice">Its first owner named more than one log it continues as, which only a key used twice does. Choose the one this device follows.</Banner>
+        </CardBody>
+        <Each of={mine().successors ?? []} key={id => id}>
+          {id => <Row title={`Continues as ${shortId(id())}`} trailing={<Button small variant="outline" label="Follow" disabled={action.busy()} onPress={() => follow(id())} />} />}
+        </Each>
+      </If>
+      <If when={mine().first}
+        else={<Row title="Leave workspace" hint="You stop being a member"
+          trailing={<Button small variant="danger" label={action.busy() ? "Leaving…" : "Leave…"} testID="workspace-leave" disabled={action.busy()} onPress={() => void leave()} />} />}>
+        <CardBody>
+          <Field label="Hand this workspace to" hint={others().length ? "They become its first owner, and you stay as an admin" : "Invite someone first: a workspace is handed to one of its members"}>
+            <Select<string> label="Member" value={heir()} onChange={value => heir.set(value)} disabled={action.busy() || !others().length}
+              options={[{ value: "", label: "Choose a member" }, ...others().map(member => ({ value: member.userId, label: `${member.displayName} (${roleLabel[member.role]})` }))]} />
+          </Field>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+            <Button small variant="danger" label={action.busy() ? "Handing over…" : "Hand over…"} testID="workspace-hand-over" disabled={action.busy() || !heir()} onPress={() => void handOver()} />
+          </View>
+        </CardBody>
+      </If>
+      <If when={action.error()}><CardBody><Feedback error={action.error()} /></CardBody></If>
     </Section>
   );
 }
@@ -775,36 +882,6 @@ function ChangeRole(props: { member: WorkspaceMember; path: string; owner: boole
       <Field label="Role" hint={`${roleHint[role()]}. Takes effect at once, in their open sessions too`}>
         <Select<AssignableWorkspaceRole> label="Role" value={role()} onChange={value => role.set(value)}
           options={assignableRoles(props.owner).map(item => ({ value: item, label: `${roleLabel[item]}${item === current ? " (current)" : ""}` }))} />
-      </Field>
-      <Feedback error={action.error()} />
-    </FormSheet>
-  );
-}
-
-function AddMember(props: { open: boolean; path: string; owner: boolean; close: () => void; saved: () => void }) {
-  const userId = signal("");
-  const role = signal<AssignableWorkspaceRole>("member");
-  const action = createAction();
-  function save() {
-    if (action.busy() || !userId().trim()) return;
-    void action.run(async () => {
-      await session().api(props.path, { method: "POST", body: { userId: userIdFromInput(userId()), role: role() } });
-      userId.set("");
-      props.saved();
-      props.close();
-    });
-  }
-  return (
-    <FormSheet open={props.open} title="Add member" onClose={() => { if (!action.busy()) props.close(); }}
-      footer={<>
-        <Button label="Cancel" disabled={action.busy()} onPress={props.close} />
-        <Button variant="primary" label={action.busy() ? "Saving…" : "Save"} disabled={action.busy() || !userId().trim()} onPress={save} />
-      </>}>
-      <Field label="User ID" hint="Copy it from their profile. To change an existing member's role, use Change role in their menu">
-        <TextField monospace value={userId()} onChange={value => userId.set(value)} placeholder="User ID" autoFocus onSubmit={save} />
-      </Field>
-      <Field label="Role" hint={roleHint[role()]}>
-        <Select<AssignableWorkspaceRole> label="Role" value={role()} onChange={value => role.set(value)} options={assignableRoles(props.owner).map(item => ({ value: item, label: roleLabel[item] }))} />
       </Field>
       <Feedback error={action.error()} />
     </FormSheet>

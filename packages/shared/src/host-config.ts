@@ -57,6 +57,7 @@ export interface HostConfig {
   cacheWarming: boolean;
   extensionFiles: ExtensionFile[];
   ownerForgeAccess: boolean;
+  previewMiB: number;
 }
 
 export interface ExtensionFile {
@@ -82,7 +83,15 @@ export const hostConfigLimits = Object.freeze({
   extensionFiles: 32,
   extensionFilePath: 1024,
   extensionFileTarget: 512,
+  previewMiB: Object.freeze({ min: 1, max: 256, default: 10 }),
 });
+
+export const previewBytes = (config: Pick<HostConfig, "previewMiB">): number => config.previewMiB * 1024 * 1024;
+
+export function previewTooLarge(size: number, config: Pick<HostConfig, "previewMiB">): string {
+  const mib = size / 1024 / 1024;
+  return `This file is ${mib < 10 ? mib.toFixed(1) : Math.round(mib)} MB: this host previews files up to ${config.previewMiB} MB from a session's worktree. Its owner can raise that in the host's settings.`;
+}
 
 export const unlimitedCommandSeconds = 2_000_000;
 
@@ -104,6 +113,7 @@ export const defaultHostConfig: Readonly<HostConfig> = Object.freeze({
   cacheWarming: true,
   extensionFiles: Object.freeze([]) as unknown as ExtensionFile[],
   ownerForgeAccess: false,
+  previewMiB: hostConfigLimits.previewMiB.default,
 });
 
 const ZERO_COMMIT = "0".repeat(40);
@@ -249,7 +259,7 @@ export function parseHostCompaction(value: unknown): HostCompaction {
   return Object.keys(overrides).length ? { ...compaction, modelOverrides: overrides } : compaction;
 }
 
-export const ownerOnlyHostConfig: readonly (keyof HostConfig)[] = Object.freeze(["gitCredentials", "repositoryCache", "hostSessions", "requiredExtensions", "browser", "tunnel", "fakeIpTunnels", "buildCaches", "buildCacheGiB", "modelExtensions", "cacheWarming", "extensionFiles", "ownerForgeAccess"]);
+export const ownerOnlyHostConfig: readonly (keyof HostConfig)[] = Object.freeze(["gitCredentials", "repositoryCache", "hostSessions", "requiredExtensions", "browser", "tunnel", "fakeIpTunnels", "buildCaches", "buildCacheGiB", "modelExtensions", "cacheWarming", "extensionFiles", "ownerForgeAccess", "previewMiB"]);
 
 export function parseHostConfig(value: unknown): HostConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid host configuration");
@@ -276,6 +286,11 @@ export function parseHostConfig(value: unknown): HostConfig {
   if (typeof gib !== "number" || !Number.isSafeInteger(gib) || gib < buildCacheLimits.gib.min || gib > buildCacheLimits.gib.max) {
     throw new Error(`The build caches' size limit is between ${buildCacheLimits.gib.min} and ${buildCacheLimits.gib.max} GiB`);
   }
+  const preview = input.previewMiB;
+  const previews = hostConfigLimits.previewMiB;
+  if (typeof preview !== "number" || !Number.isSafeInteger(preview) || preview < previews.min || preview > previews.max) {
+    throw new Error(`The preview size limit is between ${previews.min} and ${previews.max} MiB`);
+  }
   const lifetime = input.serviceLifetimeSeconds;
   const lifetimes = hostConfigLimits.serviceLifetimeSeconds;
   if (typeof lifetime !== "number" || !Number.isSafeInteger(lifetime) || lifetime < lifetimes.min || lifetime > lifetimes.max) {
@@ -286,7 +301,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     requiredExtensions: parseRequiredExtensions(input.requiredExtensions), browser: parseHostBrowserConfig(input.browser),
     serviceLifetimeSeconds: lifetime, tunnel: parseHostTunnelConfig(input.tunnel), fakeIpTunnels: input.fakeIpTunnels,
     buildCaches: input.buildCaches as BuildCacheMode, buildCacheGiB: gib, modelExtensions: parseModelExtensions(input.modelExtensions), cacheWarming: input.cacheWarming,
-    extensionFiles: parseExtensionFiles(input.extensionFiles), ownerForgeAccess: input.ownerForgeAccess };
+    extensionFiles: parseExtensionFiles(input.extensionFiles), ownerForgeAccess: input.ownerForgeAccess, previewMiB: preview };
 }
 
 export function parseHostConfigChange(value: unknown): Partial<HostConfig> {

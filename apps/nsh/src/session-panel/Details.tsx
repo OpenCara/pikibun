@@ -18,6 +18,7 @@ import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { formatCost, formatRate, formatTokens, relativeTime, timestamp } from "../lib/format";
 import { openExternal, openServerLink, opensServerPages } from "../lib/links";
+import { exportText, saveExport, savedText } from "../lib/exports";
 import { createUsername, createWorkspacePeople } from "../lib/people";
 import { createAction, createResource } from "../lib/resource";
 import { InstallChatButton, type MissingPrograms } from "../lib/install-chat";
@@ -64,12 +65,7 @@ export function Details(props: DetailsProps) {
             <ConnectionsSection {...props} current={current()} />
             <If when={owner() && !archived()}><BackupsSection {...props} current={current()} /></If>
             <If when={owner() && !archived() && !current().frozen && current().connectorId}><MoveHostSection {...props} current={current()} /></If>
-            <If when={owner()}>
-              <Section title="Export" info="Downloads this session's details, people, pushes, backup list and activity as JSON, without secrets. The conversation itself is in the session's backups. Only the session owner can export it.">
-                <Row leading={icon("archive")} title="Session data" hint={opensServerPages ? "JSON, without secrets" : "JSON, without secrets. Download it from Pikibun on the web"}
-                  trailing={opensServerPages ? <Button small variant="outline" label="Export" onPress={() => openServerLink(`/api/sessions/${segment(current().id)}/export`)} /> : undefined} />
-              </Section>
-            </If>
+            <ExportSection current={current()} />
             <AccessSection {...props} current={current()} />
           </View>
         );
@@ -79,6 +75,22 @@ export function Details(props: DetailsProps) {
 }
 
 type Part = DetailsProps & { current: SessionRecord };
+
+function ExportSection(props: { current: SessionRecord }) {
+  const action = createAction();
+  const saved = signal("");
+  const run = () => void action.run(async () => {
+    const made = await session().api<{ export: unknown; name: string }>(`/api/sessions/${segment(props.current.id)}/export`);
+    saved.set(savedText(await saveExport(made.name, exportText(made.export))));
+  }, () => saved());
+  return (
+    <Section title="Export" testID="panel-export" info="Saves this session as one JSON file, which any text editor opens: its conversation, side asks included, as you may read it, with secrets hidden, and its record, its activity, its messages with other sessions and its schedules; its roles too where you manage it. Its host makes it, so it needs the host to be up. A file holds at most 24 MiB: a longer conversation leaves its earliest entries out, and says how many.">
+      <Row leading={icon("archive")} title="Session data" hint={action.busy() ? "Asking its host…" : "JSON, without secrets"}
+        trailing={<Button small variant="outline" label="Export" testID="session-export" disabled={action.busy()} onPress={run} />} />
+      <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
+    </Section>
+  );
+}
 
 function TunnelSection(props: Part & { canStop: boolean }) {
   const action = createAction();
@@ -237,7 +249,7 @@ export function installablePrograms(item: UnavailableExtension): MissingPrograms
 function ExtensionsSection(props: { extensions: NonNullable<SessionView["extensions"]>; host: ConnectorInfo | undefined; go: DetailsProps["go"] }) {
   const chat = createAction();
   return (
-    <Section title="Extensions" info="Pi extensions the workspace chose, as this session's host has them installed. They run on the host, outside the sandbox; their tool calls run only for the host's owner and members granted host commands, unless the host's owner lets every session run them. Built-in ones come with Pikibun, as the host's configuration turns them on. Where the host lacks a program one needs, its owner can start a chat on the host, in their private workspace, whose agent installs it.">
+    <Section title="Extensions" info="Pi extensions the workspace chose, as this session's host has them installed. They run on the host, outside the sandbox; their tool calls run only for the host's owner and members granted host commands, unless the host's owner lets every session run them. Built-in ones come with Pikibun, as the host's configuration turns them on. Where the host lacks a program one needs, its owner can start a chat on the host, in their personal sessions, whose agent installs it.">
       <Each of={props.extensions.running} key={item => item.source}>
         {item => <Row leading={icon("tool")} title={item().source} hint={item().tools.length ? `Tools: ${item().tools.join(", ")}` : "No tools: prompt or hooks only"}
           trailing={item().dev ? <Badge tone="warning">Dev</Badge> : <Badge tone="success">{item().required ? "Required by the host" : "Running"}</Badge>} />}
@@ -259,6 +271,9 @@ function ExtensionsSection(props: { extensions: NonNullable<SessionView["extensi
       </Each>
       <Each of={props.extensions.missing}>
         {source => <Row title={source()} hint="Not on this host at this version: the session runs without it until the host's owner installs it" trailing={<Badge>Missing</Badge>} />}
+      </Each>
+      <Each of={props.extensions.fetching ?? []}>
+        {source => <Row title={source()} hint="The host fetches it into its sandbox: the session runs it from its next message once it's there" trailing={<Badge tone="info">Fetching</Badge>} />}
       </Each>
       <Each of={props.extensions.builtin ?? []}>
         {name => {

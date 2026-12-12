@@ -10,6 +10,13 @@ export interface ChatImage {
 
 export const chatImageLimits = { count: 4, imageBase64: 512 * 1024, totalBase64: 720 * 1024 } as const;
 
+export const fitsImageBudget = (bytes: number, budget: number): boolean => Math.ceil(bytes / 3) * 4 <= budget;
+
+export function smallerImageScale(scale: number, bytes: number, budget: number): number {
+  const fitting = Math.floor(budget / 4) * 3;
+  return scale * Math.min(0.9, Math.max(0.25, Math.sqrt(fitting / Math.max(1, bytes)) * 0.95));
+}
+
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export function parseChatImages(value: unknown): { images: ChatImage[] } | { error: string } {

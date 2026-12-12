@@ -24,6 +24,16 @@ export interface LocalModels {
   provide?(sources: readonly ProviderSource[]): Promise<ProvidedModels[]>;
 }
 
+const NAME_LIMIT = 200;
+const LABEL_LIMIT = 60;
+
+export function labelledName(name: string, label: unknown): string {
+  const note = typeof label === "string" ? label.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, LABEL_LIMIT).trim() : "";
+  if (!note || typeof name !== "string" || !name.trim() || name.length > NAME_LIMIT) return name;
+  const suffix = ` (${note})`;
+  return name.length + suffix.length > NAME_LIMIT ? `${name.slice(0, NAME_LIMIT - suffix.length - 1).trimEnd()}…${suffix}` : `${name}${suffix}`;
+}
+
 export function modelSummary(value: LocalModelSummary): LocalModelSummary {
   if (!value || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.provider)
     || typeof value.modelId !== "string" || !value.modelId || value.modelId.length > 256 || /[\s\x00-\x1f\x7f]/.test(value.modelId)
@@ -161,7 +171,7 @@ export async function loadLocalPiModels(options: LocalPiOptions = {}): Promise<L
       if (seen.has(key) || (selected && !selected.has(key))) continue;
       seen.add(key);
       const level = patternLevels.get(key) ?? options.modelThinkingLevels?.get(`${model.provider}/${model.id}`) ?? options.defaultThinkingLevel ?? PI_DEFAULT_THINKING_LEVEL;
-      result.push(modelSummary({ provider: model.provider, modelId: model.id, name: model.name,
+      result.push(modelSummary({ provider: model.provider, modelId: model.id, name: labelledName(model.name, model.label),
         thinkingLevels: getSupportedThinkingLevels(model), thinkingLevel: clampThinkingLevel(model, level) }));
     }
     if (selected && [...selected].some(key => !seen.has(key))) throw new Error("A selected local Pi model is unavailable or lacks configured authentication");

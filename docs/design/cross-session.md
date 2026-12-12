@@ -1,5 +1,7 @@
 # Cross-session communication
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 > Approvals were removed: nothing in a session waits for a person's approval any more. A call runs, as [What a session may do](../approvals.md) describes, or is refused. What this document says about approval cards, permission requests and Auto-approve describes the design before that.
 
 A session's agent works with the workspace's other sessions through one tool, `sessions`: it lists them, reads them,
@@ -140,9 +142,8 @@ tool call it makes, back to the message (`messageChain`). The text tells the age
 - **Loops**: each message records the sessions it came through (`chain_json`); none goes to a session in its chain or
   back to itself. A notification keeps its message's chain, so the coordinator can follow up with the worker that
   notified it, one hop further.
-- **Fan-out**: one message sends at most 10 messages, asks and opening messages; each takes its place in the same
-  statement that counts them, so calls made at once can't exceed it, and a refused one gives it back. A session starts
-  at most 20 sessions; the runner makes the tool's calls one at a time.
+- **Fan-out**: one message sends any number of messages, asks and opening messages. A session starts at most 20
+  sessions; the runner makes the tool's calls one at a time.
 - **Busy targets**: like scheduled prompts, a shared message to a session that is working or waiting is refused, not
   queued; side asks go.
 

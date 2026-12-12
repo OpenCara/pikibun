@@ -1,12 +1,14 @@
-export { ApiError, createApi, errorMessage, segment, type Api, type ApiOptions, type RequestOptions } from "./api";
+export { ApiError, errorMessage, segment, waits, type Api, type RequestOptions } from "./api";
+export { findMeshRow, meshRefusal } from "./mesh-map";
+export { shortId, toldText, type MeshDeviceRow, type MeshDevices, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshOfferState, type MeshTold, type MeshWorkspace } from "./mesh-names";
 export {
   autoChatOptionsBody, chatOptionsBody, chatPreference, clampLevel, CONNECTOR_UPDATE_HINT,
   effectiveLevel, findModel, initialSelection, levelLabels, modelKey, modelUnavailable,
   offeredLevels, parseChatPreference, preferredSelection, selectModel, type ChatPreference, type ChatSelection,
 } from "./chat-options";
 export {
-  activeStatuses, createViewCache, liveTiming, startLiveSession, type CachedView, type EventStream, type LiveSession, type LiveSessionDependencies,
-  type LiveSessionHandlers, type LocalSessions, type LocalViewReply, type StreamStatus, type ViewCache,
+  activeStatuses, createViewCache, keptLongEnough, liveTiming, startLiveSession, stillKept, type CachedView, type LiveSession, type LiveSessionDependencies,
+  type LiveSessionHandlers, type StreamStatus, type ViewCache, type WatchEnd,
 } from "./live-session";
 export {
   commandText, firstEnabled, matching, MAX_SESSION_MATCHES, nextEnabled, orderedCommands, paletteRows,
@@ -23,7 +25,6 @@ export {
   compactRefusal, hostCommand, hostCommands, parseSlashDraft, slashCommand, slashCommands, slashLevel, slashModel, slashSuggestions,
   type SlashCommand, type SlashCommandName, type SlashDraft, type SlashModel, type SlashOffer, type SlashSuggestion,
 } from "./slash-commands";
-export { openFetchEventStream, SseParser, type FetchEventStreamOptions } from "./sse";
 export { splitToolCalls, transcriptLines, type ToolCallLine } from "./transcript";
 export { callHeadline, pairToolResults, resultOutcome, resultOutput, toolCallRows, type PairedTranscript, type ToolCallRow } from "./tool-rows";
 export { callArguments, callTarget, readable, resultBody, resultNotes, resultSummary, type ResultNote, type ResultSummary } from "../../shared/src/tool-summary";

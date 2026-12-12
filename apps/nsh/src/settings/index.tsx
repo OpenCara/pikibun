@@ -3,21 +3,17 @@ import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
-import { displayOrigin } from "../lib/server";
-import { computerName, computerTitle, hostsHere } from "../lib/this-computer";
+import type { SettingsTab } from "../lib/settings-tabs";
+import { computerTitle, hostsHere } from "../lib/this-computer";
 import { Icon, type IconName } from "../icons";
 import { layout, palette, radius, text, weight } from "../theme";
 import { IdentityBadge, NavItem, Row, SearchField } from "../ui";
-import { Administration } from "./Administration";
 import { Appearance } from "./Appearance";
 import { Hosts } from "./Hosts";
-import { McpSharing } from "./McpSharing";
 import { Notifications } from "./Notifications";
-import { Password } from "./Password";
 import type { SectionProps } from "./parts";
 import { Profile } from "./Profile";
 import { searchSettings, type SettingsResult, type SettingsTarget } from "./search";
-import { SelfHost } from "./SelfHost";
 import { ThisComputer } from "./ThisComputer";
 import { Workspaces } from "./Workspaces";
 
@@ -37,45 +33,32 @@ export interface SettingsSection {
   Component: (props: SectionProps) => JSX.Element;
 }
 
-type ServerHealth = { passwordAuth?: boolean; version?: string | null; codeSignIn?: boolean };
-const health = signal<ServerHealth | null>(null);
-let askedHealth: string | null = null;
-function serverHealth() {
-  const { api, origin, user } = session();
-  const key = `${origin} ${user.id}`;
-  if (askedHealth !== key) {
-    askedHealth = key;
-    health.set(null);
-    api<ServerHealth>("/api/health").then(value => { if (askedHealth === key) health.set(value); }, () => undefined);
-  }
-  return health();
-}
-const passwordsOffered = () => serverHealth()?.passwordAuth === true;
-export const serverVersion = () => serverHealth()?.version ?? null;
-export const codeSignInOffered = () => serverHealth()?.codeSignIn !== false;
+type SectionId = "profile" | "notifications" | "hosts" | "workspaces" | "desktop" | "appearance";
 
-const sectionList: Omit<SettingsSection, "label">[] = [
+const sectionList: (Omit<SettingsSection, "label" | "id"> & { id: SectionId })[] = [
   { id: "profile", icon: "user", scope: "server", Component: Profile,
-    keywords: ["Identity", "Display name", "Git author name", "Git author email", "Environment variables", "Connected accounts", "Git accounts", "Document accounts",
-      "Remote MCP servers", "Signed-in apps", "Sign in an app", "Requests to join", "Servers", "Username", "User ID", "Sign out", "This app", "App updates"] },
-  { id: "password", icon: "lock", scope: "server", passwords: true, Component: Password,
-    keywords: ["Username", "Sign-in", "Change password", "Remove password"] },
+    keywords: ["Identity", "Display name", "Git author name", "Git author email", "Environment variables", "Person"] },
   { id: "notifications", icon: "bell", scope: "server", Component: Notifications,
     keywords: ["Notifications on this device", "Notify me when", "Devices"] },
   { id: "hosts", icon: "server", scope: "server", Component: Hosts,
     keywords: ["Pair a host", "Shared with you", "Trust with my account", "Host sharing", "Host configuration", "Command time limit", "Sessions on the host", "Compaction",
       "Host admins", "Host command access", "Host models", "Host extensions", "Revoke host"] },
   { id: "workspaces", icon: "users", scope: "server", Component: Workspaces, keywords: ["New workspace", "Deleted workspaces"] },
-  { id: "mcp-sharing", icon: "sparkles", scope: "server", keywords: ["Share remote MCP servers", "MCP connections"], Component: McpSharing },
-  { id: "admin", icon: "shield", scope: "server", admin: true, Component: Administration,
-    keywords: ["Server overview", "Accounts", "Every workspace", "Every host"] },
   { id: "desktop", icon: "monitor", scope: "device", desktop: true, Component: ThisComputer,
     keywords: [computerTitle, "Add a host", "Pair this computer", "Sandbox", "WSL", "Models offered", "Sign Pi in to a provider", "Pikibun's command", "Command updates"] },
-  { id: "self-host", icon: "database", scope: "device", desktop: true, Component: SelfHost,
-    keywords: [`Pikibun on ${computerName}`, "Start Pikibun", "Stop Pikibun"] },
   { id: "appearance", icon: "palette", scope: "device", Component: Appearance,
-    keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language"] },
+    keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language", "This app", "App updates", "Platform"] },
 ];
+
+const movedSections: Record<string, { section: SectionId; tab: SettingsTab }> = {
+  relays: { section: "profile", tab: "network" },
+  "mcp-sharing": { section: "profile", tab: "accounts" },
+};
+
+export function resolveTarget<T extends { section?: string; id?: string; tab?: string }>(target: T): T {
+  const moved = target.section ? movedSections[target.section] : undefined;
+  return moved ? { ...target, section: moved.section, tab: moved.tab, id: undefined } : target;
+}
 
 export const settingsSections: readonly SettingsSection[] = sectionList.map(section => ({ ...section, get label() { return t(`settings.section.${section.id}`); } }));
 
@@ -83,14 +66,12 @@ export const scopes: readonly SettingsScope[] = ["server", "device"];
 export const deviceTitle = (): string => (hostsHere ? computerTitle : t("settings.this_device"));
 
 export function scopeTitle(scope: SettingsScope): string {
-  return scope === "device" ? deviceTitle() : displayOrigin(session().origin);
+  return scope === "device" ? deviceTitle() : session().user.displayName || t("settings.you");
 }
 
 export function visibleSections(shown?: string): SettingsSection[] {
-  const { user } = session();
-  const admin = Boolean(user.instanceAdmin);
-  return settingsSections.filter(section => (!section.admin || admin) && (!section.desktop || hostsHere)
-    && (!section.passwords || user.hasPassword || shown === section.id || passwordsOffered()));
+  void shown;
+  return settingsSections.filter(section => !section.desktop || hostsHere);
 }
 
 function groups(shown?: string): { scope: SettingsScope; sections: SettingsSection[] }[] {
@@ -106,7 +87,7 @@ export function findSection(id: string | undefined): SettingsSection {
 function createSettingsSearch(shown: () => string | undefined) {
   const data = useAppData();
   const query = signal("");
-  const results = computed(() => searchSettings(query(), visibleSections(shown()), data.workspaces(),
+  const results = computed(() => searchSettings(query(), visibleSections(shown()), data.workspaces().filter(workspace => !workspace.personal),
     section => scopeTitle(settingsSections.find(item => item.id === section.id)?.scope ?? "server")));
   return { query, results, searching: () => query().trim() !== "" };
 }
@@ -118,14 +99,6 @@ function ResultLeading(props: { result: SettingsResult }) {
   return (
     <If when={props.result.workspace} else={<Icon name={props.result.icon} size={16} color={palette().muted} />}>
       {workspace => <IdentityBadge name={workspace().name} id={workspace().id} size={16} />}
-    </If>
-  );
-}
-
-function ServerVersion() {
-  return (
-    <If when={serverVersion()}>
-      {version => <Text testID="settings-server-version" style={{ paddingTop: 16, paddingHorizontal: 12, fontSize: text.caption, color: palette().faint }}>{t("settings.server_version", { version: version() })}</Text>}
     </If>
   );
 }
@@ -173,7 +146,6 @@ export function SectionList(props: { onOpen: (target: SettingsTarget) => void })
             )}
           </If>
         </If>
-        <ServerVersion />
       </View>
     </Scroll>
   );
@@ -202,7 +174,6 @@ function ResultItem(props: { result: SettingsResult; active: boolean; onPress: (
 }
 
 export function SettingsSidebar(props: { section: string; id?: string; onOpen: (target: SettingsTarget) => void; onBack: () => void }) {
-  const data = useAppData();
   const search = createSettingsSearch(() => props.section);
   const openFirst = () => { const first = search.results()[0]; if (first) props.onOpen(first.target); };
   return (
@@ -223,26 +194,13 @@ export function SettingsSidebar(props: { section: string; id?: string; onOpen: (
                     <SidebarHeading testID={`settings-group-title-${group().scope}`}>{scopeTitle(group().scope)}</SidebarHeading>
                     <Each of={group().sections} key={section => section.id}>
                       {section => (
-                        <>
-                          <NavItem testID={`settings-section-${section().id}`} icon={section().icon} label={section().label}
-                            active={props.section === section().id && !(section().id === "workspaces" && props.id)} onPress={() => props.onOpen({ section: section().id })} />
-                          <If when={section().id === "workspaces"}>
-                            <Each of={data.workspaces()} key={workspace => workspace.id}>
-                              {workspace => (
-                                <NavItem testID={`settings-workspace-${workspace().id}`} label={workspace().name} style={{ paddingLeft: 32, minHeight: 30, paddingVertical: 4 }}
-                                  leading={<IdentityBadge name={workspace().name} id={workspace().id} size={16} />}
-                                  active={props.section === "workspaces" && props.id === workspace().id}
-                                  onPress={() => props.onOpen({ section: "workspaces", id: workspace().id })} />
-                              )}
-                            </Each>
-                          </If>
-                        </>
+                        <NavItem testID={`settings-section-${section().id}`} icon={section().icon} label={section().label}
+                          active={props.section === section().id} onPress={() => props.onOpen({ section: section().id })} />
                       )}
                     </Each>
                   </View>
                 )}
               </Each>
-              <ServerVersion />
             </View>
           }>
           <View testID="settings-results" style={{ gap: 2, paddingTop: 8 }}>

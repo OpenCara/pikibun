@@ -7,10 +7,10 @@ import {
 import { hostDirectoryRule, validHostDirectory } from "../../../../packages/shared/src/host-directory";
 import { ChatOptionsBar } from "../components/ChatOptionsBar";
 import { HostDirectoryPicker } from "../components/HostDirectoryPicker";
-import { TextField } from "../form";
+import { Checkbox, TextField } from "../form";
 import { Composer } from "../components/Composer";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
-import { HostDetails, UnsandboxedHost } from "../hosts";
+import { createConnections, hostAsking, HostDetails, UnsandboxedHost } from "../hosts";
 import { useAppData, type AutoPreference } from "../lib/app-data";
 import { createAutoMode } from "../lib/auto-mode";
 import { createAttachments, createFileOptions, encodeImages, handOverAttachments, imagesUnavailable, withFilesNote } from "../lib/attachments";
@@ -19,9 +19,8 @@ import { createDraft, forgetSentDraft, newSessionDraftId, saveDraft } from "../l
 import { randomId } from "../lib/format";
 import type { PageRoute } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
-import { thisComputerHostIds } from "../lib/this-computer";
-import type { WorkspaceTab } from "../lib/workspace-tabs";
-import { OwnJoinRequests } from "../settings/join-requests";
+import { thisComputerDevices } from "../lib/this-computer";
+import type { WorkspaceTab } from "../lib/settings-tabs";
 import { control, palette, radius, text } from "../theme";
 import { Logo } from "../logo";
 import { Banner, Button, Chip, EmptyState, Feedback, IconButton, Loading, Note, Picker, Small } from "../ui";
@@ -64,7 +63,6 @@ export function NewSessionForm(props: { onStarted: (sessionId: string) => void; 
                     </Text>
                     <Button testID="home-new-workspace" variant="primary" large label="New workspace" onPress={() => creating.set(true)} />
                     <Small center>Joining a team? Open the invite link an owner or admin shared, or ask them to add you with your User ID from Settings.</Small>
-                    <View style={{ alignSelf: "stretch" }}><OwnJoinRequests /></View>
                   </View>
                   <NewWorkspaceSheet open={creating()} onClose={() => creating.set(false)} created={created => chosen.set(created.id)} />
                 </Scroll>
@@ -87,9 +85,19 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const { user } = untracked(session);
   const data = useAppData();
   const workspacePath = `/api/workspaces/${segment(props.workspace.id)}`;
-  const models = createResource<{ models: ModelDefinition[] }>(() => `${workspacePath}/models`);
-  const connections = createResource<{ connectors: ConnectorInfo[] }>(() => `${workspacePath}/connectors`, 10_000);
+  let modelsAsking: () => boolean = () => false;
+  const models = createResource<{ models: ModelDefinition[]; asking?: string[] }>(() => `${workspacePath}/models`, () => (modelsAsking() ? 2_000 : 10_000), {
+    kept: true,
+    complete: value => !value.asking?.length,
+    merge: (next, previous) => (next.asking?.length
+      ? { ...next, models: [...next.models, ...previous.models.filter(model => model.connectorId !== undefined && next.asking!.includes(model.connectorId) && !next.models.some(item => item.id === model.id))] }
+      : next),
+  });
+  modelsAsking = computed(() => Boolean(models.data()?.asking?.length));
+  const connections = createConnections(() => `${workspacePath}/connectors`);
   const repos = createResource<WorkspaceRepositoryList>(() => `${workspacePath}/repositories`);
+  const extensionHosts = createResource<{ extensions: { source: string; enabled: boolean }[]; hosts: { id: string; availability?: Record<string, { status: string }> }[] }>(
+    () => (props.workspace.personal ? null : `${workspacePath}/extensions`), 30_000);
   const choice = signal("");
   const draftId = newSessionDraftId(props.workspace.id);
   const content = createDraft(draftId);
@@ -102,14 +110,24 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const connectors = () => connections.data()?.connectors;
   const repositories = () => repos.data()?.repositories ?? null;
   const repositoriesRequired = () => repos.data()?.required ?? true;
+  const pickedRepositories = signal<Record<string, string>>({});
+  const pickRepository = (id: string, on: boolean) => pickedRepositories.update(current => {
+    const next = { ...current };
+    if (on) next[id] = next[id] ?? ""; else delete next[id];
+    return next;
+  });
+  const startRepositories = () => Object.entries(pickedRepositories()).filter(([id]) => (repositories() ?? []).some(repository => repository.id === id))
+    .map(([id, ref]) => ({ id, ...(ref.trim() ? { ref: ref.trim() } : {}) }));
+  const refError = () => (startRepositories().some(item => item.ref && !/^(?![-/])(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(item.ref)) ? "A branch, tag or commit is letters, digits, dots, dashes, underscores and slashes." : "");
   const hosts = computed(() => {
-    const offering = new Set((modelList() ?? []).map(model => model.connectorId));
+    const offering = new Set([...(modelList() ?? []).map(model => model.connectorId), ...(models.data()?.asking ?? [])]);
     return (connectors() ?? []).filter(host => offering.has(host.id) && !host.revokedAt)
       .sort((a, b) => Number(b.ownerId === user.id) - Number(a.ownerId === user.id));
   });
-  const thisComputerHost = () => { const ids = personal() ? thisComputerHostIds() : []; return ids.length ? hosts().find(item => ids.includes(item.id) && item.online) : undefined; };
-  const manualHost = () => hosts().find(item => item.id === choice()) ?? thisComputerHost() ?? hosts().find(item => item.id === data.lastChat()?.connectorId)
-    ?? hosts().find(item => item.online) ?? hosts()[0];
+  const thisComputerHost = () => { const ids = personal() ? thisComputerDevices() : []; return ids.length ? hosts().find(item => ids.includes(item.id) && item.online) : undefined; };
+  const manualHost = () => hosts().find(item => item.id === choice()) ?? thisComputerHost()
+    ?? hosts().find(item => item.id === data.lastChat()?.connectorId && !hostAsking(item))
+    ?? hosts().find(item => item.online) ?? hosts().find(item => !hostAsking(item)) ?? hosts()[0];
   const autoMode = createAutoMode(() => props.workspace.id);
   const autoPick = signal<AutoPreference | null>(null);
   const autoModel = () => autoMode.enabled() && (autoPick() ?? data.lastAuto()).model;
@@ -139,17 +157,17 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     return Boolean(current?.online && !current.revokedAt && availableModel() && (current.ownerId === user.id || current.workspaceIds.includes(props.workspace.id)));
   };
   const sourceCount = () => { const list = repos.data(); return list ? list.sources ?? list.repositories.length : 0; };
-  const repositoriesReady = () => Boolean(repositories() && !repos.error() && !repos.loading() && (sourceCount() || !repositoriesRequired()));
+  const repositoriesReady = () => repos.waits() || Boolean(repositories() && !repos.error() && !repos.loading() && (sourceCount() || !repositoriesRequired()));
   const trusted = () => !foreign() || Boolean(host() && trustedHost() === host()!.id);
   const hostSessions = () => Boolean(host()?.hostSessions);
-  const runOnHost = () => hostSessions() && (onHost() ?? (data.environmentChosen(host()?.id) ?? (foreign() ? "sandbox" : "host")) === "host");
+  const runOnHost = () => hostSessions() && (personal() || (onHost() ?? (data.environmentChosen(host()?.id) ?? (foreign() ? "sandbox" : "host")) === "host"));
   const hostDirectory = signal("");
   const choosesDirectory = () => runOnHost() && host()?.capabilities.hostDirectories === true;
   const directory = () => (choosesDirectory() ? hostDirectory().trim() : "");
   const browsesDirectories = () => choosesDirectory() && host()?.capabilities.hostDirectoryBrowser === true && host()?.online === true;
   const browsing = signal(false);
   const directoryError = () => (directory() && !validHostDirectory(directory()) ? `The working directory is ${hostDirectoryRule}.` : "");
-  const canStart = () => Boolean(model() && host() && available() && repositoriesReady() && trusted() && !directoryError() && !action.busy());
+  const canStart = () => Boolean(model() && host() && available() && repositoriesReady() && trusted() && !directoryError() && !refError() && !action.busy());
   const attachments = createAttachments({ imagesUnavailable: () => imagesUnavailable(host()), fileOptions: createFileOptions(() => props.workspace.id, host) });
   let trustKey: string | undefined;
   effect(() => {
@@ -182,7 +200,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
       const result = await api<{ session: SessionRecord }>("/api/sessions", { method: "POST", body: {
         workspaceId: props.workspace.id, modelId: picked.id, title: deriveTitle(typed, picked.name), generateTitle: true,
         ...(foreign() ? { trustedConnectorId: current.id } : {}), ...(hostEnvironment ? { hostEnvironment: true } : {}),
-        ...(chosenDirectory ? { hostDirectory: chosenDirectory } : {}),
+        ...(chosenDirectory ? { hostDirectory: chosenDirectory } : {}), ...(startRepositories().length ? { repositories: startRepositories() } : {}),
       } });
       const sessionId = result.session.id;
       data.setLastWorkspaceId(props.workspace.id);
@@ -210,10 +228,10 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const settings = (route: PageRoute, label: string, testID: string, tab?: WorkspaceTab) => (props.go ? <Button testID={testID} small variant="outline" label={label}
     onPress={() => props.go!(tab && route.name === "settings" ? { ...route, tab } : route)} /> : undefined);
   const workspaceSettings: PageRoute = { name: "settings", section: "workspaces", id: props.workspace.id };
-  const hostState = (item: ConnectorInfo) => item.revokedAt ? "Revoked" : !item.online ? "Offline" : item.capabilities.unsandboxed ? "Unsandboxed"
+  const hostState = (item: ConnectorInfo) => item.revokedAt ? "Revoked" : hostAsking(item) ? "Checking" : !item.online ? "Offline" : item.capabilities.unsandboxed ? "Unsandboxed"
     : !item.capabilities.sandbox ? "Sandbox unverified" : "Online";
   const blocking = (): { tone: "danger" | "warning" | "info"; title: string; text: string; retry?: () => void; refresh?: boolean; trust?: ConnectorInfo; action?: JSX.Element } | null => {
-    if (repos.error()) return { tone: "warning", title: "Unable to load sources", text: repos.error(), retry: repos.refresh };
+    if (repos.error() && !repos.waits()) return { tone: "warning", title: "Unable to load sources", text: repos.error(), retry: repos.refresh };
     if (repositories() && !sourceCount() && repositoriesRequired()) {
       return { tone: "warning", title: "No sources in this workspace", text: "Sessions need at least one source, such as a repository or a Notion page. Workspace owners and admins add them in workspace settings.",
         action: settings(workspaceSettings, "Add a source", "new-add-source", "sources") };
@@ -222,16 +240,28 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     if (connections.error()) return { tone: "warning", title: "Unable to check host", text: connections.error(), refresh: true };
     if (loading() || !modelList() || !connectors()) return null;
     if (!hosts().length) {
-      return { tone: "info", title: "No host to chat with yet", text: "Pair your own Pi to chat with its models, or ask a workspace member to share their host here.",
-        action: settings({ name: "settings", section: "hosts" }, "Pair a host", "new-pair-host") };
+      return { tone: "info", title: "No host takes sessions from you here yet", text: "Enrol a host of your own as one of your devices, or ask a member to share theirs with this workspace under Settings › Hosts, and an owner or admin to accept it.",
+        action: settings({ name: "settings", section: "hosts" }, "Hosts", "new-pair-host") };
     }
     const current = host();
     if (!current) return null;
+    if (hostAsking(current)) {
+      return { tone: "info", title: `Checking ${current.name}`, text: `${current.name} hasn't answered yet. It is asked again every two seconds, and its models show once it answers.` };
+    }
     if (!model()) return { tone: "warning", title: `No model on ${current.name}`, text: `${current.name} offers no model you can use in this workspace.`, refresh: true };
     if (!availableModel()) return { tone: "warning", title: "Model no longer offered", text: `This model is no longer offered by ${current.name}. Ask the host owner to restore it; no substitute will be chosen.`, refresh: true };
     if (!available()) return { tone: "warning", title: `${current.name} is unavailable`, text: current.revokedAt ? "This host was revoked." : !current.online ? "It must reconnect before work can run." : "This host isn't shared with this workspace.", refresh: true };
     if (foreign()) return { tone: "warning", title: `Hosted by ${current.ownerName}`, text: "", trust: current };
+    if (repos.waits()) return { tone: "info", title: "The session starts with an empty worktree", text: repos.error() };
     return null;
+  };
+
+  const missingOnHost = () => {
+    const current = host();
+    const found = extensionHosts.data();
+    const availability = current ? found?.hosts.find(item => item.id === current.id)?.availability : undefined;
+    if (!availability) return [];
+    return found!.extensions.filter(item => item.enabled && ["missing", "other-version"].includes(availability[item.source]?.status ?? "")).map(item => item.source);
   };
 
   const hostLabel = () => {
@@ -288,7 +318,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
         <View testID="new-context" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", rowGap: 4, columnGap: 2, paddingHorizontal: 4 }}>
           {props.workspacePicker}
           {hostPicker()}
-          <If when={hostSessions()}>{environmentPicker()}</If>
+          <If when={hostSessions() && !personal()}>{environmentPicker()}</If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2, marginLeft: "auto" }}>
             <If when={repositoryCount()}>
               {count => <Text style={{ fontSize: text.small, color: palette().faint, paddingHorizontal: 8 }}>{count()}</Text>}
@@ -296,11 +326,32 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             <If when={host()}>
               <Chip small testID="new-host-details" label="Host details" expanded={showDetails()} onPress={() => showDetails.update(open => !open)} />
             </If>
-            <If when={props.go}>
+            <If when={props.go && !personal()}>
               <IconButton testID="new-workspace-settings" icon="settings" label="Workspace settings" size={control.xsmall} onPress={() => props.go!(workspaceSettings)} />
             </If>
           </View>
         </View>
+        <If when={(repositories() ?? []).length > 0}>
+          <View testID="new-repositories" style={{ gap: 4, paddingHorizontal: 4 }}>
+            <Small>Clone before the first message (optional): the session starts on these, at the branch, tag or commit you name</Small>
+            <Each of={repositories() ?? []} key={repository => repository.id}>
+              {repository => (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Checkbox label={repository().fullName} testID={`new-repository-${repository().id}`} checked={pickedRepositories()[repository().id] !== undefined}
+                    disabled={action.busy()} onChange={on => pickRepository(repository().id, on)} />
+                  <If when={pickedRepositories()[repository().id] !== undefined}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <TextField compact monospace testID={`new-repository-ref-${repository().id}`} value={pickedRepositories()[repository().id] ?? ""} disabled={action.busy()} maxLength={200}
+                        accessibilityLabel={`Branch, tag or commit of ${repository().fullName}`} placeholder="Branch, tag or commit (optional)"
+                        onChange={value => pickedRepositories.update(current => ({ ...current, [repository().id]: value }))} />
+                    </View>
+                  </If>
+                </View>
+              )}
+            </Each>
+            <If when={refError()}>{error => <Text role="alert" style={{ fontSize: text.caption, color: palette().tones.danger.text }}>{error()}</Text>}</If>
+          </View>
+        </If>
         <If when={choosesDirectory()}>
           <View testID="new-host-directory" style={{ gap: 4, paddingHorizontal: 4 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -337,6 +388,14 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             <Banner tone={alert().tone} title={alert().title}
               actions={alert().trust ? trustSwitch(alert().trust!) : alert().retry ? <Button small variant="outline" label="Retry" onPress={alert().retry!} /> : alert().refresh ? refreshHost() : alert().action}>
               {alert().trust ? undefined : <Text>{alert().text}</Text>}
+            </Banner>
+          )}
+        </If>
+        <If when={!blocking() && missingOnHost().length ? missingOnHost() : null}>
+          {missing => (
+            <Banner testID="new-missing-extensions" tone="warning" title={`${host()?.name ?? "This host"} lacks ${missing().length === 1 ? "an extension" : `${missing().length} extensions`} of this workspace`}
+              actions={settings(workspaceSettings, "Extensions", "new-missing-extensions-settings", "tools")}>
+              <Text>{`${missing().join(", ")}: a session started there runs without ${missing().length === 1 ? "it" : "them"} until the host's owner installs ${missing().length === 1 ? "it" : "them"} from the workspace's Extensions, or with pikibun extensions on the host, or updates its connector for Pikibun's own.`}</Text>
             </Banner>
           )}
         </If>

@@ -1,15 +1,19 @@
 name: Release pikibun (npm)
-# Pushing a cli-v1.2.3 tag (cli-v1.2.3-beta.1 for a prerelease) on a commit in main runs CI, then publishes the
-# `pikibun` connector from packages/cli to npm, a prerelease to the `next` dist-tag. The tag decides the version:
+# Pushing a cli-v1.2.3 tag (cli-v1.2.3-beta.1 for a prerelease) on a commit in main checks CI passed on it, then publishes the
+# `pikibun` command, which runs a host, from packages/cli to npm, a prerelease to the `next` dist-tag. The tag decides the version:
 # scripts/set-release-version.mjs sets it in package.json and npm-shrinkwrap.json before building, so no version bump
 # needs committing first. It stamps each extension the connector bundles with that extension's latest ext-<name>-v tag
 # at the release commit (its committed version if it has none), which connectors compare with the version Pikibun pins
 # (managed packages, docs/design/extension-loading.md). The other release lines are in release-check.yml.
 # npm auth: a trusted publisher on npmjs.com for this workflow file (release.yml, keep its name) and environment
 # `release`, or an NPM_TOKEN secret.
+# A run for a version npm has already (a second run of the tag, queued behind the first) publishes nothing and passes:
+# release-check.yml says why, and the publish step looks again, as npm may show a new version a little late.
 on:
   push:
     tags: ["cli-v*.*.*"]
+  # Started by hand on the tag ("Use workflow from" it) for a tag whose push started nothing; on a branch, the check refuses it.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -21,12 +25,18 @@ jobs:
     with:
       prefix: cli-
 
+  # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
     needs: check
-    uses: ./.github/workflows/ci.yml
+    if: needs.check.outputs.released != 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-ci.yml
 
   npm:
     needs: [check, ci]
+    if: needs.check.outputs.released != 'true'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -38,27 +48,35 @@ jobs:
           # The whole history with its tags: the bundled extensions' versions are their latest ext-<name>-v tags.
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm
           registry-url: https://registry.npmjs.org
-      # The Native Shell CLI the web app is built with, at the version scripts/nsh.mjs pins (as in ci.yml).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .cache/nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
       - run: pnpm install --frozen-lockfile
+      # What the release refers to on npm must already be there: each extension it pins, with its integrity.
+      - name: npm has the extensions this release pins
+        run: node --import tsx scripts/release-prerequisites.ts
       # The tag's version, in the manifest and the shrinkwrap alike (prepublishOnly checks they agree), and each bundled
       # extension's latest release; the build bundles them.
       - name: Set the connector's and its bundled extensions' versions from the tags
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: node scripts/set-release-version.mjs "$VERSION" cli
-      # The web app, which the CLI ships for `pikibun serve`.
-      - run: pnpm build
+      # The token relay.pikibun.com admits Pikibun's builds by, from the secret, which the build bundles.
+      - name: The token relay.pikibun.com admits the host by (scripts/relay-token.mjs)
+        env:
+          PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
+        run: node scripts/relay-token.mjs --required
+      - name: npm has this version already
+        id: published
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-published.mjs cli- "$VERSION"
       # prepublishOnly checks the shrinkwrap and builds dist.
       - name: Publish pikibun
+        if: steps.published.outputs.released != 'true'
         working-directory: packages/cli
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

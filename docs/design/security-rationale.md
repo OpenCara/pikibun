@@ -1,5 +1,7 @@
 # Security rationale
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 The source code has no comments (see [Comments](../development.md#comments)), so the reasons behind security decisions are written here, beside the design notes that cover their own areas: the session proxy in [egress.md](egress.md), the Windows sandbox in [windows-sandbox.md](windows-sandbox.md), who may do what in [authority.md](authority.md), and workarounds for dependencies in [upstream-workarounds.md](upstream-workarounds.md). Change this file in the same pull request as the code it explains.
 
 ## Content Security Policy
@@ -8,7 +10,8 @@ The source code has no comments (see [Comments](../development.md#comments)), so
 
 - **`script-src 'self' 'wasm-unsafe-eval'`.** Scripts come only from this server's files: no inline script, no `blob:` module. Native Shell's web runtime compiles WebAssembly, which needs `'wasm-unsafe-eval'` (not `'unsafe-eval'`, so JavaScript `eval` stays off). Up to 0.5 it also built the app's `nsh` modules as `blob:` URLs and mapped them with an inline `<script type="importmap">` whose content changed on every load, so the page had to allow `blob:` and `'unsafe-inline'` scripts. Since 0.6 `nsh package` links the app's modules to their published files when every native import is by name (`"linked"` in the page's app JSON) and the page starts from files of its own (longbridge/nsh#2155), so neither is needed. An app that imports a native module whole would get the import map back: `scripts/nsh-web-fixes.mjs` (`checkStrictPage`) fails the build on that, or on any inline script in the page, and `pnpm test:client-web` fails on a policy violation in a browser.
 - **No text as HTML all the same.** The client renders transcript text, tool output and Markdown through Native Shell's components, which put text in the page as text. `tests/transcript-html.test.ts` fails if anything the client ships, or the code the build adds to the runtime, uses an HTML sink (`innerHTML`, `insertAdjacentHTML`, `DOMParser`, `document.write` and the like) or runs text as code (`eval`, `new Function`, `javascript:` URLs).
-- **`connect-src 'self' blob: data:`.** Requests go only to this server; the runtime reads its own blobs (a pasted image, a picked photo) with `fetch`.
+- **`connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com`**, and the relays the page's `mesh.json` names. Requests go only to this server, but for the page's mesh, which reaches its peers through `relay.pikibun.com`, the relay it uses where no `mesh.json` names others ([relays](mesh-relays.md#where-a-device-falls-back-to-irohs-relays)), or through the relays `mesh.json` names, which the server reads as it serves each page and adds as origins (`https://` and `wss://`, or `http://` and `ws://` for one without a certificate), at most eight, and only what the page itself would take as a relay's address, so a file that names something else adds nothing to the policy. The runtime reads its own blobs (a pasted image, a picked photo) with `fetch`. The relay sees which devices talk, never what: everything is encrypted between the two ends. A browser uses only relays its page allows, and leaves out a workspace's others rather than open its endpoint on a relay it can't reach.
+- **`media-src 'self' blob:`.** A video or a sound the chat plays from a session's files is read from the session's host over the mesh and kept on the device as a `blob:` URL, which the player loads ([sessions](../sessions.md#images-videos-audio-and-3d-models-in-the-chat)). Before, media fell back to `default-src 'self'`, which refuses `blob:`. A blob is made by the app itself, from bytes it read with the reader's own rights, so it lets no other origin's media in.
 - **`frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`.** No framing, no `<base>` pointing elsewhere, no form posts or plugins to other origins.
 - **`frame-src 'self' https://*.trycloudflare.com`.** The page frames its runtime's own documents and, in the session panel's **App** tab, a session's app through its [tunnel](tunnel.md), which only ever has a Cloudflare quick tunnel's address. Before, frames fell back to `default-src 'self'`. The frame is Native Shell's sandboxed `<iframe>`, which keeps the tunnel's own origin, so the app never reaches the client's origin, cookies or storage, and the page posts nothing to it. Why the tunnel's link works inside it is in [A session's app in its panel](session-apps.md) (decision 5). This is the one wildcard the policy has: `tests/static.test.ts` fails on any other.
 - **`style-src 'self' 'unsafe-inline'`.** Kept as it was: NSH 0.6 says its packaged page also starts under `style-src 'self'`, but the app hasn't been checked under it in every browser, and styles run no code.
@@ -39,7 +42,16 @@ The source code has no comments (see [Comments](../development.md#comments)), so
 - **What is signed.** Not the package's bytes but `pikibun app update v1`, its file name and its SHA-256 (`updateSignatureMessage`). The app hashes the download anyway, and the name carries the version, so an older signed package can't be passed off as a newer one, and the check costs nothing however large the package.
 - **One check on every desktop.** The same signature covers macOS, Windows and Linux. The platforms' own code signatures (Developer ID and notarization, SignPath's Authenticode) stay as they are; the Linux archive has no other.
 - **A release that would fail every app fails instead.** `scripts/sign-update.mjs` verifies each signature against the public key in the source before anything is published, so a missing or mismatched secret stops the release.
-- **What it doesn't cover.** Whoever can run the release job with the `release` environment can sign: the key guards against a release's files or GitHub's answer being changed after the fact, not against a release made by someone who may make one. The environment's rules are what limit that: the `release` environment admits only the release tags (`app-v*.*.*`, `cli-v*.*.*`, `server-v*.*.*`, `ext-*-v*.*.*`), so a workflow on a branch gets none of its secrets. That holds for the key only while it is a secret of that environment and not of the repository, and it doesn't limit who may push such a tag: a tag ruleset and required reviewers on the environment do. Releases from before this change carry no `.sig`, and an app from before it checks nothing; the first update to a version with the key is trusted the old way.
+- **The same key signs the web build.** The server's release (`release-server.yml`, `docker`, in the same `release` environment) passes the key to the image's build as the secret `app_update_signing_key`, and `scripts/sign-web.mjs` signs the build's manifest, `web-build.json`, every file with its size and SHA-256 and the release's version: not its bytes but `pikibun web build v1` and the manifest's SHA-256, a heading of its own, so neither kind of signature passes for the other. It checks the directory against the manifest and the signature against `UPDATE_SIGNING_KEY` first, and the release sets `WEB_SIGNING=required`, so a missing or wrong secret fails it rather than ship a page every browser refuses. The page's service worker carries the public half, written into `sw.js` when it is built, and keeps a browser to the signed build it took; what that does and doesn't protect against is in [Signed web builds](mesh-web-signed.md). **Proposed**: one key for both; a key of the web's own would let either be replaced, or lost, without the other.
+- **What it doesn't cover.** Whoever can run the release job with the `release` environment can sign: the key guards against a release's files or GitHub's answer being changed after the fact, not against a release made by someone who may make one. The environment's rules are what limit that: the `release` environment admits only the release tags (`app-v*.*.*`, `cli-v*.*.*`, `server-v*.*.*`, `ext-*-v*.*.*`), so a workflow on a branch gets none of its secrets. That holds for the key only while it is a secret of that environment and not of the repository, and it doesn't limit who may push such a tag: a tag ruleset and required reviewers on the environment do. Releases from before this change carry no `.sig`, and an app from before it checks nothing; the first update to a version with the key is trusted the old way. The same holds for the web build: whoever can run the server's release job signs a page, and a browser's first visit trusts what it is served.
+
+## Automatic updates of the pikibun command
+
+With **Update Pikibun's command automatically** on, `apps/nsh/src/lib/this-computer.ts` installs whatever version npm's `latest` tag names, from npm, and restarts the hosts that run it. Anyone who could publish `pikibun` to npm or move its tag (a leaked npm token, a maintainer's account) would choose what every such host runs, without a release of this repository (finding 87 of #654). The desktop app's own update doesn't have this problem: it is signed with the release key ([above](#updates-of-the-desktop-app)), and its automatic install runs the same checks.
+
+- **npm's provenance must name this repository's release.** Before it stops a host for a newer version, the app asks npm for that version's manifest and its attestations (`apps/nsh/src/lib/npm-provenance.ts`) and installs it only where a SLSA provenance statement covers `pkg:npm/pikibun@<version>` with the SHA-512 npm serves for its package, and names `https://github.com/OpenCara/pikibun` (and its repository id, which a deleted and recreated repository of the same name wouldn't have), `.github/workflows/release.yml` and `refs/tags/cli-v<version>`. `release.yml` publishes with `--provenance`, so every release since has one; a version published another way, or by another repository's workflow, is left alone, with the reason under **Check now** and **Recent activity**, and the check runs again at the next one. npm installs only a package matching that SHA-512, and the package's `npm-shrinkwrap.json` pins what it brings with it.
+- **What it trusts.** The registry checks a provenance bundle's Sigstore signature and certificate when it accepts a publish; the app doesn't check them again. So this holds against a publish token or account used outside this repository's release workflow, not against npm itself serving false answers, and not against a release made by someone who may run the workflow on a tag ([what the release key doesn't cover](#updates-of-the-desktop-app) applies the same way). Checking the bundle in the app (the Fulcio certificate chain to Sigstore's root, the transparency log's entry and the certificate's workflow identity) would remove the trust in npm, and needs a Sigstore verifier in the app, which Native Shell's runtime doesn't have; it isn't built.
+- **Not covered.** The versions the app installs without this setting (`CLI_VERSION`, fixed when the app was released) are pinned by the signed app, not checked against provenance; an install from the page with no version (a development build) takes npm's `latest` as before.
 
 ## The app's command line
 
@@ -65,7 +77,7 @@ The desktop app starts `pikibun` through the owner's login shell (`$SHELL -ilc '
 
 - **Only the host's owner, and members they grant host commands.** Everyone else's calls to anything that runs on the host's own machine are refused, on the host (`HOST_COMMANDS_RULE` in `apps/runner/src/session/host-commands.ts`) and by the server.
 - **It is shown, changeable and recorded.** The new-session screen's **Where it runs** chip says **On host** before the session starts, with **Sandbox** as its other choice; the session's details say **On host** afterwards, and the choice is audited with the session (`hostEnvironment`). There is no warning banner any more, on the new-session screen or in the session: it showed on every session of people who had already decided, so it was read by nobody. A session on someone else's host that has no sandbox at all still says so (**Unsandboxed host**), as that isn't the reader's own choice.
-- **Only where a person starts it.** The server still starts a session in the sandbox unless the request says `hostEnvironment`, so sessions that agents start (the sessions tool) and that schedules start run sandboxed: only the new-session screen asks for the host by default, and only on the person's own host. A host that runs every session without a sandbox is the other way out of one, and an agent working in a sandbox doesn't take it on its own either: its `sessions create`, placement and `schedule` tool leave such hosts out or refuse them (`sandbox_required`), and its `sessions send` and `ask` reach a session that runs without a sandbox only in a message a person sent, never in one relayed from another session or a scheduled run, because what steers an agent inside a sandbox (a page, a repository, another session's reply) would otherwise choose where its work continues, and load balancing would often choose the idle unsandboxed host for it (finding 61 of #479). The one way there is the explicit one a person's message can ask for, `host_environment: true` naming that host; there is deliberately no workspace setting that turns the rule off, since a setting applies to the unattended runs too. A session that already runs without a sandbox is not restricted, as it has nothing left to protect ([Sandboxed work stays sandboxed](host-placement.md#sandboxed-work-stays-sandboxed)).
+- **Only where a person starts it.** The server still starts a session in the sandbox unless the request says `hostEnvironment`, so sessions that agents start (the sessions tool) and that schedules start run sandboxed: only the new-session screen asks for the host by default, and only on the person's own host. A host that runs every session without a sandbox is the other way out of one, and an agent working in a sandbox doesn't take it on its own either: its `sessions create`, placement and `schedule` tool leave such hosts out or refuse them (`sandbox_required`), and its `sessions send` and `ask` reach a session that runs without a sandbox only in a message a person sent, never in one relayed from another session or a scheduled run, because what steers an agent inside a sandbox (a page, a repository, another session's reply) would otherwise choose where its work continues, and load balancing would often choose the idle unsandboxed host for it (finding 61 of #479). The one way there is the explicit one a person's message can ask for, `host_environment: true` naming that host; there is deliberately no workspace setting that turns the rule off, since a setting applies to the unattended runs too. A session that already runs without a sandbox is not restricted, as it has nothing left to protect ([Sandboxed work stays sandboxed](host-placement.md#sandboxed-work-stays-sandboxed)). On the mesh the session's host keeps the rule for `send`, `ask` and `create` with a message, on its own sessions and, as the host asked, for another host's: a message counts as a person's only when the host didn't record it, before submitting it, as one it sent itself (from another session, a notification or a schedule), and a request from another host that doesn't say a person sent it, or that its session runs outside a sandbox, is taken as a sandboxed session's relay (findings 107 and 84 of #654, [on the mesh](host-placement.md#on-the-mesh)).
 - **Read only** changes nothing on the host either.
 - **The owner's own environment, only in the owner's own sessions.** A session on its host whose owner is the host's owner (`hostOwnersSession` in `apps/runner/src/host-workspace.ts`) runs commands with the connector's environment (`ownerHostEnvironment`): the owner's `HOME`, `SSH_AUTH_SOCK`, global and system Git configuration. A rebuilt environment protected nothing there: the commands already run as that user and can read `~/.ssh`, and the agent socket is reachable by the same uid. It only broke ssh with agent keys, `gh` sign-ins and the macOS keychain helper. What is left out, and why:
   - **Always: Pikibun's own variables and Git's repository-local ones** (`CONNECTOR_ENVIRONMENT`). `GIT_DIR` and its kin, inherited from a hook that started the connector, would point every command's Git at another repository. `OSC7577_TOKEN`, which a terminal that resumes programs after a restart (the Program Resume Protocol, OSC 7577, which Pi 1.7.0 supports) hands the program it starts, is taken out too: a command that kept it could register a command the terminal later runs with the owner's full rights. The connector also removes it from its own environment as it starts (`withholdProgramResumeToken` in `apps/runner/src/program-resume.ts`, called by `pikibun` and the runner), so no process it starts gets it.
@@ -82,10 +94,10 @@ A session on its host starts in a private, empty worktree of its own (`<session>
 - **Only with `hostEnvironment`, and only from the person starting it.** The server refuses `hostDirectory` without `hostEnvironment`, so a sandboxed session never names a host path, and checks its shape (`validHostDirectory` in `packages/shared/src/host-directory.ts`: an absolute path, or one under the host user's home, `~` or `~/...`, no control characters, at most 1024 characters). It adds no reach: whoever may start a session on the host already runs commands there as its user, which `cd` anywhere. Forks keep it; sessions agents or schedules start never name one (`sessions create` has no field for it), so a sub-agent of such a session works in a worktree of its own rather than in the same files at once.
 - **Immutable, in the binding.** It is a column of the session (`host_directory`), carried in the binding (`SessionRecord.hostDirectory`), which the host keeps from the session's creation, so the server can't move a session's work to another directory later; moving a portable session refuses a record whose directory differs (`attach` in `apps/runner/src/server.ts`). Older sessions' bindings don't change: the field is left out where it isn't set.
 - **Only on a host that understands it.** A host advertises `hostDirectories`; the server refuses the field for one that doesn't (`connector_update_required`), and the screen doesn't offer it there, since an older host would ignore it and work in an empty worktree.
-- **The owner's directory, as it is.** `HostWorkspace` (`apps/runner/src/host-workspace.ts`) neither makes it nor changes its permissions and never runs `git init` there: it must already be a directory when the session opens, and the session fails to open with the reason if it isn't. It is refused where it is the filesystem's root, inside Pikibun's own storage on the host (the runner's data directory, which holds every session's storage and the connector's state), or a directory that holds that storage, such as `~` where the data directory is the default `~/.local/share/pikibun/connector`: the file tools, which stay inside the worktree, and the Files tab are open to members who may write in the session but run no host commands, so pointing them at a tree with other sessions' files and the connector's state would give those members what the host keeps from them (review of #529). The file tools still never leave it. What Pikibun itself writes into a worktree (copies of extension skills in `.pikibun/skills`, whole outputs in `tool-output/` and `codemode-output/`) lands there too.
+- **The owner's directory, as it is.** `HostWorkspace` (`apps/runner/src/host-workspace.ts`) neither makes it nor changes its permissions and never runs `git init` there: it must already be a directory when the session opens, and the session fails to open with the reason if it isn't. It is refused where it is the filesystem's root, inside Pikibun's own storage on the host (the runner's data directory, which holds every session's storage and the connector's state), or a directory that holds that storage, such as `~` where the data directory is the default `~/.local/share/pikibun/connector`: the file tools, which stay inside the worktree, and the Files tab are open to members who may write in the session but run no host commands, so pointing them at a tree with other sessions' files and the connector's state would give those members what the host keeps from them (review of #529). For the same reason it is refused where it is the host user's home directory or holds it, or where it is in or holds a folder of sign-in keys (`HOST_CREDENTIAL_DIRECTORIES`: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.config/glab-cli`, `~/.config/gcloud`, `~/.pi`, `~/.password-store`, `~/.local/share/keyrings` and `~/Library/Keychains`, each followed where it is a link): pointed there, the file tools and the Files tab would hand those members the owner's keys and tokens (finding 88 of #654). A folder inside the home, beside those, is chosen as before. The file tools still never leave it. What Pikibun itself writes into a worktree (copies of extension skills in `.pikibun/skills`, whole outputs in `tool-output/` and `codemode-output/`) lands there too.
 - **Not backed up.** A backup or move copies a session's worktree, which here is the owner's own files of any size: `snapshot` refuses, and the owner backs up the conversation only. Packing was refused for sessions on the host already.
 - **The agent is told.** Its instructions name the directory and say it holds the owner's files, rather than that the worktree starts empty (`agentInstructions` in `apps/runner/src/session/instructions.ts`).
-- **Browsing for it.** Beside the field, **Browse** opens a list of the host's folders to pick from (`HostDirectoryPicker` in `apps/nsh/src/components/HostDirectoryPicker.tsx`), through `GET /api/connectors/:id/directories?path=` (`apps/server/src/host-directories.ts`). No session exists yet, so the server relays a host-level `directories` ticket, like a private session's forward: its `sessionId` is the fixed `directories`, and it names the connector, the host's owner and the person asking. The server authorizes it before relaying and again when the host answers, and the relay hub again from the ticket alone (`authorizeDirectoriesTicket` in `apps/server/src/authority/runner-access.ts`). It passes only for the host's owner, or for a member with an unexpired grant of sessions on the host in any workspace it is shared with where they aren't a viewer (`hostSessionsGrantedAnywhere`). The host must also take sessions on it the way `createSession` checks: it isn't unsandboxed, members need `hostSessionGrants`, and the host's **Host sessions** setting is on unless it is the owner on a host with `ownerHostSessions`. That is exactly who could start an on-host session there and run `ls` anywhere as the host's user, so a listing shows them nothing new. The host advertises `hostDirectoryBrowser` (only alongside `hostDirectories`), and the screen offers **Browse** only where it does. The connector answers in its relay frames without reaching any session (`listHostDirectories` in `apps/runner/src/host-directories.ts`). It lists only the folders of one directory: never files, sizes or contents, at most 1,000 names, and symbolic links only where they lead to a directory. It leaves out anything inside Pikibun's own storage on the host (the data directory and the connector's private directory). It answers `refused` for a path inside that storage, and marks a directory as not `usable` where the session would refuse it anyway: the filesystem's root, or a directory that holds the storage, such as `~` with the default data directory. The chosen path still goes through every check above when the session starts.
+- **Browsing for it.** Beside the field, **Browse** opens a list of the host's folders to pick from (`HostDirectoryPicker` in `apps/nsh/src/components/HostDirectoryPicker.tsx`), through `GET /api/connectors/:id/directories?path=` (`apps/server/src/host-directories.ts`). No session exists yet, so the server relays a host-level `directories` ticket, like a private session's forward: its `sessionId` is the fixed `directories`, and it names the connector, the host's owner and the person asking. The server authorizes it before relaying and again when the host answers, and the relay hub again from the ticket alone (`authorizeDirectoriesTicket` in `apps/server/src/authority/runner-access.ts`). It passes only for the host's owner, or for a member with an unexpired grant of sessions on the host in any workspace it is shared with where they aren't a viewer (`hostSessionsGrantedAnywhere`). The host must also take sessions on it the way `createSession` checks: it isn't unsandboxed, members need `hostSessionGrants`, and the host's **Host sessions** setting is on unless it is the owner on a host with `ownerHostSessions`. That is exactly who could start an on-host session there and run `ls` anywhere as the host's user, so a listing shows them nothing new. The host advertises `hostDirectoryBrowser` (only alongside `hostDirectories`), and the screen offers **Browse** only where it does. The connector answers in its relay frames without reaching any session (`listHostDirectories` in `apps/runner/src/host-directories.ts`). It lists only the folders of one directory: never files, sizes or contents, at most 1,000 names, and symbolic links only where they lead to a directory. It leaves out anything inside Pikibun's own storage on the host (the data directory and the connector's private directory). It answers `refused` for a path inside that storage, and marks a directory as not `usable` where the session would refuse it anyway: the filesystem's root, the home directory or one that holds it, or a directory that holds the storage or a folder of sign-in keys. It leaves the folders of sign-in keys out of its lists, and answers `refused` inside them. The chosen path still goes through every check above when the session starts.
 
 In the private workspace's sessions of the host's owner, `sudo -A` asks the owner for their password in Pikibun, per use, in a box of its own, and nothing keeps it; see [sudo's password](sudo-prompts.md) for why per use and not once, and what that does and doesn't protect.
 
@@ -136,6 +148,7 @@ A session's tools run as its owner (their Git accounts, their GitHub token), for
 - **Command-line tools write with one credential.** `piki:gh`, `piki:glab` and `piki:azure-cli` write to the forge as the session owner, with a token (or the host's own sign-in) that can comment, open issues, merge and push alike, and nothing maps a command to the one tool it stands for (`gh api` and GraphQL can do any of them). So they write only in a message whose sender and owner both have every one of `forgeWriteTools` (`git_push`, `github_comment`, `github_issue`, `github_merge`, in `packages/shared/src/tool-groups.ts`): otherwise the host gives the call no write lease (`forgeWrites` in `availability.ts`, used by `session/piki.ts`) and the extension runs only the commands its read-only setting allows. The Pikibun server refuses the write credential itself when the owner's group lacks one of them (`apiCredential`); it doesn't know the sender, which the host checks.
 - **Stopping isn't gated.** Taking a tunnel offline needs no `tunnel`: anyone who may write to a session may stop its work.
 - **Using a session's app is writing to it.** A [tunnel](tunnel.md)'s link opens the app the session serves, and the panel's **App** tab frames it: clicks and typing go to a program in the session's sandbox, a whole desktop with `serve.desktop`, and an app with a console or a terminal runs code there. That is acting through the owner's session, as a message is, so it takes `write`, like the session's files and its messages. The view, which takes `read`, carried the link for every reader (finding 76 of the architecture review, issue 479). The Pikibun server now gives the link only to viewers who hold `write` when it sends the view, a patch of it, earlier entries or a `sessions` read, and gives everyone else the bare address, which the gate refuses, with the link's secret replaced wherever the transcript repeats it; a share link's page gets the secret from nowhere ([the tunnel](tunnel.md), decision 13). The server does it, not the host, because one host read serves every watcher and hosts update slowly: a connector that sends the link in every view is still covered. The client's tab and **Open** follow the same rule but are not what enforces it. Not covered: a `public` tunnel, open to anyone at its address by its starter's choice, which readers see; a link the agent wrote in a form the pattern doesn't match; and a link a writer passes on.
+- **A desktop answers at its own address only.** A session on the host itself serves `serve.desktop` on the host's loopback, where the gate isn't in the way: any page the host's person opened could open a WebSocket to it, which CORS doesn't stop, and drive the desktop, and a name rebound to 127.0.0.1 could read its pages. The desktop helper (`apps/runner/src/sandbox-python/desktop.py`) answers only a loopback `Host` or a quick tunnel's, and upgrades a WebSocket only from a page of that same address (finding 93 of #654; [session apps](session-apps.md), decision 7). Not covered: another local user's program, which sends whatever headers it likes, reaches the bridge and `Xvnc`'s port, which take no secret.
 - **A message acts while its run goes on, not forever.** Brokered calls (GitHub writes and reads, pushes, source reads, the sessions and schedule tools) name the message's write admission, which lasts an hour from the message. Past the hour it lives on only while the session's host reports it working or waiting on an approval, has not reported it stopped (idle, done or failed: `sessions.activity_ended_at`) since the message, and no later message came in (ties broken by id), so the run is still that message's: a side ask, which takes no admission, after the run ended doesn't bring it back. Comparing the stop with the message's time is enough for a message sent while another run goes on: the host stores it as `queued` before its submit answers, and `queued` counts as working (`sessionActivity` in `apps/runner/src/activity.ts`), so the host reports no stop between the two runs; only a stop reported in the moment between the server admitting a message and its host queueing it would end the renewal early, leaving that message its hour, as before. A side ask already running when the write run ends keeps the session working, so its admission renews until the ask ends: closing that needs the host to report activity by run. Never past 8 hours from the message (`admissionExpired` and `ADMISSION_RENEWAL_MAX_SECONDS` in `apps/server/src/authority/run-admissions.ts`). Every broker makes the check through one function there, `requireAdmission`: the admission exists, is this session's and this sender's, is a write message's and is still live, and, for the brokers that only ever act (GitHub effects and pushes), isn't a Read-only message's. Each broker keeps its own refusal code and wording, and the brokers that also read (the sessions, schedule and workspace tools, remote MCP) refuse a Read-only message's change with their own code afterwards, from the admission the function returns. One copy means a change to what makes an admission valid can't miss a broker. A long run (a CI or review wait, then a merge) so finishes what it was asked to, while a session left alone, or a host that keeps claiming work, still can't act on a message's behalf without a person sending one: the cap bounds what that host could do with the latest sender's account, and a later message, from anyone, ends the earlier one's extension. The pending-admission quotas still count only the first hour.
 
 What it doesn't protect against: the conversation is shared. A sender can leave instructions in it, or in the files, that the agent follows on the owner's next message, with the owner's tools. That is the same as any text the agent reads (see [Sessions on the host](#sessions-on-the-host)); where it matters, keep work with tools others lack in your private workspace, or make people members rather than collaborators, so they only follow it.
@@ -206,6 +219,15 @@ What it doesn't protect against: it queues behind the session's other commands, 
 - **What is left.** A script can still navigate its own frame (a link, `location`, a `<meta>` refresh) to a page elsewhere, carrying in the URL only what the artifact itself holds, which its readers can already see; the frame shows a misleading page at worst, inside its box. Content is redacted as the transcript is, but a secret the patterns don't know is shown to the session's readers as it would be in the transcript; the tool's description tells the agent never to publish secrets.
 - **Reading is reading.** Listing and reading versions takes the session's `read` permission, as its view does, through the host's `artifacts` action, which only reads the session's store and changes nothing, so it is allowed where `view` is (archived, packed or frozen sessions, a move in progress). A share link reads as the owner, as its view does, and the link is checked again after the host answers.
 
+## 3D models in the chat
+
+A model the chat shows (`![…](out/robot.glb)`, [sessions](../sessions.md#images-videos-audio-and-3d-models-in-the-chat)) is a file the agent made or downloaded, so its viewer treats it as hostile, as the artifact frame does:
+
+- **Its own page, no way out.** The viewer (three.js, `apps/model-viewer`) runs in a `WebView` whose page is `html` (`modelViewerPage`), never the Pikibun server's URL: on the web an `<iframe>` with `srcdoc` and a `sandbox` without `allow-same-origin` (an opaque origin, which reads neither the app's cookies, storage nor DOM), in the apps the platform's web view with `incognito`. It is the only place the bundle runs: three.js's COLLADA and 3MF loaders parse the model's XML with `DOMParser`, so `tests/transcript-html.test.ts` scans the app's code without the bundle, checks that only `ModelMedia.tsx` loads it, into that page, and that the viewer's own code uses no HTML sink.
+- **No network.** The page's policy (`modelViewerPolicy`) is `default-src 'none'` with `connect-src`, `img-src` and `worker-src` kept to `data:` and `blob:`: three.js reads the bytes it was given, Draco decodes in `blob:` workers, and nothing loads from anywhere. Its script is inline in the apps, and on the web `/model-viewer.js` of the app's own origin, the one the iframe's inherited `script-src 'self'` allows; `'wasm-unsafe-eval'` is for the Draco and Meshopt decoders.
+- **The app hands it bytes, and asks nothing of it.** The app reads the model from the session's host over the mesh, as it reads a video, and posts it in base64 chunks; the page's messages are read exactly (`viewerMessage`) and can only say it is ready, failed, lost its graphics context, how many triangles it drew, or ask for a file the model names (`need`). Such a name resolves only beside the model inside the worktree (`modelResourcePaths`: no URL, no path above the worktree, only model, image and companion types such as `.bin` and `.mtl`), at most 64 files and 200 MB in all, each read from the session's host with the reader's own rights, so a model can make the app read nothing a reader of the session couldn't open in the **Files** tab.
+- **What is left.** A model can show anything it holds, inside its box, and spend its reader's CPU and GPU up to those limits; the browser takes back the graphics context of a page that holds too much, which the viewer reports so the app offers to show it again.
+
 ## The pull request reviewer
 
 The session panel's **Review** tab shows the session's pull request: its description, commits, checks, reviews and each changed file's diff (`GET /api/sessions/:id/pull-request`, `sessionPullRequestReview` in `apps/server/src/authority/pull-request-review.ts`). The Pikibun server reads it from GitHub with the session owner's stored sign-in, for whoever opened the tab, so the route is held to what the agent's `github_read` already gives the same people:
@@ -215,7 +237,7 @@ The session panel's **Review** tab shows the session's pull request: its descrip
 - **Only in a repository of the workspace.** The pull request's repository must be one the workspace binds, and GitHub must still answer with the bound repository's numeric identity under that name before anything is read (`pinnedGitHubRepository`, `verifyPin`), as for `github_read`: a repository renamed or replaced under the same name is refused.
 - **Checked again before it answers.** After the reads, the server checks that the owner's GitHub sign-in is still the one it read with and that the reader still has the session's `write` permission under the same policy version, so a grant withdrawn while GitHub answered returns nothing.
 - **Bounded, and with secrets hidden.** At most 300 files and 250 commits, a file's diff up to 256 KB and 2 MB of diffs in all; the rest is left to GitHub and counted. The description, comments, reviews and commit messages pass through the transcript's redaction, as a file in the Files tab does, before they are cut to length (`readIssue`'s `prepare`), so a token across a cut isn't left as a first half the patterns no longer match. The diff hunk GitHub attaches to each review comment is left out (`diffHunks: false`): the tab doesn't draw it, and it is a second copy of lines the files' diffs already carry. A diff is redacted line by line, under its `+`, `-` or space (`redactPatch` in `packages/shared/src/pull-request-review.ts`): run over the whole patch, the redaction took a deleted line's `-` for the end of a private key and left the key in, and joined the lines of an added one, so the hunk no longer had the lines its header counts. A private key is followed down its own side of the hunk, each of its lines replaced by one redacted line, so a key a commit removes is hidden like one it adds and every line keeps its number. Names (branches, logins, checks, paths) are shown as GitHub gives them: they identify what is reviewed.
-- **Azure DevOps the same way.** A pull request on Azure DevOps (`readAzurePullRequestReview` in `apps/server/src/authority/azure-pull-requests.ts`) is held to the same rules: the session's own pull request, in an Azure DevOps repository the workspace binds, whose identity Azure DevOps confirms (`verifyRepository`) before anything else is read; the pull request must belong to that repository's id; it is read with the session owner's own Azure DevOps account for the repository's organization, which is checked again afterwards (`recheckAccess`), as is the reader's `write` permission. Azure DevOps gives no diff text, so the server reads each changed file's two blobs, by the object ids the pull request's latest iteration names, and diffs them itself (`apps/server/src/authority/line-diff.ts`): at most 256 KB a blob and 8 MB in all, a file that holds a NUL byte counted as binary and shown without a diff, and the same redaction and limits on the result as a GitHub patch. A diff of more than 20,000 lines (`maxPatchLines`; hunk headers, context and the lines that say a file ends without a newline included) is not built: a blob under the size limit can still hold a hundred thousand short lines, and a patch that long is of no use to a reviewer and costs the server and the client to carry. Such a file is shown as too large, with its counts of added and deleted lines, as a file whose patch passes the byte limit is. The lines are appended one at a time, never spread into a call's arguments, whose number the runtime bounds. A file whose diff fails for any other reason is shown the same way, without counts, and the rest of the pull request still loads.
+- **Azure DevOps the same way.** A pull request on Azure DevOps (`readAzurePullRequestReview` in `apps/server/src/authority/azure-pull-requests.ts`) is held to the same rules: the session's own pull request, in an Azure DevOps repository the workspace binds, whose identity Azure DevOps confirms (`verifyRepository`) before anything else is read; the pull request must belong to that repository's id; it is read with the session owner's own Azure DevOps account for the repository's organization, which is checked again afterwards (`recheckAccess`), as is the reader's `write` permission. Azure DevOps gives no diff text, so the server reads each changed file's two blobs, by the object ids the pull request's latest iteration names (Azure DevOps may state them, and commit ids, in upper case, so they are matched in either case and lowercased; a side with no id, such as a deleted file's or a renamed one's original, is read by its path at the iteration's common commit or source commit, and one with neither is shown as unreadable, never as an empty file, which would leave an empty diff), and diffs them itself (`apps/server/src/authority/line-diff.ts`): at most 256 KB a blob and 8 MB in all, a file that holds a NUL byte counted as binary and shown without a diff, and the same redaction and limits on the result as a GitHub patch. A diff of more than 20,000 lines (`maxPatchLines`; hunk headers, context and the lines that say a file ends without a newline included) is not built: a blob under the size limit can still hold a hundred thousand short lines, and a patch that long is of no use to a reviewer and costs the server and the client to carry. Such a file is shown as too large, with its counts of added and deleted lines, as a file whose patch passes the byte limit is. The lines are appended one at a time, never spread into a call's arguments, whose number the runtime bounds. A file whose diff fails for any other reason is shown the same way, without counts, and the rest of the pull request still loads.
 - **Not in the audit log.** `github_read` is recorded because the agent makes it, unseen, on someone's behalf. A person opening a tab is not, as browsing the Files tab isn't; recording each refresh would fill the session's 200 newest entries.
 
 It stays available on archived sessions, and on a session being restored or moved, which the Files tab refuses: nothing runs, and the host isn't asked. So the route asks for the session's `read` permission, which those sessions keep, and then checks `write` itself. What it doesn't protect against: a collaborator sees the owner's view of the pull request, which may be of a private repository the collaborator can't open on GitHub themselves. That is the workspace's sharing model (a session's tools run as its owner), not something this route adds.
@@ -318,6 +340,36 @@ tools. What bounds that:
 
 What it doesn't protect against: a server the workspace chose can return misleading text (the model is told to treat it
 as information), and it sees the arguments the model sends it.
+
+### HTTP APIs
+
+`remote-mcp/http-api.ts`, `packages/shared/src/http-apis.ts`; the design is [HTTP APIs as workspace tools](http-apis.md).
+An HTTP API is a workspace server row of `kind = 'http'`, so every bound above holds for it unchanged (vault-held
+headers, headers tied to the address, public addresses only with no redirect, the call route's checks, read-only by the
+workspace's word, bounded answers, the per-server gate). What it adds:
+
+- **The key never leaves the API's address, whatever the definition or the model says.** A definition's paths are
+  relative, may not hold `.` or `..` segments (encoded or not) or a query, and a path argument is percent-encoded as one
+  segment and may not be `.` or `..`. Pikibun then parses the address it built and refuses the call, before sending
+  anything, unless it has the API's origin and exactly the path it built. The API's address takes no query string, so
+  the address a request goes to is always the API's own followed by a path. Owners and admins can change a definition
+  without giving the headers again because of this: a definition can't direct the headers anywhere the address doesn't
+  already allow, and changing the address still needs them again.
+- **A definition holds no secret.** It is shown to the workspace's members with the API's tools, kept as plain JSON and
+  audited only by its tool count, so a header that looks like a credential (a name with `auth`, `token`, `secret`,
+  `password`, `cookie` or `session` in it, or `X-API-Key`, `API-Key`, `apikey`) is refused there: secrets go in the
+  API's own headers, which are encrypted and win over the definition's fixed ones.
+- **Read-only follows the call, not just the name.** A tool whose method or path a new definition changes, or whose
+  `readOnly` it drops, takes its read-only mark from that definition again, so an owner's earlier tick can't carry a
+  read-only `GET` over to a `DELETE` of the same name.
+- **Nothing is sent to list its tools.** A definition is checked whole when saved, and listing is reading it, so adding
+  an API or changing its definition can't be made to send its key anywhere.
+- **No OAuth.** An HTTP API's sign-in is a header; the OAuth routes refuse it (`http_api_oauth`), so the MCP
+  authorization client is never pointed at an address that isn't an MCP server.
+
+What it doesn't protect against: the account's owner shares what the key can do. A tool that spends credits spends
+the account's, for any member whose messages may call it, which is why tools may change things until an owner or admin
+marks them read-only, and why each call is audited with who made it.
 
 ## Sandboxed auto-cached workspace extensions
 
@@ -476,6 +528,12 @@ connector to keep or to send is untrusted.
   (64 KB an entry, 256 entries and 1 MB per extension, at most two writes a second), so a process can't grow the
   session's store without limit. It takes an entry only from the process that runs that source, so the session's shared
   process can't write the entries of a guard that runs outside the sandbox.
+- **Usage an extension reports is a number it shows, not a charge.** `pi.appendUsage` adds to the session's usage and
+  cost (`UsageDoc`), which people read and nothing bills or limits by. The connector checks every record again on its
+  side (`extensions/usage.ts`: printable names of at most 256 characters, finite token counts and costs no less than
+  zero and within bounds), takes it only from the process that runs its source, as entries, and counts at most 600 an
+  hour from each extension in a session, each a commit to the session's store. At worst an extension inflates or adds
+  to what the session shows it spent, which it could already claim in its own output.
 - **An extension never starts a run.** In Pi, `pi.sendUserMessage` while the agent is idle starts it. In Pikibun every
   run is a person's message: it acts with its sender's permissions and tool group and the owner's accounts, under an
   admission the Pikibun server gave for that message, and a Read-only message stays read-only. A run an extension
@@ -584,7 +642,7 @@ the host instead of going to the model.
 
 ## Signing in an app with a code
 
-`apps/server/src/authority/app-codes.ts`: a signed-in browser or app makes a one-use code another app exchanges for a session of its own ([Signing in an app with a code](../accounts.md#signing-in-an-app-with-a-code)).
+`apps/server/src/authority/app-codes.ts`: a signed-in browser or app makes a one-use code another app exchanges for a session of its own ([Signing in an app with a code](../accounts.md#more-devices)).
 
 - **What it takes to make one.** The current password, or a GitHub sign-in from the last 15 minutes, as setting a password does. A browser session lasts 7 days and an app's 30, so without it a stolen browser session could turn itself into a longer one that outlives the browser's sign-out.
 - **Never recent itself.** A session made from a code is marked `via = 'code'` and never counts as a recent GitHub sign-in, so one code can't make the next, nor set a password, without the owner.
@@ -619,9 +677,388 @@ New private sessions live on their computer's own Pikibun, and other servers for
 - **A digest stands only for a report the server checked.** A connector may send the digest of its last report instead of the report; the server takes it only if it is the one it made itself for that connector's last applied report, still held in memory, under an hour old and with no row changed since. Anything else is answered with a request for the report, which is checked as before.
 - **Not covered:** the other server signs its users in, so while the computer is connected to it, it can act as the owner on these sessions, as any server can for sessions attached to it.
 
+## A host's endpoint in the mesh
+
+Every host started by `pikibun connect` or by the app opens an iroh endpoint ([design](mesh.md#what-is-built)), which anyone who has its address can connect to. What keeps that safe:
+
+- **It gives a stranger a ping's answer and people's logs by ID**, and nothing else. iroh proves which device key asks. A workspace's log goes only to its members' devices, and to a removed member's up to their removal ([who is given a log](mesh-hosts.md#who-is-given-a-log)), and a request for a session is answered only for a device its person's log lists, as far as that person's role in the session's workspace allows ([Sessions over the mesh](#sessions-over-the-mesh)). No request reaches the connector's state, or a session a Pikibun server made.
+- **A host keeps only operations that count**, so a stranger can't fill its disk or a log ([what a host keeps](mesh-hosts.md#what-a-host-keeps)), and a code to enrol a device or join a workspace works once, for 15 minutes, against the key of the host that showed it.
+- **A host is found only by an address it gave out.** An endpoint doesn't publish itself to iroh's lookup service, so its key alone doesn't lead to it: a peer needs its relay or one of its own addresses too, which the host writes to `mesh.json` in its state directory (`0600`), shows to its own user (`pikibun mesh status`) and signs into its person's log, which the members of its workspaces read.
+- **The device key is the host's alone.** `device.json` is `0600` in the connector's `0700` state directory, linked into place so that two starts make one key, and refused if it is readable by anyone else or doesn't match its public half. It never leaves the computer: an exported identity doesn't carry it. The recovery code a host makes with its person is saved beside it, as private, until its owner forgets it there, and the host says at each start that it still keeps it.
+- **One key, one endpoint.** `pikibun mesh` acts through the running host (files in the host's own `0700` directory) and never opens a second endpoint with its key.
+- **A browser's key is the one exception to "iroh proves who asks", and it is proven for each connection** (proposed, [design](mesh-browser.md#what-a-host-accepts)). A page can't export its device key, so its endpoint has another; the device key signs for that one, for this host and for a nonce this host made in the last minute, and the host then takes the device key for the asker on that connection alone, for fifteen minutes by its own clock. The connection's key is never read from the message: it is the one iroh proved. A nonce and a proof are taken once; a connection proves one device; and a proof is taken only on a connection the other side opened. A host answers a browser's key nowhere else, so a page gains nothing by keeping a key it could export and connecting with it; and it answers a full device's key never on a proven connection. A code says whether it enrols a browser, so a page handed a code can't enrol itself as an app.
+- **Requests go both ways on a connection** (proposed, [design](mesh-apps.md#which-connection-carries-a-request)). A host asks a peer on a connection that peer opened where it holds one, which is how it reaches an app or a page that signed no address. What it asks is what it would ask by dialling: the peer's key is iroh's word either way, and a peer's answer about a log is judged as any operation is.
+- **A host tells the devices connected to it when a log they asked for changed** (proposed), by the log's ID. It noted the log only where it had answered for it on that connection, and doesn't decide again before telling: a device removed since learns that the log changed and is refused its content.
+- **Bounded.** A request's first line is at most 64 KiB, and is all a host reads before it decides; a session's request may then carry a body of 1 MiB, which is read only once the request was allowed. An answer for a session may be 24 MiB, sent in pieces and only to someone the log allows, and a connection holds at most 8 watches. An endpoint holds 64 connections, at most 4 of them from one peer's key, answers 16 of a connection's streams at a time and gives a peer 30 seconds to send a request whole, so a peer that opens streams and sends nothing holds a bounded number of them. When it is full, or a peer already holds 4, a new connection takes the place of the one idle the longest: one carrying no request, watch or transfer, that this endpoint isn't using to ask anything, a connection that proved a browser's key last. Only when every connection is busy is the new one turned away. So a stranger who opens 64 connections holds none of them against the next peer, and makes a busy host drop only its idle connections, which their peers open again when they next ask. The endpoint doesn't know who is a member, so it ranks by what it sees; and it doesn't count by address, since iroh reports a relay's address for a relayed connection and a network's shared address for everyone behind it. The endpoint counts those 16 itself. iroh's bindings take a connection's stream limit only once the connection is accepted, not when the endpoint is made, and by then iroh's handshake has allowed the peer a hundred streams, which a limit set afterwards doesn't take back: against a limit of 2, a peer opened a hundred at once ([measured](mesh-apps.md#how-many-streams-a-peer-holds)). A stream beyond the 16 waits unread, and holds what iroh's flow control lets a peer send before anyone reads, which wasn't measured. A relay never sees a message: iroh encrypts between the two endpoints.
+- **A relay learns who talks to whom.** The relays are the ones a device's workspaces name, which their owners and admins choose for every device of their members ([a workspace's relays](mesh-relays.md#a-workspaces-relays)), such as one a host serves beside itself ([A relay beside a host](#a-relay-beside-a-host)); by default Pikibun's `relay.pikibun.com`, open to everyone, whose operator learns this of every device of the workspaces that keep it, until their owners and admins choose others or none ([the relay](mesh-relays.md#relaypikibuncom)); where none is named, iroh's public ones ([which](mesh-nearby.md#the-public-relays)). A member chooses no relays of their own, so whoever runs the workspace's relays learns which of its members' devices talk to which, and when, and they can't keep their address from it but by leaving the workspace; what passes stays encrypted between the two ends. A relay may be addressed by plain `http://`, for one on a machine without a certificate ([decision 9](mesh.md#decisions)): the network between then sees what the relay sees, and still nothing of what the peers say.
+- **A workspace's relays are addresses on the internet** (finding 142 of #654). Every member's host and app dials the relays a workspace's owners and admins name, from inside its own network, so a relay on loopback, a private or link-local address (`169.254.169.254` among them), a carrier-grade NAT or Tailscale address, or a name without a dot or under `.local`, `.internal`, `.localhost` or `.home.arpa` is refused when it is named (`relayProblem`, `localRelay`) and left out by every device that reads it (`relayPolicy`'s `unusable`), which keeps the relays it would use otherwise. A team with a relay on its own network names it with `pikibun mesh relays WORKSPACE RELAY --local`, and only devices that opted in use it: a host started with `PIKIBUN_MESH_LOCAL_RELAYS=on`, a page served from such an address, and a host for the relay it serves itself. The server's console keeps its `MESH_RELAYS` and follows no workspace's relays, so no workspace's admin makes the server dial anything. A device whose workspaces include one that names no relay while another names some says so (`unnamed`), as it says when they name different ones. Not covered: a public name that resolves to a private address (the check reads the address, not what it resolves to), and how often an admin may change the relays, each change of which reopens every member's endpoint ([what is left](mesh-relays.md#what-is-left-of-finding-142)).
+- **Not covered:** whoever has a host's address learns that it is online; whoever names a person's log reads their devices' names and their hosts' addresses, which is why nothing private goes in it; a peer may open streams the endpoint doesn't read, up to what iroh's handshake allows (a hundred two-way ones, measured; as many one-way ones by iroh's source), since iroh's Node.js binding can't set that before a handshake; every open app and page holds one of a host's 64 connections, and once all 64 are busy the next is turned away, while a flood of new connections keeps dropping the idle ones, which their peers then open again; whoever serves a page, or injects script into it, signs as that browser while the page is open ([what that comes to](mesh-browser.md#what-whoever-serves-the-page-can-do)); a host counts a proof's fifteen minutes on a clock nobody checked across a computer's sleep; and on Windows two requests that arrive together with one code may both be taken ([seen in a host's files, not in a request](mesh-apps.md#what-a-platform-supplies-of-storage)).
+
+## Hosts found on their networks, and a host's token
+
+A host answers the devices on its networks that look for hosts, and connects one by its token ([design](mesh-nearby.md)). What keeps that safe:
+
+- **It answers private networks only, and says little.** Port 47474 answers `GET /.well-known/pikibun-host` to a source address of a private network (RFC 1918, 100.64.0.0/10, link-local, loopback, fc00::/7) and closes every other connection unanswered. The answer is the host's key, its device name, its mesh address and whether it takes a token, which its endpoint and its person's log already give those who reach it; not its person. `--no-discovery` turns it off.
+- **A page can't read it.** A `Host` header that isn't an address, a single label or a private network's name (`.local`, `.ts.net`, ...) is closed unanswered, so a page that rebound its own name to a private address gets nothing, and the answer carries no CORS header for another site's page. Its headers and body are bounded, and it holds 64 connections.
+- **Its loopback endpoint is reached from its own computer alone, and proves the same key.** A host that answers nearby also listens with a second iroh endpoint on `127.0.0.1` and `[::1]` only, with no relay, and says where at `GET /.well-known/pikibun-host/local` only to a connection from a loopback address. It is the host's key that answers there, with the same handler and the same limit of connections, so it opens nothing that its main endpoint doesn't: a process on the computer that answers in a host's name can make an app wait 1.5 seconds once, and can't finish the dial ([design](mesh-nearby.md#a-host-and-an-app-on-the-same-computer-over-loopback)).
+- **The token is never sent to a key that hasn't proven it knows it.** An answer nearby isn't signed, so an app proves the token to the host's key with a hash bound to both keys that iroh proved, and waits for the host's own proof back before it sends an enrolment or a code. An impostor learns a proof that works for its own key and that app alone ([tried](mesh-nearby.md#what-was-checked)).
+- **A token is made when asked, works for 15 minutes and enrols once** (finding 120 of #654): no host holds one standing by default. `pikibun mesh token` makes it, the person reads it at the host's console and types it in the app; the enrolment it makes, or the code that carries it, uses it up, so a token that leaked later (the scrollback, a screenshot, the state directory) enrols nobody. `--keep` makes one that lasts and enrols as often as it is given, by its owner's choice; `--new` and `--off` end it. It is kept `0600` in the host's state, shown only to its own user, and never in a log. Taking a host for another identity with it is allowed only where the host is its person's only device and shares no workspace, so it never takes a host from people who use it, and the host then drops its token, so the one shown on its screen enrols nobody into the identity it joined.
+- **Not covered:** whoever is on a host's network learns that it runs there, its name and its key; a device can answer in a host's name, which the list shows as given until a connection proves its key; and a sweep looks like a port scan to a network's monitoring.
+
+## A relay beside a host
+
+`pikibun connect --serve-relay` runs iroh's relay server beside the host and uses it first ([design](mesh-relays.md)). What keeps that safe:
+
+- **A relay has no authority** ([decision 9](mesh.md#decisions)). iroh encrypts between the two endpoints, so the relay reads and changes nothing; a peer's key is proven by iroh end to end, not by the relay. A relay of one's own learns what every relay does: who talks to whom, from which address, when and how much.
+- **It is limited to the host's people** (proposed): iroh's relay asks the host for each endpoint that connects, and the host admits itself, its person's devices and the devices of the members of its workspaces, from its own logs, and anyone while a code it made is unused (15 minutes), since whoever the code is for has no key in the logs yet. A host's token, which may be kept for good, doesn't open it. A member removed is refused once the host has the removal; an answer is kept for 5 seconds. `--relay-access everyone` opens it, as iroh's default is.
+- **Hosts that use it vouch for their other workspaces' members** ([vouching](mesh-relays.md#vouching-for-a-hosts-other-workspaces)), whom the relay's host doesn't keep. Only its person's devices and the members of a workspace it keeps that names the relay are listened to, each over its own endpoint's key, for up to 1,024 keys, for 15 minutes, and only while it would still listen to them: a member removed, or the workspace naming another relay, ends it within 5 seconds. So such a member can have the relay carry anyone they choose, which costs its bandwidth and gives no authority (a key carried still reaches only the hosts that admit it); the relay's host learns those keys, and nothing else of the other workspaces.
+- **Only the relay asks.** The host answers on `127.0.0.1` alone, and only a request with a secret it made for this start and gave the relay in its environment, never in a file. The relay's configuration is `0600` in the host's state directory.
+- **The relay is a program of its own**, iroh's, at the version CI tests (1.6.0). Ports below 1024 are the binary's right to bind, not the host's. It ends with the host; a host started where something already listens on the relay's port refuses to start, rather than run beside a relay that asks a host no longer there.
+- **Not covered:** a relay limited to members carries no browser, whose endpoint key changes at each page load and is in no log; strangers are carried while a code is open; the relay's own HTTPS and QUIC ports face the internet, with iroh's server behind them; and a member's new device is refused until the host has synced its log.
+
+## The logs of the mesh
+
+In the mesh no server says who may do what: each host computes it from signed operations, a log for each person and
+one for each workspace ([the rules, and why each is as it is](mesh-log.md)). They are on the cut-over's branch, where
+hosts decide the mesh's session requests from them ([Sessions over the mesh](#sessions-over-the-mesh)). What they rest
+on:
+
+- **An operation's past is fixed by its hash.** Each operation names the ones its author had seen by the SHA-256 of
+  their content, so "before" and "after" are read from the operations themselves and never from a time someone
+  claims.
+- **A person has no key.** Devices sign, and a device is a person's because that person's log says so. An older
+  device outranks a newer one and a recovery key outranks them all, so a stolen new device can't take the identity.
+- **Nobody changes an equal or a senior**, the founder is fixed, and an appointed owner is always below their
+  appointer, so two people can never validly remove each other and no tie has to be broken between them. Devices
+  follow the same rules, by the same code.
+- **A senior's change beats what its target did unseen.** A removed member's or device's key can still sign, and can
+  name only old operations to look earlier; whatever the removal didn't name is dropped, with everything that stood
+  on it. Across logs, where nothing orders two operations, a device's removal lists what it keeps of each workspace.
+- **The state is one function of the operations held**, whatever order they arrived in. The tests judge hundreds of
+  random logs on every run, shuffled, and also check that judging every operation again against the result changes
+  nothing.
+- **The first owner's place is never handed over inside a log**, where its former holder's key could take it back:
+  the workspace is handed to a successor log. A recovery key is fixed when its log is founded, for the same reason.
+- **A browser's key counts as an admin's at most** (proposed, [design](mesh-log.md#a-browsers-key-proposed)).
+  Whoever serves a page signs with its key while it is open, and an operation is signed for good. So from a
+  browser nothing counts that appoints, changes or removes an owner or an admin, hands the workspace over or sets
+  a reserved key, an owner or an admin doesn't step down from one, and against a change made alongside it stands
+  as an admin's would. A host removes a browser from its person's log once its time is up, keeping what it had
+  seen, since the rules read no clock.
+- **Not covered:** the founder's key is the workspace, and the oldest device's key is the person where there is no
+  recovery key; someone who stepped down can act at their old role by signing as if before, until someone above
+  confirms it; a removed key that is enrolled again is trusted in all it ever signed, and a browser's key enrolled
+  again as a host or an app is a full device in all of it; from a browser, an owner still adds, changes and
+  removes everyone below admin, and names and sets up the workspace; between a browser's time and its removal
+  what it signs counts; and a host learns of a removal only when the operation reaches it.
+
+## A person's backup
+
+A backup holds a person's recovery code with their logs, sealed with a passphrase ([design](mesh-backup.md)). What
+keeps that safe:
+
+- **Nothing in it can be read or changed without the passphrase.** AES-256-GCM under a key from PBKDF2-HMAC-SHA-256,
+  600,000 rounds and a random salt for each file, with the header as additional data, so changed rounds, salt or
+  nonce open nothing. The header names nobody: the person's ID is sealed with the rest.
+- **Opening is bounded.** A file is read strictly, at most 64 MiB, with 100,000 to 10,000,000 rounds, so a crafted
+  one neither runs for ever nor opens with almost no work.
+- **Restoring checks before it writes.** The person's log in it must be valid and founded, and the recovery code's
+  key the one its founding named; the logs are then judged as a peer's would be, and only the recovery key, which
+  the code alone gives, enrols the device.
+- **A device key never leaves its device**: restoring enrols a new one. The passphrase and the backup's logs never
+  pass through a running host's control directory; the recovery code does, as it does for `pikibun mesh recover`, and
+  so do its private preferences, which the host keeps in the same state directory.
+- **The code isn't an argument.** `remove`, `recover` and `backup` take it with `--recovery-code -`, asked for without
+  echo or read from standard input, or from `--recovery-code-file`, and `recover` asks for it on a terminal when it is
+  not given. A code written as the argument itself still works, so scripts and the documented commands keep working,
+  and the command warns that it shows in the list of processes and the shell's history (finding 117 of #654).
+- **Not covered:** whoever has the file can guess passphrases offline, and whoever opens it holds the recovery code;
+  a backup can't be revoked, since the code can't be changed; the passphrase's only rule is its length.
+
+In the app ([design](mesh-preferences.md)):
+
+- **The passphrase stays on the device.** It crosses the door to the device's own `MeshClient` and nothing else;
+  sealing and opening are the device's. A file chosen to restore is read for its header before any passphrase is
+  typed, so one that is no backup is refused without trying one.
+- **The saved file is sealed wherever it goes**: a browser's downloads, the share sheet's target, and the copy left
+  in the app's data folder, since Native Shell has no dialog that saves where its user chooses.
+- **A browser restores nothing**, as before: it is enrolled by a code from one of its person's devices.
+
+## Exports in the mesh
+
+A session's export is made by its host, and a workspace's on the device that asks ([design](mesh-exports.md)). What
+keeps that safe:
+
+- **A session's export is decided as every session request is**, by the session's host from its logs: the device,
+  the person, their role in the log the session's own record names. It needs `read`, and someone with no role is told
+  what a wrong ID is told. **Proposed**: a Pikibun server let only the owner export; here a reader gets nothing they
+  couldn't read through `view` and `entries`, and the session's roles only where they manage it.
+- **It is shaped on the host** by the function that shapes a view: secrets redacted, for the owner too, brief tool
+  output where the session is brief, a tunnel's link only for writers, no approval or sudo prompt.
+- **It is bounded.** At most a session's answer over the mesh, 24 MiB less 64 KiB, the latest entries kept; the device
+  checks that what came back is that session's export before it saves it.
+- **A workspace's export holds what its member's device already keeps**, the log and the lists its hosts give every
+  member, and no secret, since no log holds one. **Proposed**: any member may make it, where a Pikibun server let
+  owners and admins.
+- **A copy is a new workspace.** `pikibun mesh import` founds one with its importer as first owner, who could set
+  everything it carries anyway; it drops the records that would make the copy claim a Pikibun server's sessions,
+  and carries no member, no member's offer and no session.
+- **An imported file doesn't choose code to run.** The file is unsigned, so whoever handed it over chose what it
+  names. Extensions other than Pikibun's own and the defaults a new workspace offers (at the version and digest Pikibun gives them, so the `cc-safety-net` guard stays on where it was) come turned off, for
+  a copy and for a Pikibun server's export alike, and the command lists each with the name that turns it on
+  (`importKeepsOn` in `packages/shared/src/mesh-import.ts`; finding 130 of #654). The settings it carries are named
+  one by one, so the importer sees a network policy or repositories the file set; they are carried, as the importer,
+  an owner, could set them anyway.
+- **The command line writes `0600`**, through the running host where there is one, which writes the path its own
+  user named in its control directory.
+- **Not covered:** the file is plain text, unsigned, and outlives what made it: whoever has it reads it, anyone can
+  change it, and a member removed after exporting keeps it. The app's copy stays in its data folder and wherever it
+  is shared.
+
+## A host's secrets and backups at rest
+
+A host seals its sessions' backups, can seal its secrets with a key its operating system keeps, and says when its disk
+isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps that safe:
+
+- **A backup is sealed before it is saved**, in the host's state, a folder or a bucket: AES-256-GCM under the
+  host's backup key, a fresh nonce, and the backup's ID as additional data, so neither another backup's file nor one
+  sealed by another key opens in its place. Its size and digest are checked once it is opened.
+- **Sealing the secrets is the host's person's choice** (`pikibun mesh keychain on`, on a stopped host), and so is
+  undoing it. Each secret file is AES-256-GCM under a key that only the keychain keeps, with its name as additional
+  data; the host checks that the keychain gives the key back, and records where it is, before it seals anything,
+  and writes each file whole (`0600`, by a rename) so a file is either the old or the new one. A sealing that
+  stopped partway leaves plain files that are read as they are, and `keychain on` again seals them with the key
+  the record names.
+- **A sealed host fails rather than forgets.** Where the keychain doesn't give the key, or a sealed file doesn't
+  open, the host doesn't start, and nothing it keeps is written over with a fresh one.
+- **One list says what is sealed** (`SEALED_FILES` in `apps/runner/src/mesh/sealed.ts`): `keychain on` seals what it
+  names, `keychain off` opens what it names before the key is deleted, a host's own keeping (`FileKeep`) seals by it,
+  and sealing a file it doesn't name is refused, since `keychain off` would leave that file sealed with a key that is
+  gone. A workspace's database and its copies are on it (they were sealed and not opened again before). The test
+  seals a host holding each kind of secret and reads every file in its state for one still plain; CI's macOS and
+  Windows jobs run it with the macOS keychain and Windows' DPAPI for real.
+- **The keychain's programs are named by full path**: `/usr/bin/security` on macOS, and System32's
+  `WindowsPowerShell\v1.0\powershell.exe` on Windows, which is given the key on standard input. Windows looks for a
+  program named without a folder in the current directory before `PATH` (checked on Windows 11 with Node 26: a
+  `powershell.exe` in the folder a host started in ran in place of Windows' own), so a bare name would hand the key
+  to whatever program that folder holds. The rest of the host's own programs are found the same way (below).
+- **On Windows, a secret file's ACL grants its user, SYSTEM and Administrators alone.** A file mode means nothing
+  there: a file takes the ACL its folder passes on, which in a state folder outside the user's profile
+  (`C:\pikibun`, a second drive) lets every user of the computer read it, and even in the profile carries whatever
+  was granted on the folders above it. Each file that holds a secret (the files `SEALED_FILES` names: the device
+  key, tokens, the recovery code, credentials, sign-ins, the backup key; and the command files `pikibun mesh` hands
+  the running host, which can carry a recovery code or a token) is made with `icacls` (System32's), before anything
+  is written to it, inheriting nothing and granting full control to the host's Windows user (by SID, from
+  `whoami`), SYSTEM and Administrators, as a user profile's own folders do: those two can take any file anyway, as
+  root reads a `0600` one. CI's Windows job reads the ACL back. Other files (logs, sessions, settings) keep what
+  their folder passes on: an `icacls` for each would cost a process per log entry. Folders keep what they inherit
+  too, so the names of the files in them can be listed. Where the ACL can't be set (`whoami` or `icacls` failing,
+  or a volume without ACLs such as FAT or exFAT), the secret is still written, as readable as its folder as
+  before, and the host says so once on its standard error; refusing would stop a host on such a drive from
+  starting. A failed `whoami` is asked again at the next secret.
+- **Not covered:** a program running as the host's user asks the keychain as the host does; sessions and logs are
+  as plain as the disk is; the key in Windows' data protection is as strong as the Windows user's password; and a
+  host whose state is lost loses its backup key with the list of its backups.
+
+## The programs a host runs
+
+- **By full path, never from the current directory.** Windows looks for a program named without a folder in the
+  current directory (the child's working directory, or the host's) before `PATH`, so a host started in a folder, or a
+  command run in a session's worktree, a clone or a relay's folder, would run a program of that name found there. On
+  Windows that let a sandboxed session put `gh.exe` (or `az.cmd`) in its worktree for the host to run as its user,
+  where the host's owner lets CLI tools use the host's own sign-in. Windows' own programs (`powershell.exe`,
+  `taskkill`, `reg`, `icacls`, `whoami`, `cmd.exe`) are run from System32 under `SystemRoot`, and macOS's from
+  `/usr/bin`. Programs that live where their install put them (`git`, `tailscale`, `secret-tool`, `nvidia-smi`, the
+  CLI tools, `iroh-relay`) are looked for in `PATH`'s absolute folders only (`apps/runner/src/program-path.ts`),
+  never an empty, `.` or relative entry, and where `PATH` doesn't hold one, in the system's own folder (`/usr/bin`,
+  System32), where it is most likely missing, as it was before. A path given explicitly (`--iroh-relay`,
+  `PIKIBUN_CLOUDFLARED`) is taken as given.
+
+## A backup kept by an account
+
+An account service keeps one sealed backup per account ([design](mesh-account-backup.md)). What keeps that safe:
+
+- **The service can't open it.** It is sealed on the device with a passphrase that never leaves it; the service reads
+  its header alone, to refuse what isn't a backup, and keeps it whole. The passphrase and the account's password are
+  two secrets, and the commands say so.
+- **Only the account's own sign-ins read, replace or delete it**: a bearer session from an app or a host, or a
+  browser's cookie with its CSRF token for a change. Each save and deletion is in the audit log, with its size.
+- **A host keeps a session, never a password** (`mesh/account.json`, `0600`). Signing in with GitHub from a host shows
+  the person a one-use code on the service's page, which is worth nothing without the PKCE verifier the host kept;
+  the page shows it only where it has a code's form.
+- **Bounded**: 16 MiB a backup, one per account.
+- **Not covered:** the service holds the file and can guess passphrases offline; whoever takes over the account can
+  replace or delete it; the service can lose it or refuse it.
+
+## A person's private preferences
+
+The theme, the language and the list of workspaces a person keeps ([design](mesh-preferences.md#a-persons-private-preferences)).
+
+- **Their own devices only.** A host answers `preferences` for its own person's devices, as every request of the
+  `own` kind, and passes them only to its person's other hosts. Another member's host, and every log, never has
+  them.
+- **Read strictly and bounded**: four names, each value of its kind, lists of at most 512 workspaces' IDs; anything
+  else is refused whole.
+- **Not covered:** they aren't encrypted beyond iroh's connections and the devices' storage, since they are private
+  but no secret; and the latest wins by each device's clock, so a device whose clock is ahead wins until the others
+  pass it, and a device of the person's that lies sets them everywhere, as it can sign anything into their log.
+
+## Notifications from hosts
+
+A session's host tells its owner and its latest sender when it waits for them, finishes or fails, and their own hosts
+push to their browsers ([design](mesh-notifications.md)). What keeps that safe:
+
+- **A feed is its person's devices' alone.** The host answers `feed` and `handled` only for a device its copy of that
+  person's log lists, and a browser's only on a connection that proved its key. It holds only what it told that
+  person, about sessions the workspace's log let them read when it told them.
+- **Only your own hosts push to your browsers.** A browser's subscription goes to one of its person's hosts, with
+  `notify-subscribe`, which a host answers for its own person's devices alone; no other person's host ever holds
+  it. A host pushes to a subscription only while its person's log lists the device that made it.
+- **Pushes go to the four push services only**, over HTTPS on port 443, never to an address a browser chose, and are
+  sealed for that browser's keys ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)) and signed with the host's own
+  VAPID key, kept `0600` in its mesh directory.
+- **Another host's `push` is bounded.** It is taken only from a device of kind `host` of a person who shares a
+  workspace with the host's own, names a session on the asking host, and at most 30 in ten minutes from one host.
+- **No phone is pushed to**: no host holds the project's key for Apple's push service, and none is given one.
+- **Not covered:** a fellow member's host can make your browsers show a notification of its wording within that
+  bound; push services see that a push passed and to which browser; whoever controls one of your hosts can push to
+  the browsers subscribed with it.
+
+## Sessions over the mesh
+
+A host answers its peers' requests for the sessions it keeps for the mesh, with no Pikibun server between
+([design](mesh-sessions.md)). What keeps that safe:
+
+- **The device, then the person, then the role.** iroh proves the asking key, or for a browser the key its
+  connection proved ([A host's endpoint in the mesh](#a-hosts-endpoint-in-the-mesh)). A request names the person it
+  acts for, and the host answers only if its copy of that person's log lists the key now; a browser's key ends at
+  the time its enrolment says, by the host's clock, and a watch ends when its connection's proof ran out. The person's role comes from the workspace's log that the session's own
+  record names, never from the request. Naming the person matters: anyone can enrol any key in a log of their own, so
+  a host that searched its members' logs for a key could be told a device is someone else's. Where a host does
+  search for a key (whose host asks for a lent account or the workspace's database, whose device an owner or admin
+  turns off), a key that more than one member's log lists is the member's in whose log the key itself has signed an
+  operation, since only the key signs there and an operation can't be carried from one log into another; where it
+  has signed in none of them or in more than one, it is nobody's and refused, with the members who list it and where
+  it signed, rather than given to the first ([a key two members list](mesh-networks.md#how-it-is-kept)).
+- **A request to join is counted before the stranger's log is fetched**, the log fetched is a person's of at most
+  1,024 operations, at most 16 a network in ten minutes, and it is forgotten once the request fails, is refused or
+  expires ([joining by a link](mesh-networks.md#joining-by-a-networks-link)). The name a request shows is the
+  asker's own setting, shown as unverified beside the start of their ID.
+- **The Pikibun server's rules, on the host.** What each role, a session's owner and a session role may do is the
+  table the server used (`packages/shared/src/policy.ts`), applied to the log's state by one shared function
+  (`packages/shared/src/mesh-sessions.ts`). Every tool call of a run is decided again, for the message's sender, from
+  the logs as they are then, with the owner's and the sender's tool groups read from the same log
+  ([Whose tools a message runs](#whose-tools-a-message-runs)).
+- **Someone with no role learns nothing.** A session that doesn't exist and one the asker has no role for are
+  answered alike.
+- **Nothing is read before the decision.** A request's body follows its first line and is read only after the
+  request was allowed.
+- **What leaves the host is shaped on the host.** Secrets are redacted in views, files, changes and artifacts before
+  they are sent, for the owner too, and a tunnel's link goes only to people who may write. The Pikibun server did
+  this for every app; without one, a reader's device would otherwise hold what a reader may not see.
+- **Two sets of sessions that don't meet.** The mesh's sessions are in a directory of their own, served by a runner
+  that has no control plane: a call that would ask a Pikibun server fails, with nothing to fall back to. The Pikibun
+  server's sessions aren't reached over the mesh, and the mesh's aren't reached by a ticket. A session crosses once,
+  from the first set to the second, when its host's own person has the host give it
+  ([below](#sessions-a-pikibun-server-made-given-to-the-mesh)).
+- **A host shares itself.** It takes sessions from other members only in the workspaces its own person shared it
+  with, a list kept on the host. On a host without the sandbox, commands run only for the host's person.
+- **What it allowed is kept.** A removal reaches a host when it next syncs
+  ([decision 4](mesh.md#decisions)). The host keeps what it allowed for seven days and, when its logs change, lists
+  what they now refuse ([the list, and whose clock it reads](mesh-sessions.md#what-a-host-allowed-that-the-merged-log-refuses)).
+- **Not covered:** a removed member or device keeps what a host offers until that host hears; a message a removed
+  device already sent runs on while its person may write; in a session a browser's key is limited only in time, so
+  a script in a page does there whatever its person may; nothing limits how
+  often a member asks; the host's own person reads every session on it; and a modified host skips all of this for
+  what it runs.
+
+## An agent's sessions on other hosts
+
+A session's agent reaches the sessions of its workspace on other hosts, for the person whose message it works on
+([design](mesh-between-sessions.md#other-sessions)). The asking host is not that person's device in general, so the
+host asked has to decide whether it may speak for them at all. What keeps that safe:
+
+- **The person said so.** A host answers another host's `between` request for a person only where that person's own
+  log lists the asking host as one of their devices, or says `served.<that host>`: the same setting that lets their
+  tokens serve their sessions there. A host of someone else acts for nobody it wasn't told it may.
+- **Then as their device would.** The person's role, the session's owner and its session roles decide each action,
+  with the same function an app's request is decided by; a host that a person lets act for them gets nothing that
+  person's own device wouldn't.
+- **The asking host is a member's.** The asking key must be a host of a member of the workspace, and not turned off
+  in it.
+- **Chains stay bounded across hosts.** The hop count and the sessions a message came through travel with the request,
+  named by session and host, so three hops and no message back to where it came from hold across hosts too. A
+  Read-only message changes nothing on any host.
+- **A notification is taken only for a message sent.** A host takes the end of a message from the host it sent it
+  to, for that message, once, and puts it in the session that sent it.
+- **Not covered:** the asking host carries the chain and the Read-only mark, so a modified host can lie about them
+  (it can do no more than the person it acts for, who let it); and the host that ran the message learns the titles
+  and contents it read.
+
+## Sessions a Pikibun server made, given to the mesh
+
+A host starts with no Pikibun server, and gives the sessions such a server made to the people their owners became
+([design](mesh-host-alone.md)). What keeps that safe:
+
+- **A host alone opens nothing new.** With no pairing it is the endpoint, the logs and the mesh's sessions a paired
+  host already had, and nothing else: no connection to a Pikibun server, no Pikibun of the computer's own, no
+  identity key.
+- **Only the host's own person gives, and only by naming the workspace.** Giving is a command in the host's own
+  `0700` directory, never a request over the network. Without `--give` it only lists: each session, whom it would
+  go to, the log's ID and who imported it. The host's person must have a role in the workspace.
+- **Whose a session becomes is an owner's word in the log.** A record that a person was a member of the Pikibun
+  server is a setting under `reserved.`, which the logs' rules keep for owners: an admin's doesn't count on any
+  host. A host gives a session only to someone with a role in the workspace now.
+- **Which workspace a session is in is fixed when the workspace is founded.** A host reads where a workspace was
+  imported from in the founding operation of the first log of its chain that it keeps, not in a setting someone may
+  change, so nobody points a workspace at another one's sessions afterwards.
+- **A session is in one set of sessions at a time.** A paired host's runner for its Pikibun server closes a session
+  before it is given, opens none while one is being given, and lets go of none that is working. The session's
+  folder then leaves where that runner looks.
+- **What a session's owner had on the Pikibun server stays behind.** Its new record carries no environment
+  variables, Git address or account of the member it belonged to, and none of the tools a Pikibun server served.
+- **Idle, and whole.** Only a session with nothing running or waiting is given. Its folder moves by a rename, then
+  its record is written; a host stopped in between leaves a folder nobody reaches, which the next run finishes.
+- **Not covered:** the file a workspace is imported from proves nothing, so whoever imports it and the workspace's
+  owners decide who becomes the owner of whose sessions; anyone can found a workspace that says it was imported
+  from another's, and a host's person who gives it their sessions has given them, which is why the command lists
+  first; a session given by a wrong record isn't given back; a host that keeps only a handed-over workspace's
+  successor believes its founding for where it came from; and every member reads which account on the Pikibun
+  server each recorded person was.
+
+## An app's side of the mesh
+
+`MeshClient` is the mesh as an app has it: a device of kind `app` on the endpoint, the log store and the rules a
+host uses ([design](mesh-apps.md)), and as a page has it, a device of kind `browser`
+([design](mesh-browser.md)). No app runs it yet. What keeps it safe:
+
+- **One implementation, not three.** The endpoint's bounds, the strict parsing, what is kept of a log and who is
+  given one are a host's own code, moved to `packages/shared`. A platform supplies only what differs: bytes on
+  iroh's streams, storage for texts, and a signature.
+- **Nothing a platform supplies is taken on trust where it can be checked.** An operation read from storage is
+  kept only if its ID is the hash of its content, and one a signer signed only if the signature fits the key the
+  operation names. The peer's key is iroh's word on every platform.
+- **An app decides nothing.** It computes a workspace's state to show what a person may do. A host allows a request
+  from its own logs, whatever the app believes.
+- **It answers about logs what a host answers, and nothing about sessions**: a person's log to whoever names it, a
+  workspace's to its members' devices, the workspaces it keeps to its own person's devices and to others those
+  they may read, and a code it showed, once, for 15 minutes.
+- **It is nobody's device until its person says**: it makes no identity by being opened.
+- **It signs no address** (proposed, [design](mesh-apps.md#where-it-is-reached)). Only a host's address is in a
+  person's log, so the people someone shares a workspace with don't read which relay their phone uses, and no
+  host waits for an app that isn't open. An app is reached by a code it shows, by the address a request of its
+  own carried, and on a connection it holds to a host, over which that host tells it of changes.
+- **A page accepts no connection and shows no code.** Its endpoint's key lasts one opening and its device key
+  never leaves WebCrypto; what it keeps is in IndexedDB of its origin, and the key there is refused if it could be
+  exported or isn't its record's.
+- **Not covered:** whoever reads an app's storage is the device, as whoever reads a host's state directory is, and
+  Native Shell has no Keychain or Keystore storage yet; whoever reads a browser's profile directory has what
+  WebCrypto keeps from scripts and promises nothing more about; a person with no host that is on has no lasting
+  path between their own devices; and an app or page that lost its connection hears nothing until it syncs.
+
 ## Single instance
 
-The server holds a database lock while it runs ([One server per database](../self-hosting.md#one-server-per-database)): live state (connected hosts, requests in flight, live updates, the password hashing queue) is in memory, and a second server would split it. On Postgres the lock lives on a connection of its own, which the server keeps watching (`apps/server/src/db/instance-lock.ts`): if that connection drops it takes the lock again, and if another server got it first, or the database stays unreachable for a minute, it stops rather than run beside it.
+The server holds a database lock while it runs ([One server per database](../self-hosting.md)): live state (connected hosts, requests in flight, live updates, the password hashing queue) is in memory, and a second server would split it. On Postgres the lock lives on a connection of its own, which the server keeps watching (`apps/server/src/db/instance-lock.ts`): if that connection drops it takes the lock again, and if another server got it first, or the database stays unreachable for a minute, it stops rather than run beside it.
 
 ## Host build caches
 
@@ -636,3 +1073,11 @@ The server holds a database lock while it runs ([One server per database](../sel
 - **The host never follows what a session left.** The host-only levels above a cache are checked as directories, not links, before each mount; listing, pruning and eviction open each level with `O_NOFOLLOW` relative to its parent's descriptor and unlink relative to the directory's, so a directory a session swapped for a link mid-walk is skipped, never followed.
 - **The disk stays bounded.** A writable cache lies outside the session's own bounded filesystem, so a connector with `--resources` keeps caches only on a dedicated filesystem (`--build-caches PATH`) the resource supervisor checks as it checks session volumes; elsewhere commands run only for the host's owner and the members they granted host commands, and the host evicts above its size limit.
 - **One copy can't evict another.** Every copy on a host counts against the same root, and sessions set their files' modification times, so eviction never orders files across copies: the room is split equally between workspaces, then between each workspace's copies, with unused parts passed on, and only a copy over its share loses files, the one furthest over first and its oldest files first. A copy within its share keeps everything, however another copy is filled or dated. A file dated ahead of the host's clock is read at its inode's change time, which sessions can't set, so a future date protects nothing, in eviction or in `pikibun cache prune`. What a walk can't size (a directory nested past its depth, a copy of more than a million entries) is removed before anything that was counted, since it would otherwise hold space the others paid for; each copy's walk has its own bound, so one copy can't cut another's short. Without a dedicated filesystem such a copy is under-counted and can keep the root from reaching its limit, where nothing bounds the disk between passes either.
+
+## CI's Rust build cache
+
+`.github/actions/cargo` restores the crates a job built before from the repository's R2 bucket, and `.github/actions/cargo/save` stores them after the build ([mesh-native.md](mesh-native.md)). What a release restores is linked into the packages the release then signs, so whoever writes the bucket writes code into a signed release. Until this change every run with the bucket's keys saved, and a pull request from a branch of this repository has them: the iroh upgrade's pull request (run 47885356043, December 7th) uploaded the macOS and Windows objects that the `app-v0.47.0`, `0.48.0` and `0.49.0` releases restored exactly and linked (finding 110 of #654).
+
+- **Only runs on main or a tag save.** The save step runs only where the event isn't `pull_request` or `pull_request_target` and the ref is `refs/heads/main` or a tag. The runner evaluates that condition before the step, so a build script that wrote `GITHUB_ENV` or `GITHUB_PATH` can't change it, and on any other run the keys don't reach a step after the build. `r2.sh` checks the same again. A pull request, or a run by hand on a branch, restores what main and the releases built and writes nothing; a fork's pull request has no keys at all.
+- **Older objects are left behind.** The key's version went from `cargo-v2` to `cargo-v3`, so nothing a pull request saved before is restored again; each job's first run after the change builds from nothing.
+- **Not covered: a pull request that changes the workflow.** A pull request from a branch of this repository runs its own copy of the action and of the workflows, with the repository's secrets, so its author can still write the bucket on purpose (by editing `r2.sh`, or with a step that uses `R2_ACCESS_KEY_ID`). Closing that needs one of: keys that can write only in an environment limited to main and the release tags, with a read-only R2 token for every other run (repository settings and a Cloudflare token, the owner's to set up); or release runs that restore nothing and build from scratch (slower releases: with nothing cached, this change's own pull request built the macOS package in about 25 minutes and the Windows one in about 24, against about 6 and 9 from a cache). Neither is built: it is the owner's choice. GitHub's own Actions cache (`actions/cache`, used for Native Shell's download) isn't affected: a pull request's entries are scoped to its own ref, and a tag's run reads only its own and main's. It concerns whoever can push a branch to this repository, who can't otherwise get unreviewed code into a release, since a release tag must be on `main`.

@@ -173,12 +173,18 @@ test("a host set to download Chromium downloads it in the background, keeps it u
   assert.deepEqual([await source.apply({ source: "off" }), source.current()], [{ source: "off", state: "off", downloadable: true }, undefined]);
 });
 
-test("a host's browser stands as its sandbox and platform allow: none outside the Linux sandbox, no download but on x86-64", async t => {
+test("a host's browser stands as its platform allows: none on Windows, found but not downloaded on macOS, no download but on x86-64", async t => {
   const root = await temporary(t, "browser-host-");
   const unsupported = new HostBrowserSource({ root, supported: false, detect: () => ({ executable: "/usr/lib/chromium/chromium", directory: "/usr/lib/chromium" }) });
   assert.deepEqual(await unsupported.apply({ source: "auto" }), { source: "auto", state: "unsupported", downloadable: false,
-    error: "Sessions on this host have no Linux sandbox, which the browser runs in" });
+    error: "The browser runs on Linux and macOS hosts, not yet on this one" });
   assert.equal(unsupported.current(), undefined);
+  const mac = new HostBrowserSource({ root, supported: true, platform: "darwin", arch: "arm64", detect: () => undefined });
+  assert.deepEqual(await mac.apply({ source: "auto" }), { source: "auto", state: "missing", downloadable: false,
+    error: "No Chromium found on this host: install Google Chrome or Chromium in /Applications, or give the path of one" });
+  const chrome = { executable: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", directory: "/Applications/Google Chrome.app/Contents/MacOS" };
+  const found = new HostBrowserSource({ root, supported: true, platform: "darwin", arch: "arm64", detect: () => chrome });
+  assert.deepEqual([(await found.apply({ source: "auto" })).state, found.current()], ["ready", chrome]);
   const arm = new HostBrowserSource({ root, supported: true, platform: "linux", arch: "arm64", detect: () => undefined, fetch: (async () => { throw new Error("no fetch"); }) as typeof fetch });
   const status = await arm.apply({ source: "download" });
   assert.deepEqual([status.state, status.downloadable], ["missing", false]);

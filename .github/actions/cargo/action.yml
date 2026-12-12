@@ -1,0 +1,163 @@
+name: Cargo
+description: >
+  huacnlee/cargo in place of rustup's cargo, and the dependency builds it shares, restored from the repository's R2
+  bucket (.github/actions/cargo/save stores them after the build). Native Shell recommends this Cargo
+  (https://nsh.dev/docs/cli, "nsh check") and builds its own CI with it (longbridge/nsh, .github/actions/cargo). It
+  builds each crate from crates.io once into ~/.cargo/targets/shared-deps, and every build on the runner reuses it: the
+  headless runner, the hosts and the packages of apps/nsh-mesh and apps/nsh, whatever their target directories.
+  Restoring those builds turns the 700 crates a job compiles from scratch into the few that changed. Runs after the
+  Rust toolchain the mesh's module pins is installed. huacnlee/cargo has no build for Windows on Arm, which stays on
+  rustup's cargo and has no cache.
+
+inputs:
+  cache:
+    description: >
+      The cache's name, one per job (and matrix entry) that builds a different set of crates, so jobs never overwrite
+      each other's caches. Letters, digits and dashes.
+    required: true
+  lockfiles:
+    description: >
+      A hash of the lockfiles the job builds with (hashFiles(...)). A new one makes a new cache, first restored from the
+      newest one of the same name, so a change of a few crates rebuilds only those.
+    required: true
+  r2-endpoint:
+    description: The bucket's S3 endpoint, https://<account>.r2.cloudflarestorage.com (the variable R2_ENDPOINT).
+    required: false
+  r2-bucket:
+    description: The bucket (the variable R2_BUCKET).
+    required: false
+  r2-access-key-id:
+    description: >
+      The bucket's S3 access key (the secret R2_ACCESS_KEY_ID). Without it, as in a fork's pull request, which gets no
+      secrets, the job builds with nothing cached. A pull request from a branch of this repository restores with it
+      and saves nothing.
+    required: false
+  r2-secret-access-key:
+    description: The bucket's S3 secret key (the secret R2_SECRET_ACCESS_KEY).
+    required: false
+
+runs:
+  using: composite
+  steps:
+    # Pinned, with each archive's SHA-256 from the release's assets; raise them with the fork's releases. It replaces
+    # rustup's proxy in Cargo's bin directory, removed first: the proxies are hard links of one file, which writing
+    # over would change for every one of them. rustc stays rustup's (on Windows the toolchain's own rustc.exe, named in
+    # RUSTC by the step below), so RUSTUP_TOOLCHAIN still picks the Rust that
+    # builds. The bin directory goes first on the PATH: the macOS runners put Homebrew's before it.
+    - name: Install huacnlee/cargo
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        VERSION: 0.102.0-9
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) asset=x86_64-unknown-linux-gnu; sha=dc45535da4830f416949fdf739bcb655ef799bd2206e7813757261477f96bb20 ;;
+          Linux-ARM64) asset=aarch64-unknown-linux-gnu; sha=d521070d114d03d483f53b68c3fb8845e457c91776a164cebdee799b887f6703 ;;
+          macOS-X64) asset=x86_64-apple-darwin; sha=4c0e87b3258c5d76a9a0fa89f43b3736b9f6e50adb4bae90474721c0afa71e57 ;;
+          macOS-ARM64) asset=aarch64-apple-darwin; sha=6a6371f2c8988b8ee2965867145a03f0481881c702c05fb429a5f67d1e0998bb ;;
+          *) echo "::error::huacnlee/cargo has no build for $RUNNER_OS on $RUNNER_ARCH."; exit 1 ;;
+        esac
+        archive="$RUNNER_TEMP/cargo-$VERSION-$asset.tar.gz"
+        curl --proto '=https' --tlsv1.2 -fsSL -o "$archive" "https://github.com/huacnlee/cargo/releases/download/v$VERSION/cargo-$VERSION-$asset.tar.gz"
+        echo "$sha  $archive" | shasum -a 256 -c -
+        mkdir -p "$RUNNER_TEMP/huacnlee-cargo"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/huacnlee-cargo"
+        bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+        mkdir -p "$bin"
+        rm -f "$bin/cargo"
+        cp "$RUNNER_TEMP/huacnlee-cargo/cargo" "$bin/cargo"
+        chmod 755 "$bin/cargo"
+        echo "$bin" >> "$GITHUB_PATH"
+    - name: Install huacnlee/cargo
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        VERSION: 0.102.0-9
+        SHA: 79fce48a68e86857b04c45b77157215da006d0333dc16234891aa10e930bd42c
+      run: |
+        if ($env:RUNNER_ARCH -ne 'X64') { Write-Output "::error::huacnlee/cargo has no build for Windows on $env:RUNNER_ARCH."; exit 1 }
+        $archive = Join-Path $env:RUNNER_TEMP "cargo-$env:VERSION-x86_64-pc-windows-msvc.zip"
+        Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$env:VERSION/cargo-$env:VERSION-x86_64-pc-windows-msvc.zip" -OutFile $archive
+        $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $env:SHA) { Write-Output "::error::$archive has SHA-256 $actual, not $env:SHA."; exit 1 }
+        $unpacked = Join-Path $env:RUNNER_TEMP 'huacnlee-cargo'
+        Expand-Archive -Path $archive -DestinationPath $unpacked -Force
+        $exe = Get-ChildItem -Path $unpacked -Recurse -Filter cargo.exe | Select-Object -First 1
+        if (-not $exe) { Write-Output "::error::$archive holds no cargo.exe."; exit 1 }
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+        $bin = Join-Path $cargoHome 'bin'
+        New-Item -ItemType Directory -Force -Path $bin | Out-Null
+        Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin 'cargo.exe')
+        Copy-Item -Path $exe.FullName -Destination (Join-Path $bin 'cargo.exe')
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+    # huacnlee/cargo collects its own builds after a build, at most once an hour: a project's units unused for a day,
+    # and older builds of a rebuilt dependency after a day. On a runner, "used" is when the restored cache was saved, so
+    # a day after that the first build of every job deleted most of what it had just restored, and the next ones
+    # compiled all of it again: the headless runner in 10 minutes instead of 10 seconds, from December 7th's runs on.
+    # A runner is thrown away after its job, so nothing is collected here; the key's month bounds what a cache keeps.
+    # The key is build.gc.enabled, as the fork's README documents it (https://huacnlee.github.io/cargo/, "[build.gc]").
+    # Cargo ignores a config key it doesn't know, so a renamed key would bring the slowdown back without a word: the
+    # step reads the value back and warns when cargo doesn't see false, and save's summary names any crate a job built
+    # after an exact restore, which is what a collection that still runs looks like.
+    - name: Keep every build on this runner
+      shell: bash
+      run: |
+        cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+        mkdir -p "$cargo_home"
+        printf '\n[build.gc]\nenabled = false\n' >> "$cargo_home/config.toml"
+        seen="$(RUSTC_BOOTSTRAP=1 cargo -Zunstable-options config get --format json-value build.gc.enabled 2>/dev/null || true)"
+        if [ "$seen" != "false" ]; then
+          echo "::warning::cargo reads build.gc.enabled as '$seen', not false: huacnlee/cargo may collect the restored builds"
+        fi
+
+    # The dependencies' builds are rustc's: another Rust starts another cache. The month starts another too: with no
+    # collection, a cache restored from an older one keeps that one's builds of crates since updated, and so grows
+    # with each change of the lockfiles until the month ends. The first run of a month builds from nothing. v3 leaves
+    # behind every object saved before pull requests stopped saving (v2), some of which a pull request's build wrote.
+    - name: Check cargo and name the cache
+      shell: bash
+      env:
+        CACHE: ${{ inputs.cache }}
+        LOCKFILES: ${{ inputs.lockfiles }}
+      run: |
+        version=$(cargo -V)
+        echo "$version"
+        case "$version" in *huacnlee/cargo*) ;; *) echo "::error::cargo is $version, not huacnlee/cargo."; exit 1 ;; esac
+        channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+        if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+        rustc=$(RUSTUP_TOOLCHAIN="$channel" rustc -vV | "${sum[@]}")
+        prefix="cargo-v3-$RUNNER_OS-$RUNNER_ARCH-$CACHE-${rustc:0:12}-$(date -u +%Y%m)-"
+        { echo "CARGO_CACHE_PREFIX=$prefix"; echo "CARGO_CACHE_KEY=$prefix$LOCKFILES"; } >> "$GITHUB_ENV"
+
+    # On Windows a command line holds at most 32,767 characters, and the fork gives rustc one -L for each dependency's
+    # own directory under shared-deps: about 270 of them for Native Shell 0.9.0's nsh-base. Cargo passes a line that
+    # long in an @argfile once Windows refuses it (error 206), but through rustup's rustc.exe proxy the line Cargo
+    # starts is short enough and the one the proxy starts, with the toolchain's whole path for "rustc", is not: rustup
+    # fails with "command failed: 'rustc': The filename or extension is too long. (os error 206)" and no argfile. RUSTC
+    # names the toolchain's rustc.exe, so Cargo starts it itself and falls back to the argfile. Every build after this
+    # action uses the Rust the mesh's module pins, as RUSTUP_TOOLCHAIN chose it through the proxy.
+    - name: Run the toolchain's rustc directly on Windows
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
+        rustc=$(rustup which rustc --toolchain "$channel")
+        "$rustc" -V
+        echo "RUSTC=$rustc" >> "$GITHUB_ENV"
+
+    # The registry's index and the fork's builds of the dependencies, one zstd tarball an object, cargo/<key>.tar.zst:
+    # the job's own key, or else the newest of the job's name. The keys reach this step and the save alone, never the
+    # build's steps, whose build scripts could read them. Only runs on main or a tag save (.github/actions/cargo/save),
+    # so a pull request's run restores what those built and writes nothing a release could restore. The bucket deletes an object 14 days after it was
+    # written; restoring a job's own key copies the object onto itself, which counts as writing it, so only a cache no
+    # job used for 14 days goes. The save stores the job's key again when its builds compiled crates into shared-deps
+    # all the same, and lists them in the job's log and summary.
+    - name: Restore the dependencies' builds
+      shell: bash
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
+        ENDPOINT: ${{ inputs.r2-endpoint }}
+        BUCKET: ${{ inputs.r2-bucket }}
+      run: bash "$GITHUB_ACTION_PATH/r2.sh" restore

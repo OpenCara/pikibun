@@ -69,14 +69,6 @@ export async function errorBody(response: Response): Promise<{ code?: string; er
   }
 }
 
-export async function failureDetail(error: unknown): Promise<string> {
-  if (error instanceof HTTPException) {
-    const body = await errorBody(error.res ?? error.getResponse());
-    return [body.code, body.error].filter(Boolean).join(': ') || `HTTP ${error.status}`;
-  }
-  return errorText(error);
-}
-
 function sessionOf(route: string, param: (name: string) => string | undefined): string | undefined {
   const name = /^\/api\/sessions\/:([A-Za-z]+)/.exec(route)?.[1];
   const value = name ? param(name) : undefined;

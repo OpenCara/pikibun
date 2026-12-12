@@ -4,9 +4,9 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { defaultHostConfig, ownerOnlyHostConfig, parseRequiredExtensions, parseHostCompaction, parseHostConfig, parseHostConfigChange, readHostConfig } from "../packages/shared/src/host-config.js";
-import { commandLimits, detectGpu, gpuMounts, HostConfigSource } from "../apps/runner/src/host-config.js";
-import { movedOptionsNotice } from "../apps/runner/src/connect-cli.js";
+import { defaultHostConfig, ownerOnlyHostConfig, parseRequiredExtensions, parseHostCompaction, parseHostConfig, parseHostConfigChange, previewBytes, previewTooLarge, readHostConfig } from "../packages/shared/src/host-config.js";
+import { commandLimits, gpuMounts } from "../apps/runner/src/host-config.js";
+import { goneOptionsNotice } from "../apps/runner/src/connect-cli.js";
 import { Sandbox } from "../apps/runner/src/sandbox.js";
 import type { RunnerBinding } from "../packages/shared/src/types.js";
 import { linuxSandboxMissing } from "./helpers/workspaces.js";
@@ -43,11 +43,11 @@ test("a host configuration is whole and within bounds, or refused", () => {
     compaction: { reserveTokens: 32_768, modelOverrides: { "anthropic/opus": { keepRecentTokens: 20_000 } } }, builtinExtensions: ["pi:codemode"],
     requiredExtensions: [{ source: "piki:prompt-audit", settings: { model: "anthropic/haiku", policy: "Never read ~/clients." } }, { source: "npm:cc-safety-net@2.7.2", settings: {} }],
     browser: { source: "path", path: "/usr/lib/chromium/chromium" }, serviceLifetimeSeconds: 7200, tunnel: { source: "path", path: "/usr/local/bin/cloudflared" },
-    fakeIpTunnels: true, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: false, extensionFiles: [], ownerForgeAccess: false };
+    fakeIpTunnels: true, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: false, extensionFiles: [], ownerForgeAccess: false, previewMiB: 10 };
   assert.deepEqual(parseHostConfig(config), config);
   for (const tunnel of [{ source: "auto" }, { source: "download" }, { source: "off" }]) assert.deepEqual(parseHostConfig({ ...config, tunnel }).tunnel, tunnel);
   for (const browser of [{ source: "auto" }, { source: "download" }, { source: "off" }]) assert.deepEqual(parseHostConfig({ ...config, browser }).browser, browser);
-  assert.deepEqual(parseHostConfig({ ...defaultHostConfig }), { commandTimeoutSeconds: 3600, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false });
+  assert.deepEqual(parseHostConfig({ ...defaultHostConfig }), { commandTimeoutSeconds: 3600, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false, previewMiB: 10 });
   for (const invalid of [undefined, null, [], "config", { ...config, commandTimeoutSeconds: 29 }, { ...config, commandTimeoutSeconds: 3601 },
     { ...config, commandTimeoutSeconds: 60.5 }, { ...config, commandTimeoutSeconds: "60" }, { ...config, gpu: 1 }, { ...config, gitCredentials: "true" },
     { ...config, repositoryCache: "shared" }, { ...config, hostSessions: "true" }, { ...config, extra: true },
@@ -67,9 +67,24 @@ test("a host configuration is whole and within bounds, or refused", () => {
     { ...config, tunnel: { source: "auto", token: "secret" } },
     { ...config, fakeIpTunnels: undefined }, { ...config, fakeIpTunnels: "true" }, { ...config, fakeIpTunnels: 1 },
     { ...config, cacheWarming: undefined }, { ...config, cacheWarming: "off" }, { ...config, cacheWarming: 0 },
+    { ...config, previewMiB: undefined }, { ...config, previewMiB: 0 }, { ...config, previewMiB: 257 }, { ...config, previewMiB: 2.5 }, { ...config, previewMiB: "10" },
     { ...config, toString: "x" }]) {
-    assert.throws(() => parseHostConfig(invalid), /host configuration|time limit|setting|token counts|[Bb]uilt-in extensions|required extension|[Bb]rowser|service lifetime|cloudflared/, JSON.stringify(invalid));
+    assert.throws(() => parseHostConfig(invalid), /host configuration|time limit|setting|token counts|[Bb]uilt-in extensions|required extension|[Bb]rowser|service lifetime|cloudflared|preview size limit/, JSON.stringify(invalid));
   }
+});
+
+test("the host's owner sets how large a file the app previews from its sessions, 10 MiB unless they choose 1 to 256", () => {
+  assert.equal(defaultHostConfig.previewMiB, 10);
+  assert.equal(previewBytes(defaultHostConfig), 10 * 1024 * 1024);
+  assert.ok(ownerOnlyHostConfig.includes("previewMiB"));
+  assert.deepEqual(parseHostConfigChange({ previewMiB: 256 }), { previewMiB: 256 });
+  assert.deepEqual(parseHostConfigChange({ previewMiB: 1 }), { previewMiB: 1 });
+  assert.throws(() => parseHostConfigChange({ previewMiB: 300 }), /preview size limit is between 1 and 256 MiB/);
+  const older = Object.fromEntries(Object.entries(defaultHostConfig).filter(([key]) => key !== "previewMiB"));
+  assert.equal(readHostConfig(older).previewMiB, 10, "a host's settings from before the limit take the default");
+  assert.equal(previewTooLarge(12.5 * 1024 * 1024, { previewMiB: 10 }),
+    "This file is 13 MB: this host previews files up to 10 MB from a session's worktree. Its owner can raise that in the host's settings.");
+  assert.match(previewTooLarge(3 * 1024 * 1024, { previewMiB: 2 }), /^This file is 3\.0 MB: this host previews files up to 2 MB/);
 });
 
 test("a host requires extensions by normalized source, one version of each package, with valid settings, and only its owner sets them", () => {
@@ -96,27 +111,11 @@ test("a host requires extensions by normalized source, one version of each packa
   assert.throws(() => parseRequiredExtensions(big), /at most 32 KB/);
 });
 
-test("the extensions a host requires are kept from the control plane's last answer however old, and unknown until it has answered", async () => {
-  let now = 0;
-  const answers: unknown[] = [];
-  const source = new HostConfigSource(async () => { const answer = answers.shift(); if (answer instanceof Error || answer === undefined) throw answer ?? new Error("none"); return answer; },
-    { now: () => now, ttlMs: 30_000, staleMs: 300_000 });
-  answers.push(new Error("control plane unreachable"));
-  assert.equal(await source.required(), undefined, "never answered: unknown, not none");
-  const required = [{ source: "piki:prompt-audit", settings: {} }];
-  answers.push({ ...defaultHostConfig, requiredExtensions: required });
-  assert.deepEqual(await source.required(), required);
-  now += 3_600_000;
-  answers.push(new Error("control plane unreachable"));
-  assert.deepEqual((await source.current()).requiredExtensions, []);
-  assert.deepEqual(await source.required(), required);
-});
-
 test("a change of configuration names one or more valid settings, and only those", () => {
   assert.deepEqual(parseHostConfigChange({ commandTimeoutSeconds: 120 }), { commandTimeoutSeconds: 120 });
   assert.deepEqual(parseHostConfigChange({ gpu: true, repositoryCache: "host" }), { gpu: true, repositoryCache: "host" });
   assert.deepEqual(parseHostConfigChange({ compaction: { keepRecentTokens: 8000 } }), { compaction: { keepRecentTokens: 8000 } });
-  const whole = { commandTimeoutSeconds: 600, gpu: true, gitCredentials: true, repositoryCache: "owner", hostSessions: true, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
+  const whole = { commandTimeoutSeconds: 600, gpu: true, gitCredentials: true, repositoryCache: "owner", hostSessions: true, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false, previewMiB: 10 };
   assert.deepEqual(parseHostConfigChange(whole), whole);
   for (const invalid of [undefined, null, [], "config", {}, { commandTimeoutSeconds: 29 }, { commandTimeoutSeconds: "60" }, { gpu: 1 },
     { repositoryCache: "shared" }, { hostSessions: "true" }, { gpu: true, extra: true }, { toString: "x" }, JSON.parse('{"__proto__": {"gpu": true}}'),
@@ -128,12 +127,12 @@ test("a change of configuration names one or more valid settings, and only those
 test("a connector reads what it knows of a configuration: newer settings are left out, missing ones keep their defaults", () => {
   const sent = { commandTimeoutSeconds: 120, gpu: true, gitCredentials: false, repositoryCache: "host", hostSessions: true, compaction: { reserveTokens: 20_000 },
     builtinExtensions: ["pi:codemode"], requiredExtensions: [{ source: "piki:prompt-audit", settings: {} }], browser: { source: "download" },
-    serviceLifetimeSeconds: 3600, tunnel: { source: "download" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
+    serviceLifetimeSeconds: 3600, tunnel: { source: "download" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false, previewMiB: 10 };
   assert.deepEqual(readHostConfig({ ...sent, someLaterSetting: "on" }), sent);
   assert.deepEqual(readHostConfig({ ...sent, builtinExtensions: ["mcp", "pi:codemode"] }), sent);
   assert.deepEqual(readHostConfig({ ...sent, builtinExtensions: ["tool-search"] }).builtinExtensions, ["pi:tool-search"], "tool search is Pi's, named bare before pi: names");
   assert.deepEqual(readHostConfig({ ...sent, builtinExtensions: ["codemode"] }), sent, "a control plane of before pi: names names them bare");
-  assert.deepEqual(readHostConfig({ commandTimeoutSeconds: 120, gpu: true, gitCredentials: false, repositoryCache: "host" }), { ...sent, hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false },
+  assert.deepEqual(readHostConfig({ commandTimeoutSeconds: 120, gpu: true, gitCredentials: false, repositoryCache: "host" }), { ...sent, hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false, previewMiB: 10 },
     "a control plane that predates required extensions sends none: the host requires none");
   assert.deepEqual(readHostConfig({}), defaultHostConfig);
   for (const invalid of [undefined, null, [], { ...sent, hostSessions: "yes" }, { ...sent, commandTimeoutSeconds: 5 }, { ...sent, compaction: { reserveTokens: 1.5 } }]) {
@@ -170,72 +169,12 @@ test("a longer command time limit gives builds room; the default keeps the short
   assert.equal(commandLimits(90.7, 1).seconds, 90);
 });
 
-test("the host's configuration is asked for again only after a while, and its last answer outlives a brief outage", async () => {
-  let now = 0;
-  let loads = 0;
-  const answers: unknown[] = [];
-  const source = new HostConfigSource(async () => {
-    loads++;
-    const answer = answers.shift();
-    if (answer instanceof Error) throw answer;
-    return answer;
-  }, { now: () => now, ttlMs: 30_000, staleMs: 300_000 });
-  const first = { commandTimeoutSeconds: 120, gpu: true, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
-  const second = { ...first, commandTimeoutSeconds: 1800 };
-  answers.push(first);
-  assert.deepEqual(await source.current(), first);
-  now += 29_000;
-  assert.deepEqual(await source.current(), first);
-  assert.equal(loads, 1, "a fresh answer is reused");
-  now += 2_000;
-  answers.push(second);
-  assert.deepEqual(await Promise.all([source.current(), source.current()]), [second, second]);
-  assert.equal(loads, 2);
-  now += 31_000;
-  answers.push(new Error("control plane unreachable"));
-  assert.deepEqual(await source.current(), second, "an outage keeps the last answer");
-  now += 31_000;
-  answers.push({ ...second, commandTimeoutSeconds: 5 });
-  assert.deepEqual(await source.current(), second, "an invalid answer is no answer");
-  now += 300_000;
-  answers.push(new Error("still unreachable"));
-  assert.deepEqual(await source.current(), defaultHostConfig, "a long outage falls back to the defaults");
-  const empty = new HostConfigSource(async () => { throw new Error("no control plane"); });
-  assert.deepEqual(await empty.current(), defaultHostConfig);
-});
-
-test("a new connection asks again and learns whether the control plane answered; a failed ask leaves the cache in use", async () => {
-  const now = 0;
-  let loads = 0;
-  const answers: unknown[] = [];
-  const source = new HostConfigSource(async () => {
-    loads++;
-    const answer = answers.shift();
-    if (answer instanceof Error) throw answer;
-    return answer;
-  }, { now: () => now, ttlMs: 30_000, staleMs: 300_000 });
-  const first = { commandTimeoutSeconds: 120, gpu: true, gitCredentials: false, repositoryCache: "owner", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [], browser: { source: "auto" }, serviceLifetimeSeconds: 14400, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false };
-  const second = { ...first, repositoryCache: "off" };
-  answers.push(first);
-  assert.deepEqual(await source.refresh(), { config: first, answered: true });
-  answers.push(second);
-  assert.deepEqual(await source.refresh(), { config: second, answered: true }, "asked again though the cached answer was fresh");
-  answers.push(new Error("control plane unreachable"));
-  assert.deepEqual(await source.refresh(), { config: second, answered: false }, "the cached answer, said not to be a new one");
-  assert.equal(loads, 3);
-  assert.deepEqual(await source.current(), second);
-  assert.deepEqual(await source.current(), second);
-  assert.equal(loads, 3, "a failed ask leaves the cache serving callers for the rest of its time, not asking on each call");
-  answers.push({ ...second, commandTimeoutSeconds: 5 });
-  assert.deepEqual(await source.refresh(), { config: second, answered: false }, "an invalid answer is no answer");
-});
-
-test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nodes with their sysfs device", async t => {
+test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nodes with their sysfs device", { skip: process.platform === "win32" && "lending a GPU is the Linux sandbox's, and Windows paths can't hold its sysfs names' colons" }, async t => {
   const root = await mkdtemp(join(tmpdir(), "pikibun-gpu-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const base = realpathSync(root);
   assert.equal(gpuMounts(root), undefined, "no device, nothing to lend");
-  assert.equal(detectGpu(root), undefined);
+  assert.equal(gpuMounts(root)?.kind, undefined);
   assert.equal(gpuMounts(join(root, "missing")), undefined);
 
   const device = GPU_DEVICE;
@@ -245,7 +184,7 @@ test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nod
     "--ro-bind", join(base, device), `/${device}`,
     "--symlink", `/${device}/drm/renderD128`, "/sys/dev/char/226:128",
   ] });
-  assert.equal(detectGpu(root), "render");
+  assert.equal(gpuMounts(root)?.kind, "render");
   await rm(join(root, "sys/class/drm/renderD128"));
   await mkdir(join(root, "elsewhere"), { recursive: true });
   await writeFile(join(root, "elsewhere/dev"), "226:128\n");
@@ -256,10 +195,10 @@ test("a GPU is lent as its render device only: WSL's /dev/dxg, or DRM render nod
   assert.deepEqual(gpuMounts(root), { kind: "dxg", args: ["--dev-bind", join(base, "dev/dxg"), "/dev/dxg"], env: {} });
   await mkdir(join(root, "usr/lib/wsl/lib"), { recursive: true });
   assert.deepEqual(gpuMounts(root), { kind: "dxg", args: ["--dev-bind", join(base, "dev/dxg"), "/dev/dxg"], env: { LD_LIBRARY_PATH: "/usr/lib/wsl/lib" } });
-  assert.equal(detectGpu(root), "dxg");
+  assert.equal(gpuMounts(root)?.kind, "dxg");
 });
 
-test("NVIDIA's devices are lent with the render nodes, or alone, so CUDA runs in the sandbox, and never through a link", async t => {
+test("NVIDIA's devices are lent with the render nodes, or alone, so CUDA runs in the sandbox, and never through a link", { skip: process.platform === "win32" && "lending a GPU is the Linux sandbox's, and Windows paths can't hold its sysfs names' colons" }, async t => {
   const root = await mkdtemp(join(tmpdir(), "pikibun-nvidia-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const base = realpathSync(root);
@@ -272,7 +211,7 @@ test("NVIDIA's devices are lent with the render nodes, or alone, so CUDA runs in
   const nvidia = ["nvidia-modeset", "nvidia-uvm", "nvidia-uvm-tools", "nvidia0", "nvidia1", "nvidiactl"]
     .flatMap(name => ["--dev-bind", join(base, "dev", name), `/dev/${name}`]);
   assert.deepEqual(gpuMounts(root), { kind: "render", env: {}, args: nvidia }, "no render node: NVIDIA's devices alone, as render");
-  assert.equal(detectGpu(root), "render");
+  assert.equal(gpuMounts(root)?.kind, "render");
 
   await standInGpu(root);
   assert.deepEqual(gpuMounts(root), { kind: "render", env: {}, args: [
@@ -317,8 +256,9 @@ test("a sandboxed command lent the GPU finds its render node, the node's sysfs d
   assert.deepEqual(await shell("if [ ! -e /sys/dev/char ] && [ ! -e /sys/devices ] && [ ! -e /dev/dri ]; then echo none; fi", false), ["none"]);
 });
 
-test("connect options that moved to Pikibun are named, and ignored, rather than refused", () => {
-  assert.equal(movedOptionsNotice([]), "");
-  assert.match(movedOptionsNotice(["git-credentials"]), /^--git-credentials is ignored: the host's owner sets it in Pikibun now \(Settings > Hosts > this host > Configuration\)/);
-  assert.match(movedOptionsNotice(["repo-cache", "repo-cache-scope"]), /^--repo-cache, --repo-cache-scope are ignored: the host's owner sets them in Pikibun now/);
+test("connect options that went with the Pikibun server are named, and a pairing says what a host does now", () => {
+  assert.equal(goneOptionsNotice([]), "");
+  assert.equal(goneOptionsNotice(["git-credentials"]), "--git-credentials is gone with the Pikibun server.\n");
+  assert.equal(goneOptionsNotice(["repo-cache", "repo-cache-scope"]), "--repo-cache, --repo-cache-scope are gone with the Pikibun server.\n");
+  assert.match(goneOptionsNotice(["server", "pairing-id"]), /^--server, --pairing-id are gone with the Pikibun server\. A host pairs with nothing now: it serves Pikibun's peer-to-peer network, and "pikibun mesh join CODE"/);
 });

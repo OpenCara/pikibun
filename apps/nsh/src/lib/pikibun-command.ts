@@ -9,7 +9,10 @@ import { CMD, cmdArgs, cmdRun, cmdRunOwn, lastLines } from "./windows-cmd";
 
 const SHELLS = ["zsh", "bash", "sh"];
 const CLI_FOLDER = "cli";
-export const INSTALL_COMMAND = "npm install -g pikibun@latest";
+export function globalPackage(version: string = CLI_VERSION): string {
+  return `pikibun@${isVersion(version) && version.includes("-") ? version : "latest"}`;
+}
+export const INSTALL_COMMAND = `npm install -g ${globalPackage()}`;
 
 export function loginShell(os: string, shell: string | undefined): string {
   const name = shell?.split("/").pop();
@@ -41,10 +44,10 @@ export function ownCopyPackage(version: string = CLI_VERSION): string {
 export function installCommand(os: string, shell: string | undefined, cli?: string | null, version: string = CLI_VERSION): { command: string; args: string[]; line: string } {
   const own = ["npm", "install", "--prefix", os === "windows" ? CLI_FOLDER : cli ?? "", "--no-audit", "--no-fund", ownCopyPackage(version)];
   if (os === "windows") {
-    const words = cli ? own : INSTALL_COMMAND.split(" ");
+    const words = cli ? own : ["npm", "install", "-g", globalPackage(version)];
     return { command: CMD, args: cmdArgs(cmdRun(words[0], words.slice(1))), line: words.join(" ") };
   }
-  const line = cli ? own.map((word, index) => (index === 3 ? shellWord(word) : word)).join(" ") : INSTALL_COMMAND;
+  const line = cli ? own.map((word, index) => (index === 3 ? shellWord(word) : word)).join(" ") : `npm install -g ${globalPackage(version)}`;
   return { command: loginShell(os, shell), args: ["-ilc", line], line };
 }
 

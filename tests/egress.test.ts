@@ -900,6 +900,52 @@ test("a backup keeps a clone's local work as a bundle, and a restore clones it a
   await assert.rejects(lstat(join(directory, "target", "worktree", "libs", "app", ".git", "pikibun-restored")), { code: "ENOENT" });
 });
 
+test("a new session's host clones the repositories it names into the sandbox through its egress, each at its branch, tag or commit", { skip: !sandboxed }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "egress-start-clones-"));
+  await chmod(directory, 0o700);
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const projects = join(directory, "projects");
+  await mkdir(join(projects, "acme"), { recursive: true });
+  const work = join(directory, "upstream");
+  const environment = { ...process.env, GIT_AUTHOR_NAME: "U", GIT_AUTHOR_EMAIL: "u@example.test", GIT_COMMITTER_NAME: "U", GIT_COMMITTER_EMAIL: "u@example.test" };
+  const git = (args: string[], cwd: string) => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8", env: environment });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  await mkdir(work);
+  git(["init", "-q", "-b", "main"], work);
+  await writeFile(join(work, "README.md"), "first\n");
+  git(["add", "README.md"], work);
+  git(["commit", "-q", "-m", "first"], work);
+  git(["tag", "v1"], work);
+  await writeFile(join(work, "README.md"), "second\n");
+  git(["commit", "-q", "-am", "second"], work);
+  git(["clone", "-q", "--bare", work, join(projects, "acme", "app.git")], directory);
+  const server = await startGitHttpServer(projects);
+  t.after(() => server.close());
+  const { instance } = await proxy(t, {
+    relay: async request => fetch(request.service === "info-refs"
+      ? `${server.url("acme/app.git")}/info/refs?service=git-upload-pack` : `${server.url("acme/app.git")}/git-upload-pack`, {
+      method: request.body ? "POST" : "GET", body: request.body as BodyInit | undefined,
+      headers: { ...(request.contentType ? { "content-type": request.contentType } : {}), ...(request.gitProtocol ? { "git-protocol": request.gitProtocol } : {}) },
+    }),
+  });
+  const authorize = async () => {};
+  const sandbox = new Sandbox(binding("start-clones"), join(directory, "session"), undefined, { egressSocket: instance.socketPath });
+  t.after(() => sandbox.close());
+  await sandbox.initialize();
+  const url = "https://github.com/acme/app.git";
+  assert.equal(await sandbox.cloneStart("acme-app", url, "v1", authorize), "cloned");
+  assert.equal(await sandbox.cloneStart("latest", url, null, authorize), "cloned");
+  assert.equal(await sandbox.readFile("acme-app/README.md", authorize), "first\n", "at the tag it names");
+  assert.equal(await sandbox.readFile("latest/README.md", authorize), "second\n", "at the default branch where it names none");
+  assert.equal(await sandbox.cloneStart("acme-app", url, "v1", authorize), "present", "a folder already there is left as it is");
+  await assert.rejects(sandbox.cloneStart("missing", url, "nope", authorize), /has no branch, tag or commit nope/);
+  await assert.rejects(sandbox.readFile("missing/README.md", authorize));
+  await assert.rejects(sandbox.cloneStart("../out", url, null, authorize), /Invalid clone to start with/);
+});
+
 test("a backup keeps local changes to LFS-tracked files as their content, not as pointers to objects it doesn't carry", { skip: !sandboxed }, async t => {
   const directory = await mkdtemp(join(tmpdir(), "egress-lfs-backup-"));
   await chmod(directory, 0o700);

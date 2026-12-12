@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserGpu, browserRequest, browserShellCommand, browserTarget } from "../apps/runner/src/browser-command.js";
 import { browserAt, browserEnvironment, downloadedBrowsers, hostBrowser, sandboxBrowserMount, SANDBOX_BROWSER_DIRECTORY, SANDBOX_BROWSER_DRIVER } from "../apps/runner/src/browser-toolchain.js";
-import { BROWSER_DRIVER } from "../apps/runner/src/sandbox-python.generated.js";
+import { BROWSER_DRIVER, DESKTOP_DRIVER, SERVICE_DRIVER } from "../apps/runner/src/sandbox-python.generated.js";
 import { validateOperation } from "../apps/runner/src/protocol.js";
 import { HostWorkspace } from "../apps/runner/src/host-workspace.js";
 import { Sandbox } from "../apps/runner/src/sandbox.js";
@@ -169,7 +170,7 @@ test("the host's Chromium: an installation, never a wrapper script, a lone binar
   assert.equal(browserAt(chrome, { platform: "darwin", home }), undefined);
 });
 
-test("only the session's Linux sandbox has a browser: never a session on the host itself", { skip: process.platform !== "linux" }, async t => {
+test("the Linux sandbox has its browser at its own paths; a session on its host, the host's Chromium as it is, driven from the session's files", { skip: process.platform !== "linux" }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-where-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const chrome = { executable: "/opt/google/chrome/chrome", directory: "/opt/google/chrome" };
@@ -178,7 +179,56 @@ test("only the session's Linux sandbox has a browser: never a session on the hos
   assert.deepEqual(new Sandbox(binding("in-usr"), join(root, "usr"), undefined, { browser: { executable: "/usr/lib/chromium/chromium", directory: "/usr/lib/chromium" } }).browser,
     { driver: SANDBOX_BROWSER_DRIVER, chromium: "/usr/lib/chromium/chromium" });
   assert.equal(new Sandbox(binding("none"), join(root, "none"), undefined, { browser: null }).browser, undefined);
-  assert.equal((new HostWorkspace(binding("host"), join(root, "host")) as { browser?: unknown }).browser, undefined);
+  assert.equal(new HostWorkspace(binding("host"), join(root, "host")).browser, undefined, "a host that found no Chromium");
+  let found: typeof chrome | undefined = chrome;
+  const host = new HostWorkspace(binding("host-chrome"), join(root, "host-chrome"), { browser: () => found });
+  t.after(() => host.close());
+  assert.deepEqual(host.browser, { driver: join(root, "host-chrome", "browser", "pikibun-browser"), chromium: "/opt/google/chrome/chrome",
+    host: { state: join(root, "host-chrome", "browser-state"), desktop: join(root, "host-chrome", "desktop", "pikibun-desktop") } });
+  await host.initialize();
+  for (const [name, source] of [["browser", BROWSER_DRIVER], ["service", SERVICE_DRIVER], ["desktop", DESKTOP_DRIVER]] as const) {
+    const path = join(root, "host-chrome", name, `pikibun-${name}`);
+    assert.equal(await readFile(path, "utf8"), source, name);
+    assert.equal((await stat(path)).mode & 0o777, 0o500, name);
+  }
+  found = undefined;
+  assert.equal(host.browser, undefined, "the host's Chromium went away");
+});
+
+test("on the host, the command runs the session's driver with python3, its own state and desktop helper, and the host's Chromium", () => {
+  const browser = { driver: "/data/s/sandbox/browser/pikibun-browser", chromium: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    host: { state: "/data/s/sandbox/browser-state", desktop: "/data/s/sandbox/desktop/pikibun-desktop" } };
+  assert.equal(browserShellCommand(browserRequest({ url: "http://localhost:3000/" }), browser, { seconds: 600 }),
+    "python3 '-I' '/data/s/sandbox/browser/pikibun-browser' '--host' '/data/s/sandbox/browser-state' '--desktop' '/data/s/sandbox/desktop/pikibun-desktop' "
+    + "'--chrome' '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' '--time-limit' '600' '{\"url\":\"http://localhost:3000/\"}' </dev/null 2>&1");
+});
+
+test("on macOS, the host's Chrome, Chromium or Edge app, or one Playwright or Puppeteer downloaded, never a script or a Linux build", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-mac-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, "home");
+  const machO = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]);
+  const place = async (path: string, content: Buffer | string = machO) => {
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, content, { mode: 0o755 });
+    return path;
+  };
+  assert.equal(hostBrowser({ env: {}, platform: "darwin", home }), undefined);
+  const cache = join(home, ".cache");
+  const puppeteer = await place(join(cache, "puppeteer", "chrome-headless-shell", "mac_arm-131.0.6778.85", "chrome-headless-shell-mac-arm64", "chrome-headless-shell"));
+  const playwright = await place(join(home, "Library", "Caches", "ms-playwright", "chromium_headless_shell-1169", "chrome-headless-shell-mac-arm64", "chrome-headless-shell"));
+  const found = downloadedBrowsers(cache, join(home, "Library", "Caches", "ms-playwright"), "darwin");
+  assert.ok(found.includes(puppeteer) && found.indexOf(playwright) < found.indexOf(puppeteer), found.join("\n"));
+  assert.ok(!downloadedBrowsers(cache, join(home, "Library", "Caches", "ms-playwright")).some(path => path === playwright || path === puppeteer), "no macOS build is taken for Linux");
+  assert.equal(hostBrowser({ env: {}, platform: "darwin", home })?.executable, playwright);
+  const app = await place(join(home, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"));
+  assert.deepEqual(hostBrowser({ env: {}, platform: "darwin", home }), { executable: app, directory: join(home, "Applications", "Google Chrome.app", "Contents", "MacOS") },
+    "an installed app before a download");
+  const script = await place(join(root, "chrome-wrapper", "chrome"), "#!/bin/sh\nexec chrome \"$@\"\n");
+  assert.equal(browserAt(script, { platform: "darwin", home }), undefined);
+  assert.equal(browserAt(await place(join(root, "linux", "chrome"), ELF), { platform: "darwin", home }), undefined);
+  assert.equal(hostBrowser({ env: { PIKIBUN_BROWSER: script }, platform: "darwin", home }), undefined, "never another browser than the one named");
+  assert.equal(browserAt(app, { platform: "win32", home }), undefined);
 });
 
 test("the Linux sandbox gives commands the Chromium installation alone, read-only, unless they see it in /usr", () => {
@@ -406,6 +456,199 @@ test("with the host's GPU lent, the driver starts Chromium on ANGLE's Vulkan and
   }
 });
 
+test("on the host, the driver keeps Chromium's own sandbox and the session's own profile, refuses a port another program has, and says when Chromium's sandbox can't start",
+  { skip: (process.platform === "win32" && "Windows hosts run no browser") || (!python && "python3 is not installed") }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-on-host-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const driver = join(root, "pikibun-browser");
+  await writeFile(driver, BROWSER_DRIVER);
+  await chmod(driver, 0o700);
+  const standIn = join(root, "chromium");
+  await writeFile(standIn, STAND_IN_CHROMIUM);
+  await chmod(standIn, 0o700);
+  const home = join(root, "home");
+  await mkdir(home);
+  const state = join(root, "state");
+  let runs = 0;
+  const call = async (chrome: string, host: boolean, request: object = {}) => {
+    const starts = join(root, `starts-${runs++}`);
+    const output = await new Promise<string>(resolve => {
+      const child = spawn(python, ["-I", driver, ...(host ? ["--host", state, "--desktop", join(root, "no-desktop")] : []), "--chrome", chrome, "--time-limit", "30", JSON.stringify(request)],
+        { cwd: root, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, STAND_IN_GPU: "hardware", STAND_IN_STARTS: starts } });
+      let text = "";
+      child.stdout.on("data", chunk => { text += chunk; });
+      child.stderr.on("data", chunk => { text += chunk; });
+      child.on("close", () => resolve(text));
+    });
+    const report = parseBrowserReport(output);
+    assert.ok(report, output);
+    const started = await readFile(starts, "utf8").then(text => text.trim().split("\n").map(line => JSON.parse(line) as string[]), () => []);
+    return { report, starts: started };
+  };
+
+  const sandboxed = await call(standIn, false);
+  assert.ok(sandboxed.starts[0]!.includes("--no-sandbox"), "in the Linux sandbox, which is the boundary, Chromium's own sandbox is off");
+  assert.ok(sandboxed.starts[0]!.includes(`--user-data-dir=${join(home, ".cache", "pikibun-browser", "profile")}`));
+  const homeBefore = (await readdir(home, { recursive: true })).sort();
+  const onHost = await call(standIn, true);
+  assert.equal(onHost.report.error, undefined, JSON.stringify(onHost.report));
+  assert.ok(!onHost.starts[0]!.includes("--no-sandbox"), onHost.starts[0]!.join(" "));
+  assert.deepEqual(onHost.starts[0]!.filter(flag => !flag.startsWith("--user-data-dir=")), sandboxed.starts[0]!.filter(flag => flag !== "--no-sandbox" && !flag.startsWith("--user-data-dir=")),
+    "the other flags are as they were");
+  assert.ok(onHost.starts[0]!.includes(`--user-data-dir=${join(state, "pikibun-browser", "profile")}`), "the session's own profile, never one in the owner's home");
+  assert.deepEqual((await readdir(home, { recursive: true })).sort(), homeBefore, "the run on the host left the home as it was");
+
+  const taken = createServer(socket => socket.end());
+  await new Promise<void>(resolve => taken.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => taken.close(() => resolve())));
+  const port = (taken.address() as AddressInfo).port;
+  const busy = await call(standIn, true, { serve: { program: "python3", args: ["-m", "http.server", String(port)], port }, url: `http://127.0.0.1:${port}/` });
+  assert.match(busy.report.error ?? "", new RegExp(`^port ${port} already answers on this host before serve starts: another program listens there`));
+  assert.deepEqual(busy.starts, [], "no Chromium started for a page another program serves");
+
+  const refusing = join(root, "refusing");
+  await writeFile(refusing, "#!/bin/sh\necho '[0101/000000.000000:FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox! Update your kernel.' >&2\nexit 1\n");
+  await chmod(refusing, 0o700);
+  assert.match((await call(refusing, true)).report.error ?? "", /No usable sandbox!.*\(Chromium couldn't start its own sandbox, which confines the pages it opens on the host: on Ubuntu 23\.10/s);
+  assert.doesNotMatch((await call(refusing, false)).report.error ?? "", /couldn't start its own sandbox/, "in the Linux sandbox there is no such advice");
+});
+
+const STAND_IN_PROXIED_CHROMIUM = `#!/usr/bin/env python3
+import json
+import os
+import sys
+
+with open(os.environ['STAND_IN_STARTS'], 'a') as starts:
+    starts.write(json.dumps(sys.argv[1:]) + '\\n')
+log = open(os.environ['STAND_IN_LOG'], 'a')
+
+def emit(message):
+    os.write(4, json.dumps(message).encode() + b'\\0')
+
+buffer = b''
+while True:
+    chunk = os.read(3, 65536)
+    if not chunk:
+        break
+    buffer += chunk
+    while b'\\0' in buffer:
+        raw, buffer = buffer.split(b'\\0', 1)
+        message = json.loads(raw)
+        log.write(json.dumps(message) + '\\n')
+        log.flush()
+        method = message['method']
+        result = {}
+        if method == 'Target.getTargets':
+            result = {'targetInfos': [{'type': 'page', 'targetId': 'page'}]}
+        elif method == 'Target.attachToTarget':
+            result = {'sessionId': 'session'}
+        elif method == 'Page.getFrameTree':
+            result = {'frameTree': {'frame': {'id': 'frame'}}}
+        elif method == 'Runtime.evaluate':
+            described = {'text': '', 'textTruncated': False, 'elements': [], 'size': {'width': 1, 'height': 1}}
+            result = {'result': {'value': described if 'describe(' in message['params']['expression'] else 'about:blank'}}
+        elif method == 'Page.captureScreenshot':
+            result = {'data': ''}
+        emit({'id': message['id'], 'result': result})
+        if method == 'Fetch.enable':
+            emit({'method': 'Fetch.requestPaused', 'params': {'requestId': 'paused'}})
+            emit({'method': 'Fetch.authRequired', 'params': {'requestId': 'proxied', 'authChallenge': {'source': 'Proxy'}}})
+            emit({'method': 'Fetch.authRequired', 'params': {'requestId': 'proxied', 'authChallenge': {'source': 'Proxy'}}})
+            emit({'method': 'Fetch.authRequired', 'params': {'requestId': 'site', 'authChallenge': {'source': 'Server'}}})
+        if method == 'Browser.close':
+            sys.exit(0)
+`;
+
+test("Chromium gets the proxy without its credentials, which answer the proxy's challenge over CDP, once a request; a site's own challenge is left to Chromium",
+  { skip: !python && "python3 is not installed" }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-proxy-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const driver = join(root, "pikibun-browser");
+  await writeFile(driver, BROWSER_DRIVER);
+  await chmod(driver, 0o700);
+  const standIn = join(root, "chromium");
+  await writeFile(standIn, STAND_IN_PROXIED_CHROMIUM);
+  await chmod(standIn, 0o700);
+  let runs = 0;
+  const call = async (proxy: string) => {
+    const starts = join(root, `starts-${runs}`);
+    const log = join(root, `log-${runs++}`);
+    const output = await new Promise<string>(resolve => {
+      const child = spawn(python, ["-I", driver, "--chrome", standIn, "--time-limit", "30", JSON.stringify({ url: "about:blank" })],
+        { cwd: root, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, HTTPS_PROXY: proxy, STAND_IN_STARTS: starts, STAND_IN_LOG: log } });
+      let text = "";
+      child.stdout.on("data", chunk => { text += chunk; });
+      child.stderr.on("data", chunk => { text += chunk; });
+      child.on("close", () => resolve(text));
+    });
+    const report = parseBrowserReport(output);
+    assert.ok(report, output);
+    assert.equal(report.error, undefined, output);
+    const flags = JSON.parse((await readFile(starts, "utf8")).trim()) as string[];
+    const sent = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { method: string; params: Record<string, unknown>; sessionId?: string });
+    return { flags, sent };
+  };
+
+  const credentialed = await call("http://pikibun:p%40ss%3Aword@127.0.0.1:41234");
+  assert.deepEqual(credentialed.flags.filter(flag => flag.startsWith("--proxy-server")), ["--proxy-server=http://127.0.0.1:41234"]);
+  assert.ok(!credentialed.flags.some(flag => flag.includes("pikibun:") || flag.includes("p%40ss") || flag.includes("p@ss")), "no credentials on Chromium's command line");
+  const fetchCalls = credentialed.sent.filter(message => message.method.startsWith("Fetch."));
+  assert.ok(fetchCalls.every(message => message.sessionId === undefined), "at the browser target, for every page, frame and worker");
+  assert.deepEqual(fetchCalls.map(message => [message.method, message.params]), [
+    ["Fetch.enable", { handleAuthRequests: true, patterns: [{ urlPattern: "*" }] }],
+    ["Fetch.continueRequest", { requestId: "paused" }],
+    ["Fetch.continueWithAuth", { requestId: "proxied", authChallengeResponse: { response: "ProvideCredentials", username: "pikibun", password: "p@ss:word" } }],
+    ["Fetch.continueWithAuth", { requestId: "proxied", authChallengeResponse: { response: "CancelAuth" } }],
+    ["Fetch.continueWithAuth", { requestId: "site", authChallengeResponse: { response: "Default" } }],
+  ]);
+
+  const bare = await call("http://127.0.0.1:41234");
+  assert.deepEqual(bare.flags.filter(flag => flag.startsWith("--proxy-server")), ["--proxy-server=http://127.0.0.1:41234"]);
+  assert.deepEqual(bare.sent.filter(message => message.method.startsWith("Fetch.")), [], "a proxy without credentials needs no interception");
+});
+
+test("a served app's process that ignores SIGTERM is killed once its group outlives the grace, even after the app's own process has gone",
+  { skip: (process.platform !== "linux" && "it reads /proc") || (!python && "python3 is not installed"), timeout: 60_000 }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-stubborn-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const driver = join(root, "pikibun-browser");
+  await writeFile(driver, BROWSER_DRIVER);
+  await chmod(driver, 0o700);
+  const standIn = join(root, "chromium");
+  await writeFile(standIn, STAND_IN_CHROMIUM);
+  await chmod(standIn, 0o700);
+  const marker = `stubborn-${process.pid}-${Date.now()}`;
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const app = "import http.server, subprocess, sys\n"
+    + "subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)', sys.argv[2]])\n"
+    + "http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()\n";
+  const request = { serve: { program: "python3", args: ["-c", app, String(port), marker], port }, url: "about:blank" };
+  const stubborn = async () => {
+    for (const pid of await readdir("/proc").catch(() => [] as string[])) {
+      if (/^\d+$/.test(pid) && (await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")).split("\0").includes(marker)) {
+        const state = (await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "")).split(") ")[1]?.[0];
+        if (state && state !== "Z") return pid;
+      }
+    }
+    return undefined;
+  };
+  t.after(async () => { const pid = await stubborn(); if (pid) process.kill(Number(pid), "SIGKILL"); });
+  const output = await new Promise<string>(resolve => {
+    const child = spawn(python, ["-I", driver, "--chrome", standIn, "--time-limit", "30", JSON.stringify(request)],
+      { cwd: root, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, STAND_IN_GPU: "hardware", STAND_IN_STARTS: join(root, "starts") } });
+    let text = "";
+    child.stdout.on("data", chunk => { text += chunk; });
+    child.on("close", () => resolve(text));
+  });
+  assert.equal(parseBrowserReport(output)?.error, undefined, output);
+  let left = await stubborn();
+  for (let attempt = 0; attempt < 50 && left; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    left = await stubborn();
+  }
+  assert.equal(left, undefined, "the process that ignored SIGTERM didn't outlive the call");
+});
+
 test("in the Linux sandbox, the driver runs the host's Chromium, given read-only, with the session's own files", { skip: linuxSandboxMissing() ?? ((!chromium && "no Chromium on this host (PIKIBUN_TEST_BROWSER names one)") || undefined) }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-sandbox-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -466,6 +709,49 @@ test("a stopped browser call leaves nothing running: the sandbox ends Chromium a
   await assert.rejects(running, /Command stopped/);
   let left = await ours();
   for (let attempt = 0; attempt < 50 && left.length; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    left = await ours();
+  }
+  assert.deepEqual(left, [], "nothing of the call outlives it");
+});
+
+test("on the host, a browser call drives the host's Chromium with its own sandbox, and one stopped leaves neither Chromium nor the served app running",
+  { skip: (process.platform !== "linux" && "it reads /proc") || (!chromium && "no Chromium on this host (PIKIBUN_TEST_BROWSER names one)") || (!python && "python3 is not installed") || undefined, timeout: 120_000 }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-host-stop-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const host = new HostWorkspace(binding("browser-host-stop"), join(root, "session"), { browser: () => chromium! });
+  t.after(() => host.close());
+  await host.initialize();
+  const authorize = async () => {};
+  await host.writeFile("site/index.html", "<!doctype html><title>On the host</title><h1>Host</h1>", authorize);
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const serve = { program: "python3", args: ["-m", "http.server", String(port), "--bind", "127.0.0.1"], port, directory: "site" };
+  const output = await host.execute({ kind: "program", tool: "browser", command: browserShellCommand(browserRequest({ serve, url: `http://127.0.0.1:${port}/` }), host.browser!, { seconds: 60 }) },
+    false, authorize);
+  const report = parseBrowserReport(output.trim());
+  assert.ok(report && !report.error, output.slice(0, 4000));
+  assert.equal(report.title, "On the host");
+  assert.ok("image" in await host.readContent(report.screenshot!, authorize));
+
+  const state = host.browser!.host!.state;
+  const ours = async () => {
+    const found: string[] = [];
+    for (const pid of await readdir("/proc").catch(() => [] as string[])) {
+      if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+      const command = (await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")).split("\0").join(" ");
+      if ([`http.server ${port}`, state, "groups = set()"].some(marker => command.includes(marker))) found.push(`${pid}: ${command.slice(0, 200)}`);
+    }
+    return found;
+  };
+  const controller = new AbortController();
+  const running = host.execute({ kind: "program", tool: "browser", command: browserShellCommand(browserRequest({ serve, url: `http://127.0.0.1:${port}/`,
+    actions: [{ action: "wait", ms: 60_000 }] }), host.browser!, { seconds: 120 }) }, false, authorize, { signal: controller.signal });
+  for (let attempt = 0; attempt < 200 && !(await ours()).some(line => line.includes("--user-data-dir")); attempt++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.ok((await ours()).some(line => line.includes(`http.server ${port}`)), "the call started");
+  controller.abort();
+  await assert.rejects(running, /Command stopped/);
+  let left = await ours();
+  for (let attempt = 0; attempt < 100 && left.length; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 100));
     left = await ours();
   }

@@ -8,8 +8,10 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
-import { createRunnerApp, RunnerService } from '../apps/runner/src/server.js';
-import { sha256, signToken } from '../packages/shared/src/crypto.js';
+import { RunnerService } from '../apps/runner/src/server.js';
+import { createRunnerApp } from './helpers/runner-app.js';
+import { sha256 } from '../packages/shared/src/crypto.js';
+import { signToken } from './helpers/tickets.js';
 import { toolNames, type AuthorizationRequest, type RunnerAction, type RunnerBinding, type RunnerTicket } from '../packages/shared/src/types.js';
 import { cpuTime, parseSessionResources, resourceBytes, resourceLines, type SessionResourcesView } from '../packages/shared/src/session-resources.js';
 import {

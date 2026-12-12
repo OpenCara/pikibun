@@ -10,7 +10,7 @@ const mayImport: Record<string, readonly string[]> = {
   'packages/shared': [],
   'packages/client': ['packages/shared'],
   'packages/cli': ['apps/runner', 'apps/server'],
-  'apps/server': ['packages/shared', 'apps/runner'],
+  'apps/server': ['packages/shared', 'packages/client', 'apps/runner'],
   'apps/runner': ['packages/shared', 'extensions'],
   'apps/nsh': ['packages/shared', 'packages/client'],
   extensions: [],

@@ -45,6 +45,10 @@ export function runnerModels(model: ModelDefinition, allowFaux: boolean) {
       else if (/^TEST_BROWSER \{[\s\S]*\}$/.test(prompt)) {
         try { tool = "browser"; args = JSON.parse(prompt.slice(13)) as typeof args; } catch { tool = undefined; }
       }
+      else if (/^TEST_CALL [a-z][a-z0-9_]{0,63} \{[\s\S]*\}$/.test(prompt)) {
+        const space = prompt.indexOf(" ", 10);
+        try { args = JSON.parse(prompt.slice(space + 1)) as typeof args; tool = prompt.slice(10, space); } catch { tool = undefined; }
+      }
       else if (/^TEST_HOLD (?:0|[1-9][0-9]{0,3})$/.test(prompt)) {
         const delay = Number(prompt.slice(10));
         if (delay <= 5000) {
@@ -52,7 +56,7 @@ export function runnerModels(model: ModelDefinition, allowFaux: boolean) {
           return fauxAssistantMessage(`Deterministic test provider held for ${delay}ms.`);
         }
       }
-      if (!tool) return fauxAssistantMessage("Deterministic test provider only accepts TEST_IDENTITY, TEST_READ <path>, TEST_WRITE <path>\\n<content>, TEST_BASH <command>, TEST_COMMIT <message>, TEST_BROWSER <call as JSON>, and TEST_HOLD <0..5000>. This is not an LLM.");
+      if (!tool) return fauxAssistantMessage("Deterministic test provider only accepts TEST_IDENTITY, TEST_READ <path>, TEST_WRITE <path>\\n<content>, TEST_BASH <command>, TEST_COMMIT <message>, TEST_BROWSER <call as JSON>, TEST_CALL <tool> <arguments as JSON>, and TEST_HOLD <0..5000>. This is not an LLM.");
       const available = new Set<string>();
       for (const message of context.messages) {
         if (message.role !== "system") continue;

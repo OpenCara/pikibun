@@ -1,6 +1,4 @@
 import type { LocalModelSummary } from "./connector.js";
-import type { EntryView, SessionView } from "./types.js";
-import type { SessionViewPatch } from "./view-patch.js";
 
 export type SetupAction =
   | { kind: "xcode-tools" }
@@ -29,14 +27,10 @@ export interface Prerequisite {
   optional?: boolean;
 }
 
-export const pairingIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const pairingCodePattern = /^[A-Za-z0-9_-]{8,256}$/;
-
 export const STDIO_FRAME = "\u001epikibun ";
 
 interface DevelopmentOptions {
   allowFaux?: boolean;
-  allowInsecureLoopback?: boolean;
 }
 
 interface IsolationOptions {
@@ -48,11 +42,11 @@ export interface InspectRequest extends DevelopmentOptions, IsolationOptions { t
 export interface StartRequest extends DevelopmentOptions, IsolationOptions {
   type: "start";
   id: number;
-  server: string;
-  pairing?: { id: string; code: string };
-  replacePairing?: boolean;
+  enrol?: string;
+  name?: string;
   unsandboxedConsent?: boolean;
   models?: { provider: string; modelId: string }[];
+  relays?: "public" | "none" | string[];
 }
 
 export interface StopRequest { type: "stop"; id: number }
@@ -65,16 +59,7 @@ export interface LoginAnswerRequest { type: "login-answer"; id: number; login: n
 
 export interface LoginCancelRequest { type: "login-cancel"; id: number; login: number }
 
-export interface ViewRequest { type: "view"; id: number; sessionId: string; since?: string; brief?: boolean }
-
-export interface EntriesRequest { type: "entries"; id: number; sessionId: string; conversation: string; before: string; limit: number; brief?: boolean }
-
-export type HostRequest = InspectRequest | StartRequest | StopRequest | ProvidersRequest | LoginRequest | LoginAnswerRequest | LoginCancelRequest
-  | ViewRequest | EntriesRequest;
-
-export type LocalView = { view: SessionView; revision: string } | { patch: SessionViewPatch };
-
-export interface LocalPage { entries: EntryView[]; older: number }
+export type HostRequest = InspectRequest | StartRequest | StopRequest | ProvidersRequest | LoginRequest | LoginAnswerRequest | LoginCancelRequest;
 
 export type LoginMethodType = "oauth" | "api_key";
 
@@ -103,7 +88,13 @@ export type LoginEvent =
   | { kind: "info"; message: string; links?: { url: string; label?: string }[] }
   | { kind: "progress"; message: string };
 
-export type HostState = "stopped" | "starting" | "connecting" | "connected" | "disconnected" | "stopping";
+export type HostState = "stopped" | "starting" | "connected" | "stopping";
+
+export interface HostIdentity {
+  device: string;
+  person?: string;
+  name?: string;
+}
 
 export interface HostInspection {
   platform: string;
@@ -115,15 +106,15 @@ export interface HostInspection {
   sandboxPrerequisites?: Prerequisite[];
   prerequisites: Prerequisite[];
   prerequisitesError?: string;
-  pairedServer?: string;
-  pairingError?: string;
+  identity?: HostIdentity;
+  identityError?: string;
   models: LocalModelSummary[];
   modelsError?: string;
   unsandboxedWarning?: string;
 }
 
-export type HostErrorCode = "invalid-request" | "unsupported" | "consent-required" | "not-paired" | "already-paired"
-  | "server-mismatch" | "already-running" | "lease-busy" | "setup" | "failed" | "not-running" | "cancelled" | "busy" | "not-found";
+export type HostErrorCode = "invalid-request" | "unsupported" | "consent-required" | "another-person"
+  | "already-running" | "lease-busy" | "setup" | "failed" | "not-running" | "cancelled" | "busy";
 
 export interface HostError {
   code: HostErrorCode;
@@ -133,10 +124,9 @@ export interface HostError {
 
 export type HostEvent =
   | { type: "ready"; version?: string }
-  | { type: "result"; id: number; ok: true; inspection?: HostInspection; providers?: LoginProvider[]; view?: LocalView;
-    page?: LocalPage | null }
+  | { type: "result"; id: number; ok: true; inspection?: HostInspection; providers?: LoginProvider[] }
   | { type: "login"; login: number; event: LoginEvent }
   | { type: "result"; id: number; ok: false; error: HostError }
-  | { type: "status"; state: HostState; server?: string; unsandboxed?: boolean; sandbox?: HostInspection["sandbox"]; connectorId?: string }
+  | { type: "status"; state: HostState; unsandboxed?: boolean; sandbox?: HostInspection["sandbox"]; identity?: HostIdentity }
   | { type: "log"; level: "info" | "warning" | "error"; message: string }
   | { type: "failed"; error: HostError };

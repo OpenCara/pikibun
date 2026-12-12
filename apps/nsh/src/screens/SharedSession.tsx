@@ -1,9 +1,9 @@
 import { computed, effect, List, safeArea, signal, Text, View } from "nsh";
-import type { SharedSession as SharedRecord, SharedSessionView } from "../../../../packages/shared/src/sharing";
-import { ApiError, createApi, errorMessage, pairToolResults } from "../shared";
+import type { EntryView } from "../../../../packages/shared/src/types";
+import { ApiError, errorMessage, pairToolResults } from "../shared";
 import { timestamp } from "../lib/format";
+import { openMesh } from "../lib/mesh";
 import { inBackground } from "../lib/resource";
-import { sharedArtifacts } from "../lib/artifacts";
 import { TranscriptEntry } from "../components/TranscriptEntry";
 import { layout, palette, text, weight } from "../theme";
 import { Logo } from "../logo";
@@ -12,17 +12,18 @@ import { PageHeader } from "./PageHeader";
 
 export const sharedTiming = { busyMs: 3_000, idleMs: 15_000, firstBackoffMs: 5_000, maxBackoffMs: 60_000 } as const;
 
-export function SharedSession(props: { token: string; origin?: string }) {
+interface SharedRecord { title: string; ownerName: string; status: string; createdAt: string }
+interface SharedView { busy: boolean; entries: EntryView[] }
+
+export function SharedSession(props: { token: string }) {
   const record = signal<SharedRecord | null>(null);
-  const view = signal<SharedSessionView | null>(null);
+  const view = signal<SharedView | null>(null);
   const error = signal("");
   const invalid = signal(false);
   const expanded = signal<ReadonlySet<string>>(new Set());
   effect(() => {
-    const token = props.token;
-    const api = createApi({ baseUrl: props.origin ?? "", auth: "cookie" });
+    const token = encodeURIComponent(props.token);
     const controller = new AbortController();
-    const headers = { "X-Share-Token": token };
     let timer: ReturnType<typeof setTimeout> | undefined;
     let loading = false;
     let failures = 0;
@@ -39,10 +40,11 @@ export function SharedSession(props: { token: string; origin?: string }) {
       loading = true;
       clearTimeout(timer);
       try {
-        const { session } = await api<{ session: SharedRecord }>("/api/shared", { signal: controller.signal, headers });
+        const mesh = await openMesh();
+        const { session } = await mesh.api<{ session: SharedRecord }>(`/api/shared?token=${token}`);
         if (controller.signal.aborted) return;
         record.set(session);
-        const result = await api<{ view: SharedSessionView }>("/api/shared/view", { signal: controller.signal, headers });
+        const result = await mesh.api<{ view: SharedView }>(`/api/shared/view?token=${token}`);
         if (controller.signal.aborted) return;
         busy = result.view.busy;
         failures = 0;
@@ -50,7 +52,7 @@ export function SharedSession(props: { token: string; origin?: string }) {
         error.set("");
       } catch (reason) {
         if (controller.signal.aborted) return;
-        if (reason instanceof ApiError && reason.status === 404 && reason.code === "not_found") {
+        if (reason instanceof ApiError && reason.status === 404) {
           record.set(null); view.set(null); error.set(""); invalid.set(true);
           return;
         }
@@ -64,7 +66,6 @@ export function SharedSession(props: { token: string; origin?: string }) {
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
   });
-  const artifacts = computed(() => sharedArtifacts(props.token, props.origin));
   const transcript = computed(() => pairToolResults((view()?.entries ?? []).filter(entry => entry.role !== "system" || entry.text.trim())));
   const entries = () => transcript().entries;
   const toggle = (id: string) => expanded.update(current => {
@@ -88,7 +89,7 @@ export function SharedSession(props: { token: string; origin?: string }) {
                 <Text role="header" style={{ fontSize: text.heading, fontWeight: weight.light, textAlign: "center", color: palette().text }}>
                   {invalid() ? "This link doesn't work" : "Can't open this session right now"}
                 </Text>
-                <If when={invalid()} else={<Banner tone="danger" title="Couldn't load the shared session">{`${error()} This page keeps trying.`}</Banner>}>
+                <If when={invalid()} else={<Banner tone="danger" title="Couldn't load the shared session">{`${error()} Its host may be off. This page keeps trying.`}</Banner>}>
                   <Text style={{ textAlign: "center", fontSize: text.body, color: palette().muted }}>The session's owner may have turned the link off. Ask them for a new one.</Text>
                 </If>
               </View>
@@ -103,20 +104,20 @@ export function SharedSession(props: { token: string; origin?: string }) {
           </View>
         </If>
         <If when={view()}
-          else={<View style={{ flex: 1 }}><If when={error()} else={<Loading />}><EmptyState title="The conversation isn't available right now">The session's host may be offline. This page keeps trying.</EmptyState></If></View>}>
+          else={<View style={{ flex: 1 }}><If when={error()} else={<Loading />}><EmptyState title="The conversation isn't available right now">The session's host may be off. This page keeps trying.</EmptyState></If></View>}>
           <List each={entries()} keyExtractor={entry => entry.id} testID="shared-transcript" style={{ flex: 1 }} accessibilityLabel="Shared session history"
             contentStyle={{ paddingHorizontal: 16, paddingVertical: 24 }} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80 }}
             empty={() => <EmptyState title="The conversation begins here">Messages and tool results appear here as the work goes on</EmptyState>}>
             {entry => (
               <View style={{ width: "100%", maxWidth: layout.chat, alignSelf: "center" }}>
-                <TranscriptEntry entry={entry()} userId="" shared expanded={id => expanded().has(id)} toggle={toggle} results={transcript().results.get(entry().id)} artifacts={artifacts()} />
+                <TranscriptEntry entry={entry()} userId="" shared expanded={id => expanded().has(id)} toggle={toggle} results={transcript().results.get(entry().id)} />
               </View>
             )}
           </List>
         </If>
         <View style={{ borderTopWidth: 1, borderColor: palette().border, paddingVertical: 10, paddingHorizontal: 16, paddingBottom: Math.max(10, safeArea().bottom) }}>
           <Text style={{ width: "100%", maxWidth: layout.chat, alignSelf: "center", fontSize: text.caption, color: palette().muted }}>
-            {`${view()?.busy ? "Working… · " : view() ? "Idle · " : ""}Read-only, shared by link · Started ${record() ? timestamp(record()!.createdAt) : ""}`}
+            {`${view()?.busy ? "Working… · " : view() ? "Idle · " : ""}Read-only, shared by link, while its host is on · Started ${record() ? timestamp(record()!.createdAt) : ""}`}
           </Text>
         </View>
       </If>

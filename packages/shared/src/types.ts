@@ -2,6 +2,7 @@ import type { GitProvider, SessionRepository } from "./repositories.js";
 import type { SessionTunnelRecord, SessionTunnelView } from "./tunnel.js";
 import type { ChatImage } from "./chat-images.js";
 import type { SessionCommand } from "./session-commands.js";
+import type { WorkspaceScheduleRow } from "./workspace-database.js";
 
 export const permissions = ["read", "ask", "write", "approve", "manage"] as const;
 export type Permission = (typeof permissions)[number];
@@ -28,11 +29,6 @@ export function canonicalToolNames(names: readonly string[]): string[] {
   return [...new Set(names.map(canonicalToolName))];
 }
 export const groupedToolNames: Readonly<Record<string, ToolName>> = Object.freeze({ find: "grep", show_image: "read" });
-const groupedTools = new Map<string, string>(Object.entries(groupedToolNames));
-export function toolGroupEntry(name: string): string {
-  const canonical = canonicalToolName(name);
-  return groupedTools.get(canonical) ?? canonical;
-}
 export function toolsGroupedUnder(name: string): string[] {
   return Object.keys(groupedToolNames).filter(grouped => groupedToolNames[grouped] === name);
 }
@@ -92,14 +88,6 @@ export interface Workspace {
   personal?: boolean;
   hidden?: boolean;
 }
-export interface DeletedWorkspace {
-  id: string;
-  name: string;
-  deletedAt: string;
-  deletedBy: string;
-  members: number;
-  sessions: number;
-}
 export interface ModelDefinition {
   id: string;
   workspaceId: string;
@@ -140,6 +128,7 @@ export interface SessionRecord {
   connectorOwnerId?: string;
   repositories?: SessionRepository[];
   repositoryMode?: "clone";
+  startClones?: StartClone[];
   branch?: string;
   frozen?: true;
   cloneUnavailable?: string;
@@ -178,6 +167,8 @@ export interface SessionPullRequest {
 }
 export const scheduleRunIns = ["session", "child"] as const;
 export type ScheduleRunIn = (typeof scheduleRunIns)[number];
+export const scheduleToolRunIns = [...scheduleRunIns, "workspace"] as const;
+export type ScheduleToolRunIn = (typeof scheduleToolRunIns)[number];
 export interface Schedule {
   id: string;
   workspaceId: string;
@@ -234,8 +225,8 @@ export interface RunnerBinding {
   agent: AgentVersion;
   model: ModelDefinition;
 }
-export type RunnerAction = "create" | "view" | "events" | "submit" | "ask" | "backup" | "restart" | "restore" | "stop" | "files" | "changes"
-  | "revert" | "fork" | "pack" | "unpack" | "withdraw" | "upload" | "tunnel" | "image" | "sudo" | "attach" | "portable" | "artifacts" | "title" | "resources" | "private" | "directories";
+export type RunnerAction = "create" | "view" | "submit" | "ask" | "backup" | "restart" | "restore" | "stop" | "files" | "changes"
+  | "revert" | "fork" | "pack" | "unpack" | "withdraw" | "upload" | "tunnel" | "image" | "sudo" | "artifacts" | "title" | "resources";
 
 export const fileBrowserLimits = { entries: 1000, textBytes: 256 * 1024, imageBytes: 2 * 1024 * 1024 } as const;
 
@@ -405,13 +396,13 @@ export interface ScheduleToolRequest {
   timeZone?: string;
   content?: string;
   access?: AccessMode;
-  runIn?: ScheduleRunIn;
+  runIn?: ScheduleToolRunIn;
   oneShot?: boolean;
   modelId?: string | null;
   thinkingLevel?: ThinkingLevel | null;
   enabled?: boolean;
 }
-export type ScheduleToolResult = { schedules: SessionSchedule[] } | { schedule: SessionSchedule } | { deleted: string };
+export type ScheduleToolResult = { schedules: SessionSchedule[]; workspaceSchedules?: WorkspaceScheduleRow[]; workspaceSchedulesError?: string } | { schedule: SessionSchedule } | { workspaceSchedule: WorkspaceScheduleRow } | { deleted: string };
 export type GitHubMergeRequest = GitHubEffectAuthority & {
   sessionId: string;
   actorId: string;
@@ -487,7 +478,6 @@ export interface GitHubIssueView {
   pullRequest?: GitHubPullRequestView;
   omitted?: { comments?: number; reviews?: number; reviewComments?: number; checks?: number };
 }
-export const pullRequestReviewLimits = { files: 300, commits: 250, patchBytes: 256 * 1024, totalPatchBytes: 2 * 1024 * 1024 } as const;
 export type PullRequestFileStatus = "added" | "modified" | "removed" | "renamed" | "copied";
 export interface PullRequestFileView {
   path: string;
@@ -529,6 +519,7 @@ export interface HostPushCredential {
 export type PushOutcome = "pushed" | "up-to-date" | "failed" | "unknown";
 export interface PushCompletionResult {
   pullRequest?: { url: string; number: number; created: boolean; draft?: boolean };
+  workflowRuns?: { runs: { name: string; url: string; status: string }[]; waitedSeconds: number; error?: string };
 }
 export interface PushCredentialRequest {
   sessionId: string;
@@ -603,9 +594,7 @@ export interface ToolCallRef {
   name: string;
 }
 export type CompactionFailure = "token_limit" | "tool_call" | "no_text" | "aborted";
-export const COMPACTION_FAILURES: readonly CompactionFailure[] = ["token_limit", "tool_call", "no_text", "aborted"];
 export type ModelFailureCause = "incomplete_stream";
-export const MODEL_FAILURE_CAUSES: readonly ModelFailureCause[] = ["incomplete_stream"];
 export interface EntryView {
   id: string;
   kind: string;
@@ -644,6 +633,7 @@ export interface ConversationView {
   olderEntries?: number;
   previousEntryId?: string;
 }
+export interface StartClone { path: string; url: string; ref: string | null }
 export interface SessionView {
   sessionId: string;
   owner: Pick<UserProfile, "id" | "displayName" | "gitName" | "gitEmail" | "githubLogin">;
@@ -665,7 +655,7 @@ export interface SessionView {
   access?: AccessMode;
   repositories?: RepositoryPreparationView;
   activity?: SessionActivity;
-  extensions?: { running: { source: string; dev: boolean; tools: string[]; required?: true }[]; missing: string[]; builtin?: string[]; missingRequired?: string[];
+  extensions?: { running: { source: string; dev: boolean; tools: string[]; required?: true }[]; missing: string[]; fetching?: string[]; builtin?: string[]; missingRequired?: string[];
     unavailable?: { source: string; tools: string[]; reason: string; programs?: string[] }[] };
   tunnel?: SessionTunnelView;
   sudo?: SudoPromptView;

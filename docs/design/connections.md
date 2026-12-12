@@ -1,5 +1,7 @@
 # Personal connections
 
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+
 A member signs in to a service once, in their profile, and brings that sign-in to the workspaces they choose, instead
 of signing in again in each workspace or having one person's account shared by everyone. This document covers remote
 MCP servers, the first kind of service that works this way. Git accounts (`git_credentials`, the GitHub sign-in) and
@@ -16,7 +18,8 @@ A **connection** is a sign-in owned by one member, for one exact target, by one 
   secret is only ever sent there. A member has one connection per address (`UNIQUE (user_id, url)`), at most 32.
 - **Method**: any sign-in a workspace's server takes: OAuth (the same MCP authorization client as a workspace's sign-in:
   protected resource metadata, authorization server metadata, the client ID metadata document or dynamic client
-  registration, PKCE), a token (`Authorization: Bearer`), a username and password (`Authorization: Basic`), a custom
+  registration, PKCE, or a code entered on the server's page for a client ID its makers registered, the device
+  authorization grant, as [extension-planes.md](extension-planes.md), "Remote MCP OAuth with a code", says), a token (`Authorization: Bearer`), a username and password (`Authorization: Basic`), a custom
   header, or none. All but OAuth are headers built on the client (`remoteMcpSignInHeaders`), so the server stores and
   sends headers without knowing the method, as it does for a workspace's server.
 
@@ -60,8 +63,10 @@ connection it used, so owners and admins still see what ran with whose account e
 
 Bringing a connection serves only its member's own requests. A member can also **share** a connection with a whole
 workspace, so that every member's requests there call the server with that one account, as a workspace's own sign-in
-would, without anyone typing its secret into the workspace. It is managed in **Settings → MCP sharing**, which lists
-each of the member's connections with the workspaces they could share it with and a switch for each.
+would, without anyone typing its secret into the workspace. It is managed beside the connection, in **Settings →
+Profile → Accounts**, which lists each of the member's connections with the workspaces they could share it with and
+a switch for each, and from the workspace, on its **Tools** tab, where **Share one of mine** offers the member's
+own connections to that workspace (the old **MCP sharing** section's address opens Accounts).
 
 - **Who**: any member of the workspace shares with it (`PUT /api/mcp-connections/:id/shares/:workspace`). An owner's
   or admin's share takes effect at once (audited `workspace.mcp.connection_shared`). Anyone else's adds the server as
@@ -123,6 +128,10 @@ no sign-in of its own, so it couldn't list its tools. So:
 
 Accounts on one service can differ in what they offer; a tool a member's account can't use fails for that member with
 the server's own answer.
+
+An HTTP API's tools are its workspace's definition, not a list its server gives ([http-apis.md](http-apis.md)), so a
+connection whose address is an HTTP API's in a workspace its member belongs to isn't listed when it is added, brought
+or checked, has no error from that, and never writes a tool list over a workspace's.
 
 ## OAuth for a connection
 

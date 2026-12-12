@@ -1,19 +1,21 @@
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer } from 'node:net';
 import { createAdaptorServer } from '@hono/node-server';
-import type { ServerConfig } from './config.js';
-import { rejectUpgrade } from './connector-hub.js';
-import { connectorError } from './connector-transport.js';
-import { authenticateConnectorSocket, refreshPullRequestStates, settlePushCredentials } from './authority/index.js';
+import type { MeshConsoleConfig, ServerConfig } from './config.js';
+import { MeshConsole } from './mesh/console.js';
+import { createRequire } from 'node:module';
+import { irohTransportOf, type Iroh } from '../../runner/src/mesh/iroh-transport.js';
+import { FailureLog } from '../../runner/src/failure-log.js';
+import type { MeshTransport } from '../../../packages/shared/src/mesh-transport.js';
+import type { MeshReport } from '../../../packages/shared/src/mesh-endpoint.js';
 import type { Database } from './db/types.js';
 import { lockInstance, type InstanceLock } from './db/index.js';
-import { runPhonePushes, settleNotificationDeliveries } from './notifications.js';
-import { requestUrl, trustForwardedHeaders } from './forwarded.js';
+import type { IncomingMessage } from 'node:http';
+import { clientAddress, trustForwardedHeaders } from './forwarded.js';
 import { app } from './index.js';
 import { createStaticHandler } from './static.js';
-import { runAutomaticBackups } from './automatic-backups.js';
-import { runAutomaticPacking } from './automatic-packing.js';
-import { archiveFinishedOneShots, runScheduledPrompts } from './scheduled-prompts.js';
-import { runCrossSessionNotifications } from './cross-session.js';
+import { CONSOLE_PATH } from './mesh/page.js';
+import { PushGateway } from './push/gateway.js';
+import { ApnsProvider, FcmProvider } from './push/providers.js';
 
 function errorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return undefined;
@@ -22,8 +24,6 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-const NOTIFICATION_DRAIN_MS = 15_000;
-const PHONE_PUSH_SWEEP_MS = 5_000;
 const transientDatabaseCodes = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', '57P03'];
 
 async function whenReachable<T>(provider: Database['provider'], work: () => Promise<T>): Promise<T> {
@@ -55,19 +55,6 @@ async function lockThenMigrate(db: Database): Promise<InstanceLock> {
   }
 }
 
-function sweep(name: string, ms: number, run: () => Promise<unknown>, overlapping = 1): NodeJS.Timeout {
-  let busy = 0;
-  const timer = setInterval(() => {
-    if (busy >= overlapping) return;
-    busy++;
-    void run()
-      .catch(error => { console.error(`pikibun: ${name} failed:`, error instanceof Error ? error.message : error); })
-      .finally(() => { busy--; });
-  }, ms);
-  timer.unref();
-  return timer;
-}
-
 function listenOn(listener: NetServer, port: number, host: string): Promise<void> {
   return new Promise((resolve, reject) => {
     listener.once('error', reject);
@@ -82,36 +69,64 @@ export interface RunningServer {
   lost: Promise<Error>;
 }
 
-export async function startServer(config: ServerConfig): Promise<RunningServer> {
-  const { env, hosts, port, trustProxy, staticDir, preview } = config;
-  const previewEnv = preview ? { ...env, APP_ORIGIN: preview.origin } : undefined;
-  const environment = (url: string) => preview && new URL(url).origin === preview.origin ? previewEnv! : env;
-  const hub = env.CONNECTOR_HUB!;
+export interface StartOptions {
+  meshTransport?: () => MeshTransport;
+  meshBind?: string;
+}
+
+function serverIroh(): MeshTransport {
+  let iroh: Iroh;
+  try { iroh = createRequire(import.meta.url)('@number0/iroh') as Iroh; } catch (error) {
+    throw new Error(`iroh's Node.js binding (@number0/iroh) can't be loaded beside the server on ${process.platform} ${process.arch}: the image ships it, and a server run from the repository has it once pnpm install ran`, { cause: error });
+  }
+  return irohTransportOf(iroh);
+}
+
+function consoleReporter(): MeshReport {
+  const failures = new FailureLog(line => console.error(`pikibun: mesh console: ${line}`));
+  return (context, error) => failures.report(context, error);
+}
+
+async function openMeshConsole(config: MeshConsoleConfig, options: StartOptions): Promise<{ opened?: MeshConsole; error?: string }> {
+  try {
+    const transport = (options.meshTransport ?? serverIroh)();
+    const opened = await MeshConsole.open({
+      ...config, transport, report: consoleReporter(),
+      ...(options.meshBind ? { bind: options.meshBind } : {}),
+    });
+    console.log(`pikibun: mesh console is device ${opened.device} (${config.name}), keeping ${config.directory}`);
+    return { opened };
+  } catch (error) {
+    const reason = `The console couldn't start: ${(error instanceof Error ? error.message : String(error)).replace(/\.+$/, '')}`;
+    console.error(`pikibun: ${reason}. Signing in and the web app run without it.`);
+    return { error: reason };
+  }
+}
+
+export async function startServer(config: ServerConfig, options: StartOptions = {}): Promise<RunningServer> {
+  const { env, hosts, port, trustProxy, staticDir, preview, webApp } = config;
   let instanceLock: InstanceLock;
   try { instanceLock = await lockThenMigrate(env.DB); } catch (error) {
-    await hub.close();
     await env.DB.close();
     throw error;
   }
-
-  const timers = [
-    sweep('push credential settling', 5 * 60_000, () => settlePushCredentials(env).catch(() => {})),
-    sweep('pull request states', 30_000, () => refreshPullRequestStates(env)),
-    sweep('automatic backups', 60_000, async () => { if (env.WORKSPACE_DATABASES) await runAutomaticBackups(env); }),
-    sweep('scheduled prompts', 30_000, () => runScheduledPrompts(env), 4),
-    sweep('one-shot sessions', 30_000, async () => {
-      for (const outcome of await archiveFinishedOneShots(env)) {
-        if ('error' in outcome) console.error(`pikibun: one-shot session ${outcome.sessionId} was not archived (${outcome.error}); it stays open.`);
-      }
-    }),
-    sweep('cross-session notifications', 15_000, () => runCrossSessionNotifications(env)),
-    sweep('phone pushes', PHONE_PUSH_SWEEP_MS, () => runPhonePushes(env)),
-    sweep('automatic packing', 5 * 60_000, async () => {
-      for (const outcome of await runAutomaticPacking(env)) {
-        if ('refused' in outcome) console.error(`pikibun: archived session ${outcome.sessionId} was not packed (${outcome.refused}); its files stay as they are.`);
-      }
-    }),
-  ];
+  let meshConsole: MeshConsole | undefined;
+  if (config.mesh) {
+    const { opened, error } = await openMeshConsole(config.mesh, options);
+    meshConsole = opened;
+    if (opened) env.MESH = opened;
+    else env.MESH_UNAVAILABLE = error!;
+  }
+  const push = config.push ? new PushGateway({ providers: {
+    ...(config.push.apns ? { apns: new ApnsProvider(config.push.apns) } : {}),
+    ...(config.push.fcm ? { fcm: new FcmProvider(config.push.fcm) } : {}),
+  } }) : undefined;
+  if (push) {
+    env.PUSH = push;
+    console.log(`pikibun: push gateway for ${push.platforms.join(' and ')} at ${env.APP_ORIGIN}/push`);
+  }
+  const previewEnv = preview ? { ...env, APP_ORIGIN: preview.origin } : undefined;
+  const environment = (url: string) => preview && new URL(url).origin === preview.origin ? previewEnv! : env;
 
   const serveStatic = createStaticHandler(staticDir);
   const servePreview = preview ? createStaticHandler(preview.staticDir) : undefined;
@@ -119,6 +134,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     if ((c.req.method !== 'GET' && c.req.method !== 'HEAD') || c.req.path.startsWith('/api/')) {
       return c.json({ error: 'Not found.', code: 'not_found' }, 404);
     }
+    if (!webApp) return c.redirect(`${CONSOLE_PATH}${new URL(c.req.url).search}`);
     const handler = servePreview && new URL(c.req.url).origin === preview!.origin ? servePreview : serveStatic;
     const served = await handler(c.req.raw);
     const response = c.newResponse(served.body, served);
@@ -127,29 +143,18 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     return response;
   });
 
+  const respond = (request: Request, bindings: { incoming: unknown }) => {
+    const address = clientAddress(bindings.incoming as IncomingMessage, trustProxy);
+    return app.fetch(request, address ? { ...environment(request.url), CLIENT_ADDRESS: address } : environment(request.url));
+  };
   const server = createAdaptorServer({
     overrideGlobalObjects: false,
-    fetch: trustProxy ? trustForwardedHeaders(request => app.fetch(request, environment(request.url)))
-      : request => app.fetch(request, environment(request.url)),
+    fetch: trustProxy ? trustForwardedHeaders(respond) : respond,
   });
 
-  server.on('upgrade', (request, socket, head) => {
+  server.on('upgrade', (_request, socket) => {
     socket.on('error', () => {});
-    void (async () => {
-      let url: URL;
-      try { url = requestUrl(request, trustProxy); } catch { await rejectUpgrade(socket, Response.json({ error: 'Invalid request.', code: 'invalid_request' }, { status: 400 })); return; }
-      if (url.pathname !== '/api/connectors/socket' || url.search) {
-        await rejectUpgrade(socket, Response.json({ error: 'Not found.', code: 'not_found' }, { status: 404 }));
-        return;
-      }
-      const headers = new Headers();
-      for (const [name, value] of Object.entries(request.headers)) {
-        if (Array.isArray(value)) for (const item of value) headers.append(name, item);
-        else if (typeof value === 'string') headers.append(name, value);
-      }
-      const { connectorId, credentialHash } = await authenticateConnectorSocket(environment(url.href), headers, url);
-      await hub.connect(request, socket, head, connectorId, credentialHash);
-    })().catch(error => rejectUpgrade(socket, connectorError(error)));
+    socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
   });
 
   const [first, ...others] = hosts;
@@ -164,8 +169,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     }
   } catch (error) {
     for (const listener of [server, ...extra]) if (listener.listening) listener.close();
-    for (const timer of timers) clearInterval(timer);
-    await hub.close();
+    await push?.close();
+    await meshConsole?.close();
     await instanceLock.release();
     await env.DB.close();
     throw error;
@@ -179,13 +184,12 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     lost: lost.promise,
     close() {
       closing ??= (async () => {
-        for (const timer of timers) clearInterval(timer);
         for (const listener of extra) listener.close();
         const closed = new Promise<void>(resolve => server.close(() => resolve()));
         if ('closeAllConnections' in server) server.closeAllConnections();
-        await hub.close();
         await closed;
-        await settleNotificationDeliveries(NOTIFICATION_DRAIN_MS);
+        await push?.close();
+        await meshConsole?.close();
         await instanceLock.release();
         await env.DB.close();
       })();

@@ -1,18 +1,24 @@
 import { validExtensionToolOperation, validHostOperation } from "../../../packages/shared/src/host-operations.js";
-import { sha256, verifyToken } from "../../../packages/shared/src/crypto.js";
+import { sha256 } from "../../../packages/shared/src/crypto.js";
+import { IDENTITY_KEY } from "../../../packages/shared/src/identity.js";
 import { validateUserEnv } from "../../../packages/shared/src/policy.js";
-import type { RunnerAction, RunnerBinding, RunnerTicket, Operation, Permission } from "../../../packages/shared/src/types.js";
+import type { RunnerAction, RunnerBinding, Operation, Permission } from "../../../packages/shared/src/types.js";
 import { GITHUB_ISSUE_BODY_LIMIT, GITHUB_ISSUE_TITLE_LIMIT, definedToolNamePattern, githubMergeMethods, permissionNeeds, toolNames, programToolNames } from "../../../packages/shared/src/types.js";
 import { knownDefinedProgramTool } from "./defined-tools.js";
 import { gitProviderHosts, gitProviders, repositoryPath, validCloneDirectory, validGitHost, validPushBranch, validPushTag, validRepositoryId, validRepositoryName, type SessionRepository, type TokenGitProvider } from "../../../packages/shared/src/repositories.js";
 import { validSessionBranch } from "../../../packages/shared/src/git-push.js";
 import { validHostDirectory } from "../../../packages/shared/src/host-directory.js";
+import { startClones } from "../../../packages/shared/src/mesh.js";
 
 export class RunnerError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
 }
 export class ConnectorSetupError extends Error {
   override name = "ConnectorSetupError";
+}
+export function controlPlane(config: { controlPlaneUrl?: string; sharedSecret?: string }): { url: string; secret: string } {
+  if (config.controlPlaneUrl === undefined || config.sharedSecret === undefined) throw new RunnerError(503, "This host asks no Pikibun server for that, and nothing else gives it to this session yet");
+  return { url: config.controlPlaneUrl, secret: config.sharedSecret };
 }
 export function assertId(id: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) throw new RunnerError(400, "Invalid identifier");
@@ -29,17 +35,8 @@ export function requestKey(actorId: string, mode: "write" | "ask", requestId: st
 export function permissionFor(action: RunnerAction): Permission {
   if (action === "submit" || action === "create" || action === "stop" || action === "files" || action === "changes" || action === "revert" || action === "fork" || action === "upload" || action === "tunnel" || action === "image" || action === "sudo" || action === "title") return "write";
   if (action === "ask" || action === "withdraw") return "ask";
-  if (action === "restart" || action === "backup" || action === "restore" || action === "pack" || action === "unpack" || action === "attach" || action === "portable" || action === "private") return "manage";
+  if (action === "restart" || action === "backup" || action === "restore" || action === "pack" || action === "unpack") return "manage";
   return "read";
-}
-export async function verifyRunnerTicket(token: string, secret: string, action: RunnerAction, sessionId: string, body: string, now = Date.now()): Promise<RunnerTicket> {
-  const ticket = await verifyToken<RunnerTicket>(token, secret);
-  if (!ticket || ticket.aud !== "runner" || ticket.action !== action || ticket.sessionId !== sessionId || ticket.bodyHash !== await sha256(body)
-    || !Number.isSafeInteger(ticket.exp) || ticket.exp * 1000 <= now || !Number.isSafeInteger(ticket.iat) || ticket.iat * 1000 > now + 5000
-    || ticket.exp <= ticket.iat || ticket.exp - ticket.iat > 60 || !Number.isSafeInteger(ticket.policyVersion)
-    || typeof ticket.ownerId !== "string" || !ticket.ownerId || typeof ticket.actorId !== "string" || !ticket.actorId
-    || typeof ticket.jti !== "string" || !ticket.jti) throw new RunnerError(401, "Ticket scope or expiry mismatch");
-  return ticket;
 }
 const githubPinKeys = "bindingId,commit,fullName,path,ref,repositoryId";
 const providerPinKeys = "bindingId,commit,fullName,host,path,provider,ref,repositoryId";
@@ -93,11 +90,13 @@ export function validateBinding(value: unknown, id: string, allowNativeModels = 
   if (b.session.workspaceId !== b.model.workspaceId || (b.agent.workspaceId !== null && b.agent.workspaceId !== b.session.workspaceId)
     || b.session.connectorId !== b.model.connectorId || b.session.connectorOwnerId !== b.model.connectorOwnerId)
     throw new RunnerError(400, "Invalid runner workspace or connector binding");
-  if (b.session.connectorId !== undefined) assertId(b.session.connectorId);
+  if (b.session.connectorId !== undefined && !IDENTITY_KEY.test(b.session.connectorId)) assertId(b.session.connectorId);
   if (b.session.portable !== undefined && (b.session.portable !== true || !b.session.connectorId)) throw new RunnerError(400, "Invalid portable session binding");
   validateRepositories(b.session.repositories);
   if (b.session.repositoryMode !== undefined && (b.session.repositoryMode !== "clone" || b.session.repositories?.length))
     throw new RunnerError(400, "Invalid session repository mode");
+  if (b.session.startClones !== undefined && (b.session.repositoryMode !== "clone" || !startClones(b.session.startClones)))
+    throw new RunnerError(400, "Invalid repositories to start with");
   if (b.session.branch !== undefined && (b.session.repositoryMode !== "clone" || !validSessionBranch(b.session.branch, b.session.id)))
     throw new RunnerError(400, "Invalid session branch");
   if (b.session.hostDirectory !== undefined && (b.session.hostEnvironment !== true || !validHostDirectory(b.session.hostDirectory)))

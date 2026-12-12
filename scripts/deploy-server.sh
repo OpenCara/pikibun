@@ -4,6 +4,9 @@ set -euo pipefail
 image=${1:?image}
 dir=${2:?directory}
 client=${3:-}
+origin=${4:-}
+publish=${5:-}
+compose=${6:-}
 timeout=${DEPLOY_HEALTH_TIMEOUT:-180}
 
 case "$client" in
@@ -14,6 +17,21 @@ case "$client" in
     exit 1
     ;;
 esac
+
+if [ -n "$origin" ]; then
+  [[ "$origin" =~ ^https://[a-z0-9.-]+$ ]] || { echo "The origin must be https:// and a host name, not $origin." >&2; exit 1; }
+  [[ "$publish" =~ ^(127\.0\.0\.1:)?[0-9]{2,5}$ ]] || { echo "Where it listens must be a port, or 127.0.0.1:PORT, not $publish." >&2; exit 1; }
+  mkdir -p "$dir"
+  if [ ! -f "$dir/docker-compose.yml" ]; then
+    [ -n "$compose" ] || { echo "No docker-compose.yml in $dir, and none was given." >&2; exit 1; }
+    printf '%s' "$compose" | base64 -d > "$dir/docker-compose.yml"
+    echo "Wrote $dir/docker-compose.yml"
+  fi
+  if [ ! -f "$dir/.env" ]; then
+    (umask 077 && printf 'APP_ORIGIN=%s\nTRUST_PROXY=true\nPIKIBUN_PUBLISH=%s\n' "$origin" "$publish" > "$dir/.env")
+    echo "Wrote $dir/.env for $origin, listening on $publish"
+  fi
+fi
 
 cd "$dir"
 [ -f .env ] || { echo "No .env in $(pwd): set up the server as docs/self-hosting.md's \"Docker\" says first." >&2; exit 1; }
@@ -38,11 +56,23 @@ unset_env() {
   sed -i --follow-symlinks "/^$1=/d" .env
 }
 set_env PIKIBUN_IMAGE "$image"
+if grep -q '^SIGNUP=invite$' .env; then
+  set_env SIGNUP off
+  echo "SIGNUP=invite went with invite links: set SIGNUP=off in $(pwd)/.env (SIGNUP=open lets anyone sign up)"
+fi
 if [ -n "$client" ]; then
   unset_env STATIC_CLIENT
   set_env STATIC_DIR "$static_dir"
   unset_env PREVIEW_ORIGIN
   unset_env PREVIEW_STATIC_DIR
+fi
+if [ -n "$origin" ]; then
+  set_env WEB_APP off
+  set_env MESH_CONSOLE on
+  if ! grep -q '^RELAY_ACCESS_TOKEN=.' .env; then
+    set_env RELAY_ACCESS_TOKEN "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    echo "Made RELAY_ACCESS_TOKEN in $(pwd)/.env: give the relay the same one (deploy/relay/docker-compose.yml)"
+  fi
 fi
 
 if ! docker compose config --images | grep -qxF "$image"; then

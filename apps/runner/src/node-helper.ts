@@ -235,7 +235,7 @@ function browseFile(path) {
     let data = Buffer.concat([head, readPrefix(fd, BROWSE_TEXT + 1 - head.length)]);
     const truncated = data.length > BROWSE_TEXT || size > BROWSE_TEXT;
     data = data.subarray(0, BROWSE_TEXT);
-    if (data.includes(0)) return { type: "file", size, truncated, binary: true };
+    if (data.includes(0)) return { type: "file", size, truncated: false, binary: true };
     const decoder = new TextDecoder("utf-8", { fatal: true });
     try { return { type: "file", size, truncated, text: decoder.decode(data) }; }
     catch {
@@ -243,7 +243,7 @@ function browseFile(path) {
       for (let cut = 1; cut <= 3; cut++) {
         try { return { type: "file", size, truncated, text: new TextDecoder("utf-8", { fatal: true }).decode(data.subarray(0, data.length - cut)) }; } catch {}
       }
-      return { type: "file", size, truncated, binary: true };
+      return { type: "file", size, truncated: false, binary: true };
     }
   } finally { closeSync(fd); }
 }
@@ -582,6 +582,43 @@ function bundlePrerequisites(path) {
   return header.split("\n").slice(1).filter(line => line.startsWith("-") && OID.test(line.slice(1, 41))).map(line => line.slice(1, 41));
 }
 
+function startRef(value) {
+  return value === null || value === undefined || OID.test(String(value)) || /^[0-9a-f]{7,39}$/.test(String(value)) || branchName(value);
+}
+
+function cloneStart(request) {
+  const { path, url, ref } = request;
+  if (!clonePath(path) || path.includes("/") || typeof url !== "string" || !/^https:\/\/[\x21-\x7e]{1,2040}$/.test(url) || !startRef(ref)) refuse("invalid clone to start with");
+  const directory = join(WORK, path);
+  if (lexists(directory)) return "present";
+  const staging = join(WORK, "." + path + ".pikibun-start");
+  if (lexists(staging)) {
+    if (lstatSync(staging).isSymbolicLink() || !lstatSync(staging).isDirectory()) refuse("something else is already at the clone's path");
+    rmSync(staging, { recursive: true, force: true });
+  }
+  const cloned = spawnSync(GIT_BINARY, [...GIT_HARDENED, "-c", "protocol.http.allow=always", "clone", "--quiet", "--", url, staging], {
+    cwd: WORK, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" }, stdio: "ignore", windowsHide: true });
+  if (cloned.error || cloned.status) {
+    rmSync(staging, { recursive: true, force: true });
+    refuse("the repository could not be cloned");
+  }
+  try {
+    if (ref !== null && ref !== undefined) {
+      const name = String(ref);
+      if (cloneRun(staging, ["checkout", "--quiet", name, "--"]).code) {
+        cloneChecked(staging, ["-c", "protocol.http.allow=always", "fetch", "--quiet", "--no-tags", "origin", name], "the repository has no branch, tag or commit " + name);
+        cloneChecked(staging, ["checkout", "--quiet", "--detach", "FETCH_HEAD", "--"], "the repository has no branch, tag or commit " + name);
+      }
+    }
+    if (lexists(directory)) refuse("something else is already at the clone's path");
+    renameSync(staging, directory);
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+  return "cloned";
+}
+
 function cloneRestore(request) {
   const { path, url, reference } = request;
   const granted = (process.env.SANDBOX_MIRRORS || "").split("\n").filter(Boolean);
@@ -740,6 +777,7 @@ async function main() {
   if (kind === "clone-backup") return print(cloneBackup());
   if (kind === "clone-pending") return print(clonePending());
   if (kind === "clone-restore") { cloneRestore(request); return print(null); }
+  if (kind === "clone-start") return print(cloneStart(request));
   if (kind === "import") return print({ path: importAt(request) });
   if (kind === "move" || kind === "copy" || kind === "delete") {
     try { return print(fileOperation(fileOperationsFs({ lstatSync, statSync, readdirSync, rmdirSync, unlinkSync, renameSync, linkSync, mkdirSync, readlinkSync, symlinkSync, openSync,
@@ -803,4 +841,4 @@ main().catch(error => {
 
 export const NODE_HELPER_KINDS: ReadonlySet<string> = new Set(["initialize", "read", "read-content", "write", "import", "list", "browse", "read-range", "search", "find", "snapshot", "bash",
   "move", "copy", "delete",
-  "clone-head", "clone-push-prepare", "clone-push-pack", "clone-backup", "clone-pending", "clone-restore"]);
+  "clone-head", "clone-push-prepare", "clone-push-pack", "clone-backup", "clone-pending", "clone-restore", "clone-start"]);

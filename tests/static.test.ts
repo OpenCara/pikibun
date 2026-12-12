@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStaticHandler, pageContentSecurityPolicy, webBuild } from "../apps/server/src/static.ts";
+import { createStaticHandler, pageContentSecurityPolicy, pageRelaysOf, webBuild } from "../apps/server/src/static.ts";
 
 const page = `<!doctype html>\n<html lang="en">\n<head>\n<script>const fetches = new Map();</script><script type="module">import { createPlayer } from "./nsh.89070fe10a.js";\n  // \`<base href>\`, nsh.json \`web.base\`, else the page's own URL\n</script><script src="./x.js"></script>\n</head><body></body></html>`;
 
@@ -26,7 +26,8 @@ test("the page's policy lets Native Shell's web runtime start, and no more", () 
   assert.doesNotMatch(policy, /'unsafe-eval'|'sha256-|'nonce-/, "no eval, no hashes or nonces");
   assert.equal(directive(policy, "frame-src"), "frame-src 'self' https://*.trycloudflare.com", "frames: the runtime's own, and a session's app through its quick tunnel");
   assert.doesNotMatch(policy.split("; ").filter(item => !item.startsWith("frame-src ")).join("; "), /\*/, "no wildcard but the quick tunnels' subdomains");
-  assert.equal(directive(policy, "connect-src"), "connect-src 'self' blob: data:", "requests go to this server only");
+  assert.equal(directive(policy, "connect-src"), "connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com", "requests go to this server, and the page's mesh to relay.pikibun.com, and nowhere else");
+  assert.equal(directive(policy, "media-src"), "media-src 'self' blob:", "videos and sounds the app read from a session's host, kept on the device as blobs");
   for (const kept of ["object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'", "form-action 'self'", "default-src 'self'"]) {
     assert.ok(policy.split("; ").includes(kept), kept);
   }
@@ -60,6 +61,22 @@ test("a page with a base of its own keeps it", async t => {
   const html = await (await createStaticHandler(root)(get("/"))).text();
   assert.equal(html.match(/<base href="/g)?.length, 1);
   assert.match(html, /<base href="\/app\/">/);
+});
+
+test("the page's policy lets it reach the relays its mesh.json names, and only as origins", async t => {
+  const root = await site(t);
+  const serve = createStaticHandler(root);
+  const policyOf = async () => directive((await serve(get("/"))).headers.get("content-security-policy")!, "connect-src");
+  assert.equal(await policyOf(), "connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com", "no mesh.json: relay.pikibun.com alone");
+  await writeFile(join(root, "mesh.json"), JSON.stringify({ relays: ["https://relay.example.com/", "http://10.0.0.2:3340/", "https://relay.pikibun.com/"] }));
+  assert.equal(await policyOf(), "connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com https://relay.example.com wss://relay.example.com http://10.0.0.2:3340 ws://10.0.0.2:3340",
+    "the relays the page is told to use, read at each page, as https:// and wss:// (http:// and ws:// for one without a certificate)");
+  await writeFile(join(root, "mesh.json"), JSON.stringify({ relays: ["https://a.example/; script-src *", "https://b.example/path", "ftp://c.example", "https://user:pw@d.example/", 7] }));
+  assert.equal(await policyOf(), "connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com https://b.example wss://b.example",
+    "what the page would take as a relay counts as its origin, and what it wouldn't adds nothing");
+  await writeFile(join(root, "mesh.json"), "not json");
+  assert.equal(await policyOf(), "connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com");
+  assert.deepEqual(pageRelaysOf(JSON.stringify({ relays: Array.from({ length: 12 }, (_, index) => `https://r${index}.example/`) })).length, 8, "at most as many as a workspace names");
 });
 
 test("answers HEAD without a body, and says so when the client isn't built", async t => {

@@ -1,15 +1,20 @@
 # Native Shell prototype: Mac test results
 
-> **Since this report** (all three found here, and fixed on the same branch):
+> **Since this report**: it is a record of PR #206, from before the mesh. The app it tested signed in to a Pikibun
+> server, which Pikibun no longer has: today's app signs in to nothing, and is a device of its person, enrolled by a
+> code ([the app](README.md#run-it), [what each screen became](../../docs/design/mesh-app-screens.md#the-screens)).
+> What is below is kept as it was observed.
 >
-> - **Web**: the page's Content-Security-Policy now allows the runtime's inserted import map and `blob:` modules, and
->   the web app no longer stays on `Loading…`: NSH 0.4's web runtime has no `lifecycle`, and calling the missing import
->   threw as the signed-in screens were made (`src/lib/lifecycle.ts` stands in for it). `pnpm test:client-web` runs the
->   web build in headless Chrome in CI: signed out, signed in, a settings address, signing out, with no page errors or
->   policy violations.
-> - **Native GitHub sign-in**: the app no longer signs in with GitHub (nor with a password); it signs in with a code
->   made on the web or in another signed-in app. `pnpm test:client-macos --live` checks that on a Mac. The GitHub
->   OAuth findings below are kept as they were observed.
+> - **Web**: both findings were fixed on the same branch. The web build is plain files now, a peer of Pikibun's
+>   network through iroh in WebAssembly, and `pnpm test:client-web` runs it in headless Chrome in CI: a page that is
+>   nobody's device, enrolled by a code, a settings address and a session on a host, with no page errors or policy
+>   violations.
+> - **Native GitHub sign-in**: gone. The app does not sign in with GitHub, a password or a code from a signed-in app:
+>   its first screen enrols it as one of its person's devices. The GitHub OAuth findings below describe nothing that
+>   exists now.
+> - **Tests the table names that are gone**: `tests/nsh-web.test.ts`, `pnpm test:nsh` and `pnpm test:nsh-live`,
+>   with the test-mode Pikibun server they ran against. `pnpm test:client`, `pnpm test:client-web` and
+>   `pnpm test:client-macos` are today's ([Test it](README.md#test-it)).
 
 Tested PR #206 at `063868b8a0650db2afbb3dc0fecc1684e26544d5` on an Apple Silicon Mac running macOS 26.6.2,
 Node 26.13.0, pnpm 10.32.1 and Native Shell 0.4.0 (`e626a8d`). The macOS release archive's SHA-256 was verified.
@@ -80,20 +85,15 @@ Install the repository dependencies (scripts/nsh.mjs fetches the pinned NSH), th
 
 ```sh
 pnpm test:client-macos
-pnpm test:client-macos --live --display 1
-# For another server or a shorter interactive wait:
-pnpm test:client-macos --live --server https://your-server.example --timeout-ms 120000
+pnpm test:client-macos --display 1
 ```
 
-The default run uses stubbed API fixtures and requires no account. It creates `apps/nsh/.nsh/screenshots` and writes
+The run uses a stand-in for the app's mesh (`tests/harness/mesh.ts`) and requires no identity of yours. It creates `apps/nsh/.nsh/screenshots` and writes
 only fixture screenshots there. This fixes the earlier workflow's missing output directory and screenshot path outside
 the app's ignored `.nsh` directory. When invoking the screenshot tests directly from `apps/nsh`, create
-`.nsh/screenshots` first.
+`.nsh/screenshots` first. `NSH_BIN` overrides the pinned `nsh`.
 
-The opt-in live test opens the actual app on AppKit with a live network and isolated storage, for you to sign in with
-a code made on the web. It records no live screenshots and supplies no credentials. It waits for the authenticated
-session list. Its isolated app closes when the test ends. `NSH_BIN` overrides
-the pinned `nsh`; `--help` lists the runner's options.
+The live test that signed the app in with a code made on the web is gone with the Pikibun server it signed in to.
 
 No credentials, raw authentication logs, screenshots, SDK binaries, local proxy or machine-specific launchers are
 included in this report or the reusable tests.

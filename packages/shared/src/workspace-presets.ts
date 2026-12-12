@@ -38,7 +38,3 @@ const info: Readonly<Record<WorkspacePreset, WorkspacePresetInfo>> = Object.free
 export function workspacePreset(id: WorkspacePreset): WorkspacePresetInfo {
   return info[id];
 }
-
-export function isWorkspacePreset(value: unknown): value is WorkspacePreset {
-  return (workspacePresets as readonly unknown[]).includes(value);
-}

@@ -5,7 +5,7 @@ import type { HostCommandOperation } from "../../../packages/shared/src/types.js
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats, type Stats } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hostGitEnvironment } from "./host-git-shim.js";
@@ -18,12 +18,21 @@ import { MAX_IMAGE_BYTES, imageType, type FileContent } from "./images.js";
 import { browseDirectory, browseFile, checkedBrowse, checkedEntries, type BrowseResult } from "./file-browser.js";
 import type { FileRange, SessionWorkspace } from "./workspace.js";
 import { findInWorker, searchInWorker, type FindRequest, type FindResult, type SearchRequest, type SearchResult } from "./search.js";
-import { bashPath, CREATE_FILE, hostBashArgs, killTree, OPEN_DIRECTORY, OPEN_FILE, privateEntry, startHostBash, windows, windowsSystemEnvironment } from "./platform.js";
+import { bashPath, CREATE_FILE, hostBashArgs, hostServicesSupported, killTree, OPEN_DIRECTORY, OPEN_FILE, privateEntry, startHostBash, windows, windowsSystemEnvironment } from "./platform.js";
+import { hostProgram } from "./program-path.js";
 import { readCloneBranches, type CloneBranch } from "./clone-branches.js";
 import { fileOperationInWorker, type FileOperationRequest, type FileOperationResult, type ResolvedFileOperation } from "./file-operations.js";
 import { ATTACHMENT_CANDIDATES, attachmentCandidate } from "../../../packages/shared/src/file-uploads.js";
 import { validCloneDirectory } from "../../../packages/shared/src/repositories.js";
 import type { ClonePushPreparation } from "./push.js";
+import type { BrowserServe } from "../../../packages/shared/src/browser.js";
+import type { SessionBrowser } from "./browser-command.js";
+import type { BrowserToolchain } from "./browser-toolchain.js";
+import { BROWSER_DRIVER, DESKTOP_DRIVER, SERVICE_DRIVER } from "./sandbox-python.generated.js";
+import type { ServiceExit, ServiceProcess } from "./session-service.js";
+
+const SERVICE_STOP_MS = 10_000;
+const HOST_DRIVERS: readonly (readonly [string, string])[] = [["browser", BROWSER_DRIVER], ["service", SERVICE_DRIVER], ["desktop", DESKTOP_DRIVER]];
 
 const MAX_ENTRIES = 10_000;
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
@@ -46,11 +55,21 @@ export type HostWorkspaceOptions = {
   ownerEnvironment?: boolean; privateEnvironment?: readonly string[]; sudo?: HostSudo;
   gitShim?: () => Promise<string | undefined>;
   forgeEnvironment?: () => Promise<Record<string, string> | undefined>;
-  worktree?: string; refused?: readonly string[];
+  worktree?: string; refused?: readonly string[]; hostHome?: string;
+  browser?: () => BrowserToolchain | undefined;
 };
 
 export function chosenWorktree(value: string, home = homedir()): string {
   return resolve(value === "~" || /^~[\\/]/.test(value) ? join(home, value.slice(2)) : value);
+}
+
+export const HOST_CREDENTIAL_DIRECTORIES: readonly string[] = Object.freeze([
+  ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gh", ".config/glab-cli", ".config/gcloud", ".pi", ".password-store",
+  ".local/share/keyrings", "Library/Keychains",
+]);
+
+export function hostCredentialDirectories(home: string): string[] {
+  return HOST_CREDENTIAL_DIRECTORIES.map(path => join(home, path));
 }
 const SUDO_RECHECK_MS = 1000;
 
@@ -97,6 +116,7 @@ export class HostWorkspace implements SessionWorkspace {
   readonly #clone: boolean;
   readonly #chosen: boolean;
   readonly #refused: readonly string[];
+  readonly #hostHome: string;
   #initialization: Promise<void> | undefined;
   #ready = false;
   #closed = false;
@@ -104,6 +124,8 @@ export class HostWorkspace implements SessionWorkspace {
   readonly #sudo: HostSudo | undefined;
   readonly #gitShim: (() => Promise<string | undefined>) | undefined;
   readonly #forgeEnvironment: (() => Promise<Record<string, string> | undefined>) | undefined;
+  readonly #browserSource: (() => BrowserToolchain | undefined) | undefined;
+  readonly #services = new Set<() => void>();
   #activeCommand: string | undefined;
 
   constructor(binding: RunnerBinding, root: string, options: HostWorkspaceOptions = {}) {
@@ -123,6 +145,7 @@ export class HostWorkspace implements SessionWorkspace {
     this.#chosen = options.worktree !== undefined;
     if (this.#chosen && !isAbsolute(options.worktree!) && !/^~(?:[\\/]|$)/.test(options.worktree!)) throw new Error("The session's working directory must be an absolute path on the host");
     this.#refused = [this.#root, ...(options.refused ?? [])].map(path => resolve(path));
+    this.#hostHome = resolve(options.hostHome ?? homedir());
     this.#identity = Object.freeze({
       ownerId, githubLogin, gitName, gitEmail, home: join(this.#root, "home"),
       worktree: this.#chosen ? chosenWorktree(options.worktree!) : join(this.#root, "worktree"),
@@ -132,6 +155,7 @@ export class HostWorkspace implements SessionWorkspace {
     this.#sudo = windows ? undefined : options.sudo;
     this.#gitShim = options.gitShim;
     this.#forgeEnvironment = options.forgeEnvironment;
+    this.#browserSource = options.browser;
     this.#isolated = Object.freeze({
       ...(windows ? windowsSystemEnvironment() : {}),
       ...sessionEnvironment(this.#identity, { path: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", gitConfig: join(this.#root, "owner.gitconfig") }),
@@ -148,6 +172,55 @@ export class HostWorkspace implements SessionWorkspace {
   get commandEnvironment(): Readonly<Record<string, string>> { return this.#environment; }
   get chosenDirectory(): boolean { return this.#chosen; }
 
+  #driver(name: string): string { return join(this.#root, name, `pikibun-${name}`); }
+
+  get browser(): SessionBrowser | undefined {
+    if (!hostServicesSupported()) return undefined;
+    const found = this.#browserSource?.();
+    return found ? { driver: this.#driver("browser"), chromium: found.executable,
+      host: { state: join(this.#root, "browser-state"), desktop: this.#driver("desktop") } } : undefined;
+  }
+
+  async startService(serve: BrowserServe, options: { socket: string; onOutput: (chunk: Buffer) => void; signal?: AbortSignal }): Promise<ServiceProcess> {
+    if (!hostServicesSupported()) throw new Error("Servers run on Linux and macOS hosts only");
+    if (!isAbsolute(options.socket)) throw new Error("Invalid service socket");
+    await this.initialize();
+    return this.#exclusive(async () => {
+      if (this.#closed || !this.#ready) throw new Error("Sandbox is closed");
+      if (options.signal?.aborted) throw new SandboxProcessError("Service stopped before it started", null, null, "", "");
+      const child = spawn(hostProgram("python3", { env: this.#environment }), ["-I", this.#driver("service"), "--host", "--desktop", this.#driver("desktop"), "--socket", options.socket, JSON.stringify(serve)],
+        { cwd: this.worktree, env: this.#environment, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      child.stdin.on("error", () => {});
+      child.stdout.on("data", (chunk: Buffer) => options.onOutput(chunk));
+      child.stderr.on("data", (chunk: Buffer) => options.onOutput(chunk));
+      const untrack = this.processes.add(child.pid);
+      let timer: NodeJS.Timeout | undefined;
+      const signal = (sent: NodeJS.Signals) => {
+        if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+        try { process.kill(-child.pid, sent); } catch { child.kill(sent); }
+      };
+      const kill = () => {
+        child.stdin.end();
+        signal("SIGTERM");
+        timer ??= setTimeout(() => signal("SIGKILL"), SERVICE_STOP_MS);
+        timer.unref?.();
+      };
+      this.#services.add(kill);
+      options.signal?.addEventListener("abort", kill, { once: true });
+      const exited = new Promise<ServiceExit>(resolveExit => {
+        child.once("error", error => resolveExit({ code: null, signal: null,
+          failure: errorCode(error) === "ENOENT" ? "python3 isn't on this host's PATH, and the server's helper runs with it" : `python3 didn't start: ${describe(error)}` }));
+        child.once("close", (code, sent) => resolveExit({ code, signal: sent }));
+      }).finally(() => {
+        if (timer) clearTimeout(timer);
+        untrack();
+        this.#services.delete(kill);
+        options.signal?.removeEventListener("abort", kill);
+      });
+      return { exited, kill };
+    });
+  }
+
   identity(authorize: SandboxAuthorize): Promise<Readonly<SandboxIdentity>> {
     return this.#operation(authorize, async () => this.#reported);
   }
@@ -163,6 +236,15 @@ export class HostWorkspace implements SessionWorkspace {
         }
       }
       if (this.#chosen) await this.#checkChosen();
+      if (hostServicesSupported()) {
+        for (const [name, source] of HOST_DRIVERS) {
+          const driver = this.#driver(name);
+          await mkdir(join(this.#root, name), { recursive: true, mode: 0o700 });
+          await rm(driver, { force: true });
+          await writeFile(driver, source, { mode: 0o500 });
+          await chmod(driver, 0o500);
+        }
+      }
       const config = ownerGitConfig(this.#identity) + (this.#clone ? hostCredentialConfig(process.env.HOME || homedir()) : "");
       await (await pinOwnerConfig(join(this.#root, "owner.gitconfig"), config)).close();
       if (!this.#chosen) {
@@ -448,8 +530,9 @@ export class HostWorkspace implements SessionWorkspace {
     if (!validCloneDirectory(path) || !OID.test(input.commit) || input.exclude.length > 1024 || !input.exclude.every(oid => OID.test(oid))) throw new Error("Invalid push request");
     const child = await this.#operation(authorize, async () => {
       const directory = await this.#cloneDirectory(path);
-      const spawned = spawn("git", this.#cloneGitArgs(directory, ["-c", "core.bigFileThreshold=64m", "pack-objects", "--stdout", "--revs", "--delta-base-offset", "-q"]),
-        { cwd: directory, env: { ...this.#isolated, ...CLONE_GIT_ENVIRONMENT }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+      const env = { ...this.#isolated, ...CLONE_GIT_ENVIRONMENT };
+      const spawned = spawn(hostProgram("git", { env }), this.#cloneGitArgs(directory, ["-c", "core.bigFileThreshold=64m", "pack-objects", "--stdout", "--revs", "--delta-base-offset", "-q"]),
+        { cwd: directory, env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
       spawned.stdin.on("error", () => {});
       spawned.stdin.end(`${input.commit}\n${input.exclude.map(oid => `^${oid}\n`).join("")}`);
       return spawned;
@@ -489,6 +572,7 @@ export class HostWorkspace implements SessionWorkspace {
   async close(): Promise<void> {
     this.#closed = true;
     this.#cancelActive?.();
+    for (const kill of [...this.#services]) kill();
     await this.#initialization?.catch(() => undefined);
     await this.#exclusive(async () => { this.#ready = false; });
   }
@@ -508,6 +592,17 @@ export class HostWorkspace implements SessionWorkspace {
       const within = (outer: string, inner: string) => { const path = relative(outer, inner); return !path || (!path.startsWith("..") && !isAbsolute(path)); };
       if (within(storage, real)) throw new Error(`The session's working directory ${shown} is in Pikibun's own storage on this host`);
       if (within(real, storage)) throw new Error(`The session's working directory ${shown} holds Pikibun's own storage on this host (${storage}): choose a directory beside it`);
+    }
+    const home = await realpath(this.#hostHome).catch(() => this.#hostHome);
+    const inside = (outer: string, inner: string) => { const path = relative(outer, inner); return !path || (!path.startsWith("..") && !isAbsolute(path)); };
+    if (inside(real, home)) {
+      throw new Error(`The session's working directory ${shown} ${real === home ? "is" : "holds"} the home directory of this host's user, with its sign-in keys and settings: choose a folder inside it`);
+    }
+    for (const named of hostCredentialDirectories(this.#hostHome)) {
+      const keys = await realpath(named).catch(() => named);
+      const shownKeys = `~${named.slice(this.#hostHome.length)}`;
+      if (inside(keys, real)) throw new Error(`The session's working directory ${shown} is in ${shownKeys}, which holds sign-in keys on this host`);
+      if (inside(real, keys)) throw new Error(`The session's working directory ${shown} holds ${shownKeys} (${keys}), which holds sign-in keys on this host: choose a folder beside it`);
     }
   }
 
@@ -615,7 +710,8 @@ export class HostWorkspace implements SessionWorkspace {
   #spawn(command: string, args: string[], input?: string, options: SpawnOptions = {}): Promise<Captured> {
     const { promise, resolve: resolveResult, reject } = Promise.withResolvers<Captured>();
     const askpass = options.isolated ? undefined : this.#sudo?.helper;
-    const child = spawn(command, args, { cwd: this.worktree, env: { ...(options.isolated ? this.#isolated : this.#environment), ...(askpass ? { SUDO_ASKPASS: askpass } : {}), ...options.env },
+    const env = { ...(options.isolated ? this.#isolated : this.#environment), ...(askpass ? { SUDO_ASKPASS: askpass } : {}), ...options.env };
+    const child = spawn(hostProgram(command, { env }), args, { cwd: this.worktree, env,
       detached: !windows, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
     const started = Date.now();

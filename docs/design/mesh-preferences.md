@@ -1,0 +1,185 @@
+# Backups in the app, and a person's private preferences
+
+Status: built on the cut-over branch of [the mesh](mesh.md), as part 7c of [step 7](mesh.md#step-7-in-parts). The
+app makes a backup under Settings › Profile › **Backup** (`apps/nsh/src/settings/Profile.tsx`) and restores one on
+its first screen (`apps/nsh/src/screens/Enrol.tsx`), saving and picking the file with `apps/nsh/src/lib/files.ts`.
+A person's private preferences are `packages/shared/src/mesh-preferences.ts`, kept by every device of theirs and
+passed between them by their own hosts (the `preferences` request in `apps/runner/src/mesh/own.ts`, and
+`MeshClient.setPreferences` and `sharePreferences`), and the app follows them (`apps/nsh/src/lib/preferences.ts`). The
+door's names are `GET` and `POST /api/me/backup` and `GET` and `PUT /api/me/preferences`
+([the map](mesh-app-screens.md#the-map)). An account keeps a backup from a host ([7b](mesh-account-backup.md)); the
+app signs in to none yet, and its screen has the place where that goes. Where a choice here is the owner's to make,
+it is marked **Proposed**.
+
+## Making a backup in the app
+
+Settings › Profile has a **Backup** section, between the recovery code and the connected accounts.
+
+- **A passphrase, typed twice**, of at least 12 characters: the rule of [a backup](mesh-backup.md#the-file), which the
+  device checks again as it seals. Nothing else is asked of it, and the app keeps it nowhere.
+- **The recovery code, where the device keeps none.** A backup holds the code, so a device that forgot it has to be
+  given it; the section asks for it then and only then, and the device checks it against the person's log before it
+  seals anything. A person made without a code is told that a backup is restored by one.
+- **Sealing is the device's own** (`POST /api/me/backup`, `MeshClient.sealedBackup`), with 600,000 rounds, and the
+  door answers with the sealed text, a name for the file (`pikibun-backup-YYYY-MM-DD.json`) and what it holds: how
+  many workspaces, how many other members, and whether it has the person's preferences. The section says so after.
+- **Saving the file** (`saveTextFile`):
+  - In a browser the page downloads it (`page.saveFile` in `apps/nsh/web/host.js`: a link to a `Blob`, clicked).
+  - Elsewhere the app writes it into `backups` in its data folder, then hands it to the system's share sheet where
+    there is one (iOS, Android, macOS), from which a person saves it to Files, a drive or a message. Where there is
+    no share sheet (Windows, Linux, a terminal), or it was dismissed, the section names the file's path and asks to
+    copy it somewhere that isn't the device.
+  - With no data folder, the text is handed to the share sheet if it is at most 1 MiB, the most one takes; otherwise
+    the section offers to copy it. It offers that too where saving failed, so that nothing has to be typed again.
+  - Native Shell (0.7.2, 0.8.1 too) has no dialog that saves a file where its user chooses: the share sheet (since
+    0.8, `nsh-extra`'s, on iPhones, Macs and Android) and the data folder are what it has. So a copy stays in the data folder after it was shared, sealed as it was saved; a later backup on
+    the same day replaces it.
+- **Keeping it in an account** is a row of the section: where one of the person's hosts is signed in to an account
+  service, it names the service and the backup it keeps, and keeps the one this device seals there through that host
+  ([from the app](mesh-account-backup.md#from-the-app)); where none is, it says how a host signs in
+  (`pikibun mesh account`). **Not built**: restoring from an account on the first screen.
+
+**Proposed**: that a browser makes a backup too, given the code, as [part 7a](mesh-backup.md#making-one) allowed; and
+that the name says the date and not the person, since a file named for its person tells whoever finds it whose it
+is.
+
+## Restoring one on the first screen
+
+The first screen of an app that is nobody's offers **Restore from a backup** beside enrolling by a code and starting
+as a new person. It is the part of "Recovering by the recovery code" that needs no host: the backup has the person's
+ID and their log, which `pikibun mesh recover` needs a running host for.
+
+- **Choosing the file** uses the system's picker (`Picker.pickFiles`, or the page's file input in a browser), for any
+  file of up to 64 MiB. The app reads its header before anything else (`checkBackup`), so a file that is no backup,
+  or one from a newer Pikibun, is refused by name before a passphrase is typed.
+- **Restoring** is `AppMesh.restore`, which is `MeshClient.restore` in the native and terminal builds: the device
+  opens the file with the passphrase, keeps its logs, enrols itself with the recovery code and tells its person's
+  hosts and their workspaces' members' ([restoring](mesh-backup.md#restoring)). The app is then its person's, with
+  their workspaces. The recovery code isn't saved on the device.
+- **A browser isn't offered it**: it is enrolled by a code from one of its person's devices, as before, and the page
+  has no `mesh.restore`.
+
+Recovering by the recovery code alone, with the person's ID and a host's address typed in, still has no screen.
+
+## Native Shell's WebCrypto
+
+A backup is sealed with PBKDF2 and AES-GCM through `crypto.subtle`, which the native and terminal builds run in
+Native Shell's own engine. Its WebCrypto (0.7.2) has both: `apps/nsh/tests/backup-crypto.test.tsx`, run headless in
+that engine, opens a backup Node.js sealed and seals one at 600,000 rounds that opens again. Sealing took 63 ms there,
+on a Linux computer. Nothing had to be worked around, so `MeshKeys`, which the device keys need
+([the device's signing](mesh-apps.md#the-device-keys-signing)), isn't involved.
+
+## A person's private preferences
+
+[Decision 1](mesh.md#decisions) says a person's private preferences go between their own devices and into no log:
+a person's log is read by everyone they share a workspace with. Until now the app kept everything of its own on the
+device.
+
+### Which ones
+
+**Proposed**, from what the app keeps on a device:
+
+| Kept | A private preference | Why |
+|---|---|---|
+| The theme (`pikibun.appearance`) | Yes, `theme` | A person picks one look for Pikibun |
+| The language (`pikibun.language`) | Yes, `language` | The same |
+| The order of the workspaces | Yes, `workspaceOrder` | The list is the same on every device |
+| Which workspaces are hidden | Yes, `hiddenWorkspaces` | The same |
+| The last model and host chosen, and whether automatically, the sandbox or the computer per host | No | They follow what a device was last used for, and the hosts it reaches |
+| Notifications on this device, its push registration | No | A device's own |
+| Local hosts, the command's updates | No | A computer's own |
+| Drafts, a sign-in to an MCP server under way | No | Of the moment |
+
+A device keeps the theme and the language where it did (Native Shell's storage), so the app shows them before any
+mesh is open; the mesh's copy is what goes between devices.
+
+### What a device keeps
+
+One file in the device's own storage, `preferences.json` beside its logs (a host's state directory, an app's data
+folder or storage, a browser's IndexedDB): its person's ID, and for each preference its value, when it was set and
+by which device. A value of `null` is a preference cleared (the theme back to the system's), kept so that clearing
+travels too. A file of another person is read as none: a device that became someone else's doesn't hand them its
+former person's preferences. The order and the hidden workspaces a device kept before are read from the file of the
+same name it kept then, as if set at 1970's start, so anything set since wins.
+
+- **Bounds**: a theme is light, dark or Pikibun's; a language is a tag of at most 35 characters; a list is at most
+  512 workspaces' IDs, each once. Anything else is refused, whole.
+- **Which wins** is per preference: the later time, and of two set at the same millisecond, the device whose key
+  sorts last. A device sets a preference later than the one it replaces even when its clock is behind. The order is
+  a device's clock, so a device whose clock is far ahead wins until the others pass it.
+
+### How they travel
+
+Only between a person's own devices, through their own hosts. Apps and browsers answer no peer, so the hosts carry
+them:
+
+- **A host answers `preferences`** for its own person's devices alone, as it answers everything of
+  [the `own` kind](mesh-credentials.md#from-a-persons-devices): a device sends what it keeps, the host keeps the later
+  of each and answers with all of its own. It is refused to anyone else's device, and to a device its copy of the
+  person's log doesn't list.
+- **A host passes a change on** to its person's other hosts at once, and every five minutes at most as its logs
+  change and once an hour, as it passes credentials. Every host of the person, trusted with their tokens or not:
+  a preference is no secret, and the IDs in it are of workspaces the host already keeps.
+- **An app sends a change** to every host of its person that says where it is reached, and asks them again when it
+  syncs and, when the screens read the preferences, at most once a minute. A browser does the same.
+- **The app follows them** (`followPreferences`): once a device is somebody's it reads them, shows the theme and
+  language they set, and reads again whenever its mesh says something changed. A preference the person's devices
+  don't have yet is taken from the device: the first device to sync gives the others its theme. A theme or a
+  language chosen in Settings › Appearance goes to the others.
+- **A person with no host up** keeps them on the device until one is.
+
+### In the backup
+
+A backup has the preferences of the device that made it, as an optional field `preferences` of what it seals
+([what a backup holds](mesh-backup.md#what-a-backup-holds)), and restoring one keeps them as if the device that set
+each had sent it. `pikibun mesh restore` onto a running host gives them to the host with the rest of the `restore`
+command, so that the host merges them in turn with what its other hosts send, rather than the command writing the
+host's file beside it. The file stays version 1. A file without the field opens as before; a file with one opens in no
+Pikibun older than this part, which says only that it isn't a backup, and none was released: no release carries part
+7a. A later version would let an older Pikibun say "update" instead, and is what a future change of the field needs.
+
+## What it doesn't protect against
+
+- **A person's own hosts read them**, as they read everything else of that person; another member's host and the
+  logs never have them. What they say (a theme, a language, which workspaces someone hides) is private and not
+  secret, and isn't encrypted beyond iroh's connections and the storage of the devices that keep them.
+- **A device whose clock is ahead** wins every preference it sets until the others' clocks pass it.
+- **A device of the person's that lies** sets them for every other device, as it can sign anything into the
+  person's log.
+- **A saved backup's copy in the app's data folder** is as safe as the file anywhere else: sealed, and readable by
+  whoever reads the device's storage, who would then guess the passphrase offline.
+
+## What was checked
+
+- `tests/mesh-preferences.test.ts`, between hosts and apps on one computer over loopback with no relay: the later
+  preference wins, by time and then by device, a clearing travels, a change is later than the one it replaces with a
+  clock behind, and anything out of bounds or of another name is refused, whole; a device's file is its person's, a
+  file of the order and hidden workspaces from before is read, and changes on one device are made one at a time; a
+  backup holds the preferences, one without them opens as before, and wrong ones make it no backup; a phone sets the
+  theme and the language and hides a workspace, both of its person's hosts keep them, one host passes a change to
+  the other, and the phone and a newly enrolled tablet get it, while another member's host keeps none, a device of
+  someone else's is refused, and no log holds them; a backup made on the phone has them, and an app restored from it
+  has them with no host up; the command line's backup holds a host's preferences and restoring it onto a running
+  host gives that host them; and Settings › Profile's backup through the door says what it would hold, asks for the
+  code once the device forgot it, refuses a wrong code and a short passphrase, and seals nothing of whose it is in
+  the open.
+- `tests/mesh-app.test.ts`: the order and the hidden workspaces through the door, kept in the new file.
+- The app's own tests, headless on Native Shell's engine: `tests/backup-crypto.test.tsx` (above);
+  `tests/settings.test.tsx`, a backup sealed with the passphrase typed twice and refused while short or different,
+  handed to the share sheet, the row that waits for the account, offered to copy where the share sheet failed, and
+  the recovery code asked for where the device keeps none, with the file kept or offered to copy where nothing shares it; `tests/app.test.tsx`, a device that is
+  nobody's restored from a picked file and its passphrase, a file that is no backup and a wrong passphrase refused in
+  words, and a browser not offered it; and `tests/routes.test.tsx`, the theme and the language taken from the
+  person's preferences, a cleared one cleared, and a device's own given to the others and changed from Appearance.
+- `tests/mesh-app-map.test.ts`, with the four new names.
+
+## Not checked
+
+- **A real share sheet, picker or download.** The tests answer them headless; no phone, Mac or browser saved or
+  picked a backup. The share sheet's file was handed over from the data folder, whose writing headless runs can't
+  try, as they have no data folder.
+- **Native Shell's WebCrypto on a phone, macOS or Windows**, and how long 600,000 rounds take on a phone.
+- **Two computers**, and a host that is off while a preference changes: it gets the change when another host passes
+  it on, at most five minutes after its logs next change, or within the hour.
+- **The web build's download**, which `scripts/web-smoke.ts` doesn't drive.
+- **Not built**: the app's screens that sign in to an account and keep a backup there, above.

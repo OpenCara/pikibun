@@ -1,19 +1,29 @@
 # Quick start
 
-Just for yourself, on one computer? `npx pikibun@latest serve` runs all of it there, with no server to deploy: see [Running Pikibun on your own computer](local.md). Using the Mac, Windows or Linux app? The [desktop app user guide](desktop/README.md) helps you choose between client, host and self host. For a team:
+Pikibun needs no server. You run a host, which is also where you become someone; the app becomes one of your devices by a code; and a workspace is something you found, on your host.
 
-1. **Run the server** with Docker and create its first administrator with `--create-admin`: the image signs people in with a [username and password](accounts.md#username-and-password), and with GitHub once you add a GitHub OAuth app, and takes new accounts only through invite links. See [Running the server](self-hosting.md).
-2. **Sign in** with **Continue with GitHub** or your username and password, then choose **New workspace** and name it.
-3. **Add a source**: **Settings → Workspaces →** your workspace **→ Sources → Add repository**. Pick the account, the repository and optionally a branch, tag or commit, then **Bind repository**. A Notion page or a folder or document in Google Drive, Dropbox, OneDrive, Feishu/Lark or Tencent Docs works too (see [Document sources](repositories.md#document-sources)).
-4. **Pair a host**: on a Linux or WSL2 machine with Node.js 24, Pi configured with at least one model, and `bubblewrap`, Python 3, Git and `flock` installed, open **Settings → Hosts → Pair a host**, name the host and **Create pairing code** (a host isn't paired into a workspace: it is yours, in each of your workspaces). Run the command it shows on the host and type the code at the hidden prompt:
+1. **Run a host.** On a Linux or WSL2 machine with Node.js 24, Pi configured with at least one model, and `bubblewrap`, Python 3, Git and `flock` installed (on macOS or Windows, see [Hosts](hosts.md#what-a-host-needs)):
 
    ```sh
-   npx pikibun@latest connect --server https://pikibun.example.com --pairing-id PAIRING_ID
+   npx pikibun@latest connect
    ```
 
-5. **Start a session**: select the workspace in the sidebar, choose your host in **Host**, describe the task and press Enter.
-6. Watch the agent's commands and commits run in the transcript; send a **Side ask** for a question that should change nothing.
+   Its first start makes you an identity, with this host as your first device, and saves a recovery code beside it: write it down (`pikibun mesh recovery`), then delete it there (`pikibun mesh recovery --forget`). `pikibun mesh name "Ada"` gives you a name others see.
 
-To try your host on your own first, skip steps 2 and 3: every account has a **Private** workspace, pinned at the top of the sidebar, where sessions need no source and nobody else can join (see [Your private workspace](workspaces.md#your-private-workspace)). Pair a host and start a session there.
+2. **Found a workspace**: `pikibun mesh create "My team"`.
 
-To bring in teammates, share the workspace's invite link (**Settings → Workspaces → Members → Invite link**) and accept them under **Pending members** once they've signed in from it; where the server takes new accounts only through invitations (`SIGNUP=invite`, as the Docker image does; see [Who can create an account](accounts.md#who-can-create-an-account)), that is how they get one. Or they sign in once and send you their **User ID** from **Settings → Profile**, and you add them under **Settings → Workspaces → Members → Add member**. To let them run sessions on your machine, share your host with the workspace under **Settings → Hosts →** your host **→ Sharing**. Each workspace page shows a **Setup** checklist (**Add a source**, **Pair a host**, **Start a session**) until all three are done.
+3. **Open the app and make it yours.** On the host, `pikibun mesh enrol` shows a code that works once, for fifteen minutes. Paste it on the app's first screen. For Pikibun in a browser, the code is `pikibun mesh enrol --browser`, and the browser is yours for seven days. The Mac, Windows and Linux app can also start a host on the computer itself, under **Settings → This Mac → Local hosts**.
+
+4. **Add a repository**: **Settings → Workspaces →** your workspace **→ Sources → Add repository**, or `pikibun mesh repository "My team" https://github.com/owner/name`. A private one needs a token, which your host keeps and no log holds:
+
+   ```sh
+   gh auth token | npx pikibun@latest mesh credential github.com
+   ```
+
+5. **Start a session**: select the workspace in the sidebar, choose your host in **Host**, describe the task and press Enter. Watch the agent's commands and commits run in the transcript; send a **Side ask** for a question that should change nothing.
+
+To bring in a teammate, show them a code: **Settings → Workspaces → Members → Invite**, or `pikibun mesh invite "My team" --role collaborator`. It admits one person, once, within fifteen minutes, while your host or app stays open. They use it on their own host (`pikibun mesh join CODE`) or in their app. Or let people ask: each workspace is a network named by its ID, and with `pikibun mesh requests "My team" --open` (or **Network → Requests to join** on its page) anyone given its link (`pikibun mesh link "My team"`) asks to join with `pikibun mesh join LINK`, and you answer with `pikibun mesh admit` or **Who waits**. The name a request shows is one the asker chose, so it is marked as not verified: go by the start of their ID beside it, which they can tell you.
+
+Each workspace's page in the app shows it as a network on its **Network** tab: its ID, its members' devices and which hosts answer, and, where you are an owner or admin, requests to join and turning a device off in the workspace or deleting it from it ([the design](design/mesh-networks.md)). On a host without the app, `pikibun mesh peers` and `pikibun mesh peer` do the same. To let them run sessions on your machine, share your host with the workspace: **Settings → Hosts →** your host **→ Sharing**, or `pikibun mesh share "My team"`. To let their sessions reach a private repository with your token, lend it: `pikibun mesh lend "My team" github.com`.
+
+Coming from a Pikibun server? See [Moving from a Pikibun server](local.md).

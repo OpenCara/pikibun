@@ -21,15 +21,19 @@ const desktopDescription = `serve.desktop {width?, height?} (${desktopLimits.wid
 
 export function browserTool(context: ToolContext): ToolRegistration {
   const { calls, hostCommands, sandbox } = context;
-  return defineTool({ name: "browser", description: "Drive a headless Chromium in the session's sandbox. It opens url (http, https, file, or about:blank; "
+  const network = context.onHost
+    ? "Its network is the host's, and so is localhost: start the web app under test with serve {program, args, directory?, venv?, port} on a port nothing else on the host listens on (one that already answers is refused): "
+    : "Its network is the sandbox's: other hosts through the session's proxy, as the workspace allows, and "
+      + "localhost only within the call, so start the web app under test with serve {program, args, directory?, venv?, port}: ";
+  return defineTool({ name: "browser", description: `Drive a headless Chromium ${context.onHost ? "on the session's host, with Chromium's own sandbox" : "in the session's sandbox"}. It opens url `
+    + "(http, https, file, or about:blank; "
     + "without one, the page the last call left), runs actions in order, and answers with the page as it ends: a screenshot, its URL, title, "
     + "HTTP status, visible text, interactive elements each with a CSS selector, console messages, page errors and failed requests. Actions: "
     + "goto {url}; click or hover {selector, or x and y}; type {text, selector?, submit?, clear?}; press {key}; select {selector, value}; "
     + "scroll {selector, or x and y}; wait {selector, text or ms}; evaluate {expression} (JavaScript in the page; its value comes back); "
     + "screenshot {full_page?}; back; forward; reload. A selector is CSS, or text=<visible text>. A failed action stops the rest. "
     + "Each call starts the browser afresh with the session's own profile: cookies and storage persist, open pages and their state don't, "
-    + "so do a whole flow in one call. Its network is the sandbox's: other hosts through the session's proxy, as the workspace allows, and "
-    + "localhost only within the call, so start the web app under test with serve {program, args, directory?, venv?, port}: one of the node and "
+    + "so do a whole flow in one call. " + network + "one of the node and "
     + `python tools' programs (${servePrograms.join(", ")}), checked as those tools check them and started without a shell, which runs from before `
     + "the page opens until the call ends. " + desktopDescription.replace("port serves", "port (open http://localhost:<port>/) serves") + " "
     + "It renders in software, but on a host that lends its GPU to sandboxed commands as Linux render nodes it renders with that GPU (ANGLE on Vulkan), "
@@ -76,7 +80,9 @@ export function browserTool(context: ToolContext): ToolRegistration {
 export function tunnelTool(context: ToolContext): ToolRegistration {
   const { calls, hostCommands } = context;
   return defineTool({ name: "tunnel", description: "Put the web server you work on online at a public https:// address, through a Cloudflare quick tunnel (https://<name>.trycloudflare.com). "
-    + "start {serve: {program, args, directory?, venv?, port, timeout_seconds?, desktop?}} runs the server in the session's sandbox as a service that keeps running after the call: "
+    + `start {serve: {program, args, directory?, venv?, port, timeout_seconds?, desktop?}} runs the server ${context.onHost
+      ? "on the session's host, on a port nothing else there listens on," : "in the session's sandbox"} as a service`
+    + " that keeps running after the call: "
     + `one of the node and python tools' programs (${servePrograms.join(", ")}), checked as those tools check them and started without a shell, `
     + "listening on port on localhost; once the port answers (within timeout_seconds, 60 by default) cloudflared, on the host, puts it online, and the call answers with the address. "
     + desktopDescription + " "

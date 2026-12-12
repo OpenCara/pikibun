@@ -50,7 +50,7 @@ jobs:
           if [ ! -s "$RUNNER_TEMP/changed" ] || grep -qvE '(\.md$|^docs/images/|^LICENSE$)' "$RUNNER_TEMP/changed"; then code=true; fi
           # What the image is built from, as the Dockerfile copies it, and this workflow.
           image=false
-          if grep -qE '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|packages/cli/package\.json|apps/server/|apps/nsh/|packages/shared/|packages/client/|scripts/nsh\.mjs|scripts/nsh-web-fixes\.mjs|scripts/build-server\.mjs|\.github/workflows/ci\.yml)' "$RUNNER_TEMP/changed"; then image=true; fi
+          if grep -qE '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|packages/cli/package\.json|apps/server/|apps/nsh/|packages/shared/|packages/client/|packages/mesh-wasm/|scripts/nsh\.mjs|scripts/nsh-web-fixes\.mjs|scripts/mesh-page\.ts|scripts/web-[a-z]+\.(ts|mjs)|scripts/sign-(web|update)\.mjs|scripts/verify-web\.mjs|scripts/build-server\.mjs|\.github/workflows/ci\.yml)' "$RUNNER_TEMP/changed"; then image=true; fi
           { echo "code=$code"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
           echo "Code: $code. Container image: $image."
 
@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -77,19 +77,19 @@ jobs:
         run: node packages/cli/scripts/shrinkwrap.mjs --check
       # oxlint's correctness rules, as .oxlintrc.json sets them; any finding fails.
       - run: pnpm lint
-      # Comments in sources and drifting pins, the most common failures: checked here as well as in the tests job, so they
-      # fail within minutes. `pnpm check:fast` runs the same before a push.
-      - run: pnpm check:comments
-      - run: node --import tsx --test tests/pinned-dependencies.test.ts
+      # The rules the repository keeps in tests that only read its files (comments in sources, drifting pins, conflict
+      # markers, the macOS and Windows list, the package and authority boundaries and the rest: `check:rules` in
+      # package.json), so they fail within minutes. `pnpm check:fast` runs the same, with lint, before a push.
+      - run: pnpm check:rules
       - run: pnpm typecheck
       # The sandbox's Python programs: Ruff and Pyright, from npm (embedded as checked by tests/sandbox-python.test.ts).
       - run: pnpm python:check
 
-  # The tests and the end-to-end suite, in the Linux sandbox and against Postgres, split over parallel jobs: the tests
-  # were one job of 8-11 minutes, the run's critical path (docs/design/ci-tests.md). Four shards share tests/*.test.ts by
-  # the time each file took (tests/timings.json, through scripts/test-shards.mjs), and `sandbox` runs the sandboxes' shared
-  # cases and the end-to-end suite. The two tests the `checks` job runs (no comments, pinned dependencies) aren't run
-  # again here.
+  # The tests, in the Linux sandbox and against Postgres, split over parallel jobs: the tests were one job of 8-11
+  # minutes, the run's critical path (docs/design/ci-tests.md). Four shards share tests/*.test.ts by the time each file
+  # took (tests/timings.json, through scripts/test-shards.mjs), and `sandbox` runs the sandboxes' shared cases. The tests
+  # of the `checks` job that read only the repository's files (no comments, pinned dependencies, conflict markers, the
+  # platforms list) aren't run again here; its other rule tests run here too, for their coverage.
   tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -118,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -144,7 +144,7 @@ jobs:
             files=tests/sandbox-conformance.test.ts
           else
             files=$(node scripts/test-shards.mjs pick "$SHARD" \
-              $(ls tests/*.test.ts | grep -vxE 'tests/(sandbox-conformance|no-comments|pinned-dependencies)\.test\.ts'))
+              $(ls tests/*.test.ts | grep -vxE 'tests/(sandbox-conformance|no-comments|pinned-dependencies|no-conflict-markers|platform-tests)\.test\.ts'))
           fi
           echo "$files"
           node --import tsx --test --experimental-test-coverage --test-coverage-include='apps/**' \
@@ -161,8 +161,6 @@ jobs:
             times-${{ matrix.part }}.json
           if-no-files-found: ignore
           retention-days: 1
-      - if: matrix.part == 'sandbox'
-        run: pnpm test:connected
 
   # The test parts' coverage merged into one lcov.info: its table goes to the run's summary, and the file to an artifact
   # for editors and coverage services. Their files' times merge into test-timings, tests/timings.json's next version.
@@ -173,7 +171,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -199,7 +197,8 @@ jobs:
           path: timings.json
           retention-days: 14
 
-  # The client on Native Shell and in a browser, the web build and the published CLI.
+  # The client on Native Shell's own engine and in a terminal. The web build, which needs iroh compiled to WebAssembly,
+  # is the mesh-wasm job's.
   client:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -208,7 +207,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -217,7 +216,8 @@ jobs:
         with:
           path: .cache/nsh
           key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-      # The client's tests, headless on Native Shell's own engine against a stubbed server.
+      # The client's tests, headless on Native Shell's own engine, with a stand-in for the mesh that answers what a
+      # test lists (apps/nsh/tests/harness/mesh.ts).
       - run: pnpm test:client
       # The client in a terminal: Native Shell's terminal backend on an in-memory terminal, as @pikibun/tui runs it.
       - run: pnpm test:client-tui
@@ -232,8 +232,11 @@ jobs:
           retention-days: 14
       # @pikibun/tui for this runner (the app's bundle, the launcher and the linux-x64 host), then the packaged app in a
       # pseudo-terminal: a bundle the host can't load ends the run at once, where a working one keeps drawing until
-      # timeout stops it (124). Its input stays open and silent (sleep), as a terminal nobody types in.
-      - run: pnpm build:tui
+      # timeout stops it (124). Its input stays open and silent (sleep), as a terminal nobody types in. With Native
+      # Shell's own host and a bundle that loads no module (--prebuilt), which need no Rust: this checks the packages
+      # and the launcher, and that app reaches nothing. The released one, built with iroh, is started by
+      # release-app.yml's tui-start.
+      - run: pnpm build:tui --prebuilt
       - name: The terminal app starts in a terminal and keeps running
         env:
           TERM: xterm-256color
@@ -243,17 +246,10 @@ jobs:
           sleep 20 | timeout 10 script -qefc "node packages/tui/dist/tui/bin/pikibun-tui.js --log-file $RUNNER_TEMP/tui.log --data-dir $RUNNER_TEMP/tui-data" /dev/null > "$RUNNER_TEMP/tui.out" || status=$?
           cat "$RUNNER_TEMP/tui.log" || true
           [ "$status" = 124 ] || { echo "::error::pikibun-tui ended ($status) within 10 seconds: the packaged app didn't keep running in a terminal."; exit 1; }
-      # The web build in the runner's Chrome against a test-mode server: the web runtime differs from that engine (it
-      # lacks `lifecycle`, and the page's Content-Security-Policy applies), and only a browser shows it.
-      - run: pnpm test:client-web
-      # The NSH web client into dist/client.
-      - run: pnpm build
-      # The published CLI, with the web app and migrations `pikibun serve` ships, and its server chunk loading.
-      - run: pnpm --filter pikibun run build
-      - run: node packages/cli/dist/pikibun.js serve --help
 
   # The sandboxes' shared rules on macOS and Windows: every file tool case through each workspace the platform has (on
-  # macOS, Seatbelt itself, with sandbox-exec), and the native sandboxes' own tests.
+  # macOS, Seatbelt itself, with sandbox-exec), and the native sandboxes' own tests. And a host's mesh endpoint, with
+  # iroh's own build for each: a host that can't open it doesn't start.
   platforms:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -266,12 +262,152 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --import tsx --test tests/sandbox-conformance.test.ts tests/native-sandboxes.test.ts tests/windows-cmd.test.ts tests/pi-file-tools.test.ts
+      # The files whose code differs by platform: tests/platform-tests.test.ts fails on a mesh, host or sandbox test missing
+      # here that it doesn't exclude with a reason.
+      - run: >-
+          node --import tsx --test
+          tests/sandbox-conformance.test.ts
+          tests/native-sandboxes.test.ts
+          tests/windows-cmd.test.ts
+          tests/pi-file-tools.test.ts
+          tests/host-cli.test.ts
+          tests/host-config-migration.test.ts
+          tests/host-config.test.ts
+          tests/host-extensions.test.ts
+          tests/host-forge-access.test.ts
+          tests/host-npm.test.ts
+          tests/host-secrets.test.ts
+          tests/host-setup.test.ts
+          tests/host-shell.test.ts
+          tests/mesh-account.test.ts
+          tests/mesh-app-map.test.ts
+          tests/mesh-app.test.ts
+          tests/mesh-backup.test.ts
+          tests/mesh-between.test.ts
+          tests/mesh-browser.test.ts
+          tests/mesh-bundles.test.ts
+          tests/mesh-claims.test.ts
+          tests/mesh-cli-app-hosts.test.ts
+          tests/mesh-client.test.ts
+          tests/mesh-console.test.ts
+          tests/mesh-database-copies.test.ts
+          tests/mesh-documents.test.ts
+          tests/mesh-endpoint-limits.test.ts
+          tests/mesh-exports.test.ts
+          tests/mesh-forges.test.ts
+          tests/mesh-git.test.ts
+          tests/mesh-github.test.ts
+          tests/mesh-host-alone.test.ts
+          tests/mesh-import.test.ts
+          tests/mesh-logs.test.ts
+          tests/mesh-mcp.test.ts
+          tests/mesh-media.test.ts
+          tests/mesh-moves.test.ts
+          tests/mesh-nearby.test.ts
+          tests/mesh-network-change.test.ts
+          tests/mesh-network.test.ts
+          tests/mesh-networks.test.ts
+          tests/mesh-notifications.test.ts
+          tests/mesh-preferences.test.ts
+          tests/mesh-relay-choice.test.ts
+          tests/mesh-relay-token.test.ts
+          tests/mesh-served.test.ts
+          tests/mesh-sessions.test.ts
+          tests/mesh-transport.test.ts
+          tests/mesh-workspace-relays.test.ts
+          tests/mesh.test.ts
+          tests/private-file.test.ts
+          tests/program-path.test.ts
+          tests/sandbox-identity.test.ts
+          tests/sandbox-isolation.test.ts
+          tests/sandbox-python.test.ts
+          tests/sandbox-record.test.ts
+          tests/sandbox-resources.test.ts
+
+  # A browser as a peer of the mesh (docs/design/mesh-browser.md): iroh compiled to WebAssembly with the toolchain
+  # packages/mesh-wasm pins, then its proof in the runner's Chrome: the mesh's client (packages/client) in a page,
+  # against a host that runs iroh's Node.js binding, through iroh's relay started on the runner (no test here depends
+  # on the internet's relays). Then the web build, which is that client with the app on it: in the runner's Chrome
+  # against a host behind the same relay, under the page's Content-Security-Policy; the service worker that keeps a
+  # browser to a signed build, in the same Chrome against a site that changes what it serves
+  # (docs/design/mesh-web-signed.md); and the published CLI, which ships the web build.
+  mesh-wasm:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # The same versions as packages/mesh-wasm/Cargo.toml pins: the build refuses another wasm-bindgen.
+      WASM_BINDGEN_VERSION: 0.2.130
+      IROH_RELAY_VERSION: 1.6.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # What cargo downloaded and built: the crates, the two tools below, and the crate's own target directory.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/iroh-relay
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            packages/mesh-wasm/target
+          key: mesh-wasm-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}-${{ env.IROH_RELAY_VERSION }}-${{ hashFiles('packages/mesh-wasm/Cargo.lock', 'packages/mesh-wasm/rust-toolchain.toml') }}
+      # rust-toolchain.toml names the Rust release and the wasm32 target, which rustup (the runner has it) installs;
+      # cargo then uses that release in this directory, for the two tools as well.
+      - name: The pinned Rust toolchain, wasm-bindgen and iroh's relay
+        working-directory: packages/mesh-wasm
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          cargo --version
+          cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+          cargo install iroh-relay --version "$IROH_RELAY_VERSION" --features server --locked
+      # A host serving iroh's relay beside its endpoint (docs/design/mesh-relays.md), against the relay installed above:
+      # the tests jobs have no iroh-relay, and skip the tests of that file that need one.
+      - name: A host's own relay
+        run: node --import tsx --test tests/mesh-relay.test.ts
+      - name: iroh for a browser
+        run: node packages/mesh-wasm/build.mjs
+      - name: A page in Chrome is a peer of a host that runs iroh's Node.js binding
+        run: node --import tsx packages/mesh-wasm/proof/run.ts --relay local --json "$RUNNER_TEMP/mesh-browser-proof.json"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache/nsh
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
+      # The web build in the runner's Chrome: the web runtime differs from Native Shell's engine (it lacks
+      # `lifecycle`, and the page's Content-Security-Policy applies), and only a browser shows it.
+      - run: pnpm test:client-web
+      # The NSH web client into dist/client.
+      - run: pnpm build
+      # The build signed with a key made for the run, served by the account service's own static handler, and changed
+      # under the browser: what the worker keeps, refuses and can't stop (docs/design/mesh-web-signed.md).
+      - name: A service worker keeps the page to a signed build
+        run: node --import tsx scripts/web-worker-proof.ts --json "$RUNNER_TEMP/web-worker-proof.json"
+      # The published CLI: a host's commands, with nothing of a Pikibun server in it.
+      - run: pnpm --filter pikibun run build
+      - run: node packages/cli/dist/pikibun.js connect --help
+      - run: node packages/cli/dist/pikibun.js mesh --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mesh-browser-proof
+          path: |
+            ${{ runner.temp }}/mesh-browser-proof.json
+            ${{ runner.temp }}/web-worker-proof.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   # TRUST_PROXY with forwarded requests, on the image's own Node: its health check sends no forwarded headers, so it
   # stayed healthy while every request through a TLS proxy was a 500 (#71).
@@ -286,27 +422,41 @@ jobs:
         run: |
           docker build -t pikibun:ci .
           docker run -d --name pikibun -p 8787:8787 -e APP_ORIGIN=http://127.0.0.1:8787 -e TRUST_PROXY=true \
-            -e PREVIEW_ORIGIN=https://preview.pikibun.example -e SESSION_SECRET=ci-session-secret-ci-session-secret-ci -e VAULT_KEY=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=') pikibun:ci
+            -e PREVIEW_ORIGIN=https://preview.pikibun.example pikibun:ci
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/api/health && break; sleep 1; done
           curl -fsS http://127.0.0.1:8787/api/health | grep -q '"databaseProvider":"sqlite"'
-          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"workspaceDatabasesConfigured":true'
           curl -fsS http://127.0.0.1:8787/api/health | grep -q '"passwordAuth":true'
-          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"githubSignup":"invite"'
-          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"passwordSignup":"invite"'
+          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"githubSignup":"off"'
+          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"passwordSignup":"off"'
+          # At an origin that isn't HTTPS, as this one, what is left of the Pikibun server refuses everything behind
+          # a sign-in before it looks for one (tests/password-auth.test.ts has what it answers at one that is).
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/workspaces)" = 503 ]
           # The image's only client, NSH, at the server's own origin with its runtime policy, and at a preview origin too.
           curl -fsS http://127.0.0.1:8787/ | grep -qi '<!doctype html'
           curl -fsSI http://127.0.0.1:8787/ | grep -qi "content-security-policy:.*'wasm-unsafe-eval'"
           curl -fsS http://127.0.0.1:8787/ | grep -q '<base href="/">'
           curl -fsSI http://127.0.0.1:8787/sw.js | grep -qi 'content-type: text/javascript'
+          # The image's web build is served as its manifest lists it, every file and the page at the root; a CI build
+          # is unsigned, which verify-web says.
+          node scripts/verify-web.mjs http://127.0.0.1:8787
           curl -fsSI -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: preview.pikibun.example' http://127.0.0.1:8787/ | grep -qi "content-security-policy:.*'wasm-unsafe-eval'"
           curl -fsS -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: preview.pikibun.example' http://127.0.0.1:8787/ | grep -q '<base href="/">'
           curl -fsS -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: pikibun.example' http://127.0.0.1:8787/api/health | grep -q '"databaseProvider":"sqlite"'
           curl -fsS -H 'X-Forwarded-Proto: https' http://127.0.0.1:8787/ | grep -qi '<!doctype html'
+          curl -fsS http://127.0.0.1:8787/api/health | grep -q '"meshConsole":false'
           docker rm -f pikibun
+          # The mesh console (docs/design/mesh-console.md): iroh's binding, installed beside the bundle, loads in the
+          # image and opens the console's endpoint, which keeps its device key in the data volume.
+          docker run -d --name pikibun-console -p 8788:8787 -e APP_ORIGIN=http://127.0.0.1:8788 -e MESH_CONSOLE=on -e MESH_RELAYS=none pikibun:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8788/api/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8788/api/health | grep -q '"meshConsole":true' || { docker logs pikibun-console; exit 1; }
+          curl -fsS http://127.0.0.1:8788/console | grep -q 'console.js'
+          docker exec pikibun-console test -s /data/mesh/device.json
+          docker rm -f pikibun-console
 
   # The one result: every job passed, or was skipped as the changes didn't need it.
   verify:
-    needs: [changes, checks, tests, coverage, client, platforms, image]
+    needs: [changes, checks, tests, coverage, client, platforms, mesh-wasm, image]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

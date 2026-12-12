@@ -1,265 +1,191 @@
+import { encodeMeshCode } from "../../../packages/shared/src/mesh";
 import { describe, expect, open, test } from "nsh/test";
-import { ORIGIN, server, sessionRecord, signedIn, TOKEN, user, view } from "./fixtures";
+import { ORIGIN, server, signedIn, user, view } from "./fixtures";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
   return request?.body ? JSON.parse(request.body) : undefined;
 };
 
-describe("signing in", () => {
-  test("a test-mode server takes a developer token", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: { "pikibun.origin": ORIGIN } });
-    await app.waitFor("id:code-input");
-    await app.waitFor("id:developer-toggle");
-    await app.press("id:developer-toggle");
-    await app.type("id:developer-token", TOKEN);
-    await app.press("id:developer-sign-in");
+describe("a device that is nobody's yet", () => {
+  const code = encodeMeshCode({ kind: "enrol", address: { device: "h".repeat(43), relay: "https://relay.example/" }, secret: "s".repeat(32), person: "p".repeat(43) });
+  const invitation = encodeMeshCode({ kind: "join", address: { device: "h".repeat(43) }, secret: "s".repeat(32), workspace: "w".repeat(43) });
+  const nobody = (network: Record<string, unknown> = {}, params: Record<string, unknown> = {}) =>
+    open("../TestApp.tsx", { network: server(network), host: { params: { nobody: true, ...params } } });
+
+  test("asks whose device it is, and becomes one of a person's by a code that one of their devices shows", async () => {
+    const app = await nobody({ [`POST ${ORIGIN}/api/stand-in/enrol`]: { body: {} } });
+    await app.waitFor("id:enrol-form");
+    expect(app.texts()).toContain("Whose device is this?");
+    expect(app.shows("id:session-row-s1")).toBe(false);
+    expect(app.requests().some(item => item.url.endsWith("/api/me"))).toBe(false);
+    await app.type("id:enrol-code", code);
+    await app.waitUntil(() => app.texts().some(text => text.includes("Shown by the device whose key starts with hhhhhhhh")));
+    await app.press("id:enrol-device");
     await app.waitFor("text:Fix the flaky login test");
-    expect(app.storage()["pikibun.token"]).toBe(TOKEN);
-    const me = app.requests().find(item => item.url === `${ORIGIN}/api/me`);
-    expect(me?.headers?.authorization ?? me?.headers?.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/enrol`)).toEqual({ code });
   });
 
-  test("the app signs in only with a code: no GitHub or password, even where the server offers them", async () => {
-    const app = await open("../App.tsx", {
-      network: server({ [`GET ${ORIGIN}/api/health`]: { body: { ok: true, githubConfigured: true, codeSignIn: true, passwordAuth: true, passwordSignup: "open" } } }),
-      storage: { "pikibun.origin": ORIGIN },
+  test("takes neither other text nor an invitation to a workspace for a code that enrols", async () => {
+    const other = await nobody();
+    await other.waitFor("id:enrol-code");
+    await other.type("id:enrol-code", "not a code");
+    await other.waitUntil(() => other.texts().some(text => text.includes("That isn't a code that enrols a device.")));
+    const invited = await nobody();
+    await invited.waitFor("id:enrol-code");
+    await invited.type("id:enrol-code", invitation);
+    await invited.waitUntil(() => invited.texts().some(text => text.includes("That is an invitation to a workspace.")));
+    expect(invited.requests().some(item => item.url.endsWith("/api/stand-in/enrol"))).toBe(false);
+  });
+
+  test("a link that opens the app with a code asks first, and says why the device wasn't enrolled", async () => {
+    const app = await nobody({ [`POST ${ORIGIN}/api/stand-in/enrol`]: { status: 403, body: { error: { code: "refused", message: "That code isn't valid here, was used already, or is too old. Ask for a new one" } } } });
+    await app.waitFor("id:enrol-code");
+    await app.openWithUrl(`pikibun://mesh/enrol?code=${encodeURIComponent(code)}`);
+    await app.waitFor("id:enrol-link-confirm");
+    expect(app.shows("id:enrol-code")).toBe(false);
+    expect(app.requests().some(item => item.url.endsWith("/api/stand-in/enrol"))).toBe(false);
+    await app.press("id:enrol-cancel");
+    await app.waitFor("id:enrol-code");
+    await app.openWithUrl(`pikibun://mesh/enrol?code=${encodeURIComponent(code)}`);
+    await app.waitFor("id:enrol-link-confirm");
+    await app.press("id:enrol-device");
+    await app.waitFor("id:enrol-problem");
+    expect(app.texts().some(text => text.includes("was used already"))).toBe(true);
+    expect(app.shows("id:session-row-s1")).toBe(false);
+  });
+
+  test("starts as a new person only when asked twice, and shows the recovery code until the device forgets it", async () => {
+    const recovery = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ";
+    const app = await nobody({ [`POST ${ORIGIN}/api/stand-in/found`]: { body: { recoveryCode: recovery } }, [`DELETE ${ORIGIN}/api/me/recovery`]: { body: { forgotten: true } } });
+    await app.waitFor("id:found-open");
+    await app.press("id:found-open");
+    await app.waitFor("id:found-confirm");
+    expect(app.requests().some(item => item.url.endsWith("/api/stand-in/found"))).toBe(false);
+    await app.press("id:found-person");
+    await app.waitFor("id:recovery-code");
+    expect(app.texts()).toContain(recovery);
+    expect(app.shows("id:session-row-s1")).toBe(false);
+    await app.press("id:recovery-forget");
+    await app.waitFor("id:session-row-s1");
+    expect(app.requests().some(item => item.method === "DELETE" && item.url.endsWith("/api/me/recovery"))).toBe(true);
+    expect(app.texts()).not.toContain(recovery);
+  });
+
+  test("restores a person from a backup file and its passphrase, and says why a file or a passphrase didn't do", async () => {
+    const sealed = JSON.stringify({ cipher: { iv: "J9oP96T-T8hD7jQT", name: "AES-GCM" }, format: "pikibun-backup", kdf: { hash: "SHA-256", iterations: 600000, name: "PBKDF2", salt: "6mzIvd03xVGgOxcVX8ltVw" }, sealed: "CB2h83HUhmqSn9sRc4oAsGHTrM8pzhxz83Cn6a_n-kBpss5pXB7D9_LXTVYL6BcI", version: 1 });
+    const passphrase = "correct horse battery staple";
+    const app = await nobody({
+      [`POST ${ORIGIN}/api/stand-in/restore`]: (request: { body?: string | null }) => (JSON.parse(request.body ?? "{}").passphrase === passphrase ? { body: {} }
+        : { status: 403, body: { error: { code: "refused", message: "That passphrase doesn't open this backup, or the file was changed after it was made" } } }),
     });
-    await app.waitFor("id:code-form");
-    await app.wait(200);
-    expect(app.shows("id:code-input")).toBe(true);
-    expect(app.shows("id:github-sign-in")).toBe(false);
-    expect(app.shows("id:password-form")).toBe(false);
-    await app.openWithUrl("pikibun://auth?code=c1&state=s1");
-    await app.wait(200);
-    expect(app.requests().some(item => item.url.endsWith("/api/auth/native/token") || item.url.includes("/api/auth/native/start"))).toBe(false);
-    expect(app.storage()["pikibun.token"]).toBeUndefined();
+    let picked = { name: "notes.txt", data: new TextEncoder().encode("not a backup") };
+    app.onPick(() => [picked]);
+    await app.waitFor("id:restore-open");
+    expect(app.shows("id:restore-form")).toBe(false);
+    await app.press("id:restore-open");
+    await app.waitFor("id:restore-form");
+    await app.press("id:restore-pick");
+    await app.waitFor("id:enrol-problem");
+    expect(app.texts().some(text => text.includes("notes.txt: That isn't a Pikibun backup"))).toBe(true);
+    picked = { name: "fay.json", data: new TextEncoder().encode(sealed) };
+    await app.press("id:restore-pick");
+    await app.waitFor("text:fay.json");
+    await app.type("id:restore-passphrase", "the wrong passphrase");
+    await app.press("id:restore-start");
+    await app.waitUntil(() => app.texts().some(text => text.includes("doesn't open this backup")));
+    expect(app.shows("id:session-row-s1")).toBe(false);
+    await app.clear("id:restore-passphrase");
+    await app.type("id:restore-passphrase", passphrase);
+    await app.press("id:restore-start");
+    await app.waitFor("text:Fix the flaky login test");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/restore`)).toEqual({ sealed, passphrase: "the wrong passphrase" });
+    expect(app.picks()[0]!.kind).toBe("files");
   });
 
-  test("a sign-in the server revoked signs out", async () => {
-    const app = await open("../App.tsx", {
-      network: server({ [`GET ${ORIGIN}/api/me`]: { status: 401, body: { error: { code: "unauthorized", message: "Authentication is required." } } } }),
-      storage: signedIn,
+  test("a browser is enrolled for seven days, and starts nobody", async () => {
+    const app = await nobody({}, { browser: true });
+    await app.waitFor("id:enrol-form");
+    expect(app.texts().some(text => text.includes("A browser is enrolled for seven days."))).toBe(true);
+    expect(app.shows("id:found-open")).toBe(false);
+    expect(app.shows("id:restore-open")).toBe(false);
+    expect(app.shows("id:nearby-hosts")).toBe(false);
+  });
+
+  test("finds the hosts on its networks when asked, and becomes one of a host's person's devices with that host's token", async () => {
+    const nas = { device: "h".repeat(43), name: "Ada's NAS", address: { device: "h".repeat(43), direct: ["192.168.1.20:5000"] }, token: true, at: "192.168.1.20:47474", whose: "other" };
+    const locked = { ...nas, device: "q".repeat(43), address: { device: "q".repeat(43) }, name: "Locked box", token: false, at: "100.101.1.2:47474" };
+    const token = "abcde-fghjk-mnpqr-stvwx-yz012";
+    const app = await nobody({
+      [`POST ${ORIGIN}/api/stand-in/nearby`]: { body: [nas, locked] },
+      [`POST ${ORIGIN}/api/stand-in/enrol-token`]: { body: {} },
     });
-    await app.waitFor("text:Your sign-in expired or was revoked. Sign in again to continue.");
-    expect(app.storage()["pikibun.token"]).toBeUndefined();
-  });
-
-  test("a sign-in saved for preview.pikibun.com goes on at pikibun.com, the same server, with the same token", async () => {
-    const moved = "https://pikibun.com";
-    const routes = Object.fromEntries(Object.entries(server()).map(([route, answer]) => [route.replace(ORIGIN, moved), answer]));
-    const app = await open("../App.tsx", { network: routes, storage: { "pikibun.token": TOKEN, "pikibun.origin": "https://preview.pikibun.com" } });
+    await app.waitFor("id:nearby-look");
+    expect(app.requests().some(item => item.url.endsWith("/api/stand-in/nearby"))).toBe(false);
+    await app.type("id:nearby-named", "my-pc.tail1234.ts.net");
+    await app.press("id:nearby-look");
+    await app.waitFor(`id:nearby-host-${nas.device}`);
+    await app.waitFor(`id:nearby-host-${locked.device}`);
+    expect(app.texts()).toContain("Takes no token");
+    expect(app.shows(`id:nearby-connect-${locked.device}`)).toBe(false);
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/nearby`)).toEqual({ named: ["my-pc.tail1234.ts.net"] });
+    await app.press(`id:nearby-connect-${nas.device}`);
+    await app.waitFor("id:nearby-token");
+    await app.type("id:nearby-token", token);
+    await app.press("id:nearby-token-connect");
     await app.waitFor("text:Fix the flaky login test");
-    expect(app.storage()["pikibun.origin"]).toBe(moved);
-    expect(app.storage()["pikibun.token"]).toBe(TOKEN);
-    const me = app.requests().find(item => item.url === `${moved}/api/me`);
-    expect(me?.headers?.authorization ?? me?.headers?.Authorization).toBe(`Bearer ${TOKEN}`);
-    expect(app.requests().some(item => item.url.startsWith("https://preview.pikibun.com"))).toBe(false);
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/stand-in/enrol-token`)).toEqual({ address: nas.address, token });
   });
 
-  test("any other saved server stays as it is", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
-    await app.waitFor("text:Fix the flaky login test");
-    expect(app.storage()["pikibun.origin"]).toBe(ORIGIN);
+  test("says which networks it looked on where no host answered", async () => {
+    const app = await nobody({ [`POST ${ORIGIN}/api/stand-in/nearby`]: { body: [] } });
+    await app.waitFor("id:nearby-look");
+    await app.press("id:nearby-look");
+    await app.waitFor("id:nearby-none");
+    expect(app.texts().some(text => text.startsWith("No host answered. Looked on 192.168.0.0/23. A host answers where it runs"))).toBe(true);
   });
 
-  const CODE = "c".repeat(40) + "_-0";
-  const codeLink = (origin = ORIGIN) => `pikibun://auth/code?${new URLSearchParams({ server: origin, code: CODE }).toString()}`;
-  const codeServer = () => server({
-    [`GET ${ORIGIN}/api/health`]: { body: { ok: true, githubConfigured: true, codeSignIn: true } },
-    [`POST ${ORIGIN}/api/auth/native/code`]: { body: { token: TOKEN, expiresAt: "2099-01-01T00:00:00.000Z", user } },
-  });
-
-  test("a code made in another signed-in app signs in when its link is pasted", async () => {
-    const app = await open("../App.tsx", { network: codeServer(), storage: { "pikibun.origin": ORIGIN } });
-    await app.waitFor("id:code-input");
-    await app.type("id:code-input", "not a code");
-    await app.waitFor("id:code-hint");
-    expect(app.texts().join(" ")).toContain("isn't a sign-in link or code");
-    await app.clear("id:code-input");
-    await app.type("id:code-input", codeLink());
-    await app.waitFor("text:Signs in to pikibun.test.");
-    await app.press("id:code-sign-in");
-    await app.waitFor("text:Fix the flaky login test");
-    expect(app.storage()["pikibun.token"]).toBe(TOKEN);
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/auth/native/code`)).toMatchObject({ code: CODE });
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/auth/native/code`).deviceName).toMatch(/^Pikibun \(/);
-    expect(app.requests().some(item => item.url.includes("/api/auth/native/start"))).toBe(false);
-  });
-
-  test("a new app asks for no server: a pasted sign-in link signs in to the server it names", async () => {
-    const app = await open("../App.tsx", { network: codeServer(), storage: {} });
-    await app.waitFor("id:code-input");
-    expect(app.shows("id:server-input")).toBe(false);
-    expect(app.shows("id:server-change")).toBe(false);
-    await app.type("id:code-input", CODE);
-    await app.waitFor("text:A code alone doesn't say which server it is for. Copy the whole link Pikibun shows under Sign in an app.");
-    expect(app.enabled("id:code-sign-in")).toBe(false);
-    await app.clear("id:code-input");
-    await app.type("id:code-input", codeLink());
-    await app.waitFor("text:Signs in to pikibun.test.");
-    await app.press("id:code-sign-in");
-    await app.waitFor("text:Fix the flaky login test");
-    expect(app.storage()["pikibun.origin"]).toBe(ORIGIN);
-    expect(app.storage()["pikibun.token"]).toBe(TOKEN);
-    expect(app.requests().some(item => item.url.startsWith("https://pikibun.com"))).toBe(false);
-  });
-
-  test("a sign-in link opened from a QR code asks first, naming its server, and signs in to that server", async () => {
-    const app = await open("../App.tsx", { network: codeServer(), storage: { "pikibun.origin": "https://elsewhere.test" } });
-    await app.waitFor("id:code-input");
-    await app.openWithUrl(codeLink());
-    await app.waitFor("id:code-link-confirm");
-    expect(app.texts().join(" ")).toContain("Sign in to pikibun.test?");
-    expect(app.requests().some(item => item.url.endsWith("/api/auth/native/code"))).toBe(false);
-    await app.press("id:code-sign-in");
-    await app.waitFor("text:Fix the flaky login test");
-    expect(app.storage()["pikibun.origin"]).toBe(ORIGIN);
-    expect(app.storage()["pikibun.token"]).toBe(TOKEN);
-  });
-
-  test("a sign-in link opened and then cancelled signs nobody in, and a broken one says so", async () => {
-    const app = await open("../App.tsx", { network: codeServer(), storage: { "pikibun.origin": ORIGIN } });
-    await app.waitFor("id:code-input");
-    await app.openWithUrl(codeLink());
-    await app.waitFor("id:code-link-confirm");
-    await app.press("id:code-cancel");
-    await app.waitUntil(() => !app.shows("id:code-link-confirm"));
-    expect(app.value("id:code-input")).toBe("");
-    await app.openWithUrl("pikibun://auth/code?code=short");
-    await app.waitFor("id:sign-in-problem");
-    expect(app.texts().join(" ")).toContain("isn't complete");
-    expect(app.requests().some(item => item.url.endsWith("/api/auth/native/code"))).toBe(false);
-    expect(app.storage()["pikibun.token"]).toBeUndefined();
-  });
-});
-
-describe("signing out", () => {
-  const other = { ...user, id: "u2", githubLogin: "grace", displayName: "Grace Hopper" };
-  const OTHER_TOKEN = "tok_abcdefghijklmnopqrstuvwxyz012345";
-  const accounts = server({
-    [`GET ${ORIGIN}/api/me`]: (request: { headers?: Record<string, string> }) => {
-      const authorization = Object.entries(request.headers ?? {}).find(([name]) => name.toLowerCase() === "authorization")?.[1];
-      if (authorization === `Bearer ${TOKEN}`) return { body: { user } };
-      if (authorization === `Bearer ${OTHER_TOKEN}`) return { body: { user: other } };
-      return { status: 401, body: { error: { code: "unauthorized", message: "Authentication is required." } } };
-    },
-  });
-
-  test("an unsent draft stays with its account and never reaches the next one", async () => {
-    const app = await open("../App.tsx", { network: accounts, storage: signedIn });
-    app.onDialog(() => "Sign out");
-    await app.press("id:session-row-s1");
-    await app.waitFor("id:composer-input");
-    await app.type("id:composer-input", "my unsent secret plan");
-    await app.back();
-    await app.press("id:session-row-s1");
-    await app.waitFor("id:composer-input");
-    expect(app.value("id:composer-input")).toBe("my unsent secret plan");
-    await app.back();
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-profile");
-    await app.press("id:sign-out");
-    await app.waitFor("id:developer-toggle");
-    await app.press("id:developer-toggle");
-    await app.type("id:developer-token", OTHER_TOKEN);
-    await app.press("id:developer-sign-in");
-    await app.press("id:session-row-s1");
-    await app.waitFor("id:composer-input");
-    expect(app.value("id:composer-input")).toBe("");
-    expect(app.texts().join(" ")).not.toContain("my unsent secret plan");
-  });
-
-  test("a sign-in that ends on its own takes the drafts with it", async () => {
-    const unauthorized = { status: 401, body: { error: { code: "unauthorized", message: "Authentication is required." } } };
-    const app = await open("../App.tsx", { network: server({ [`POST ${ORIGIN}/api/sessions/s1/submit`]: unauthorized }), storage: signedIn });
-    await app.press("id:session-row-s1");
-    await app.waitFor("id:composer-input");
-    await app.type("id:composer-input", "left behind");
-    await app.press("id:composer-send");
-    await app.waitFor("text:Your sign-in expired or was revoked. Sign in again to continue.");
-    await app.press("id:developer-toggle");
-    await app.type("id:developer-token", TOKEN);
-    await app.press("id:developer-sign-in");
-    await app.press("id:session-row-s1");
-    await app.waitFor("id:composer-input");
-    expect(app.value("id:composer-input")).toBe("");
-  });
-
-  test("a server that doesn't answer doesn't hold up signing out", async () => {
-    const app = await open("../App.tsx", {
-      network: server({ [`POST ${ORIGIN}/api/auth/logout`]: { status: 204, delay: 60_000 } }),
-      storage: signedIn,
+  test("says why a host refused its token, and stays nobody's", async () => {
+    const nas = { device: "h".repeat(43), name: "Ada's NAS", address: { device: "h".repeat(43) }, token: true, at: "192.168.1.20:47474", whose: "other" };
+    const app = await nobody({
+      [`POST ${ORIGIN}/api/stand-in/nearby`]: { body: [nas] },
+      [`POST ${ORIGIN}/api/stand-in/enrol-token`]: { status: 403, body: { error: { code: "refused", message: "That code isn't valid here, was used already, or is too old. Ask for a new one" } } },
     });
-    app.onDialog(() => "Sign out");
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-profile");
-    await app.press("id:sign-out");
-    await app.waitFor("id:code-input", { timeout: 15_000 });
-    expect(app.texts().join(" ")).toContain("the server could not revoke the sign-in (it didn't answer)");
-    expect(app.storage()["pikibun.token"]).toBeUndefined();
-  }, 30_000);
-
-  test("a session opened again shows its transcript before its host answers, and never to the next account", async () => {
-    let slow = false;
-    const later = (response: Record<string, unknown>) => () => (slow ? { ...response, delay: 10_000 } : response);
-    const app = await open("../App.tsx", {
-      network: {
-        ...accounts,
-        [`GET ${ORIGIN}/api/sessions/s1/view`]: later({ body: { view, revision: "r1" } }),
-        [`GET ${ORIGIN}/api/sessions/s1/events*`]: later({ status: 200, headers: { "content-type": "text/event-stream" }, body: "" }),
-      },
-      storage: signedIn,
-    });
-    app.onDialog(() => "Sign out");
-    await app.press("id:session-row-s1");
-    await app.waitFor("text:Why does the login test fail on CI?");
-    await app.back();
-    slow = true;
-    await app.press("id:session-row-s1");
-    await app.waitFor("text:Why does the login test fail on CI?", { timeout: 2_000 });
-    await app.back();
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-profile");
-    await app.press("id:sign-out");
-    await app.waitFor("id:developer-toggle");
-    await app.press("id:developer-toggle");
-    await app.type("id:developer-token", OTHER_TOKEN);
-    await app.press("id:developer-sign-in");
-    await app.press("id:session-row-s1");
-    await app.waitFor("text:Loading…");
-    await app.wait(1_000);
-    expect(app.texts().join(" ")).not.toContain("Why does the login test fail on CI?");
+    await app.waitFor("id:nearby-look");
+    await app.press("id:nearby-look");
+    await app.waitFor(`id:nearby-connect-${nas.device}`);
+    await app.press(`id:nearby-connect-${nas.device}`);
+    await app.type("id:nearby-token", "wrong-token-xxxxx-xxxxx-xxxxx");
+    await app.press("id:nearby-token-connect");
+    await app.waitFor("id:nearby-connect-problem");
+    expect(app.shows("id:session-row-s1")).toBe(false);
+    expect(app.shows("id:enrol-form")).toBe(true);
   });
 
-  test("a session whose host stopped being shared never shows its kept transcript again, though its metadata still reads", async () => {
-    let unshared = false;
-    const refusal = { status: 403, body: { error: { code: "connector_unavailable", message: "The connector or its workspace sharing is no longer authorized." } } };
-    const app = await open("../App.tsx", {
-      network: server({
-        [`GET ${ORIGIN}/api/sessions/s1`]: () => ({ body: { session: { ...sessionRecord, viewable: !unshared } } }),
-        [`GET ${ORIGIN}/api/sessions/s1/view`]: () => (unshared ? refusal : { body: { view, revision: "r1" } }),
-        [`GET ${ORIGIN}/api/sessions/s1/events*`]: () => (unshared ? refusal : { status: 200, headers: { "content-type": "text/event-stream" }, body: "" }),
-      }),
-      storage: signedIn,
-    });
-    await app.press("id:session-row-s1");
-    await app.waitFor("text:Why does the login test fail on CI?");
-    await app.back();
-    unshared = true;
-    await app.press("id:session-row-s1");
-    await app.waitFor("text:The connector or its workspace sharing is no longer authorized.");
-    expect(app.texts().join(" ")).not.toContain("Why does the login test fail on CI?");
-    await app.back();
-    await app.press("id:session-row-s1");
-    await app.waitFor("text:The connector or its workspace sharing is no longer authorized.");
-    expect(app.texts().join(" ")).not.toContain("Why does the login test fail on CI?");
+  test("a device that was removed says so, and asks for a code again", async () => {
+    const app = await open("../TestApp.tsx", { network: server(), host: { params: { removed: true } } });
+    await app.waitFor("id:enrol-notice");
+    expect(app.texts().some(text => text.includes("This device was removed from its person's devices."))).toBe(true);
+    expect(app.shows("id:enrol-code")).toBe(true);
+    expect(app.shows("id:session-row-s1")).toBe(false);
+  });
+
+  test("says why the mesh couldn't be reached, and tries again", async () => {
+    let answers = false;
+    const app = await open("../TestApp.tsx", { network: server({
+      [`GET ${ORIGIN}/api/me`]: () => (answers ? { body: { user } } : { status: 502, body: { error: { code: "host_unreachable", message: "No host answered." } } }),
+    }) });
+    await app.waitFor("id:mesh-unavailable");
+    expect(app.texts()).toContain("No host answered.");
+    answers = true;
+    await app.press("id:mesh-retry");
+    await app.waitFor("id:session-row-s1");
   });
 });
 
 describe("on a phone", () => {
   test("lists sessions by workspace, archived ones on request", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("text:Fix the flaky login test");
     expect(app.texts()).toContain("Analytical Engine");
     expect(app.shows("text:Old spike")).toBe(false);
@@ -269,7 +195,7 @@ describe("on a phone", () => {
   });
 
   test("a search that matches only archived sessions keeps their workspace, to show them from", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("text:Fix the flaky login test");
     await app.type("id:session-search", "Old spike");
     await app.waitFor("id:workspace-options-w1");
@@ -281,7 +207,7 @@ describe("on a phone", () => {
   });
 
   test("opens a session with its transcript, and nothing in it waits for anyone to approve", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
     await app.waitFor("id:composer-input");
@@ -290,7 +216,7 @@ describe("on a phone", () => {
   });
 
   test("sends a message with the session's model", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     await app.type("id:composer-input", "Please also add a regression test");
@@ -303,7 +229,7 @@ describe("on a phone", () => {
   });
 
   test("a session's chat box offers no access choice, and its messages act whatever its last message was, naming no access", async () => {
-    const app = await open("../App.tsx", {
+    const app = await open("../TestApp.tsx", {
       network: server({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, access: "approval" }, revision: "r1" } } }),
       storage: signedIn,
     });
@@ -320,7 +246,7 @@ describe("on a phone", () => {
   });
 
   test("the session list's header opens every session, the commands and a new session, and no longer Open by ID, which the commands have", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:session-row-s1");
     for (const id of ["all-sessions", "open-commands", "new-session"]) expect(app.shows(`id:${id}`)).toBe(true);
     expect(app.shows("id:open-by-id")).toBe(false);
@@ -329,7 +255,7 @@ describe("on a phone", () => {
   });
 
   test("starts a new session with a first message", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:new-session");
     await app.press("id:new-session");
     await app.waitFor("text:What should we work on?");
@@ -347,7 +273,7 @@ describe("on a phone", () => {
 
 describe("on a desktop", () => {
   test("shows the list and the open session side by side", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.waitFor("text:What should we work on?");
     expect(app.shows("id:new-start")).toBe(true);
     await app.press("id:session-row-s1");
@@ -356,7 +282,7 @@ describe("on a desktop", () => {
   });
 
   test("the chat box keeps its controls on one line on a phone-wide window, with only the hints that warn, and wraps them with its hint on a wide one", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 390, height: 800 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 390, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     expect(app.shows("id:composer-tools")).toBe(true);
@@ -376,7 +302,7 @@ describe("on a desktop", () => {
   });
 
   test("a session opened on a narrow window moves beside the list when the window widens, and back", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 500, height: 800 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 500, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
     expect(app.shows("id:session-row-s1")).toBe(false);
@@ -389,7 +315,7 @@ describe("on a desktop", () => {
   });
 
   test("starts a session from the home beside the sidebar, opens it there, and goes back home for another", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.waitFor("text:What should we work on?");
     await app.type("id:new-message", "Add a dark mode");
     await app.waitUntil(() => app.enabled("id:new-start"));
@@ -404,7 +330,7 @@ describe("on a desktop", () => {
   });
 
   test("settings take the sidebar's place, switch sections in place under the section's title, and Back to app leaves them for the session", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     await app.press("id:open-settings");
@@ -416,7 +342,7 @@ describe("on a desktop", () => {
     expect(app.texts()).toContain("Appearance");
     expect(app.texts()).toContain("This Mac");
     await app.press("id:settings-section-profile");
-    await app.waitFor("id:sign-out");
+    await app.waitFor("id:profile-display-name");
     await app.press("id:settings-back");
     await app.waitFor("id:sidebar");
     await app.waitUntil(() => !app.shows("id:settings-sections"));
@@ -424,7 +350,7 @@ describe("on a desktop", () => {
   });
 
   test("the sidebar lists only the sessions: New session, All sessions and Commands are in the main pane's toolbar, on the home and over a session", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.waitFor("id:home-toolbar");
     for (const id of ["new-session", "all-sessions", "open-commands"]) expect(app.count(`id:${id}`)).toBe(1);
     expect(app.shows("id:open-by-id")).toBe(false);
@@ -449,7 +375,7 @@ describe("on a desktop", () => {
   });
 
   test("Ctrl/⌘ Shift O starts a new session, and Ctrl/⌘ , opens the settings", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     await app.keyboard.press("mod+shift+o");
@@ -459,7 +385,7 @@ describe("on a desktop", () => {
   });
 
   test("keeps its layout through an appearance change", async () => {
-    const app = await open("../App.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await app.waitFor("text:What should we work on?");
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");

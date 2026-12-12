@@ -3,7 +3,7 @@ import type { OperationRecord, GitHubCommentRequest, GitHubIssueRequest, GitHubI
 import type { StoredOperation } from "../operation-record.js";
 import { HostCredentialError } from "../git-credentials.js";
 import type { CommandLimits } from "../host-config.js";
-import { RunnerError, validateOperation } from "../protocol.js";
+import { controlPlane, RunnerError, validateOperation } from "../protocol.js";
 import { performClonePush, PushError, pushSummary, type PushResult } from "../push.js";
 import { SandboxProcessError, type SandboxAuthorize } from "../sandbox.js";
 import { pushWorkspace, type SessionWorkspace } from "../workspace.js";
@@ -18,8 +18,8 @@ export function githubRepository(name: string): string {
 
 export interface OperationsConfig {
   connectorId?: string;
-  controlPlaneUrl: string;
-  sharedSecret: string;
+  controlPlaneUrl?: string;
+  sharedSecret?: string;
   fetch?: typeof fetch;
   githubComment?: (request: GitHubCommentRequest) => Promise<{ id: number; url: string }>;
   githubMerge?: (request: GitHubMergeRequest) => Promise<GitHubMergeResult>;
@@ -86,8 +86,9 @@ export class SessionOperations {
 
   async internalBroker(path: string, request: object): Promise<unknown> {
     const config = this.options.config;
-    const response = await (config.fetch ?? fetch)(`${config.controlPlaneUrl}/api/internal/${path}`, {
-      method: "POST", headers: { authorization: `Bearer ${config.sharedSecret}`, "content-type": "application/json" },
+    const control = controlPlane(config);
+    const response = await (config.fetch ?? fetch)(`${control.url}/api/internal/${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${control.secret}`, "content-type": "application/json" },
       body: JSON.stringify(request), signal: AbortSignal.timeout(30_000), redirect: "error",
     });
     const value: unknown = await response.json().catch(() => undefined);
@@ -229,7 +230,7 @@ export class SessionOperations {
     const confirmation = completion ? "" : operation.pullRequest
       ? `\nThe pull request was not opened${completionFailure || "; the control plane did not confirm completion"}.`
       : "\nThe control plane did not confirm completion.";
-    return { status: "executed", result: pushSummary(pushed, completion?.pullRequest) + confirmation };
+    return { status: "executed", result: pushSummary(pushed, completion?.pullRequest, completion?.workflowRuns) + confirmation };
   }
 
   async #hostAuthorization(remote: string, signal?: AbortSignal): Promise<string> {

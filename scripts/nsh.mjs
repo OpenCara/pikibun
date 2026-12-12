@@ -6,22 +6,29 @@ import { arch, platform } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixWebSite } from "./nsh-web-fixes.mjs";
+import { writeWebBuild } from "./sign-web.mjs";
+import { releasePublicKey } from "./sign-update.mjs";
+import { validVersion, WEB_WORKER } from "./web-build.mjs";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
-export const NSH_VERSION = "v0.7.2";
-export const NSH_COMMIT = "0c29b5e3351128f489fe53bfb167160801707191";
+export const NSH_VERSION = "v0.9.0";
+export const NSH_COMMIT = "24aaed6cad66d4456cbaae5145694dd9c1aafae0";
 export const NSH_ASSET_SHA256 = Object.freeze({
-  "nsh-linux-x86_64.tar.gz": "cb087e1e6afeb4ce4c2e70d8f803ccffe376b0a73d48605e492ec50fbbd45bec",
-  "nsh-macos-arm64.tar.gz": "cac434767b137f0ba98e4bf609bcffa3daaa87f858c0036235a4be4a36986a42",
-  "nsh-windows-x86_64.zip": "f22684757c75e744a3ede334ee0f3c395970f81e975349f33295d61734b7d640",
-  "nsh-web.tar.gz": "d5b4de432bffa961bd5df8eda3853b791b4c9f07993c22a6a026a206aa455d5d",
-  "nsh-android.tar.gz": "d42ba80050fd0d179bab9efc0d7b637411003a781ba29634ff95da4dd2c5cb89",
-  "nsh-ios-macos-arm64.tar.gz": "957f4110b39e97eee4c7e127038df811458242385bad074f8e9d9301c8f70577",
-  "nsh-tui-linux-x86_64.tar.gz": "5d8a1b58cfee076426cdd553a8a516169e6cbc55f2d62df1da0254a91ab55514",
-  "nsh-tui-linux-arm64.tar.gz": "934e2d285ff60e320475ada1c3439b477a50976783e41f2db80ae84507cec64d",
-  "nsh-tui-macos-arm64.tar.gz": "e036c9a204fba3dfc65faa5e4d88e2864491d16d3c41108704d9e9a2d896acae",
-  "nsh-tui-macos-x86_64.tar.gz": "58e9721b7f438aee87ae9bdeeb6c49dd5dde256ba360b486d8109687b46db293",
-  "nsh-tui-windows-x86_64.tar.gz": "200519efd530e7213ccda6544506574fd48e549a096c189a6b87d45327e78972",
-  "nsh-tui-windows-arm64.tar.gz": "5efb136fc0d73999bb46ecac1a99ea20f7d201f6860d62d1c205e8e82582a9b0",
+  "nsh-linux-x86_64.tar.gz": "d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200",
+  "nsh-linux-arm64.tar.gz": "5b9b3d87e7d710413bea63b3a50f16906da379d2f5180a9031a9e422ae5445a0",
+  "nsh-macos-arm64.tar.gz": "eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913",
+  "nsh-macos-x86_64.tar.gz": "e27d99b9fc0570549ad4589099aa2162baebabd48396e5487ceb6a462c3ee061",
+  "nsh-windows-x86_64.zip": "2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4",
+  "nsh-windows-arm64.zip": "025877188f48efd30db658d8b7ade63eac1cab0fedcf0f59e8f6d5d62a228eb7",
+  "nsh-web.tar.gz": "25b0b940799c221c70b54a1e4716808fce2d1c844f84216d46f3bdda8ecfb32f",
+  "nsh-android.tar.gz": "7ebe9a4e84ca30f1a9cd2e929b18b80d5037caab5a3ceab03142c523fa492b56",
+  "nsh-ios-macos-arm64.tar.gz": "91e29df43267e6591e83bdc1ec3935282c0fdfc194b40e271b7faa54c205929f",
+  "nsh-tui-linux-x86_64.tar.gz": "7773d0365ac64ec1913765d661114bf8c7689a48f6d30d2f0d8a33c8773b83e5",
+  "nsh-tui-linux-arm64.tar.gz": "ffcdd57526d99efb94383c6b4b10c33736707409d52206e584a83b3af76b7fb8",
+  "nsh-tui-macos-arm64.tar.gz": "15337d57d175b6506714850f5a1c558e914b4f6e4d1dc4d92932126f8347de64",
+  "nsh-tui-macos-x86_64.tar.gz": "640d13ac330f4e64b5a5230802ac87908fe8dda61e39e5c9546e79805054e728",
+  "nsh-tui-windows-x86_64.tar.gz": "93b2737d2319c359084bea12eb0d473847035be686ec7fcf283793317e2bf58b",
+  "nsh-tui-windows-arm64.tar.gz": "3dc0604744557ca4a5cbf30a8efb7bdbd6bf554cc186e09a29070723dd36b63c",
 });
 
 export const NSH_TUI_HOSTS = Object.freeze({
@@ -44,11 +51,29 @@ export const NSH_COMPONENTS = Object.freeze({
 });
 const TARGET_COMPONENTS = { web: "web", android: "android", ios: "ios", catalyst: "ios", tui: "tui" };
 
-export const NSH_TARGET_MODULES = Object.freeze({
-  ios: Object.freeze({
-    "nsh-extra": Object.freeze({ version: NSH_VERSION.slice(1), features: Object.freeze(["push"]), sha256: "9d795100afbb3b9515a2ba98fad9e33e99c5b58b5cb45ca841a83d7bd10983d5" }),
-  }),
+const NSH_EXTRA = Object.freeze({
+  "nsh-extra": Object.freeze({ version: NSH_VERSION.slice(1), features: Object.freeze(["push", "share"]), sha256: "8654c7f68c88179f5388ebea67bf52087a52ae310c8b8a8c5947f005e8de0a35" }),
 });
+
+export const NSH_TARGET_MODULES = Object.freeze({ ios: NSH_EXTRA, macos: NSH_EXTRA, android: NSH_EXTRA });
+
+export const NSH_MESH_MODULE = Object.freeze({ name: "pikibun-mesh", version: "0.0.0", path: "ext/pikibun-mesh" });
+export const NSH_TUI_HOST = Object.freeze({ workspace: "tui", crate: "tui/tui-host", package: "nsh-app-pikibun-mesh-tui-host", module: "../../ext/pikibun-mesh" });
+
+export function linksMesh(args, env = process.env) {
+  if (commandTarget(args) === "web") return false;
+  if (args[0] === "package") return true;
+  return env.PIKIBUN_NSH_MESH === "1" && ["test", "run", "build"].includes(args[0] ?? "");
+}
+
+export function meshCargoLock(target) {
+  if (target === "tui") return { kept: `${NSH_TUI_HOST.workspace}/Cargo.lock`, used: ".nsh/rust/tui/Cargo.lock" };
+  return { kept: `locks/${NSH_TARGET_MODULES[target ?? ""] ? "extra." : ""}Cargo.lock`, used: ".nsh/rust/Cargo.lock" };
+}
+
+export function tuiHostAsKept(manifest) {
+  return manifest.replace(/\r\n/g, "\n").replace(/^(app_pikibun_mesh = \{ package = "pikibun-mesh", path = ")[^"]*(" \})$/m, (_, before, after) => `${before}${NSH_TUI_HOST.module}${after}`);
+}
 
 export function componentAsset(component, host = `${platform()}-${arch()}`) {
   return component.asset ?? component.assets?.[host] ?? null;
@@ -57,11 +82,17 @@ export function componentAsset(component, host = `${platform()}-${arch()}`) {
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = path.join(repository, "apps", "nsh");
 
-function release() {
-  if (platform() === "linux" && arch() === "x64") return "nsh-linux-x86_64.tar.gz";
-  if (platform() === "darwin" && arch() === "arm64") return "nsh-macos-arm64.tar.gz";
-  if (platform() === "win32" && arch() === "x64") return "nsh-windows-x86_64.zip";
-  return null;
+export const NSH_CLI_HOSTS = Object.freeze({
+  "linux-x64": "nsh-linux-x86_64.tar.gz",
+  "linux-arm64": "nsh-linux-arm64.tar.gz",
+  "darwin-arm64": "nsh-macos-arm64.tar.gz",
+  "darwin-x64": "nsh-macos-x86_64.tar.gz",
+  "win32-x64": "nsh-windows-x86_64.zip",
+  "win32-arm64": "nsh-windows-arm64.zip",
+});
+
+export function release(host = `${platform()}-${arch()}`) {
+  return NSH_CLI_HOSTS[host] ?? null;
 }
 
 const apiAssets = new Map();
@@ -187,37 +218,78 @@ export function targetManifest(text, modules) {
   const taken = Object.keys(modules).filter(name => manifest.dependencies?.[name]);
   if (taken.length) throw new Error(`apps/nsh/nsh.json already lists ${taken.join(", ")}: scripts/nsh.mjs adds it for the targets that need it (NSH_TARGET_MODULES).`);
   manifest.dependencies = { ...manifest.dependencies,
-    ...Object.fromEntries(Object.entries(modules).map(([name, module]) => [name, { version: `=${module.version}`, features: [...module.features] }])) };
+    ...Object.fromEntries(Object.entries(modules).map(([name, module]) => [name, module.path ? { path: module.path } : { version: `=${module.version}`, features: [...module.features] }])) };
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
 export function targetLock(modules) {
-  return `${JSON.stringify({ version: 2, packages: Object.entries(modules).map(([name, module]) => ({
-    name, version: module.version, source: "crates.io", checksum: `sha256-${module.sha256}`, dir: `${name}/${module.version}`, module: name,
-  })) }, null, 2)}\n`;
+  return `${JSON.stringify({ version: 2, packages: Object.entries(modules).map(([name, module]) => (module.path
+    ? { name, version: module.version, path: module.path, module: name }
+    : { name, version: module.version, source: "crates.io", checksum: `sha256-${module.sha256}`, dir: `${name}/${module.version}`, module: name })) }, null, 2)}\n`;
 }
 
 function sameJson(one, other) {
   try { return JSON.stringify(JSON.parse(one)) === JSON.stringify(JSON.parse(other)); } catch { return false; }
 }
 
-async function withTargetModules(target, work) {
-  const modules = NSH_TARGET_MODULES[target];
-  if (!modules) return work();
+export const MESH_SHIM = `import type { NativeMesh } from "./mesh-engine";
+
+export const loadNativeMesh = (): Promise<{ Mesh?: NativeMesh }> => import("${NSH_MESH_MODULE.name}") as Promise<{ Mesh?: NativeMesh }>;
+`;
+
+const sameText = (one, other) => one.replace(/\r\n/g, "\n") === other.replace(/\r\n/g, "\n");
+
+export function meshToolchain() {
+  const crate = path.join(app, NSH_MESH_MODULE.path);
+  const channel = /^channel = "([0-9.]+)"$/m.exec(readFileSync(path.join(crate, "rust-toolchain.toml"), "utf8"))?.[1];
+  if (!channel) throw new Error("apps/nsh/ext/pikibun-mesh/rust-toolchain.toml names no version of Rust");
+  const found = spawnSync("rustc", ["--version"], { encoding: "utf8", env: { ...process.env, RUSTUP_TOOLCHAIN: channel } });
+  if (found.status !== 0 || !found.stdout.includes(` ${channel} `)) {
+    throw new Error(`The mesh's Rust module is built with Rust ${channel} (rustup toolchain install ${channel} --profile minimal, from https://rustup.rs): ${(found.stderr || found.stdout || "no rustc on the PATH").trim().split("\n")[0]}`);
+  }
+  return channel;
+}
+
+async function withTargetModules(target, mesh, work) {
+  const modules = { ...NSH_TARGET_MODULES[target], ...(mesh ? { [NSH_MESH_MODULE.name]: NSH_MESH_MODULE } : {}) };
+  if (!Object.keys(modules).length) return work();
+  const cargo = mesh ? meshCargoLock(target) : null;
+  const updating = process.env.PIKIBUN_NSH_UPDATE_LOCKS === "1";
+  const linked = path.join(app, ".nsh", "modules.json");
+  const names = JSON.stringify(Object.keys(modules).sort());
+  if (!existsSync(linked) || readFileSync(linked, "utf8") !== names) {
+    rmSync(path.join(app, ".nsh", "rust"), { recursive: true, force: true });
+    mkdirSync(path.dirname(linked), { recursive: true });
+    writeFileSync(linked, names);
+  }
+  if (mesh) {
+    process.env.RUSTUP_TOOLCHAIN = meshToolchain();
+    const kept = path.join(app, cargo.kept);
+    if (existsSync(kept) && !updating) {
+      mkdirSync(path.dirname(path.join(app, cargo.used)), { recursive: true });
+      cpSync(kept, path.join(app, cargo.used));
+    } else if (!updating) {
+      throw new Error(`apps/nsh/${cargo.kept} pins the crates this target is built with, and isn't there. Build once with PIKIBUN_NSH_UPDATE_LOCKS=1 and review what it writes.`);
+    }
+  }
   for (const [name, module] of Object.entries(modules)) {
+    if (module.path) continue;
     const crate = await releaseAsset(`https://static.crates.io/crates/${name}/${name}-${module.version}.crate`);
     const actual = createHash("sha256").update(crate).digest("hex");
     if (actual !== module.sha256) throw new Error(`${name} ${module.version} on crates.io does not match the SHA-256 pinned in NSH_TARGET_MODULES (${actual} != ${module.sha256})`);
   }
   const manifest = path.join(app, "nsh.json");
   const lock = path.join(app, "nsh.lock");
+  const shim = path.join(app, "src", "lib", "mesh-module.ts");
   const original = readFileSync(manifest, "utf8");
+  const unlinked = readFileSync(shim, "utf8");
   const pinned = targetLock(modules);
   let restored = false;
   const restore = () => {
     if (restored) return;
     restored = true;
     writeFileSync(manifest, original);
+    if (mesh) writeFileSync(shim, unlinked);
     rmSync(lock, { force: true });
   };
   const interrupted = () => { restore(); process.exit(130); };
@@ -225,13 +297,37 @@ async function withTargetModules(target, work) {
   process.once("SIGTERM", interrupted);
   try {
     writeFileSync(manifest, targetManifest(original, modules));
+    if (mesh) writeFileSync(shim, MESH_SHIM);
     writeFileSync(lock, pinned);
-    console.error(`Building for ${target} with ${Object.entries(modules).map(([name, module]) => `${name} ${module.version} (${module.features.join(", ")})`).join(", ")}: this target is built with the Rust toolchain (https://rustup.rs).`);
+    console.error(`Building ${target ? `for ${target}` : "the headless runner"} with ${Object.entries(modules).map(([name, module]) => (module.path ? `${name} (${module.path})` : `${name} ${module.version} (${module.features.join(", ")})`)).join(", ")}: this is built with the Rust toolchain (https://rustup.rs).`);
     const status = work();
     const locked = existsSync(lock) ? readFileSync(lock, "utf8") : "";
     if (status === 0 && !sameJson(locked, pinned)) {
-      console.error(`Native Shell locked other modules than scripts/nsh.mjs pins for ${target} (NSH_TARGET_MODULES):\n${locked}`);
+      console.error(`Native Shell locked other modules than scripts/nsh.mjs pins for ${target} (NSH_TARGET_MODULES, NSH_MESH_MODULE):\n${locked}`);
       return 1;
+    }
+    if (cargo && existsSync(path.join(app, cargo.used))) {
+      const kept = path.join(app, cargo.kept);
+      const resolved = readFileSync(path.join(app, cargo.used), "utf8");
+      if (updating) {
+        mkdirSync(path.dirname(kept), { recursive: true });
+        writeFileSync(kept, resolved.replace(/\r\n/g, "\n"));
+      } else if (!sameText(resolved, readFileSync(kept, "utf8"))) {
+        console.error(`Cargo resolved other crates than apps/nsh/${cargo.kept} pins. Build again with PIKIBUN_NSH_UPDATE_LOCKS=1 and review the change.`);
+        return status || 1;
+      }
+    }
+    const written = path.join(app, ".nsh", "rust", "tui", "tui-host");
+    if (mesh && target === "tui" && existsSync(path.join(written, "main.rs"))) {
+      const files = [["Cargo.toml", tuiHostAsKept(readFileSync(path.join(written, "Cargo.toml"), "utf8"))], ["main.rs", readFileSync(path.join(written, "main.rs"), "utf8").replace(/\r\n/g, "\n")]];
+      for (const [name, text] of files) {
+        const kept = path.join(app, NSH_TUI_HOST.crate, name);
+        if (updating) writeFileSync(kept, text);
+        else if (!existsSync(kept) || !sameText(text, readFileSync(kept, "utf8"))) {
+          console.error(`Native Shell writes another terminal host than apps/nsh/${NSH_TUI_HOST.crate}/${name} holds, which the released hosts are built from. Build again with PIKIBUN_NSH_UPDATE_LOCKS=1 and review the change.`);
+          return status || 1;
+        }
+      }
     }
     return status;
   } finally {
@@ -263,7 +359,35 @@ function run(bin, args) {
   return result.status ?? 1;
 }
 
-export async function buildWeb(out = path.join(repository, "dist", "client")) {
+export const releaseKey = () => releasePublicKey().export({ format: "der", type: "spki" }).toString("base64");
+
+export function webBuildVersion(env = process.env) {
+  const version = env.PIKIBUN_VERSION?.trim() || null;
+  if (version !== null && !validVersion(version)) throw new Error(`PIKIBUN_VERSION is ${version}: a web build's version is a release's, such as 1.2.3 or 1.2.3-beta.1`);
+  return version;
+}
+
+export function withBase(site) {
+  const index = path.join(site, "index.html");
+  const html = readFileSync(index, "utf8");
+  if (/<base\s[^>]*\bhref\s*=/i.test(html)) return;
+  if (!/<head>/i.test(html)) throw new Error("The web build's index.html has no <head> to put its <base> in");
+  const based = html.replace(/<head>/i, '<head>\n<base href="/">');
+  writeFileSync(index, based);
+  if (existsSync(`${index}.br`)) writeFileSync(`${index}.br`, brotliCompressSync(based, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
+  if (existsSync(`${index}.gz`)) writeFileSync(`${index}.gz`, gzipSync(based, { level: 9 }));
+}
+
+export async function buildServiceWorker(site, { publicKey = releaseKey() } = {}) {
+  const { build } = await import("esbuild");
+  await build({
+    absWorkingDir: repository, entryPoints: [path.join("scripts", "web-worker.ts")], outfile: path.join(site, WEB_WORKER),
+    bundle: true, platform: "browser", format: "iife", target: "es2022", minify: true, legalComments: "none", logLevel: "warning",
+    define: { PIKIBUN_RELEASE_KEY: JSON.stringify(publicKey) },
+  });
+}
+
+export async function buildWeb(out = path.join(repository, "dist", "client"), { publicKey = releaseKey(), version = webBuildVersion() } = {}) {
   const bin = await nshBinary();
   await nshComponent("web");
   const staging = path.join(repository, "dist", ".nsh-web");
@@ -273,12 +397,30 @@ export async function buildWeb(out = path.join(repository, "dist", "client")) {
   const [site] = readdirSync(staging);
   if (!site || !existsSync(path.join(staging, site, "index.html"))) throw new Error(`nsh package wrote no site into ${staging}`);
   fixWebSite(path.join(staging, site));
-  for (const name of ["sw.js", "favicon.svg"]) cpSync(path.join(app, "web", name), path.join(staging, site, name));
+  withBase(path.join(staging, site));
+  cpSync(path.join(app, "web", "favicon.svg"), path.join(staging, site, "favicon.svg"));
+  await buildServiceWorker(path.join(staging, site), { publicKey });
+  await meshPage(path.join(staging, site), { publicKey });
+  cpSync(path.join(app, "src", "assets", "model-viewer.js"), path.join(staging, site, "model-viewer.js"));
+  writeWebBuild(path.join(staging, site), version);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(path.dirname(out), { recursive: true });
   cpSync(path.join(staging, site), out, { recursive: true });
   rmSync(staging, { recursive: true, force: true });
-  console.error(`The web app is in ${path.relative(repository, out) || out}.`);
+  console.error(`The web app is in ${path.relative(repository, out) || out}, ${version ? `build ${version}` : "with no version"}, unsigned: ${version ? "node scripts/sign-web.mjs signs it with the release key (APP_UPDATE_SIGNING_KEY)" : "a release build sets PIKIBUN_VERSION, and the release signs it"}.`);
+}
+
+export const MESH_WASM_FILES = Object.freeze(["mesh_wasm.js", "mesh_wasm_bg.wasm"]);
+
+export async function meshPage(site, { publicKey = releaseKey() } = {}) {
+  const [{ build }, { buildMeshWasm, pkgDirectory }] = await Promise.all([import("esbuild"), import("../packages/mesh-wasm/build.mjs")]);
+  await build({
+    absWorkingDir: repository, entryPoints: [path.join("scripts", "mesh-page.ts")], outfile: path.join(site, "mesh-page.js"),
+    bundle: true, platform: "browser", format: "esm", target: "es2022", minify: true, legalComments: "none", logLevel: "warning",
+    define: { PIKIBUN_RELEASE_KEY: JSON.stringify(publicKey) },
+  });
+  if (!MESH_WASM_FILES.every(name => existsSync(path.join(pkgDirectory, name)))) buildMeshWasm({ quiet: true });
+  for (const name of MESH_WASM_FILES) cpSync(path.join(pkgDirectory, name), path.join(site, name));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -293,7 +435,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const bin = await nshBinary();
       const component = targetComponent(args);
       if (component) await nshComponent(component);
-      process.exitCode = await withTargetModules(commandTarget(args), () => run(bin, args));
+      process.exitCode = await withTargetModules(commandTarget(args), linksMesh(args), () => run(bin, args));
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);

@@ -18,7 +18,7 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
   return request?.body ? JSON.parse(request.body) : undefined;
 };
 
-const desktop = (overrides: Record<string, unknown> = {}) => open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
+const desktop = (overrides: Record<string, unknown> = {}) => open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
   [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: idle, revision: "r1" } },
   ...overrides,
 }) });

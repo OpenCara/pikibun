@@ -3,7 +3,7 @@ import {
   NOTIFICATION_FEED_POLL_MS, notificationPath, type FeedNotification, type NotificationConfig, type NotificationDevice, type NotificationFeed, type PikibunNotification,
 } from "../../../../packages/shared/src/notifications";
 import { ApiError, errorMessage, segment } from "../shared";
-import { servers, session, switchServer } from "./auth";
+import { session } from "./auth";
 import { inBackground } from "./resource";
 import { pageAvailable, pageRoute, parseRoute, shownPage, shownRoute, type PageRoute } from "./page";
 import { deviceToken, expoPushToken, pushModule, type PushModule } from "./push";
@@ -29,11 +29,11 @@ export async function loadNotificationChoice(userId: string): Promise<boolean> {
   return value;
 }
 
-export async function deviceSupport(webPushKey: string | null): Promise<DeviceSupport> {
+export async function deviceSupport(webPushKey: string | null, phones = false): Promise<DeviceSupport> {
   if (inApp()) {
     const permission = await Notifications.permission().catch(() => "unavailable" as const);
     if (permission === "unavailable") return { kind: "unsupported", reason: UNAVAILABLE };
-    return { kind: "app", permission, ...(await pushModule() ? { remote: true } : {}) };
+    return { kind: "app", permission, ...(phones && await pushModule() ? { remote: true } : {}) };
   }
   if (!pageAvailable()) return { kind: "unsupported", reason: UNAVAILABLE };
   try {
@@ -75,8 +75,8 @@ async function registerPhone(userId: string, token: string, turningOn = false): 
   }
 }
 
-export async function enableNotifications(userId: string, config: Pick<NotificationConfig, "webPushKey">): Promise<DeviceSupport> {
-  const support = await deviceSupport(config.webPushKey);
+export async function enableNotifications(userId: string, config: Pick<NotificationConfig, "webPushKey" | "pushesToPhones">): Promise<DeviceSupport> {
+  const support = await deviceSupport(config.webPushKey, config.pushesToPhones === true);
   if (support.kind === "unsupported") throw new Error(support.reason);
   if (support.kind === "app") {
     const permission = await Notifications.requestPermission();
@@ -85,7 +85,7 @@ export async function enableNotifications(userId: string, config: Pick<Notificat
         ? "Notifications from Pikibun are off in this device's settings. Turn them on there, then try again."
         : "Notifications weren't allowed.");
     }
-    const push = await pushModule();
+    const push = config.pushesToPhones === true ? await pushModule() : null;
     if (push) {
       try {
         await registerPhone(userId, await deviceToken(push), true);
@@ -145,8 +145,6 @@ export function pushedRoute(payload: unknown): { route: PageRoute; origin?: stri
 async function openPushed(payload: unknown): Promise<void> {
   const pushed = pushedRoute(payload);
   if (!pushed) return;
-  const origin = pushed.origin;
-  if (origin && origin !== untracked(session).origin && untracked(servers).some(item => item.origin === origin)) await switchServer(origin);
   pageRoute.set(pushed.route);
 }
 
@@ -218,7 +216,7 @@ function deliver(userId: string, pushing: (push: PushModule | null) => void): ()
     let support: DeviceSupport;
     try {
       const config = await session().api<NotificationConfig>("/api/notifications/config");
-      support = await deviceSupport(config.webPushKey);
+      support = await deviceSupport(config.webPushKey, config.pushesToPhones === true);
       const known = await currentDeviceId(userId);
       const registers = support.kind === "push" || (support.kind === "app" && support.remote === true);
       if (registers && known && !config.devices.some(device => device.id === known)) {
@@ -226,7 +224,7 @@ function deliver(userId: string, pushing: (push: PushModule | null) => void): ()
         return;
       }
       if (support.kind === "push" && support.permission === "granted" && !stopped) await registerPush(userId, config.webPushKey!);
-      const push = support.kind === "app" && support.permission === "granted" ? await pushModule() : null;
+      const push = support.kind === "app" && support.permission === "granted" && config.pushesToPhones === true ? await pushModule() : null;
       if (push && !stopped) {
         remote = true;
         pushing(push);
@@ -236,7 +234,7 @@ function deliver(userId: string, pushing: (push: PushModule | null) => void): ()
     } catch {
       support = { kind: "page" };
     }
-    if (!stopped && (support.kind === "page" || (support.kind === "app" && support.permission === "granted"))) void poll();
+    if (!stopped && (support.kind === "page" || ((support.kind === "app" || support.kind === "push") && support.permission === "granted"))) void poll();
   })();
   return () => {
     stopped = true;

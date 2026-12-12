@@ -1,28 +1,62 @@
-# Running Pikibun on your own computer
+# Moving from a Pikibun server
 
-For one person, Pikibun can run entirely on their own computer: the server, the web app and the computer itself as the host that runs the sessions. Nothing is deployed and no account at a Pikibun service is needed; it is the same server, so everything in [Using Pikibun](../README.md#documentation) works, for its one user.
+Pikibun had a server: one you ran for a team, or one `pikibun serve` ran on your own computer. It has none now ([how it works](how-it-works.md)). A workspace moves over through a file, its sessions are already on their hosts, and nothing else of the server is read. This release has no `pikibun serve`: the command says so and stops.
+
+## Before you update
+
+Export with the **last release that has the server**, while its database is still there. A server of this release refuses `--mesh-export`, and `pikibun serve` is gone from this release's `pikibun`.
 
 ```sh
-npx pikibun@latest serve
+node dist/server/main.js --mesh-export /data/mesh-export          # a Pikibun server
+docker compose exec pikibun node dist/server/main.js --mesh-export /data/mesh-export
+npx pikibun@<last version with serve> serve --mesh-export ./mesh-export   # a Pikibun on your own computer
 ```
 
-- **Sign-in needs no account anywhere.** Every run prints a sign-in link, `http://127.0.0.1:7878/api/auth/local?token=…`: opening it signs you in as the owner. It signs in whoever opens it, so keep it private. Its token is made afresh at each start and kept only in memory, so a link from an earlier run, in your browser's history or a terminal log, signs nobody in once Pikibun has restarted; restart it to retire one you shared by mistake. Sessions you already signed in keep working across restarts. The Pikibun app signs in with it for you, and takes the link pasted on its sign-in screen for a `pikibun serve` it didn't start. Once signed in, **Settings → Profile → Signed-in apps → Sign in an app** makes a [code](accounts.md#signing-in-an-app-with-a-code) for another app on this computer, with nothing to type; an app signed in with a code can't make the next one.
-- **One owner.** The first sign-in makes the owner's account, named after your user on this computer (`password:ada` for the user `ada`, or `password:owner`), with no password. Nobody else can sign in, and there is no GitHub sign-in. That account connects its Git providers under **Settings → Profile → Connected accounts**, github.com included: **Sign in with GitHub** on the GitHub row shows a code to enter at github.com/login/device (GitHub's device flow, through Pikibun's own OAuth app, so there is none to register), or **Use a token instead** takes a personal access token (classic `repo`, `workflow` and `read:user`, or fine-grained with Contents, Pull requests, Issues and Workflows read and write). Either binds github.com repositories and runs the GitHub tools as that account. Pikibun can't reset such a token after a push as it resets a GitHub sign-in's on a server, so it stays valid until you revoke it on GitHub. A Pikibun set up while `pikibun serve` signed in with GitHub keeps the GitHub account that owns it, and its repositories, and signs it in with the link.
-- **Its address is `http://127.0.0.1:7878`** (`--port` changes the port), on every network interface by default. `--listen` chooses where its port is open, and later runs remember it: `all` (the default, every interface), `loopback` (this computer only, so nothing else on the network reaches it), or network interfaces and addresses, such as `--listen tailscale0` or `--listen en0,192.168.1.20` (comma-separated or repeated; this computer's loopback is always included). It answers as `http://127.0.0.1:7878` wherever it is reached, and its sign-in link names that address, so another device uses it through a forwarded port (`ssh -L 7878:127.0.0.1:7878`, a container's or virtual machine's port mapping); to serve other devices at an address of their own, [share it](#sharing-it-with-others). The sign-in link signs in whoever opens it, wherever its port is open: keep it private, or use `--listen loopback`.
-- **This computer is the host.** Once the owner has signed in, the computer pairs itself with the server, with no code to copy, and appears under **Settings → Hosts**. It runs sessions as `pikibun connect` would: in the bubblewrap sandbox on Linux with its prerequisites, otherwise only with `--unsafe-no-sandbox` (with `--sessions-leave-sandbox` to also open [sessions that last ran in a sandbox](hosts.md#sessions-that-ran-in-a-sandbox-before)). `--no-host` serves without it.
-- **Its data** (the SQLite database, session backups, the secrets it was set up with, and this computer's pairing) is in `~/.local/share/pikibun/server` (`--state-dir` chooses another), private to your user. It is separate from `pikibun connect`'s, so a computer connected to a team's server stays connected. One Pikibun at a time runs from it: a second `pikibun serve` on the same state says the first is running.
-- **It runs without you, too.** Your private sessions live here, whichever server you use them from, so `pikibun connect` and the desktop app's host start this Pikibun without a window or sign-in link when it isn't running ([Your private sessions on every server](backups.md#your-private-sessions-on-every-server)). `pikibun serve` takes such a one over, and it comes back once `pikibun serve` stops.
+It writes `workspace-<workspace ID>.json` for each workspace, private ones included, with its members, their roles and its settings, and no credential ([what a file holds](design/workspace-export.md)).
 
-To use it from the Mac, Windows or Linux app, see [Self host](desktop/self-host.md) in the desktop app user guide.
+## Importing a workspace
 
-Run `npx pikibun serve --help` for every option. The server is the one [Running the server](self-hosting.md) describes, started with `LOCAL_MODE` (see [Configuration](self-hosting.md#configuration)).
+On a host of this release (`pikibun connect`, see [Hosts](hosts.md)):
 
-## Sharing it with others
+```sh
+pikibun mesh import ./mesh-export/workspace-ID.json
+```
 
-The same Pikibun, from the same data, can also serve a team: `pikibun serve --share`. It then runs as a full server rather than with `LOCAL_MODE`: people sign in, create workspaces and pair their own hosts, and it has administrators and a sign-up policy like any other.
+- **Whoever imports founds the workspace**, as its first owner, and is recorded as the member of the file who was its owner there (`--as WHO` says another, `--as none` nobody).
+- **It carries what the mesh has a place for**: the network policy, the repositories, the extensions, the tool groups, and the settings for transcripts, attached files, the sessions that sessions start, packing and prompt cache warming. The command lists what it carried and what it left, and keeps the file beside the host's logs. Extensions other than Pikibun's own and those a new workspace offers itself come turned off, since anyone can change the file: the command lists them, and `pikibun mesh accept WORKSPACE NAME` turns on each one you trust. [What went with the server](design/mesh.md#what-went-with-the-pikibun-server) says what has no place: document sources, remote MCP servers, the database, memory, build caches and schedules among them.
+- **Its members join by a code each.** A member of the server has no identity here until their own host or app makes one. `pikibun mesh invite WORKSPACE --member WHO` shows a code for one of the file's members, with the role they had, and records who they became when it is used; `pikibun mesh imported WORKSPACE` lists who became whom.
+- **No token moved.** Each person gives their own host their tokens again: `pikibun mesh credential github.com`.
 
-- **A public HTTPS address.** Sign-in cookies need HTTPS, so Pikibun still serves plain HTTP on port 7878 (on every interface unless `--listen` chooses others, `--listen loopback` for a proxy on this computer only), and a TLS proxy or tunnel you run serves the public address and forwards to it: `tailscale serve` or Funnel, Cloudflare Tunnel, Caddy. Give that address with `--public-origin https://…`, and `--trust-proxy` if the proxy sets `X-Forwarded-Proto`/`-Host`.
-- **Administrators** (`--admin`, repeatable): user IDs such as `github:12345` or `password:alice`. List yourself, the owner, among them (`password:ada`), and give yourself a password with `--create-admin ada` to sign in at the public address. The first with an account owns this computer's host, which pairs itself once they have signed in (with a pairing of its own, so going back to running Pikibun for yourself reuses the other).
-- **Sign-in and sign-up**: usernames and passwords (`--password-auth`), GitHub through an OAuth app whose callback is `<public address>/api/auth/github/callback` (`--github-client-id`, with its secret asked at a hidden prompt or read from `PIKIBUN_GITHUB_CLIENT_SECRET`), or both; `--signup` is `invite` (the default), `open` or `off`, as [Who can create an account](accounts.md#who-can-create-an-account) describes. `--create-admin USERNAME` makes a listed password administrator's account, or gives the owner who signed in without one its first password.
+## The sessions
 
-The settings are kept with the state, so later runs need only `--share`; without it, the same data serves you alone again.
+A host that served the Pikibun server still has that server's sessions, in its state directory: the previous version left them there, and nobody reaches them over Pikibun's network until they are brought into a workspace. There are two ways.
+
+### Your own sessions, into a workspace you choose
+
+The sessions you owned on the Pikibun server, on a host that is yours, are yours to bring into any workspace you start sessions in, whichever workspace they were in there, and with nothing imported first. In the app, open **Settings → Hosts → your host → Sessions from the previous version**, which shows while the host is connected and has some: it lists what the previous version left on the host, with the reason beside each one that stays. Choose sessions (**From workspace** narrows the list to one of the Pikibun server's workspaces, and **Choose all** takes every one shown that can be brought), choose the workspace in **Bring into**, and **Bring**. On the host:
+
+```sh
+pikibun mesh bring                            # what the previous version left here, and which are yours to bring
+pikibun mesh bring WORKSPACE SESSION...       # bring those, by their ID or its start, while the host runs
+pikibun mesh bring WORKSPACE --all            # bring every one that can be
+```
+
+- A session brought keeps its ID, its conversation, its files, its model and where it runs (the sandbox, or the host in the folder it had), and is yours in that workspace, whose members reach it as far as their roles allow. It commits as any session of the mesh does, and loses its session roles and the schedules the Pikibun server kept for it.
+- **Only your own.** A session that was another member's on the Pikibun server stays, even on your host: it goes to the person they became, below, once its workspace is imported. A session that is working (or was when the previous version stopped: let it finish there first), whose model the host no longer offers, a portable one, and one whose ID the host already has stay too, each with its reason.
+- Only the host's own person lists and brings them: the app asks the host, which answers its person's devices alone.
+
+### Every member's, once the workspace is imported
+
+Once the workspace is imported and its members recorded:
+
+```sh
+pikibun mesh adopt                    # this host's sessions a Pikibun server made, by workspace
+pikibun mesh adopt WORKSPACE          # whom each would be given to
+pikibun mesh adopt WORKSPACE --give   # give them, while the host runs
+```
+
+- Each session goes to the person its owner there became, with its conversation and files. One nobody is recorded for, one that is working, and one whose model the host no longer offers stay, each with its reason; run the command again when that changed.
+- A given session keeps its tools but the one that read document sources, and loses its session roles and the schedules the server kept for it.
+- Each host gives the sessions on it, when its own person runs the command. The sessions `pikibun serve` kept for you alone, in `~/.local/share/pikibun/server`, aren't read: nothing brings them over.
+
+[How it works, and what it doesn't protect against](design/mesh-host-alone.md).

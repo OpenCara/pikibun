@@ -13,7 +13,7 @@ const archived = { ...sessionRecord, id: "s2", title: "Old spike", status: "arch
 const threeSessions = { [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, other, archived] } } };
 
 const desktop = async (overrides: Record<string, unknown> = {}) => {
-  const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({ ...threeSessions, ...overrides }) });
+  const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({ ...threeSessions, ...overrides }) });
   await app.press("id:session-row-s1");
   await app.waitFor("id:chat-model");
   return app;
@@ -47,6 +47,19 @@ describe("the command palette", () => {
     await app.type("id:palette-input", "stop");
     await app.waitFor("id:palette-command-chat-stop");
     expect(app.enabled("id:palette-command-chat-stop")).toBe(true);
+  });
+
+  test("typing finds archived sessions too, which the list asks the hosts for only while something is typed", async () => {
+    const app = await desktop({
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, other], archived: { w1: 1 } } },
+      [`GET ${ORIGIN}/api/sessions?archived=*`]: { body: { sessions: [sessionRecord, other, archived], archived: { w1: 1 } } },
+    });
+    await app.keyboard.press("mod+k");
+    await app.waitFor("id:palette-input");
+    expect(app.requests().some(item => item.url.includes("archived="))).toBe(false);
+    await app.type("id:palette-input", "spike");
+    await app.waitFor("id:palette-session-s2");
+    expect(app.requests().some(item => item.url.endsWith("/api/sessions?archived=all"))).toBe(true);
   });
 
   test("typing ranks the matching commands, then the sessions whose title matches, and choosing a session opens it", async () => {
@@ -130,7 +143,7 @@ describe("the command palette", () => {
   });
 
   test("the highlighted row stays where the keys put it while the lists refresh underneath", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, clock: {}, network: server(threeSessions) });
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, clock: {}, network: server(threeSessions) });
     await app.press("id:session-row-s1");
     await app.waitFor("id:chat-model");
     await app.keyboard.press("mod+o");
@@ -179,7 +192,7 @@ describe("the command palette", () => {
   });
 
   test("without a session open, only the global commands are offered, and a settings section opens", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server(threeSessions) });
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server(threeSessions) });
     await app.waitFor("id:home-toolbar");
     await app.press("id:open-commands");
     await app.waitFor("id:palette-command-new-session");
@@ -191,7 +204,7 @@ describe("the command palette", () => {
   });
 
   test("a session's link or ID pasted into it opens that session, and Open a session by ID… asks for one, checking access first where the list hasn't it", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server() });
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server() });
     await app.waitFor("id:session-row-s1");
     await app.keyboard.press("mod+k");
     await app.waitFor("id:palette-input");
@@ -230,7 +243,7 @@ describe("the command palette", () => {
   });
 
   test("on a phone, the session header's button opens it as a sheet, and a panel command opens that tab", async () => {
-    const app = await open("../App.tsx", { storage: signedIn, platform: "ios", network: server({ ...threeSessions,
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "ios", network: server({ ...threeSessions,
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, busy: false, queue: [], activity: "idle" }, revision: "r1" } } }) });
     await app.press("id:session-row-s1");
     await app.waitFor("id:session-commands");

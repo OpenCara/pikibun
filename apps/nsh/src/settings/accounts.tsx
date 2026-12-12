@@ -5,14 +5,12 @@ import {
 } from "../../../../packages/shared/src/repositories";
 import { documentKindNames, documentKinds, secretKinds, type DocumentKind, type FeishuDomain, type SourceAccountList } from "../../../../packages/shared/src/sources";
 import { ApiError, errorMessage, segment } from "../shared";
-import type { UserProfile } from "../../../../packages/shared/src/types";
-import { session, updateUser } from "../lib/auth";
-import { openServerLink, opensServerPages } from "../lib/links";
+import { session } from "../lib/auth";
 import { createAction, createResource } from "../lib/resource";
 import { Icon } from "../icons";
 import { palette, text, weight } from "../theme";
 import { Field, Select, TextField } from "../form";
-import { Badge, Button, CardBody, confirm, CopyField, Feedback, FormSheet, Note, ResourceState, Row, Section } from "../ui";
+import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, FormSheet, Note, ResourceState, Row, Section, Small } from "../ui";
 import { McpConnectionsGroup } from "./mcp-connections";
 
 const tokenProviders = gitProviders.filter((provider): provider is TokenGitProvider => provider !== "github");
@@ -26,7 +24,7 @@ const tokenScopes: Record<TokenGitProvider, string> = {
   git: "read access to the repositories; pushing with your account needs write access",
 };
 
-export const gitAccountsInfo = "Repositories you bind or pin are read with your Git accounts, and the pull requests your agents ask for are opened with them. Their tokens are encrypted on the server and never sent to other people's hosts. Where a workspace's push access uses the session owner's account, your own host receives yours in memory for each push in your sessions; Pikibun resets your GitHub token when the push ends, so that copy stops working.";
+export const gitAccountsInfo = "Repositories you bind or pin are read with your Git accounts, and the pull requests your agents ask for are opened with them. Their tokens are kept encrypted on your host and never sent to other people's hosts. Where a workspace's push access uses the session owner's account, your own host receives yours in memory for each push in your sessions; Pikibun resets your GitHub token when the push ends, so that copy stops working.";
 
 function providerHost(provider: TokenGitProvider): string {
   if (provider === "git") return "Any server over HTTPS, without pull requests";
@@ -56,47 +54,20 @@ export function Card(props: { children?: JSX.Element; testID?: string }) {
 }
 
 function GitAccountsGroup() {
-  const user = () => session().user;
   const accounts = createResource<{ accounts: GitAccount[] }>(() => "/api/git/accounts");
   const action = createAction();
   const connecting = signal<TokenGitProvider | null>(null);
   const pastingGitHub = signal(false);
   const signingInToGitHub = signal(false);
-  const local = () => Boolean(user().localOwner);
-  const waitingForBrowser = signal(false);
-  let browserCheck: ReturnType<typeof setTimeout> | undefined;
+  const github = () => accounts.data()?.accounts.filter(account => account.provider === "github") ?? [];
+  const githubLogins = () => github().map(account => account.login).filter(login => login && login !== gitProviderHosts.github.default).map(login => `@${login}`);
   async function gitHubConnected() {
-    updateUser((await session().api<{ user: UserProfile }>("/api/me")).user);
     accounts.refresh();
   }
-  function stopWaitingForBrowser() {
-    if (browserCheck) clearTimeout(browserCheck);
-    browserCheck = undefined;
-    waitingForBrowser.set(false);
-  }
-  function signInInBrowser() {
-    stopWaitingForBrowser();
-    void openUrl(`${session().origin}/api/auth/github`).catch(() => undefined);
-    waitingForBrowser.set(true);
-    const until = Date.now() + 10 * 60_000;
-    const check = () => {
-      browserCheck = setTimeout(() => {
-        void session().api<{ user: UserProfile }>("/api/me").then(result => {
-          if (!browserCheck) return;
-          if (!result.user.githubConnected) return Date.now() < until ? check() : stopWaitingForBrowser();
-          stopWaitingForBrowser();
-          updateUser(result.user);
-          accounts.refresh();
-        }, () => (browserCheck && Date.now() < until ? check() : stopWaitingForBrowser()));
-      }, 3000);
-    };
-    check();
-  }
-  cleanup(stopWaitingForBrowser);
   async function remove(account: GitAccount) {
     if (action.busy()) return;
     if (!await confirm({ title: "Remove Git account", destructive: true, confirmLabel: "Remove",
-      message: `Remove ${gitAccountLabel(account)} (${account.login})? Its token is deleted from the server. New sessions you own can no longer read repositories through it; existing session snapshots are kept.` })) return;
+      message: `Remove ${gitAccountLabel(account)} (${account.login})? Its token is deleted from your host. New sessions you own can no longer read repositories through it; existing session snapshots are kept.` })) return;
     void action.run(async () => {
       await session().api(`/api/git/accounts/${segment(account.id)}`, { method: "DELETE" });
       accounts.refresh();
@@ -104,13 +75,11 @@ function GitAccountsGroup() {
   }
   async function disconnectGitHub() {
     if (action.busy()) return;
+    const who = githubLogins().length ? githubLogins().join(", ") : "your GitHub account";
     if (!await confirm({ title: "Disconnect GitHub", destructive: true, confirmLabel: "Disconnect",
-      message: local()
-        ? `Disconnect ${user().githubLogin ? `@${user().githubLogin}` : "your GitHub account"}? Its token is deleted from this Pikibun, which can't revoke it with GitHub: do that under github.com/settings/applications, or github.com/settings/tokens for a token you pasted. Sessions you own can't read github.com repositories, open pull requests or push with your account until you sign in with GitHub again.`
-        : `Disconnect ${user().githubLogin ? `@${user().githubLogin}` : "your GitHub account"}? Its token is deleted from the server and revoked with GitHub. You stay signed in, but sessions you own can't read github.com repositories, open pull requests or push with your account until you sign in with GitHub again.` })) return;
+      message: `Disconnect ${who}? Your hosts forget its token, which Pikibun can't revoke with GitHub: do that under github.com/settings/applications, or github.com/settings/tokens for a token you pasted. Sessions you own can't read private github.com repositories, open pull requests or push with your account until you sign in with GitHub again.` })) return;
     void action.run(async () => {
       await session().api("/api/git/accounts/github", { method: "DELETE" });
-      updateUser(await session().api<{ user: UserProfile }>("/api/me").then(result => result.user, () => ({ ...user(), githubConnected: false })));
       accounts.refresh();
     }, "GitHub disconnected.");
   }
@@ -118,35 +87,16 @@ function GitAccountsGroup() {
     <View testID="git-accounts" style={{ gap: 8 }}>
       <GroupTitle>Git</GroupTitle>
       <Card>
-        <If when={local()}>
-          <Row testID="github-token-account" leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
-            hint={user().githubConnected ? `${gitProviderHosts.github.default} · ${user().githubLogin ? `@${user().githubLogin} · ` : ""}connected` : `${gitProviderHosts.github.default} · Not connected`}
-            trailing={<>
-              <If when={user().githubConnected}><Badge tone="success">Connected</Badge></If>
-              <Button small variant={user().githubConnected ? "ghost" : "outline"} label={user().githubConnected ? "Sign in again" : "Sign in with GitHub"} testID="connect-github"
-                disabled={action.busy()} onPress={() => signingInToGitHub.set(true)} />
-              <If when={user().githubConnected}>
-                <Button small variant="ghost" label="Disconnect" testID="disconnect-github" disabled={action.busy()} onPress={() => void disconnectGitHub()} />
-              </If>
-            </>} />
-        </If>
-        <If when={!local() && user().passwordSignIn && !user().githubConnected}>
-          <Row leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
-            hint={`${gitProviderHosts.github.default} · Repositories on github.com need an account that signs in with GitHub, which this one doesn't`}
-            trailing={<Badge tone="warning">Not available</Badge>} />
-        </If>
-        <If when={!local() && (!user().passwordSignIn || user().githubConnected)}>
-          <Row leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
-            hint={user().githubConnected ? `${gitProviderHosts.github.default} · ${user().githubLogin ? `@${user().githubLogin} · ` : ""}signed in`
-              : waitingForBrowser() ? `${gitProviderHosts.github.default} · Finish signing in with GitHub${user().githubLogin ? ` as @${user().githubLogin}` : ""} in your browser; this updates by itself`
-              : `${gitProviderHosts.github.default} · Not connected`}
-            trailing={user().githubConnected ? <>
-                <Badge tone="success">Connected</Badge>
-                <Button small variant="ghost" label="Disconnect" testID="disconnect-github" disabled={action.busy()} onPress={() => void disconnectGitHub()} />
-              </>
-              : <Button small variant="outline" label={waitingForBrowser() ? "Open again" : "Sign in"} testID="connect-github" disabled={action.busy()}
-                onPress={() => (opensServerPages ? openServerLink("/api/auth/github") : signInInBrowser())} />} />
-        </If>
+        <Row testID="github-account" leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
+          hint={github().length ? `${gitProviderHosts.github.default} · ${githubLogins().length ? `${githubLogins().join(", ")} · ` : ""}connected` : `${gitProviderHosts.github.default} · Not connected`}
+          trailing={<>
+            <If when={github().length > 0}><Badge tone="success">Connected</Badge></If>
+            <Button small variant={github().length ? "ghost" : "outline"} label={github().length ? "Sign in again" : "Sign in with GitHub"} testID="connect-github"
+              disabled={action.busy()} onPress={() => signingInToGitHub.set(true)} />
+            <If when={github().length > 0}>
+              <Button small variant="ghost" label="Disconnect" testID="disconnect-github" disabled={action.busy()} onPress={() => void disconnectGitHub()} />
+            </If>
+          </>} />
         <ResourceState inline loading={accounts.loading() && !accounts.data()} error={accounts.error()} retry={accounts.refresh}>
           <Each of={tokenProviders} key={provider => provider}>
             {provider => {
@@ -250,14 +200,14 @@ function GitHubSignInSheet(props: { open: boolean; close: () => void; connected:
       <If when={signIn()}>
         {current => (
           <>
-            <Field label="Your code" hint={`Enter it at ${current().verificationUri.replace(/^https:\/\//, "")}. It signs in only this Pikibun, and stops working after ${Math.max(1, Math.round((Date.parse(current().expiresAt) - Date.now()) / 60_000))} minutes`}>
+            <Field label="Your code" hint={`Enter it at ${current().verificationUri.replace(/^https:\/\//, "")}. It signs in only your hosts, and stops working after ${Math.max(1, Math.round((Date.parse(current().expiresAt) - Date.now()) / 60_000))} minutes`}>
               <CopyField value={current().userCode} label="Copy code" />
             </Field>
             <Note testID="github-sign-in-waiting">Waiting for GitHub…</Note>
           </>
         )}
       </If>
-      <Note>The token GitHub gives is kept encrypted on this computer. Pikibun can't reset it after a push as it does on a server, so it stays valid until you revoke Pikibun under github.com/settings/applications.</Note>
+      <Note>The token GitHub gives is kept by one of your hosts, in a file only its user reads, and passed to the hosts you trust with your tokens; this device keeps none. It stays valid until you revoke Pikibun under github.com/settings/applications.</Note>
       <Feedback error={error()} />
     </FormSheet>
   );
@@ -292,9 +242,9 @@ function ConnectGitHubTokenSheet(props: { open: boolean; close: () => void; conn
         <Button label="Cancel" disabled={action.busy()} onPress={dismiss} />
         <Button testID="github-token-connect" variant="primary" label={action.busy() ? "Verifying…" : "Connect"} disabled={!token().trim() || action.busy()} onPress={submit} />
       </>}>
-      <Note>Instead of signing in with GitHub, this Pikibun can reach github.com with a personal access token of your account. Make one at github.com/settings/tokens.</Note>
+      <Note>Instead of signing in with GitHub, your hosts can reach github.com with a personal access token of your account. Make one at github.com/settings/tokens, or print the GitHub CLI's with gh auth token.</Note>
       <Field label="Personal access token"
-        hint="Classic: the repo, workflow and read:user scopes. Fine-grained: Metadata read, and Contents, Pull requests, Issues and Workflows read and write, on the repositories your sessions work on. Verified with GitHub, then encrypted on this computer. Pikibun can't reset it after a push as it does a GitHub sign-in, so it stays valid until it expires or you revoke it">
+        hint="Classic: the repo, workflow and read:user scopes. Fine-grained: Metadata read, and Contents, Pull requests, Issues and Workflows read and write, on the repositories your sessions work on. Kept by one of your hosts, in a file only its user reads; it stays valid until it expires or you revoke it">
         <TextField testID="github-token" value={token()} onChange={value => token.set(value)} disabled={action.busy()} masked onSubmit={submit} />
       </Field>
       <Feedback error={action.error()} />
@@ -384,10 +334,10 @@ export function ConnectGitAccountSheet(props: {
               </Field>
             </If>
             <Field label={provider() === "git" ? "Password or token" : "Token"} hint={forWorkspace()
-              ? `Read access to the repositories it will read is enough. ${provider() === "git" ? "Encrypted on the server and checked when a repository reads with it" : `Verified with ${gitProviderNames[provider()]}, then encrypted on the server`}`
+              ? `Read access to the repositories it will read is enough. ${provider() === "git" ? "Kept encrypted on your host and checked when a repository reads with it" : `Verified with ${gitProviderNames[provider()]}, then kept encrypted on your host`}`
               : provider() === "git"
-              ? `Needs ${tokenScopes.git}. Encrypted on the server and checked when you add a repository: a Git server has no account to verify it against`
-              : `Scopes: ${tokenScopes[provider()]}. Verified with ${gitProviderNames[provider()]}, then encrypted on the server`}>
+              ? `Needs ${tokenScopes.git}. Kept encrypted on your host and checked when you add a repository: a Git server has no account to verify it against`
+              : `Scopes: ${tokenScopes[provider()]}. Verified with ${gitProviderNames[provider()]}, then kept encrypted on your host`}>
               <TextField testID="git-account-token" value={token()} onChange={value => token.set(value)} disabled={action.busy()} masked onSubmit={submit} />
             </Field>
           </>
@@ -402,10 +352,12 @@ const setup: Record<DocumentKind, string> = {
   notion: "Create an internal integration at notion.so/profile/integrations with Read content, and share the pages it may read with it (a page's ••• menu → Connections).",
   "google-drive": "Create a service account in Google Cloud with the Drive API enabled, download its JSON key, and share the folders and files it may read with the service account's email, as Viewer.",
   feishu: "Create a custom app in the Feishu or Lark developer console with read access to Drive, Docs and Wiki, publish it, and add it to the folders, documents or wiki spaces it may read.",
-  dropbox: "Sign in to Dropbox. Sessions read the folders and files under the workspace's Dropbox sources that your account can see.",
-  onedrive: "Sign in with your Microsoft account. Sessions read the OneDrive and SharePoint folders and files under the workspace's sources that you can open.",
-  "tencent-docs": "Sign in to Tencent Docs. Sessions read the folders and documents under the workspace's Tencent Docs sources that you can open.",
+  dropbox: "Sign in to Dropbox on its page, which hands the sign-in back to your host. Sessions read the folders and files under the workspace's Dropbox sources that your account can see.",
+  onedrive: "Sign in with your Microsoft account on its page, which hands the sign-in back to your host. Sessions read the OneDrive and SharePoint folders and files under the workspace's sources that you can open.",
+  "tencent-docs": "Tencent Docs signs in only to a registered website, which a host isn't, so a host can't connect it.",
 };
+
+type DocumentSignIn = { provider: DocumentKind; url: string; redirect: string; expiresAt: string; connectorId: string; connectorName: string };
 
 function DocumentAccountsGroup() {
   const resource = createResource<SourceAccountList>(() => "/api/source-accounts");
@@ -413,11 +365,39 @@ function DocumentAccountsGroup() {
   const signIn = () => resource.data()?.oauth ?? [];
   const action = createAction();
   const connecting = signal<DocumentKind | null>(null);
+  const signing = signal<DocumentSignIn | undefined>(undefined);
+  const address = signal("");
+  async function startSignIn(provider: DocumentKind) {
+    if (action.busy()) return;
+    await action.run(async () => {
+      const { signIn: started } = await session().api<{ signIn: Omit<DocumentSignIn, "provider"> }>(`/api/source-accounts/${provider}/sign-in`, { method: "POST", body: {} });
+      address.set("");
+      signing.set({ ...started, provider });
+      await openUrl(started.url).catch(() => undefined);
+    });
+  }
+  async function finishSignIn() {
+    const current = untracked(signing);
+    if (!current || action.busy() || !address().trim()) return;
+    const ok = await action.run(async () => {
+      await session().api("/api/source-accounts/sign-in/finish", { method: "POST", body: { connectorId: current.connectorId, address: address().trim() } });
+    }, `Signed in to ${documentKindNames[current.provider]}.`);
+    if (ok) {
+      signing.set(undefined);
+      address.set("");
+    }
+    resource.refresh();
+  }
+  function signedIn() {
+    signing.set(undefined);
+    address.set("");
+    resource.refresh();
+  }
   const shown = () => documentKinds.filter(kind => secretKinds.includes(kind) || signIn().includes(kind) || accounts()?.some(account => account.provider === kind));
   async function remove(provider: DocumentKind, name: string) {
     if (action.busy()) return;
     if (!await confirm({ title: `Disconnect ${documentKindNames[provider]}`, destructive: true, confirmLabel: "Disconnect",
-      message: `Disconnect ${documentKindNames[provider]} (${name})? Its secret is deleted from the server, and sessions you own can no longer read the workspaces' ${documentKindNames[provider]} sources.` })) return;
+      message: `Disconnect ${documentKindNames[provider]} (${name})? Its secret is deleted from your host, and sessions you own can no longer read the workspaces' ${documentKindNames[provider]} sources.` })) return;
     void action.run(async () => {
       await session().api(`/api/source-accounts/${provider}`, { method: "DELETE" });
       resource.refresh();
@@ -438,9 +418,9 @@ function DocumentAccountsGroup() {
                   hint={account() ? `${account()!.name}${account()!.method === "oauth" ? " · signed in" : ""}` : "Not connected"}
                   trailing={<>
                     <If when={account()}><Badge tone="success">Connected</Badge></If>
-                    <If when={oauth() && opensServerPages}>
-                      <Button small variant={account() ? "ghost" : "outline"} label={account() ? "Sign in again" : "Sign in"}
-                        onPress={() => openServerLink(`/api/source-accounts/${provider()}/oauth/start`)} />
+                    <If when={oauth()}>
+                      <Button small variant={account() ? "ghost" : "outline"} label={account() ? "Sign in again" : "Sign in"} disabled={action.busy()}
+                        testID={`document-sign-in-${provider()}`} onPress={() => void startSignIn(provider())} />
                     </If>
                     <If when={paste()}>
                       <Button small variant={account() || oauth() ? "ghost" : "outline"} disabled={action.busy()} label={oauth() ? "Paste secret" : account() ? "Replace" : "Connect"}
@@ -454,8 +434,31 @@ function DocumentAccountsGroup() {
             }}
           </Each>
         </ResourceState>
-        <If when={!opensServerPages && signIn().length > 0}>
-          <CardBody><Note>Providers you sign in to (Dropbox, OneDrive, Tencent Docs) connect from Pikibun on the web.</Note></CardBody>
+        <If when={signing()}>
+          {current => (
+            <CardBody>
+              <View testID="document-sign-in" style={{ gap: 8 }}>
+                <Banner tone="info" title={`Signing in to ${documentKindNames[current().provider]} on ${current().connectorName}`}
+                  actions={<>
+                    <Button small variant="ghost" label="Cancel" disabled={action.busy()} onPress={() => { signing.set(undefined); address.set(""); }} />
+                    <Button small variant="outline" label="Done" disabled={action.busy()} onPress={signedIn} />
+                  </>}>
+                  {`Finish signing in in your browser. Its last page goes to ${current().redirect} on ${current().connectorName}: where that page says you're signed in, press Done. Where it couldn't load, because your browser runs on another device, paste its whole address below.`}
+                </Banner>
+                <Field label="Address">
+                  <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                    <TextField testID="document-sign-in-address" flex monospace value={address()} onChange={value => address.set(value)} disabled={action.busy()}
+                      placeholder="http://127.0.0.1:…" autoCapitalize="none" autoCorrect={false} maxLength={4096} onSubmit={() => void finishSignIn()} />
+                    <Button small variant="primary" label="Finish" testID="document-sign-in-finish" disabled={action.busy() || !address().trim()} onPress={() => void finishSignIn()} />
+                  </View>
+                </Field>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <View style={{ flex: 1 }}><Small>No browser opened? Copy this link into one. It works for 10 minutes.</Small></View>
+                  <CopyButton value={current().url} label="Copy link" />
+                </View>
+              </View>
+            </CardBody>
+          )}
         </If>
         <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
       </Card>
@@ -504,7 +507,7 @@ export function ConnectDocumentSheet(props: {
       <If when={props.provider}>
         {provider => (
           <>
-            <Note>{`${setup[provider()]} Pikibun verifies it with ${name()}, then encrypts it on the server.`}</Note>
+            <Note>{`${setup[provider()]} Pikibun verifies it with ${name()}, then it's kept encrypted on ${props.save ? "the host that keeps it" : "your host"}.`}</Note>
             <If when={props.save}><Note>This is the workspace's connection: every member's sessions read the sources set to it with it. Share with it only what the workspace should read.</Note></If>
             <If when={provider() === "notion"}>
               <Field label="Internal integration secret"><TextField value={secret()} onChange={value => secret.set(value)} disabled={action.busy()} masked placeholder="ntn_…" /></Field>
@@ -536,8 +539,8 @@ export function ConnectedAccountsSection() {
       info={<View style={{ gap: 8 }}>
         <Note>Sessions you own work on the workspaces' sources with your own accounts here, through Pikibun.</Note>
         <Note>{gitAccountsInfo}</Note>
-        <Note>Documents are read with your own connections: sign in to a provider, or for Notion, Google Drive and Feishu/Lark paste a secret. Their tokens and secrets are encrypted on the server, refreshed there, and never sent to any host, yours included. Each provider lets its connection read only what you share with it, and sessions read only what lies under the workspace's sources.</Note>
-        <Note>Remote MCP servers: sign in to one once here, with OAuth, a token, a username and password or a header, and use it in the workspaces you choose. A workspace uses it only where its server signs in with each member's own account, and only for requests you send. The sign-in is encrypted on the server and never sent to any host or to any other address.</Note>
+        <Note>Documents are read with your own connections: sign in to a provider, or for Notion, Google Drive and Feishu/Lark paste a secret. Their tokens and secrets are kept encrypted on the host of yours that signed in, refreshed there, and never sent to other people's hosts. Each provider lets its connection read only what you share with it, and sessions read only what lies under the workspace's sources.</Note>
+        <Note>Remote MCP servers: sign in to one once here, with OAuth, a token, a username and password or a header, and use it in the workspaces you choose. A workspace uses it only where its server signs in with each member's own account, and only for requests you send. The sign-in is kept encrypted on your host and never sent to other people's hosts or to any other address.</Note>
         <Note>Connecting an account doesn't change how you sign in; viewing a session, sharing a host or publishing an agent never grants access to your accounts.</Note>
       </View>}>
       <View style={{ gap: 24 }}>

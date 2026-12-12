@@ -1,7 +1,12 @@
-export type MediaKind = "image" | "video" | "audio";
+export type MediaKind = "image" | "video" | "audio" | "model";
 
 export interface MediaType {
   kind: MediaKind;
+  mimeType: string;
+}
+
+export interface MediaLinkType {
+  kind: MediaKind | "companion";
   mimeType: string;
 }
 
@@ -24,19 +29,82 @@ const mediaTypes: Readonly<Record<string, MediaType>> = Object.freeze({
   oga: { kind: "audio", mimeType: "audio/ogg" },
   opus: { kind: "audio", mimeType: "audio/ogg" },
   flac: { kind: "audio", mimeType: "audio/flac" },
+  glb: { kind: "model", mimeType: "model/gltf-binary" },
+  gltf: { kind: "model", mimeType: "model/gltf+json" },
+  obj: { kind: "model", mimeType: "model/obj" },
+  fbx: { kind: "model", mimeType: "application/octet-stream" },
+  stl: { kind: "model", mimeType: "model/stl" },
+  ply: { kind: "model", mimeType: "application/octet-stream" },
+  dae: { kind: "model", mimeType: "model/vnd.collada+xml" },
+  "3mf": { kind: "model", mimeType: "model/3mf" },
+  usdz: { kind: "model", mimeType: "model/vnd.usdz+zip" },
+  "3ds": { kind: "model", mimeType: "application/octet-stream" },
+  wrl: { kind: "model", mimeType: "model/vrml" },
 });
+
+const companionTypes: Readonly<Record<string, MediaLinkType>> = Object.freeze({
+  bin: { kind: "companion", mimeType: "application/octet-stream" },
+  mtl: { kind: "companion", mimeType: "text/plain" },
+  tga: { kind: "companion", mimeType: "image/x-tga" },
+  bmp: { kind: "companion", mimeType: "image/bmp" },
+  ktx2: { kind: "companion", mimeType: "image/ktx2" },
+});
+
+export const modelFormats = Object.freeze(Object.keys(mediaTypes).filter(extension => mediaTypes[extension]!.kind === "model"));
 
 export const mediaLimits = {
   chunkBytes: 1024 * 1024,
   linkSeconds: 60 * 60,
   pathLength: 1024,
+  fileBytes: 256 * 1024 * 1024,
+  keptBytes: 512 * 1024 * 1024,
+  parts: 4,
 } as const;
 
-export function mediaType(path: string): MediaType | undefined {
+function extensionOf(path: string): string | undefined {
   const name = path.split("/").at(-1) ?? "";
   const dot = name.lastIndexOf(".");
-  if (dot <= 0) return undefined;
-  return mediaTypes[name.slice(dot + 1).toLowerCase()];
+  return dot <= 0 ? undefined : name.slice(dot + 1).toLowerCase();
+}
+
+export function mediaType(path: string): MediaType | undefined {
+  const extension = extensionOf(path);
+  return extension === undefined ? undefined : mediaTypes[extension];
+}
+
+export function mediaLinkType(path: string): MediaLinkType | undefined {
+  const extension = extensionOf(path);
+  return extension === undefined ? undefined : mediaTypes[extension] ?? companionTypes[extension];
+}
+
+export function modelResourcePaths(modelPath: string, uri: string): string[] {
+  const reference = uri.trim();
+  if (!reference || reference.length > mediaLimits.pathLength || /^[a-z][a-z0-9+.-]+:/i.test(reference) || reference.startsWith("//")
+    || /[\x00-\x1f\x7f]/.test(reference)) return [];
+  let decoded = reference;
+  try { decoded = decodeURIComponent(reference); } catch { }
+  const slashed = decoded.replace(/\\/g, "/").split(/[?#]/)[0]!;
+  const folder = modelPath.split("/").slice(0, -1);
+  const candidates: string[] = [];
+  const add = (parts: string[]) => {
+    const out: string[] = [];
+    for (const part of parts) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") {
+        if (!out.length) return;
+        out.pop();
+      } else out.push(part);
+    }
+    const path = out.join("/");
+    if (path && path.length <= mediaLimits.pathLength && mediaLinkType(path) && !candidates.includes(path)) candidates.push(path);
+  };
+  if (!/^([a-z]:)?\//i.test(slashed)) add([...folder, ...slashed.split("/")]);
+  const base = slashed.split("/").at(-1) ?? "";
+  if (base) {
+    add([...folder, base]);
+    add([...folder, "textures", base]);
+  }
+  return candidates;
 }
 
 export function worktreeMediaPath(value: string): string | undefined {

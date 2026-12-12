@@ -11,12 +11,14 @@ import { createRegistry, defineDoc, Harness, type Storage } from "@earendil-work
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { signToken, sha256 } from "../packages/shared/src/crypto.js";
+import { sha256 } from "../packages/shared/src/crypto.js";
+import { signToken } from "./helpers/tickets.js";
 import type { OperationRecord, RunnerBinding, RunnerTicket, RunnerAction, Permission, AuthorizationRequest, SessionView } from "../packages/shared/src/types.js";
 import { applyViewPatch, isRevision, type SessionViewPatch } from "../packages/shared/src/view-patch.js";
 import type { RestoreDescriptor, RestoreInput } from "../packages/shared/src/connector.js";
-import { RunnerError, assertId, requestKey, stableJson, validateBinding, validateOperation, verifyRunnerTicket } from "../apps/runner/src/protocol.js";
-import { RunnerService, createRunnerApp } from "../apps/runner/src/server.js";
+import { RunnerError, assertId, requestKey, stableJson, validateBinding, validateOperation } from "../apps/runner/src/protocol.js";
+import { RunnerService } from "../apps/runner/src/server.js";
+import { createRunnerApp } from "./helpers/runner-app.js";
 import { RunnerSession } from "../apps/runner/src/session.js";
 import type { HostCommandPolicy } from "../apps/runner/src/session/host-commands.js";
 import { commandLimits, type CommandLimits } from "../apps/runner/src/host-config.js";
@@ -72,19 +74,6 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   t.after(async () => { await service.close(); await rm(directory, { recursive: true, force: true }); });
   return { directory, service, grants };
 }
-
-test("signed runner tickets bind action, body, audience, owner/session and expiry", async () => {
-  const body = JSON.stringify({ content: "TEST_IDENTITY", requestId: "a" });
-  const claims = await ticket("session-a", "submit", "test:alice", body);
-  const token = await signToken(claims, SECRET);
-  assert.deepEqual(await verifyRunnerTicket(token, SECRET, "submit", "session-a", body), claims);
-  await assert.rejects(verifyRunnerTicket(token, SECRET, "ask", "session-a", body));
-  await assert.rejects(verifyRunnerTicket(token, SECRET, "submit", "session-b", body));
-  await assert.rejects(verifyRunnerTicket(token, SECRET, "submit", "session-a", `${body} `));
-  await assert.rejects(verifyRunnerTicket(token, SECRET, "submit", "session-a", body, (claims.exp + 1) * 1000));
-  const wrongAud = await signToken({ ...claims, aud: "worker" }, SECRET);
-  await assert.rejects(verifyRunnerTicket(wrongAud, SECRET, "submit", "session-a", body));
-});
 
 test("path IDs, exact operations and composite dedup keys cannot collide", async () => {
   for (const value of ["../escape", "a/b", "a%2fb", "", ".", "x\\y"]) assert.throws(() => assertId(value));
@@ -580,7 +569,7 @@ test("in the private workspace, the host owner's session on the host asks them f
   await send("elsewhere", "echo \"askpass=${SUDO_ASKPASS:-none}\"");
   await idle(session);
   assert.match((await ranCommands(session)).at(-1)!.result ?? "", /askpass=none/, "outside the private workspace commands get no helper");
-  await assert.rejects(answer("test:alice", { id: "anything", password: "hunter2" }), /private workspace/);
+  await assert.rejects(answer("test:alice", { id: "anything", password: "hunter2" }), /personal sessions/);
   assert.deepEqual(await answer("test:alice", { id: "anything", decline: true }), { answered: false }, "a decline is taken, and finds no prompt");
   assert.doesNotMatch((session as unknown as { agentInstructions(mode: string): string }).agentInstructions("write"), /sudo -A/);
 });
@@ -877,13 +866,13 @@ test("the view tells how full the shared conversation's context window is, and w
   } });
   const id = "context-session";
   const session = await service.provision(binding(id), await ticket(id, "create"));
-  assert.deepEqual((await session.view()).context, { tokens: 0, window: 200_000, compactsAt: 200_000 - 16_384 });
+  assert.deepEqual((await session.view()).context, { tokens: 0, window: 200_000, compactsAt: 200_000 - 16_384 - 32_768 });
   await session.submit(await ticket(id, "submit"), { content: "x".repeat(4000), requestId: "long" }, "write");
   await idle(session);
   const after = (await session.view()).context;
   assert.ok(after && after.tokens >= 1000, `about 4 characters a token, or the provider's count: ${JSON.stringify(after)}`);
   assert.equal(after.window, 200_000);
-  assert.equal(after.compactsAt, 200_000 - 16_384);
+  assert.equal(after.compactsAt, 200_000 - 16_384 - 32_768);
 });
 
 test("the view tells what the session spent, from pi-durable's usage, and its last request's prompt", hostMode, async t => {
