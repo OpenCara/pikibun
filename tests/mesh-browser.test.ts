@@ -360,7 +360,8 @@ test("a browser's key asks its person's hosts only for the own actions a browser
   for (const action of meshOwnActions.filter(item => !browserMayAsk(item))) {
     await assert.rejects(asked(tab, action, { id: "0".repeat(16) }), refused(403, new RegExp(`for "${action}": use the app or one of your hosts$`)), action);
   }
-  const fromBrowser = await asked(tab, "preferences", { preferences: { theme: "dark" } });
+  await tab.setPreferences({ theme: "dark" });
+  const fromBrowser = await asked(tab, "preferences", { preferences: await tab.logs.preferences.kept(laptop.person) });
   assert.equal(fromBrowser.status, 200, JSON.stringify(fromBrowser.body));
   for (const action of ["host", "backups", "notify-config"] as const) {
     const answer = await asked(tab, action).then(said => JSON.stringify(said), (error: unknown) => (error instanceof Error ? error.message : String(error)));
