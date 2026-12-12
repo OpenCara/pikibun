@@ -38,7 +38,7 @@ The app never sends the token itself: it asks the host to prove that it knows it
 
 ## Models
 
-A host offers the models matched by `enabledModels` in Pi's `settings.json` (the same patterns Pi uses for model cycling, such as `"anthropic/*"`), or every authenticated Pi model when that list is unset; `--model PROVIDER/MODEL` (repeatable) overrides both. A host offers at most 200 models. Each model starts at the reasoning level Pi gives it. If Pi's `models.json` is invalid (a typo such as `"contextWindow": "32000"`), the host starts without that file's models and prints `Pi's models.json error:` with the reason, as Pi does.
+A host offers the models matched by `enabledModels` in Pi's `settings.json` (the same patterns Pi uses for model cycling, such as `"anthropic/*"`), or every authenticated Pi model when that list is unset; `--model PROVIDER/MODEL` (repeatable) overrides both. A host offers at most 200 models. Each model starts at the reasoning level Pi gives it. A model Pi labels shows the label after its name, as Pi's `/model` does, such as `Qwen3.8 (preset)` beside `Qwen3.8 (hf cache)` and `Qwen3.8 0.6B (draft for qwen3.8)` for llama.cpp's copies of one model. If Pi's `models.json` is invalid (a typo such as `"contextWindow": "32000"`), the host starts without that file's models and prints `Pi's models.json error:` with the reason, as Pi does.
 
 You can turn a model off without touching Pi: under **Settings → Hosts →** the host **→ Models**, or `pikibun mesh model PROVIDER/MODEL off` on the host. A model that is off is offered to nobody, and no session starts on it; a message already running on it runs to its end. The setting stays with the host until you turn the model on again.
 

@@ -335,9 +335,13 @@ test("a confined process speaks over a pipe the connector reads itself: what isn
 test("the connector takes an extension process's answer only in the protocol's shape, whatever channel it came on", () => {
   for (const bad of [null, 1, "x", [], { warn: null }, { warn: { source: 1, message: "m" } }, { id: "1" }, { id: 1.5 }, { id: 1, error: {} },
     { id: 1, handlers: [1] }, { id: 1, tools: {} }, { id: 1, tools: [{ name: "a", description: "b" }] }, { id: 1, tools: [{ name: "a", description: "b", parameters: {}, promptGuidelines: "x" }] },
-    { id: 1, toolsSignature: 2 }]) {
+    { id: 1, toolsSignature: 2 }, { id: 1, tools: [{ name: "a", description: "b", parameters: {}, namespace: "lab" }] },
+    { id: 1, tools: [{ name: "a", description: "b", parameters: {}, namespace: { name: "lab" } }] },
+    { id: 1, tools: [{ name: "a", description: "b", parameters: {}, namespace: { name: "lab", description: "Lab.", instructions: 1 } }] }]) {
     assert.equal(replyOf(bad), undefined, JSON.stringify(bad));
   }
+  const declared = { name: "a", description: "b", parameters: {}, namespace: { name: "lab", description: "Lab.", instructions: "Use it." } };
+  assert.deepEqual(replyOf({ id: 4, tools: [declared] }), { id: 4, value: undefined, tools: [declared] }, "a tool's own namespace crosses from the extension's process");
   assert.deepEqual(replyOf({ warn: { source: "", message: "m", extra: 1 } }), { warn: { source: "", message: "m" } });
   assert.deepEqual(replyOf({ id: 2, value: { any: "thing" }, handlers: ["input"], tools: [{ name: "a", description: "b", parameters: {} }], toolsSignature: "s", other: 1 }),
     { id: 2, value: { any: "thing" }, handlers: ["input"], tools: [{ name: "a", description: "b", parameters: {} }], toolsSignature: "s" });

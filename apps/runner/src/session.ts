@@ -36,6 +36,7 @@ import { SudoPrompts } from "./sudo-prompts.js";
 import { parseSudoAnswer } from "../../../packages/shared/src/sudo.js";
 import { renamedToolsHook } from "./session/renamed-tools.js";
 import { namespaceExtensions, selectedNamespaces, toolNamespaces, WORKSPACE_TOOLS } from "./session/namespaces.js";
+import { modelSection } from "./session/model-section.js";
 import { CacheWarmers, cachedSettings, rememberRequests, sessionWarming } from "./session/cache-warming.js";
 import { ProviderReleases, sessionReleases } from "./session/provider-release.js";
 import { defaultCacheWarmingMode, type SessionCacheWarming } from "../../../packages/shared/src/cache-warming.js";
@@ -789,7 +790,8 @@ export class RunnerSession {
       report: error => process.stderr.write(`Session ${this.binding.session.id}: cache warming failed: ${String(error instanceof Error ? error.message : error).replace(/[\x00-\x1f]/g, " ").slice(0, 500)}\n`),
     }), ended: id => releases.touch(id) });
     this.#warmers = warmers;
-    const extension = defineExtension({ name: WORKSPACE_TOOLS, tools: this.tools, hooks: [renamedToolsHook(), warmers.hooks(), ...releases.hooks()] });
+    const extension = defineExtension({ name: WORKSPACE_TOOLS, tools: this.tools, sections: [modelSection((provider, modelId) => this.models?.getModel(provider, modelId))],
+      hooks: [renamedToolsHook(), warmers.hooks(), ...releases.hooks()] });
     this.#extension = extension;
     registry.install(extension);
     registry.install(fitImagesExtension);

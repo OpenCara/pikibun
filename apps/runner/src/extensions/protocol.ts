@@ -8,6 +8,7 @@ export interface ExtensionToolDescription {
   executionMode?: "sequential" | "parallel";
   promptSnippet?: string;
   promptGuidelines?: string[];
+  namespace?: { name: string; description: string; instructions?: string };
 }
 
 export interface ExtensionCommandDescription {
