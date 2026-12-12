@@ -23,7 +23,7 @@ import { LogStore } from "../../shared/src/mesh-log-store";
 import { JOIN_REQUESTS_SETTING, MeshLogs, type Announced, type AskedToJoin, type KeptWorkspace, type Member, type Restored, type WaitingRequest } from "../../shared/src/mesh-logs";
 import { ConsoleCore } from "../../shared/src/mesh-console-core";
 import type { ConsoleNetwork } from "../../shared/src/mesh-console";
-import type { PeerState } from "../../shared/src/mesh-peers";
+import { peerTurnedOff, type PeerState } from "../../shared/src/mesh-peers";
 import { openBackup, sealBackup, type PersonBackup } from "../../shared/src/mesh-backup";
 import { parseKeptPreferences, preferenceValues, type Preferences } from "../../shared/src/mesh-preferences";
 import type { MeshKeep, MeshStorage } from "../../shared/src/mesh-storage";
@@ -61,6 +61,7 @@ export interface MeshClientOptions {
   relays?: MeshRelays;
   relayPlace?: RelayPlace;
   followRelaysMs?: number;
+  relayChangeMs?: number;
   fixedRelays?: boolean;
   bind?: string;
   here?: false | { port?: number; ports?: number; ask?: NearbyAsk; timeoutMs?: number };
@@ -188,7 +189,8 @@ export class MeshClient {
     const browser = options.kind === "browser";
     return {
       own, place: options.relayPlace ?? (browser ? { browser: true } : {}),
-      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(browser ? {} : { probe: (url: string) => relayAnswers(url) }),
+      ...(options.followRelaysMs ? { everyMs: options.followRelaysMs } : {}), ...(options.relayChangeMs === undefined ? {} : { changeMs: options.relayChangeMs }),
+      ...(browser ? {} : { probe: (url: string) => relayAnswers(url) }),
       ...(browser || PIKIBUN_RELAY_TOKEN ? {} : { keep: options.storage.keep }),
       report,
     };
@@ -676,7 +678,7 @@ export class MeshClient {
       const user = await this.logs.store.user(member);
       const owner = user?.settings.name;
       for (const device of user?.devices ?? []) {
-        if (device.kind !== "host") continue;
+        if (device.kind !== "host" || peerTurnedOff(state, member, device.key)) continue;
         const offer = hostOffer(state, member, device.key);
         hosts.push({
           device: device.key, name: device.name, person: member, ...(typeof owner === "string" ? { owner } : {}), ...(device.address ? { address: device.address } : {}), yours: member === person,
