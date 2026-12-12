@@ -49,6 +49,7 @@ export interface HostDescription {
   extensions?: HostExtensionsReport;
   extensionModels?: true;
   modelCalls?: true;
+  extensionFileWorkspaces?: true;
 }
 
 export interface HostFacet {

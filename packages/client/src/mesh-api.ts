@@ -1016,6 +1016,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           hostCommands: true, hostGrants: true, hostSessionGrants: true, unboundedShellGrants: true, fakeIpTunnels: true, ...(sandboxed ? { ownerHostSessions: true } : {}),
           builtinExtensions: true, ...(said.extensions && typeof said.extensions === "object" ? { extensions: true, requiredExtensions: true } : {}),
           ...(said.extensionModels === true ? { extensionModels: true } : {}), ...(said.modelCalls === true ? { modelCalls: true } : {}),
+          ...(said.extensionFileWorkspaces === true ? { extensionFileWorkspaces: true } : {}),
           hostMigration: sandboxed && said.platform === "linux" },
       };
     }));
@@ -1036,7 +1037,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       let said: Record<string, unknown>;
       try { said = await ownAsk(host, "credentials"); }
       catch (error) {
-        if (!(error instanceof ApiError)) throw error;
+        if (!(error instanceof ApiError) || (client.logs.kind === "browser" && error.status === 403)) throw error;
         unreachable.push(host.name);
         return;
       }

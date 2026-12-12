@@ -482,6 +482,7 @@ test("a host keeps its own settings, and changes them and its models for its per
   assert.equal(first.capabilities.fakeIpTunnels, true, "its owner can trust a fake-IP proxy, which its MCP servers are reached through");
   assert.deepEqual([first.capabilities.extensions, first.capabilities.builtinExtensions, first.capabilities.requiredExtensions, first.capabilities.extensionModels, first.capabilities.modelCalls],
     [true, true, true, true, undefined], "it runs extensions, and its owner can let one provide its models, which the app then offers to tick; with no model registry, none calls its models");
+  assert.equal(first.capabilities.extensionFileWorkspaces, true, "it takes the workspaces a shared file goes to, so the app may write them");
   assert.deepEqual([first.config!.commandTimeoutSeconds, first.config!.builtinExtensions, first.config!.repositoryCache, first.config!.cacheWarming], [3600, ["pi:tool-search"], "off", true],
     "a host that was told nothing has the settings a new host had");
   assert.deepEqual([first.models.map(model => model.modelId), first.disabledModels], [["faux-1", "faux-2"], []]);
@@ -1456,6 +1457,11 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
   const listed = await ana.api<{ accounts: { id: string; login: string; hosts: string[] }[] }>("/api/git/accounts");
   assert.deepEqual(listed.accounts.map(item => [item.id, item.login, item.hosts]), [[made.id, "ada", [mine.device]]]);
   assert.ok(!JSON.stringify(listed).includes(token));
+  const tab = await app(t, "Ana's browser", memoryStorage(), { kind: "browser", device: await newBrowserKey() });
+  await tab.client.enrol(await mine.logs.enrolCode("browser"));
+  await until(async () => { await tab.client.sync(); return tab.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the browser knowing where its person's host is reached");
+  await assert.rejects(tab.api("/api/git/accounts"), refused(403, "refused", /"credentials": use the app or one of your hosts$/),
+    "a browser is told that its person's tokens aren't a browser's to see, rather than that their hosts are unreachable");
   await assert.rejects(post(bo.api, "/api/git/accounts", { provider: "github", token, connectorId: mine.device }), refused(409, "no_host"), "nobody keeps a token on another person's host");
 
   const real = globalThis.fetch;

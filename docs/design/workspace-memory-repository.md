@@ -43,16 +43,30 @@ every session's host reads.
    the fetch names that full ref (`refs/heads/<branch>`), and what was read is held under the commit fetched. The token
    reaches Git as a header in its environment, as the host's other reads of a repository do
    ([`remote-refs.ts`](../../apps/runner/src/mesh/remote-refs.ts)), and never a file. While a read fails, sessions use
-   what their host read last and the host reports the failure, as with a database that is off.
+   what their host read last and the host reports the failure, as with a database that is off (but for another
+   member's sessions with nothing lent to read with: decision 4).
 
-4. **Whose access reads it.** The host's person's credential for that repository (one they keep, the host's own Git
-   credentials where they turned those on), and none where they have none, which reads a public repository. The two
-   files then reach every session the host runs in the workspace, another member's too: that is what an owner or
-   admin chose by naming the repository, as the database's memory reaches every member. The memory tool's own read
-   uses the credential that serves the session's owner, as their clone would. **Not built**: a host with no
-   credential for a private repository asking another member's host to read it (the call through another host that
+4. **Whose access reads it: the one that serves the session's owner, as their clone would.** A host holds two
+   answers for a workspace, keyed by the workspace and by whose sessions they are for (`#memoryKey`):
+   - for its person's own sessions, read with their credential for that repository (one they keep, or the host's
+     own Git credentials where they turned those on), or with none where they have none, which reads a public
+     repository;
+   - for the other members' sessions it runs, read only with a credential its person lent the workspace, or with
+     none, as anyone reads. It is read only on a host shared with the workspace, since no other host runs them.
+
+   That is the rule of [credentials](mesh-credentials.md#who-it-serves) (`#credentialFor`), which the memory tool's
+   `read` follows too, so a session's prompt and its tool agree. Both answers cross to the session in the
+   workspace's answer (`WorkspaceExtensionsAnswer`), as `memory` and `membersMemory`; a session takes `memory` where
+   its owner is its host's person (`connectorOwnerId`) and `membersMemory` otherwise, so what the person's unlent
+   token read never reaches another member's prompt. Where nothing lent reads a private repository, another
+   member's session gets no memory, and the host reports no failure: nothing is wrong with it. The database's memory
+   is the same for both. Why not one answer for every session: the one who names the repository (an owner or
+   admin) and the one whose access reads it (the host's person) are different people, and a person who shares a host
+   agreed to run sessions that read as anyone reads
+   ([#735](https://github.com/OpenCara/pikibun/issues/735)). **Not built**: a host with no credential for a
+   private repository asking another member's host to read it (the call through another host that
    [credentials](mesh-credentials.md#a-call-through-another-host) describes for Git). Such a host's sessions get no
-   memory, and the failure says why.
+   memory, and for its person's own sessions the failure says why.
 
 5. **Changed by pull request; the memory tool only reads.** In the database, agents propose notes and owners and
    admins keep them (decision 2 of [the design](workspace-memory.md#decisions)). In a repository, a pull request is
@@ -90,7 +104,12 @@ every session's host reads.
   and a file over a megabyte read as empty, an unchanged commit not fetched again and a moved one fetched; the
   prompt's text and its parsing; and a host that gives its sessions the files once the workspace names the
   repository, answers the memory tool's `read` with them, refuses the other actions, and has no memory once the
-  repository is no longer the workspace's.
+  repository is no longer the workspace's. A host whose person keeps a credential that reads the repository: its
+  person's sessions get the files; another member's session on it, once it is shared, gets none, and its memory
+  tool fails as anyone's read does, with no failure reported; lent to the workspace, the credential reads for both,
+  the prompt and the tool; withdrawn, it reads for the other members no more.
+- `tests/runner-session-parts.test.ts`: a session takes `memory` where its owner is its host's person, and
+  `membersMemory` otherwise, including where the host's person isn't known.
 - `tests/mesh-sessions.test.ts`: the setting's default, what it refuses and what it reads back.
 - `apps/nsh/tests/settings.test.tsx`: choosing a repository, a branch and a folder, a folder refused, and going
   back to the database; the page showing where the files are instead of the editor and the notes.

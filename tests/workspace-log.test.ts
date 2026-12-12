@@ -4,7 +4,7 @@ import { publicKeyOf } from "../packages/shared/src/identity.js";
 import { settingLimits, type Vouching } from "../packages/shared/src/log-rules.js";
 import { buildLogGraph, logLimits, LogTooLarge, operationId, parseOperation, signOperation, verifyOperation, type LogEntry, type LogOperation } from "../packages/shared/src/mesh-log.js";
 import {
-  judgeWorkspace, parseWorkspaceAction, resolveWorkspace, successorFounding, UnknownRules, workspaceLog, WORKSPACE_RULES,
+  judgeWorkspace, parseWorkspaceAction, resolveWorkspace, successorFounding, UnknownRules, workspaceLog, workspaceQuota, WORKSPACE_RULES,
   type MemberRole, type WorkspaceAction, type WorkspaceFounding,
 } from "../packages/shared/src/workspace-log.js";
 import { generator, padded, shuffle, UnsignedLog } from "./helpers/logs.js";
@@ -56,9 +56,45 @@ test("a founding operation names the founder, who is the first owner, and may ca
   const handed = await Workspace.found(olga, {}, fay);
   assert.deepEqual(handed.state().roles, { [olga]: "owner" }, "whoever signs a founding operation gets nothing by it: the founder it names does");
 
-  const newer = await Workspace.found(fay, { rules: 2 });
-  assert.throws(() => newer.state(), (error: unknown) => error instanceof UnknownRules && error.rules === 2);
+  const newer = await Workspace.found(fay, { rules: 3 });
+  assert.throws(() => newer.state(), (error: unknown) => error instanceof UnknownRules && error.rules === 3);
   assert.throws(() => resolve(plain.log, []), /founding operation is missing/);
+});
+
+test("rules 2 limit what one member signs of offers and changes to their own role; owners' and admins' management has no limit, and rules 1 none at all", async () => {
+  const offers = async (team: Workspace, actor: string, count: number, device = laptop) => {
+    const ids: string[] = [];
+    for (let at = 0; at < count; at++) ids.push(await team.act(actor, { type: "offer", name: "skill.notes", value: { at } }, undefined, device));
+    return ids;
+  };
+  const team = await Workspace.found(fay, { rules: 2, roles: { [vic]: "viewer", [max]: "member", [ada]: "admin" } });
+  const forged = await offers(team, vic, 3, page);
+  const judged = () => judgeWorkspace(team.log, team.entries, noBrowsers);
+  const made = await offers(team, vic, workspaceQuota.offers + 1);
+  let now = judged();
+  const refused = new Map(now.state.refused.map(refusal => [refusal.id, refusal.reason]));
+  assert.ok(forged.every(id => refused.get(id) === "device"));
+  assert.ok(made.slice(0, -1).every(id => now.counted.has(id)), "a key that isn't the member's uses none of their limit");
+  assert.equal(refused.get(made.at(-1)!), "quota", "one offer past the limit is refused");
+  assert.equal(now.state.rules, 2);
+
+  const lowered: string[] = [];
+  for (let at = 0; at <= workspaceQuota.ownRoles; at++) lowered.push(await team.role(max, max, at % 2 ? "viewer" : "member"));
+  now = judged();
+  assert.ok(lowered.slice(0, -1).every(id => now.counted.has(id)));
+  assert.equal(now.state.refused.find(refusal => refusal.id === lowered.at(-1))?.reason, "quota", "nor can a member fill the log with changes to their own role");
+
+  const managed: string[] = [];
+  for (let at = 0; at < 2 * workspaceQuota.ownRoles; at++) managed.push(await team.role(ada, eve, at % 2 ? "viewer" : "member"));
+  for (let at = 0; at < 3; at++) managed.push(await team.act(fay, { type: "name", name: `Team ${at}` }));
+  managed.push(await team.role(fay, vic, "none"));
+  now = judged();
+  assert.ok(managed.every(id => now.counted.has(id)), "an owner or admin managing the workspace is never limited");
+  assert.equal(now.state.roles[vic], undefined, "so an owner can always remove the member who filled their share");
+
+  const older = await Workspace.found(fay, { roles: { [vic]: "viewer" } });
+  const before = await offers(older, vic, workspaceQuota.offers + 1);
+  assert.ok(before.every(id => judgeWorkspace(older.log, older.entries, everyone).counted.has(id)), "rules 1 judge exactly as before");
 });
 
 test("nobody changes an equal or a senior: owners appoint admins, admins manage the roles below theirs, and the founder is fixed", async () => {

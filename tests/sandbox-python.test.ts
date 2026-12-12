@@ -8,6 +8,7 @@ import { GIT_LFS_PATHS, HELPER, MIRROR_ROOT } from "../apps/runner/src/sandbox.j
 import { BROWSER_DRIVER, DESKTOP_DRIVER, GIT_SHIM, SERVICE_DRIVER } from "../apps/runner/src/sandbox-python.generated.js";
 import { SANDBOX_DESKTOP_DRIVER, SERVICE_MARK } from "../apps/runner/src/session-service.js";
 import { BROWSER_KEPT, BROWSER_OUTPUT, desktopLimits } from "../packages/shared/src/browser.js";
+import { TUNNEL_DESKTOP_COOKIE } from "../apps/runner/src/tunnel-gate.js";
 import { NODE_ENVIRONMENT, nodePrograms } from "../apps/runner/src/node-command.js";
 import { PYTHON_ENVIRONMENT, pythonPrograms } from "../apps/runner/src/python-command.js";
 
@@ -42,6 +43,8 @@ test("the constants the Python programs share with the connector agree", () => {
   assert.match(source("git_shim.py"), new RegExp(`^GIT_LFS_PATHS = \\(${GIT_LFS_PATHS.map(path => `'${path}'`).join(", ")}\\)$`, "m"));
   for (const file of ["service.py", "browser.py"]) assert.match(source(file), new RegExp(`^DESKTOP = '${SANDBOX_DESKTOP_DRIVER}'$`, "m"), file);
   assert.match(source("desktop.py"), new RegExp(`^SIZE_LIMITS = \\(${desktopLimits.minWidth}, ${desktopLimits.minHeight}, ${desktopLimits.maxWidth}, ${desktopLimits.maxHeight}\\)$`, "m"));
+  for (const file of ["desktop.py", "service.py", "browser.py"]) assert.match(source(file), /^SECRET_VARIABLE = 'PIKIBUN_DESKTOP_SECRET'$/m, file);
+  for (const file of ["desktop.py", "browser.py"]) assert.match(source(file), new RegExp(`^SECRET_COOKIE = '${TUNNEL_DESKTOP_COOKIE}'$`, "m"), file);
 });
 
 test("every program compiles with this host's Python", { skip: process.platform === "win32" ? "the programs run in the Linux and macOS sandboxes, and sh names a python3 of its own on Windows" : !python && "python3 is not installed" }, () => {

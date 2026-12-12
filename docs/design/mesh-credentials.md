@@ -60,6 +60,11 @@ The problem it answers: a host where `gh` and Git work, a WSL2 one for instance,
 another member started on the host reads as anyone reads and pushes nowhere, whatever role they have, unless the
 host's person lent the workspace a credential.
 
+What a credential reads for the host follows the same rule where it reaches a session's prompt: a
+[workspace memory kept in a repository](workspace-memory-repository.md) is read once for the host's person's own
+sessions, with their credentials, and once for the other members' sessions on a shared host, with what they lent
+the workspace or with none, and each session gets the answer read for it.
+
 That is narrower than the Pikibun server, where a member's session on someone else's host used the member's own
 account through the server. The mesh has no place to keep the member's token that the host's person can't read
 but the host can use, so a member who wants their own account on a host uses a host of their own.
@@ -68,7 +73,8 @@ but the host can use, so a member who wants their own account on a host uses a h
 
 A host answers one more kind of request, `own`, for the devices of its own person and for nobody else: it reads
 its copy of that person's log, as for a session's request, and a browser's key counts only on a connection that
-proved it.
+proved it, and only for the actions a browser may ask for, none of those below among them
+([what else limits a browser's key](mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
 
 | Action | What |
 |---|---|
@@ -84,7 +90,8 @@ The app's Git accounts (Settings › Profile) ask every host of the person that 
 each credential once with the hosts that keep it. A token typed there goes to the first host the person trusts,
 or the first that is up, or the one the request names.
 
-**Proposed**: any of a person's devices adds and forgets a credential on their hosts, a browser included.
+Any of a person's hosts and apps adds and forgets a credential on their hosts; a browser doesn't (#750), and is
+told to use the app or one of its person's hosts.
 
 ### Signing in to GitHub by a code
 
@@ -219,8 +226,9 @@ GitHub. The Pikibun server did, with the session owner's sign-in; here the sessi
   reviews and review comments, the checks that didn't pass first, bodies cut at 16,000 characters, and the whole
   held to 96 KiB by dropping the oldest. A host remembers what GitHub says didn't change, and asks GitHub
   nothing while a credential's rate limit is used up.
-- **An outcome GitHub didn't confirm is read back**: a merge that did happen is reported as one, and an issue is
-  opened once for a title within a quarter of an hour, counted by the account the credential is.
+- **An outcome GitHub didn't confirm is read back**: a merge that did happen is reported as one, an issue is
+  opened once for a title within a quarter of an hour, counted by the account the credential is, and a comment is
+  looked for on GitHub's clock and isn't posted twice within ten minutes.
 - **Nothing records these on the host beyond the session's own record.** The Pikibun server's audit log isn't
   rebuilt ([where its work goes](mesh.md#where-the-servers-work-goes)).
 
