@@ -71,7 +71,9 @@ restore() {
   fi
   echo "Unpacked in $(( $(seconds) - began )) s."
   rm -f "$archive"
-  if [[ "$exact" == "true" ]]; then
+  if [[ "$exact" == "true" ]] && ! trusted_run; then
+    echo "Not marking $found as used: only runs on main or a tag write to the bucket."
+  elif [[ "$exact" == "true" ]]; then
     if r2 s3api copy-object --bucket "$BUCKET" --key "$found" --copy-source "$BUCKET/$found" --metadata-directive REPLACE --metadata "used=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null; then
       echo "Marked $found as used: the bucket keeps it 14 more days."
     else

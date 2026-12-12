@@ -214,10 +214,13 @@ bucket deletes an object 14 days after it was written. R2's lifecycle rules coun
 the job's own key copies the object onto itself (`copy-object`, inside R2, one write), which starts its 14 days again:
 only a cache no job used for 14 days goes, and "newest" means the one used last. `.github/actions/cargo` restores the
 job's key, or else the newest of its name, and `.github/actions/cargo/save` stores a new one after the build, both through the AWS CLI the
-runners carry (`r2.sh`). The bucket's S3 keys, an API token scoped to that bucket alone, are the secrets
-`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, and reach those two steps alone, never a build's steps, whose build
-scripts could read them, and the save step only on a run that saves; `R2_ENDPOINT` and `R2_BUCKET` are variables. A fork's pull request gets no secrets and
-builds with nothing cached.
+runners carry (`r2.sh`). The bucket has two S3 keys, each an API token scoped to that bucket alone. The write key,
+`R2_WRITE_ACCESS_KEY_ID` and `R2_WRITE_SECRET_ACCESS_KEY`, is a secret of the `rust-cache-write` environment, whose
+deployment branches are `main` and the release tags, so only a run there has it (a job's `environment:` is empty on
+any other run). The read-only key, `R2_READ_ACCESS_KEY_ID` and `R2_READ_SECRET_ACCESS_KEY`, is a repository secret that
+pull requests restore with. The keys reach those two steps alone, never a build's steps, whose build scripts could
+read them, and the save step only the write key on a run that saves; `R2_ENDPOINT` and `R2_BUCKET` are variables. A
+fork's pull request gets no secrets and builds with nothing cached.
 
 huacnlee/cargo collects its own builds after a build, at most once an hour: a project's units unused for a day, and
 older builds of a rebuilt dependency after a day. On a runner "used" meant when the restored cache was saved, and the
