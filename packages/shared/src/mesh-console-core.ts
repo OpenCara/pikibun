@@ -7,7 +7,8 @@ import { meshLink, type MeshLink } from "./mesh-network.js";
 import type { MeshPath } from "./mesh-transport.js";
 import { hostOffer } from "./mesh-offers.js";
 import { mayChangePeer, parsePeerValue, peerSettingKey, peerState, peerStates, type PeerState } from "./mesh-peers.js";
-import { deviceHolder, type DeviceListing, type UserLogState } from "./user-log.js";
+import { workspaceKeys } from "./mesh-holders.js";
+import type { UserLogState } from "./user-log.js";
 import type { MemberRole } from "./workspace-log.js";
 
 const PROBE_TIMEOUT_MS = 5_000;
@@ -168,18 +169,15 @@ export class ConsoleCore {
       const devices: ConsoleNetworkDevice[] = [];
       const users = new Map<string, UserLogState | undefined>();
       for (const member of members) users.set(member.person, await this.logs.store.user(member.person));
-      const listings = new Map<string, DeviceListing[]>();
-      for (const [member, user] of users) {
-        for (const device of user?.devices ?? []) listings.set(device.key, [...listings.get(device.key) ?? [], { person: member, signed: device.signed === true }]);
-      }
+      const keys = await workspaceKeys(state, person => this.logs.store.user(person));
       for (const [member, user] of users) {
         for (const device of user?.devices ?? []) {
           const set = parsePeerValue(state.settings[peerSettingKey(device.key)]);
           const standing = peerState(state, member, device.key);
-          const listed = listings.get(device.key) ?? [];
-          const shared = listed.length > 1 ? listed : undefined;
-          const holder = shared && deviceHolder(shared);
-          const held = !shared || holder === member;
+          const key = keys.get(device.key);
+          const shared = key && key.listings.length > 1 ? key.listings : undefined;
+          const holder = shared && key?.holder;
+          const held = key?.holder === member;
           devices.push({
             device: device.key, name: device.name, kind: device.kind, person: member, changeable: manages && held && mayChangePeer(state, me, browser, member, device.key),
             ...(standing ? { state: standing } : {}), ...(set && !standing ? { set } : {}), ...(shared ? { shared, ...(holder ? { holder } : {}) } : {}),

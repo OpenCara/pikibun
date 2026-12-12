@@ -1,10 +1,10 @@
 # Workspaces as networks, managed in the app
 
 Status: **built**, as the owner confirmed it, on the branch of [the cut-over](mesh.md#the-cut-over)
-(`packages/shared/src/mesh-peers.ts`, `mesh-console-core.ts`, `mesh-console-page.ts`, the join requests in
+(`packages/shared/src/mesh-peers.ts`, `mesh-holders.ts`, `mesh-console-core.ts`, `mesh-console-page.ts`, the join requests in
 `mesh-logs.ts` and `mesh.ts`, the `console` command in `apps/runner/src/mesh/control.ts`, the network's routes in
 `packages/client/src/mesh-api.ts` and the **Network** section of a workspace's page in the app, with
-`tests/mesh-networks.test.ts`). It extends [the console](mesh-console.md), and changes none of
+`tests/mesh-networks.test.ts` and `tests/device-holders.test.ts`). It extends [the console](mesh-console.md), and changes none of
 [the rules](mesh-log.md). [Not built](#not-built) says what is left.
 
 What was asked:
@@ -151,6 +151,21 @@ changes: a log's version can't, and a new kind of operation would need every wor
   (`buildLogGraph`); a founding operation is its own log. So a host's `address` in its person's log shows nothing
   in a log that only lists it. Operations are signed under `pikibun log v1`, which no other signature of a device
   key shares (`pikibun connection v1` proves a connection).
+- **One resolver, over current members.** Which members list a key, whose it is and whether it is off is answered
+  in one place (`workspaceKey` and `workspaceKeys` in `packages/shared/src/mesh-holders.ts`), from the workspace's
+  state and its members' logs: turning a device off or on (`setPeer`, `deviceOwner`), `deviceOff`, which devices
+  read the log and which a host stops pulling from (`#readersOf`), the console's network, a host taking a key for a
+  member's host (`#hostOf`, `apps/runner/src/mesh/sessions.ts`) and the hosts it sends to or lists for a member,
+  the network's link, the devices a host vouches for to a relay (`apps/runner/src/mesh/relay-vouch.ts`) and those
+  the server's console lets through its relay. Only members with a role count: a removed member keeps a grant to
+  the log up to their removal, and hosts keep their log, but their listings name nobody's device, so removing the
+  member who listed someone else's key releases it, as the refusal for a key two members list says. A key is off
+  as its holder's device, and only where it has none (no member lists it once, and it signed in none or several of
+  their logs) by any member who lists it; a key no current member lists at all is judged, for reading the log up to
+  a grant, by its removed lister's own state, so a device turned off before its person was removed stays off
+  (#723). Before, three of these walked different people (roles and grants, or roles only) and the others judged
+  each listing by itself, so the console, `#hostOf` and `setPeer` could disagree, and an admin's own write on an
+  owner's host stopped every host pulling what that host announced.
 - **The network says who lists a key.** The console's networks give each row of a key that more than one member
   lists the members who list it, which of them it has signed for, and whose it is taken as (`shared`, `holder`).
   Only its holder's row can be turned off or on, and only its holder's host is listed as a host. The app's
@@ -227,7 +242,8 @@ someone's device that their own devices didn't approve would hand over the ident
   workspace until one of the listings is gone: a device can't be turned off or on, nor act as a member's host there,
   while two logs claim it and it has signed in neither. A host signs its founding or its address soon after it is
   enrolled, so this is mostly an app, a browser, or a host with no address yet. The refusal names both members and
-  where the key has signed, so the owner or admin removes the right one. Having the enrolled device countersign its
+  where the key has signed, so the owner or admin removes the right one, and removing that member releases the key
+  at once, since a removed member's listing counts for nothing. Having the enrolled device countersign its
   enrolment, in a later rules version of a person's log, would close it for logs founded then (#716).
 
 ## Not built
@@ -243,6 +259,12 @@ someone's device that their own devices didn't approve would hand over the ident
 
 `tests/user-log.test.ts`: a log marks the devices that signed in it, an operation a key signed in its own log
 counts in no other one it is given to, and naming another log breaks its signature.
+`tests/device-holders.test.ts` runs the same keys through every place that asks whose a key is and whether it is
+off (the resolver, `deviceOwner`, `deviceListings`, `deviceOff`, the readers of the log, `#hostOf`'s function and
+the relay's vouching): one member's, a tie unsigned and signed, a removed member's listing that no longer counts,
+a key only a removed member lists, a holder's key off, an admin's own write on the owner's host turning nothing
+off, and a tie off by a lister's write; and a device only removed members list still kept from the log where it
+was turned off.
 `tests/mesh-networks.test.ts`, on one computer with no relay: who outranks whom for a device; an admin turning a
 member's host off, which the owner's host then gives nothing more of the workspace while it gives the others the
 rename, a setting that names a device above its author kept and ignored, an admin's later value that doesn't undo
@@ -253,7 +275,10 @@ fetching the asker's log, a log fetched for a device it doesn't list forgotten, 
 that is refused or expires, sixteen fetches a network in ten minutes, a device two members' logs list taken as
 the one's where its key signed (an admin who lists the owner's host takes nothing from her), as nobody's where it
 signed in neither or in both, with a refusal that names both members and where it signed, and the network's rows
-saying so, a host turned off that a member lets act for them refused the workspace's database as its own person's
+saying so, the admin's host still pulling the owner's changes after her own write on the owner's host, removing
+the member who made a key nobody's releasing it to the one left (the resolver, `deviceOwner`, `#hostOf`'s
+function, the console's row and host, `deviceOff`, the log's readers and the relay's vouching all agreeing, before
+and after it is turned off), a host turned off that a member lets act for them refused the workspace's database as its own person's
 device is, every type of request walked as a turned-off device for its own person and for another, a host that
 says it let the asker into
 another workspace passed over, with that workspace forgotten, and an old link to a workspace handed over refused

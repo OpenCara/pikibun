@@ -12,7 +12,7 @@ import { MeshPreferences } from "./mesh-preferences.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
 import type { MeshKeep } from "./mesh-storage.js";
-import { deviceHolder, deviceNameKey, USER_RULES, userLogLimits, validDeviceName, type DeviceKind, type DeviceListing, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
+import { deviceNameKey, USER_RULES, userLogLimits, validDeviceName, type DeviceKind, type DeviceListing, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
 import { base64url, canonicalJson, fromBase64url } from "./identity.js";
 import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential, extensionOfferName, extensionOfferValue, starterExtensionOffers, workspaceExtensions, type OfferedExtension,
   bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle, mcpOfferName, mcpOfferValue, offeredMcp, type LentMcp,
@@ -30,6 +30,7 @@ import {
 } from "./mesh-workspace.js";
 import { parseNetworkPolicy, type NetworkPolicy } from "./network.js";
 import { mayChangePeer, PEER_OFF, peerSettingKey, peerTurnedOff, peerValue, type PeerState } from "./mesh-peers.js";
+import { heldOn, workspaceKey, workspaceKeys, type WorkspaceKey } from "./mesh-holders.js";
 import { successorFounding, WORKSPACE_RULES, type MemberRole, type OfferAnswer, type WorkspaceLogState, type WorkspaceOffer } from "./workspace-log.js";
 import type { WorkspaceRole } from "./types.js";
 
@@ -161,6 +162,7 @@ export class MeshLogs {
     off: Set<string>;
     views: Map<string, { summary: LogSummary; ids: string[]; only: Set<string> }>;
   }>();
+  readonly #user = (person: string): Promise<UserLogState | undefined> => this.store.user(person);
   readonly #attending = new Map<string, { device: string; logs: Set<string> }>();
   readonly #requesting = new Map<string, Promise<void>>();
   readonly #askerPulls = new Map<string, number[]>();
@@ -291,9 +293,11 @@ export class MeshLogs {
       const devices = new Map<string, { full: boolean; until: string[] }>();
       const off = new Set<string>();
       const state = await this.store.workspace(log);
+      const keys = state ? await workspaceKeys(state, this.#user) : new Map<string, WorkspaceKey>();
       for (const person of state ? new Set([...Object.keys(state.roles), ...Object.keys(state.grants)]) : []) {
         for (const device of (await this.store.user(person))?.devices ?? []) {
-          if (peerTurnedOff(state!, person, device.key)) {
+          const held = keys.get(device.key);
+          if (held ? held.off : peerTurnedOff(state!, person, device.key)) {
             off.add(device.key);
             continue;
           }
@@ -302,6 +306,10 @@ export class MeshLogs {
           if (state!.roles[person]) reader.full = true; else if (state!.grants[person]) reader.until.push(state!.grants[person]!);
           devices.set(listed, reader);
         }
+      }
+      for (const key of off) {
+        devices.delete(listing(key, false));
+        devices.delete(listing(key, true));
       }
       cached = { version: this.store.version, devices, off, views: new Map() };
       this.#readers.set(log, cached);
@@ -1349,17 +1357,12 @@ export class MeshLogs {
     return this.announce([workspace]);
   }
 
-  async deviceListings(workspace: string, device: string): Promise<DeviceListing[]> {
-    return this.#listings(await this.#workspace(workspace), device);
+  async deviceKey(workspace: string, device: string): Promise<WorkspaceKey> {
+    return workspaceKey(await this.#workspace(workspace), this.#user, device);
   }
 
-  async #listings(state: WorkspaceLogState, device: string): Promise<DeviceListing[]> {
-    const found: DeviceListing[] = [];
-    for (const member of [...new Set([...Object.keys(state.roles), ...Object.keys(state.grants)])].sort()) {
-      const listed = (await this.store.user(member))?.devices.find(item => item.key === device);
-      if (listed) found.push({ person: member, signed: listed.signed === true });
-    }
-    return found;
+  async deviceListings(workspace: string, device: string): Promise<DeviceListing[]> {
+    return (await this.deviceKey(workspace, device)).listings;
   }
 
   async devicePeople(workspace: string, device: string): Promise<string[]> {
@@ -1369,13 +1372,11 @@ export class MeshLogs {
   async deviceOff(state: WorkspaceLogState | undefined, person: string, device: string): Promise<boolean> {
     if (!state?.peerWrites?.[peerSettingKey(device)]?.length) return false;
     if ((await this.store.user(person))?.devices.some(item => item.key === device)) return peerTurnedOff(state, person, device);
-    const listed = await this.#listings(state, device);
-    const holder = deviceHolder(listed);
-    return holder ? peerTurnedOff(state, holder, device) : listed.some(item => peerTurnedOff(state, item.person, device));
+    return (await workspaceKey(state, this.#user, device)).off;
   }
 
   async deviceOwner(workspace: string, device: string): Promise<string | undefined> {
-    return deviceHolder(await this.deviceListings(workspace, device));
+    return (await this.deviceKey(workspace, device)).holder;
   }
 
   async setPeer(workspace: string, device: string, state: PeerState | null): Promise<Announced> {
@@ -1383,8 +1384,7 @@ export class MeshLogs {
     const current = await this.#workspace(workspace);
     const mine = current.roles[person];
     if (mine !== "owner" && mine !== "admin") throw new MeshError(403, "Only a workspace's owners and admins turn its devices off and on");
-    const listed = await this.deviceListings(workspace, device);
-    const owner = deviceHolder(listed);
+    const { listings: listed, holder: owner } = await this.deviceKey(workspace, device);
     if (!owner && listed.length > 1) {
       const named = await Promise.all(listed.map(async item => {
         const name = (await this.store.user(item.person))?.settings.name;
@@ -1406,8 +1406,9 @@ export class MeshLogs {
       if (address && (address.relay || address.direct?.length) && hosts.length < networkLinkLimits.hosts && !hosts.some(item => item.device === address.device)) hosts.push(address);
     };
     if (this.options.kind === "host" && this.endpoint && ["owner", "admin"].includes(state.roles[(await this.me()).person] ?? "")) add(this.endpoint.address());
+    const keys = await workspaceKeys(state, this.#user);
     for (const member of [...state.owners, ...Object.keys(state.roles).filter(item => state.roles[item] === "admin").sort()]) {
-      for (const device of (await this.store.user(member))?.devices ?? []) if (device.kind === "host" && !peerTurnedOff(state, member, device.key)) add(device.address);
+      for (const device of (await this.store.user(member))?.devices ?? []) if (device.kind === "host" && heldOn(keys, member, device.key)) add(device.address);
     }
     if (!hosts.length) throw new MeshError(409, "No host of this workspace's owners and admins says where it is reached, so a link would lead nowhere");
     const link: NetworkLink = { workspace, hosts };

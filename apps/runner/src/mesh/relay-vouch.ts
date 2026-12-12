@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { meshLimits, type MeshAddress, type MeshRelayVouchRequest, type MeshResponse } from "../../../../packages/shared/src/mesh.js";
 import { MeshError, type MeshAsked, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
-import { peerTurnedOff } from "../../../../packages/shared/src/mesh-peers.js";
+import { workspaceKeys, type ListedDevice } from "../../../../packages/shared/src/mesh-holders.js";
 import { normalRelay, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf } from "../../../../packages/shared/src/mesh-relays.js";
 import type { WorkspaceLogState } from "../../../../packages/shared/src/workspace-log.js";
 
@@ -24,13 +24,18 @@ async function walk(logs: RelayLogs, visit: (workspace: WorkspaceLogState, perso
   }
 }
 
-async function addMembers(logs: RelayLogs, workspace: WorkspaceLogState, person: string, into: Set<string>): Promise<void> {
-  for (const member of Object.keys(workspace.roles)) {
-    if (member === person) continue;
-    for (const device of (await logs.store.user(member).catch(() => undefined))?.devices ?? []) {
-      if (!peerTurnedOff(workspace, member, device.key)) into.add(device.key);
-    }
+async function othersOn(logs: RelayLogs, workspace: WorkspaceLogState, person: string): Promise<ListedDevice[]> {
+  const found: ListedDevice[] = [];
+  for (const key of (await workspaceKeys(workspace, member => logs.store.user(member).catch(() => undefined))).values()) {
+    if (key.off) continue;
+    const others = key.listed.filter(item => item.person !== person);
+    found.push(...others.filter(item => item.person === key.holder), ...others.filter(item => item.person !== key.holder));
   }
+  return found;
+}
+
+async function addMembers(logs: RelayLogs, workspace: WorkspaceLogState, person: string, into: Set<string>): Promise<void> {
+  for (const device of await othersOn(logs, workspace, person)) into.add(device.key);
 }
 
 const namesRelay = (workspace: WorkspaceLogState, relay: string): boolean =>
@@ -109,10 +114,7 @@ export async function vouchTargets(logs: RelayLogs): Promise<VouchTarget[]> {
       const relay = normalRelay(url);
       if (relay) relays.add(relay);
     }
-    for (const member of Object.keys(workspace.roles)) {
-      if (member === person) continue;
-      for (const device of (await logs.store.user(member).catch(() => undefined))?.devices ?? []) if (!peerTurnedOff(workspace, member, device.key)) devices.push(device);
-    }
+    devices.push(...await othersOn(logs, workspace, person));
   });
   if (!relays.size) return [];
   const targets = new Map<string, VouchTarget>();
