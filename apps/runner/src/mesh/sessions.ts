@@ -94,8 +94,9 @@ import { meshBody, pipedHeaders, webBody } from "./through.js";
 import { DirectGit } from "../git-direct.js";
 import type { RelayRequest } from "../egress.js";
 import { servesOn } from "../../../../packages/shared/src/mesh-trust.js";
-import { PEER_OFF, peerTurnedOff } from "../../../../packages/shared/src/mesh-peers.js";
-import { deviceHolder, type UserDevice } from "../../../../packages/shared/src/user-log.js";
+import { PEER_OFF } from "../../../../packages/shared/src/mesh-peers.js";
+import { heldOn, workspaceHostOf, workspaceKeys } from "../../../../packages/shared/src/mesh-holders.js";
+import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 import { SessionListings } from "./session-listings.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
@@ -844,10 +845,11 @@ export class MeshSessions {
       if (this.#now() - (this.#copied.get(followed.id) ?? 0) < COPY_MS) continue;
       const copy = await this.databases.read(followed.id);
       let stored = 0;
+      const keys = await workspaceKeys(followed.state, member => this.logs.store.user(member));
       for (const [member, role] of Object.entries(followed.state.roles)) {
         if (role !== "owner") continue;
         for (const device of (await this.logs.store.user(member))?.devices ?? []) {
-          if (device.kind !== "host" || !device.address || device.key === this.logs.device || peerTurnedOff(followed.state, member, device.key)) continue;
+          if (device.kind !== "host" || !device.address || device.key === this.logs.device || !heldOn(keys, member, device.key)) continue;
           try {
             const answer = await this.endpoint.ask(device.address, { type: "database", person: me.person, workspace: followed.id, action: "keep", body: true }, "session", { timeoutMs: DATABASE_MS, body: { copy } });
             sent++;
@@ -865,11 +867,12 @@ export class MeshSessions {
     if (!followed || !this.endpoint) return { hosts: [] };
     const me = await this.logs.me();
     const hosts: AwayHost[] = [];
+    const keys = await workspaceKeys(followed.state, member => this.logs.store.user(member));
     for (const member of Object.keys(followed.state.roles).sort()) {
       const user = await this.logs.store.user(member);
       const owner = plain(user?.settings.name, 60, member.slice(0, 8));
       for (const device of user?.devices ?? []) {
-        if (device.kind !== "host" || !device.address || device.key === this.logs.device || peerTurnedOff(followed.state, member, device.key)) continue;
+        if (device.kind !== "host" || !device.address || device.key === this.logs.device || !heldOn(keys, member, device.key)) continue;
         hosts.push({ device: device.key, name: `${plain(device.name, 60, "A host")}, ${owner}'s` });
       }
     }
@@ -1449,14 +1452,8 @@ export class MeshSessions {
     return credential;
   }
 
-  async #hostOf(state: WorkspaceLogState, device: string): Promise<string | undefined> {
-    const found: (UserDevice & { person: string })[] = [];
-    for (const person of Object.keys(state.roles)) {
-      const listed = (await this.logs.store.user(person))?.devices.find(item => item.key === device);
-      if (listed) found.push({ ...listed, person });
-    }
-    const holder = deviceHolder(found.map(item => ({ person: item.person, signed: item.signed === true })));
-    return found.some(item => item.person === holder && item.kind === "host") ? holder : undefined;
+  #hostOf(state: WorkspaceLogState, device: string): Promise<string | undefined> {
+    return workspaceHostOf(state, person => this.logs.store.user(person), device);
   }
 
   async #lends(peer: string, asked: MeshThrough, writes: boolean): Promise<{ workspace: Followed; repository: MeshRepository; credential: HostCredential; host: string }> {
@@ -1547,8 +1544,9 @@ export class MeshSessions {
   }
 
   async #hostsOf(person: string, followed: Followed): Promise<UserDevice[]> {
+    const keys = await workspaceKeys(followed.state, member => this.logs.store.user(member));
     return ((await this.logs.store.user(person))?.devices ?? []).filter(device => device.kind === "host" && device.address && device.key !== this.logs.device
-      && !peerTurnedOff(followed.state, person, device.key));
+      && heldOn(keys, person, device.key));
   }
 
   async #via(session: HostedSession, followed: Followed, repository: MeshRepository, writes: boolean): Promise<MeshAddress | undefined> {
