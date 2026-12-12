@@ -60,6 +60,11 @@ The problem it answers: a host where `gh` and Git work, a WSL2 one for instance,
 another member started on the host reads as anyone reads and pushes nowhere, whatever role they have, unless the
 host's person lent the workspace a credential.
 
+What a credential reads for the host follows the same rule where it reaches a session's prompt: a
+[workspace memory kept in a repository](workspace-memory-repository.md) is read once for the host's person's own
+sessions, with their credentials, and once for the other members' sessions on a shared host, with what they lent
+the workspace or with none, and each session gets the answer read for it.
+
 That is narrower than the Pikibun server, where a member's session on someone else's host used the member's own
 account through the server. The mesh has no place to keep the member's token that the host's person can't read
 but the host can use, so a member who wants their own account on a host uses a host of their own.
