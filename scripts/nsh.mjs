@@ -15,8 +15,11 @@ export const NSH_VERSION = "v0.9.0";
 export const NSH_COMMIT = "24aaed6cad66d4456cbaae5145694dd9c1aafae0";
 export const NSH_ASSET_SHA256 = Object.freeze({
   "nsh-linux-x86_64.tar.gz": "d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200",
+  "nsh-linux-arm64.tar.gz": "5b9b3d87e7d710413bea63b3a50f16906da379d2f5180a9031a9e422ae5445a0",
   "nsh-macos-arm64.tar.gz": "eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913",
+  "nsh-macos-x86_64.tar.gz": "e27d99b9fc0570549ad4589099aa2162baebabd48396e5487ceb6a462c3ee061",
   "nsh-windows-x86_64.zip": "2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4",
+  "nsh-windows-arm64.zip": "025877188f48efd30db658d8b7ade63eac1cab0fedcf0f59e8f6d5d62a228eb7",
   "nsh-web.tar.gz": "25b0b940799c221c70b54a1e4716808fce2d1c844f84216d46f3bdda8ecfb32f",
   "nsh-android.tar.gz": "7ebe9a4e84ca30f1a9cd2e929b18b80d5037caab5a3ceab03142c523fa492b56",
   "nsh-ios-macos-arm64.tar.gz": "91e29df43267e6591e83bdc1ec3935282c0fdfc194b40e271b7faa54c205929f",
@@ -79,11 +82,17 @@ export function componentAsset(component, host = `${platform()}-${arch()}`) {
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = path.join(repository, "apps", "nsh");
 
-function release() {
-  if (platform() === "linux" && arch() === "x64") return "nsh-linux-x86_64.tar.gz";
-  if (platform() === "darwin" && arch() === "arm64") return "nsh-macos-arm64.tar.gz";
-  if (platform() === "win32" && arch() === "x64") return "nsh-windows-x86_64.zip";
-  return null;
+export const NSH_CLI_HOSTS = Object.freeze({
+  "linux-x64": "nsh-linux-x86_64.tar.gz",
+  "linux-arm64": "nsh-linux-arm64.tar.gz",
+  "darwin-arm64": "nsh-macos-arm64.tar.gz",
+  "darwin-x64": "nsh-macos-x86_64.tar.gz",
+  "win32-x64": "nsh-windows-x86_64.zip",
+  "win32-arm64": "nsh-windows-arm64.zip",
+});
+
+export function release(host = `${platform()}-${arch()}`) {
+  return NSH_CLI_HOSTS[host] ?? null;
 }
 
 const apiAssets = new Map();
