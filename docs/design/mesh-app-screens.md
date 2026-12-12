@@ -52,7 +52,7 @@ The table has 271 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/me/devices/codes` | A code that enrols another device, which this device answers for (new) |
 | `POST /api/codes/open` | Whether a code this device showed is still unused (new) |
 | `GET, DELETE /api/me/recovery` | The recovery code, on the device that made the person, until it is forgotten there (new) |
-| `GET, POST /api/me/backup` | A person's backup: what one would hold, and making one on this device, sealed with a passphrase the device never keeps (new) |
+| `GET, POST /api/me/backup` | A person's backup: what one would hold, and making one on this device, sealed with a passphrase the device never keeps, with the backup keys of the person's hosts that are up (`backup-keys`) (new) |
 | `PUT, DELETE /api/connectors/:host/shares/:workspace` | Offering one of the person's hosts to a workspace, and withdrawing that: an offer in the workspace's log, accepted with it where the person is an owner or admin |
 | `GET /api/workspaces/:workspace/offers` | What a workspace's members offer it, and what its owners and admins answered (new) |
 | `PUT /api/workspaces/:workspace/offers/:offer` | An owner's or admin's answer to an offer: accepted, disabled or disallowed (new) |
