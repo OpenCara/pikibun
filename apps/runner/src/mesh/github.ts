@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   GitHubCommentView, GitHubIssueResult, GitHubIssueView, GitHubMergeResult, GitHubPullRequestView, GitHubReviewCommentView, GitHubReviewView,
 } from "../../../../packages/shared/src/types.js";
@@ -14,6 +15,8 @@ const BODY_CHARACTERS = 16_000;
 const HUNK_CHARACTERS = 1_500;
 const DUPLICATE_ISSUE_MINUTES = 15;
 const COMMENT_SKEW_MS = 5_000;
+const COMMENT_REREADS_MS = [0, 5_000, 10_000];
+const UNCLEAR_COMMENT_MS = 10 * 60_000;
 const encoder = new TextEncoder();
 
 interface Remembered { etag: string; bytes: Uint8Array; link: string | null }
@@ -28,6 +31,7 @@ export class GitHubMemory {
   readonly #reads = new Map<string, Remembered>();
   readonly #limits = new Map<string, number>();
   readonly #users = new Map<string, string>();
+  readonly #unclear = new Map<string, number>();
   #held = 0;
 
   static key(token: string): string {
@@ -86,6 +90,26 @@ export class GitHubMemory {
     return undefined;
   }
 
+  unclearComment(token: string, thread: string, now = Date.now()): number | undefined {
+    const id = `${GitHubMemory.key(token)} ${thread}`;
+    const started = this.#unclear.get(id);
+    if (started === undefined) return undefined;
+    if (started > now - UNCLEAR_COMMENT_MS) return started;
+    this.#unclear.delete(id);
+    return undefined;
+  }
+
+  noteUnclearComment(token: string, thread: string, started: number): void {
+    const id = `${GitHubMemory.key(token)} ${thread}`;
+    this.#unclear.delete(id);
+    if (this.#unclear.size >= ENTRY_LIMIT) this.#unclear.delete(this.#unclear.keys().next().value!);
+    this.#unclear.set(id, started);
+  }
+
+  settleComment(token: string, thread: string): void {
+    this.#unclear.delete(`${GitHubMemory.key(token)} ${thread}`);
+  }
+
   user(token: string): string | undefined { return this.#users.get(GitHubMemory.key(token)); }
 
   knowUser(token: string, id: string): void {
@@ -130,6 +154,11 @@ const parseJson = (bytes: Uint8Array): unknown => JSON.parse(new TextDecoder("ut
 function lastPage(link: string | null): number | null {
   const last = /<[^>]*[?&]page=(\d{1,6})[^>]*>;\s*rel="last"/.exec(link ?? "");
   return last ? Number(last[1]) : null;
+}
+
+function serverDate(response: Response): number | null {
+  const date = Date.parse(response.headers.get("date") ?? "");
+  return Number.isFinite(date) ? date : null;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -212,7 +241,7 @@ export class GitHubApi {
     if (until !== undefined) throw new RunnerError(429, rateLimitText(until));
   }
 
-  async get(path: string, limit = PAGE_BYTES): Promise<{ value: unknown; last: number | null }> {
+  async get(path: string, limit = PAGE_BYTES): Promise<{ value: unknown; last: number | null; date: number | null }> {
     const url = `${API}${path}`;
     this.#limited();
     const remembered = this.memory.recall(this.token, url);
@@ -222,7 +251,7 @@ export class GitHubApi {
     } catch { throw new RunnerError(502, "GitHub could not be reached. Try again later"); }
     if (response.status === 304 && remembered) {
       await response.body?.cancel();
-      return { value: parseJson(remembered.bytes), last: lastPage(remembered.link) };
+      return { value: parseJson(remembered.bytes), last: lastPage(remembered.link), date: serverDate(response) };
     }
     if (response.status !== 200) {
       const limited = rateLimited(response);
@@ -240,7 +269,7 @@ export class GitHubApi {
     try { bytes = await boundedBytes(response, limit); value = parseJson(bytes); }
     catch { throw new RunnerError(502, "GitHub returned a response too large or malformed to read"); }
     this.memory.remember(this.token, url, response, bytes);
-    return { value, last: lastPage(response.headers.get("link")) };
+    return { value, last: lastPage(response.headers.get("link")), date: serverDate(response) };
   }
 
   async #newest(path: string): Promise<{ items: Record<string, unknown>[]; omitted: number }> {
@@ -366,33 +395,68 @@ export class GitHubApi {
     return url.protocol === "https:" && url.hostname === "github.com" ? url.href : undefined;
   }
 
-  async #ownComments(fullName: string, issue: number, body: string, sinceMs: number): Promise<{ id: number; url: string; createdAt: number }[] | undefined> {
+  async #ownComments(fullName: string, issue: number, body: string, now: () => number): Promise<{ found: { id: number; url: string; createdAt: number }[]; offset: number } | undefined> {
     const user = await this.#user();
     if (!user) return undefined;
-    const { value, last } = await this.get(`/repos/${fullName}/issues/${issue}/comments?since=${encodeURIComponent(new Date(sinceMs).toISOString())}&per_page=${LIST_ITEMS}`);
-    if (!Array.isArray(value) || (last !== null && last > 1)) return undefined;
-    return value.flatMap(item => {
+    const path = `/repos/${fullName}/issues/${issue}/comments?per_page=${LIST_ITEMS}&page=`;
+    let page = await this.get(`${path}1`);
+    if (page.last !== null && page.last > 1) page = await this.get(`${path}${page.last}`);
+    const offset = page.date === null ? 0 : page.date - now();
+    if (!Array.isArray(page.value)) return undefined;
+    const found = page.value.flatMap(item => {
       if (!item || typeof item !== "object") return [];
-      const found = item as Record<string, unknown>;
-      const author = found.user && typeof found.user === "object" ? (found.user as Record<string, unknown>).id : undefined;
-      const createdAt = Date.parse(string(found.created_at));
-      if (String(author) !== user || found.body !== body || !(createdAt >= sinceMs) || !Number.isSafeInteger(found.id)) return [];
-      const url = this.#commentUrl(found.html_url);
-      return url ? [{ id: found.id as number, url, createdAt }] : [];
+      const comment = item as Record<string, unknown>;
+      const author = comment.user && typeof comment.user === "object" ? (comment.user as Record<string, unknown>).id : undefined;
+      const createdAt = Date.parse(string(comment.created_at));
+      if (String(author) !== user || comment.body !== body || !Number.isFinite(createdAt) || !Number.isSafeInteger(comment.id)) return [];
+      const url = this.#commentUrl(comment.html_url);
+      return url ? [{ id: comment.id as number, url, createdAt }] : [];
     });
+    return { found, offset };
   }
 
-  async comment(fullName: string, issue: number, body: string, now: () => number = Date.now): Promise<{ id: number; url: string }> {
+  async comment(fullName: string, issue: number, body: string, now: () => number = Date.now, wait: (ms: number) => Promise<unknown> = delay): Promise<{ id: number; url: string }> {
+    const thread = `${fullName}#${issue} ${createHash("sha256").update(body).digest("base64url")}`;
+    const since = (seen: { found: { id: number; url: string; createdAt: number }[]; offset: number }, startedAt: number) => {
+      const fresh = seen.found.filter(item => item.createdAt >= startedAt + seen.offset - COMMENT_SKEW_MS).sort((left, right) => left.createdAt - right.createdAt).at(-1);
+      return fresh && { id: fresh.id, url: fresh.url };
+    };
+    const earlier = this.memory.unclearComment(this.token, thread, now());
+    if (earlier !== undefined) {
+      const seen = await this.#ownComments(fullName, issue, body, now).catch(() => undefined);
+      if (!seen) {
+        throw new RunnerError(502, `An earlier comment with this exact body on ${fullName}#${issue} was left unconfirmed, and GitHub couldn't be read to see whether it landed. `
+          + "Nothing was posted: look at the thread before commenting again");
+      }
+      const landed = since(seen, earlier);
+      if (landed) {
+        this.memory.settleComment(this.token, thread);
+        return landed;
+      }
+    }
     const started = now();
     const ambiguous = async (created = false): Promise<{ id: number; url: string }> => {
-      const found = await this.#ownComments(fullName, issue, body, started - 60_000).catch(() => undefined);
-      const fresh = found?.filter(item => item.createdAt >= started - COMMENT_SKEW_MS).sort((left, right) => left.createdAt - right.createdAt).at(-1);
-      if (fresh) return { id: fresh.id, url: fresh.url };
-      if (found && !found.length && !created) {
-        throw new RunnerError(422, `GitHub didn't confirm the comment on ${fullName}#${issue}, and reading its comments again shows none with this body from this account: `
-          + "nothing was posted, so commenting again is safe");
+      let read = false;
+      for (const pause of COMMENT_REREADS_MS) {
+        if (pause) await wait(pause);
+        const seen = await this.#ownComments(fullName, issue, body, now).catch(() => undefined);
+        if (!seen) continue;
+        read = true;
+        const fresh = since(seen, started);
+        if (fresh) {
+          this.memory.settleComment(this.token, thread);
+          return fresh;
+        }
       }
-      throw new RunnerError(502, "GitHub could not confirm the outcome. Look at the issue or pull request before commenting again");
+      this.memory.noteUnclearComment(this.token, thread, started);
+      const seconds = COMMENT_REREADS_MS.reduce((total, pause) => total + pause, 0) / 1000;
+      const again = `A comment with this exact body on ${fullName}#${issue} in the next ${UNCLEAR_COMMENT_MS / 60_000} minutes looks for this one first, so it isn't posted twice`;
+      if (created) throw new RunnerError(502, `GitHub said it created the comment on ${fullName}#${issue} but didn't return it, and it isn't listed yet. Look at the thread before commenting again. ${again}`);
+      if (read) {
+        throw new RunnerError(502, `GitHub didn't confirm the comment on ${fullName}#${issue}, and none with this body from this account has appeared there after ${seconds} seconds. `
+          + `It may still appear: look at the thread before commenting again. ${again}`);
+      }
+      throw new RunnerError(502, `GitHub could not confirm the outcome, and its comments couldn't be read. Look at the issue or pull request before commenting again. ${again}`);
     };
     const response = await this.#send("POST", `/repos/${fullName}/issues/${issue}/comments`, { body });
     if (!response) return ambiguous();
@@ -400,7 +464,9 @@ export class GitHubApi {
     if (response.status >= 400 && response.status < 500) this.#refused(response, result, `GitHub did not take the comment on ${fullName}#${issue}`);
     if (response.status !== 201 || typeof result?.id !== "number") return ambiguous(response.status === 201);
     const url = this.#commentUrl(result.html_url);
-    return url ? { id: result.id, url } : ambiguous(true);
+    if (!url) return ambiguous(true);
+    this.memory.settleComment(this.token, thread);
+    return { id: result.id, url };
   }
 
   async #mergeState(fullName: string, pull: number): Promise<{ merged: true; sha: string; head: string } | { merged: false; state: string; head: string } | undefined> {
