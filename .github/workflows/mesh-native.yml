@@ -134,7 +134,8 @@ jobs:
   # built yet. huacnlee/cargo (.github/actions/cargo) builds the ones from crates.io once for every build of the job,
   # and the job's cache in the repository's R2 bucket keeps them for its next run (.github/actions/cargo/save), so a run
   # compiles the few crates that changed and links: proof (Windows) took 44 minutes with nothing cached and 6.5 with its
-  # cache. Runs on main save it; a pull request's run restores main's and saves nothing.
+  # cache. Runs on main save it, with the write keys of the rust-cache-write environment, which only they get; a pull
+  # request's run restores main's with a read-only key and saves nothing.
   mesh:
     needs: plan
     strategy:
@@ -144,6 +145,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.lenient == true }}
     timeout-minutes: 120
+    environment: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'rust-cache-write' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -174,8 +176,8 @@ jobs:
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
           r2-endpoint: ${{ vars.R2_ENDPOINT }}
           r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          r2-access-key-id: ${{ secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY }}
       - name: ${{ matrix.first }}
         run: ${{ matrix.first }}
       - name: ${{ matrix.second || 'Nothing more' }}
@@ -188,8 +190,8 @@ jobs:
         with:
           r2-endpoint: ${{ vars.R2_ENDPOINT }}
           r2-bucket: ${{ vars.R2_BUCKET }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          r2-access-key-id: ${{ secrets.R2_WRITE_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_WRITE_SECRET_ACCESS_KEY }}
       - name: What was built
         if: ${{ !cancelled() }}
         shell: bash
