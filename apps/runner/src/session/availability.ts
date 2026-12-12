@@ -157,8 +157,10 @@ export class ToolAvailability {
   async workspaceMemory(): Promise<WorkspaceMemoryPrompt | undefined> {
     const config = this.options.config.extensions;
     if (!config) return undefined;
-    const answer = await config.workspace(this.options.binding.session.workspaceId).catch(() => undefined);
-    return answer?.memory && extensionSwitchOn("piki:memory", answer.extensions) ? answer.memory : undefined;
+    const { session, owner } = this.options.binding;
+    const answer = await config.workspace(session.workspaceId).catch(() => undefined);
+    const memory = session.connectorOwnerId === owner.id ? answer?.memory : answer?.membersMemory;
+    return memory && answer && extensionSwitchOn("piki:memory", answer.extensions) ? memory : undefined;
   }
 
   async documentKindsOff(): Promise<Set<DocumentKind>> {

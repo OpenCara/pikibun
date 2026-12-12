@@ -757,8 +757,8 @@ export class MeshSessions {
     return answer.body;
   }
 
-  #memoryKey(followed: Followed, store: WorkspaceMemoryStore): string {
-    return store.kind === "repository" ? `${followed.id}\0${store.repository.id}\0${store.ref ?? ""}\0${store.folder}` : followed.id;
+  #memoryKey(followed: Followed, store: WorkspaceMemoryStore, own: boolean): string {
+    return store.kind === "repository" ? `${followed.id}\0${own ? "own" : "members"}\0${store.repository.id}\0${store.ref ?? ""}\0${store.folder}` : followed.id;
   }
 
   async #repositoryMemory(store: Extract<WorkspaceMemoryStore, { kind: "repository" }>, credential: HostCredential | undefined): Promise<WorkspaceMemoryPrompt> {
@@ -769,28 +769,35 @@ export class MeshSessions {
       repository: { name: memoryRepositoryName(store.repository), ref: store.ref, folder: store.folder, commit: read.commit } };
   }
 
-  async #memoryAnswer(followed: Followed): Promise<{ memory?: WorkspaceMemoryPrompt }> {
-    if (!extensionSwitchOn("piki:memory", workspaceExtensions(followed.state))) return {};
+  async #memoryAnswer(followed: Followed, person: string, own: boolean): Promise<WorkspaceMemoryPrompt | undefined> {
+    if (!extensionSwitchOn("piki:memory", workspaceExtensions(followed.state))) return undefined;
     const store = workspaceMemoryStore(followed.state.settings);
-    if (store.kind === "removed" || (store.kind === "database" && !databaseHome(followed.state))) return {};
-    const key = this.#memoryKey(followed, store);
+    if (store.kind === "removed" || (store.kind === "database" && !databaseHome(followed.state))) return undefined;
+    const key = this.#memoryKey(followed, store, own);
     const held = this.#memories.get(key);
-    if (held && this.#now() - held.at < MEMORY_MS) return held.prompt ? { memory: held.prompt } : {};
+    if (held && this.#now() - held.at < MEMORY_MS) return held.prompt;
     let prompt = held?.prompt;
+    let quiet = false;
     try {
-      if (store.kind === "repository") prompt = await this.#repositoryMemory(store, await this.credentials.for(store.repository) ?? await this.#hostGitCredential(store.repository));
-      else {
+      if (store.kind === "repository") {
+        const credential = await this.#credentialServing(own, person, followed.state, store.repository, false);
+        quiet = !own && !credential;
+        prompt = await this.#repositoryMemory(store, credential);
+      } else {
         const me = await this.logs.me();
         const view = await this.#databaseCall(followed, me.person, "memory", {}) as { memory?: { instructions: string; memory: string; revision: number }; pendingNotes?: number };
         if (view.memory) prompt = { instructions: view.memory.instructions, memory: view.memory.memory, revision: view.memory.revision, pendingNotes: view.pendingNotes ?? 0 };
       }
     } catch (error) {
-      this.#failures.report(store.kind === "repository" ? "Reading the workspace's memory from the repository that keeps it failed; sessions use what was read last"
-        : "Reading the workspace's memory from the host that keeps it failed; sessions use what was read last", error);
+      if (quiet) prompt = undefined;
+      else {
+        this.#failures.report(store.kind === "repository" ? "Reading the workspace's memory from the repository that keeps it failed; sessions use what was read last"
+          : "Reading the workspace's memory from the host that keeps it failed; sessions use what was read last", error);
+      }
     }
     if (this.#memories.size > 1000) this.#memories.clear();
     this.#memories.set(key, { at: this.#now(), ...(prompt ? { prompt } : {}) });
-    return prompt ? { memory: prompt } : {};
+    return prompt;
   }
 
   async #memoryTool(session: HostedSession, followed: Followed, request: Record<string, unknown>): Promise<unknown> {
@@ -801,7 +808,7 @@ export class MeshSessions {
     const actor = typeof request.actorId === "string" ? request.actorId : "";
     if (!memoryToolActions.includes(action) || !actor) throw new RunnerError(400, `action is one of ${memoryToolActions.join(", ")}`);
     const store = workspaceMemoryStore(followed.state.settings);
-    this.#memories.delete(this.#memoryKey(followed, store));
+    for (const own of [true, false]) this.#memories.delete(this.#memoryKey(followed, store, own));
     if (store.kind !== "database") {
       if (store.kind === "removed" || action !== "read") throw new RunnerError(409, keptElsewhere(store));
       const read = await this.#repositoryMemory(store, await this.#credentialFor(session, followed.state, store.repository, false));
@@ -1086,11 +1093,14 @@ export class MeshSessions {
     const read = new Set(workspaceSources(followed.state).map(item => item.source.provider));
     const unread = documentKinds.filter(kind => !read.has(kind)).map(kind => ({ source: `piki:${kind}`, enabled: false, tools: "automatic" as const, settings: {} }));
     const members = Object.keys(followed.state.roles);
-    const alone = members.length === 1 && members[0] === (await this.logs.me()).person;
+    const { person } = await this.logs.me();
+    const alone = members.length === 1 && members[0] === person;
+    const memory = await this.#memoryAnswer(followed, person, true);
+    const membersMemory = hostShared(followed.state, person, this.logs.device) ? await this.#memoryAnswer(followed, person, false) : undefined;
     return {
       ...(alone ? { ownerPrivate: true as const } : {}),
       extensions: [...workspaceExtensions(followed.state).filter(extension => !unread.some(item => item.source === extension.source)), ...unread], automaticTools: false,
-      toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}), ...(await this.#memoryAnswer(followed)),
+      toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}), ...(memory ? { memory } : {}), ...(membersMemory ? { membersMemory } : {}),
       ...(servers.length ? { remoteTools: remoteMcpSessionTools(servers).definitions, remoteServers: servers.map(server => ({ prefix: server.prefix, name: server.name })) } : {}),
     };
   }
@@ -1408,7 +1418,11 @@ export class MeshSessions {
 
   async #credentialFor(session: HostedSession, state: WorkspaceLogState, repository: MeshRepository, writes: boolean): Promise<HostCredential | undefined> {
     const { person } = await this.logs.me();
-    if (session.owner === person) return await this.credentials.for(repository) ?? await this.#hostGitCredential(repository);
+    return this.#credentialServing(session.owner === person, person, state, repository, writes);
+  }
+
+  async #credentialServing(own: boolean, person: string, state: WorkspaceLogState, repository: MeshRepository, writes: boolean): Promise<HostCredential | undefined> {
+    if (own) return await this.credentials.for(repository) ?? await this.#hostGitCredential(repository);
     const lent = lentBy(state, person, writes);
     return lent.length ? this.credentials.for(repository, new Set(lent.map(credential => credential.id))) : undefined;
   }
